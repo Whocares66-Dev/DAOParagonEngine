@@ -391,17 +391,6 @@ pub fn turn_to(command: &CommandData) -> f32 {
     crate::mirror_facing(command.floats.first().copied().unwrap_or(0.0)).to_radians()
 }
 
-/// The places a move through several places goes to, from the one asked (looping is not done).
-pub fn points_from(command: &CommandData) -> Vec<[f32; 2]> {
-    let first = command.ints.get(1).copied().unwrap_or(0).max(0) as usize;
-    command
-        .locations
-        .iter()
-        .skip(first)
-        .map(|l| [l.position[0], l.position[1]])
-        .collect()
-}
-
 /// When a Wait ends, or None for a command not carried out here.
 pub fn wait_end(command: &CommandData, now: f32) -> Option<f32> {
     match command.kind {

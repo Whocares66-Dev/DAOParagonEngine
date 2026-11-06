@@ -6747,6 +6747,7 @@ gog,decision,note
 0x0062e2c0,not-needed,"Set difference of two (ability, item) lists for the GUI's ready flags (see RefreshReadyFlags); no other use."
 0x0062e3d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0062e460,not-needed,PartyData::PartyData: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x0062ea50,not-needed,Vector3::IsZeroXYZ: three float compares with 0; an array compare.
 0x0062ea80,not-needed,PartyMemberRecord::PartyMemberRecord: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0062eab0,not-needed,FocusCameraOnObject::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0062eaf0,not-needed,FocusCameraOnObject::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -7057,7 +7058,18 @@ gog,decision,note
 0x0064a500,replaced,"Commands::Start and End dispatch through the creature's command handler vtable: World::start_next and command_completed, and the host's carry_out, are the dispatch."
 0x0064a510,replaced,"Commands::Start and End dispatch through the creature's command handler vtable: World::start_next and command_completed, and the host's carry_out, are the dispatch."
 0x0064a520,not-needed,Event data freed on unload: Rust drops it.
+0x0064a580,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a590,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a5a0,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a5b0,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a5c0,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a5d0,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
 0x0064a5e0,replaced,AIEventList front: a Rust container.
+0x0064a5f0,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a600,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a610,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a620,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a8a0,replaced,AIMaster::PopEvent: the empty test and PopFront of the event list; the drain of World's pending queue (UpdateState's port) does it.
 0x0064ac80,not-needed,Event data freed on unload: Rust drops it.
 0x0064af50,not-needed,AIMaster and LevelList construction: a creature's ai_level is the list membership.
 0x0064b210,replaced,LevelList add and remove: the ai_level state key.
@@ -7065,8 +7077,14 @@ gog,decision,note
 0x0064b290,not-needed,AIMaster and LevelList construction: a creature's ai_level is the list membership.
 0x0064b2b0,replaced,LevelList add and remove: the ai_level state key.
 0x0064b2e0,not-needed,AIMaster and LevelList construction: a creature's ai_level is the list membership.
+0x0064b4d0,replaced,"AIMaster's save schema, HostilityRow::Save and SaveHostility: the saved group hostility rows; DAOLib reads them, restore sets World's hostility pairs, and the JSON writer (save/capture.rs) keeps the rows as an original's."
+0x0064b690,replaced,"AIMaster's save schema, HostilityRow::Save and SaveHostility: the saved group hostility rows; DAOLib reads them, restore sets World's hostility pairs, and the JSON writer (save/capture.rs) keeps the rows as an original's."
 0x0064b810,replaced,The hostility rows: World::hostile keyed by the group pair.
 0x0064b830,replaced,The hostility rows: World::hostile keyed by the group pair.
+0x0064ba50,replaced,"AIMaster's save schema, HostilityRow::Save and SaveHostility: the saved group hostility rows; DAOLib reads them, restore sets World's hostility pairs, and the JSON writer (save/capture.rs) keeps the rows as an original's."
+0x0064bb80,replaced,HostilityRow::Clear and AIMaster::ClearHostility: the table's rows emptied before a save's rows load and on unload; restore (save/savegame.rs) sets every pair the saved rows name.
+0x0064bde0,replaced,"AIMaster::InitHostilityTable: the table made with its one empty row at a module's load; World::hostile starts with no pairs set, its two module-load defaults answered by World::hostile."
+0x0064be80,replaced,HostilityRow::Clear and AIMaster::ClearHostility: the table's rows emptied before a save's rows load and on unload; restore (save/savegame.rs) sets every pair the saved rows name.
 0x0064bf00,replaced,The hostility rows: World::hostile keyed by the group pair.
 0x0064c3c0,not-needed,GroupHostility::~GroupHostility: Constructor/destructor of an engine structure.
 0x0064c3f0,not-needed,ScreenFade::ScreenFade: Constructor/destructor of an engine structure.
@@ -7198,6 +7216,7 @@ gog,decision,note
 0x0067a110,not-needed,AreaEntry::~AreaEntry: object construction or destruction plumbing; Rust values own their fields
 0x0067a1d0,replaced,Renderer::FrameBufferEffect::SetFloatParameter: a named float of the frame-buffer effect VM: the three known effects are fixed Bevy passes with their own parameters (as the FBEffect rows)
 0x0067a260,replaced,"CCArea::ClearCreatureTreeRoot: combat/perception.rs rebuilds the creature trees every frame, so none is cleared by hand"
+0x0067a270,replaced,"KDCreatureNode and KDCreatureBranch: the creature tree's node links, constructors and room masks (which only prune the walk); KdTree (combat/perception.rs) is built by recursion over a Vec and its room test is the creatures' view."
 0x0067a2d0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a2f0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a350,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
@@ -7224,6 +7243,7 @@ gog,decision,note
 0x0067b3f0,replaced,"CCArea::GetRoomByIndex: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067b4b0,replaced,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
 0x0067b4f0,replaced,"KDCreatureTree::RemoveCreature: Removes a creature from the area's kd-tree of creatures (a spatial index for range queries): core's world scans its objects by id, with no tree to maintain."
+0x0067b810,replaced,"KDCreatureNode and KDCreatureBranch: the creature tree's node links, constructors and room masks (which only prune the walk); KdTree (combat/perception.rs) is built by recursion over a Vec and its room test is the creatures' view."
 0x0067b830,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067b900,not-needed,CResGFF::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x0067b920,not-needed,OnMinimapScaleChangedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -7249,7 +7269,9 @@ gog,decision,note
 0x0067de40,replaced,"CCArea::ReadWaypointList: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067e0d0,replaced,CCArea::ReadAreaEffectList: DAOLib's reader gives the area's effects (world/area.rs) and the save's effect list is restored in save/savegame.rs
 0x0067e350,replaced,CCArea::SelectFrameBufferEffects: the area's colour grade is render/ (the vanilla path's grade); the 2 s blend between lists is the renderer's
+0x0067e3b0,replaced,"KDCreatureNode and KDCreatureBranch: the creature tree's node links, constructors and room masks (which only prune the walk); KdTree (combat/perception.rs) is built by recursion over a Vec and its room test is the creatures' view."
 0x0067e3f0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
+0x0067e420,replaced,"KDCreatureNode and KDCreatureBranch: the creature tree's node links, constructors and room masks (which only prune the walk); KdTree (combat/perception.rs) is built by recursion over a Vec and its room test is the creatures' view."
 0x0067f180,replaced,"CCArea::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the area's script)"
 0x0067f290,replaced,"CCArea::LoadLayout: world/level.rs loads the level; the rim, the pathfind export and the physics are DAOLib's reads"
 0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
@@ -10945,6 +10967,9 @@ gog,decision,note
 0x0079bbf0,not-needed,"CCTriggerAudioReverb::RegisterSaveStruct: Schema registration, data-class registry or toolset template save of an engine object; DAOLib reads the formats and Paragon saves its own."
 0x0079bc80,not-needed,"CCTriggerAudioMusicVolume::RegisterSaveStruct: Schema registration, data-class registry or toolset template save of an engine object; DAOLib reads the formats and Paragon saves its own."
 0x0079bd10,not-needed,"CCTriggerAudioVolume::RegisterSaveStruct: Schema registration, data-class registry or toolset template save of an engine object; DAOLib reads the formats and Paragon saves its own."
+0x0079bda0,replaced,CAIEvent::CAIEvent: an event's fields at their empty values; the queued event record is built with its fields given.
+0x0079bdc0,not-needed,CAIEvent destructor and its deleting form: Rust drops the event.
+0x0079bdd0,not-needed,CAIEvent destructor and its deleting form: Rust drops the event.
 0x0079bdf0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
 0x0079be40,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
 0x0079bed0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
@@ -11015,6 +11040,8 @@ gog,decision,note
 0x0079ee20,replaced,"render/vfx/playing.rs: the step system, the game's clock or the real one by PauseAnimate"
 0x0079ef50,replaced,render/vfx/start.rs: an effect is started from its row for each owner; no copy of a live one (unverified where the exe copies)
 0x0079f110,not-needed,EffectsManager::MarkStaticsInitialized: Plain constructor or flag of a record; Rust initializes the struct.
+0x0079f120,not-needed,EffectsManager constructor and destructor: two arrays made empty and freed; Rust drops them.
+0x0079f140,not-needed,EffectsManager constructor and destructor: two arrays made empty and freed; Rust drops them.
 0x0079f1e0,not-needed,EffectsHolder::AddEffectListField defines the save template's field; daolib-sys writes SavegameEffectList through DAOLib's writer
 0x0079f1f0,not-needed,EffectsHolder::HasEffectListField tests the save struct for 16623; the reader is DAOLib's
 0x0079f200,replaced,"SEffectsHolder::WriteToSave forwards to the list's writer; saved_effects in crates/core/src/effects/holder.rs, written by crates/paragon/src/save/capture.rs"
@@ -11071,6 +11098,7 @@ gog,decision,note
 0x007ac2e0,not-needed,RefreshTacticsDataMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
 0x007ac340,not-needed,ValidateActionMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
 0x007ac380,not-needed,ValidateActionMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac3e0,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
 0x007ac440,replaced,"ECBase::ECDynArray<ECBase::ECDynArray<PartyTacticEntry*>>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x007ac480,not-needed,"DirtyPresetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
 0x007ac4e0,not-needed,"LoadPresetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
@@ -11090,9 +11118,20 @@ gog,decision,note
 0x007acb50,not-needed,RefreshTacticsDataMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
 0x007acbc0,not-needed,ValidateActionMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
 0x007acc30,not-needed,ValidateActionMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007acca0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
+0x007acdc0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
+0x007acdd0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
+0x007acde0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
+0x007ad190,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
+0x007ad210,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
+0x007ad290,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
+0x007ad860,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
 0x007ad880,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x007ad9b0,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x007add20,replaced,"PartyTacticEntry::ReadFromSave: the PTE1 fields into the entry's attributes (Enabled, Target, Condition, Command, CommandParam, the item tag and resref where the file has them, the object ids defaulting to -1); DAOLib reads PTE1 and tactic_from_saved (save/savecommand.rs) restores it."
 0x007adf40,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x007ae850,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
+0x007ae8d0,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
 0x007ae950,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyTacticEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007ae9c0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyTacticEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007ae9d0,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<PartyTacticEntry*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -11112,7 +11151,18 @@ gog,decision,note
 0x007b05d0,replaced,"Messages::RegisterText<SetBehaviourMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007b0690,replaced,"Messages::RegisterText<RefreshTacticsDataMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007b0750,replaced,"Messages::RegisterText<ValidateActionMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007b0810,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
+0x007b08d0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
+0x007b09c0,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
+0x007b09d0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
+0x007b09e0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
+0x007b09f0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
 0x007b0a00,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyTacticEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x007b0cc0,not-needed,PartyTactics and PartyTacticEntry destructors and their deleting forms (SetNumTactics(0) and the attribute teardown): Rust drops the data.
+0x007b0d20,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
+0x007b0ec0,replaced,"PartyTactics's class info, class registration and its six message-handler registrations (DirtyPreset, SetBehaviour, RefreshTacticsData, LoadPreset, SavePreset, ValidateAction): the tactics screen's messages are dispatched by name to their handlers (interface/panels/tactics.rs, ui/tactics.rs)."
+0x007b0f70,replaced,PartyTactics's copy constructor and Clone (a SmartData virtual with no direct caller): TacticsData is Clone.
+0x007b1080,replaced,PartyTactics's copy constructor and Clone (a SmartData virtual with no direct caller): TacticsData is Clone.
 0x007b1650,not-needed,"GUIPaperdoll::Command::~Command: C++ constructor, destructor, copy or adjustor thunk of a paperdoll class; Rust ownership and Bevy components replace it."
 0x007b1660,not-needed,"GUIPaperdoll::Command::`scalar deleting destructor': C++ constructor, destructor, copy or adjustor thunk of a paperdoll class; Rust ownership and Bevy components replace it."
 0x007b1680,not-needed,"GUIPaperdoll::CommandCreateCreature::Finish: Blocking wait of a queued command (sleep and LOD update, or an event wait); Paragon builds the figure and the head in its own frames and tasks, with no queue to drain."
@@ -14078,6 +14128,7 @@ gog,decision,note
 0x00a48460,replaced,"Pathfinding::Path::Free: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
 0x00a484c0,not-needed,Pathfinding::Path::~Path: Destructor: Rust drops it.
 0x00a48570,not-needed,Pathfinding::AreaGridEntry::~AreaGridEntry: Destructor: Rust drops it.
+0x00a485a0,not-needed,Gff4::StructReader::MakeListReader: a GFF4 list's reader; DAOLib reads the format.
 0x00a48600,replaced,Pathfinding::AreaGridMap::Clear: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
 0x00a486a0,replaced,Pathfinding::AreaGridMap::Find: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
 0x00a48730,replaced,Pathfinding::AreaGridMap::RemoveAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
@@ -14375,13 +14426,19 @@ gog,decision,note
 0x00a62820,replaced,MovementPath::SetFlag_0x9C: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
 0x00a62830,not-needed,MovementParameters::MovementParameters: Constructor: fields start as the Rust type's defaults.
 0x00a62880,replaced,MovementPath::Free: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62960,not-needed,"MovementPath::Cancel and FinishDirectPath: Cancel acts only on path state +0x18 = 2, which only FinishDirectPath sets, and that acts only on state 1, which nothing sets (a scan of the image finds no write of 1 or 2 to +0x18 but FinishDirectPath's): both are never run."
 0x00a62b20,not-needed,MovementPath::MovementPath: Constructor: fields start as the Rust type's defaults.
 0x00a62b90,replaced,MovementPath::AddWaypoint: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62c30,not-needed,"MovementPath::Cancel and FinishDirectPath: Cancel acts only on path state +0x18 = 2, which only FinishDirectPath sets, and that acts only on state 1, which nothing sets (a scan of the image finds no write of 1 or 2 to +0x18 but FinishDirectPath's): both are never run."
 0x00a62fd0,replaced,MovementController::GetWaypoint: Forwards to the movement path's waypoint list: the walker's path and next (walk.rs Walker).
 0x00a62ff0,replaced,MovementController::GetNextWaypoint: Forwards to the movement path's waypoint list: the walker's path and next (walk.rs Walker).
 0x00a63020,not-needed,MovementController::~MovementController: Destructor: Rust drops it.
+0x00a630c0,replaced,MovementController::ReleaseAnimController: the animation controller freed and its gate cleared when the creature's animation state is released; the Walker's tree nodes go with the figure's entity.
 0x00a632d0,not-needed,MovementController::MovementController: Constructor: fields start as the Rust type's defaults.
 0x00a63430,not-needed,MovementController::`scalar deleting destructor': Destructor: Rust drops it.
+0x00a63520,replaced,"MovementController::PushAnimInput and UpdateAnimController: the controller hands its place, direction, facings, ground normal and speeds to the animation controller, and runs it; the walk and transition systems read the Walker's fields and blend the movement tree themselves."
+0x00a639f0,replaced,"MovementController::CreateAnimController: the animation controller made lazily at the model's build and given the appearance's trees, the controller's state and the combat flag; the Walker made with the figure carries them (level.rs, and keep_through_redress for a figure drawn again)."
+0x00a63ce0,replaced,"MovementController::PushAnimInput and UpdateAnimController: the controller hands its place, direction, facings, ground normal and speeds to the animation controller, and runs it; the walk and transition systems read the Walker's fields and blend the movement tree themselves."
 0x00a64620,not-needed,ILodRecycler::ILodRecycler: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00a64630,not-needed,EffectsHolder::HasEffectListField (second copy): the reader is DAOLib's
 0x00a64880,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (EffectList::EffectList)

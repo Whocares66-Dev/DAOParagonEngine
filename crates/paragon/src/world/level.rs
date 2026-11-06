@@ -4982,7 +4982,7 @@ fn keep_through_redress(
         return;
     };
     let new = std::mem::replace(&mut *performer, old);
-    performer.refigure(new);
+    let shape_changed = performer.refigure(new);
     let stance = performer.in_combat().then_some(performer.fighting).flatten();
     if let Some(to) = stance {
         performer.pause = to.pause;
@@ -5005,6 +5005,16 @@ fn keep_through_redress(
             walker.run_speed = to.run_speed;
             walker.run_clip_speed = to.run_clip_speed;
         }
+    }
+    // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop` 0x00A63AF0); a cut's
+    // clothes or other weapons keep the row, and the walk goes on.
+    if shape_changed {
+        if let Ok((mut performer, mut walker)) =
+            e.get_components_mut::<(&mut crate::scripting::performer::Performer, &mut Walker)>()
+        {
+            crate::scripting::performer::stop_controller_hard(&mut performer, &mut walker);
+        }
+        e.remove::<crate::creature::root_motion::RootMotion>();
     }
     let mut player = AnimationPlayer::default();
     let mut transitions = crate::creature::clipset::ClipSet::new();
@@ -5429,6 +5439,7 @@ impl Drawing<'_, '_, '_, '_> {
         let run_speed = speed_of("Game_RunSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
         let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
         let mut performer = crate::scripting::performer::Performer::new(nodes[0], clips_by_id);
+        performer.appearance_row = built.appearance.unwrap_or(0);
         performer.layers = Some(layers);
         performer.additive = nodes
             .iter()
@@ -7639,8 +7650,10 @@ pub fn spawn_character(
     // The commands the scripts (and the remote control) give the hero are carried out as any
     // creature's: its pause between them; its walk cycle is walk's, as for a click. Its stances,
     // exploring's and combat's (scripting/commands.rs's `stance` swaps them).
+    let mut shape_changed = false;
     if let Some(pause) = state.pause {
         let mut performer = crate::scripting::performer::Performer::new(pause, own_clips.into_iter().collect());
+        performer.appearance_row = appearance;
         performer.layers = Some(layers);
         performer.additive = additive;
         for (row, clip) in explore_clips {
@@ -7692,7 +7705,7 @@ pub fn spawn_character(
         // A figure drawn again keeps what the creature is doing; only its figure's clips are new.
         match redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, p, _)| p) {
             Some(mut kept) => {
-                kept.refigure(performer);
+                shape_changed = kept.refigure(performer);
                 // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
                 // clip on it, and the figure stood in its rest pose until the next command's clip.
                 let mut player = AnimationPlayer::default();
@@ -7726,9 +7739,16 @@ pub fn spawn_character(
         install.0.anim_clip(appearance, built.gender, 56),
         install.0.anim_clip(appearance, built.gender, 70)
     );
-    match redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, _, w)| w) {
-        Some(mut kept) => kept.refigure(state),
-        None => {
+    match redraw.and_then(|e| drawn.get_mut(e).ok()) {
+        Some((_, performer, Some(mut kept))) => {
+            kept.refigure(state);
+            // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
+            // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
+            if shape_changed && let Some(mut performer) = performer {
+                crate::scripting::performer::hard_stop(&mut commands, walker, &mut performer, &mut kept);
+            }
+        }
+        _ => {
             commands.entity(walker).insert(state);
         }
     }

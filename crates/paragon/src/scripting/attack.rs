@@ -11,7 +11,7 @@
 //! engine's pick by the results, 0x0069F530, is not read); and the impact comes at a fixed
 //! fraction of the swing where the clip's file cannot be read (the engine's is the clip's animation event 1).
 
-use super::approach::{Cx, Ranged, Walk, ranged_goal, walk};
+use super::approach::{Cx, Ranged, Walk, is_creature, ranged_goal, walk};
 use super::install_data::InstallData;
 use super::move_update::reach_asked;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND};
@@ -595,6 +595,8 @@ impl Attacking<'_> {
             // The approach's walk (approach.rs): a melee approach runs on a long path (flag 1 set), a ranged one only in combat
             // (`Commands::AttackStep` 0x00742FD0).
             let ground = self.ground;
+            // A melee attack's approach is `ApproachMelee` (sub-action 4), its look-ahead only toward a creature.
+            let look_ahead = ranged.is_none() && is_creature(&self.world.0, target);
             let cx = Cx {
                 object,
                 now,
@@ -607,6 +609,7 @@ impl Attacking<'_> {
                 walker: &mut *body.walker,
                 blocked: &mut body.performer.blocked,
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
+                look_ahead,
             };
             let at_step = here.truncate();
             let walk = walk(&mut state.approach, cx, goal, ranged.is_none(), ranged.is_none());

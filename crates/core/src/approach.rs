@@ -248,6 +248,75 @@ impl Approach {
     }
 }
 
+/// The time a melee approach's look-ahead may spend: 0.003 s (the float at 0x00B211B0, `LookAheadApproach`'s fourth argument, the
+/// same budget a path search has).
+pub const LOOK_AHEAD_BUDGET: f32 = 0.003;
+
+/// `MovementPath::LookAheadApproach` (0x00A62C90, called only by `ApproachMelee` 0x007AA560 at 0x007AA9FB): a melee approach's path
+/// cut short once a waypoint has a clear line to the target. From the last waypoint down to the next one to walk to (`next`), each
+/// waypoint is tried by `can_walk(waypoint, target)` (`Pathfinding::World::CanWalkStraightInArea` with flags 1, 1: stamps ignored)
+/// until one is blocked or `elapsed()` has reached `budget` (the timer is started at the call: the caller's, since the exe's is the
+/// pathfinding world's); the earliest of the unbroken run from the end is the one the path joins the target from. When that is the
+/// next waypoint itself and the creature's own place `start` also has a clear line to the target, the waypoint becomes the target
+/// and what follows is dropped (the creature walks straight); otherwise the target takes the place after the run's earliest
+/// waypoint (`Path::SetWaypointAndTruncate` 0x00A483A0: set it, or add it past the end, and drop the rest). Answers whether the
+/// path was rewritten. A path whose last waypoint is blocked, or with none left to walk to, is left as it is. The exe also leaves a
+/// path whose search is under way (B+0x18 = 2) alone; nothing sets that state in the exe's movement code (see
+/// [`crate::multi_move`]), so it is not asked here.
+pub fn look_ahead_approach(
+    path: &mut Vec<[f32; 3]>,
+    next: usize,
+    start: [f32; 3],
+    target: [f32; 3],
+    budget: f32,
+    mut can_walk: impl FnMut([f32; 3], [f32; 3]) -> bool,
+    mut elapsed: impl FnMut() -> f32,
+) -> bool {
+    let Some(last) = path.len().checked_sub(1).filter(|last| next <= *last) else {
+        return false;
+    };
+    let mut best = None;
+    for i in (next..=last).rev() {
+        if !can_walk(path[i], target) {
+            break;
+        }
+        best = Some(i);
+        if elapsed() >= budget {
+            break;
+        }
+    }
+    let Some(best) = best else {
+        return false;
+    };
+    let at = if best == next && can_walk(start, target) {
+        next
+    } else {
+        best + 1
+    };
+    if at < path.len() {
+        path[at] = target;
+        path.truncate(at + 1);
+    } else {
+        path.push(target);
+    }
+    true
+}
+
+/// `MovementPath::IsGoalFarFromCameraFocus` (0x007C4B80, called by `MovementPath::Step` 0x00A62640 each time the search steps, which
+/// stores it in the path's byte +0x8C): the walk's goal is farther in the plane than `FAR_FROM_FOCUS` from the camera rig's focus
+/// ([`crate::interface::mode_effects::distance_to_focus_2d`], `GameModes::DistanceToFocus2D` 0x007C4A10) while the mover's
+/// parameter word +0xC (`MovementController` +0x2C) is above 2. The byte's one reader is the leg's corner commit
+/// (0x00A4D4A5: a leg commits part of its path only where the byte is clear). INFERRED (#169): what the parameter word +0xC is (its
+/// constructor value is -1 and its writer was not found; the search's time-budget scale reads the creature's AI level, +0x2B0, near
+/// by, so it is taken as the level: the party's controlled creature and its members are above 2, a monster's is not).
+pub fn goal_far_from_camera_focus(level: i32, goal: [f32; 3], focus: Option<[f32; 3]>) -> bool {
+    level > 2 && crate::interface::mode_effects::distance_to_focus_2d(goal, focus) > FAR_FROM_FOCUS
+}
+
+/// The distance a goal must be past from the camera's focus (the float at 0x00B22B10, read as stored in the image: 0), so any goal
+/// that is not exactly under the focus is far.
+pub const FAR_FROM_FOCUS: f32 = 0.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,5 +389,109 @@ mod tests {
         assert_eq!(approach.band_goal(), Some([6.0, 0.0]));
         assert_eq!(approach.band.map(|b| b.float2), Some(9.0));
         assert!(approach.regoaled);
+    }
+
+    /// A wall at x = 3 below y = 2: a line that crosses it there is blocked.
+    fn walled(a: [f32; 3], b: [f32; 3]) -> bool {
+        let (lo, hi) = (a[0].min(b[0]), a[0].max(b[0]));
+        if lo > 3.0 || hi < 3.0 || (a[0] - b[0]).abs() < 1e-6 {
+            return true;
+        }
+        let y = a[1] + (b[1] - a[1]) * (3.0 - a[0]) / (b[0] - a[0]);
+        y >= 2.0
+    }
+
+    fn detour() -> Vec<[f32; 3]> {
+        vec![[0.0, 0.0, 0.0], [0.0, 4.0, 0.0], [6.0, 4.0, 0.0], [6.0, 0.0, 0.0]]
+    }
+
+    /// A melee approach's path is cut to join the target from the earliest waypoint that sees it, so the creature does not walk a
+    /// detour the search left behind: here from the waypoint over the wall, the creature's own place not seeing the target.
+    #[test]
+    fn a_melee_path_joins_the_target_from_the_earliest_waypoint_that_sees_it() {
+        let mut path = detour();
+        let target = [7.0, 0.0, 0.0];
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0, 1.0, 0.0],
+            target,
+            LOOK_AHEAD_BUDGET,
+            walled,
+            || 0.0
+        ));
+        assert_eq!(path, vec![[0.0, 0.0, 0.0], [0.0, 4.0, 0.0], target]);
+    }
+
+    /// Where the creature itself sees the target too, the path is the straight walk to it.
+    #[test]
+    fn a_creature_that_sees_the_target_walks_straight_to_it() {
+        let mut path = detour();
+        let target = [7.0, 0.0, 0.0];
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0, 5.0, 0.0],
+            target,
+            LOOK_AHEAD_BUDGET,
+            walled,
+            || 0.0
+        ));
+        assert_eq!(path, vec![[0.0, 0.0, 0.0], target]);
+    }
+
+    /// A path whose last waypoint does not see the target is left alone, and so is one with no waypoint left to walk to.
+    #[test]
+    fn a_path_that_cannot_be_cut_is_left_alone() {
+        let mut path = detour();
+        assert!(!look_ahead_approach(
+            &mut path,
+            1,
+            [0.0; 3],
+            [0.5, 0.0, 0.0],
+            LOOK_AHEAD_BUDGET,
+            walled,
+            || 0.0
+        ));
+        assert_eq!(path, detour());
+        assert!(!look_ahead_approach(
+            &mut path,
+            4,
+            [0.0; 3],
+            [7.0, 0.0, 0.0],
+            LOOK_AHEAD_BUDGET,
+            walled,
+            || 0.0
+        ));
+        assert_eq!(path, detour());
+    }
+
+    /// The look-ahead stops at its time budget with what it has: past the budget after the first waypoint it tested, the target
+    /// is added after it and the earlier waypoints are not tried.
+    #[test]
+    fn the_look_ahead_keeps_what_it_has_when_the_budget_runs_out() {
+        let mut path = detour();
+        let target = [7.0, 0.0, 0.0];
+        assert!(look_ahead_approach(
+            &mut path,
+            1,
+            [0.0, 1.0, 0.0],
+            target,
+            LOOK_AHEAD_BUDGET,
+            walled,
+            || 1.0
+        ));
+        assert_eq!(path.len(), 5);
+        assert_eq!(path[4], target);
+    }
+
+    /// A walk's goal is far from the camera's focus only for a mover of a level above 2, and never with no camera rig to measure
+    /// from.
+    #[test]
+    fn a_goal_is_far_from_the_focus_only_for_a_party_level_mover_with_a_rig() {
+        let goal = [10.0, 0.0, 0.0];
+        assert!(goal_far_from_camera_focus(4, goal, Some([0.0; 3])));
+        assert!(!goal_far_from_camera_focus(1, goal, Some([0.0; 3])));
+        assert!(!goal_far_from_camera_focus(4, goal, None));
     }
 }

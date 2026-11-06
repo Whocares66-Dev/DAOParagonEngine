@@ -35,6 +35,16 @@ pub(super) struct Cx<'a> {
     pub(super) blocked: &'a mut paragon_core::in_way::Blocked,
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).
     pub(super) view: &'a dyn Fn(&paragon_core::World, u32, u32) -> bool,
+    /// An `ApproachMelee` (sub-action 4) to a creature: a moved goal first cuts the path (`LookAheadApproach`, in [`walk`]).
+    pub(super) look_ahead: bool,
+}
+
+/// Whether `target` is a creature: the test `ApproachMelee` (0x007AA560) makes of its target (its vtable +0x10), which gives a
+/// creature its ring place and its look-ahead ([`Cx::look_ahead`]).
+pub(super) fn is_creature(world: &paragon_core::World, target: u32) -> bool {
+    world
+        .get(target)
+        .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature)
 }
 
 /// A path taken in a step.
@@ -104,13 +114,44 @@ pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, melee: bool,
     if matches!(*cx.blocked, paragon_core::in_way::Blocked::Waiting(_)) {
         return Walk::Going(None);
     }
-    let walked = cx.walker.next >= cx.walker.path.len();
     // A goal chosen again this update (a ranged approach's) is searched whatever it moved by; so is one whose wait for a
     // creature in its way has run out (state 2: the move update's search block is forced like flag 3's, 0x007A9190).
     let repath = *cx.blocked == paragon_core::in_way::Blocked::Repath;
     // Flag 3: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged approach's and a moved
     // target's); the update's search block runs with it or with state 2 (0x007A9190, 0x007A9240).
-    let chosen = approach.goal_chosen(cx.here.to_array(), goal.to_array(), melee);
+    let mut chosen = approach.goal_chosen(cx.here.to_array(), goal.to_array(), melee);
+    // `ApproachMelee` (0x007AA560) to a creature, on a later run whose ring place has moved (0x007AA9A4): after SetApproachGoal
+    // the walker's path is first cut to join the new place (`MovementPath::LookAheadApproach` 0x00A62C90, at 0x007AA9FB); a cut
+    // clears flag 3, so the update searches nothing and the walker walks the cut path on.
+    if chosen
+        && cx.look_ahead
+        && approach.goal.is_some()
+        && let Some(grid) = cx.grid
+    {
+        let mover = mover_of(cx.install, cx.world, cx.object);
+        let mut path: Vec<[f32; 3]> = cx.walker.path.iter().map(|p| p.to_array()).collect();
+        let z = path.last().map_or(cx.z, |p| p[2]);
+        // `Pathfinding::World::CanWalkStraightInArea` 0x00A46760 with flags 1, 1 (`Pathfinder::CanWalkStraight` 0x00A4BB80:
+        // the creature stamps, kinds 5 and 6, and the placeable counter not minded). INFERRED (#169): Paragon's straight walk
+        // (`WalkGrid::direct`) has only the flags 0, 0, so here the stamps and counters still block (proposed to the grid's
+        // owner: the two flags on `direct`). The budget's timer is a stand-in that never runs out: the grid's searches count
+        // expansions, not time (`EXPANSIONS_IN_3_MS`), and these few straight walks are well within 3 ms.
+        let cut = paragon_core::approach::look_ahead_approach(
+            &mut path,
+            cx.walker.next,
+            [cx.here.x, cx.here.y, cx.z],
+            [goal.x, goal.y, z],
+            paragon_core::approach::LOOK_AHEAD_BUDGET,
+            |a, b| grid.0.direct(Vec2::new(a[0], a[1]), Vec2::new(b[0], b[1]), mover),
+            || 0.0,
+        );
+        if cut {
+            cx.walker.path = path.into_iter().map(Vec3::from_array).collect();
+            approach.goal = Some(goal.to_array());
+            chosen = false;
+        }
+    }
+    let walked = cx.walker.next >= cx.walker.path.len();
     let moved = chosen || repath;
     approach.begun = true;
     let mut started = None;
@@ -250,6 +291,7 @@ mod tests {
                 walker: &mut walker,
                 blocked: &mut blocked,
                 view: &|_, _, _| true,
+                look_ahead: true,
             };
             // Standing for 6.6 s in combat with the counter running would have ended it with -4; waiting, it goes on.
             assert!(matches!(

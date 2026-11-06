@@ -893,6 +893,8 @@ impl Abilities<'_> {
             // with each approach's flag 1 set, so it runs on a long path (#277; approach.rs).
             let ground = self.ground;
             let mut unblocked = paragon_core::in_way::Blocked::Clear;
+            // A melee use's approach is `ApproachMelee` (sub-action 4), its look-ahead only toward a creature.
+            let look_ahead = state.melee && super::approach::is_creature(&self.world.0, target);
             let cx = Cx {
                 object,
                 now,
@@ -905,6 +907,7 @@ impl Abilities<'_> {
                 walker: &mut *body.walker,
                 blocked: body.performer.as_deref_mut().map_or(&mut unblocked, |p| &mut p.blocked),
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
+                look_ahead,
             };
             match walk(&mut state.approach, cx, goal, state.melee, true) {
                 Walk::Ended(status) => {

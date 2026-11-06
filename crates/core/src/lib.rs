@@ -42,6 +42,7 @@ pub mod language;
 pub mod light;
 pub mod move_marker;
 pub mod movement;
+pub mod multi_move;
 mod party;
 pub mod performing;
 pub mod random;

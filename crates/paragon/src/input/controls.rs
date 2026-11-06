@@ -912,7 +912,7 @@ fn act_on(world: &mut ScriptWorld, install: &daolib_sys::Index, target: u32, tal
 }
 
 /// The primary click's kinds (`GameModeExplore::GetPrimaryActionKind` 0x0070CAD0), the core's.
-pub use paragon_core::{KIND_ATTACK, KIND_INVALID as KIND_NONE, KIND_TALK, KIND_USE};
+pub use paragon_core::{KIND_ATTACK, KIND_TALK, KIND_USE};
 
 /// The primary click's kind for a creature (0x0070CAD0, ID 16224): the core's [`paragon_core::primary_kind`], with `has_dialog`
 /// the target's conversation.

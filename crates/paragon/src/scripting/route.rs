@@ -36,23 +36,6 @@ pub(crate) fn mover_of(
     }
 }
 
-/// A path for a creature, RequestPath's ends included (`WalkGrid::find_route_on`, 0x0073EA80): a start that was not
-/// free and was moved by NearestFree puts the creature there, as SetPosition does (the script world's `placed`,
-/// applied to its drawn place in the next frame by `places_to_world`).
-fn find_route(
-    world: &mut paragon_core::World,
-    install: &daolib_sys::Index,
-    grid: &crate::movement::walk::Grid,
-    object: u32,
-    from: Vec2,
-    to: Vec2,
-) -> Option<Vec<Vec3>> {
-    match request_path(world, install, grid, object, from, to) {
-        PathAnswer::Path { points, .. } => Some(points),
-        PathAnswer::NoPath | PathAnswer::Barred { .. } => None,
-    }
-}
-
 /// What a walker's path search answers ([`request_path`]).
 pub(super) enum PathAnswer {
     /// A path, the start first (one point: already there), first walked on the search's `call`th call (the first
@@ -124,8 +107,6 @@ pub(super) enum Then {
     Talk { target: u32, file: String },
     /// A move to an object (sub-action 4 to a placeable, 15 to anything else), with its approach's `deadline`.
     Object { deadline: Option<f32> },
-    /// A move through several points (sub-action 52): the points after the first.
-    Points { rest: Vec<Vec2> },
     /// An interaction's reposition (sub-action 14 to the spot, 15 to the partner, each with range 0.1): the command goes on
     /// to the turn and the animation once the walk is done (`super::interact`), not ending with it.
     Interact,
@@ -261,6 +242,9 @@ pub(super) fn step_search(
     // does for 14).
     if search.calls == 1 {
         body.performer.blocked.searched();
+        if let Some(request_stop) = fresh_stop(&search.then) {
+            body.walker.stop(request_stop);
+        }
     }
     let here = body.at.translation;
     let answer = grid.map_or(PathAnswer::NoPath, |g| {
@@ -276,7 +260,7 @@ pub(super) fn step_search(
     if !answer.due(search.calls) {
         // The answer 4 returns 0 with the movement state as it was (0x007A9130 at the answer's branch; DAOLib
         // dev/PATHFINDING.md): nothing stops the walker. A search's creature stands because its walk was dropped when the
-        // command began (DropWalk), not because each call stops it.
+        // command began (DropWalk) and the fresh search's first call stopped it ([`fresh_stop`]), not because each call stops it.
         body.performer.searching = Some(search);
         return;
     }
@@ -294,14 +278,9 @@ pub(super) fn step_search(
     };
     // The path the walker has on the answer is the one the search's calls made so far, a partial one while legs remain
     // (RequestPath 0x0073EA80 answers 3 with the path object as the call left it, which the move update walks,
-    // 0x007A935F); the later calls' growth is taken each update ([`grow_path`]). A walk through several points builds
-    // on the whole path.
+    // 0x007A935F); the later calls' growth is taken each update ([`grow_path`]).
     let mut growth = None;
     let points = match answer {
-        PathAnswer::Path { points, trace, .. } if matches!(search.then, Then::Points { .. }) => {
-            drop(trace);
-            points
-        }
         PathAnswer::Path { points, trace, .. } => {
             let at = trace.iter().rposition(|(call, _)| *call <= search.calls);
             match at {
@@ -495,31 +474,20 @@ pub(super) fn step_search(
             walker.next = 1;
             performer.begin_move(walker, body.player, body.transitions);
         }
-        Then::Points { rest } => {
-            let mut path = points;
-            let mut from = search.goal.truncate();
-            let mut whole = true;
-            for goal in rest {
-                match grid.and_then(|g| find_route(&mut world.0, install, g, object, from, goal)) {
-                    Some(leg) => {
-                        path.extend(leg.into_iter().skip(usize::from(!path.is_empty())));
-                        from = goal;
-                    }
-                    None => whole = false,
-                }
-            }
-            if !whole || path.len() < 2 {
-                world.0.complete(object, if whole { SUCCESSFUL } else { -4 });
-                return;
-            }
-            // #277: INFERRED: decided once on the whole way (sub-action 52, 0x007A9BD0, which calls the move update at
-            // 0x007A9E46 and 0x007AA05D, is not read: whether it decides again at each place).
-            walker.running = runs(flag, fighting, &path);
-            walker.path = path;
-            walker.next = 1;
-            performer.moving = true;
-            performer.begin_move(walker, body.player, body.transitions);
-        }
+    }
+}
+
+/// The stop a fresh search's first call makes before RequestPath, as the move update's flag-3 block does (0x007A9130 at
+/// 0x007A9240: `HoldAtWaypoint`, `MovementPath::Free` and `Reset`, then `CCCreature::StopMovement(!flag 0)` 0x006A9430): the
+/// path dropped, and the controller's stop asked only for a sub-action not yet begun (flag 0 clear: a new move, use, talk or
+/// interaction). One under way (a re-path for a creature in the way, state 2; a use's spot asked again after its -9) keeps its
+/// movement state: `stop(false)`. None for a retarget in place (a follow's, a re-goal), whose walker goes on along its old path
+/// until the new one is due (INFERRED, #169: the exe's `StopMovement(false)` clears that path; see the follow in commands.rs).
+fn fresh_stop(then: &Then) -> Option<bool> {
+    match then {
+        Then::Move { retarget: true, .. } | Then::Regoal => None,
+        Then::Repath | Then::Use { retried: true, .. } => Some(false),
+        _ => Some(true),
     }
 }
 
@@ -582,7 +550,10 @@ fn next_along(path: &[Vec3], at: Vec3) -> usize {
         .map_or(1, |(i, _)| i + 1)
 }
 
-/// [`find_route`] with the answer 6's call kept, for a caller that asks again each update while the search answers 4.
+/// A path for a creature, RequestPath's ends included (`WalkGrid::find_route_on`, 0x0073EA80): a start that was not
+/// free and was moved by NearestFree puts the creature there, as SetPosition does (the script world's `placed`,
+/// applied to its drawn place in the next frame by `places_to_world`); with the call its answer comes on, for a caller
+/// that asks again each update while the search answers 4.
 pub(super) fn request_path(
     world: &mut paragon_core::World,
     install: &daolib_sys::Index,
@@ -667,6 +638,30 @@ mod search_tests {
             }
         }
         g
+    }
+
+    /// The move update's fresh search (0x007A9130's flag-3 block, `StopMovement(!flag 0)` 0x006A9430) asks the controller's
+    /// stop only of a walk not yet begun: a re-path or a use's retry, under way, keeps its movement state; a retarget is not
+    /// stopped at all (its old path is walked meanwhile).
+    #[test]
+    fn only_a_new_walks_search_asks_the_controllers_stop() {
+        use super::{Then, fresh_stop};
+        let moving = |retarget| Then::Move {
+            location: true,
+            retarget,
+            asked: bevy::prelude::Vec3::ZERO,
+        };
+        let use_ = |retried| Then::Use {
+            target: 1,
+            personal_space: 0.5,
+            retried,
+        };
+        assert_eq!(fresh_stop(&moving(false)), Some(true));
+        assert_eq!(fresh_stop(&use_(false)), Some(true));
+        assert_eq!(fresh_stop(&Then::Repath), Some(false));
+        assert_eq!(fresh_stop(&use_(true)), Some(false));
+        assert_eq!(fresh_stop(&moving(true)), None);
+        assert_eq!(fresh_stop(&Then::Regoal), None);
     }
 
     /// A shut door on the way: the search answers 4 until the leg that ends on it (0x00A4D1F0, call 3 or later on a

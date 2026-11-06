@@ -7,6 +7,7 @@ use super::attack::{AttackState, Attacking, Body, TIMEOUT, approach_timeout, fig
 use super::install_data::InstallData;
 use super::interact;
 use super::move_update;
+use super::multi_move;
 use super::performer::effects::{execute_effect_subaction, executing_effect};
 use super::performer::{BLEND, MOVE_BLEND, Performer, overlay_stance, run_flag, runs, sheathing, step_animation};
 use super::route::{Searching, Then, mover_of, step_search};
@@ -305,6 +306,7 @@ pub(crate) fn carry_out(
             performer.animation = None;
             performer.start_at = None;
             performer.searching = None;
+            performer.points = None;
             performer.using = None;
             performer.talking = None;
             performer.held = None;
@@ -545,13 +547,16 @@ pub(crate) fn carry_out(
                     }
                 };
             }
-            if matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_)) {
+            // A walk through places runs its own move update (`multi_move`), the waiting and the re-path in it: its sub-action
+            // goes on past them (0x007A9BD0 searches ahead while the update answers 0).
+            if performer.points.is_none() && matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_)) {
                 hold_fails!();
                 continue;
             }
             // State 2: its way searched afresh to the same goal (0x007A9190 forces flag 3; 0x007A9240), the standing
             // count kept (0x007A9250 resets it only for another state).
-            if performer.blocked == paragon_core::in_way::Blocked::Repath
+            if performer.points.is_none()
+                && performer.blocked == paragon_core::in_way::Blocked::Repath
                 && let Some(goal) = performer.held.take().or_else(|| walker.path.last().copied())
                 && let Some(command) = world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id)
             {
@@ -638,11 +643,47 @@ pub(crate) fn carry_out(
                     );
                 }
             }
+            // A walk through places: its run (0x007A9BD0) after the in-the-way pass, its move update's band and standing count
+            // its own; ended by its answer. The sub-action runs in its creature's update, which the world's time slice
+            // paces (`ai_slice`, World_Update 0x0064B010): not this frame's, nothing of it runs, its search included.
+            if performer.points.is_some() {
+                if world.0.update_skipped(object.0) {
+                    continue;
+                }
+                let mut body = Body {
+                    performer: &mut performer,
+                    player: &mut player,
+                    transitions: &mut transitions,
+                    at: &at,
+                    walker: &mut walker,
+                };
+                let answer = multi_move::step(
+                    &mut world,
+                    &install.0,
+                    &mut cache,
+                    talks.as_deref(),
+                    grid.as_deref(),
+                    object.0,
+                    &mut body,
+                    time.delta_secs() * 1000.0,
+                    met_controlled,
+                );
+                if let Some(answer) = answer {
+                    if answer != 0 {
+                        multi_move::end(&mut world, object.0, &mut body, answer);
+                        trace_lines.push(format!(
+                            "{now:.2} s: object {} ends its walk through places: {answer}",
+                            object.0
+                        ));
+                    }
+                    continue;
+                }
+            }
             // A walk with a band ends in the band and nowhere else (the move update 0x007A9130, after the controller's update
             // each frame: WithinBand(position, vector 1, float 2, 0) at 0x007A964C, then StopMovement(true) and the answer 1,
             // 0x007A9770): not on the path's end, not on the speed. Slot 33's arrival of a use (0x0074D0A0) answers 1 before
             // the update on the later runs of ApproachMelee, for a placeable that is no door (0x007AA893). A walk with no
-            // band (a turn, a move through points) ends with its path, as before.
+            // band (a turn) ends with its path, as before.
             let here = at.translation.truncate();
             let in_band = performer.band.is_some_and(|b| b.holds(here))
                 || performer
@@ -1052,32 +1093,16 @@ pub(crate) fn carry_out(
             world.0.complete(object.0, SUCCESSFUL);
             continue;
         }
-        // A move through several places, from the one asked (looping is not done): a path over the
-        // grid through each.
+        // A move through several places (`Commands::MoveToPointsStart` 0x007457C0: sub-action 52, 0x007A9BD0), its first run now
+        // and one each update after (`multi_move`): the places walked in turn, the way to the next searched ahead, the script
+        // told at each, the first again after the last where it loops.
         if command.kind == MOVE_TO_POINTS {
-            let goals: Vec<Vec2> = carry_out::points_from(&command)
-                .into_iter()
-                .map(Vec2::from_array)
-                .collect();
-            // Sub-action 52 (0x007A9BD0) runs the move update 0x007A9130 to its current point (vector 5 + int 5) from its
-            // first run: the first leg's search answers as a move's ([`step_search`]), its 6 the sub-action's -9 (the
-            // update sets flag 4 and answers -9, and 0x007A9F4D returns it). The legs after it are searched at once when
-            // the first is due, and one that has no path fails the move with -4 before it walks (inferred, Paragon's: the
-            // engine searches each next leg ahead while the current one is walked, with the update's flags 9; a 6 there
-            // does not fail the command, the next run searches the current point again, and the 6 ends it only when that
-            // point's leg is searched afresh as the current one, DAOLib dev/PATHFINDING.md "Every walk's search, its
-            // answers and a retarget", the order inferred).
-            let Some((&first, rest)) = goals.split_first() else {
+            let Some(points) = multi_move::Points::of(&command) else {
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             };
-            performer.searching = Some(Searching {
-                command: command.id,
-                goal: first.extend(0.0),
-                range: (0.0, 0.0),
-                calls: 0,
-                then: Then::Points { rest: rest.to_vec() },
-            });
+            performer.points = Some(points);
+            performer.moving = true;
             let mut body = Body {
                 performer: &mut performer,
                 player: &mut player,
@@ -1085,7 +1110,7 @@ pub(crate) fn carry_out(
                 at: &at,
                 walker: &mut walker,
             };
-            step_search(
+            let answer = multi_move::step(
                 &mut world,
                 &install.0,
                 &mut cache,
@@ -1093,8 +1118,12 @@ pub(crate) fn carry_out(
                 grid.as_deref(),
                 object.0,
                 &mut body,
-                now,
+                time.delta_secs() * 1000.0,
+                false,
             );
+            if let Some(answer) = answer.filter(|a| *a != 0) {
+                multi_move::end(&mut world, object.0, &mut body, answer);
+            }
             continue;
         }
         // A use of an object (CommandUseObject, a click on a placeable), as lib-agent-2 read the

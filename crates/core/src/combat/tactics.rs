@@ -116,7 +116,8 @@ pub struct TacticsData {
 /// The custom preset slots a new `PartyTactics` has (`NumCustomSlots`, resized at 0x007B1625).
 const CUSTOM_SLOTS: usize = 3;
 
-/// A creature's tactics, as the exe has them: none unless it is in the party's pool.
+/// A creature's tactics, as the exe has them: none unless it is in the party's pool (`PartyTactics::Of` 0x007AD0D0: the creature by
+/// id, its +0xC00 attribute, null for no creature or none made).
 pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
     if !crate::party::in_pool(world, o) {
         return None;
@@ -216,7 +217,8 @@ impl Functions<'_> {
     }
 
     /// Whether a creature has a tactic at `index`, counted from 1 to its number of tactics (the
-    /// exe's entry by index, 0x007ADCF0, takes index - 1 unsigned).
+    /// exe's entry by index, 0x007ADCF0, takes index - 1 unsigned, over `PartyTactics::GetEntryAt` 0x007ADA40: the list's entry
+    /// at a zero-based index, null past its end).
     pub(super) fn has_tactic(&self, o: u32, index: i32) -> bool {
         self.has_tactics(o)
             && self

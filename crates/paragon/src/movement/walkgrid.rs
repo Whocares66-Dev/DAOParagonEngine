@@ -206,6 +206,7 @@ pub struct Route {
 impl Route {
     /// The path the engine's path object holds after `calls` driver calls: the latest [`Route::trace`] entry made by then,
     /// else `points` (a path that came whole, or a search asked past its end).
+    #[cfg(test)]
     pub fn points_at(&self, calls: usize) -> &[Vec3] {
         self.trace
             .iter()

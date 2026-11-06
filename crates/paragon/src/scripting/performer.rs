@@ -85,6 +85,11 @@ pub struct Performer {
     pub(super) searching: Option<Searching>,
     /// A walk's path still being made longer by the search's later calls ([`super::route::grow_path`]).
     pub(super) growing: Option<super::route::Growing>,
+    /// Its walk through several places under way (sub-action 52, `super::multi_move`).
+    pub(super) points: Option<super::multi_move::Points>,
+    /// The appearance row (apr_base) its figure was last built with: the movement controller's +0xE8, which
+    /// `MovementController::SetAppearanceType` (0x00A63D10) compares a new build's with ([`Performer::refigure`]).
+    pub(crate) appearance_row: i32,
     /// How long its move has stood (the move update's counter, `paragon_core::Stall`): a walker its controller holds
     /// against a wall or a creature fails its move as the engine's does (#72).
     pub(super) stall: paragon_core::Stall,
@@ -784,6 +789,14 @@ pub(crate) fn hard_stop(
     performer: &mut Performer,
     walker: &mut crate::world::level::Walker,
 ) {
+    stop_controller_hard(performer, walker);
+    commands
+        .entity(entity)
+        .remove::<crate::creature::root_motion::RootMotion>();
+}
+
+/// [`hard_stop`] on the performer and walker alone; the caller ends the clip's root motion (`RootMotion` taken off).
+pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
     performer.moving = false;
     walker.stop(false);
     walker.set_state(crate::movement::transition::Motion::Idle);
@@ -794,9 +807,6 @@ pub(crate) fn hard_stop(
     walker.running = false;
     walker.turning = None;
     walker.heading = None;
-    commands
-        .entity(entity)
-        .remove::<crate::creature::root_motion::RootMotion>();
 }
 
 /// The blend trees the sustained modes asked for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`): a mode's
@@ -1111,6 +1121,8 @@ impl Performer {
             start_at: None,
             searching: None,
             growing: None,
+            points: None,
+            appearance_row: 0,
             stall: paragon_core::Stall::default(),
             band: None,
             turned: false,
@@ -1177,7 +1189,13 @@ impl Performer {
     /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances and
     /// their events taken, everything the creature is doing kept (its commands' state, its pose, its draw), which
     /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back to the pause) are dropped with it.
-    pub fn refigure(&mut self, figure: Performer) {
+    /// The new figure's appearance row is the controller's as `MovementController::SetAppearanceType` (0x00A63D10, from
+    /// `CCCreature::BuildModel` 0x006BDC70) keeps it: answers whether it differs from the last built (a shape taken), for
+    /// which the caller stops the controller hard ([`stop_controller_hard`]); a figure of the same row (other weapons in hand, a
+    /// cut's clothes) walks on.
+    pub fn refigure(&mut self, figure: Performer) -> bool {
+        let changed = figure.appearance_row != self.appearance_row;
+        self.appearance_row = figure.appearance_row;
         self.pause = figure.pause;
         // The trees' order is the creature's (SetCombatTrees was asked of it), not the figure's.
         let combat_trees = self.clips.combat_trees();
@@ -1198,6 +1216,7 @@ impl Performer {
         self.upper = None;
         // The new figure's weapons hang sheathed: `hang_weapons` hangs them by the creature's hands again.
         self.hung = (false, false);
+        changed
     }
 
     /// The next of a small generator (xorshift), for the picks the engine makes with rand().
@@ -1909,6 +1928,32 @@ mod run_tests {
         assert_eq!(performer.current_row(Some(pause)), Some(1));
         assert_eq!(performer.current_row(Some(hit)), Some(103));
         assert_eq!(performer.current_row(Some(walk)), Some(103));
+    }
+
+    /// `MovementController::SetAppearanceType` (0x00A63D10): a figure built again of the same appearance row (other weapons in
+    /// hand, a cut's clothes) keeps the walk; one of another row (a shape taken) asks the hard stop (`HardStop` 0x00A63AF0),
+    /// which leaves the controller idle with no path.
+    #[test]
+    fn only_a_new_appearance_row_stops_the_walk() {
+        let figure = |row| {
+            let mut p = Performer::new(AnimationNodeIndex::new(0), HashMap::default());
+            p.appearance_row = row;
+            p
+        };
+        let mut performer = figure(1);
+        assert!(!performer.refigure(figure(1)), "the same row walks on");
+        assert!(performer.refigure(figure(9)), "a shape taken stops the walk");
+        assert!(!performer.refigure(figure(9)), "the row is kept for the next build");
+        let mut walker = crate::world::level::Walker {
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            motion: crate::movement::transition::Motion::Moving,
+            ..Default::default()
+        };
+        performer.moving = true;
+        stop_controller_hard(&mut performer, &mut walker);
+        assert!(!performer.moving && !walker.is_walking());
+        assert_eq!(walker.motion, crate::movement::transition::Motion::Idle);
     }
 }
 
