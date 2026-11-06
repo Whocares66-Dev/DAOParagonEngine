@@ -8,22 +8,22 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 
 | Subsystem | Functions | Leads | Named | Read | Reconciled | Ported | Decision | Where | Why |
 |---|---:|---:|---:|---:|---:|---:|---|---|---|
-| Rendering | 3855 | 127 | 3854 | 3183 | 3019 | 412 | partial | render_path.rs, material.rs, shaders/, frame.rs, grade.rs; #25 #26 #32 | Bevy draws; the game's shader families are ported one by one for the vanilla path, Direct3D 9's plumbing is not needed |
-| Game | 2331 | 165 | 2331 | 2123 | 1569 | 911 | partial | crates/core; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
-| GUI | 2083 | 40 | 2083 | 1803 | 1548 | 261 | deferred | #19 | the user: UI later; the game's GUI is Scaleform movies driven by these |
+| Rendering | 3855 | 127 | 3854 | 3183 | 3019 | 432 | partial | render_path.rs, material.rs, shaders/, frame.rs, grade.rs; #25 #26 #32 | Bevy draws; the game's shader families are ported one by one for the vanilla path, Direct3D 9's plumbing is not needed |
+| Game | 2331 | 165 | 2331 | 2123 | 1569 | 1083 | partial | crates/core; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
+| GUI | 2083 | 40 | 2083 | 1803 | 1548 | 263 | deferred | #19 | the user: UI later; the game's GUI is Scaleform movies driven by these |
 | Messaging | 1946 | 0 | 1946 | 191 | 148 | 14 | partial | crates/core (events, commands); #12 #13 | the engine's messages between its client and server halves are what the scripts' events and commands stand on; Paragon has one world, so only what the messages do is needed |
-| Scripting | 1078 | 0 | 1078 | 838 | 77 | 317 | partial | crates/core; #11 #27 | the machine answers all 676 functions; the handlers are being read and checked group by group |
+| Scripting | 1078 | 0 | 1078 | 838 | 77 | 368 | partial | crates/core; #11 #27 | the machine answers all 676 functions; the handlers are being read and checked group by group |
 | Data | 960 | 0 | 960 | 70 | 35 | 3 | partial | DAOLib core | the game's formats, read by DAOLib's core, which Paragon links |
-| Core | 818 | 0 | 818 | 390 | 269 | 78 | replaced | Rust and Bevy | threads, memory, strings and containers of the engine's own |
-| unknown | 758 | 0 | 758 | 607 | 510 | 78 | to sort |  | placed by nothing without guessing (addr-lib-agent) |
+| Core | 818 | 0 | 818 | 391 | 269 | 83 | replaced | Rust and Bevy | threads, memory, strings and containers of the engine's own |
+| unknown | 758 | 0 | 758 | 607 | 510 | 81 | to sort |  | placed by nothing without guessing (addr-lib-agent) |
 | Physics | 742 | 5 | 742 | 162 | 67 | 34 | partial | ground.rs; native/physx_queries.cpp; #306; #21 (perception) | DAOLib reads the assets; CPU PhysX 5.9.1 supplies queries, BVHs and the default SDK capsule controller; DAO displacement wrapper and optional Rust comparison controller remain |
-| World | 713 | 71 | 713 | 373 | 195 | 163 | partial | level.rs, area.rs, transition.rs; #18 | areas, rooms, objects and their transitions |
-| Animation | 584 | 37 | 584 | 323 | 244 | 136 | partial | anim.rs, level.rs; #33 | clips by blend tree; draw and sheathe, clip events, faces and the overlay tree not yet |
+| World | 713 | 71 | 713 | 373 | 195 | 194 | partial | level.rs, area.rs, transition.rs; #18 | areas, rooms, objects and their transitions |
+| Animation | 584 | 37 | 584 | 323 | 244 | 147 | partial | anim.rs, level.rs; #33 | clips by blend tree; draw and sheathe, clip events, faces and the overlay tree not yet |
 | Resources | 573 | 46 | 573 | 181 | 115 | 21 | replaced | DAOLib core's index | the archives and the override order, read by core |
-| GameModes | 560 | 18 | 560 | 431 | 343 | 151 | partial | scripting.rs, dialogue.rs | explore, combat, conversation and cutscene modes as the scripts set them |
-| AI | 411 | 24 | 411 | 319 | 150 | 152 | partial | crates/core; #21 | the AI is mostly scripts; what the engine adds is to read |
+| GameModes | 560 | 18 | 560 | 431 | 343 | 178 | partial | scripting.rs, dialogue.rs | explore, combat, conversation and cutscene modes as the scripts set them |
+| AI | 411 | 24 | 411 | 319 | 150 | 160 | partial | crates/core; #21 | the AI is mostly scripts; what the engine adds is to read |
 | Conversation | 387 | 31 | 387 | 386 | 368 | 140 | partial | dialogue.rs; #15 #29 | conversations played from the .dlg; line cuts and stage cameras not yet |
-| App | 350 | 42 | 350 | 170 | 98 | 44 | replaced | Bevy's App | the application's loop, window and options |
+| App | 350 | 42 | 350 | 170 | 98 | 46 | replaced | Bevy's App | the application's loop, window and options |
 | Online | 309 | 47 | 309 | 99 | 88 | 4 | not needed |  | EA's online services (DLC store, accounts, telemetry); Paragon reads the player's installed content |
 | Audio | 244 | 19 | 244 | 237 | 126 | 11 | partial | audio/; #30; DAOLib #191 #192 | the banks (.fsb) and projects (.fev) read by core, played in Rust: music, ambience, creature and effect sounds, voice, ducking, occlusion |
 | Input | 195 | 24 | 195 | 159 | 85 | 63 | partial | camera.rs, walk.rs, interact.rs | clicks, the explore camera's keys and wheel |
