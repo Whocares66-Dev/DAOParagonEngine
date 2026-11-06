@@ -4,10 +4,12 @@ gog,decision,note
 0x004017d0,not-needed,"Eclipse::DAThreadManager::Initialize: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x00401b90,not-needed,"wmemset: Container, registry or hash helper; Rust's std collections replace it."
 0x00401bd0,replaced,"EclipseGame::RequestExit: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00401c50,not-needed,"ECFileAccess::DirectoryEntry::DirectoryEntry: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x00401c70,not-needed,"Multithreading::Task::RunInline: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x00401c90,replaced,"LocString::~LocString: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x00401e90,replaced,"LocString::operator=: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x00401f30,replaced,"EclipseGame::Get: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00402100,replaced,Resources::LoadCoreRimFiles: loads the core RIMs at priority 100004; core Index holds the data RIMs from that priority (DAOLib dev/FILES.md).
 0x004021c0,replaced,"Resources::AreCoreRimFilesLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004025b0,replaced,"EclipseGame::DispatchInput: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x004027c0,replaced,"EclipseGame::GetClientRect: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
@@ -19,6 +21,7 @@ gog,decision,note
 0x00402a20,not-needed,"`vector constructor iterator': Container, registry or hash helper; Rust's std collections replace it."
 0x00402c30,replaced,"Input::DeviceStates::Get: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x00402ca0,replaced,"EclipseGame::Get: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00402ce0,replaced,"AddInsManager::LoadAddInsXml: read as core install::Index reads Settings/AddIns.xml (daolib-sys Index::build, add-in order by Priority, AddInOrder.h)."
 0x004031f0,replaced,"EclipseGame::Shutdown: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x00403260,not-needed,"Stub::ReturnEmptyWString: Entry point, folded stub or thunk."
 0x00403e30,replaced,"EclipseGame::Restart: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
@@ -32,6 +35,7 @@ gog,decision,note
 0x00409ea0,replaced,"ECFileAccess::FindLanguageEntry: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x0040dcb0,replaced,"EclipseGame::EclipseGame: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x0040df70,replaced,"EclipseGame::Create: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x0040dff0,replaced,"ECResMan::SetUpSources: the fixed folder sources (WRITE_OVERRIDE 0, OVERRIDE 1, LOCALE 100001, ENV 100002, PATCH 100000, DATA 100005, AUDIO_VO 100006, AUDIO_SOUND 100008; texture quality via 0x00459060) are core install::Index priorities (DAOLib dev/FILES.md); Paragon passes the texture quality (daolib-sys set_texture_quality). The LOCALE: language comes from the options (+0x118): Paragon always builds with en-us (gap, see the report)."
 0x0040e850,replaced,"EclipseGame::Initialize: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x0040f000,replaced,"EclipseGame::SetUpFileAliases: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x00410d30,replaced,"EclipseGame::Run: command line, aliases, log, then the thread manager runs InitializeTask and ShutdownTask; Bevy's App::run and main.rs replace it (the one rule, the command line and ini, is main.rs's)."
@@ -561,6 +565,7 @@ gog,decision,note
 0x00472580,not-needed,Renderer::StripHashComment: Text and container helper of the submission queue's configuration parsing; the draw lists are Bevy's phases.
 0x004725f0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
 0x00472670,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x004727e0,not-needed,XMLParser2::IBuilder::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00472800,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
 0x00472850,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
 0x00472870,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
@@ -692,10 +697,14 @@ gog,decision,note
 0x00492ac0,replaced,"ECBase::ECDynArray<OnlineRec68>::RemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00492b80,replaced,"ECBase::ECDynArray<OnlineRec48>::RemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00494400,not-needed,"LockerManager::QueueUpload: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x00495990,not-needed,ECFileAccess::JPGFileAccess::~JPGFileAccess: destructor or thunk; Rust drops it.
+0x00495a30,not-needed,ECFileAccess::JPGFileAccess::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00497360,not-needed,"Offer::Offer: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00497460,not-needed,"Offer::~Offer: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00497560,not-needed,"AddInItem::HasFlag: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00497570,not-needed,"AddInItem::CheckGameVersion: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x00497670,replaced,"OfferManager::AddOfferSource: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
+0x00497a30,replaced,"OfferManager::ReleaseOfferSource: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
 0x00497b60,not-needed,"OfferManager::GetOfferList: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00498130,not-needed,"Offer::ParseDate: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00498440,replaced,"ECBase::ECDynArray<Offer>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -849,17 +858,29 @@ gog,decision,note
 0x004bbe00,not-needed,"Multithreading::ThreadManager::Get: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004be610,not-needed,"Multithreading::ThreadManager::QueueTask: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004be6a0,not-needed,"Multithreading::ThreadManager::DrainWorkerQueues: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
+0x004be890,replaced,"Resource::Resource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004be8d0,replaced,"Resource::AddReference: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004be8e0,replaced,"Resource::GetReadRequest: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004be950,replaced,"Resource::ReadOnFirstUse: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004bea90,replaced,"Resource::FreeReadRequest: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004beac0,not-needed,Resource::~Resource: destructor or thunk; Rust drops it.
+0x004bebc0,replaced,"Resource::UpdateLoadState: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004becd0,replaced,"Resource::StartLoad: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004bede0,replaced,"Resource::FreeWhenUnused: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004bef40,replaced,"Resource::ReplaceBuffer: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004bf010,replaced,"Resource::DropReference: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004bf030,replaced,"Resource::AttachMemory: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004bf060,replaced,"Resource::GetBuffer: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004bf090,not-needed,swprintf: destructor or thunk; Rust drops it.
 0x004bf0b0,not-needed,ECLog::GetChannelName: Logging plumbing; Paragon logs through tracing.
+0x004bf220,not-needed,ECLog::DisableChannel: destructor or thunk; Rust drops it.
 0x004bf790,not-needed,ECLog::WriteEntry: Logging plumbing; Paragon logs through tracing.
 0x004bfa20,not-needed,ECLog::LogNoFlush: Logging plumbing; Paragon logs through tracing.
 0x004bfaa0,not-needed,ECLog::LoadIni: Logging plumbing; Paragon logs through tracing.
 0x004bfd00,not-needed,ECLog::ECLog: Logging plumbing; Paragon logs through tracing.
 0x004bff90,not-needed,EngineServices::GetByte_0xE4: Logging plumbing; Paragon logs through tracing.
 0x004bffd0,not-needed,EngineServices::GetLog: Logging plumbing; Paragon logs through tracing.
+0x004c0010,not-needed,"ECFileAccess::Aliases::Get: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x004c0030,replaced,EngineServices::GetRandomGenerator: the process-wide generator is the Randoms the host hands from world to world (random.rs).
 0x004c0050,not-needed,EngineServices::EngineServices: Logging plumbing; Paragon logs through tracing.
 0x004c0330,not-needed,swprintf_s: Logging plumbing; Paragon logs through tracing.
@@ -875,27 +896,73 @@ gog,decision,note
 0x004c3800,replaced,"String::ToUpperAscii: String helper; Rust's str/String, parse and format replace it."
 0x004c4d00,not-needed,"Multithreading::ScopedLock::ScopedLock: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004c4d50,not-needed,"Multithreading::ScopedLock::Lock: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
+0x004c4de0,not-needed,ECResMan::ReadRequest::ReadRequest: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
 0x004c52e0,replaced,"WorldDatabase::CreateInstance: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004c5360,replaced,"WorldDatabase::DestroyInstance: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004c5380,not-needed,WorldDatabase::Get: global accessor of the world database
+0x004c5390,not-needed,ECResMan::ResMan::Lock: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004c53b0,not-needed,ECResMan::ResMan::Unlock: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004c5400,not-needed,ECResMan::RIMLoadTask::RIMLoadTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004c5430,not-needed,ECResMan::DeleteSourceTask::DeleteSourceTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
 0x004c5450,replaced,"ECResMan::ResMan::ReleaseResource: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004c57a0,replaced,"ECResMan::ResMan::NotifySourceListeners: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c5ab0,replaced,"ECResMan::ResMan::LoadRimTextures: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c5b30,replaced,"StringList::Contains: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004c5ba0,replaced,"ECResMan::ResMan::MakeSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004c5bf0,replaced,"stdext::hash_map<std::wstring,?>::find_pair: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x004c5c80,replaced,"ECResMan::ResMan::FindResource: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004c5fa0,replaced,"ECResMan::ResMan::GetRimLoadState: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004c6090,replaced,"ECResMan::ResMan::GetRimSize: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004c6180,replaced,"ECResMan::ResMan::SetRimState: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004c6270,replaced,"ECResMan::ResMan::IsRimRegistered: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004c6330,replaced,"ECResMan::ResMan::UnindexSourceByType: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004c6410,replaced,"stdext::hash_map<std::wstring,?>::erase: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x004c6490,replaced,"ECResMan::ResMan::SweepClosedSources: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004c65f0,replaced,"ECResMan::ResMan::UnregisterRimsOfSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c6880,replaced,"ECResMan::ResMan::RegisterSourceMaker: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c6920,not-needed,ECResMan::ResMan::RescanDirectorySources: ResMan::RescanDirectorySources: rescans loose-file sources for hot reload (ReloadChangedResources) and runtime DLC install (ApplyInstalledContent); Paragon reads the install once at start.
 0x004c7000,replaced,"stdext::hash_map<std::wstring,?>::hash_map: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x004c7630,replaced,"stdext::hash_map<std::wstring,void*>::operator[]: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004c7700,replaced,"stdext::hash_map<std::wstring,?>::operator[]: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004c77f0,replaced,"ECResMan::RimMap::RimMap: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c7880,replaced,"ECResMan::ResMan::ResMan: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004c7990,replaced,"ECResMan::Manager: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004c7a10,replaced,"ECResMan::ResMan::ReleaseSourceRef: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c7b00,replaced,"ECResMan::ResMan::RegisterRim: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004c7c50,replaced,"ECResMan::ResMan::IndexSourceByType: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004c7ea0,replaced,"ECResMan::ResMan::AddSource: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004c80f0,replaced,"ECResMan::ResMan::ReleaseSource: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004c8190,replaced,"ECResMan::ResMan::FinishRimLoad: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c8330,replaced,"ECResMan::ResMan::ReleaseRim: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c8520,not-needed,ECResMan::RIMLoadTask::Execute: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004c8550,replaced,"ECResMan::ResMan::LoadRim: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004c89d0,not-needed,"ECFileAccess::FileAccess::Tell: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c89f0,not-needed,"ECFileAccess::FileAccess::Seek: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x004c8a30,replaced,"ECFileAccess::FileAccess::Size: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004c8a50,not-needed,"ECFileAccess::FileAccess::Truncate: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c8a70,not-needed,"ECFileAccess::FileAccess::Read: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c8af0,not-needed,"ECFileAccess::FileAccess::Write: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c8b70,not-needed,"ECFileAccess::FileAccess::WriteUtf16Bom: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c8bb0,not-needed,"ECFileAccess::FileAccess::Flush: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c8bd0,not-needed,ECFileAccess::FileAccess::BeginDirectoryWatch: FileAccess::BeginDirectoryWatch: Windows change notification for the hot reload of the override folder; developer feature.
+0x004c8c40,not-needed,ECFileAccess::FileAccess::PollDirectoryChanges: FileAccess::PollDirectoryChanges: polls the directory watch for the hot reload; developer feature.
+0x004c8cc0,not-needed,ECFileAccess::FileAccess::EndDirectoryWatch: FileAccess::EndDirectoryWatch: ends the directory watch; developer feature.
+0x004c8dc0,not-needed,ECFileAccess::FileAccess::~FileAccess: destructor or thunk; Rust drops it.
+0x004c8e10,not-needed,ECFileAccess::FileAccess::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004c8e30,not-needed,"ECFileAccess::DirectoryEntry::operator<: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c8f90,not-needed,"ECFileAccess::RemoveDirectory: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x004c9170,replaced,"ECFileAccess::FileAccess::FileAccess: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004c9300,not-needed,"ECFileAccess::FileAccess::WriteWString: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c97c0,not-needed,"ECFileAccess::FindFiles: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004c9a90,not-needed,"ECFileAccess::FindAllFiles: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x004c9b10,replaced,"ECFileAccess::DeleteTree: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004c9e30,replaced,ECResMan::GetExtensionForType: resource type id to extension; core Erf/Index keep the type table.
+0x004ca590,not-needed,"ECFileAccess::Aliases::Clear: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004ca610,not-needed,"ECFileAccess::Aliases::Clear: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004ca620,not-needed,"ECFileAccess::Aliases::Add: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
+0x004ca710,not-needed,"ECFileAccess::Aliases::Remove: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x004ca780,replaced,"ECFileAccess::Aliases::Path: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004ca8d0,not-needed,"ECFileAccess::Aliases::Find: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x004cafd0,not-needed,"Multithreading::SynchSafeDeleteQueue::Get: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004cb040,not-needed,"Multithreading::SynchSafeDeleteQueue::Add: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004cb2b0,not-needed,"Multithreading::Mutex::Lock: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
@@ -906,9 +973,81 @@ gog,decision,note
 0x004cbcb0,replaced,"Quaternion::Conjugate: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004cbce0,replaced,"Quaternion::GetXAxis: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004cbd80,replaced,"Quaternion::GetZAxis: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x004cc0a0,replaced,"ECResMan::ErfSource::LoadDirectory: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc1b0,replaced,"ECResMan::RIMSource::RequestRead: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc1e0,replaced,"ECResMan::ResourceSource::GetFileName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc230,replaced,"ECResMan::GpuRimName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc2f0,replaced,"ECResMan::IsGpuRimName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc370,replaced,"ECResMan::RIMSource::Inflate: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc430,replaced,"Resource::Resource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc4a0,replaced,"ResourceArray::Copy: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004cc520,replaced,"ResourceArray::CopyBackward: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004cc5a0,replaced,"ECResMan::RIMSource::StartLoad: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc680,replaced,"ECResMan::RIMSource::SetLoadPhase: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc6d0,replaced,"ECResMan::RIMSource::GetLoadPhase: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc710,replaced,"ECResMan::RIMSource::SetManagerState: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc7a0,replaced,"ECResMan::RIMSource::Pump: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc800,replaced,"ECResMan::RIMSource::EndRun: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc830,replaced,"ECResMan::RIMSource::TryBeginRun: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cc920,replaced,"ResourceArray::Fill: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004cc9a0,not-needed,ECResMan::RIMSource::~RIMSource: destructor or thunk; Rust drops it.
 0x004ccae0,not-needed,"Stub::ReturnTwo: Entry point, folded stub or thunk."
+0x004ccaf0,not-needed,ECResMan::RIMSource::`scalar deleting destructor'_at_d0: destructor or thunk; Rust drops it.
+0x004ccb00,replaced,"ECResMan::RIMSource::Close: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ccbe0,replaced,"ECResMan::RIMSource::FinishLoad: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ccdf0,replaced,"ResourceArray::CopyToNew: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004ccee0,not-needed,ECResMan::RIMSource::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004cd610,replaced,"Core::InsertedValue<?>: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004ce190,replaced,"ECResMan::ErfSource::ErfSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004ce240,not-needed,"Stub::ReturnThree: Entry point, folded stub or thunk."
+0x004ce250,not-needed,ECResMan::ErfSource::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004ce270,replaced,"ECResMan::RIMSource::RIMSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ce370,replaced,"ECResMan::RIMSource::Create: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ce3f0,replaced,"stdext::hash_map<std::wstring *,?>::operator[]: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004ce480,replaced,"stdext::hash_map<std::wstring *,?>::erase(first,last): container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004ce540,replaced,"stdext::hash_map<std::wstring *,?>::erase(key): container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004ce5b0,replaced,"ECResMan::RIMSource::ReadBlock: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ce760,replaced,"ECResMan::RIMSource::LoadTextures: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ce8e0,replaced,"ECResMan::RIMSource::AttachBlock: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ce970,replaced,"ECResMan::RIMSource::Run: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ceb90,replaced,"Resource::SetName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cec00,replaced,"ECResMan::DirectorySource::RequestRead: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ced00,replaced,"ECResMan::DirectorySource::ListNames: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cedf0,replaced,"ECResMan::DirectorySource::ReleaseChildren: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004ceea0,replaced,"stdext::hash_map<std::wstring *,?>::iterator::operator*: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004cef10,replaced,"ECResMan::ResourceMap::Find: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cef80,replaced,"ECResMan::ResourceMap::Remove: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cf010,replaced,"ECResMan::DirectorySource::Find: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cf0c0,replaced,"ECResMan::DirectorySource::Remove: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cf110,not-needed,ECResMan::DirectorySource::~DirectorySource: destructor or thunk; Rust drops it.
 0x004cf1b0,replaced,"ECResMan::DirectorySource::GetSortRank: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004cf500,not-needed,ECResMan::DirectorySource::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004cf690,replaced,"ECResMan::DirectorySource::Scan: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cfb80,replaced,"ECResMan::DirectorySource::Rescan: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cfc40,replaced,"ECResMan::DirectorySource::DirectorySource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cfd90,replaced,"ECResMan::DirectorySource::Reindex: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004cfdd0,replaced,"ECResMan::DirectorySource::Empty: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d0030,replaced,"ECResMan::ResourceMap::Add: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d0060,replaced,"ECResMan::TypeList::AddUnique: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004d00c0,replaced,"ECResMan::DirectorySource::CreateLoose: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d0150,replaced,"ECResMan::DirectorySource::CreateTree: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d01e0,replaced,"ECResMan::DirectorySource::Add: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d03d0,replaced,"ECResMan::ErfSource::ReadHeader: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d0790,not-needed,"ECResMan::ErfSource::Decrypt: deciphers an ERF V2.2 directory; local-only by policy, core reads plain copies of those archives (install::Options::archiveCopies)."
+0x004d0800,replaced,"ECResMan::ErfSource::OpenFile: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d0930,replaced,"ECResMan::ErfSource::RequestRead: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d09d0,not-needed,"ECResMan::ErfSource::SetKeyFromPassword: deciphers an ERF V2.2 directory; local-only by policy, core reads plain copies of those archives (install::Options::archiveCopies)."
+0x004d0ad0,replaced,"stdext::hash_map<std::wstring *,?>::iterator::operator--: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004d0b30,replaced,"stdext::hash_map<std::wstring *,?>::erase(iterator): container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004d0bb0,not-needed,ECResMan::ErfSource::~ErfSource: destructor or thunk; Rust drops it.
+0x004d0c80,replaced,"ResourceArray::Clear: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004d0d70,replaced,"ECResMan::ErfSource::Empty: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d0ec0,replaced,"ECResMan::ErfSource::Close: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d1040,replaced,"ECResMan::ErfSource::ReadDirectory: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d16b0,replaced,"ECResMan::ErfSource::LoadDirectory: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d1780,replaced,"ECResMan::ErfSource::Add: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d19d0,replaced,"ECResMan::ErfSource::ErfSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d1b00,replaced,"ECResMan::ErfSource::Create: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004d1b80,replaced,"LocString::Reset: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004d1bb0,replaced,"LocString::SetText: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004d1bd0,replaced,"LocString::LocString: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
@@ -950,10 +1089,24 @@ gog,decision,note
 0x004d5360,replaced,"Gff4::ImageView::GetRootStructReader: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004d53a0,replaced,"Gff4::ImageView::GetTemplateView: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004d54d0,replaced,"Gff4::StructReader::GetTemplateView: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x004d5530,replaced,"Resources::State: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d5540,replaced,"Resources::LockSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d5570,replaced,"Resources::UnlockSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d55a0,replaced,"Resources::GetSourceName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d5630,replaced,"Resources::SourceIsRim: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d56d0,replaced,"Resources::Data: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d57b0,replaced,"Resources::Size: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d57d0,replaced,"Resources::GetName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004d5860,replaced,"Resources::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004d5890,replaced,"Resources::Release: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d58a0,replaced,"Resources::Assign: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d58e0,replaced,"Resources::Resources_copy: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d5900,replaced,"Resources::operator=: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004d5920,not-needed,"WorldDatabase::IdPool::IdPool: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x004d5950,replaced,"WorldDatabase::AddObjectRef: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004d5960,replaced,"Resources::WaitLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004d5a50,replaced,"Resources::FindNoWait: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004d5a90,replaced,"Resources::FindFast: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004d5eb0,replaced,WorldDatabase::FindObject: World::get over a HashMap (the proxy's reference count is Rust's ownership)
 0x004d5f00,replaced,WorldDatabase::GetObjectIds: World::ids
 0x004d6570,not-needed,WorldDatabase::DefineSaveStruct: declares the save struct of the id pools (DAOLib's writer owns the schema)
@@ -995,8 +1148,13 @@ gog,decision,note
 0x004df570,not-needed,"Stub::ZeroDwords_4_8: Entry point, folded stub or thunk."
 0x004df580,replaced,"GdaStore::FindTable: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004df670,not-needed,"Stub::ListFrontOrDefault: Entry point, folded stub or thunk."
+0x004df870,replaced,"GdaStore::DeleteNamedTables: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004df940,replaced,"GdaStore::DeleteIndexedTables: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004dfa60,replaced,"ECResMan::NameList::NameList: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004dfae0,not-needed,ECResMan::NameList::~NameList: destructor or thunk; Rust drops it.
 0x004e0590,replaced,"GdaStore::FindTableByName: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004e0690,replaced,"GdaStore::BuildTable: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004e0a90,replaced,"GdaStore::GdaStore: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004e0b30,replaced,"GdaStore::~GdaStore: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004e0bf0,replaced,"GdaStore::Load: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004e0ea0,replaced,"GdaStore::LoadEnvironmentTables: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
@@ -1004,23 +1162,83 @@ gog,decision,note
 0x004e11f0,replaced,"TwoDimArrayCache::AddReference: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004e1210,replaced,"TwoDimArrayCache::ReleaseReference: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004e13d0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x004e29c0,not-needed,ECFileAccess::JPGFileAccess::PatchExifTemplate: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
+0x004e2a10,not-needed,ECFileAccess::JPGFileAccess::ReadExifSoftwareTag: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
 0x004e2ac0,not-needed,"OnlineFeatures::QueueLockerUpload: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x004e2b70,not-needed,ECFileAccess::JPGFileAccess::SerializeScreenshotInfo: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
+0x004e2d30,not-needed,ECFileAccess::JPGFileAccess::WriteExif: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
 0x004e2f30,not-needed,"ECFileAccess::JPGFileAccess::WriteExifIfAny: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x004e3030,not-needed,"PostScreenshotToOnlineFeatures: uploads a screenshot to the online locker service, which is gone"
+0x004e3280,not-needed,ECFileAccess::JPGFileAccess::ParseScreenshotInfo: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
+0x004e34c0,not-needed,ECFileAccess::JPGFileAccess::ReadExifMakerNote: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
 0x004e3590,not-needed,"ECFileAccess::JPGFileAccess::ReadExifIfd: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
+0x004e3620,not-needed,ECFileAccess::JPGFileAccess::ReadExifBlock: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
+0x004e3670,not-needed,ECFileAccess::JPGFileAccess::ReadExif: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
 0x004e3700,not-needed,"ECFileAccess::JPGFileAccess::JPGFileAccess: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x004e4220,replaced,"Resources::Release`adjustor{4}': Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004e4430,replaced,Gff4::StructReader::ReadDwordById: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
+0x004e45d0,replaced,"TlkFile::TlkFile: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e46e0,replaced,"TlkFile::Create: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e47f0,replaced,"TlkFile::FindString: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
 0x004e4990,replaced,"CTlkTable::GetString: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004e4b10,replaced,"CTlkTable::EraseVectorElementAt<CTlkTable::TlkEntry>: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e4bd0,replaced,"CTlkTable::UnloadFile: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e4ca0,not-needed,CTlkTable::~CTlkTable: destructor or thunk; Rust drops it.
 0x004e4d90,replaced,"CTlkTable::GetClassInfo: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004e4dd0,not-needed,CTlkTable::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004e4e50,replaced,"CTlkTable::HandleMessage_RimUnloadedMessage: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e5160,replaced,"CTlkTable::RegisterHandler_RimUnloadedMessage: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e5210,not-needed,CTlkTable::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004e56e0,replaced,"CTlkTable::InsertVectorElementAt<CTlkTable::TlkEntry>: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e5770,replaced,"CTlkTable::HandleMessage_RimLoadedMessage: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e5810,replaced,"CTlkTable::LoadFile: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e5a80,replaced,"CTlkTable::LoadTables: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
 0x004e5cf0,replaced,"CTlkTable::SetGender: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004e5e40,replaced,"CTlkTable::RegisterHandler_RimLoadedMessage: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e5ef0,replaced,"CTlkTable::CTlkTable_copy: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e5f70,replaced,"CTlkTable::Clone: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e5fe0,replaced,"CTlkTable::RegisterMessageHandlers: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e6000,replaced,"CTlkTable::RegisterClass: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e6060,replaced,"CTlkTable::CTlkTable: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
 0x004e6110,not-needed,"Multithreading::Event::Reset: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004e6120,not-needed,"Multithreading::Event::Wait: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004e64d0,not-needed,"Multithreading::Semaphore::Semaphore: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
+0x004e6550,not-needed,Resource::ReplaceBufferIfValid: swaps a resource buffer on reload; Paragon reads bytes by value.
+0x004e6580,replaced,"ECResMan::ResourceSource::Lock: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e65a0,replaced,"ECResMan::ResourceSource::Unlock: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e65b0,replaced,"ECResMan::ResourceSource::AddReference: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e65d0,replaced,"ECResMan::ResourceSource::RemoveReference: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e6600,replaced,"ECResMan::ResourceSource::GetReferenceCount: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004e6660,replaced,"ECResMan::ResourceSource::ComesBefore: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004e66d0,replaced,"ECResMan::NameList::Contains: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004e6740,replaced,"ECResMan::ResourceSource::Close: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e6880,replaced,"ECResMan::ResourceSource::Find: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e6a60,replaced,"ECResMan::NameList::Splice: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x004e6a90,replaced,"ECResMan::ResourceSource::ListNames: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e6c50,replaced,"ECResMan::ResourceSource::ResourceSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e6d10,not-needed,ECResMan::ResourceSource::~ResourceSource: destructor or thunk; Rust drops it.
+0x004e6e30,not-needed,ECResMan::ResourceSource::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004e6ee0,not-needed,ECResMan::GetFileExtension: the text after the last dot; Rust Path::extension.
+0x004e6f30,replaced,"Resource::FindProcessor: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004e6fc0,replaced,"Resource::RegisterProcessor: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004e7250,replaced,RandomGenerator::GenerateEntropyString: GenerateEntropyString: seeds from the system's entropy; random.rs from_entropy takes the operating system's (cites 0x004E7510).
 0x004e7490,replaced,RandomGenerator::AddSystemEntropy: AddSystemEntropy: folds the performance counter and system record into the seed; random.rs from_entropy takes the operating system's.
+0x004e9ae0,replaced,"Compression::ZlibUncompress: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x004e9b20,not-needed,ECResMan::ReadRequestTask::ReadRequestTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004e9b90,not-needed,ECResMan::ReadRequestTask::~ReadRequestTask: destructor or thunk; Rust drops it.
+0x004e9bf0,not-needed,ECResMan::ReadRequestTask::Init: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004e9c20,not-needed,ECResMan::ReadRequestTask::InitWithPath: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004e9c90,not-needed,ECResMan::ReadRequestTask::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004e9cb0,not-needed,ECResMan::TaskPool::Release: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004e9dd0,not-needed,ECResMan::TaskPool::ReleaseAll: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
 0x004e9e20,replaced,"ECResMan::ReadRequestTask::Execute: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004e9fd0,not-needed,ECResMan::TaskPool::~TaskPool: destructor or thunk; Rust drops it.
+0x004ea080,not-needed,ECResMan::TaskPool::Grow: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004ea130,not-needed,ECResMan::TaskPool::Acquire: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004ea220,not-needed,ECResMan::TaskPool::TaskPool: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004ea2b0,not-needed,ECResMan::TaskPool::NewReadRequestTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004ea310,not-needed,ECResMan::ReadRequestTask::CreateForFile: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x004ea350,not-needed,ECResMan::ReadRequestTask::CreateForPath: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
 0x004eadf0,replaced,"Math::Vector4f::DistanceSquaredXY: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004eb9f0,not-needed,"EC::WDObject::WDObject: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x004eba10,not-needed,"EC::WDObject::~WDObject: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -1033,19 +1251,92 @@ gog,decision,note
 0x004ebad0,replaced,"EC::WDObject::IsIdLessThan: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004ebb00,not-needed,"EC::WDObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x004ebb20,not-needed,"EC::GameObjectProxy::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x004ebb60,replaced,"M2DA::ClearCounts: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004ebb70,replaced,"C2DASource::GetStringByRowIndex: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004ebbb0,replaced,"C2DASource::GetFloatByRowIndex: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ebbf0,replaced,"C2DASource::FindRowAndColumn: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ebc50,replaced,"M2DA::GetCellTypeByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ebca0,replaced,Gff4::ReadStringAt: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
+0x004ebcf0,replaced,Gff4::ReadDwordAt: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
+0x004ebd00,replaced,Gff4::ReadWString: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
+0x004ebd30,replaced,Gff4::ReadFloat: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
+0x004ebd40,replaced,Gff4::ReadByte: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
+0x004ebd50,replaced,"C2DASource::C2DASource: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ebd60,not-needed,C2DASource::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004ebd80,replaced,"M2DA::GetStringByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ebdd0,replaced,"M2DA::GetFloatByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ebe20,replaced,"M2DA::GetIntByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ebe70,replaced,"M2DA::GetBoolByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ec0e0,replaced,"M2DA::FindColumn: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004ec130,replaced,"M2DA::FindRow: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004ec250,replaced,"M2DA::GetStringByIndices: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ec370,replaced,"M2DA::GetFloatByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004ec420,replaced,"M2DA::GetIntByIndices: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ec4d0,replaced,"M2DA::GetBoolByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ec580,replaced,"M2DA::GetCellTypeByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ec7a0,replaced,"M2DA::M2DA: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ec830,replaced,"M2DA::M2DA: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ec8c0,replaced,"M2DA::Clear: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ec900,replaced,"M2DA::Reset: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004ec910,replaced,"M2DA::InsertRowForId: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ecaf0,not-needed,M2DA::~M2DA: destructor or thunk; Rust drops it.
 0x004ecb60,replaced,"M2DA::AddPart: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ecbb0,replaced,"M2DA::AddPartFromResource: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ecc70,not-needed,M2DA::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x004ecc90,replaced,"M2DA::AddMatchingParts: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004ecd50,replaced,"C2DASource::GetIntByRowIndex: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ecd90,replaced,"C2DASource::GetBoolByRowIndex: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ecdd0,replaced,"G2DA::FreeImage: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ece00,replaced,"G2DA::Release: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ece30,replaced,"G2DA::FindRowAndColumn: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ece80,replaced,"G2DA::GetCellTypeByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004eced0,replaced,"G2DA::G2DA: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004ecf60,replaced,"G2DA::IsLoaded: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ecf70,replaced,"G2DA::GetColumnCount: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ecf80,not-needed,G2DA::~G2DA: destructor or thunk; Rust drops it.
+0x004ecff0,replaced,"G2DA::Reset: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ed000,replaced,"G2DA::GetStringByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ed050,replaced,"G2DA::GetFloatByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ed0a0,replaced,"G2DA::GetIntByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ed0f0,replaced,"G2DA::GetBoolByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ed140,not-needed,G2DA::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x004ed160,replaced,"G2DA::FindColumn: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ed250,replaced,"G2DA::FindRow: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004ed340,replaced,"G2DA::Load: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ed4e0,replaced,"G2DA::GetStringByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ed620,replaced,"G2DA::GetFloatByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004ed6f0,replaced,"G2DA::GetIntByIndices: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004ed7c0,replaced,"G2DA::GetBoolByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ed8a0,replaced,"G2DA::GetRowStruct: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x004ed970,replaced,"G2DA::GetCellTypeByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x004edba0,replaced,"G2DA::NumberRows: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004eeed0,not-needed,"CBWCXor::SetKey: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004eeef0,not-needed,"CBWCXor::SetState: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004eef40,not-needed,"CBWCXor::GetStateSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004eef60,not-needed,"CBWCXor::GetState: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004eef80,not-needed,"CBWCXor::Encrypt: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004eefe0,not-needed,"CBWCXor::EncryptInPlace: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004ef040,not-needed,"CBWCXor::GetEncryptedSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004ef060,not-needed,"CBWCXor::CBWCXor: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004ef090,not-needed,"CBWCBlowFish::Block::Block: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004ef0b0,not-needed,"CBWCBlowFish::State::State: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004ef110,not-needed,"CBWCBlowFish::CBWCBlowFish: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004ef140,not-needed,"CBWCBlowFish::InitTables: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f1df0,not-needed,"CBWCBlowFish::SetState: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f1e20,not-needed,"CBWCBlowFish::GetStateSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f1e40,not-needed,"CBWCBlowFish::GetState: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f1e60,not-needed,"CBWCBlowFish::LoadBlock: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f1eb0,not-needed,"CBWCBlowFish::GetEncryptedSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f1ee0,not-needed,"CBWCBlowFish::GetDecryptedSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f1f00,not-needed,"CBWCBlowFish::F: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f1f60,not-needed,"CBWCBlowFish::EncryptBlock: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f2030,not-needed,"CBWCBlowFish::DecryptBlock: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f2100,not-needed,"CBWCBlowFish::StoreBlock: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f2150,not-needed,"CBWCBlowFish::Encrypt: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f21f0,not-needed,"CBWCBlowFish::EncryptInPlace: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f2280,not-needed,"CBWCBlowFish::Decrypt: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f2320,not-needed,"CBWCBlowFish::DecryptInPlace: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
+0x004f23b0,not-needed,"CBWCBlowFish::SetKey: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
 0x004f2510,replaced,"the instance's draw categories (class mask): core sub::CategoryMask over the definition's classes, in daolib_sys::Materials::draw_group"
 0x004f2530,not-needed,Renderer::ShaderControlBooleans::GetData: shader constant staging and D3D9 vertex stream lists; Bevy bind groups and vertex buffer layouts replace them
 0x004f2550,not-needed,Renderer::ShaderControlBooleans::SetBoolean: shader constant staging and D3D9 vertex stream lists; Bevy bind groups and vertex buffer layouts replace them
@@ -2923,6 +3214,7 @@ gog,decision,note
 0x0057f780,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x0057f7f0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x0057f910,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057f970,replaced,"XMLParser2::IBuilder::IBuilder: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
 0x0057f980,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0057f9b0,replaced,"Gff4::FlatRef::GetFieldRefById: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
 0x0057fa10,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
@@ -3052,6 +3344,7 @@ gog,decision,note
 0x00587c30,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
 0x00587cd0,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
 0x00587cf0,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
+0x00587d30,replaced,Gff4::ListReader::IsValid: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x00587d50,not-needed,"constructor, copy or assignment: plumbing"
 0x00587db0,not-needed,destructor: Rust ownership
 0x00587e10,not-needed,destructor: Rust ownership
@@ -3154,6 +3447,8 @@ gog,decision,note
 0x00596820,replaced,"GraphicsStructures::ModelHierarchyReader::FinishOwnBlueprint: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x00596830,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x005968b0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596940,replaced,"XML_Document_Node::GetName: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00596960,replaced,"XML_Document_Node::GetText: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
 0x00596980,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x00596aa0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x00596ac0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
@@ -3504,6 +3799,15 @@ gog,decision,note
 0x005b47f0,not-needed,"GraphicsStructures::ParseFloatsText: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005b48a0,not-needed,"GraphicsStructures::ReadXMLStreamData: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005b4d80,not-needed,"Stub::SetByteArg3Zero_ReturnTrue_12: Entry point, folded stub or thunk."
+0x005b4f70,replaced,"XML_Document_Node::AppendText: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x005b5270,replaced,"XML_Document_Node::GetAttribute: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x005b52f0,replaced,"XML_Document_Node::HasDescendant: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x005b5430,not-needed,XML_Document_Node::~XML_Document_Node: destructor or thunk; Rust drops it.
+0x005b5900,not-needed,XML_Document_Node::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x005b59e0,replaced,"XML_Document_Node::XML_Document_Node: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x005b5b10,replaced,"XML_Document_Node::AddAttribute: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x005b5b80,replaced,"XML_Document_Node::SetAttributes: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x005b5bf0,replaced,"XML_Document_Node::AddChild: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
 0x005b5cc0,not-needed,GraphicsStructures::ObjectNodeUsePoint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
 0x005b5d00,not-needed,GraphicsStructures::ObjectNodeBone::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
 0x005b5d40,replaced,GraphicsStructures::ObjectNodeBone::UpdateWorldTransform: skinning is Bevy's: the bone entity's GlobalTransform times its inverse bind pose
@@ -3551,7 +3855,10 @@ gog,decision,note
 0x005ca1b0,not-needed,"EC::ChunkManager::Update: per-frame chunk streaming, room states and the loading pause"
 0x005ca570,not-needed,"EC::ChunkManager::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005ca590,replaced,EC::ChunkManager::LoadStatic: world/level.rs loads the level's static parts
+0x005caa60,replaced,"stdext::hash_map<unsigned int,?>::count: container (hash map, list, array): HashMap, Vec and slices replace it."
+0x005cb360,replaced,"IdMap<std::wstring>::Insert: container (hash map, list, array): HashMap, Vec and slices replace it."
 0x005cb4f0,replaced,"GdaTables::LoadAnimNames: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x005cb690,replaced,"GdaTables::ClearAnimNames: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x005cb830,not-needed,"ILayoutPolicy::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005cb850,replaced,"CFixedPolicy::Decide: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005cb860,not-needed,chunk-streaming layout policy's Decide: the threshold table's layout by distance to the camera; Paragon loads an area whole
@@ -3669,6 +3976,8 @@ gog,decision,note
 0x005d3f80,not-needed,"EC::IndoorStreamPolicy::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d3fa0,replaced,"EC::IndoorStreamPolicy::Decide: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d4540,not-needed,"Stub::ReturnOne_16: Entry point, folded stub or thunk."
+0x005d4550,replaced,"Resources::BuildModulePath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x005d4740,replaced,"Resources::BuildPackagePath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x005d4ab0,not-needed,GameModeData::GameModeData: Constructor.
 0x005d4f20,replaced,"CClientExoApp::SetGUISystem: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5460,replaced,"CClientExoApp::UpdateGUI: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -3684,8 +3993,11 @@ gog,decision,note
 0x005d5c60,replaced,"CClientExoApp::GetWayPointById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5cc0,replaced,"CClientExoApp::GetControlledCreature: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5cd0,replaced,"CClientExoApp::GetControlledCreatureAreaId: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005d5cf0,replaced,"ModuleResourceManager::BuildModuleFolder: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x005d5dd0,replaced,"Resources::BuildPackageFolder: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x005d5e90,replaced,"CClientExoApp::SetGameMode: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5ea0,replaced,"CClientExoApp::GetLoadingData: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005d64e0,replaced,"CTlkTable::CreateGlobal: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
 0x005d6610,replaced,"CClientExoApp::UpdateSoundListener: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d6d10,replaced,RefreshAreaCreatureLightSubsets re-reads every creature's cell light subset after the party is placed; figure_light.rs reads the grid under each figure every frame.
 0x005d6d90,not-needed,"ModuleInfo::ModuleInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -3695,10 +4007,15 @@ gog,decision,note
 0x005d6f90,not-needed,"ModuleInfo::~ModuleInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d7840,replaced,"ModuleInfo::LoadFromCif: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x005d8070,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d8290,not-needed,RIMTreeManager::~RIMTreeManager: destructor or thunk; Rust drops it.
+0x005d8320,not-needed,RIMTreeManager::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x005d95c0,replaced,"CClientExoApp::LoadModule: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da500,replaced,"CClientExoApp::LoadGameFromSlot: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da7b0,replaced,"CClientExoApp::LoadGameFromFile: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005daeb0,replaced,"RIMTreeManager::RIMTreeManager: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x005db6e0,replaced,"ModuleResourceManager::ModuleResourceManager: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x005db760,not-needed,ModuleResourceManager::~ModuleResourceManager: destructor or thunk; Rust drops it.
+0x005db7d0,not-needed,ModuleResourceManager::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x005db7f0,replaced,"CClientExoApp::Initialize: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005dc510,replaced,"CClientExoApp::CClientExoApp: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005dcd00,replaced,"CClientExoApp::RefreshModuleInfoList: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -3710,6 +4027,9 @@ gog,decision,note
 0x005e49c0,replaced,CClientOptions::CopyTabFrom: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs.
 0x005e5f60,replaced,CClientOptions::RevertAll: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs.
 0x005ecb30,replaced,AddInsManager::AddFolderSource: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
+0x005ecf00,replaced,"AddInsManager::ReleaseFolderSource: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
+0x005ed030,replaced,"AddInsManager::SetModuleTalkTable: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
+0x005ef0b0,replaced,"AddInsManager::IsModuleAddInEnabled: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
 0x005ef460,replaced,AddInsManager::MountResources: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f03d0,replaced,"AddInList::WriteToSave: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x005f3240,not-needed,"AddInXmlEntry::AddInXmlEntry: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -3721,12 +4041,18 @@ gog,decision,note
 0x005f5b10,replaced,AddInsManager::ClassifyAddInFiles: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f5f40,replaced,AddInsManager::EnableAddIn: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005fb800,replaced,"ModuleResourceManager::BuildTextureFolders: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x005fbab0,replaced,"ModuleResourceManager::SetCurrentTree: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x005fbb10,not-needed,LoadModuleResourcesTask::LoadModuleResourcesTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
+0x005fbb80,not-needed,LoadModuleResourcesTask::~LoadModuleResourcesTask: destructor or thunk; Rust drops it.
 0x005fbbd0,replaced,"ModuleResourceManager::GetAreaListName: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x005fbbf0,not-needed,LoadModuleResourcesTask::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x005fc140,replaced,"ModuleResourceManager::UnloadModuleResources: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x005fe010,not-needed,LoadModuleResourcesTask::Execute: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
 0x005fe140,replaced,"CCModule::DropAreaList: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005fe170,replaced,"CCModule::CreateAreaList: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005fe230,replaced,"CCModule::LoadAreas: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005fe240,not-needed,"CCModule::GetDebugString: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
+0x005fe2e0,replaced,CResIFO::CResIFO: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x005fe460,replaced,"CCModule::RestoreStateOnAreas: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005fe470,replaced,"CCModule::CurrentArea: the current area is the controlled creature's area (World::enter, hero's area)"
 0x005fe630,replaced,"Gff4::BlockRef::SetVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -3969,6 +4295,7 @@ gog,decision,note
 0x0067a2f0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a350,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a3b0,not-needed,EffectsHolder destructor: memory
+0x0067a4c0,replaced,CResARE::CResARE: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x0067a560,replaced,"CResGFF::~CResGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x0067a5c0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a5e0,not-needed,CCArea::GetClassInfo: class registration (type information for the engine's casts)
@@ -3988,6 +4315,7 @@ gog,decision,note
 0x0067b4b0,replaced,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
 0x0067b4f0,replaced,"KDCreatureTree::RemoveCreature: Removes a creature from the area's kd-tree of creatures (a spatial index for range queries): core's world scans its objects by id, with no tree to maintain."
 0x0067b830,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
+0x0067b900,not-needed,CResGFF::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x0067c010,replaced,"CCArea::FindEventListenerEntry: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067c0d0,replaced,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
 0x0067c130,replaced,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
@@ -4046,6 +4374,7 @@ gog,decision,note
 0x006898d0,not-needed,SEffectsHolder::GetObjectType reads the object's type byte through the mixin; World has one object type
 0x006898e0,not-needed,"Stub::GetDword_0x334: Entry point, folded stub or thunk."
 0x006898f0,not-needed,CCArea::AsEffectsHolder: cast to the effects holder
+0x00689900,replaced,CResGFF::CResGFF: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x006899e0,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006899f0,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00689a00,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -4256,6 +4585,7 @@ gog,decision,note
 0x006f4150,replaced,Journal::AddCodexEntry: Codex::add_entry (world/codex.rs).
 0x006f4d90,replaced,"Convert::StringToUint16: String helper; Rust's str/String, parse and format replace it."
 0x006f4e40,replaced,"Convert::Uint16ToString: String helper; Rust's str/String, parse and format replace it."
+0x006fa260,replaced,CResLST::CResLST: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x006fa660,replaced,CSAreaList::RestoreStateOnAreas: save/savegame.rs restores each area's objects as the save is read
 0x006fa790,replaced,"CSAreaList::GetAreaById: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x006fa8b0,replaced,"CSAreaList::GetAreaByIndex: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
@@ -4414,6 +4744,8 @@ gog,decision,note
 0x00719940,not-needed,the engine class registry: Rust types need none
 0x0071c190,replaced,"ECBase::ECList<?>::GetNext_0xC: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0071d570,replaced,"ECBase::ECDynArray<unsigned int>::`default constructor closure': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00720750,not-needed,ECFileAccess::PNGFileAccess::~PNGFileAccess: destructor or thunk; Rust drops it.
+0x00720760,not-needed,ECFileAccess::PNGFileAccess::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00721940,replaced,"ECBase::ECDynArray<?>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00726b80,replaced,GUI::ResetDynArray: clearing a Vec.
 0x007294f0,replaced,GUI::IntToStaticString: Rust's integer formatting.
@@ -4428,10 +4760,15 @@ gog,decision,note
 0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
 0x00747b70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00748860,replaced,TintFile::GetFileNameFromGdaRow: the creature's tints come from core's Character::Resolve (gda row to .tnt) and convert::tint; no separate row loader
+0x00749590,replaced,"TwoDimArrayCache::DeleteEntries: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x00749600,replaced,"TintFile::Load: convert::tint (crates/convert/src/lib.rs) reads the .tnt's ten labels 14000-14009 with the same defaults (0 for the opacities, 1 for colours)"
 0x007498f0,replaced,TintFile::LoadFromGdaRow: the creature's tints come from core's Character::Resolve (gda row to .tnt) and convert::tint; no separate row loader
 0x007499b0,replaced,TintFile::LoadFromGdaRowAndMerge: the creature's tints come from core's Character::Resolve (gda row to .tnt) and convert::tint; no separate row loader
 0x00749cd0,replaced,"stdext::_Hash::clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00749d10,not-needed,TwoDimArrayCache::~TwoDimArrayCache: destructor or thunk; Rust drops it.
+0x00749da0,not-needed,TwoDimArrayCache::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x0074a230,replaced,"TwoDimArrayCache::Entry::Entry: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
+0x0074a240,not-needed,TwoDimArrayCache::Entry::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x0074bf00,replaced,"ECBase::ECStaticArray<Math::Vector4f>::ECStaticArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0074bf90,replaced,"ECBase::ECStaticArray<Math::Vector4f>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0074d470,replaced,"ECBase::ECStaticArray<Pathfinding::AreaGridEntry*>::DeleteElements: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -5517,6 +5854,7 @@ gog,decision,note
 0x00844640,not-needed,Console::ExecuteFile: The in-game console; not needed.
 0x00844970,not-needed,"Console::Print: NovodeX plumbing with no use here (stream and allocator for the SDK, NXU export of the static physics, error log, remote debugger, debug lines): the PhysX 5 host has its own."
 0x00844d10,not-needed,Console::TemplateConsoleFunc<wchar_t const*(*)(wchar_t const*)>::Create: The in-game console; not needed.
+0x00844eb0,not-needed,EC::PureResourceHelper::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00844ed0,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
 0x00844f10,not-needed,"the singleton's lifetime, device-texture release and memory accounting"
 0x00844f30,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
@@ -5675,6 +6013,18 @@ gog,decision,note
 0x00850bb0,replaced,"FacialAnimation::FacialAnimationPlayer::SeekAnimation: seeks a face animation to a time: the group's start offset is added to the time and the instance plays at that point, then the pose is applied once: creature/face.rs clock and apply systems (face_time in core animation/face.rs)"
 0x008512e0,replaced,"FacialAnimation::FacialAnimationPlayer::Create: makes a face player on a blueprint (an instance, the pose vector sized to the bones, the group and anim names of the first FaceFX animation node): creature/face.rs set_of and its FacePlay"
 0x008514d0,not-needed,"FacialAnimation::FacialAnimationPlayer::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x008514f0,replaced,"XMLParser2::ExpatParser::ExpatParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00851510,not-needed,XMLParser2::ExpatParser::~ExpatParser: destructor or thunk; Rust drops it.
+0x00851520,replaced,"XMLParser2::ExpatParser::Parse: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00851610,replaced,"XMLParser2::IXMLParser::GetExpatParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00851620,replaced,"XMLParser2::IXMLParser::Parse: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00851640,replaced,"XMLParser2::DestroyXMLParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00851660,replaced,"XMLParser2::IXMLParser::IXMLParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00851670,not-needed,XMLParser2::IXMLParser::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x00851690,replaced,"XMLParser2::XMLParser::XMLParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00851710,not-needed,XMLParser2::XMLParser::~XMLParser: destructor or thunk; Rust drops it.
+0x00851740,replaced,"XMLParser2::CreateXMLParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x008517b0,not-needed,XMLParser2::XMLParser::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00851830,replaced,XMLParser2::ExpatParser::CharacterData: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x00851850,replaced,XMLParser2::ExpatParser::EndElement: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x008519d0,replaced,XMLParser2::ExpatParser::CharacterDataHandler: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
@@ -5685,8 +6035,27 @@ gog,decision,note
 0x00851cc0,replaced,XMLParser2::ExpatParser::StartElementHandler: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x00851ce0,replaced,XMLParser2::ExpatParser::Parse: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x00851e00,replaced,"String::EqualsNoCase: String helper; Rust's str/String, parse and format replace it."
+0x00852030,not-needed,XMLParser2::SimpleXMLBuilderHelper::~SimpleXMLBuilderHelper: destructor or thunk; Rust drops it.
+0x00852060,replaced,"XMLParser2::SimpleXMLBuilder::Parse: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00852080,replaced,"XMLParser2::SimpleXMLBuilderHelper::SimpleXMLBuilderHelper: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x008521b0,not-needed,XMLParser2::SimpleXMLBuilderHelper::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x008521d0,not-needed,XMLParser2::SimpleXMLBuilder::~SimpleXMLBuilder: destructor or thunk; Rust drops it.
+0x00852270,not-needed,XMLParser2::SimpleXMLBuilder::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x00852280,replaced,"XMLParser2::SimpleXMLBuilder::EndElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x008522c0,not-needed,XMLParser2::SimpleXMLBuilder::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x008522e0,replaced,XMLParser2::SimpleXMLBuilder::SimpleXMLBuilder: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
+0x00852370,replaced,"XMLParser2::SimpleXMLBuilder::StartElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
 0x008523f0,replaced,XMLParser2::XMLBuilderBase::StartElementCallback: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
+0x00852410,replaced,"XMLParser2::XMLBuilderBase::EndElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00852480,replaced,"XMLParser2::XMLBuilderBase::XMLBuilderBase: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00852530,replaced,"XMLParser2::XMLBuilderBase::Characters: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x008525e0,replaced,"XMLParser2::XMLBuilderBase::StartElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00852730,replaced,"XMLParser3000::XMLNodeBuilder::XMLNodeBuilder: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00852750,replaced,"XMLParser3000::XMLNodeBuilder::AppendText: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x008527e0,replaced,"XMLParser3000::XMLNodeBuilder::EndChildElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x008527f0,replaced,"XMLParser3000::TextBuffer::Release: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
+0x00852820,not-needed,XMLParser3000::XMLNodeBuilder::~XMLNodeBuilder: destructor or thunk; Rust drops it.
+0x00852830,not-needed,XMLParser3000::XMLNodeBuilder::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00865210,not-needed,Graphics::GraphicsCapabilitiesDriverManager::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
 0x00865230,not-needed,"D3DDriver::GetFormatColorBits: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x008652b0,not-needed,"D3DDriver::GetFormatDepthBits: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
@@ -6422,6 +6791,7 @@ gog,decision,note
 0x00a326d0,not-needed,"NameRegistry::FreeTables: Container, registry or hash helper; Rust's std collections replace it."
 0x00a328a0,not-needed,"NameRegistry::~NameRegistry: Container, registry or hash helper; Rust's std collections replace it."
 0x00a36080,replaced,"EC::WorldTimer::DefineSaveStruct: WorldTimer::DefineSaveStruct: the save's schema, which DAOLib core's save reader and writer define (daolib-sys save/write.rs)."
+0x00a36130,not-needed,CResGFF::~CResGFF: destructor or thunk; Rust drops it.
 0x00a361b0,replaced,"CResGFF::GetRootStruct: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a361d0,replaced,"CResGFF::GetStructEntry: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a36200,replaced,"CResGFF::GetFieldDataPtr: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
@@ -6438,12 +6808,14 @@ gog,decision,note
 0x00a36a10,replaced,"CResGFF::GetStructField: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a36a90,replaced,"CResGFF::FindFieldIndex: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a36b90,replaced,"CResGFF::AddField: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
+0x00a36cb0,replaced,CResGFF::GetFieldType: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x00a36cf0,replaced,"CResGFF::GetList: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a36d70,replaced,"CResGFF::GetListCount: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a36dc0,replaced,"CResGFF::GetListElement: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a36e40,replaced,"CResGFF::GetStruct: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a36e90,replaced,"CResGFF::ReadFieldBYTE: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a36f00,replaced,"CResGFF::ReadFieldWORD: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
+0x00a36f70,replaced,CResGFF::ReadFieldSHORT: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 0x00a36fe0,replaced,"CResGFF::ReadFieldDWORD: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a37130,replaced,"CResGFF::ReadFieldCResRef: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a371f0,replaced,"CResGFF::ReadFieldCExoString: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
@@ -6478,6 +6850,8 @@ gog,decision,note
 0x00a38500,not-needed,"PooledList::InsertBefore: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00a38550,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a385b0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a38860,not-needed,CExoGFF::~CExoGFF: destructor or thunk; Rust drops it.
+0x00a388d0,not-needed,CExoGFF::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00a388f0,replaced,"CExoGFF::CExoGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a38a20,replaced,"Math::Vector4f::Add: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00a38b50,replaced,"Resources::Release`adjustor{8}': Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
@@ -6495,8 +6869,11 @@ gog,decision,note
 0x00a39260,replaced,"the root translation: base + scale x rotate(orientation, gob translation(t)): creature/root_motion.rs RootMotion's update"
 0x00a39300,replaced,"AnimClip::GetRootRotation: the root rotation scaled by the controller's yaw factor (yaw, pitch and roll scaled separately), as a quaternion: creature/root_motion.rs applies the gad's orientation with the yaw scale"
 0x00a39430,replaced,"the clip wrapper built from a .gad, taking its start and end translations: GadTotals in creature/root_motion.rs"
+0x00a39560,not-needed,ECFileAccess::PNGFileAccess::BuildCrcTable: PNGFileAccess::BuildCrcTable: CRC table for the PNG chunk writer; no PNG metadata is written.
 0x00a39600,not-needed,"ECFileAccess::PNGFileAccess::ComputeCrc: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x00a39650,not-needed,"ECFileAccess::PNGFileAccess::WriteDescriptionAndEndChunks: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
+0x00a39720,not-needed,ECFileAccess::PNGFileAccess::ReadDescriptionChunk: PNGFileAccess::ReadDescriptionChunk: reads a text chunk of a save screenshot PNG for the save list description; Paragon takes a save's description from the .das itself.
+0x00a39a00,not-needed,ECFileAccess::PNGFileAccess::PNGFileAccess: PNGFileAccess constructor: opens the screenshot PNG and reads its description chunk; Paragon reads PNGs through the image crate.
 0x00a39a80,not-needed,"ECFileAccess::PNGFileAccess::FindTextChunk: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x00a39e20,not-needed,"ECFileAccess::PNGFileAccess::ReadTextChunk: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x00a39f80,not-needed,"ECFileAccess::PNGFileAccess::WriteTextChunk: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
@@ -6599,10 +6976,21 @@ gog,decision,note
 0x00a583f0,replaced,"RIMTreeManager::SendRimLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a58480,replaced,"RIMTreeManager::SendRimUnloaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a58510,replaced,"RIMTree::MakeRimFileName: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x00a58590,replaced,"RIMTree::GetRimPath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x00a587e0,replaced,"RIMTree::AreAllRimsLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x00a588f0,replaced,"RIMTree::Load: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x00a58b00,replaced,"RIMTree::UpdateUnload: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x00a58d40,replaced,"RIMTree::HasNoChildren: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a58d50,replaced,"RIMTreeManager::IsLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a58d70,replaced,"RIMTreeManager::IsLoading: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x00a58e30,replaced,"RIMTree::FindNode: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x00a58f30,replaced,"RIMTreeManager::FindNode: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x00a58fc0,replaced,"RIMTree::AppendChildren: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x00a590c0,replaced,"RIMTreeManager::Update: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x00a59490,replaced,"RIMTree::RIMTree: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x00a59520,not-needed,RIMTree::~RIMTree: destructor or thunk; Rust drops it.
+0x00a595b0,replaced,"RIMTree::CollectDescendants: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x00a59620,replaced,"RIMTreeManager::Unload: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x00a59770,replaced,"RIMTreeManager::RequestLoad: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a59860,replaced,"ECBase::ECDynArray<RIMTree *>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a59980,replaced,"RIMTree::ReadFromStruct: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
@@ -6828,6 +7216,7 @@ gog,decision,note
 0x00ad5fb0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateCrustObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad5fd0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad5fe0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateMergeObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad64b0,not-needed,`dynamic atexit destructor for 'g_moduleResourcesMutex'': destructor or thunk; Rust drops it.
 0x00ad6cf0,not-needed,"`dynamic atexit destructor for 'World::g_raycastResults'': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00ad6f00,not-needed,"`dynamic atexit destructor for 'GameModeDialog::AddResponse::s_continueText'': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00ad8800,not-needed,`dynamic atexit destructor for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
@@ -6845,392 +7234,3 @@ gog,decision,note
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00401c50,not-needed,"ECFileAccess::DirectoryEntry::DirectoryEntry: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x00402100,replaced,Resources::LoadCoreRimFiles: loads the core RIMs at priority 100004; core Index holds the data RIMs from that priority (DAOLib dev/FILES.md).
-0x00402ce0,replaced,"AddInsManager::LoadAddInsXml: read as core install::Index reads Settings/AddIns.xml (daolib-sys Index::build, add-in order by Priority, AddInOrder.h)."
-0x0040dff0,replaced,"ECResMan::SetUpSources: the fixed folder sources (WRITE_OVERRIDE 0, OVERRIDE 1, LOCALE 100001, ENV 100002, PATCH 100000, DATA 100005, AUDIO_VO 100006, AUDIO_SOUND 100008; texture quality via 0x00459060) are core install::Index priorities (DAOLib dev/FILES.md); Paragon passes the texture quality (daolib-sys set_texture_quality). The LOCALE: language comes from the options (+0x118): Paragon always builds with en-us (gap, see the report)."
-0x004727e0,not-needed,XMLParser2::IBuilder::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00495990,not-needed,ECFileAccess::JPGFileAccess::~JPGFileAccess: destructor or thunk; Rust drops it.
-0x00495a30,not-needed,ECFileAccess::JPGFileAccess::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00497670,replaced,"OfferManager::AddOfferSource: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
-0x00497a30,replaced,"OfferManager::ReleaseOfferSource: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
-0x004be890,replaced,"Resource::Resource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004be8e0,replaced,"Resource::GetReadRequest: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004be950,replaced,"Resource::ReadOnFirstUse: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004bea90,replaced,"Resource::FreeReadRequest: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004beac0,not-needed,Resource::~Resource: destructor or thunk; Rust drops it.
-0x004bebc0,replaced,"Resource::UpdateLoadState: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004bef40,replaced,"Resource::ReplaceBuffer: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004bf030,replaced,"Resource::AttachMemory: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004bf060,replaced,"Resource::GetBuffer: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004bf090,not-needed,swprintf: destructor or thunk; Rust drops it.
-0x004bf220,not-needed,ECLog::DisableChannel: destructor or thunk; Rust drops it.
-0x004c0010,not-needed,"ECFileAccess::Aliases::Get: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c4de0,not-needed,ECResMan::ReadRequest::ReadRequest: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004c5390,not-needed,ECResMan::ResMan::Lock: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004c53b0,not-needed,ECResMan::ResMan::Unlock: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004c5400,not-needed,ECResMan::RIMLoadTask::RIMLoadTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004c5430,not-needed,ECResMan::DeleteSourceTask::DeleteSourceTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004c57a0,replaced,"ECResMan::ResMan::NotifySourceListeners: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c5ab0,replaced,"ECResMan::ResMan::LoadRimTextures: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c5b30,replaced,"StringList::Contains: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004c5ba0,replaced,"ECResMan::ResMan::MakeSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c6180,replaced,"ECResMan::ResMan::SetRimState: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c65f0,replaced,"ECResMan::ResMan::UnregisterRimsOfSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c6880,replaced,"ECResMan::ResMan::RegisterSourceMaker: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c6920,not-needed,ECResMan::ResMan::RescanDirectorySources: ResMan::RescanDirectorySources: rescans loose-file sources for hot reload (ReloadChangedResources) and runtime DLC install (ApplyInstalledContent); Paragon reads the install once at start.
-0x004c7630,replaced,"stdext::hash_map<std::wstring,void*>::operator[]: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004c7700,replaced,"stdext::hash_map<std::wstring,?>::operator[]: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004c77f0,replaced,"ECResMan::RimMap::RimMap: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c7880,replaced,"ECResMan::ResMan::ResMan: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c7a10,replaced,"ECResMan::ResMan::ReleaseSourceRef: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c7b00,replaced,"ECResMan::ResMan::RegisterRim: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c8190,replaced,"ECResMan::ResMan::FinishRimLoad: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c8330,replaced,"ECResMan::ResMan::ReleaseRim: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c8520,not-needed,ECResMan::RIMLoadTask::Execute: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004c8550,replaced,"ECResMan::ResMan::LoadRim: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004c89d0,not-needed,"ECFileAccess::FileAccess::Tell: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c89f0,not-needed,"ECFileAccess::FileAccess::Seek: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c8a50,not-needed,"ECFileAccess::FileAccess::Truncate: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c8a70,not-needed,"ECFileAccess::FileAccess::Read: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c8af0,not-needed,"ECFileAccess::FileAccess::Write: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c8b70,not-needed,"ECFileAccess::FileAccess::WriteUtf16Bom: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c8bb0,not-needed,"ECFileAccess::FileAccess::Flush: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c8bd0,not-needed,ECFileAccess::FileAccess::BeginDirectoryWatch: FileAccess::BeginDirectoryWatch: Windows change notification for the hot reload of the override folder; developer feature.
-0x004c8c40,not-needed,ECFileAccess::FileAccess::PollDirectoryChanges: FileAccess::PollDirectoryChanges: polls the directory watch for the hot reload; developer feature.
-0x004c8cc0,not-needed,ECFileAccess::FileAccess::EndDirectoryWatch: FileAccess::EndDirectoryWatch: ends the directory watch; developer feature.
-0x004c8dc0,not-needed,ECFileAccess::FileAccess::~FileAccess: destructor or thunk; Rust drops it.
-0x004c8e10,not-needed,ECFileAccess::FileAccess::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004c8e30,not-needed,"ECFileAccess::DirectoryEntry::operator<: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c8f90,not-needed,"ECFileAccess::RemoveDirectory: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c9300,not-needed,"ECFileAccess::FileAccess::WriteWString: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c97c0,not-needed,"ECFileAccess::FindFiles: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c9a90,not-needed,"ECFileAccess::FindAllFiles: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004c9e30,replaced,ECResMan::GetExtensionForType: resource type id to extension; core Erf/Index keep the type table.
-0x004ca590,not-needed,"ECFileAccess::Aliases::Clear: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004ca610,not-needed,"ECFileAccess::Aliases::Clear: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004ca620,not-needed,"ECFileAccess::Aliases::Add: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004ca710,not-needed,"ECFileAccess::Aliases::Remove: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004ca8d0,not-needed,"ECFileAccess::Aliases::Find: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
-0x004cc0a0,replaced,"ECResMan::ErfSource::LoadDirectory: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc1b0,replaced,"ECResMan::RIMSource::RequestRead: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc1e0,replaced,"ECResMan::ResourceSource::GetFileName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc230,replaced,"ECResMan::GpuRimName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc2f0,replaced,"ECResMan::IsGpuRimName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc370,replaced,"ECResMan::RIMSource::Inflate: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc430,replaced,"Resource::Resource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc4a0,replaced,"ResourceArray::Copy: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004cc520,replaced,"ResourceArray::CopyBackward: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004cc5a0,replaced,"ECResMan::RIMSource::StartLoad: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc680,replaced,"ECResMan::RIMSource::SetLoadPhase: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc6d0,replaced,"ECResMan::RIMSource::GetLoadPhase: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc710,replaced,"ECResMan::RIMSource::SetManagerState: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc7a0,replaced,"ECResMan::RIMSource::Pump: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc800,replaced,"ECResMan::RIMSource::EndRun: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc830,replaced,"ECResMan::RIMSource::TryBeginRun: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cc920,replaced,"ResourceArray::Fill: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004cc9a0,not-needed,ECResMan::RIMSource::~RIMSource: destructor or thunk; Rust drops it.
-0x004ccaf0,not-needed,ECResMan::RIMSource::`scalar deleting destructor'_at_d0: destructor or thunk; Rust drops it.
-0x004ccb00,replaced,"ECResMan::RIMSource::Close: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ccbe0,replaced,"ECResMan::RIMSource::FinishLoad: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ccdf0,replaced,"ResourceArray::CopyToNew: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004ccee0,not-needed,ECResMan::RIMSource::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004cd610,replaced,"Core::InsertedValue<?>: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004ce190,replaced,"ECResMan::ErfSource::ErfSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ce250,not-needed,ECResMan::ErfSource::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004ce270,replaced,"ECResMan::RIMSource::RIMSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ce370,replaced,"ECResMan::RIMSource::Create: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ce3f0,replaced,"stdext::hash_map<std::wstring *,?>::operator[]: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004ce480,replaced,"stdext::hash_map<std::wstring *,?>::erase(first,last): container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004ce540,replaced,"stdext::hash_map<std::wstring *,?>::erase(key): container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004ce5b0,replaced,"ECResMan::RIMSource::ReadBlock: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ce760,replaced,"ECResMan::RIMSource::LoadTextures: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ce8e0,replaced,"ECResMan::RIMSource::AttachBlock: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ce970,replaced,"ECResMan::RIMSource::Run: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ceb90,replaced,"Resource::SetName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cec00,replaced,"ECResMan::DirectorySource::RequestRead: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ced00,replaced,"ECResMan::DirectorySource::ListNames: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cedf0,replaced,"ECResMan::DirectorySource::ReleaseChildren: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004ceea0,replaced,"stdext::hash_map<std::wstring *,?>::iterator::operator*: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004cef10,replaced,"ECResMan::ResourceMap::Find: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cef80,replaced,"ECResMan::ResourceMap::Remove: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cf010,replaced,"ECResMan::DirectorySource::Find: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cf0c0,replaced,"ECResMan::DirectorySource::Remove: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cf110,not-needed,ECResMan::DirectorySource::~DirectorySource: destructor or thunk; Rust drops it.
-0x004cf500,not-needed,ECResMan::DirectorySource::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004cf690,replaced,"ECResMan::DirectorySource::Scan: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cfb80,replaced,"ECResMan::DirectorySource::Rescan: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cfc40,replaced,"ECResMan::DirectorySource::DirectorySource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cfd90,replaced,"ECResMan::DirectorySource::Reindex: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004cfdd0,replaced,"ECResMan::DirectorySource::Empty: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d0030,replaced,"ECResMan::ResourceMap::Add: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d0060,replaced,"ECResMan::TypeList::AddUnique: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004d00c0,replaced,"ECResMan::DirectorySource::CreateLoose: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d0150,replaced,"ECResMan::DirectorySource::CreateTree: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d01e0,replaced,"ECResMan::DirectorySource::Add: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d03d0,replaced,"ECResMan::ErfSource::ReadHeader: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d0790,not-needed,"ECResMan::ErfSource::Decrypt: deciphers an ERF V2.2 directory; local-only by policy, core reads plain copies of those archives (install::Options::archiveCopies)."
-0x004d0800,replaced,"ECResMan::ErfSource::OpenFile: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d0930,replaced,"ECResMan::ErfSource::RequestRead: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d09d0,not-needed,"ECResMan::ErfSource::SetKeyFromPassword: deciphers an ERF V2.2 directory; local-only by policy, core reads plain copies of those archives (install::Options::archiveCopies)."
-0x004d0ad0,replaced,"stdext::hash_map<std::wstring *,?>::iterator::operator--: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004d0b30,replaced,"stdext::hash_map<std::wstring *,?>::erase(iterator): container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004d0bb0,not-needed,ECResMan::ErfSource::~ErfSource: destructor or thunk; Rust drops it.
-0x004d0c80,replaced,"ResourceArray::Clear: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004d0d70,replaced,"ECResMan::ErfSource::Empty: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d0ec0,replaced,"ECResMan::ErfSource::Close: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d1040,replaced,"ECResMan::ErfSource::ReadDirectory: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d16b0,replaced,"ECResMan::ErfSource::LoadDirectory: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d1780,replaced,"ECResMan::ErfSource::Add: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d19d0,replaced,"ECResMan::ErfSource::ErfSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d1b00,replaced,"ECResMan::ErfSource::Create: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d5530,replaced,"Resources::State: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d5540,replaced,"Resources::LockSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d5570,replaced,"Resources::UnlockSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d55a0,replaced,"Resources::GetSourceName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d5630,replaced,"Resources::SourceIsRim: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d56d0,replaced,"Resources::Data: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d57b0,replaced,"Resources::Size: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d57d0,replaced,"Resources::GetName: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d5890,replaced,"Resources::Release: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d58a0,replaced,"Resources::Assign: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d58e0,replaced,"Resources::Resources_copy: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d5900,replaced,"Resources::operator=: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d5a50,replaced,"Resources::FindNoWait: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004d5a90,replaced,"Resources::FindFast: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004df870,replaced,"GdaStore::DeleteNamedTables: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004dfa60,replaced,"ECResMan::NameList::NameList: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004dfae0,not-needed,ECResMan::NameList::~NameList: destructor or thunk; Rust drops it.
-0x004e0690,replaced,"GdaStore::BuildTable: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004e0a90,replaced,"GdaStore::GdaStore: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004e29c0,not-needed,ECFileAccess::JPGFileAccess::PatchExifTemplate: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
-0x004e2a10,not-needed,ECFileAccess::JPGFileAccess::ReadExifSoftwareTag: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
-0x004e2b70,not-needed,ECFileAccess::JPGFileAccess::SerializeScreenshotInfo: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
-0x004e2d30,not-needed,ECFileAccess::JPGFileAccess::WriteExif: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
-0x004e3280,not-needed,ECFileAccess::JPGFileAccess::ParseScreenshotInfo: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
-0x004e34c0,not-needed,ECFileAccess::JPGFileAccess::ReadExifMakerNote: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
-0x004e3620,not-needed,ECFileAccess::JPGFileAccess::ReadExifBlock: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
-0x004e3670,not-needed,ECFileAccess::JPGFileAccess::ReadExif: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
-0x004e4430,replaced,Gff4::StructReader::ReadDwordById: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x004e45d0,replaced,"TlkFile::TlkFile: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e46e0,replaced,"TlkFile::Create: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e47f0,replaced,"TlkFile::FindString: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e4b10,replaced,"CTlkTable::EraseVectorElementAt<CTlkTable::TlkEntry>: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e4bd0,replaced,"CTlkTable::UnloadFile: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e4ca0,not-needed,CTlkTable::~CTlkTable: destructor or thunk; Rust drops it.
-0x004e4dd0,not-needed,CTlkTable::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004e4e50,replaced,"CTlkTable::HandleMessage_RimUnloadedMessage: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5160,replaced,"CTlkTable::RegisterHandler_RimUnloadedMessage: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5210,not-needed,CTlkTable::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004e56e0,replaced,"CTlkTable::InsertVectorElementAt<CTlkTable::TlkEntry>: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5770,replaced,"CTlkTable::HandleMessage_RimLoadedMessage: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5810,replaced,"CTlkTable::LoadFile: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5a80,replaced,"CTlkTable::LoadTables: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5e40,replaced,"CTlkTable::RegisterHandler_RimLoadedMessage: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5ef0,replaced,"CTlkTable::CTlkTable_copy: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5f70,replaced,"CTlkTable::Clone: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e5fe0,replaced,"CTlkTable::RegisterMessageHandlers: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e6000,replaced,"CTlkTable::RegisterClass: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e6060,replaced,"CTlkTable::CTlkTable: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e6550,not-needed,Resource::ReplaceBufferIfValid: swaps a resource buffer on reload; Paragon reads bytes by value.
-0x004e6580,replaced,"ECResMan::ResourceSource::Lock: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e65a0,replaced,"ECResMan::ResourceSource::Unlock: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e65b0,replaced,"ECResMan::ResourceSource::AddReference: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e65d0,replaced,"ECResMan::ResourceSource::RemoveReference: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e6600,replaced,"ECResMan::ResourceSource::GetReferenceCount: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e66d0,replaced,"ECResMan::NameList::Contains: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004e6740,replaced,"ECResMan::ResourceSource::Close: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e6880,replaced,"ECResMan::ResourceSource::Find: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e6a60,replaced,"ECResMan::NameList::Splice: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x004e6a90,replaced,"ECResMan::ResourceSource::ListNames: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e6c50,replaced,"ECResMan::ResourceSource::ResourceSource: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e6d10,not-needed,ECResMan::ResourceSource::~ResourceSource: destructor or thunk; Rust drops it.
-0x004e6e30,not-needed,ECResMan::ResourceSource::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004e6ee0,not-needed,ECResMan::GetFileExtension: the text after the last dot; Rust Path::extension.
-0x004e6f30,replaced,"Resource::FindProcessor: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e9ae0,replaced,"Compression::ZlibUncompress: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x004e9b20,not-needed,ECResMan::ReadRequestTask::ReadRequestTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004e9b90,not-needed,ECResMan::ReadRequestTask::~ReadRequestTask: destructor or thunk; Rust drops it.
-0x004e9bf0,not-needed,ECResMan::ReadRequestTask::Init: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004e9c20,not-needed,ECResMan::ReadRequestTask::InitWithPath: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004e9c90,not-needed,ECResMan::ReadRequestTask::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004e9cb0,not-needed,ECResMan::TaskPool::Release: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004e9dd0,not-needed,ECResMan::TaskPool::ReleaseAll: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004e9fd0,not-needed,ECResMan::TaskPool::~TaskPool: destructor or thunk; Rust drops it.
-0x004ea080,not-needed,ECResMan::TaskPool::Grow: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004ea130,not-needed,ECResMan::TaskPool::Acquire: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004ea220,not-needed,ECResMan::TaskPool::TaskPool: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004ea2b0,not-needed,ECResMan::TaskPool::NewReadRequestTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004ea310,not-needed,ECResMan::ReadRequestTask::CreateForFile: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004ea350,not-needed,ECResMan::ReadRequestTask::CreateForPath: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x004ebb60,replaced,"M2DA::ClearCounts: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ebbf0,replaced,"C2DASource::FindRowAndColumn: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ebc50,replaced,"M2DA::GetCellTypeByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ebca0,replaced,Gff4::ReadStringAt: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x004ebcf0,replaced,Gff4::ReadDwordAt: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x004ebd00,replaced,Gff4::ReadWString: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x004ebd30,replaced,Gff4::ReadFloat: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x004ebd40,replaced,Gff4::ReadByte: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x004ebd50,replaced,"C2DASource::C2DASource: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ebd60,not-needed,C2DASource::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004ebd80,replaced,"M2DA::GetStringByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ebdd0,replaced,"M2DA::GetFloatByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ebe20,replaced,"M2DA::GetIntByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ebe70,replaced,"M2DA::GetBoolByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ec0e0,replaced,"M2DA::FindColumn: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ec370,replaced,"M2DA::GetFloatByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ec4d0,replaced,"M2DA::GetBoolByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ec580,replaced,"M2DA::GetCellTypeByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ec7a0,replaced,"M2DA::M2DA: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ec830,replaced,"M2DA::M2DA: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ec8c0,replaced,"M2DA::Clear: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ec900,replaced,"M2DA::Reset: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ecaf0,not-needed,M2DA::~M2DA: destructor or thunk; Rust drops it.
-0x004ecbb0,replaced,"M2DA::AddPartFromResource: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ecc70,not-needed,M2DA::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004ecc90,replaced,"M2DA::AddMatchingParts: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ecd90,replaced,"C2DASource::GetBoolByRowIndex: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ecdd0,replaced,"G2DA::FreeImage: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ece00,replaced,"G2DA::Release: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ece30,replaced,"G2DA::FindRowAndColumn: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ece80,replaced,"G2DA::GetCellTypeByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004eced0,replaced,"G2DA::G2DA: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ecf70,replaced,"G2DA::GetColumnCount: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ecf80,not-needed,G2DA::~G2DA: destructor or thunk; Rust drops it.
-0x004ecff0,replaced,"G2DA::Reset: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed000,replaced,"G2DA::GetStringByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed050,replaced,"G2DA::GetFloatByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed0a0,replaced,"G2DA::GetIntByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed0f0,replaced,"G2DA::GetBoolByRowId: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed140,not-needed,G2DA::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x004ed250,replaced,"G2DA::FindRow: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed4e0,replaced,"G2DA::GetStringByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed620,replaced,"G2DA::GetFloatByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed7c0,replaced,"G2DA::GetBoolByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed8a0,replaced,"G2DA::GetRowStruct: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004ed970,replaced,"G2DA::GetCellTypeByIndices: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x004eeed0,not-needed,"CBWCXor::SetKey: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004eeef0,not-needed,"CBWCXor::SetState: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004eef40,not-needed,"CBWCXor::GetStateSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004eef60,not-needed,"CBWCXor::GetState: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004eef80,not-needed,"CBWCXor::Encrypt: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004eefe0,not-needed,"CBWCXor::EncryptInPlace: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004ef040,not-needed,"CBWCXor::GetEncryptedSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004ef060,not-needed,"CBWCXor::CBWCXor: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004ef090,not-needed,"CBWCBlowFish::Block::Block: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004ef0b0,not-needed,"CBWCBlowFish::State::State: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004ef110,not-needed,"CBWCBlowFish::CBWCBlowFish: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004ef140,not-needed,"CBWCBlowFish::InitTables: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f1df0,not-needed,"CBWCBlowFish::SetState: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f1e20,not-needed,"CBWCBlowFish::GetStateSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f1e40,not-needed,"CBWCBlowFish::GetState: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f1e60,not-needed,"CBWCBlowFish::LoadBlock: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f1eb0,not-needed,"CBWCBlowFish::GetEncryptedSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f1ee0,not-needed,"CBWCBlowFish::GetDecryptedSize: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f1f00,not-needed,"CBWCBlowFish::F: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f1f60,not-needed,"CBWCBlowFish::EncryptBlock: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f2030,not-needed,"CBWCBlowFish::DecryptBlock: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f2100,not-needed,"CBWCBlowFish::StoreBlock: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f2150,not-needed,"CBWCBlowFish::Encrypt: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f21f0,not-needed,"CBWCBlowFish::EncryptInPlace: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f2280,not-needed,"CBWCBlowFish::Decrypt: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f2320,not-needed,"CBWCBlowFish::DecryptInPlace: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x004f23b0,not-needed,"CBWCBlowFish::SetKey: cipher of the add-in archives (ERF V2.2) and kin; the decipher stays local-only, never in the repository (a core cannot read those copies; PARAGON_ADDINS plain copies instead)."
-0x0057f970,replaced,"XMLParser2::IBuilder::IBuilder: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00587d30,replaced,Gff4::ListReader::IsValid: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x00596940,replaced,"XML_Document_Node::GetName: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00596960,replaced,"XML_Document_Node::GetText: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x005b4f70,replaced,"XML_Document_Node::AppendText: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x005b5270,replaced,"XML_Document_Node::GetAttribute: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x005b52f0,replaced,"XML_Document_Node::HasDescendant: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x005b5430,not-needed,XML_Document_Node::~XML_Document_Node: destructor or thunk; Rust drops it.
-0x005b5900,not-needed,XML_Document_Node::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x005b59e0,replaced,"XML_Document_Node::XML_Document_Node: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x005b5b10,replaced,"XML_Document_Node::AddAttribute: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x005b5b80,replaced,"XML_Document_Node::SetAttributes: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x005b5bf0,replaced,"XML_Document_Node::AddChild: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x005caa60,replaced,"stdext::hash_map<unsigned int,?>::count: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x005cb360,replaced,"IdMap<std::wstring>::Insert: container (hash map, list, array): HashMap, Vec and slices replace it."
-0x005cb690,replaced,"GdaTables::ClearAnimNames: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x005d4550,replaced,"Resources::BuildModulePath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x005d4740,replaced,"Resources::BuildPackagePath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x005d5cf0,replaced,"ModuleResourceManager::BuildModuleFolder: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x005d5dd0,replaced,"Resources::BuildPackageFolder: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x005d64e0,replaced,"CTlkTable::CreateGlobal: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x005d8290,not-needed,RIMTreeManager::~RIMTreeManager: destructor or thunk; Rust drops it.
-0x005d8320,not-needed,RIMTreeManager::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x005daeb0,replaced,"RIMTreeManager::RIMTreeManager: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x005db760,not-needed,ModuleResourceManager::~ModuleResourceManager: destructor or thunk; Rust drops it.
-0x005db7d0,not-needed,ModuleResourceManager::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x005ecf00,replaced,"AddInsManager::ReleaseFolderSource: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
-0x005ed030,replaced,"AddInsManager::SetModuleTalkTable: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
-0x005ef0b0,replaced,"AddInsManager::IsModuleAddInEnabled: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
-0x005fbab0,replaced,"ModuleResourceManager::SetCurrentTree: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x005fbb10,not-needed,LoadModuleResourcesTask::LoadModuleResourcesTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x005fbb80,not-needed,LoadModuleResourcesTask::~LoadModuleResourcesTask: destructor or thunk; Rust drops it.
-0x005fbbf0,not-needed,LoadModuleResourcesTask::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x005fe010,not-needed,LoadModuleResourcesTask::Execute: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
-0x005fe2e0,replaced,CResIFO::CResIFO: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x0067a4c0,replaced,CResARE::CResARE: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x0067b900,not-needed,CResGFF::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00689900,replaced,CResGFF::CResGFF: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x006fa260,replaced,CResLST::CResLST: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x00720750,not-needed,ECFileAccess::PNGFileAccess::~PNGFileAccess: destructor or thunk; Rust drops it.
-0x00720760,not-needed,ECFileAccess::PNGFileAccess::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00749590,replaced,"TwoDimArrayCache::DeleteEntries: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x00749d10,not-needed,TwoDimArrayCache::~TwoDimArrayCache: destructor or thunk; Rust drops it.
-0x00749da0,not-needed,TwoDimArrayCache::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x0074a230,replaced,"TwoDimArrayCache::Entry::Entry: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
-0x0074a240,not-needed,TwoDimArrayCache::Entry::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00844eb0,not-needed,EC::PureResourceHelper::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x008514f0,replaced,"XMLParser2::ExpatParser::ExpatParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00851510,not-needed,XMLParser2::ExpatParser::~ExpatParser: destructor or thunk; Rust drops it.
-0x00851520,replaced,"XMLParser2::ExpatParser::Parse: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00851610,replaced,"XMLParser2::IXMLParser::GetExpatParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00851620,replaced,"XMLParser2::IXMLParser::Parse: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00851640,replaced,"XMLParser2::DestroyXMLParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00851660,replaced,"XMLParser2::IXMLParser::IXMLParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00851670,not-needed,XMLParser2::IXMLParser::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00851690,replaced,"XMLParser2::XMLParser::XMLParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00851710,not-needed,XMLParser2::XMLParser::~XMLParser: destructor or thunk; Rust drops it.
-0x00851740,replaced,"XMLParser2::CreateXMLParser: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x008517b0,not-needed,XMLParser2::XMLParser::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00852030,not-needed,XMLParser2::SimpleXMLBuilderHelper::~SimpleXMLBuilderHelper: destructor or thunk; Rust drops it.
-0x00852060,replaced,"XMLParser2::SimpleXMLBuilder::Parse: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00852080,replaced,"XMLParser2::SimpleXMLBuilderHelper::SimpleXMLBuilderHelper: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x008521b0,not-needed,XMLParser2::SimpleXMLBuilderHelper::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x008521d0,not-needed,XMLParser2::SimpleXMLBuilder::~SimpleXMLBuilder: destructor or thunk; Rust drops it.
-0x00852270,not-needed,XMLParser2::SimpleXMLBuilder::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00852280,replaced,"XMLParser2::SimpleXMLBuilder::EndElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x008522c0,not-needed,XMLParser2::SimpleXMLBuilder::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00852370,replaced,"XMLParser2::SimpleXMLBuilder::StartElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00852410,replaced,"XMLParser2::XMLBuilderBase::EndElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00852480,replaced,"XMLParser2::XMLBuilderBase::XMLBuilderBase: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00852530,replaced,"XMLParser2::XMLBuilderBase::Characters: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x008525e0,replaced,"XMLParser2::XMLBuilderBase::StartElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00852730,replaced,"XMLParser3000::XMLNodeBuilder::XMLNodeBuilder: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00852750,replaced,"XMLParser3000::XMLNodeBuilder::AppendText: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x008527e0,replaced,"XMLParser3000::XMLNodeBuilder::EndChildElement: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x008527f0,replaced,"XMLParser3000::TextBuffer::Release: XML parsing (Expat wrapper, node tree); core's XML reading of AddIns.xml and the manifests replaces it."
-0x00852820,not-needed,XMLParser3000::XMLNodeBuilder::~XMLNodeBuilder: destructor or thunk; Rust drops it.
-0x00852830,not-needed,XMLParser3000::XMLNodeBuilder::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00a36130,not-needed,CResGFF::~CResGFF: destructor or thunk; Rust drops it.
-0x00a36cb0,replaced,CResGFF::GetFieldType: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x00a36f70,replaced,CResGFF::ReadFieldSHORT: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
-0x00a38860,not-needed,CExoGFF::~CExoGFF: destructor or thunk; Rust drops it.
-0x00a388d0,not-needed,CExoGFF::`scalar deleting destructor': destructor or thunk; Rust drops it.
-0x00a39560,not-needed,ECFileAccess::PNGFileAccess::BuildCrcTable: PNGFileAccess::BuildCrcTable: CRC table for the PNG chunk writer; no PNG metadata is written.
-0x00a39720,not-needed,ECFileAccess::PNGFileAccess::ReadDescriptionChunk: PNGFileAccess::ReadDescriptionChunk: reads a text chunk of a save screenshot PNG for the save list description; Paragon takes a save's description from the .das itself.
-0x00a39a00,not-needed,ECFileAccess::PNGFileAccess::PNGFileAccess: PNGFileAccess constructor: opens the screenshot PNG and reads its description chunk; Paragon reads PNGs through the image crate.
-0x00a58590,replaced,"RIMTree::GetRimPath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a588f0,replaced,"RIMTree::Load: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a58b00,replaced,"RIMTree::UpdateUnload: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a58e30,replaced,"RIMTree::FindNode: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a58f30,replaced,"RIMTreeManager::FindNode: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a58fc0,replaced,"RIMTree::AppendChildren: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a590c0,replaced,"RIMTreeManager::Update: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a59490,replaced,"RIMTree::RIMTree: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a59520,not-needed,RIMTree::~RIMTree: destructor or thunk; Rust drops it.
-0x00a595b0,replaced,"RIMTree::CollectDescendants: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00a59620,replaced,"RIMTreeManager::Unload: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
-0x00ad64b0,not-needed,`dynamic atexit destructor for 'g_moduleResourcesMutex'': destructor or thunk; Rust drops it.
