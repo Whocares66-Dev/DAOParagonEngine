@@ -218,6 +218,26 @@ impl LeafPhase {
     }
 }
 
+/// The travel a stop or start clip has left (`MovementController::StopClipTravelLeft` 0x00A636B0): the distance from the
+/// clip's gob translation at its playhead (`AnimClip::GetGobTranslation`; the clip's start, time 0, for the clip
+/// the anim controller names by id, `GetTransitionClipId` 0x00A69BA0, else the held clip's own time when the controller is
+/// stopping, state 3) to its end translation (the clip node's +0x20, the gob translation at its length), a 4-vector
+/// distance with w 0, so metres. `end` and `at` are those two translations; `at` is `None` where the clip has no gob track
+/// (the call fails). It is 0 when the controller has no anim controller (+0x74 0), its speed (+0xE0) is not above 0 (a
+/// stopping controller's is 0 at once, state 3), there is no clip (no id and not stopping, or none held), or the clip has no
+/// gob track. The caller picks the clip and the playhead; the controller's approach tests (ApproachGoalMoved 0x007A50F0,
+/// FollowPath 0x00A64350 through [`crate::movement`]'s stop band) take this in place of 0.
+pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<([f32; 3], Option<[f32; 3]>)>) -> f32 {
+    if !has_anim || speed <= 0.0 {
+        return 0.0;
+    }
+    let Some((end, Some(at))) = clip else {
+        return 0.0;
+    };
+    let d = [end[0] - at[0], end[1] - at[1], end[2] - at[2]];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +376,17 @@ mod tests {
         assert_eq!(p.restart(true, 1.0, 0.0), None);
         assert_eq!(p.restart(true, 0.0, 0.0), Some(0.5));
         assert_eq!(p.restart(false, 0.0, 0.0), Some(0.0));
+    }
+
+    /// The travel left is the distance from the playhead to the clip's end, 0 without an anim controller, speed, clip or track.
+    #[test]
+    fn the_stop_clips_travel_left_is_the_distance_to_its_end() {
+        let end = [0.0, 0.8, 0.0];
+        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some([0.0, 0.0, 0.0])))) - 0.8).abs() < 1e-6);
+        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some([0.0, 0.5, 0.0])))) - 0.3).abs() < 1e-6);
+        assert_eq!(stop_clip_travel_left(false, 3.0, Some((end, Some([0.0; 3])))), 0.0);
+        assert_eq!(stop_clip_travel_left(true, 0.0, Some((end, Some([0.0; 3])))), 0.0);
+        assert_eq!(stop_clip_travel_left(true, 3.0, Some((end, None))), 0.0);
+        assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
     }
 }

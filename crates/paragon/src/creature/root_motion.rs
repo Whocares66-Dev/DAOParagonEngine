@@ -62,6 +62,21 @@ pub fn totals(install: &Index, clip_file: &str) -> Option<GadTotals> {
     })
 }
 
+#[cfg_attr(not(test), allow(dead_code))] // Its caller is paragon-agent-2's approach and route patch (#429).
+/// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature: the travel its transition clip has left, 0 where
+/// the controller has no anim controller, its `speed` (+0xE0) is not above 0 or there is no clip (the rule is
+/// `paragon_core::movement::stop_clip_travel_left`). `clip` is the clip's `.gad` (see [`gad`]) and `playhead` its time in
+/// seconds: 0 for the clip the anim controller names by id (the stop chosen, `GetTransitionClipId` 0x00A69BA0), the held
+/// clip's own time when the controller is stopping (state 3, `AnimBase` +0xBC ms of the clip at +0xC0), none (`clip` None)
+/// otherwise. A `.gad` with no gob track gives 0.
+pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32)>) -> f32 {
+    paragon_core::movement::stop_clip_travel_left(
+        has_anim,
+        speed,
+        clip.map(|(gad, playhead)| (gad.travel(), gad.position_at(playhead))),
+    )
+}
+
 /// A creature moved by a clip's root motion.
 #[derive(Component)]
 pub struct RootMotion {
@@ -337,5 +352,26 @@ mod tests {
         assert!(half.x < 10.0 && half.x > end.x, "{half} {end}");
         assert!((end.x - (10.0 - 0.813)).abs() < 0.05 && end.y.abs() < 0.05, "{end}");
         assert!((facing - std::f32::consts::FRAC_PI_2).abs() < 0.02);
+    }
+
+    /// The travel left of a clip at its start is its whole travel, and none past its end; none for no clip or speed.
+    #[test]
+    fn a_clips_travel_left_shrinks_along_it() {
+        let game = std::env::var("PARAGON_GAME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
+            });
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let gad = gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("gad");
+        let whole = stop_clip_travel_left(true, 3.0, Some((&gad, 0.0)));
+        let half = stop_clip_travel_left(true, 3.0, Some((&gad, gad.length() / 2.0)));
+        assert!((whole - 0.813).abs() < 0.02, "{whole}");
+        assert!(half < whole && half > 0.0, "{half}");
+        assert_eq!(stop_clip_travel_left(true, 0.0, Some((&gad, 0.0))), 0.0);
+        assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
     }
 }
