@@ -7059,7 +7059,9 @@ pub fn spawn_area(
                 // came out at the template's base. Vanilla's native alpha: Dexterity 18 on base 19, armour
                 // penetration 0.5 (DAOParagonEngine #22).
                 crate::scripting::with_functions(&mut world, &install.0, &mut script_cache, None, |f| {
-                    paragon_core::give_template_items(f, object, &placed.template)
+                    paragon_core::give_template_items(f, object, &placed.template);
+                    // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
+                    paragon_core::restore_state(f.world, object);
                 });
             }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.

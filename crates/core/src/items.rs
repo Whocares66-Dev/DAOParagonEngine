@@ -227,7 +227,7 @@ pub struct ItemData {
     /// (`CCItem::AddReservationIfAbsent` 0x007A83C0) and let go at its end (0x006AEC10 and the end handler 0x00746BA0), so that a
     /// stack is not used by more creatures than it has items; not saved.
     pub reservations: Vec<u32>,
-    /// The visual effects its properties put on it (effects/property_vfx.rs); not saved: the effects are in the holder.
+    /// The visual effects its properties put on it (effects/property_vfx.rs); saved as ItemPropertyVFXID (1018) and the current property (16233, 16234).
     pub property_vfx: PropertyVfx,
 }
 
@@ -431,7 +431,7 @@ pub(crate) fn hand_types(world: &World, data: Option<&dyn Data>, creature: u32) 
     )
 }
 
-/// `GetItemStat`: itemstats at the base item's row, the stat's column (itemstatdefines' Label, the column
+/// `GetItemStat` (`ForScript_GetItemStat` 0x00753CE0): itemstats at the base item's row, the stat's column (itemstatdefines' Label, the column
 /// `CCItem::GetStatColumnHash` 0x007530A0 names: the Label lowercased),
 /// times materialrules at the material's row (materialtypes' Material) and the same column; a
 /// multiplier of 0 or less, or none, counts as 1.
@@ -489,14 +489,106 @@ pub fn give_placeable_items(f: &mut Functions<'_>, placeable: u32, utp: &str) {
     f.load_placeable_items(placeable, utp);
 }
 
-/// The equip screen's `GUI.SelectedChar.EquipItem <item> <slot>` (255: the item's own slot): the item, from
-/// wherever it is held, equipped on the creature in its active weapon set (`CCCreature::Equip`). False where
-/// the slot does not take it.
+/// What an equip or unequip from the interface asks of the host: whether it was done, and the `sound_gui` row to play
+/// as `PlayGUISound(row, "Click")` (`None` where no sound plays), and whether the inventory movie flashes its full overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GuiItemMove {
+    pub done: bool,
+    pub sound_row: Option<i32>,
+    pub flash_full: bool,
+}
+
+/// The `sound_gui` row of an equip (`CCCreature::HandleMessage_EquipItemMessage` 0x006BE330) by the base item's `Type`
+/// and its `SoundVariation` (bitm_base column 0xEC2488DC, `CCItem::GetSoundVariation` 0x00753170).
+pub fn equip_sound_row(item_type: i32, variation: i32) -> i32 {
+    match item_type {
+        2 => 0x13 + 2 * i32::from(variation != 0),
+        3 => 0x17,
+        4 => 0x17 + 2 * i32::from(variation == 0),
+        5 => 0x15,
+        6 => 0x1B,
+        8 => 0x4E,
+        _ => 0xE,
+    }
+}
+
+/// The row of an unequip (`HandleMessage_UnequipItemMessage` 0x006BC050): the equip table one row on.
+pub fn unequip_sound_row(item_type: i32, variation: i32) -> i32 {
+    match item_type {
+        2 => 0x14 + 2 * i32::from(variation != 0),
+        3 => 0x18,
+        4 => 0x18 + 2 * i32::from(variation == 0),
+        5 => 0x16,
+        6 => 0x1C,
+        8 => 0x4F,
+        _ => 0x11,
+    }
+}
+
+fn sound_cells(f: &Functions<'_>, item: u32) -> (i32, i32) {
+    (
+        f.base_column(item, "Type").unwrap_or(0),
+        f.base_column(item, "SoundVariation").unwrap_or(0),
+    )
+}
+
+/// The equip screen's `GUI.SelectedChar.EquipItem <item> <slot>` (255: the item's own slot), `EquipItemMessage`
+/// (0x006BE330): the item, from wherever it is held, equipped on the creature in its active weapon set
+/// (`CCCreature::Equip`) with the equip-by-player bit (0x80) set in the global item flags for the call, so the EQUIP
+/// event tells the scripts the player did it. The click plays only where the equip was done. An item that is not found
+/// is neither equipped nor sounded.
+pub fn equip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32) -> GuiItemMove {
+    if f.world.get(item).is_none() {
+        return GuiItemMove::default();
+    }
+    let (kind, variation) = sound_cells(f, item);
+    let done = f.with_flags(EQUIP_EVENT_FLAG, |f| f.equip(creature, item, slot, -1));
+    GuiItemMove {
+        done,
+        sound_row: done.then(|| equip_sound_row(kind, variation)),
+        flash_full: false,
+    }
+}
+
+/// `GUI.SelectedChar.UnequipItem <item>` (`UnequipItemMessage`, 0x006BC050): the click plays first, whatever comes of the
+/// unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`).
+pub fn unequip_item_gui(f: &mut Functions<'_>, item: u32) -> GuiItemMove {
+    if f.world.get(item).is_none() {
+        return GuiItemMove::default();
+    }
+    let (kind, variation) = sound_cells(f, item);
+    let done = f.unequip(item);
+    GuiItemMove {
+        done,
+        sound_row: Some(unequip_sound_row(kind, variation)),
+        flash_full: !done,
+    }
+}
+
+/// `CCItem::HandleMessage_RepairItemMessage` (0x00752CD0): the item is no longer damaged (its attribute +0x5E0, the field saved
+/// as Damaged, set 0 through the attribute's vtable +0x54) and the interface plays row 0x4D, "Click". Whatever sends the
+/// message is unread: no sender is in the exe's code that was searched, and DAOLib has none (INFERRED: a movie or a plugin).
+pub fn repair_item_gui(f: &mut Functions<'_>, item: u32) -> GuiItemMove {
+    let Some(data) = f.world.get_mut(item).and_then(|o| o.item.as_mut()) else {
+        return GuiItemMove::default();
+    };
+    data.damaged = false;
+    GuiItemMove {
+        done: true,
+        sound_row: Some(REPAIR_SOUND_ROW),
+        flash_full: false,
+    }
+}
+
+/// The `sound_gui` row of a repair (`RepairItemMessage`'s handler, 0x00752CD0).
+pub const REPAIR_SOUND_ROW: i32 = 0x4D;
+
+/// `CCCreature::Equip` for a script or a caller with no interface in it: [`equip_item_gui`] without the player bit.
 pub fn equip_item(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32) -> bool {
     f.equip(creature, item, slot, -1)
 }
 
-/// `GUI.SelectedChar.UnequipItem <item>` (`CCCreature::Unequip`): the item out of its slot into the backpack.
+/// `CCCreature::Unequip` (0x006B7690): the item out of its slot into the backpack.
 pub fn unequip_item(f: &mut Functions<'_>, item: u32) -> bool {
     f.unequip(item)
 }
@@ -535,7 +627,10 @@ pub fn shot_fired(f: &mut Functions<'_>, creature: u32) {
     f.shot_fired(creature);
 }
 
-/// `GUI.SelectedChar.DropItem <item>`: the item out of whoever holds it and destroyed (the panel's destroy).
+/// `GUI.SelectedChar.DropItem <item>`: the item out of whoever holds it and destroyed (the panel's destroy;
+/// `CCCreature::HandleMessage_DropItemMessage` 0x006A72E0): `ForScript_RemoveItem(item, -1)` with the global flag 0x400 set, so
+/// its INVENTORY_REMOVED and UNEQUIP are delivered at once. The quickbar's usable marks refreshed after
+/// (`CCCreatureStats::UpdateQuickbarUsable`) are the host's.
 pub fn destroy_item(f: &mut Functions<'_>, item: u32) {
-    f.remove_and_destroy(item);
+    f.with_flags(DELIVER_NOW, |f| f.remove_and_destroy(item));
 }

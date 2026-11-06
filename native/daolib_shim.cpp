@@ -8548,6 +8548,11 @@ void Items(Arena &a, const std::vector<sv::Item> &items, const dl_sv_item *&at, 
         a.Set(one.properties, one.property_count, std::vector<std::int32_t>(i.properties));
         a.Set(one.powers, one.power_count, std::vector<std::int32_t>(i.propertyPowers));
         a.Set(one.property_effects, one.property_effect_count, std::vector<std::int32_t>(i.propertyEffectIds));
+        a.Set(one.property_vfx, one.property_vfx_count, std::vector<std::int32_t>(i.propertyVfxIds));
+        one.has_current_vfx_property = i.currentVfxPropertyId.has_value();
+        one.current_vfx_property = i.currentVfxPropertyId.value_or(0);
+        one.has_current_vfx_power = i.currentVfxPropertyPower.has_value();
+        one.current_vfx_power = static_cast<int32_t>(i.currentVfxPropertyPower.value_or(0));
         a.Set(one.subitems, one.subitem_count, i.subitemResRefs);
         one.crafting_recipe = i.craftingRecipeId.value_or(0);
         one.droppable = i.droppable.value_or(0);

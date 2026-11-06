@@ -98,6 +98,23 @@ impl PlotActions {
         self.table.iter().rposition(|&(i, _)| i == id)
     }
 
+    /// `ForScript_GetPlotActionState` (0x006FD020): the action's state, 0 for an id the list lacks.
+    pub fn state_of(&self, id: i32) -> i32 {
+        self.find(id).map_or(0, |_| self.states.get(&id).copied().unwrap_or(0))
+    }
+
+    /// `ForScript_GetPlotActionCount` (0x006FD080): the action's count, 0 for an id the list lacks.
+    pub fn count_of(&self, id: i32) -> i32 {
+        self.find(id).map_or(0, |_| self.counts.get(&id).copied().unwrap_or(0))
+    }
+
+    /// `ForScript_SetPlotActionCount` (0x006FD050): the action's count; nothing for an id the list lacks.
+    pub fn set_count(&mut self, id: i32, count: i32) {
+        if self.find(id).is_some() {
+            self.counts.insert(id, count);
+        }
+    }
+
     /// `ForScript_SETPLOTACTIONCOOLDOWN` (0x006FCF40): for an action in the list and a time of 0 or more, the cooldown starts
     /// at that time, 1.0 of it left, with the event to send when it ends. Any other call does nothing.
     pub fn set_cooldown(&mut self, id: i32, seconds: f32, event: i32, caller: u32, target: u32, script: &str) {
@@ -121,10 +138,11 @@ impl PlotActions {
     /// flagged Updated; to 0 it leaves its slot (the slot empties, the rest do not close up); from 0 to anything else it
     /// takes the first empty slot, whatever its set (no test of the set is read there), where the list has any.
     pub fn set_state(&mut self, id: i32, state: i32) {
-        let old = self.states.insert(id, state).unwrap_or(0);
-        if !self.table.iter().any(|&(i, _)| i == id) {
+        // `FindArmyInfoById` (0x006FCA50) finds none for an id the list lacks: nothing is stored.
+        if self.find(id).is_none() {
             return;
         }
+        let old = self.states.insert(id, state).unwrap_or(0);
         if matches!(old, 0 | 2) && state == 1 {
             self.updated.insert(id);
         }

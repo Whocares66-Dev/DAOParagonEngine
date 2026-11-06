@@ -1634,6 +1634,28 @@ fn sent(log: &[String], kind: i32, c: u32) -> usize {
         .count()
 }
 
+/// The inventory's drop (`HandleMessage_DropItemMessage` 0x006A72E0) removes the item with the global flag 0x400 set: its
+/// INVENTORY_REMOVED reaches the holder at once, not on a later pass of the events.
+#[test]
+fn a_dropped_items_removal_is_told_to_its_holder_at_once() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let hero = w.hero();
+    let (kept_waiting, dropped) = (made(&mut w, 2), made(&mut w, 2));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.add_item(kept_waiting, hero) && f.add_item(dropped, hero));
+    f.world.take_due_events_for_test();
+    // A plain removal queues its INVENTORY_REMOVED for a later pass...
+    f.remove_and_destroy(kept_waiting);
+    let queued = f.world.waiting();
+    assert!(queued >= 1);
+    // ...the drop's, under the flag 0x400, is delivered at once and queues none.
+    destroy_item(&mut f, dropped);
+    assert_eq!(f.world.waiting(), queued);
+    assert!(f.world.get(dropped).is_none());
+}
+
 #[test]
 fn two_handed_is_equippable_slots_exactly_one() {
     // 0x00A664C0: EquippableSlots == 1, no Type test.
@@ -2018,6 +2040,30 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     // (ABILITY_ACQUIRED, `QueueAbilityAcquiredEvent` 0x0071A450), which is not one of those two.
     let acquired = acquired_events(f.world) - acquired_before;
     assert_eq!(f.world.queue_len() - acquired, queued + 2);
+    // ADDITEMSUBITEM and REMOVEITEMSUBITEM (the commands 822 and 823, 0x00654E40 and 0x00654F30) send the item the same two messages.
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Object(rune)),
+            Op::Const(Value::Object(sword)),
+            Op::Action { command: 822, args: 3 },
+            Op::Retn,
+        ],
+    ));
+    Machine::default().run(&script, &mut f).unwrap();
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID, rune]);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Object(sword)),
+            Op::Action { command: 823, args: 2 },
+            Op::Retn,
+        ],
+    ));
+    Machine::default().run(&script, &mut f).unwrap();
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
     // A material with fewer slots destroys the runes past them.
     assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
     f.set_material(sword, 61);
@@ -2364,4 +2410,123 @@ fn a_property_added_to_an_unworn_item_is_stored_and_applied_when_worn() {
     assert!(willpower_effects(&w, c).is_empty());
     call(&mut w, &data, c, 392, &[O(c), O(robe), I(255), I(-1)]);
     assert_eq!(willpower_effects(&w, c), [(4, vec![3, 0], vec![5.0, 0.0])]);
+}
+
+/// The interface clicks when an item goes on or off (`EquipItemMessage` 0x006BE330, `UnequipItemMessage` 0x006BC050): each
+/// kind of item has its own row, the unequip's never the equip's, the equip sounds only where the item went on, the unequip
+/// sounds whatever comes of it, and the equip goes on as the player's (the EQUIP event's second int is 1).
+#[test]
+fn the_equip_and_unequip_clicks_follow_the_item_type_and_the_result() {
+    for kind in [0, 2, 3, 4, 5, 6, 8] {
+        for variation in [0, 1] {
+            assert_ne!(
+                equip_sound_row(kind, variation),
+                unequip_sound_row(kind, variation),
+                "type {kind}"
+            );
+        }
+    }
+    // A bow (type 2) and a chest piece's variations pick between two rows.
+    assert_ne!(equip_sound_row(2, 0), equip_sound_row(2, 1));
+    assert_ne!(equip_sound_row(4, 0), equip_sound_row(4, 1));
+
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "type".into(), 200), 3);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 2);
+    let (mut w, c) = rigged(&data);
+    let shield = made(&mut w, 200);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let on = equip_item_gui(&mut f, c, shield, SLOT_OFFHAND);
+    assert!(on.done);
+    assert_eq!(on.sound_row, Some(equip_sound_row(3, 0)));
+    // An item that does not go on makes no sound.
+    let refused = equip_item_gui(&mut f, c, shield, 4);
+    assert_eq!(refused.sound_row, None);
+    let off = unequip_item_gui(&mut f, shield);
+    assert!(off.done && !off.flash_full);
+    assert_eq!(off.sound_row, Some(unequip_sound_row(3, 0)));
+    // Not worn any more: the unequip fails, still clicks, and the inventory flashes its full overlay.
+    let again = unequip_item_gui(&mut f, shield);
+    assert!(!again.done && again.flash_full && again.sound_row.is_some());
+}
+
+/// `RepairItemMessage`'s handler (0x00752CD0) mends the item and clicks row 0x4D.
+#[test]
+fn a_repair_message_mends_the_item_and_clicks() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let sword = made(&mut w, 2);
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().damaged = true;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let r = repair_item_gui(&mut f, sword);
+    assert_eq!(r.sound_row, Some(REPAIR_SOUND_ROW));
+    assert!(!f.world.get(sword).unwrap().item.as_ref().unwrap().damaged);
+}
+
+/// `RestoreState` (0x006A8AC0) makes everything the player's character carries or wears droppable, and no other creature's.
+#[test]
+fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
+    let data = Tables::new();
+    let (mut w, other) = rigged(&data);
+    let hero = w.hero();
+    let (worn, packed, theirs) = (made(&mut w, 2), made(&mut w, 2), made(&mut w, 2));
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(hero, worn, SLOT_MAIN, -1));
+        f.put_in(hero, packed);
+        f.put_in(other, theirs);
+    }
+    crate::party::restore_state(&mut w, hero);
+    crate::party::restore_state(&mut w, other);
+    let droppable = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().droppable;
+    assert!(droppable(&w, worn) && droppable(&w, packed));
+    assert!(!droppable(&w, theirs));
+}
+
+/// A saved item's property lists go back through `AddProperty` (0x00756800) as the loader 0x00758340 does: an id the item
+/// has is refused, the visual of each stays with its property, the shown on-hit property is restored; lists a save has empty
+/// leave the template's.
+#[test]
+fn a_saved_items_property_lists_and_visuals_are_restored_together() {
+    let mut data = Tables::new();
+    data.items.insert(
+        "ring".into(),
+        ItemTemplate {
+            properties: vec![(1002, 2)],
+            ..ItemTemplate::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "ring".into(),
+        stack: 1,
+        props: ItemProps {
+            properties: vec![10, 11, 10],
+            powers: vec![1, 2, 3],
+            property_effects: vec![5, 6, 7],
+            ..ItemProps::default()
+        },
+        property_vfx: vec![50, 60, 70],
+        current_vfx: Some(11),
+        current_vfx_power: Some(2),
+        ..SavedItem::default()
+    };
+    let id = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+    let i = f.world.get(id).unwrap().item.as_ref().unwrap();
+    assert_eq!(i.props.properties, [10, 11]);
+    assert_eq!(i.props.property_effects, [5, 6]);
+    assert_eq!(i.property_vfx.effects, [50, 60]);
+    assert_eq!((i.property_vfx.current, i.property_vfx.power), (11, 2));
+    let bare = SavedItem {
+        resref: "ring".into(),
+        stack: 1,
+        ..SavedItem::default()
+    };
+    let id = restore_item(&mut f, c, &bare, Holding::Pack).unwrap();
+    assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().props.properties, [1002]);
 }

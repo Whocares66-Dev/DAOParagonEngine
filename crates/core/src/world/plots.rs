@@ -187,7 +187,7 @@ impl Functions<'_> {
         }
     }
 
-    /// `SetPlotFlag`'s tail (0x0076014A, tutorials.rs): a flag set TRUE of a plot of a tutorial type (plottypes' IsTutorial) adds
+    /// `SetPlotFlag`'s tail (0x0076014A, tutorials.rs; `PlotManager::HasFlag` 0x0075F640 is the `data.flag(flag + 1)` test): a flag set TRUE of a plot of a tutorial type (plottypes' IsTutorial) adds
     /// its page when the option `ShowTutorials` is on; then, on or off, flag + 1 is set TRUE as well if the plot has it, which is
     /// the same call again, so setting the first flag adds every page.
     fn tutorial_tail(&mut self, plot: &str, flag: i32, owner: u32, call_script: bool) {

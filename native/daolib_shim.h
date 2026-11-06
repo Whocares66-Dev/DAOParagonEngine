@@ -1522,6 +1522,10 @@ extern "C"
         uint32_t var_count;
         const dl_sv_effect *effects;
         uint32_t effect_count;
+        const int32_t *property_vfx; // ItemPropertyVFXID (1018): the visual effect each property put on its holder
+        uint32_t property_vfx_count;
+        int32_t has_current_vfx_property, current_vfx_property; // SavegameItemCurrentVFXPropertyID (16233, +0x6D8)
+        int32_t has_current_vfx_power, current_vfx_power;       // SavegameItemCurrentVFXPropertyPower (16234, +0x6DC)
     } dl_sv_item;
 
     typedef struct dl_sv_stat

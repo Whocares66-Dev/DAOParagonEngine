@@ -21,9 +21,9 @@ use crate::world::ObjectType;
 /// A state's getter and setter by their script.ldf numbers (0 for none), its key in the
 /// object's state and its default.
 const STATES: &[(u16, u16, &str, i32)] = &[
-    // GetActiveWeaponSet 0x0065CD20.
+    // GetActiveWeaponSet 0x0065CD20 (ForScript_GetActiveWeaponSet 0x00797410: the equipment's attribute at +0x10).
     (167, 0, "weapon_set", 0),
-    // The constructor's -1 (0x00699670: +0x3C0); ReadFields 0x0069AAD0 reads GroupId over it, so an object with no group
+    // GetGroupId 0x0065BAA0 answers -1 for no object. The constructor's -1 (0x00699670: +0x3C0); ReadFields 0x0069AAD0 reads GroupId over it, so an object with no group
     // field (an item, a trigger, the one template without) keeps it.
     (469, 470, "group", -1),
     // GetGroupId 0x0065BAA0 (any object, -1 for none), SetGroupId 0x0065BB00 above.

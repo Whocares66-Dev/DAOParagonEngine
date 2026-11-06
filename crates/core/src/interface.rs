@@ -270,6 +270,9 @@ pub struct Interface {
     /// The `canAdd` byte of OpenInventory's `GUI::ShowContainerGUIMessage` (bCanAddItems != 0), which the inventory scene
     /// hands its container panel (0x0060C670 -> scene 8's +0x24C, vtable +0x54); read with `open_container`.
     pub open_container_can_add: bool,
+    /// The event `PlayOpenContainerSound` (0x0074C2B0) starts when the container panel opens on a placeable (placeable_types'
+    /// `OpenContainerSound`): a plain event played without a position, until the host takes it.
+    pub open_container_sound: Option<String>,
     /// OpenItemUpgradeGUI asked for the full-screen GUI `ItemUpgrade` (scene 0x25, the runes), until the host opens it
     /// (0x0065AC40). The item and creature shown are the screen's own choice.
     pub item_upgrade_asked: bool,
@@ -423,6 +426,7 @@ impl Default for Interface {
             crafting: None,
             open_container: None,
             open_container_can_add: false,
+            open_container_sound: None,
             item_upgrade_asked: false,
             fade_map_asked: false,
             slideshow: None,

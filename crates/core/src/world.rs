@@ -1176,6 +1176,14 @@ impl World {
         self.get(self.pack_of(o)).map_or(&[], |p| &p.inventory)
     }
 
+    /// A container's most slots as a load gives them (`ListItemLocation::LoadItemList` 0x007CA990 reads MaxItems, 16226, into the
+    /// location's +0x28 before its list).
+    pub fn set_max_slots(&mut self, o: u32, slots: i32) {
+        if let Some(p) = self.get_mut(o) {
+            p.state.insert(MAX_SLOTS, slots);
+        }
+    }
+
     /// The backpack's most slots (`GetMaxInventorySize`; the `ListItemLocation` constructor 0x007CAAE0
     /// gives 0x60 = 96, which a script's `SetMaxInventorySize` changes).
     pub fn max_slots(&self, o: u32) -> i32 {

@@ -97,7 +97,7 @@ impl Functions<'_> {
         })
     }
 
-    /// `GetItemProperties` (0x00674260): the ids without duplicates, with `sub_items` the runes' too.
+    /// `GetItemProperties` (0x00674260, over `ForScript_GetItemProperties` 0x00756950): the ids without duplicates, with `sub_items` the runes' too.
     fn item_property_ids(&self, item: u32, sub_items: bool) -> Vec<i32> {
         let mut ids: Vec<i32> = Vec::new();
         for (id, _) in self.item_properties(item) {

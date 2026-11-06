@@ -27,13 +27,13 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (320, 2), // CharGen_ClearAbilityList: done in interface_function
     (485, 1), // StopMusic
     (361, 1), // SetLoadImage: no loading screen
-    // ShowAllCodexEntries 0x006658B0: a debug command (no shipped script calls it) that sets every codex plot flag; not ported.
+    // ShowAllCodexEntries 0x006658B0 (ForScript_ShowAllCodexEntries 0x00760250: every plot of a codex type, each of its flags set TRUE by SetPlotFlag with no script): a debug command only the zz_*_debug scripts call; not ported.
     (619, 0), // ShowAllCodexEntries: no codex yet
-    // SendOnlineTelemetry 0x00652170: gated on the online service being signed in; nothing in a GOG install.
+    // SendOnlineTelemetry 0x00652170 (ForScript_SendOnlineTelemetry 0x0047D4D0: gated on the online layer being on and signed in, then a call to the service): nothing in a GOG install.
     (630, 3), // SendOnlineTelemetry: no online services
     // UploadScreenshot 0x0066C580: uploads only when signed in to the online service; nothing in a GOG install.
     (631, 3), // SendOnlineScreenShot
-    // UpdateStat 0x00651EC0: hands a stat record to the online service when signed in; nothing in a GOG install.
+    // UpdateStat 0x00651EC0 (ForScript_UpdateOnlineStatistic 0x0047F5F0: only with the online layer's byte +0xDA, it truncates the name to 64 and the text to 255 characters and hands the record to the service): nothing in a GOG install.
     (639, 5), // UpdateOnlineStatistic
     // OpenJournalPRCTab 0x00666CB0: opens the DLC store tab of the journal GUI; no store (no shipped script calls it).
     (852, 1), // OpenJournalPRCTab: no DLC store
@@ -58,9 +58,9 @@ const GUIS: &[(u16, u8, &str)] = &[
     (632, 1, "slideshow"),       // BeginSlideshow
     // LoadCutscene 0x0066D230 (the GUI table pops its six arguments; the cutscene itself is cutscene.rs and the host).
     (647, 6, "cutscene"), // LoadCutscene
-    // ShowSpecUnlockedNotification 0x00663B80: a type-11 notification (class row NameStrRef and Icon) on the party list; the host shows the named popup.
+    // ShowSpecUnlockedNotification 0x00663B80 (ForScript_ShowSpecUnlockedNotification 0x00628E10): a type-11 notification (class row NameStrRef and Icon) on the party list; the host shows the named popup.
     (722, 1, "specialization"), // ShowSpecUnlockedNotification
-    // ShowAreaUnlockedNotification 0x00663BD0: a type-10 notification (area name, image) on the party list; the host shows it.
+    // ShowAreaUnlockedNotification 0x00663BD0 (ForScript_ShowAreaUnlockedNotification 0x00629360): a type-10 notification (area name, image) on the party list; the host shows it.
     (723, 2, "area unlocked"), // ShowAreaUnlockedNotification
     // PlayCutscene 0x00651240: pops one object and does nothing else.
     (648, 1, "cutscene played"), // PlayCutscene
@@ -149,10 +149,12 @@ impl Functions<'_> {
     }
 
     /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): kept for the host to apply
-    /// over the area's sky; the last value of a parameter wins. Nothing where no area is controlled.
+    /// over the area's sky; the last value of a parameter wins. The area is `ScriptBackend::GetControlledArea` (0x0062FD10, called
+    /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list or no
+    /// such creature, and the handlers then do nothing.
     fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
         let controlled = crate::party::controlled(self.world);
-        if self.world.get(controlled).is_none() {
+        if crate::party::members(self.world).is_empty() || self.world.get(controlled).is_none() {
             return;
         }
         let sky = &mut self.world.interface.atmosphere;
@@ -180,7 +182,7 @@ impl Functions<'_> {
             return Ok(());
         }
         if command == 791 {
-            // AddGeneralScoreboardEntry (0x00663210): an entry appended to the scoreboard scene's list, no cap.
+            // AddGeneralScoreboardEntry (0x00663210, ForScript_AddGeneralScoreboardEntry 0x0072D860): an entry appended to the scoreboard scene's list, no cap.
             let name = m.pop_string()?.to_string();
             let (victories, defeats, fatalities) = (m.pop_int()?, m.pop_int()?, m.pop_int()?);
             let (qualified, dead) = (m.pop_int()? != 0, m.pop_int()? != 0);
@@ -196,7 +198,7 @@ impl Functions<'_> {
             return Ok(());
         }
         if matches!(command, 792 | 793) {
-            // SetChampionshipScoreboardEntry (0x00663380, ids 0 to 30) and SetTournamentScoreboardEntry (0x006634B0, ids 0 to
+            // SetChampionshipScoreboardEntry (0x00663380, ForScript_SetChampionshipScoreboardEntry 0x0072C210, ids 0 to 30) and SetTournamentScoreboardEntry (0x006634B0, ForScript_SetTournamentScoreboardEntry 0x0072B690, ids 0 to
             // 14): the fixed slot's name, winner (or defeated) and is-player flags; an id out of range (compared unsigned) is
             // dropped.
             let id = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
@@ -540,6 +542,14 @@ impl Functions<'_> {
                 }
                 self.world.interface.open_container = Some(container);
                 self.world.interface.open_container_can_add = can_add;
+                // The panel's opening plays the placeable's sound (`GUIInventory::OnShow` 0x00731280 ->
+                // `CCPlaceable::PlayOpenContainerSound` 0x0074C2B0).
+                let sound = self
+                    .world
+                    .get(container)
+                    .filter(|o| o.kind == ObjectType::Placeable)
+                    .and_then(|o| crate::world::objects::placeables::open_container_sound(self.data, o.appearance));
+                self.world.interface.open_container_sound = sound;
             }
             self.log.push("gui: inventory".to_owned());
             return Ok(());
@@ -867,7 +877,7 @@ impl Functions<'_> {
                 let id = m.pop_int()?;
                 m.push(Value::Int(ui.achievements.contains(&id).into()));
             }
-            // IncrementAchievementCountByID 0x00651E20: handler (DAOLib dev/script_commands)
+            // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). INFERRED, debt: the records and their targets come from the online layer's own load, not read.
             617 => {
                 // The count is kept; the thresholds are the platform's and not read, so an
                 // increment never unlocks one.
@@ -885,7 +895,7 @@ impl Functions<'_> {
                 let name = m.pop_string()?;
                 m.push(Value::Int(ui.achievement_names.contains(&*name).into()));
             }
-            // SetCheatUsedFlag 0x00665890: handler (DAOLib dev/script_commands)
+            // SetCheatUsedFlag 0x00665890 (ForScript_SetCheatUsedFlag 0x00643570: the save's version struct's field 0x3E87 set to 1 when the struct has it). Kept here; the host's save writer is to write it (the VERS struct's cheat byte).
             627 => ui.cheat_used = true,
             // ToggleGamePause 0x0066A7A0: handler (DAOLib dev/script_commands)
             188 => ui.paused = m.pop_int()? != 0,
@@ -894,7 +904,7 @@ impl Functions<'_> {
             // GetTime 0x00653C50: handler (DAOLib dev/script_commands)
             705 => m.push(Value::Int(self.world.now as i32)),
             // GetPlayTime: this playthrough's seconds, from the save's time played.
-            // GetPlayTime 0x00666B40: handler (DAOLib dev/script_commands)
+            // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its last reading added to the running total). INFERRED, debt: the exe truncates the clock and adds the whole-second change, Paragon truncates the difference, which can be a second off.
             830 => m.push(Value::Int(self.world.play_time() as i32)),
             // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
             // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
@@ -960,7 +970,7 @@ impl Functions<'_> {
             // GetPlatform 0x00651AB0: handler (DAOLib dev/script_commands)
             694 => m.push(Value::Int(1)),
             // GetOnlineStatistic: no online services; nothing counted.
-            // GetOnlineStatistic 0x00652050: handler (DAOLib dev/script_commands)
+            // GetOnlineStatistic 0x00652050 (ForScript_GetOnlineStatistic 0x00480980: asks the service, only with the online layer on; the answer comes back later by a callback): nothing here, 0.0.
             640 => {
                 m.pop_string()?;
                 m.pop_int()?;

@@ -186,7 +186,7 @@ pub(crate) fn fresh_tactics(c: &mut CreatureData) {
 }
 
 impl CreatureData {
-    /// What GetTacticPresetID answers (0x00651650): `PresetIdList[PresetIndex]` only if PresetType is 2 and the
+    /// What GetTacticPresetID answers (0x00651650, over ForScript_GetTacticPresetID 0x007ADAB0): `PresetIdList[PresetIndex]` only if PresetType is 2 and the
     /// preset is not dirty, else 0.
     pub(super) fn tactic_preset(&self) -> i32 {
         if self.tactic_preset_type == 2 && !self.tactic_dirty {

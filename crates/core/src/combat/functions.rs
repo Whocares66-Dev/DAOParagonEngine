@@ -133,7 +133,7 @@ impl Functions<'_> {
                 let n = self.creature_data(o).map_or(0, |c| c.threat.len());
                 m.push(Value::Int(n as i32));
             }
-            // GetThreatEnemy 0x0065A000: handler (DAOLib dev/script_commands)
+            // GetThreatEnemy 0x0065A000 (ForScript_GetThreatEnemy 0x00740CC0: entry `index` of the table, 0xC bytes each, its object; -1 out of range)
             200 | 199 => {
                 // GetThreatEnemy (200) and GetThreatValueByIndex (199, 0x0065A0A0 -> 0x00740D10): an index out of range
                 // (unsigned, so a negative one too) reads the shared default entry 0x00C0CA74, {-1, 0.0, 0.0} in the
@@ -146,7 +146,7 @@ impl Functions<'_> {
                     _ => Value::Float(entry.map_or(0.0, |e| threat_total(&e))),
                 });
             }
-            // GetThreatValueByObjectID 0x0065A140: handler (DAOLib dev/script_commands)
+            // GetThreatValueByObjectID 0x0065A140 (ForScript_GetThreatValueByObjectID 0x00740FA0: `ThreatTable::FindEntryIndex`, then the entry's two floats added; 0.0 for none)
             198 => {
                 let o = m.pop_object()?;
                 let enemy = m.pop_object()?;
@@ -255,6 +255,7 @@ impl Functions<'_> {
                 }
                 m.push(Value::Int(seen.into()));
             }
+            // GetPerceivedCreatureList (GETPERCEIVEDCREATURELIST 0x00670D40 over ForScript_GetPerceivedCreatureList; an object that is no creature answers an empty array)
             169 => {
                 // GetPerceivedCreatureList (COMMAND_GETPERCEIVEDCREATURELIST 0x00670D40): pops the object, then bHostile.
                 let o = m.pop_object()?;

@@ -5571,6 +5571,9 @@ gog,decision,note
 0x005d4740,replaced,"Resources::BuildPackagePath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x005d4770,replaced,CClientExoApp::NewSaveGame: Makes and frees the SaveGame record (+0x14C) that BeginSave fills: save/capture.rs builds each save whole.
 0x005d4810,replaced,CClientExoApp::DeleteSaveGame: Makes and frees the SaveGame record (+0x14C) that BeginSave fills: save/capture.rs builds each save whole.
+0x005d4840,not-needed,"CVirtualMachineCmdImplementer::GetWaitUntilDelay: answers 500, read only by the WAITUNTIL opcode (0x2F), which no shipped script file has."
+0x005d4850,not-needed,"CVirtualMachineCmdImplementer::vfunction15: answers 30000, the slot STOREWAITUNTILTIMER (0x36) asks, which no shipped script file has."
+0x005d4860,not-needed,CVirtualMachineCmdImplementer::scalar deleting destructor: Rust's Drop.
 0x005d4880,not-needed,GUIDialogResultMessage::GUIDialogResultMessage: message constructor (stores arguments into fields); plumbing.
 0x005d48e0,not-needed,GUIDialogResultMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005d4910,not-needed,GUIDialogResultMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -5873,6 +5876,7 @@ gog,decision,note
 0x00602ef0,replaced,Gff4::DefineModuleStruct: the .das writer's MODU schema; core's Blank and Write replace it.
 0x00603090,replaced,CCModule::OpenCampaignCif: daolib-sys Campaign::open reads the module's campaign file
 0x00603e70,not-needed,"CCModule::~CCModule: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006042c0,not-needed,"CGameObject::ReadFields: the base class's empty virtual, which returns true."
 0x006042d0,not-needed,"CCModule::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00604380,not-needed,"CCModule::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006048b0,replaced,"CCModule::ReadCifAreaLists: daolib-sys Campaign.areas, DAOLib's reader"
@@ -7182,11 +7186,14 @@ gog,decision,note
 0x0065c7d0,replaced,IsObjectInArea: APPLYEFFECTATLOCATION's area check: effects/functions.rs compares the object's area with the location's.
 0x0065e610,not-needed,ScriptCommand::GETPARTYSIZE: Pops an object and answers the party's size; no shipped .ncs calls command 398 (scripts use GetPartyList)
 0x00660be0,not-needed,ScriptCommand::SaveGamePostCampaign: the handler pops nothing and writes nothing observed.
+0x00664840,not-needed,ScriptCommand::REQUESTTARGET: begins script targeting in the explore game mode (GameModeExplore::BeginScriptTargeting) from a command not in script.ldf; no shipped script calls it and the targeting screen is the host's.
 0x006658b0,not-needed,ScriptCommand::ShowAllCodexEntries: a debug command no shipped script calls.
 0x00666cb0,not-needed,ScriptCommand::OpenJournalPRCTab: opens the DLC store tab; there is no store and no shipped script calls it.
 0x00666e70,replaced,"ByteArray::Resize: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00666ee0,replaced,"ECBase::ECDynArray<Command*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00666f10,not-needed,Builds the script debugger's text for an engine structure; Paragon has no script debugger.
+0x00669de0,not-needed,ClusterEntry::ClusterEntry: constructor of a render clustering record (fixed arrays and a byte buffer); the renderer is Bevy's.
+0x00669e60,not-needed,ClusterEntry::~ClusterEntry: destructor of a render clustering record; Rust's Drop.
 0x0066c580,not-needed,"ScriptCommand::UploadScreenshot: gated on the online service being signed in, which a GOG install never is."
 0x0066dd20,replaced,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
 0x0066de30,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
@@ -7197,6 +7204,12 @@ gog,decision,note
 0x006704d0,not-needed,"ScriptCommand::COMMANDDOEVENT: NWN-style DoEvent command, in no script.ldf and called by none of the shipped .ncs"
 0x006705f0,not-needed,Appends to the server VM's debug text field; not game behaviour.
 0x00670940,not-needed,Debug text output (a debug text field on the server VM; the client AI master's comma text on the client); not game behaviour.
+0x006709d0,replaced,EffectMatcherVector::Insert: inserts a matcher into the filter's vector; EffectFilter's require and exclude (effects/manager.rs).
+0x00670a80,replaced,EffectMatcherVector::PushBack: appends a matcher; EffectFilter's require and exclude (effects/manager.rs).
+0x00670b20,replaced,EffectMatcherVector::EffectMatcherVector: constructor of the matcher list; EffectFilter::default (effects/manager.rs).
+0x00670ba0,replaced,"ThreatTable::Resize: resizes the table's vector (0xC-byte entries, new ones empty); creature.threat is a Vec."
+0x00672e70,replaced,EffectMatcherVector::PushBackMatcher: appends a matcher; EffectFilter's require and exclude (effects/manager.rs).
+0x006741e0,replaced,"ScriptBackend::MakeEffectFilter: a matcher list of one entry (function, parameter, expected byte); an EffectFilter with one require or exclude (effects/manager.rs)."
 0x006744e0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x006749a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00674a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
@@ -7531,14 +7544,27 @@ gog,decision,note
 0x0069b720,not-needed,`CCObject::SaveSchema_Immortal`: GFF4 field declaration.
 0x0069b740,not-needed,`CCObject::SaveSchema_Plot`: GFF4 field declaration.
 0x0069b760,not-needed,`CCObject::SaveSchema_IsPlotGiver`: GFF4 field declaration.
+0x0069b780,replaced,"SaveSchema::AddObjectEventScriptField: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
+0x0069b7a0,replaced,"SaveSchema::AddCommandListAndActionQueueFields: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
+0x0069b7f0,replaced,"SaveSchema::AddObjectNameField: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
+0x0069b810,replaced,"SaveSchema::AddObjectLoopingAnimationField: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 0x0069baa0,not-needed,CScriptEvent::InitStaticOnce: sets a done flag
+0x0069bb30,replaced,"CScriptEvent::CScriptEvent: constructor; EventData::new (type, creator and target -1) with the argument lists as Vecs."
 0x0069bba0,not-needed,CScriptEvent::Equals: only reached by EQUAL/NEQUAL on structures
 0x0069bc60,not-needed,CScriptEvent::WriteToResGFF: GFF3 writer; Paragon's JSON save keeps EventData
+0x0069bcd0,replaced,CScriptEvent::ReadFromResGFF: an event's GFF3 form; DAOLib's Gff3 reader (core) reads it and EventData holds the arguments.
 0x0069bd60,replaced,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0069bdb0,replaced,"CScriptEvent::GetIntegerAt: element `index` of the effect list at +0x2C, 0 out of range; EventData.effects.get(index)."
 0x0069bde0,replaced,"Gff4::BlockRef::GetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069be50,replaced,"Gff4::BlockRef::SetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069bf70,not-needed,CScriptEvent::WriteToSave: GFF4 writer; saving stays JSON
+0x0069c720,not-needed,CScriptEvent::~CScriptEvent: destructor; Rust's Drop.
+0x0069ca90,not-needed,CScriptEvent::scalar deleting destructor: Rust's Drop.
 0x0069cb10,replaced,CScriptEvent copy constructor: Clone on EventData
+0x0069cca0,replaced,"CScriptEvent::DefineSaveStruct: the event's save struct; A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
+0x0069cdc0,replaced,CScriptEvent::ReadFromSave: an event read back from a save; DAOLib's save reader gives the events (World::queue_restored takes them).
+0x0069d050,replaced,CScriptEvent::GrowEffectList: grows the effect pointer list with zeros; EventData.effects is a Vec of the effects themselves.
+0x0069d120,replaced,CScriptEvent::SetEffect: grows the list to the index and stores the pointer; EventData.effects (a Vec) holds the effect.
 0x0069d200,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0069d2b0,replaced,The player's controlled creature: party::controlled over the selection.
 0x0069d380,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
@@ -7708,6 +7734,11 @@ gog,decision,note
 0x006aa030,not-needed,PortraitProperties::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
 0x006aa040,not-needed,PortraitProperties::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x006aa050,not-needed,PortraitProperties::~PortraitProperties: Destructor thunk; Rust Drop replaces it
+0x006aa0b0,not-needed,CCCreature::RegisterHandler_AcquireItemMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
+0x006aa130,not-needed,CCCreature::RegisterHandler_AcquireAllItemsMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
+0x006aa1b0,not-needed,CCCreature::RegisterHandler_DropItemMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
+0x006aa230,not-needed,CCCreature::RegisterHandler_DisplayFloatyMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
+0x006aa2b0,not-needed,CCCreature::RegisterHandler_SetQuickslotMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006aa4d0,not-needed,"CCCreature::UpdateSoundEmitters: positions the sound emitters, reads the cell sound byte and picks a reverb preset; audio host"
 0x006aaaa0,replaced,CCCreature::BuildFootDownSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006aabb0,replaced,CCCreature::OnDeathblowAttackEvent: the deathblow clip event plays the killer's attack row; the app raises the clip events (the row choice is animation.rs StepRows.killer)
@@ -7720,6 +7751,8 @@ gog,decision,note
 0x006ad480,replaced,"DefaultSet<?>::Begin: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006ad4d0,replaced,"DefaultSet<?>::Next: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006ad530,replaced,"Gff4::BlockRef::GetUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x006ad5f0,not-needed,CCCreature::RegisterHandler_SwitchWeaponSetMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
+0x006ad670,not-needed,CCCreature::RegisterHandler_SwitchWeaponSetNowMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006ad9a0,replaced,"CCCreature::GetMoveToLocationTarget: the player's MoveToLocation destination for the marker (command stack search, flag 6 the player's); presentation (proposal)"
 0x006ada50,not-needed,CCCreature::ApplySavedPortraitSettings: copies the saved hero's portrait settings (GFF4 0x3FCC to 0x3FD2) into the portrait; GUI host (proposal: the save reader)
 0x006ae550,not-needed,CCCreature::RefreshCommandDisplayStrings: the display name and icon of the current and next command for the GUI; interface host
@@ -7758,6 +7791,7 @@ gog,decision,note
 0x006b02f0,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator!=: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006b0310,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006b0a40,replaced,"stdext::hash_map<std::wstring,Resources>::~hash_map: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006b0e90,not-needed,CCCreature::RegisterHandler_ShowAbilityHeaderMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006b0fb0,replaced,"stdext::hash_map<std::wstring,Resources>::hash_map: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006b1030,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006b1090,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -7775,15 +7809,21 @@ gog,decision,note
 0x006b7330,not-needed,CCCreature::AppendModelObjects: collects the model objects; the renderer
 0x006b7530,replaced,"PhysX 5: PxControllerManager::createController + PxController::setPosition; ControllerScene::Move sets the position each move, native/physx_queries.cpp; create 0x006B1ED0 is ported"
 0x006b7590,not-needed,CCCreature::HandleMessage_PlaySoundSetEntryMessage: a message handler for PlaySoundSet; the host routes messages
+0x006b7a30,replaced,"SaveSchema::AddCreatureCommonFields: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 0x006b7cf0,replaced,"SaveSchema::AddPartyCreatureFields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b7e70,replaced,"SaveSchema::AddCRE1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b7f50,replaced,"SaveSchema::MakeCRE1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x006b7fe0,replaced,"SaveSchema::AddCRL1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
+0x006b8020,replaced,"SaveSchema::MakeCRL1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 0x006b80b0,replaced,"SaveSchema::AddCRP1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b81c0,replaced,"SaveSchema::MakeCRP1Template: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b8e70,not-needed,CCCreature::AddWeaponAnimationTrees: adds the weapon animation trees; the animation host
+0x006b9b30,not-needed,CCCreature::SoundSetData::SoundSetData: constructor of a hash map of loaded sound-set resources by name; a Rust map.
 0x006b9c40,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006b9cb0,not-needed,CCCreature::LockedQueue::LockedQueue: constructor of a mutex-guarded queue on a chunk pool; Rust's Mutex and Vec.
 0x006b9d40,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x006b9dd0,not-needed,CCCreature::RegisterHandler_PlaySoundSetEntryMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
+0x006b9e50,not-needed,CCCreature::RegisterHandler_HideAbilityHeaderMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006b9ed0,not-needed,CCCreature::CCCreature: constructor; CreatureData::default and Object replace it
 0x006ba780,not-needed,CCCreature::GetClassInfo: class info getter
 0x006ba790,not-needed,CCCreature::SetControllerInteractionCount: sets the controller interaction count; the host's (movement.rs holds the count's rule)
@@ -7803,12 +7843,15 @@ gog,decision,note
 0x006bc360,not-needed,"CCCreature::ApplyHandItemStealth: applies the hand item's stealth effect (type 4, 0x186EB); as above"
 0x006bc420,not-needed,CCCreature::RefreshHandItemStealth: refreshes the hand items' stealth effect from the dirty flag; as above
 0x006bd3b0,not-needed,CCCreature::CloneObject: CloneObject
+0x006bd420,not-needed,CCCreature::RegisterHandler_UnequipItemMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006bd4a0,not-needed,CCCreature::Clone: Clone
 0x006bd4b0,not-needed,CCCreature::`scalar deleting destructor': scalar deleting destructor (or its adjustor thunk); Rust drops
 0x006bd700,not-needed,CCCreature::ApplyHeadMorph: applies the head morph; the faces' bakes (paragon-convert) replace it
 0x006bf9f0,replaced,"ECBase::ECString::AssignInt: String helper; Rust's str/String, parse and format replace it."
 0x006bfae0,replaced,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetTextInto: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006bfb00,replaced,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x006bfb80,not-needed,CCCreature::RegisterHandler_EquipItemMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
+0x006bfc00,not-needed,CCCreature::RegisterHandler_SetSoundSetMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006bfc80,replaced,CCCreature::OnAnimEventDeathblowDieMerge: the die-merge clip event plays the killer's death row; as above
 0x006c1310,not-needed,CCCreature::RegisterMessageHandlers: message handler registration; the host routes messages
 0x006c13e0,not-needed,CCCreature::RegisterClass: class registration
@@ -9574,6 +9617,7 @@ gog,decision,note
 0x0073f6d0,replaced,"Inventory::GetItemAt: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x0073f6f0,replaced,"Inventory::FindItemLocation: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x0073f710,replaced,"Inventory::FindLocationFor: Routes a plot item to the plot list and copper to no list (copper is money); Paragon's one list holds plot items (put_in) and copper goes to the purse (add_item, 0x00740950 cited)."
+0x0073f7a0,replaced,"Inventory::Load: the backpack, plot items and purse read by DAOLib and applied by save/savegame.rs adopt_party and apply_creature (restore_item per item, Money, MaxItems, recipes)."
 0x0073f7f0,not-needed,"SmartData::Attribute<Backpack*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0073f820,replaced,"SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0073f840,replaced,"SmartData::Attribute<Equipment*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::HasMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
@@ -9596,12 +9640,12 @@ gog,decision,note
 0x0073fbf0,not-needed,"SmartData::Attribute<Money*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0073fc10,replaced,"SmartData::Attribute<Backpack*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0073fc40,replaced,"SmartData::Attribute<PlotItems*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
-0x0073fc70,not-needed,Inventory::Save: serialization; saves are JSON
+0x0073fc70,replaced,"Inventory::Save: the creature's Backpack, PlotItems, Money, MaxItems and CraftingRecipeList written by the .das writer (native/save_write.inc) and the JSON capture (save/capture.rs); Paragon keeps one copy of the party's pack."
 0x00740200,not-needed,"Inventory::~Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x007402e0,not-needed,"Inventory::`scalar deleting destructor': Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x00740530,replaced,"Inventory::CreateIterator: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x007405e0,not-needed,"Inventory::Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
-0x00740750,not-needed,Inventory::SaveSchema: serialization of a format DAOLib reads
+0x00740750,not-needed,"Inventory::SaveSchema: declares the GFF4 template of the Inventory's fields (backpack list, plot list, money, field 0x3F63); DAOLib's writer owns the .das schema."
 0x00740af0,replaced,ThreatTable::GetEntry: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
 0x00740d70,replaced,ThreatTable::FindEntryIndex: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
 0x00741840,replaced,ThreatTable::RemoveAt: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
@@ -9742,6 +9786,7 @@ gog,decision,note
 0x00751140,not-needed,CCPlaceable::RegisterClass: class registration and run-time class info; Rust types.
 0x00751160,not-needed,CCPlaceable::~CCPlaceable: destructor; Rust's Drop.
 0x007515d0,not-needed,`CCObject::CCObject_copy`: a copy constructor (the renderer's clones).
+0x00751c30,replaced,"CCPlaceable::BuildSaveTemplate (PLC1): A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 0x00751fb0,replaced,CCPlaceable::OnModelReady: the placeable's model drawn at its place (world/level.rs draw_placeable) with its state's idle (doors.rs); top height as GetModelTopHeight (objects/placeables.rs).
 0x007520e0,not-needed,CCPlaceable::OnModelReadyCallback: looks the placeable up by id and calls OnModelReady; the model load is Bevy's asset task.
 0x00752110,not-needed,CCPlaceable::CCPlaceable_copy: copy constructor for the clone; objects are not cloned.
@@ -9770,7 +9815,7 @@ gog,decision,note
 0x007564f0,not-needed,"CCItem::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00756a40,not-needed,"CCItem::CCItem: Constructor: its attribute defaults (stack 1, everything else 0 or false, ability and the shown property vfx 200000, owner -1) are what ItemData::of and InitDefaults 0x00752E90 give; checked field by field."
 0x00756da0,not-needed,"CCItem::CCItem_copy: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
-0x007570f0,not-needed,CCItem::SaveSchema: serialization of a format DAOLib reads
+0x007570f0,not-needed,CCItem::SaveSchema: the GFF4 field declarations of an ITL1 item (the fields CCItem::Save 0x00754020 writes); DAOLib's writer owns the .das schema and PutItem writes each field.
 0x007582c0,not-needed,"CCItem::CloneObject: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
 0x00758330,not-needed,"CCItem::Clone: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
 0x00759e50,not-needed,"CCItem::RegisterHandler_AttachRuneToItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
@@ -9823,6 +9868,7 @@ gog,decision,note
 0x0075ca20,replaced,"Plots::GetFlagAssistAdvancesPlot: the assist's advances flag, PlotFlagData::assists."
 0x0075ca80,replaced,Plot field getters: PlotData over the host's reading of the .plo.
 0x0075d700,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0075d7f0,replaced,"PlotManager::BuildSaveTemplate: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 0x0075dac0,not-needed,PlotManager::PlotManager: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0075e9f0,not-needed,PlotManager::~PlotManager: destructor; Rust's Drop.
 0x0075f520,replaced,"PlotManager::GetFlagJournalText: PlotFlagData::journal of the plot's flag (the host's plot reader), looked up in plots.rs."
@@ -9839,16 +9885,20 @@ gog,decision,note
 0x007612b0,replaced,ItemLocation::CanRemove: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
 0x007612c0,not-needed,"ItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007612e0,replaced,"ItemLocation::FindItemLocationOrInvalid: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x00761470,not-needed,ItemLocation::SaveEmptyItemList: serialization of a format DAOLib reads; saves are JSON
+0x00761470,not-needed,ItemLocation::SaveEmptyItemList: sizes an item list to 0 in the save struct; the .das writer clears a pool member's lists (SyncItems with no views).
 0x007614b0,replaced,ItemLocation::MakeAllItemsDroppable: iterating the Vec (its RestoreState caller is ported separately)
+0x00761560,not-needed,ItemLocation::PositionToLocation (base): returns the invalid location; only the container classes' versions are used.
+0x007615a0,not-needed,ItemLocation::LocationToPosition (base): returns a zero vector; only the container classes' versions are used.
 0x007616c0,not-needed,C++ destructor: Rust drops the value. (ItemMove::~ItemMove)
 0x00761720,replaced,"ItemLocation::DestroyAllItems: Removes each item and deletes it (the load's clear); items/inventory.rs remove_and_destroy, as load_items_from_template clears a creature's items."
 0x007617f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemMove::ItemMove)
 0x00761870,replaced,"ItemLocation::AppendItemsTo: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
 0x00761b30,replaced,ItemLocation::RemoveByTag: no Paragon caller; iterating the Vec
-0x00762610,not-needed,ItemLocation::AddItemListToSchema: serialization of a format DAOLib reads
+0x00762610,not-needed,ItemLocation::AddItemListToSchema: declares the ITL1 item list in the GFF4 schema; DAOLib's writer owns the .das schema.
+0x007626c0,replaced,"ItemLocation::LoadItemList: DAOLib reads the list and Paragon's restore_item places each item (no newly-acquired mark, as flag 0x40); the replace-by-id and stack-merge branches are not ported."
 0x00763020,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemPossessor::ItemPossessor)
 0x00763030,not-needed,C++ destructor: Rust drops the value. (ItemPossessor::~ItemPossessor)
+0x00763040,not-needed,ScriptBackend::ForScript_RemoveItem_stdcall: a thunk that forwards to ForScript_RemoveItem.
 0x00763650,replaced,"PlayerSteering::PlayerSteering: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x007641d0,not-needed,"ItemIteratorHandle::ItemIteratorHandle: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007641f0,not-needed,"ItemIteratorHandle::~ItemIteratorHandle: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -10883,9 +10933,10 @@ gog,decision,note
 0x00797100,replaced,"Equipment::GetItemCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x00797110,not-needed,C++ destructor: Rust drops the value. (EquipmentItemIteratorImpl::~EquipmentItemIteratorImpl)
 0x007973a0,replaced,"Equipment::SameKey: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
+0x00797420,replaced,SlotItemLocation::PositionToLocation: the Position's x and y rounded to the slot and the weapon set; savegame.rs apply_creature rounds them.
 0x007975d0,not-needed,C++ scalar deleting destructor: Rust drops the value. (EquipmentItemIteratorImpl::`scalar deleting destructor')
 0x00797660,replaced,"Equipment::RemoveItemWhereHeld: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-0x00797700,not-needed,Equipment::Save: serialization; saves are JSON
+0x00797700,replaced,"Equipment::Save: SavegameEquipmentActiveSet and the item list; written by native/save_write.inc (activeSet, SyncItems with each item's slot and weapon set)."
 0x007977b0,replaced,"Equipment::GetSetCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x00797b80,replaced,"Equipment::ContainsItem: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x00797c80,replaced,"Equipment::FindItemLocation: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
@@ -10896,7 +10947,7 @@ gog,decision,note
 0x00798160,not-needed,"Equipment::`scalar deleting destructor'`adjustor{8}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00798170,not-needed,"Equipment::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00798190,replaced,Equipment::GetStoredItemIds: the weapon_sets values
-0x007982c0,not-needed,Equipment::SaveSchema: serialization of a format DAOLib reads
+0x007982c0,not-needed,Equipment::SaveSchema: declares field 0x3F5A (the active set) and the item list in the GFF4 schema; DAOLib's writer owns the .das schema.
 0x00798410,not-needed,"SlotItemLocation::SlotItemLocation_copy: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007984a0,not-needed,"SlotItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00798530,not-needed,C++ scalar deleting destructor: Rust drops the value. (EquipmentSet::`scalar deleting destructor')
@@ -11060,6 +11111,10 @@ gog,decision,note
 0x007a0d30,replaced,SEffectsHolder::RemoveDeathEffects: remove_death_effects in crates/core/src/combat.rs
 0x007a0dc0,replaced,"EffectsHolder::RemoveSyncEffects: Functions::remove_sync_effects in crates/core/src/effects/holder.rs, called where the exe calls it"
 0x007a1800,replaced,"SEffectsHolder::UpdateEffects calls EffectsManager::Update: expire_effects in crates/core/src/effects.rs, each frame"
+0x007a1b00,not-needed,"CCObject::AddMoveToLocationSubAction: builds a sub-action 0xE for its one caller, StayNearLocation (0x007A4AF0), which the ledger has as not-needed (no creator found in the exe or scripts)."
+0x007a1bd0,not-needed,"CCObject::AddApproachRangedSubAction: builds a sub-action 0xF for ForceFollowObject (0x007A1F10) and StayNearObject (0x007A48B0, 0x007A49E0), all not-needed (no creator found in the exe or scripts)."
+0x007a1cc0,not-needed,"CCObject::AddWaitSubAction: builds a wait sub-action for ForceFollowObject (0x007A1F10) and StayNearLocation (0x007A4AF0), both not-needed (no creator found in the exe or scripts)."
+0x007a1d70,not-needed,"CCObject::AddSubAction41: builds sub-action 0x29 for its one caller, ForceFollowObject (0x007A1F10), not-needed (no creator found in the exe or scripts)."
 0x007a1e70,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
 0x007a1f10,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
 0x007a1fc0,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
@@ -11385,6 +11440,9 @@ gog,decision,note
 0x007c9940,not-needed,"ExploredAreaMap::~ExploredAreaMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c9c40,replaced,GetFullMapScene: GetFullMapScene (the GUI system's scene 0xF): ui/tree.rs's Screen::Map.
 0x007c9de0,replaced,"MapExploredGrid::MakeCurrent: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007ca060,replaced,Money::Save: writes the purse as Money 16212; written by the .das writer and capture.rs (the party's money).
+0x007ca090,not-needed,"Money::SaveEmpty: writes Money 0; no caller of this slot was found, and a real save's pool members carry -1, which the .das writer writes."
+0x007ca0c0,replaced,Money::Load: reads Money 16212 into the purse and refreshes the denominations; applied by save/savegame.rs adopt_party (party.money).
 0x007ca110,not-needed,"Money::~Money: Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
 0x007ca1e0,not-needed,"Money::`scalar deleting destructor'`adjustor{8}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
 0x007ca1f0,not-needed,"Money::`scalar deleting destructor'`adjustor{88}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
@@ -11392,17 +11450,23 @@ gog,decision,note
 0x007ca210,not-needed,"Money::`scalar deleting destructor'`adjustor{32}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
 0x007ca220,not-needed,"Money::`scalar deleting destructor': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
 0x007ca240,not-needed,"Money::Money: Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
+0x007ca4b0,not-needed,Money::SaveSchema: declares field 0x3F54 in the GFF4 schema; DAOLib's writer owns the .das schema.
 0x007ca4d0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ListItemIteratorImpl::ListItemIteratorImpl)
 0x007ca500,replaced,"ListItemLocation::CreateIterator: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
 0x007ca570,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArrayItemIteratorImpl::`scalar deleting destructor')
 0x007ca5c0,replaced,"ListItemLocation::SameKey: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
+0x007ca6c0,replaced,"ListItemLocation::PositionToLocation: the Position's x and y rounded to the index and the stacking group; capture.rs items_of writes (index, group, 0)."
+0x007ca730,replaced,ListItemLocation::LocationToPosition: the index and group as unsigned floats; the .das writer's Position for a container's item.
+0x007ca810,replaced,ListItemLocation::SaveItemList: the list then MaxItems; written by native/save_write.inc SyncItems and the JSON capture.
 0x007ca850,replaced,"ListItemLocation::GetItemIdAtIndex: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
 0x007ca920,replaced,"ListItemLocation::GetItemCount: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
 0x007ca940,replaced,"ListItemLocation::GetItemAtLocation: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
+0x007ca990,replaced,"ListItemLocation::LoadItemList: MaxItems then the item list; applied by savegame.rs (set_max_slots for placeables, stores and the party, restore_item for each item)."
 0x007ca9e0,replaced,"ListItemLocation::ContainsItem: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
 0x007caa00,replaced,"ListItemLocation::FindItemLocation: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
 0x007caaa0,replaced,"ListItemLocation::RemoveItem: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
 0x007cab90,not-needed,"ListItemLocation::~ListItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007cac90,not-needed,ListItemLocation::AddSaveFieldsToSchema: declares the item list and field 0x3F62 in the GFF4 schema; DAOLib's writer owns the .das schema.
 0x007cacc0,not-needed,"ListItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007cbc50,replaced,"MeleeRings::ClearBody: clears a creature that UpdatePerception found gone from every ring's places; refresh_bodies in combat/melee_ring.rs builds each ring's bodies afresh every frame from the creatures the owner perceives, so a creature gone from the list is on no place."
 0x007cbf30,not-needed,MeleeRing::MeleeRing: the ring's constructor zeroes its fields and makes its two empty place arrays; Ring::default in combat/melee_ring.rs does it.
@@ -11607,6 +11671,7 @@ gog,decision,note
 0x007eb3a0,replaced,"Store::LoadTemplate: Opens the .utm and runs its ReadFields (0x007EBDD0); the host reads it (scripting/install_data.rs, world/area.rs store_template) and store::stock makes the stock."
 0x007eb4e0,replaced,Store::FindItemByTag: The store's repository and its by-tag find; a store's items are its object's inventory list (items/inventory.rs held_by_tag).
 0x007eb500,replaced,Store::GetItemLocation: The store's repository and its by-tag find; a store's items are its object's inventory list (items/inventory.rs held_by_tag).
+0x007eb7f0,replaced,"Store::LoadFromStruct: the store made from its template (template path) or from the save with the global flag 2, then its list; savegame.rs apply_store and the area load."
 0x007ebae0,not-needed,"Store::RegisterHandler_OpenStoreMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x007ebb40,not-needed,"Store::~Store: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007ebc80,not-needed,"Store::`scalar deleting destructor'`adjustor{112}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
@@ -11882,7 +11947,7 @@ gog,decision,note
 0x00809d50,replaced,"GUIPaperdoll::BuildAndApplyHeadMorph: Synchronous head build (0x00809980 on a fresh recipe, loaded as Head_Morph and applied); ui/appearance.rs::compose and creature::character::make_head."
 0x0080ab80,replaced,GUIPaperdoll::LoadHeadPresetByName: Loads a head preset file by name after the GFF V4.0 magic check; ui/appearance.rs::preset and daolib-sys HeadPreset::parse.
 0x0080ad80,replaced,"GUIPaperdoll::SetHeadPreset: The Preset slider's setter (loads the preset, reads the sliders back); gui.rs appearance_head on slider 0x28 and appearance_sliders."
-0x0080cfb0,not-needed,DeclarePlotItemsField: serialization of a format DAOLib reads
+0x0080cfb0,not-needed,"Inventory::DeclarePlotItemsField: one call of ItemLocation::AddItemListToSchema, a GFF4 schema declaration the .das writer owns."
 0x0080d030,not-needed,PlotItems::~PlotItems: destructor; Rust's Drop.
 0x0080d070,not-needed,PlotItems::scalar deleting destructor'adjustor{72}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x0080d080,not-needed,PlotItems::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
@@ -13702,12 +13767,25 @@ gog,decision,note
 0x00a2d180,replaced,CVirtualMachine::PushBasePointer: Machine's bp and call frames
 0x00a2d1e0,replaced,CVirtualMachine::StackPeekString: Machine's Vec<Value> stack
 0x00a2d230,not-needed,ForScript_DebugSpawnScriptDebugger: only stores a flag for the script debugger
+0x00a2d240,replaced,CVirtualMachine::SetCommandImplementer: stores the command table's implementer; the Host trait the machine is run against.
+0x00a2d260,replaced,ScriptArray::ScriptArray_copy: copies an array; Value::Array is a Vec and clones.
+0x00a2d330,replaced,"ScriptArray::GetIntVector: the typed vector of an int array; Value::Array(tag, Vec<Value>)."
+0x00a2d350,replaced,"ScriptArray::GetFloatVector: the typed vector of a float array; Value::Array(tag, Vec<Value>)."
+0x00a2d370,replaced,"ScriptArray::GetStringVector: the typed vector of a string array; Value::Array(tag, Vec<Value>)."
+0x00a2d390,replaced,"ScriptArray::GetResourceVector: the typed vector of a resource array; Value::Array(tag, Vec<Value>)."
+0x00a2d3b0,replaced,"ScriptArray::GetObjectVector: the typed vector of an object array; Value::Array(tag, Vec<Value>)."
+0x00a2d3d0,replaced,"ScriptArray::GetStructureVector: the typed vector of a structure array; Value::Array(tag, Vec<Value>)."
+0x00a2d420,replaced,CVirtualMachineStack::PushCell: grows the cell and type arrays by one; the machine's Vec<Value> stack.
+0x00a2d4e0,replaced,CVirtualMachineStack::CopyValue: copies a cell's value by its type; Value::clone.
+0x00a2d610,replaced,CVirtualMachineStack::CopyCellValue: copies a cell's value by its type; Value::clone.
 0x00a2d650,replaced,CVirtualMachine::StackPushInteger: Machine's Vec<Value> stack
 0x00a2d690,replaced,CVirtualMachine::StackPushFloat: Machine's Vec<Value> stack
 0x00a2d6d0,replaced,CVirtualMachine::StackPushVector: Machine's Vec<Value> stack
 0x00a2d730,replaced,CVirtualMachine::StackPushString: Machine's Vec<Value> stack
+0x00a2d7c0,replaced,CVirtualMachine::StackPushArray: pushes a copy of the array as a typed cell; Machine::push(Value::Array).
 0x00a2d890,replaced,CVirtualMachine::StackPushResource: Machine's Vec<Value> stack
 0x00a2d980,replaced,CVirtualMachine::StackPushObject: Machine's Vec<Value> stack
+0x00a2d9c0,not-needed,CVirtualMachine::RunDebugSession: opens a ScriptDebugger session when the VM stops on a breakpoint (a toolset debugger is attached); editor or debug only.
 0x00a2da80,replaced,"ECBase::ECDynArray<char>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00a2dab0,replaced,"ECBase::ECDynArray<std::wstring*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00a2dae0,replaced,"ECBase::ECDynArray<std::wstring*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
@@ -13718,6 +13796,8 @@ gog,decision,note
 0x00a2e5b0,not-needed,ScriptArray constructor: Value::Array(tag
 0x00a2e660,not-needed,ScriptArray constructor: Value::Array(tag
 0x00a2e710,replaced,"ECBase::ECDynArray<std::wstring *>::DeleteAllAndClear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00a2e830,not-needed,ScriptArray::~ScriptArray: destructor; Rust's Drop.
+0x00a2e920,not-needed,"ScriptArray::ScriptArray: constructor of an array from a typed vector; Value::Array(tag, Vec<Value>)."
 0x00a2efd0,not-needed,"ScriptCache::ScriptCache: Container, registry or hash helper; Rust's std collections replace it."
 0x00a2f040,not-needed,"ScriptCache::Preload: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00a2f130,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -13727,17 +13807,23 @@ gog,decision,note
 0x00a2f260,not-needed,CVirtualMachineStack::FreeCellValue: Rust drops the cell's value
 0x00a2f300,not-needed,CVirtualMachineStack::ClearCell: Rust drops the cell's value
 0x00a2f330,not-needed,CVirtualMachineStack::Clear: Rust drops the cells
+0x00a2f390,replaced,CVirtualMachineStack::Truncate: clears the cells above a size and sets the size; Vec::truncate in Machine's MOVSP and pops.
 0x00a2f3c0,replaced,CVirtualMachine::StackPopInteger: typed pops that error on a mismatch as the exe's -639
 0x00a2f410,replaced,CVirtualMachine::StackPopFloat: typed pops that error on a mismatch as the exe's -639
 0x00a2f460,replaced,CVirtualMachine::StackPopVector: typed pops that error on a mismatch as the exe's -639
 0x00a2f4c0,replaced,CVirtualMachine::StackPopString: typed pops that error on a mismatch as the exe's -639
+0x00a2f520,replaced,CVirtualMachine::StackPopArray: pops an array cell of type 0x40 to 0x59 or 0x44 as a copy; the typed array pops of Machine.
 0x00a2f5f0,replaced,CVirtualMachine::StackPopResource: typed pops that error on a mismatch as the exe's -639
 0x00a2f650,replaced,CVirtualMachine::StackPopEngineStructure: structures are handles in World
 0x00a2f6d0,replaced,CVirtualMachine::StackPopObject: typed pops that error on a mismatch as the exe's -639
 0x00a2f720,replaced,CVirtualMachine::StackPopValue: Machine's Vec<Value> stack
 0x00a2f7c0,not-needed,ScriptStackValue destructor: Rust drops it
 0x00a2f7e0,not-needed,CVirtualMachineStack::Clear: Rust drops the cells
+0x00a2f7f0,replaced,CVirtualMachineStack::CopyCell: copies one cell onto another (growing at the top); Value::clone in the machine's CPTOPSP and CPDOWNSP.
 0x00a2ff60,replaced,CVirtualMachine::CVirtualMachine: Machine::default; the loader strings and ScriptCache are plumbing
+0x00a300a0,not-needed,CVirtualMachine::~CVirtualMachine: destructor; Rust's Drop.
+0x00a30190,not-needed,CVirtualMachine::DeleteScript: destroys a loaded script; Rust's Drop of the Arc<Script>.
+0x00a301b0,replaced,"CVirtualMachine::RunScriptChunk: the opcode loop; Machine::execute (vm/machine.rs), which implements the opcodes shipped files have."
 0x00a31d00,replaced,CVirtualMachine::RunLoadedScript: Machine::run and execute; return_integer answers the lone int
 0x00a320b0,replaced,CVirtualMachine::RunScriptSituation: Machine::resume after STORE_STATE and a delayed action
 0x00a32240,not-needed,"NameRegistry::Entry44::~Entry44: Container, registry or hash helper; Rust's std collections replace it."
@@ -14272,6 +14358,8 @@ gog,decision,note
 0x00a58210,replaced,CGameObjectArray::RemoveObject (by id): the world's object table (World::remove).
 0x00a58230,not-needed,CGameObject::~CGameObject: destructor; Rust's Drop.
 0x00a58240,not-needed,CGameObject::CGameObject: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x00a582c0,replaced,"CGameObject::SaveToStruct: writes the object id field; A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
+0x00a582e0,replaced,"CGameObject::DefineObjectIdField: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 0x00a58300,replaced,"Stub::GetAddress_0x48: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a58330,not-needed,"RimLoadedMessage::RimLoadedMessage_FromName: message object construction, copy or destruction; Rust ownership replaces it."
 0x00a58390,not-needed,"RimUnloadedMessage::RimUnloadedMessage_FromName: message object construction, copy or destruction; Rust ownership replaces it."

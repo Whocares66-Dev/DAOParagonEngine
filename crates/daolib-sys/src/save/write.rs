@@ -155,6 +155,9 @@ fn items(a: &mut Arena, items: &[SavedItem]) -> (*const sys::dl_sv_item, u32) {
             o.material = i.material;
             (o.vars, o.var_count) = vars(a, &i.vars);
             (o.effects, o.effect_count) = effects(a, &i.effects);
+            (o.property_vfx, o.property_vfx_count) = a.v(i.property_vfx.clone());
+            (o.has_current_vfx_property, o.current_vfx_property) = i.current_vfx.map_or((0, 0), |v| (1, v));
+            (o.has_current_vfx_power, o.current_vfx_power) = i.current_vfx_power.map_or((0, 0), |v| (1, v));
             o
         })
         .collect();

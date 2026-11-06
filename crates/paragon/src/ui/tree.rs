@@ -138,6 +138,9 @@ pub struct Tree {
     pub quit: bool,
     /// Calls the engine makes into movies, taken by the player of the movie each names.
     pub invokes: Vec<Invoke>,
+    /// Interface sounds the engine's own handlers play (`PlayGUISound(row, "Click")`, as the equip messages' do), taken by the
+    /// player of the first movie that turns.
+    pub gui_sounds: Vec<i32>,
     /// The creature the level-up screen works on (`CharGenCreature`, as the engine publishes it for `StartCharGen`'s creature).
     pub levelup: u32,
     /// A hide of the full-screen screen was asked: the screen gets its `FinishScene` before it is gone.

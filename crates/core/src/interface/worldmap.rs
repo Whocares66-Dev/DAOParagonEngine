@@ -761,7 +761,7 @@ impl Functions<'_> {
                     wm.maps.get_mut(&map).expect("checked").player = pin;
                 }
             }
-            // SetWorldMapPrimary 0x00664F50 and SetWorldMapSecondary 0x00664F90: the map by id (null when it is not a map), then the pins' refresh (0x00700A90).
+            // SetWorldMapPrimary 0x00664F50 (ForScript_SetWorldMapPrimary 0x00700D80) and SetWorldMapSecondary 0x00664F90 (ForScript_SetWorldMapSecondary 0x00700DB0, which takes -1 as none): the map by id (null when it is not a map), then the pins' refresh (0x00700A90).
             755 | 756 => {
                 let map = m.pop_object()?;
                 let wm = &mut self.world.interface.world_map;
@@ -777,11 +777,11 @@ impl Functions<'_> {
                 }
                 self.world.refresh_player_pins();
             }
-            // SetWorldMapGuiStatus 0x00664EB0: WorldMap +0x98 stored as given, no range check.
+            // SetWorldMapGuiStatus 0x00664EB0 (ForScript_SetWorldMapGuiStatus 0x006FFB00, the attribute's setter): WorldMap +0x98 stored as given, no range check.
             752 => self.world.interface.world_map.gui_status = m.pop_int()?,
             // OpenPrimaryWorldMap 0x00664FD0 (over 0x006FFF40): the full-screen GUI message for the WorldMap scene; no check of a primary map.
             757 => self.world.interface.world_map.open = true,
-            // ClosePrimaryWorldMap 0x00664FF0: HideGUIScreenMessage("WorldMap").
+            // ClosePrimaryWorldMap 0x00664FF0 (ForScript_ClosePrimaryWorldMap 0x006FFFF0): HideGUIScreenMessage("WorldMap").
             387 => self.world.interface.world_map.open = false,
             // SetWorldMapLocationLocName 0x006651C0: the pin's name attribute set to the string id, unchecked against the talk table.
             600 => {

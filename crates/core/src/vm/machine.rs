@@ -616,7 +616,7 @@ impl Machine {
             }
             Op::DecIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, -1)?,
             Op::IncIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, 1)?,
-            // SAVEBP (0x00a30f5a): the stack's size is taken before the old base pointer is pushed, and becomes the
+            // The opcode loop is `CVirtualMachine::RunScriptChunk` (0x00A301B0); WAITUNTIL (0x2F) and STOREWAITUNTILTIMER (0x36) are not run, no shipped file has them. SAVEBP (0x00a30f5a): the stack's size is taken before the old base pointer is pushed, and becomes the
             // base pointer: BP names the saved cell, so `CPTOPBP -4` (0x00a307fd: BP minus the offset's cells, as
             // CPTOPSP counts from SP) is the last global, not the saved BP (#239: den600pt_bigfight's resource global).
             Op::SaveBp => {

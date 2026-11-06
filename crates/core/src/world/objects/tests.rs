@@ -1308,13 +1308,17 @@ fn placeables_teams_and_plot_actions() {
         vec![int(32), int(7), Op::Action { command: 808, args: 2 }],
     );
     assert_eq!(got, [Value::Array(OBJECTS, vec![Value::Object(c)])]);
-    run(
-        &mut world,
-        door,
-        vec![int(3), int(4), Op::Action { command: 796, args: 2 }],
-    );
-    let got = run(&mut world, door, vec![int(4), Op::Action { command: 797, args: 1 }]);
-    assert_eq!(got, [Value::Int(3)]);
+    // An action the list has takes a state; one it lacks takes none and answers 0 (FindArmyInfoById 0x006FCA50 finds none).
+    world.plot_actions.load_table([(4, 1)]);
+    for (id, want) in [(4, 3), (5, 0)] {
+        run(
+            &mut world,
+            door,
+            vec![int(3), int(id), Op::Action { command: 796, args: 2 }],
+        );
+        let got = run(&mut world, door, vec![int(id), Op::Action { command: 797, args: 1 }]);
+        assert_eq!(got, [Value::Int(want)]);
+    }
     // Hostile by groups: group 1 against the player's, 0.
     world.get_mut(c).unwrap().state.insert("group", 1);
     let hero = world.hero();
@@ -1540,6 +1544,54 @@ impl crate::world::game::Data for Door {
             _ => [0; 7],
         })
     }
+}
+
+/// A door whose actions have their texts in placeable_interactions: UNLOCK (3) by a string reference, OPEN (1) by its label.
+struct Labelled;
+
+impl crate::world::game::Data for Labelled {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 100 && column == "StrRef").then_some(if row == 3 { 555 } else { 0 })
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        (table == 100 && column == "Label" && row == 1).then(|| "Open".to_owned())
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        (id == 555).then(|| "Unlock".to_owned())
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        crate::world::game::Data::placeable_state(&Door, appearance, state)
+    }
+}
+
+/// A placeable's state change refreshes the texts of the actions the new state offers (RefreshActionLabels 0x0074C760, at the
+/// end of 0x0074F9D0): a string reference's text, else "?" and the label, an empty one for no action; and the same state asked
+/// again changes nothing (the stored state is tested first).
+#[test]
+fn a_placeable_states_change_refreshes_its_action_labels_and_the_same_state_does_nothing() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let door = world.add(ObjectType::Placeable, "door", "genip_door", area, [0.0; 3]);
+    world.get_mut(door).unwrap().appearance = 1;
+    let set = |world: &mut World, state: i32| {
+        let mut f = Functions::new(world);
+        f.data = Some(&Labelled);
+        f.set_placeable_state(door, state);
+    };
+    let labels = |world: &World| {
+        let d = world.get(door).unwrap();
+        (d.strings["action_label"].clone(), d.strings["action_label_2"].clone())
+    };
+    set(&mut world, 1);
+    assert_eq!(labels(&world), ("Unlock".to_owned(), String::new()));
+    set(&mut world, 0);
+    assert_eq!(labels(&world), ("?Open".to_owned(), String::new()));
+    let before = world.get(door).unwrap().state[super::PLACEABLE_STATE_BEFORE];
+    set(&mut world, 0);
+    assert_eq!(world.get(door).unwrap().state[super::PLACEABLE_STATE_BEFORE], before);
 }
 
 /// Appearance 404 ("Gate, Large, Closed, Destructible") is removed when dead, 1 is not.

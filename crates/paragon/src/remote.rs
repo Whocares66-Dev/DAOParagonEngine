@@ -1158,7 +1158,7 @@ fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             let equipped = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::equip_item(f, object, item, slot)
+                paragon_core::equip_item_gui(f, object, item, slot).done
             });
             Ok(json!({ "object": object, "item": item, "slot": slot, "equipped": equipped }))
         })

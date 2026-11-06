@@ -83,7 +83,7 @@ impl Functions<'_> {
                 queue.push(SoundRequest::Stop { event });
             }
             480 | 481 => {
-                // PlaySoundObject (0x0065BD40), StopSoundObject (0x0065BD90): a sound object's
+                // PlaySoundObject (0x0065BD40, ForScript_PlaySoundObject 0x007C20F0), StopSoundObject (0x0065BD90, ForScript_StopSoundObject 0x007C1FF0; both act on the object's event instance only where it has one, the host's): a sound object's
                 // playing flag, its Active left as it is (so not saved as on; and an Active sound
                 // stopped this way the sound object's tick may start again: the host's).
                 let o = m.pop_object()?;

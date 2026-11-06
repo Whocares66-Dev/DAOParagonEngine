@@ -1107,6 +1107,35 @@ pub fn set_follower_state(world: &mut World, o: u32, state: i32) {
     Functions::new(world).set_follower_state(o, state);
 }
 
+/// `CCCreature::RestoreState` (vtable +0x158, 0x006A8AC0), run after a creature's load from a template (`CCPlayer::
+/// LoadCreatureFromTemplate` 0x0069D87B, `CCArea::CreateObjectFromTemplate` 0x0068631A) and after an area's restore of its
+/// objects (`CCArea::RestoreStateOnObjects` 0x0067C120). For the player's character (CharType 1, byte +0x7D4: what the hero
+/// maker 0x0069D910 sets, `SetIsPlayerCharacter` 0x0069E480): every item on it, worn and carried, becomes droppable
+/// (`ItemLocation::MakeAllItemsDroppable` 0x007614B0, the item's byte +0x4B0 = 1), it takes the party's group
+/// (`SetGroupId(0)`, vtable +0x170), and a character outside the pool becomes an ACTIVE follower
+/// (`SetFollowerState(id, 1)`; the party's selection refresh, `CCParty::OnSelectionChanged`, is the host's). For every
+/// creature its cached IsHostile follows (0x006A8BC8). The AI level (`UpdateAILevel` 0x006A53E0) and the animation
+/// (`CCCreature::Play` of the next idle) the exe ends with are the host's per-tick work here.
+pub fn restore_state(world: &mut World, id: u32) {
+    if world.is_hero(id) {
+        let mut items: Vec<u32> = world.backpack(id).to_vec();
+        if let Some(c) = world.get(id) {
+            items.extend(c.equipped.values().chain(c.weapon_sets.values()).copied());
+        }
+        for item in items {
+            if let Some(data) = world.get_mut(item).and_then(|o| o.item.as_mut()) {
+                data.droppable = true;
+            }
+        }
+        let mut f = Functions::new(world);
+        f.join_party_group(id);
+        if !in_pool(f.world, id) {
+            f.set_follower_state(id, ACTIVE);
+        }
+    }
+    crate::combat::perception::cache_hostility(world, id);
+}
+
 impl Functions<'_> {
     /// A creature added to the active party takes the party's group (read: ForScript_ADDTOPARTY
     /// 0x0063B9A0, for states 1 and 7, calls 0x00637560, which calls the creature's SetGroupId
@@ -1438,7 +1467,7 @@ impl Functions<'_> {
                     self.set_state(o, "follow_party_leader", follow.into());
                 }
             }
-            // GetFollowerApproval 0x00661190: handler (DAOLib dev/script_commands)
+            // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id in the party's list, its approval attribute; 0 for none)
             622 => {
                 let o = m.pop_object()?;
                 m.push(Value::Int(self.state(o, "approval", 0)));
@@ -1476,7 +1505,7 @@ impl Functions<'_> {
                     }
                 }
             }
-            // SetFollowerApprovalDescription 0x00661250: handler (DAOLib dev/script_commands)
+            // SetFollowerApprovalDescription 0x00661250 (ForScript_SetFollowerApprovalDescription 0x00631290: the record of that follower id gets the description; none, nothing)
             829 => {
                 // Does nothing while approval is disabled (its doc comment).
                 let o = m.pop_object()?;
@@ -2089,6 +2118,8 @@ mod tests {
         let f = w.add(ObjectType::Creature, "follower", "", w.module(), [0.0; 3]);
         let party = |w: &mut World| call(w, hero, 504, &[O(hero)]);
         assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero)])]);
+        // GETPARTYSIZE counts the same list.
+        assert_eq!(call(&mut w, hero, 398, &[O(hero)]), [I(1)]);
         assert_eq!(call(&mut w, hero, 129, &[O(hero)]), [I(1)]);
         assert_eq!(call(&mut w, hero, 129, &[O(f)]), [I(0)]);
         // Not a member, still controlled (#34: SetSelection takes any creature); then back.

@@ -30,6 +30,25 @@ pub fn has_effect_of_type(effects: &[EffectData], kind: i32) -> bool {
     effects.iter().any(|e| e.kind == kind && !e.invalid)
 }
 
+/// The type of the effect a summoned creature's link to its summoner is (0x3F1, `CCCreature::GetSummonEffectObject`).
+pub const SUMMON_LINK: i32 = 0x3F1;
+
+/// `CCCreature::GetSummonEffectObject` (0x006BCE50) for a creature that is summoned (the attribute at +0x604, the caller's to
+/// say): the effects of type 0x3F1 on the creature are collected (`EffectMatcher::TypeIs` the one matcher); when exactly one is
+/// held, its first object argument (`CDataArrays::GetObject(0)`) answers, else -1. Its one caller is the interface
+/// (0x0060C906), the host's.
+pub fn summon_effect_object(effects: &[EffectData]) -> u32 {
+    let mut links = effects.iter().filter(|e| e.kind == SUMMON_LINK);
+    match (links.next(), links.next()) {
+        (Some(only), None) => only
+            .objects
+            .first()
+            .copied()
+            .unwrap_or(crate::vm::value::OBJECT_INVALID),
+        _ => crate::vm::value::OBJECT_INVALID,
+    }
+}
+
 /// The effects a save writes for a holder (`EffectsHolder::WriteToSave` 0x00A64E20, from `SEffectsHolder::WriteToSave`
 /// 0x0079F200; the list is `SavegameEffectList`, 16623 = 0x40EF, `AddEffectListField` 0x00A64CE0). The writer sizes the
 /// save's list at the effects held less those whose invalid word is 1, then walks all the effects in order writing each
@@ -65,6 +84,22 @@ mod tests {
         assert!(has_effect_of_type(&list, 4));
         assert!(!has_effect_of_type(&list, 1014));
         assert!(!has_effect_of_type(&list, 9));
+    }
+
+    /// A summoned creature names its summoner through its one summon link; none, or two, name no one (0x006BCE50).
+    #[test]
+    fn a_summoned_creature_names_its_summoner_by_its_one_link() {
+        let mut link = effect(1, SUMMON_LINK, 3, false);
+        link.objects = vec![42];
+        assert_eq!(summon_effect_object(&[link.clone(), effect(2, 4, 3, false)]), 42);
+        assert_eq!(
+            summon_effect_object(&[effect(2, 4, 3, false)]),
+            crate::vm::value::OBJECT_INVALID
+        );
+        assert_eq!(
+            summon_effect_object(&[link.clone(), link]),
+            crate::vm::value::OBJECT_INVALID
+        );
     }
 
     #[test]

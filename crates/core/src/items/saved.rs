@@ -30,6 +30,12 @@ pub struct SavedItem {
     pub subitems: Vec<String>,
     /// The item's effect record as saved (SavegameEffectList, #318), put back unapplied.
     pub effects: Vec<crate::effects::EffectData>,
+    /// The visual effect each property put on its holder (`ItemPropertyVFXID`, 1018), parallel to the properties.
+    pub property_vfx: Vec<i32>,
+    /// The on-hit property whose visual is shown and its power (16233, 16234; item +0x6D8, +0x6DC): none where the save lacks
+    /// them, which leaves the template's.
+    pub current_vfx: Option<i32>,
+    pub current_vfx_power: Option<i32>,
 }
 
 /// Where a restored item is.
@@ -41,7 +47,8 @@ pub enum Holding {
     Slot { slot: i32, set: i32 },
 }
 
-/// An item as a save's load puts it back: under its saved id, with its saved values over its
+/// An item as a save's load puts it back (the item-list loader `ItemLocation::LoadItemList` 0x007626C0 with the global flags'
+/// 0x40, which keeps the newly-acquired mark off, and the item's own `CCItem::LoadFromStruct` 0x00758340): under its saved id, with its saved values over its
 /// template's, in its owner's slot or backpack. A pack item raises no event; a worn item of the active
 /// set raises EQUIP as the Equipment loader's add does (below). An equipped item's stats are not added to its wearer's modifiers: the
 /// save's properties already hold them; they are only kept to be taken off again.
@@ -107,7 +114,43 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     if let Some(cost) = saved.base_cost {
         data.base_cost = cost;
     }
-    data.props = saved.props.clone();
+    // The loader (`CCItem::LoadFromStruct` 0x00758340) reads the four property lists only when the property and power lists
+    // are there (an item with none writes them empty, which read as absent): it then clears the item's lists and adds each
+    // entry through `AddProperty` (0x00756800), which refuses an id the item has; with them absent the template's stand.
+    let (stacking_group, crafting_recipe, infinite) = (
+        saved.props.stacking_group,
+        saved.props.crafting_recipe,
+        saved.props.infinite,
+    );
+    if !saved.props.properties.is_empty() && !saved.props.powers.is_empty() {
+        data.props.properties.clear();
+        data.props.powers.clear();
+        data.props.property_effects.clear();
+        data.property_vfx.effects.clear();
+        for (at, &id) in saved.props.properties.iter().enumerate() {
+            if data.props.properties.contains(&id) {
+                continue;
+            }
+            data.props.properties.push(id);
+            data.props.powers.push(saved.props.powers.get(at).copied().unwrap_or(0));
+            data.props
+                .property_effects
+                .push(saved.props.property_effects.get(at).copied().unwrap_or(-1));
+            data.property_vfx
+                .effects
+                .push(saved.property_vfx.get(at).copied().unwrap_or(-1));
+        }
+    }
+    data.props.stacking_group = stacking_group;
+    data.props.crafting_recipe = crafting_recipe;
+    data.props.infinite = infinite;
+    // 16233 and 16234, read only where present and set (0x00758340).
+    if let Some(current) = saved.current_vfx {
+        data.property_vfx.current = current;
+    }
+    if let Some(power) = saved.current_vfx_power {
+        data.property_vfx.power = power;
+    }
     // The Position's y is a stacking group only in a container's list; in equipment it is the weapon set.
     if !matches!(holding, Holding::Pack) {
         data.props.stacking_group = 0.0;

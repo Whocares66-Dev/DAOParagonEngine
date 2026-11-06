@@ -132,7 +132,7 @@ pub use effects::animation::{
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
 pub use effects::death::plays_dead;
 pub use effects::death::{SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, finish_death, play_death};
-pub use effects::holder::{has_effect_of_type, saved_effects};
+pub use effects::holder::{SUMMON_LINK, has_effect_of_type, saved_effects, summon_effect_object};
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, TYPE_VISUAL_EFFECT,
@@ -147,6 +147,7 @@ pub use interface::levelup::{
     points as level_up_points,
 };
 pub use interface::panels;
+pub use party::restore_state;
 // The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.
 pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
@@ -179,9 +180,9 @@ pub use items::loot::{
 };
 pub use items::saved::{Holding, SavedItem, restore_item};
 pub use items::{
-    ItemData, ItemProps, ItemTemplate, PropertyVfx, TemplateItem, TemplateItems, destroy_item, equip_item,
-    give_placeable_items, give_template_items, make_ammo, move_lone_off_hands, shot_fired, switch_weapon_set,
-    unequip_item,
+    GuiItemMove, ItemData, ItemProps, ItemTemplate, PropertyVfx, TemplateItem, TemplateItems, destroy_item, equip_item,
+    equip_item_gui, equip_sound_row, give_placeable_items, give_template_items, make_ammo, move_lone_off_hands,
+    repair_item_gui, shot_fired, switch_weapon_set, unequip_item, unequip_item_gui, unequip_sound_row,
 };
 pub use party::flee::{fan_step, flee_goal};
 pub use party::follow::{

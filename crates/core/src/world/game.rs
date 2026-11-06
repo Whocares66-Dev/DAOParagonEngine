@@ -294,7 +294,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 m.push(Value::Int(crate::party::in_party(self.world, o).into()));
             }
-            // GetFollowerState 0x0065E670: handler (DAOLib dev/script_commands)
+            // GetFollowerState 0x0065E670 (ForScript_GetFollowerState 0x00632810: the party's follower map's entry, 0 for none)
             399 => {
                 // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then, but for the hero,
                 // FOLLOWER_STATE_ACTIVE (1): read, chargen's end (0x0069DF10) creates the hero and calls
@@ -321,6 +321,13 @@ impl Functions<'_> {
                     .map(Value::Object)
                     .collect();
                 m.push(Value::Array(0x43, party));
+            }
+            // GetPartyList (504, GETPARTYLIST 0x00672BA0, whose object argument is popped and ignored) is above; GETPARTYSIZE (398) is not in script.ldf.
+            // GETPARTYSIZE (398, not in script.ldf; 0x0065E610 over ForScript_GETPARTYSIZE 0x0062F9D0): the object popped and ignored, the
+            // length of the party's member list (the one GetPartyList copies); 0 with no party.
+            398 => {
+                m.pop_object()?;
+                m.push(Value::Int(crate::party::members(self.world).len() as i32));
             }
             // GetPartyPoolList: the party and every follower in its pool (party.rs).
             // GetPartyPoolList 0x00672AC0.
@@ -427,7 +434,7 @@ impl Functions<'_> {
                 self.property_rows();
                 m.push(Value::Int(self.world.is_dead(o).into()));
             }
-            // GetPlotResRef 0x0065FD30: handler (DAOLib dev/script_commands)
+            // GetPlotResRef 0x0065FD30 (ForScript_GetPlotResRef 0x0075F070, over PlotManager::FindPlot 0x0075E850, which takes a GUID or a resref)
             742 => {
                 // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
                 // names it by what it was given).
@@ -442,7 +449,7 @@ impl Functions<'_> {
                 let name = self.plot(&plot).map_or(-1, |p| p.name as i32);
                 m.push(Value::Int(name));
             }
-            // GetPlotFlagName 0x0065FFB0: handler (DAOLib dev/script_commands)
+            // GetPlotFlagName 0x0065FFB0 (PlotManager::GetFlagName 0x0075F420)
             743 => {
                 // GetPlotFlagName: the flag's constant as the plot names it; "" for none.
                 let plot = m.pop_string()?;
@@ -488,7 +495,7 @@ impl Functions<'_> {
                 m.push(Value::Float(v));
             }
             739 => {
-                // GetCreaturePropertyType (0x0066D120, DAOLib dev/script_commands/stats.md): the
+                // GetCreaturePropertyType (0x0066D120, over ForScript_GetCreaturePropertyType 0x0066C770: ids below 1000 the creature's own store, 1000 to 1999 a second one, 2000 and up the party's, the property object's class answering): the
                 // class of the property object the creature's store built from properties.gda's
                 // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3; no row is derived);
                 // 0 for anything not a creature or a property the store has not (properties.rs's
@@ -565,7 +572,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         702 => 1, // SetCreaturesGlobalMaxTimeBeforeDecay
         719 => 1, // GetCreatureGoreLevel
         720 => 2, // SetCreatureGoreLevel                                   // GetHero, GetPartyLeader, GetGameMode
-        500 | 129 | 399 | 83 | 504 | 149 | 674 | 104 | 708 | 237 | 150 | 275 => 1,
+        500 | 129 | 399 | 398 | 83 | 504 | 149 | 674 | 104 | 708 | 237 | 150 | 275 => 1,
         742 | 665 => 1,          // GetPlotResRef, GetPlotEntryName
         743 => 2,                // GetPlotFlagName
         143 => 3,                // LogTrace

@@ -54,7 +54,7 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     (0, 751, "plot_giver", 0),
     // SetPlaceableHealth 0x0065A250 (CCPlaceable 0x0074E8E0: +0x66C stored with no clamp to the maximum; the death side for a value of 0 or less).
     (0, 234, "health", 0),
-    // Whether a conversation is set on it (the template's, which the host says).
+    // Whether a conversation is set on it (the template's, which the host says; ForScript_HasConversation 0x00A29F60 reads the byte +0x21).
     (444, 0, "has_conversation", 0),
     // Its name's string id; -1 where the host gives none.
     (838, 0, "name_strref", -1),
@@ -291,7 +291,7 @@ impl Functions<'_> {
                     ids.into_iter().map(|(_, id)| Value::Object(id)).collect(),
                 ));
             }
-            // IsObjectHostile 0x0065BA20: handler (DAOLib dev/script_commands)
+            // IsObjectHostile 0x0065BA20 (ForScript_IsObjectHostile 0x0064BB40: both ids resolved as creatures, then IsCreatureHostile)
             468 => {
                 // By their groups, as GetGroupHostility, unless the target's reaction is
                 // overridden (SetReactionOverride): the same answer perception takes.
@@ -891,25 +891,24 @@ impl Functions<'_> {
                 self.plot_action_table();
                 self.world.plot_actions.set_state(id, state);
             }
-            // GetPlotActionState 0x006659E0: handler (DAOLib dev/script_commands)
+            // GetPlotActionState 0x006659E0 (ForScript_GetPlotActionState 0x006FD020: the action found by `FindArmyInfoById` 0x006FCA50, 0 for none)
             797 => {
                 let id = m.pop_int()?;
-                m.push(Value::Int(
-                    self.world.plot_actions.states.get(&id).copied().unwrap_or(0),
-                ));
+                self.plot_action_table();
+                m.push(Value::Int(self.world.plot_actions.state_of(id)));
             }
-            // SetPlotActionCount 0x00665A50: handler (DAOLib dev/script_commands)
+            // SetPlotActionCount 0x00665A50 (ForScript_SetPlotActionCount 0x006FD050: only an action in the list)
             798 => {
                 let id = m.pop_int()?;
                 let count = m.pop_int()?;
-                self.world.plot_actions.counts.insert(id, count);
+                self.plot_action_table();
+                self.world.plot_actions.set_count(id, count);
             }
-            // GetPlotActionCount 0x00665AB0: handler (DAOLib dev/script_commands)
+            // GetPlotActionCount 0x00665AB0 (ForScript_GetPlotActionCount 0x006FD080)
             799 => {
                 let id = m.pop_int()?;
-                m.push(Value::Int(
-                    self.world.plot_actions.counts.get(&id).copied().unwrap_or(0),
-                ));
+                self.plot_action_table();
+                m.push(Value::Int(self.world.plot_actions.count_of(id)));
             }
             // SetPlotActionSet 0x006658E0: handler (DAOLib dev/script_commands)
             810 => {
@@ -917,7 +916,7 @@ impl Functions<'_> {
                 self.plot_action_table();
                 self.world.plot_actions.set_set(set);
             }
-            // SetPlotActionsEnabled 0x00665930: handler (DAOLib dev/script_commands)
+            // SetPlotActionsEnabled 0x00665930 (ForScript_SetPlotActionsEnabled 0x006FC450: the byte stored, the attribute notified)
             795 => self.world.plot_actions.enabled = m.pop_int()? != 0,
             // SetPlotActionCooldown (0x00665B20, ForScript 0x006FCF40): the action, the seconds, the event type, the object it goes to
             // and the script (INFERRED: always five arguments, the compiler filling the default; the exe pops the string only
@@ -947,14 +946,14 @@ impl Functions<'_> {
                     .unwrap_or_default();
                 m.push(Value::String(Arc::from(plot_summary(&text))));
             }
-            // GetPlotGUID 0x0065FE60: handler (DAOLib dev/script_commands)
+            // GetPlotGUID 0x0065FE60 (ForScript_GetPlotGUID 0x0075CB30: the plot found by its resref, answering the manager's key, its GUID)
             853 => {
                 // GetPlotGUID: the plot's GUID by its resref; "" for none.
                 let plot = m.pop_string()?;
                 let guid = self.plot(&plot).map(|p| p.guid.clone()).unwrap_or_default();
                 m.push(Value::String(Arc::from(guid)));
             }
-            // GetPlotFlagRewardId 0x00660100: handler (DAOLib dev/script_commands)
+            // GetPlotFlagRewardId 0x00660100 (ForScript_GetPlotFlagRewardId 0x0075F710 over FindPlot 0x0075E850)
             181 => {
                 // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 for none.
                 let plot = m.pop_string()?;
@@ -1036,7 +1035,7 @@ impl Functions<'_> {
             // A player and an item property are kept as the handles given (no player or item
             // property structure is made here yet), the null handle where none was set. The exe
             // registers no implementation of 93 and 94 (DAOLib dev/script_commands.csv).
-            // GetLocalPlayer 0x00656EF0: handler (DAOLib dev/script_commands)
+            // GetLocalPlayer 0x00656EF0 (ForScript_GetLocalPlayer 0x007030A0: the variable table's type-6 entry by name, its value at +0xC; 0 for none)
             78 | 93 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;

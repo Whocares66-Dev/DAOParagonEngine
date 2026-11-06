@@ -588,7 +588,7 @@ impl Default for Aim {
 }
 
 impl Aim {
-    /// `SetNeutralOffset` (0x006C9FE0): the neutral as a yaw and a pitch (roll 0), the aim to be rebuilt.
+    /// `SetNeutralOffset` (0x006C9FE0; `CCCreature::SetLookAtOffset` 0x0069EAC0 is the creature's call of it on its look-at): the neutral as a yaw and a pitch (roll 0), the aim to be rebuilt.
     pub fn set_neutral_offset(&mut self, yaw: f32, pitch: f32) {
         self.neutral = Quat::from_yaw_pitch(yaw, pitch);
         self.dirty = true;

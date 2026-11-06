@@ -146,6 +146,12 @@ mod sys {
         pub var_count: u32,
         pub effects: *const dl_sv_effect,
         pub effect_count: u32,
+        pub property_vfx: *const i32,
+        pub property_vfx_count: u32,
+        pub has_current_vfx_property: i32,
+        pub current_vfx_property: i32,
+        pub has_current_vfx_power: i32,
+        pub current_vfx_power: i32,
     }
 
     #[repr(C)]
@@ -846,6 +852,15 @@ pub struct SavedItem {
     pub material: i32,
     pub vars: Vec<Var>,
     pub effects: Vec<SavedEffect>,
+    /// ItemPropertyVFXID (1018): the visual effect each property put on its holder, parallel to `properties`.
+    #[serde(default)]
+    pub property_vfx: Vec<i32>,
+    /// The on-hit property whose visual is shown (SavegameItemCurrentVFXPropertyID 16233 and ...Power 16234), none where the
+    /// save lacks them.
+    #[serde(default)]
+    pub current_vfx: Option<i32>,
+    #[serde(default)]
+    pub current_vfx_power: Option<i32>,
 }
 
 /// One of a creature's properties (`ATTR`, `DPLT`, `SMPL`): by properties.gda's row.
@@ -1558,6 +1573,9 @@ fn items(items: &[sys::dl_sv_item]) -> Vec<SavedItem> {
             material: i.material,
             vars: vars(list(i.vars, i.var_count)),
             effects: effects(list(i.effects, i.effect_count)),
+            property_vfx: list(i.property_vfx, i.property_vfx_count).to_vec(),
+            current_vfx: (i.has_current_vfx_property != 0).then_some(i.current_vfx_property),
+            current_vfx_power: (i.has_current_vfx_power != 0).then_some(i.current_vfx_power),
         })
         .collect()
 }

@@ -386,6 +386,11 @@ void PutItem(WriteCtx &ctx, sv::Item &it, const dl_sv_item &v, bool make)
     Assign(it.properties, v.properties, v.property_count);
     Assign(it.propertyPowers, v.powers, v.power_count);
     Assign(it.propertyEffectIds, v.property_effects, v.property_effect_count);
+    Assign(it.propertyVfxIds, v.property_vfx, v.property_vfx_count);
+    if (v.has_current_vfx_property)
+        Put(it.currentVfxPropertyId, v.current_vfx_property, make);
+    if (v.has_current_vfx_power)
+        Put(it.currentVfxPropertyPower, static_cast<uint32_t>(v.current_vfx_power), make);
     it.subitemResRefs.clear();
     for (const auto s : Span(v.subitems, v.subitem_count))
         it.subitemResRefs.push_back(Wide(s));

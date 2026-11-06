@@ -303,6 +303,7 @@ impl Functions<'_> {
             // GetCommandInt 0x0066EC70, GetCommandFloat 0x0066EDB0, GetCommandObject 0x0066EF20 (a null command or an index
             // past the list answers OBJECT_INVALID): handler (DAOLib dev/script_commands)
             544 | 546 | 550 => {
+                // GetCommandObject is 550 (0x0066EF20: -1 for a null command)
                 let c = self.pop_command(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 m.push(match command {

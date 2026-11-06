@@ -29,6 +29,26 @@ pub(super) const ITEMS_IN_INVENTORY: u16 = 180;
 impl Functions<'_> {
     pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
+            // ADDITEMSUBITEM (822) and REMOVEITEMSUBITEM (823), not in script.ldf (0x00654E40, 0x00654F30): the item, then the rune (822
+            // alone) and the slot; each sends the item the message its rune screen sends (AttachRuneToItem 0x00759B00, DetachRuneFromItem
+            // 0x00759C60), nothing for an item that is none.
+            822 | 823 => {
+                let item = m.pop_object()?;
+                let rune = if command == 822 {
+                    m.pop_object()?
+                } else {
+                    OBJECT_INVALID
+                };
+                let slot = usize::try_from(m.pop_int()?).ok();
+                if let (Some(slot), true) = (slot, self.item(item).is_some()) {
+                    if command == 822 {
+                        super::runes::attach_rune(self, item, rune, slot);
+                    } else {
+                        super::runes::detach_rune(self, item, slot);
+                    }
+                }
+                return Ok(());
+            }
             821 => {
                 // GetItemSubItems (0x00670BE0, DAOLib dev/script_commands/items.md): the item's rune vector as it is,
                 // an empty slot included; an empty object[] for no item.
@@ -141,9 +161,9 @@ impl Functions<'_> {
                     if let Some(i) = self.item_mut(item) {
                         match command {
                             296 => i.droppable = v != 0,
-                            // SetItemIrremovable 0x006654B0: handler (DAOLib dev/script_commands)
+                            // SetItemIrremovable 0x006654B0 (ForScript_SetItemIrremovable 0x00752BF0: the attribute set, the holder told)
                             375 => i.irremovable = v != 0,
-                            // SetItemIndestructible 0x00665510: handler (DAOLib dev/script_commands)
+                            // SetItemIndestructible 0x00665510 (ForScript_SetItemIndestructible 0x00752C30: the attribute set, the holder told, then one more virtual call of the item's, slot 25, INFERRED not read)
                             377 => i.indestructible = v != 0,
                             _ if worn => {}
                             _ => i.damaged = v != 0,
@@ -267,7 +287,7 @@ impl Functions<'_> {
                 self.remove_item(item, n);
             }
             379 => {
-                // RemoveItemsByTag (0x006660C0, inventory.md; each location's loop is `ItemLocation::RemoveByTag`
+                // RemoveItemsByTag (0x006660C0, inventory.md; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, which `remove_item` does one by one; each location's loop is `ItemLocation::RemoveByTag`
                 // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
                 // met; -1 is all): the backpack's first; the
                 // equipment's only for an n given (not -1) the backpack did not fill. Each taken
@@ -540,6 +560,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         780 | 782 => 2,       // AddItemVisualEffect, RemoveItemVisualEffect
         783 => 1,             // RemoveAllItemVisualEffects
         134 | 781 | 821 => 1, // GetItemAttackRating, GetItemVisualEffectsIDs, GetItemSubItems
+        822 => 3,             // ADDITEMSUBITEM
+        823 => 2,             // REMOVEITEMSUBITEM
         812 => 2,             // CanUseItem
         _ => return None,
     })

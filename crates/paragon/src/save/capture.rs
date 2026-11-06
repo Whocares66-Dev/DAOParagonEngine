@@ -199,12 +199,24 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         // The item's effect record (+0x158): the base writer 0x00697EE0 writes SavegameEffectList (16623) from the
         // holder's slot 2 as a creature's (DAOLib dev/SAVE_WRITER.md; #318).
         effects: effects_of(&o.effects, world.now),
+        // ItemPropertyVFXID (1018), one per property, and the property shown (16233, 16234): the writer 0x00754020 writes
+        // them for every item.
+        property_vfx: {
+            let mut ids = i.property_vfx.effects.clone();
+            ids.resize(i.props.properties.len(), -1);
+            ids
+        },
+        current_vfx: Some(i.property_vfx.current),
+        current_vfx_power: Some(i.property_vfx.power),
     })
 }
 
 /// A container's or backpack's items, each at Position (index, StackingGroupID, 0): the list writer (0x00761D10) writes the
 /// index and the item's +0x600 over each Position (DAOLib dev/SAVES.md), the index being the writer's own (the item's place
-/// in the list); only the equipment's override (0x00797490) writes a place ({0, 0, x, y}).
+/// in the list); only the equipment's override (0x00797490) writes a place ({0, 0, x, y}). The Position and the location a
+/// list's item has are the index and the group, rounded (`ListItemLocation::PositionToLocation` 0x007CA6C0,
+/// `LocationToPosition` 0x007CA730); an equipment's the slot and the weapon set (`SlotItemLocation::PositionToLocation`
+/// 0x00797420).
 fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
     ids.iter()
         .filter_map(|id| {

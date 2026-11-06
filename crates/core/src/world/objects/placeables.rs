@@ -21,10 +21,49 @@ impl Functions<'_> {
     pub(crate) fn set_placeable_state(&mut self, o: u32, state: i32) {
         let row = self.placeable_row(o, Some(state));
         let Some(p) = self.world.get_mut(o) else { return };
+        // The same state asked again, with the instant flag no script passes clear, does nothing at all
+        // (`ForScript_SetPlaceableState` 0x0074F9D0 tests the stored state against the new one first).
+        if p.state.get(PLACEABLE_STATE).copied().unwrap_or(0) == state {
+            return;
+        }
         let old = p.state.insert(PLACEABLE_STATE, state).unwrap_or(0);
         p.state.insert(PLACEABLE_STATE_BEFORE, old);
         if row.is_some_and(|r| r[0] == 0 && r[3] == 0) {
             p.state.insert("interactive", 0);
+        }
+        // The state's end: `RefreshActionLabels(true)` (0x0074FBAA).
+        self.refresh_action_labels(o, true);
+    }
+
+    /// `CCPlaceable::RefreshActionLabels` (0x0074C760): the two texts the pointer shows for the actions its state offers
+    /// (`GetAction` 0 and 1), kept in the placeable's strings as `action_label` and `action_label_2`. Each is the
+    /// text of its row of placeable_interactions (table 100): the `StrRef` (the `DisabledStrRef` for the first when
+    /// `enabled` is clear) when that is set, else "?" and the row's `Label` (`DisabledLabel` likewise); an action of 0
+    /// leaves its label empty. The second always reads the enabled columns. Nothing happens without the rules.
+    pub(crate) fn refresh_action_labels(&mut self, o: u32, enabled: bool) {
+        let Some(data) = self.data else { return };
+        let label = |id: i32, strref: &str, name: &str| -> String {
+            if id == 0 {
+                return String::new();
+            }
+            match data.m2da_int(100, strref, id, "").filter(|&s| s != 0) {
+                Some(s) => data.string(s).unwrap_or_default(),
+                None => format!("?{}", data.m2da_string(100, name, id, "").unwrap_or_default()),
+            }
+        };
+        let (first, second) = (
+            placeable_action(self.world, self.data, o, 0),
+            placeable_action(self.world, self.data, o, 1),
+        );
+        let (s0, l0) = if enabled {
+            ("StrRef", "Label")
+        } else {
+            ("DisabledStrRef", "DisabledLabel")
+        };
+        let texts = (label(first, s0, l0), label(second, "StrRef", "Label"));
+        if let Some(p) = self.world.get_mut(o) {
+            p.strings.insert("action_label", texts.0);
+            p.strings.insert("action_label_2", texts.1);
         }
     }
 
@@ -67,6 +106,16 @@ pub(crate) fn removed_when_dead(data: Option<&dyn crate::world::game::Data>, app
     data.and_then(|d| d.m2da_int(93, "RemoveWhenDead", appearance, ""))
         .unwrap_or(0)
         != 0
+}
+
+/// The sound a placeable plays when its container panel opens (`CCPlaceable::PlayOpenContainerSound` 0x0074C2B0, which
+/// `GUIInventory::OnShow` 0x00731280 calls on the panel's container): placeable_types' (table 93) `OpenContainerSound` (hash
+/// 0x98094859) at the placeable's appearance row (+0x4F0), when the cell is set. The exe starts it with
+/// `ForScript_PlaySound` (0x005BC7F0) with no position, no loop and no parameters: a plain 2D event by name.
+pub(crate) fn open_container_sound(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> Option<String> {
+    data?
+        .m2da_string(93, "OpenContainerSound", appearance, "")
+        .filter(|s| !s.is_empty())
 }
 
 /// When a dead placeable of a type removed when dead goes (#296; DAOLib dev/PLACEABLES.md, "A dead placeable is removed only by
@@ -387,6 +436,32 @@ mod rules {
         assert_eq!(placeable_ai_level(false, false, true), -1);
         assert_eq!(placeable_ai_level(true, false, true), 1);
         assert_eq!(placeable_ai_level(true, true, true), 0);
+    }
+
+    /// A container's panel plays its type's open sound, when the type names one (0x0074C2B0).
+    #[test]
+    fn a_container_type_names_the_sound_its_panel_plays_on_opening() {
+        struct Types;
+        impl crate::world::game::Data for Types {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                (table == 93 && column == "OpenContainerSound").then(|| {
+                    if row == 7 {
+                        "chest_open".to_owned()
+                    } else {
+                        String::new()
+                    }
+                })
+            }
+        }
+        assert_eq!(open_container_sound(Some(&Types), 7).as_deref(), Some("chest_open"));
+        assert_eq!(open_container_sound(Some(&Types), 8), None, "a type with none set");
+        assert_eq!(open_container_sound(None, 7), None, "no tables");
     }
 
     /// A point is over a patch inside its margin and not beyond, whichever way the placeable faces (0x0074DC40).

@@ -249,6 +249,9 @@ fn item_of(i: &SavedItem, now: f64) -> paragon_core::SavedItem {
         // The item loader's base (0x00758340 -> 0x00698ED0) reads SavegameEffectList back (0x0079F220 -> 0x00A64B10):
         // the effects made with their saved ids and put in the record (0x00A64900), not applied (#318).
         effects: i.effects.iter().map(|e| effect_of(e, now)).collect(),
+        property_vfx: i.property_vfx.clone(),
+        current_vfx: i.current_vfx,
+        current_vfx_power: i.current_vfx_power,
     }
 }
 
@@ -507,9 +510,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         paragon_core::restore_dead(f.world, id);
     }
     for item in &c.equipment {
+        // `SlotItemLocation::PositionToLocation` (0x00797420): the Position's x and y rounded to the slot and the weapon set.
         let holding = Holding::Slot {
-            slot: item.position[0] as i32,
-            set: item.position[1] as i32,
+            slot: item.position[0].round() as i32,
+            set: item.position[1].round() as i32,
         };
         let saved = item_of(item, f.world.now);
         paragon_core::restore_item(f, id, &saved, holding);
@@ -533,8 +537,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if let Some(t) = &c.tactics {
         crate::save::savecommand::restore_tactics(f.world, id, t);
     }
-    // `RestoreState` (0x006A8B06) calls `OnGroupChanged` (0x006B8250), which caches the creature's IsHostile.
-    paragon_core::cache_hostility(f.world, id);
+    // `RestoreState` (0x006A8AC0, from `CCArea::RestoreStateOnObjects`): the player's character's items droppable, and
+    // the creature's IsHostile cached (`OnGroupChanged` 0x006B8250).
+    paragon_core::restore_state(f.world, id);
     f.world.truncate_queue(queued);
 }
 
@@ -574,10 +579,13 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         id: _,          // the caller keys the object
         template: _,    // the caller makes the object from it
         tag: _,         // the caller names the object
-        max_items: _,   // not restored: the template's slot count stands (MaxItems stays 0 in a save of Paragon's)
+        max_items,      // MaxItems (16226), read before the list (0x007CA990); 0 where a save of Paragon's has none
         name_strref: _, // not restored: the name is the template's
     } = p;
     let queued = f.world.queue_len();
+    if *max_items > 0 {
+        f.world.set_max_slots(id, *max_items);
+    }
     let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(p.active);
@@ -652,13 +660,16 @@ pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
         will_not_buy: _,
         will_only_buy: _,
         items: _,
-        id: _,        // the caller keys the object
-        template: _,  // the caller makes the object from it
-        tag: _,       // the caller names the object
-        position: _,  // the store object is placed by its area
-        max_items: _, // not restored: the template's slot count stands
+        id: _,       // the caller keys the object
+        template: _, // the caller makes the object from it
+        tag: _,      // the caller names the object
+        position: _, // the store object is placed by its area
+        max_items,   // MaxItems (16226), read before the list (0x007CA990)
     } = s;
     let queued = f.world.queue_len();
+    if let Some(slots) = max_items {
+        f.world.set_max_slots(id, *slots);
+    }
     if let Some(o) = f.world.get_mut(id) {
         if !s.event_script.is_empty() {
             o.script = s.event_script.clone();
@@ -679,6 +690,8 @@ pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
             }
         }
     }
+    // `Store::LoadFromStruct` (0x007EB7F0), the save's branch: the store made from its template with the global flags' 2 (no
+    // ADDED events), its fields read (0x007EB7F0 → slot 0x88), then its item list (`ItemLocation::LoadItemList` 0x007626C0).
     for item in &s.items {
         let saved = item_of(item, f.world.now);
         paragon_core::restore_item(f, id, &saved, Holding::Pack);
@@ -922,7 +935,9 @@ pub fn world_from_save(
                 f.world.party_state.non_party.push(id);
             }
         }
-        // The one backpack, the plot items and the purse.
+        // The one backpack, the plot items and the purse (`Inventory::Load` 0x0073F7A0: the backpack's and the plot items'
+        // lists through `ListItemLocation::LoadItemList` 0x007CA990, MaxItems before each list, and the purse through
+        // `Money::Load` 0x007CA0C0, which reads Money 16212 and refreshes the denominations).
         if let Some(p) = f.world.get_mut(party) {
             p.state.insert("money", save.party.money);
             if save.party.max_items > 0 {

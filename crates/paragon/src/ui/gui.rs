@@ -3006,6 +3006,9 @@ fn drive(
         // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
         let calls: Vec<Invoke> = {
             let mut t = tree.0.lock().unwrap();
+            for row in std::mem::take(&mut t.gui_sounds) {
+                sounds.push(row, "Click");
+            }
             let (mine, rest) = std::mem::take(&mut t.invokes)
                 .into_iter()
                 .partition(|c| c.movie == movie.name);
@@ -4000,19 +4003,38 @@ fn screen_message(
                 abilities_chains(tree, world, install, cache, talks, next);
             }
         }
+        // `RepairItemMessage` (CCItem's handler 0x00752CD0): the item mended and the click. INFERRED (#169): that a movie
+        // sends it, and how it names the item (nothing in the exe's code is known to send it).
+        "RepairItem" | "RepairItemMessage" => {
+            let Some(&item) = n.first() else { return true };
+            let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                paragon_core::repair_item_gui(f, item as u32)
+            });
+            tree.0.lock().unwrap().gui_sounds.extend(moved.sound_row);
+        }
         "SelectedChar.EquipItem" | "SelectedChar.UnequipItem" | "SelectedChar.DropItem" => {
             let Some(&item) = n.first() else { return true };
             let item = item as u32;
             let slot = n.get(1).copied().unwrap_or(255);
-            let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
-                "SelectedChar.EquipItem" => paragon_core::equip_item(f, who, item, slot),
-                "SelectedChar.UnequipItem" => paragon_core::unequip_item(f, item),
+            // EquipItemMessage (0x006BE330) and UnequipItemMessage (0x006BC050): the click by the item's type, and
+            // the inventory's full overlay for an unequip the backpack refused.
+            let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
+                "SelectedChar.EquipItem" => paragon_core::equip_item_gui(f, who, item, slot),
+                "SelectedChar.UnequipItem" => paragon_core::unequip_item_gui(f, item),
                 _ => {
                     paragon_core::destroy_item(f, item);
-                    true
+                    paragon_core::GuiItemMove {
+                        done: true,
+                        ..Default::default()
+                    }
                 }
             });
-            info!("gui: {name} {item} {slot}: {done}");
+            {
+                let mut t = tree.0.lock().unwrap();
+                t.gui_sounds.extend(moved.sound_row);
+            }
+            flash_if_full(tree, moved.flash_full);
+            info!("gui: {name} {item} {slot}: {}", moved.done);
         }
         // The quickbar's swap button (EffectBar.as `OnButtonAction`) and the swap key through it (keymap.rs
         // `SwapWeaponSets` → `Quickbar.SwitchWeaponSet` → the button's push): `CCCreature::HandleMessage` for

@@ -48,7 +48,7 @@ impl Test<'_> {
     }
 }
 
-/// A list of matchers ANDed (`EffectMatcherVector`; `CGameEffect::MatchesAll` 0x00A64770): each entry is a test and the answer
+/// A list of matchers ANDed (`EffectMatcherVector`: its constructor 0x00670B20, `PushBack` 0x00670A80, `Insert` 0x006709D0 and `PushBackMatcher` 0x00672E70 are `default`, `require` and `exclude`, and `ScriptBackend::MakeEffectFilter` 0x006741E0 a filter of one; `CGameEffect::MatchesAll` 0x00A64770): each entry is a test and the answer
 /// that rejects the effect (its expected byte), and an effect matches when no entry's test answers what rejects it. The empty
 /// filter matches every effect, which is how the walk removes all of them.
 #[derive(Clone, Default)]
