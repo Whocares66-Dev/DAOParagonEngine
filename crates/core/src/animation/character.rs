@@ -40,6 +40,16 @@ pub fn tinted_node(slot: usize, has_node: impl Fn(&str) -> bool) -> Option<&'sta
     }
 }
 
+/// The scale a model is drawn at, from its appearance's row of apr_base (CAppearance::ApplyModelScale 0x006A13C0, called at the end
+/// of SetupHeadParts 0x006BFCD0): ModelScaleX, ModelScaleY and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or
+/// none: the first column the row cannot give leaves the model unscaled (CRules::GetFloat false). `cell` reads a column of the
+/// row by name. The exe hands the three to the model's slot 0x7C (Object::SetRootNodeScale 0x00542FE0), which stores them as
+/// the root node's scale and marks it dirty: every node under it, hooks and attached models included, takes it; the walk
+/// capsule and personal space, which read other columns, are not in it.
+pub fn model_scale(cell: impl Fn(&str) -> Option<f32>) -> Option<[f32; 3]> {
+    Some([cell("ModelScaleX")?, cell("ModelScaleY")?, cell("ModelScaleZ")?])
+}
+
 /// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another.
 pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     let race = match race {
@@ -82,6 +92,22 @@ mod tests {
     }
 
     /// The preset is the race's letter and the gender's, empty before a race is chosen.
+    #[test]
+    fn a_model_scale_is_all_three_columns_or_none() {
+        let row = |missing: &'static str| {
+            move |c: &str| match c {
+                _ if c == missing => None,
+                "ModelScaleX" => Some(0.92),
+                "ModelScaleY" => Some(0.93),
+                _ => Some(0.94),
+            }
+        };
+        assert_eq!(model_scale(row("")), Some([0.92, 0.93, 0.94]));
+        for column in ["ModelScaleX", "ModelScaleY", "ModelScaleZ"] {
+            assert_eq!(model_scale(row(column)), None, "{column}");
+        }
+    }
+
     #[test]
     fn the_hero_preset_is_the_races_and_genders() {
         assert_eq!(hero_preset(Some(3), Some(2)), "hf_cps_p01.mop");

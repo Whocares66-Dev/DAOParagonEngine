@@ -6280,10 +6280,26 @@ fn spawn_creature(
     }
     // The models hang from a body node, which the tilt turns (tilt.rs): the creature's own
     // transform stays its place and facing.
+    //
+    // The appearance's ModelScaleX/Y/Z (apr_base) scale it, as the exe scales the model's root node once its head is built
+    // (CAppearance::ApplyModelScale 0x006A13C0 -> Object::SetRootNodeScale 0x00542FE0): the hook nodes, weapons and effects
+    // hang under it and take the scale; the walk capsule is not in it. SetupHeadParts calls it for model kinds 1, 2 and 4 only
+    // (0x006BFCD0); what kind 3 is is unread, so every appearance with a row takes it (inferred, #169).
+    let model_scale = appearance
+        .and_then(|row| {
+            paragon_core::animation::character::model_scale(|column| {
+                install
+                    .worksheet_cell(2, row, column)
+                    .ok()
+                    .and_then(|c| c.number())
+                    .map(|n| n as f32)
+            })
+        })
+        .map_or(Vec3::ONE, Vec3::from_array);
     let body_node = commands
         .spawn((
             Name::new("body"),
-            Transform::IDENTITY,
+            Transform::from_scale(model_scale),
             Visibility::default(),
             crate::creature::tilt::Body::default(),
             crate::creature::figure::FigureOf(parent),
