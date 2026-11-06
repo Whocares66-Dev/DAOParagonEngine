@@ -11,4 +11,8 @@ impl Sweeps for crate::movement::ground::Ground {
     fn ray_clear(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> bool {
         crate::movement::ground::Ground::ray_clear(self, from, to, mask)
     }
+
+    fn sphere_clear(&self, at: [f32; 3], radius: f32, mask: u32) -> bool {
+        crate::movement::ground::Ground::sphere_clear(self, at, radius, mask)
+    }
 }

@@ -483,6 +483,16 @@ impl Ground {
         self.first_cast(from, to, mask).is_none()
     }
 
+    /// Whether a sphere at `at` meets nothing under `mask`, the level's shapes and the placeables' that are on
+    /// (`World::OverlapSphereNearest` 0x006493E0 over the scene's slot +0x30; core takes a sphere as a capsule of no
+    /// length, DAOLib #323).
+    pub fn sphere_clear(&self, at: [f32; 3], radius: f32, mask: u32) -> bool {
+        self.0
+            .collision
+            .read()
+            .is_ok_and(|c| !c.overlaps_capsule(at, radius, 0.0, 0.0, mask))
+    }
+
     fn first_cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
         self.0.collision.read().ok()?.cast(from, to, mask)
     }

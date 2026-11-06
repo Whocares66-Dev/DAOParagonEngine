@@ -360,7 +360,13 @@ pub(crate) fn place(
         size: size.into(),
         focus_z,
     };
-    tactical_step(&mut game, &view, &watched, dt);
+    tactical_step(
+        &mut game,
+        &view,
+        &watched,
+        ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
+        dt,
+    );
     // While the focus's ease runs that is the focus, with no pan or party's height.
     let focus = game
         .step_ease(live.into(), dt)

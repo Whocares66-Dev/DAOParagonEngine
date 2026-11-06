@@ -50,6 +50,8 @@ pub const TILT_KEY_RATE: f32 = 0.4;
 /// in (0x00C038E4), the release's top speed (0x00C038E0) and its gain a second (0x00C038D8; times 0x00C038DC in the band).
 pub const PULL_RADIUS: f32 = 0.25;
 pub const PULL_MASK: u32 = 0x1024;
+/// The tactical pan's clearance sphere (`CameraRig::IsSphereClear` 0x006C28B0, not the wide one), metres.
+pub const CLEAR_RADIUS: f32 = 0.25;
 const PULL_IN: f32 = 15.0;
 const RELEASE_MAX: f32 = 15.0;
 const RELEASE_GAIN: f32 = 10.0;
@@ -251,6 +253,9 @@ pub trait Sweeps {
     fn camera_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]>;
     /// Whether the ray from `from` to `to` hits nothing under `mask`.
     fn ray_clear(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> bool;
+    /// Whether a sphere of `radius` at `at` meets nothing under `mask` (`World::OverlapSphereNearest` 0x006493E0, the
+    /// scene's slot +0x30).
+    fn sphere_clear(&self, at: [f32; 3], radius: f32, mask: u32) -> bool;
 }
 
 /// The explore camera's state: one source of truth for the game's camera (the controller's and the scene camera's fields).
@@ -811,11 +816,12 @@ impl View {
 ///   Then the pan is no longer than the creature's distance from where the focus was (0x00770DDB), so a creature walking
 ///   toward a panned focus leaves the view where it is.
 ///
-/// Not yet: `PlayerPan`'s second test, the moved camera clear of the level by a 0.25 m sphere (`0x0076F420` → `0x006C28B0` →
-/// `0x006493E0`, the scene's query slot 0x30 under mask 0x1024). Asked of Paragon's collision scene (a zero-length capsule
-/// sweep) it answered "touching" at every tactical camera place in Ostagar's camp, where the game pans freely, so that
-/// slot's query is not yet the one Paragon has (#336).
-pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, dt: f32) {
+///   A pan is kept only if the moved camera is also clear of the level (`PanClearsLevel` 0x0076F420, #336): the camera's
+///   place (+0x70) moved by the pan's change, a 0.25 m sphere there meeting nothing under 0x1024
+///   (`CameraRig::IsSphereClear` 0x006C28B0, `World::OverlapSphereNearest` 0x006493E0), unless the controller's +0x9D
+///   is set, which nothing in Paragon sets (its writer is unread: inferred, #169). With no scene, or before the camera
+///   was first placed, the test passes.
+pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: Option<&dyn Sweeps>, dt: f32) {
     let at = truncate(view.at);
     // What the player asked of the pan this frame, and the pan as the last step kept it (what the asking moved from).
     let wanted = game.pan_wanted.take();
@@ -869,7 +875,16 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, dt: f32)
                 game.pan[0] + (wanted[0] - kept[0]) + moved[0],
                 game.pan[1] + (wanted[1] - kept[1]) + moved[1],
             ];
-            if view.party_in_view(last, Some([at[0] + trial[0], at[1] + trial[1]]), &watched.members) {
+            // The moved camera's place: where it is, moved as the pan would move it.
+            let clears = match (scene, game.placed) {
+                (Some(scene), Some(eye)) => scene.sphere_clear(
+                    [eye[0] + trial[0] - game.pan[0], eye[1] + trial[1] - game.pan[1], eye[2]],
+                    CLEAR_RADIUS,
+                    PULL_MASK,
+                ),
+                _ => true,
+            };
+            if clears && view.party_in_view(last, Some([at[0] + trial[0], at[1] + trial[1]]), &watched.members) {
                 game.pan = trial;
                 if let Some(grab) = &mut game.grab {
                     grab.1 = [grab.1[0] + moved[0], grab.1[1] + moved[1]];
@@ -1165,7 +1180,7 @@ mod tests {
         let mut last = len2(game.pan);
         for _ in 0..30 {
             game.focus = Some(extend(game.pan, 0.0));
-            tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
+            tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
             assert!(len2(game.pan) < last);
             last = len2(game.pan);
         }
@@ -1173,8 +1188,53 @@ mod tests {
         let mut game = tactical_camera();
         game.focus = Some([0.0; 3]);
         game.pan_wanted = Some([0.0, 80.0]);
-        tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
+        tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
         assert_eq!(game.pan, [0.0; 2]);
+    }
+
+    /// `PanClearsLevel` (0x0076F420, #336): a pan is kept only where the camera, moved by it, is clear of the level; the
+    /// sphere is asked where the camera now is, moved by the pan's change. Into a wall the frame's pan is given up.
+    #[test]
+    fn a_pan_into_the_level_is_not_kept() {
+        /// Solid wherever y is past `from`.
+        struct Cliff {
+            from: f32,
+            asked: std::cell::Cell<Option<[f32; 3]>>,
+        }
+        impl Sweeps for Cliff {
+            fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], _: f32, _: u32) -> Option<[f32; 3]> {
+                None
+            }
+            fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+                true
+            }
+            fn sphere_clear(&self, at: [f32; 3], radius: f32, mask: u32) -> bool {
+                assert_eq!((radius, mask), (CLEAR_RADIUS, PULL_MASK));
+                self.asked.set(Some(at));
+                at[1] < self.from
+            }
+        }
+        let view = tactical_view([0.0; 3]);
+        let watched = Watched {
+            members: vec![([0.0; 3], true)],
+            hostile_targets: vec![],
+        };
+        let cliff = Cliff {
+            from: 5.0,
+            asked: std::cell::Cell::new(None),
+        };
+        let pan = |wanted: [f32; 2]| {
+            let mut game = tactical_camera();
+            game.focus = Some([0.0; 3]);
+            game.placed = Some([0.0, -10.0, 20.0]);
+            game.pan_wanted = Some(wanted);
+            tactical_step(&mut game, &view, &watched, Some(&cliff), 1.0 / 30.0);
+            game.pan
+        };
+        assert_eq!(pan([0.0, 3.0]), [0.0, 3.0]);
+        assert_eq!(cliff.asked.get(), Some([0.0, -7.0, 20.0]));
+        // Moved 16 m the camera is at y 6, in the cliff: the pan stays where it was.
+        assert_eq!(pan([0.0, 16.0]), [0.0, 0.0]);
     }
 
     /// `KeepInView` (0x00770BB0): with no hostile target on the screen a creature on the screen is followed (the pan stays),
@@ -1192,7 +1252,7 @@ mod tests {
         game.pan = [0.0, 3.0];
         game.target_was = Some(was);
         game.focus = Some([was[0] + game.pan[0], was[1] + game.pan[1], 0.0]);
-        tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
+        tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
         assert_eq!(game.pan, [0.0, 3.0]);
     }
 
@@ -1210,7 +1270,7 @@ mod tests {
                 members: vec![([0.0; 3], true)],
                 hostile_targets: vec![target],
             };
-            tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
+            tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
             game.pan
         };
         // On the focus: the pan takes up the move, the focus staying where it was.
@@ -1235,7 +1295,7 @@ mod tests {
         game.pan = [0.0, -39.0];
         game.target_was = Some(was);
         game.focus = Some([0.0; 3]);
-        tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
+        tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
         assert_eq!(game.pan, [0.0, -40.0]);
     }
 
@@ -1248,14 +1308,14 @@ mod tests {
         game.setting = 0.5;
         game.pan = [30.0, 0.0];
         game.focus = Some([30.0, 0.0, 0.0]);
-        tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
+        tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
         assert_eq!(game.pan, [0.0; 2]);
         let (from, _, length) = game.easing.unwrap();
         assert_eq!(from, [30.0, 0.0, 0.0]);
         assert!((length - 0.3).abs() < 1e-5);
         game.easing = None;
         game.pan = [70.0, 0.0];
-        tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
+        tactical_step(&mut game, &view, &watched, None, 1.0 / 30.0);
         assert_eq!(game.pan, [0.0; 2]);
         assert!(game.easing.is_none());
     }
@@ -1282,6 +1342,9 @@ mod tests {
             self.0
         }
         fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+            true
+        }
+        fn sphere_clear(&self, _: [f32; 3], _: f32, _: u32) -> bool {
             true
         }
     }
