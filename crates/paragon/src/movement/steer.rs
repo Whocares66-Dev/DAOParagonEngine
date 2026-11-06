@@ -177,10 +177,9 @@ pub(crate) fn drive_leader(
     mut turning_camera: Local<bool>,
     // The camera's yaw as the steering last took it (+0x30).
     mut steering_yaw: Local<f32>,
-    // The heading and yaw the drive was last asked for (the steering's changed flag, +0x25).
-    mut given: Local<Option<(f32, f32)>>,
-    // Whether the game was paused when the steering last ran (`GameModeExplore::OnPausedChanged`, 0x0070B96F).
-    mut was_paused: Local<bool>,
+    // Whether the game was paused when the steering last ran (`GameModeExplore::OnPausedChanged`, 0x0070B96F), and the heading
+    // and yaw the drive was last asked for (the steering's changed flag, +0x25).
+    mut kept: Local<(bool, Option<(f32, f32)>)>,
 ) {
     if !game.is_on() {
         return;
@@ -200,10 +199,10 @@ pub(crate) fn drive_leader(
     // The explore mode updates no steering in a pause; the game going on again, `StopIfNoInput` (0x00763C90).
     let paused = clock.is_paused();
     if paused {
-        *was_paused = true;
+        kept.0 = true;
         return;
     }
-    if std::mem::take(&mut *was_paused) {
+    if std::mem::take(&mut kept.0) {
         stop_if_no_input(&mut walker, *was);
     }
     let free_look = inputs.down(NumberedInput::FreeLookMode);
@@ -280,8 +279,8 @@ pub(crate) fn drive_leader(
             yaw,
             run: runs(length),
         };
-        if !walker.driven || *given != Some((heading, yaw)) {
-            *given = Some((heading, yaw));
+        if !walker.driven || kept.1 != Some((heading, yaw)) {
+            kept.1 = Some((heading, yaw));
             match object {
                 Some(object) => {
                     // `SteerDrive` (0x006ADCF0) refreshes the drive under way or queues one: core's `drive`. A queued drive
