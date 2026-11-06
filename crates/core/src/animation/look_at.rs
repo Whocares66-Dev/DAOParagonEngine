@@ -411,6 +411,9 @@ pub struct Globals {
     pub away_speed: (f32, f32),
     pub player_select_distance: f32,
     pub nearby_distance: f32,
+    /// Rows 7 and 8 (`MIN_/MAX_DELAY_BEFORE_PLAYER_LOOKAT`, ms): the wait before the controlled creature looks at the object under
+    /// the cursor (`GameModeExplore::UpdateCursorShape` 0x0070FED1-0x0070FF7C).
+    pub hover_delay: (f32, f32),
 }
 
 impl Globals {
@@ -424,6 +427,7 @@ impl Globals {
             away_speed: (g(5), g(6)),
             player_select_distance: g(9),
             nearby_distance: g(10),
+            hover_delay: (g(7), g(8)),
         }
     }
 
@@ -437,6 +441,7 @@ impl Globals {
             away_speed: (0.4, 0.6),
             player_select_distance: 25.0,
             nearby_distance: 5.0,
+            hover_delay: (250.0, 500.0),
         }
     }
 
@@ -594,6 +599,12 @@ impl Aim {
         self.dirty = true;
     }
 
+    /// `CCCreature::SetLookAtOffset` (0x0069EAC0, through `LookAt` 0x006C9FE0): the resting offset from a yaw and a pitch **in degrees**
+    /// (`Quaternion::FromYawPitchRoll` 0x004EE200 scales them by pi/180), the aim to be rebuilt. It only aims while no slot has a target.
+    pub fn set_look_at_offset(&mut self, yaw_degrees: f32, pitch_degrees: f32) {
+        self.set_neutral_offset(yaw_degrees.to_radians(), pitch_degrees.to_radians());
+    }
+
     /// `SetTargetPosition` (0x006CA100): whether there is a target, and where when there is (the place is kept when none is
     /// given); the aim to be rebuilt.
     pub fn set_target_position(&mut self, target: Option<Vec3>) {
@@ -707,6 +718,87 @@ impl Aim {
     }
 }
 
+/// What the camera asks of the controlled creature's resting look (`GameModeExplore::UpdateLookAtOffset` 0x0070B7D0, each frame from
+/// `UpdateCamera` 0x0070B6C0), as the (yaw, pitch) in degrees it hands `SetLookAtOffset`: the camera rig's heading and pitch
+/// (`view` the way the rig looks, the quaternion at rig +0x90's yaw and pitch) minus the creature's facing (`facing`, CCObject
+/// +0x130: `Vector3::ToAngle` 0x004EE570 = atan2(-x, y) and `Elevation` 0x004EE5A0 = atan2(z, hypot(x, y))), each brought into
+/// -180..180 (`Angle::Wrap`). Both are 0 with no rig (`view` none), under `FreeLookMode` (input 25), and when the yaw is more than 120
+/// degrees off (double 0x00AFE6B8); the pitch alone is 0 in the tactical view (the controller's vtable +0x38, CAMERA.md:245).
+/// INFERRED: that the rig quaternion's yaw and pitch are those of the way it looks (Yaw's last multiply was not read).
+pub fn controlled_look_offset(view: Option<[f32; 3]>, facing: [f32; 3], free_look: bool, tactical: bool) -> (f32, f32) {
+    let Some(view) = view.filter(|_| !free_look) else {
+        return (0.0, 0.0);
+    };
+    let to_angle = |v: [f32; 3]| f32::atan2(-v[0], v[1]).to_degrees();
+    let elevation = |v: [f32; 3]| f32::atan2(v[2], v[0].hypot(v[1])).to_degrees();
+    let pitch = crate::angle::wrap_degrees(elevation(view) - elevation(facing), -180.0, 180.0);
+    let yaw = crate::angle::wrap_degrees(to_angle(view) - to_angle(facing), -180.0, 180.0);
+    if yaw.abs() > 120.0 {
+        return (0.0, 0.0);
+    }
+    (yaw, if tactical { 0.0 } else { pitch })
+}
+
+/// What the cursor's hover does to the controlled creature's look-at slot 2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot2 {
+    /// `SetLookAtTarget(id, 2)`.
+    Set(u32),
+    /// `SetLookAtTarget(-1, 2)`.
+    Clear,
+}
+
+/// The explore mode's cursor hover timer (`GameModeExplore::UpdateCursorShape` 0x0070F600, 0x0070FE21-0x0070FF82): +0x9C the object
+/// hovered last frame and +0xB0 the countdown, in ms, to looking at it. Slot 2's other writer is `SelectTarget` (0x0070D147); the
+/// last of the two wins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CursorHover {
+    hovered: Option<u32>,
+    /// +0xB0: ms left; -1 once the look was given (not repeated).
+    countdown: i32,
+}
+
+impl CursorHover {
+    /// One frame with `under` the object under the cursor (+0xCC, with its stealth word +0x7F0 nonzero as the flag), none when the
+    /// cursor is on the ground or the interface. The same object counts the delay down by the frame's ms (truncated, as the glance's
+    /// countdown is: INFERRED) and at 0 gives the look, once; another object is remembered with a fresh delay, `RandomBelow(max - min)
+    /// + min` ms (globals rows 8 and 7), unless it is stealthed, which clears the look.
+    pub fn update(
+        &mut self,
+        dt: f32,
+        under: Option<(u32, bool)>,
+        globals: &Globals,
+        rng: &mut Randoms,
+    ) -> Option<Slot2> {
+        let Some((id, stealthed)) = under else {
+            return self.clear();
+        };
+        if self.hovered == Some(id) {
+            if self.countdown > 0 {
+                self.countdown = (self.countdown - (dt * 1000.0) as i32).max(0);
+            }
+            if self.countdown == 0 {
+                self.countdown = -1;
+                return Some(Slot2::Set(id));
+            }
+            return None;
+        }
+        self.hovered = Some(id);
+        if stealthed {
+            return self.clear();
+        }
+        let (least, most) = (globals.hover_delay.0 as i32, globals.hover_delay.1 as i32);
+        self.countdown = rng.shared_below((most - least).max(0) as u32) as i32 + least;
+        None
+    }
+
+    /// `ClearCursorLookTarget` (0x0070BF00): with an object remembered, forgets it and clears slot 2; else nothing (so the cursor
+    /// never undoes what `SelectTarget` put there). Called too from the mode's enter and leave.
+    pub fn clear(&mut self) -> Option<Slot2> {
+        self.hovered.take().map(|_| Slot2::Clear)
+    }
+}
+
 /// A creature's glances (`LookAt::Update` 0x006CAD80): who it looks at (slot 3), the milliseconds to its next decision, and the
 /// multiplier on its turn speeds. Its random numbers are the engine's two streams ([`Randoms`]): the decision's roll and the
 /// time to the next from the shared stream (`RandomBelow` 0x0053DF70), the multiplier on gaining a target from the look-at's own
@@ -786,6 +878,66 @@ mod tests {
     use super::*;
 
     const HEAD: usize = 1;
+
+    /// The camera's heading and pitch minus the creature's facing, in degrees: nothing under free look or with no rig, nothing at
+    /// all past 120 degrees of yaw, no pitch in the tactical view.
+    #[test]
+    fn the_controlled_look_follows_the_camera() {
+        // The creature faces +y (0 degrees); the camera looks along -x (90 degrees: ToAngle = atan2(-x, y)) and 20 down.
+        let view = Some([-0.9397, 0.0, -0.342]);
+        let facing = [0.0, 1.0, 0.0];
+        let (yaw, pitch) = controlled_look_offset(view, facing, false, false);
+        assert!((yaw - 90.0).abs() < 0.1 && (pitch + 20.0).abs() < 0.1, "{yaw} {pitch}");
+        assert_eq!(controlled_look_offset(view, facing, true, false), (0.0, 0.0));
+        assert_eq!(controlled_look_offset(None, facing, false, false), (0.0, 0.0));
+        let (yaw, pitch) = controlled_look_offset(view, facing, false, true);
+        assert!((yaw - 90.0).abs() < 0.1 && pitch == 0.0);
+        // 130 degrees away: both zero; a camera 10 degrees the other way wraps to -10.
+        assert_eq!(
+            controlled_look_offset(Some([-0.766, -0.643, -0.2]), facing, false, false),
+            (0.0, 0.0)
+        );
+        let (yaw, _) = controlled_look_offset(Some([0.1736, 0.9848, 0.0]), facing, false, false);
+        assert!((yaw + 10.0).abs() < 0.1, "{yaw}");
+    }
+
+    /// The offset is in degrees and aims only with no target.
+    #[test]
+    fn the_look_at_offset_is_in_degrees_and_rests_without_a_target() {
+        let mut aim = Aim::default();
+        aim.mode = Mode::Automatic;
+        aim.set_look_at_offset(30.0, 10.0);
+        let (yaw, pitch, _) = aim.recompute().to_euler_zxy();
+        assert!((yaw - 30f32.to_radians()).abs() < 1e-4 && (pitch - 10f32.to_radians()).abs() < 1e-4);
+        aim.set_target_position(Some([0.0, 5.0, 0.0]));
+        let ahead = aim.recompute();
+        assert!(ahead.to_euler_zxy().0.abs() < 0.2, "the target replaces the offset");
+    }
+
+    /// The hover: a delay of 250 to 500 ms on a new object, the look given once when it ends, a stealthed object and the ground
+    /// clear it, and the cursor leaving with nothing given clears nothing.
+    #[test]
+    fn the_cursor_looks_after_its_delay_once() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut hover = CursorHover::default();
+        assert_eq!(hover.clear(), None);
+        assert_eq!(hover.update(0.016, Some((7, false)), &globals, &mut rng), None);
+        assert!((250..500).contains(&hover.countdown), "{}", hover.countdown);
+        let mut given = Vec::new();
+        for _ in 0..40 {
+            given.extend(hover.update(0.016, Some((7, false)), &globals, &mut rng));
+        }
+        assert_eq!(given, vec![Slot2::Set(7)]);
+        assert_eq!(hover.update(0.016, None, &globals, &mut rng), Some(Slot2::Clear));
+        assert_eq!(hover.update(0.016, None, &globals, &mut rng), None);
+        // A stealthed object is remembered and clears at once.
+        assert_eq!(
+            hover.update(0.016, Some((9, true)), &globals, &mut rng),
+            Some(Slot2::Clear)
+        );
+        assert_eq!(hover.update(0.016, None, &globals, &mut rng), None);
+    }
 
     fn parts(has_clips: [bool; 3]) -> Parts {
         Parts::new(PartConfig::shipped(), has_clips)

@@ -23,7 +23,11 @@
 //! the controlled creature look at each other (ShowLine 0x0068E250, `SetLookAtTarget` 0x0069EAA0) until
 //! the conversation ends; slot 3, a glance at the controlled creature within 5 m, from a decision made
 //! every 1.5 to 4 s (70 % to look at it when not looking, half to keep looking when it was), which the
-//! controlled creature makes none of. The attack target (slot 0) and slot 2 are not given yet.
+//! controlled creature makes none of. Slot 2 is the controlled creature's own, the object under the cursor
+//! (after 250 to 500 ms, `UpdateCursorShape` 0x0070FE99) or the target `SelectTarget` (0x0070D147) selected, the last writer
+//! winning; the candidates are tried 0 (attack), 1, 2 (25 m), 3, the first present, not stealthed, in front and in range
+//! wins (0x006CAD80). With no target at all the controlled creature's resting offset (`SetLookAtOffset` 0x0069EAC0) is the
+//! camera's heading and pitch less its facing, each frame (`UpdateLookAtOffset` 0x0070B7D0): [`controlled_look`].
 //!
 //! A creature a cut binds has its look-at put back to neutral and switched off (0x007F2460: 0x006CAB90,
 //! `+0x16C = 0`), and on again, from neutral at a multiplier of 1, when it is let go (0x007F2800); in a
@@ -43,7 +47,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use paragon_core::animation::look_at::{
-    Aim, AttackSlot, Controller, Glance, Globals, Mode, PartConfig, Parts, Which, attack_slot, eyes_of, pick,
+    Aim, AttackSlot, Controller, CursorHover, Glance, Globals, Mode, PartConfig, Parts, Slot2, Which, attack_slot,
+    controlled_look_offset, eyes_of, pick,
 };
 use paragon_core::animation::quat::Quat as CoreQuat;
 
@@ -69,8 +74,83 @@ impl Plugin for LookAtPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PostUpdate,
-            look_at.after(AnimationSystems).before(TransformSystems::Propagate),
+            (controlled_look, look_at)
+                .chain()
+                .after(AnimationSystems)
+                .before(TransformSystems::Propagate),
         );
+    }
+}
+
+/// The controlled creature's look, from the explore mode: each frame the resting offset from the camera
+/// (`GameModeExplore::UpdateLookAtOffset` 0x0070B7D0, from `UpdateCamera` 0x0070B6C0: [`controlled_look_offset`]), every other
+/// creature's at 0 (`CCParty::SetSelection` 0x00636A74 and `Leave` 0x00711598 reset the one that loses it), and slot 2's two
+/// writers: the cursor's hover (`UpdateCursorShape` 0x0070F600, [`CursorHover`]) and `SelectTarget`'s selected target
+/// ([`SelectedTarget`], the global 0x00C06794: a change of it is a call), the last winning. The mode's leave clears the hover.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn controlled_look(
+    time: Res<Time>,
+    mut world: ResMut<ScriptWorld>,
+    inputs: Option<Res<crate::input::Inputs>>,
+    camera: Option<Res<crate::camera::GameCamera>>,
+    under: Option<Res<crate::input::controls::UnderCursor>>,
+    selected: Option<Res<crate::input::target_cycle::SelectedTarget>>,
+    controlled: Query<(Entity, &ScriptObject, &Transform), With<crate::movement::follow::Controlled>>,
+    mut figures: Query<(&crate::creature::figure::FigureOf, &mut LookAt)>,
+    mut hover: Local<CursorHover>,
+    mut was_active: Local<bool>,
+    mut last_selected: Local<Option<u32>>,
+) {
+    let dt = time.delta_secs().min(0.1);
+    let lead = controlled.iter().next();
+    let camera = camera.as_deref().filter(|c| c.is_on());
+    let active = world.0.interface.game_mode.is_explore_or_combat() && lead.is_some() && camera.is_some();
+    let mut writes: Vec<Slot2> = Vec::new();
+    let mut offset = (0.0, 0.0);
+    if let (true, Some((lead_entity, _, at)), Some(camera)) = (active, lead, camera) {
+        let view = camera.eye_and_focus().map(|(eye, focus)| (focus - eye).to_array());
+        let facing = at.rotation.to_euler(EulerRot::ZXY).0;
+        let facing = [-facing.sin(), facing.cos(), 0.0];
+        let free_look = inputs
+            .as_deref()
+            .is_some_and(|i| i.down(crate::input::NumberedInput::FreeLookMode));
+        offset = controlled_look_offset(view, facing, free_look, camera.tactical());
+        let globals = figures
+            .iter()
+            .find(|(of, _)| of.0 == lead_entity)
+            .map(|(_, look)| look.globals)
+            .unwrap_or_else(Globals::shipped);
+        // The object under the cursor (+0xCC), stealthed by the creature's word +0x7F0.
+        let spot = match under.as_deref() {
+            Some(crate::input::controls::UnderCursor::Object(id)) => world
+                .0
+                .get(*id)
+                .map(|o| (*id, o.state.get("stealth").is_some_and(|&v| v != 0))),
+            _ => None,
+        };
+        writes.extend(hover.update(dt, spot, &globals, &mut world.bypass_change_detection().0.random));
+        let now = selected.as_deref().and_then(|s| s.0);
+        if now != *last_selected {
+            *last_selected = now;
+            writes.push(now.map_or(Slot2::Clear, Slot2::Set));
+        }
+    } else if std::mem::take(&mut *was_active) {
+        writes.extend(hover.clear());
+    }
+    *was_active = active;
+    let lead_entity = lead.map(|l| l.0);
+    for (of, mut look) in &mut figures {
+        let mine = Some(of.0) == lead_entity;
+        let (yaw, pitch) = if mine { offset } else { (0.0, 0.0) };
+        look.aim.set_look_at_offset(yaw, pitch);
+        if mine {
+            for write in &writes {
+                look.slot2 = match *write {
+                    Slot2::Set(id) => Some(id),
+                    Slot2::Clear => None,
+                };
+            }
+        }
     }
 }
 
@@ -97,6 +177,8 @@ pub struct LookAt {
     /// The object a conversation has it look at (slot 1), and its glances (slot 3; the rules are core's).
     talk: Option<u32>,
     glance: Glance,
+    /// Slot 2 (`SetLookAtTarget(id, 2)`): the cursor's hover or the selected target, which only the controlled creature is given.
+    slot2: Option<u32>,
     /// Whether a cut has bound it, its look-at off until it is let go, and the start of the cut's head
     /// tracking it follows.
     bound: bool,
@@ -184,6 +266,7 @@ pub fn make(
         globals,
         talk: None,
         glance: Glance::default(),
+        slot2: None,
         bound: false,
         track: None,
         on: true,
@@ -226,6 +309,7 @@ impl LookAt {
             globals: Globals::shipped(),
             talk: None,
             glance: Glance::default(),
+            slot2: None,
             bound: false,
             track: None,
             on: true,
@@ -479,7 +563,12 @@ pub(crate) fn look_at(
                 &mut world.bypass_change_detection().0.random,
             );
             // The four slots' objects' eyes: the attack target (or a loaded shot's), a conversation's, the glance's.
-            let place = |id: Option<u32>| eyes_of(&world.0, id.filter(|&t| Some(t) != object)?);
+            // A candidate that is its own creature's, gone, or a stealthed creature fails (0x006CAD80's loop).
+            let place = |id: Option<u32>| {
+                let id = id.filter(|&t| Some(t) != object)?;
+                let stealthed = world.0.get(id)?.state.get("stealth").is_some_and(|&v| v != 0);
+                (!stealthed).then(|| eyes_of(&world.0, id)).flatten()
+            };
             let attack = object.and_then(|me| match attack_slot(&world.0, me) {
                 AttackSlot::Object(id) => eyes_of(&world.0, id),
                 AttackSlot::Point(p) => Some(p),
@@ -488,7 +577,7 @@ pub(crate) fn look_at(
             let target = pick(
                 eye.to_array(),
                 facing,
-                [attack, place(look.talk), None, place(look.glance.target)],
+                [attack, place(look.talk), place(look.slot2), place(look.glance.target)],
                 globals.slot_limits(),
             );
             // The multiplier on the turn speeds, drawn as a target is acquired or lost (globals rows 3 to 6).

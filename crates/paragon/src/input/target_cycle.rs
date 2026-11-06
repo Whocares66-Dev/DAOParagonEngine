@@ -9,7 +9,8 @@
 //! iterator's function slot), here the closure the handler passes.
 //!
 //! Each handler is `StepSortedTarget` over the objects its rule accepts, from `g_selectedTarget` (0x00C06794), then
-//! `GameModeExplore::SelectTarget` (0x0070D030) with the id it gives. Here that is [`SelectedTarget`], which aim.rs's
+//! `GameModeExplore::SelectTarget` (0x0070D030) with the id it gives. Here that is [`SelectedTarget`], whose change gives the
+//! controlled creature's look-at its slot 2 (`SetLookAtTarget(id, 2)` 0x0070D147, creature/lookat.rs `controlled_look`), and which aim.rs's
 //! reading of `g_selectedTarget` is to take (it takes it as none until it does).
 //!
 //! No key sends these messages: neither keymap.gda nor `RegisterActions` binds one of the six (Tab is `HighlightObjects`),
@@ -18,8 +19,7 @@
 //! INFERRED (#169): a placeable's primary action kind (0x0070CAD0) taken as use (8) when it is active and interactive,
 //! as glow.rs takes its glow; a creature's from [`creature_kind`]; the object's slot 0x6C ("selectable now") taken as
 //! active and interactive; +0x23C as not hidden; the object's position taken as its origin. Not ported of
-//! `SelectTarget`: the "targeted" console line, the controlled creature's look-at (`SetLookAtTarget(id, 2)`: the look-at's
-//! slot 2 is not given yet, lookat.rs), the hover object (glow.rs sets it from the cursor), and the byte +0x6EC kept while
+//! `SelectTarget`: the "targeted" console line, the hover object (glow.rs sets it from the cursor), and the byte +0x6EC kept while
 //! input 0x46 or 0x3D is down. `GetTargetingStartObjectId` (0x0070C7D0, [`paragon_core::targeting_start`]) is the
 //! pad's targeting mode's, not these handlers'.
 

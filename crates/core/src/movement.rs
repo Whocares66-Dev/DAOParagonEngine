@@ -197,15 +197,24 @@ pub fn obstacles(
 
 /// Where the walk and run loops next restart: a clip's event 26 (`MvmtSetOffset`) leaves a frame's phase (`OnAnimEvent`
 /// 0x00A6BFA0 case 0x1A: the text's integer over 30, in seconds, replacing any before it), and `StartLeafClips` (0x00A69AD0)
-/// restarts the loops at it and forgets it. The run's start clips name where their cycle picks up.
+/// restarts the loops at it and forgets it. The run's start clips name where their cycle picks up. The value is in seconds
+/// (the tree's `ForwardClipGroup40` 0x00A5F010 starts the loops that far into the clip; `StartLeafClips`' argument is 0 at every
+/// site read, so the phase is all there is), and the mode-4 enter (0x00A6B710, [`LeafPhase::clear`]) zeroes it first. Only
+/// three vanilla clips carry the event (mh_m.mov_p_l180_rf "34", mov_p_l90_rf "21", mov_p_r90_rf "4"); it does not shift the
+/// clip that carries it, only the loops at the next mode-2 enter.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LeafPhase(f32);
 
 impl LeafPhase {
     /// Event 26's text (`ForScript_StringToInt`: no number is 0).
     pub fn set_from_text(&mut self, text: &str) {
-        let frames: i32 = text.trim().parse().unwrap_or(0);
-        self.0 = frames as f32 / 30.0;
+        let frames = crate::cutscene::string_to_int(text);
+        self.0 = (frames as f64 / 30.0) as f32;
+    }
+
+    /// The mode-4 enter (0x00A6B710) sets the phase to 0.0 before the start clip plays.
+    pub fn clear(&mut self) {
+        self.0 = 0.0;
     }
 
     /// `StartLeafClips`: with the loops armed (running) and the `Motion` weight at 0.01 or more they stay as they are (None);
@@ -388,5 +397,24 @@ mod tests {
         assert_eq!(stop_clip_travel_left(true, 0.0, Some((end, Some([0.0; 3])))), 0.0);
         assert_eq!(stop_clip_travel_left(true, 3.0, Some((end, None))), 0.0);
         assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
+    }
+
+    /// The text is `wcstol` base 0 over 30 (seconds), and a new start zeroes what an earlier clip left.
+    #[test]
+    fn the_phase_is_frames_at_30_and_a_start_clears_it() {
+        let mut p = LeafPhase::default();
+        for (text, secs) in [
+            ("34", 34.0 / 30.0),
+            ("4", 4.0 / 30.0),
+            ("0x1E", 1.0),
+            ("012", 10.0 / 30.0),
+            ("x", 0.0),
+        ] {
+            p.set_from_text(text);
+            assert_eq!(p.restart(false, 0.0, 0.0), Some(secs as f32), "{text}");
+        }
+        p.set_from_text("21");
+        p.clear();
+        assert_eq!(p.restart(false, 0.0, 0.0), Some(0.0));
     }
 }

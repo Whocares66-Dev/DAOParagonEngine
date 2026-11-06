@@ -175,9 +175,16 @@ impl Plugin for ControlsPlugin {
     }
 }
 
-/// The pick each frame (`UpdateCursor` 0x0070F270; [`UnderCursor`]): the controlled creature never picked.
+/// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]): the controlled creature never picked. At most 15 times a second: the
+/// mode's update takes the frame off a countdown (+0x6E4) and calls it when that is below 0, setting it to 1/15 s (the float at
+/// 0x00B16148), or at every frame while an ability is aimed (0x0071302D..0x0071306A; lib-agent-2). Between runs the last answer
+/// stands, and so do the cursor shape's and the look-at hover's (their own dt is the frame's: INFERRED, that `UpdateCursorShape`
+/// is called every frame).
 #[allow(clippy::too_many_arguments)]
 pub fn update_cursor(
+    time: Res<Time>,
+    targeting: Res<crate::input::aim::AbilityTargeting>,
+    mut countdown: Local<f32>,
     pointer: Pointer,
     over: Res<crate::ui::hud::PointerOverGui>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
@@ -193,6 +200,11 @@ pub fn update_cursor(
     world: Res<ScriptWorld>,
     mut under: ResMut<UnderCursor>,
 ) {
+    *countdown -= time.delta_secs();
+    if *countdown >= 0.0 && !targeting.aiming() {
+        return;
+    }
+    *countdown = 1.0 / 15.0;
     let w = &world.0;
     let found = 'pick: {
         if let Some(id) = over.targeted_player.filter(|id| w.get(*id).is_some()) {

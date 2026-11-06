@@ -791,6 +791,8 @@ fn walk(
             walker.set_state(Motion::Moving);
             walker.stop_row = 0;
             walker.turning = None;
+            // The mode-4 enter zeroes the loops' phase before the start clip's event 26 may set it (0x00A6B710).
+            walker.leaf_phase.clear();
             let angle = if way.length_squared() > 1e-6 {
                 turn_between(walker.facing, f32::atan2(-way.x, way.y))
             } else {
