@@ -779,7 +779,8 @@ pub fn capture(
         hero_saved.follower_state = 1;
     }
     let area_tags = areas.iter().map(|a| a.tag.clone()).collect();
-    let mut next = world.ids().into_iter().max().unwrap_or(0);
+    // The first id pool's cursor: the last object id the world handed out (`WorldDatabase::WriteToSave` 0x004D5AD0).
+    let mut next = world.id_cursors()[0];
     next = next.max(base.map_or(0, |b| b.last_object_id));
     let mut save = Save::from_parts(
         campaign,

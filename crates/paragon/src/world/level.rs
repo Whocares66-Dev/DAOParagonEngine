@@ -6872,7 +6872,8 @@ pub fn spawn_area(
     // AREALOAD_POSTLOADEXIT (39) when the rooms are in. Paragon has its rooms in at once.
     // AREALOAD_SPECIAL (40) comes a step before PRELOADEXIT, on every load of an area, with no
     // test of a first visit (lib-agent-2: the client's area load step 3, 0x006C9030, straight to the
-    // area's handler); 41, 42 and 43 only after loading a save.
+    // area's handler; `CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0 makes it of type 0x28 + saved, 40 or 41); 41, 42 and 43
+    // only after loading a save.
     // A saved game's load sends AREALOADSAVE_SPECIAL (41), PRELOADEXIT (42) and POSTLOADEXIT (43) instead.
     let loads = if module_loaded.from_save {
         [41, 42, 43]
