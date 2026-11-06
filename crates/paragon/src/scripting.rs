@@ -303,12 +303,23 @@ pub(crate) fn with_functions<T>(
     talks: Option<&crate::conversation::dialogue::Talks>,
     call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T,
 ) -> T {
+    with_world_functions(&mut world.0, install, cache, talks, call)
+}
+
+/// [`with_functions`] over a bare world: a save's load runs the scripts before the app holds one.
+pub(crate) fn with_world_functions<T>(
+    world: &mut paragon_core::World,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T,
+) -> T {
     let mut scripts = InstallScripts {
         install,
         cache: &mut cache.0,
     };
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::Functions::new(&mut world.0);
+    let mut functions = paragon_core::Functions::new(world);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     let answer = call(&mut functions);

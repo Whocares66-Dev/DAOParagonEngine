@@ -1788,6 +1788,43 @@ fn a_load_works_the_style_out_as_the_on_equip_of_the_active_sets_items() {
 }
 
 #[test]
+fn a_load_raises_equip_for_the_worn_items_of_the_active_set_only() {
+    // A save lists no effect for a party-pool member, so what its worn items give it (an item set's bonus, ability 200253)
+    // comes from EQUIP, which the Equipment loader's add callback delivers for each item of the active set
+    // (0x00797D10 -> OnItemEquipped 0x006C16E0; #422). A stowed set's item and a pack item raise none.
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "sword".into(),
+        stack: 1,
+        ..SavedItem::default()
+    };
+    restore_item(&mut f, c, &saved, Holding::Pack);
+    restore_item(
+        &mut f,
+        c,
+        &saved,
+        Holding::Slot {
+            slot: SLOT_MAIN,
+            set: 1,
+        },
+    );
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    restore_item(
+        &mut f,
+        c,
+        &saved,
+        Holding::Slot {
+            slot: SLOT_MAIN,
+            set: 0,
+        },
+    );
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+}
+
+#[test]
 fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_equipment() {
     // A container item's Position y is its StackingGroupID (+0x600; DAOLib dev/SAVES.md): kept as read in a backpack; in
     // equipment the y is the weapon set, so it is not a group.

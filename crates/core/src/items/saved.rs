@@ -42,8 +42,8 @@ pub enum Holding {
 }
 
 /// An item as a save's load puts it back: under its saved id, with its saved values over its
-/// template's, in its owner's slot or backpack, and no event raised (the engine's restore of a
-/// saved object sends none). An equipped item's stats are not added to its wearer's modifiers: the
+/// template's, in its owner's slot or backpack. A pack item raises no event; a worn item of the active
+/// set raises EQUIP as the Equipment loader's add does (below). An equipped item's stats are not added to its wearer's modifiers: the
 /// save's properties already hold them; they are only kept to be taken off again.
 pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
     let mut resref = saved.resref.to_ascii_lowercase();
@@ -178,9 +178,14 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
             if !WEAPON_SLOTS.contains(&slot) {
                 f.replay_item_effects(id);
             }
+            // The on-equip ends in EQUIP (event 0xB) delivered at once, with the slot and the equip-by-player bit (0x80 of
+            // 0x00C371B4: a load has 0x40 and not it), unless the item is made ammunition (0x006C16E0: IsEventEnabled(0xB),
+            // then +0x5D0). The Equipment's add callback calls the on-equip for an item the add did not merge into a
+            // stack (ItemMove +0x30, 0x00762240; a fresh load never merges). It is the event player_core's
+            // `ItemSet_Update` answers (and the enchantment's), which puts a worn set's "Item Set Bonus" (ability 200253)
+            // on a creature whose save lists no effect for it: a party-pool member's list is never saved (#422).
             if set == active || !WEAPON_SLOTS.contains(&slot) {
-                f.recompute_weapon_style(owner);
-                f.weapons_changed(owner);
+                f.equip_event(super::EVENT_EQUIP, owner, id, slot);
             }
         }
     }

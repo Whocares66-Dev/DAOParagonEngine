@@ -6737,7 +6737,9 @@ pub fn spawn_area(
             // Restored from a save: its values as saved over its template's, and no SPAWN, no template items
             // (its equipment and backpack are the save's) and no CREATURE_SPAWN_DEAD.
             world.0.mark_spawned(object);
-            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            // With the scripts: the restore of its equipment delivers EQUIP at once to its script, as the exe's Equipment
+            // loader does (0x00797D10 -> 0x006C16E0), and player_core's handler puts a worn item set's bonus on it (#422).
+            crate::scripting::with_functions(&mut world, &install.0, &mut script_cache, None, |f| {
                 crate::save::savegame::apply_saved(f, object, saved)
             });
         } else {

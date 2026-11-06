@@ -852,7 +852,10 @@ pub fn world_from_save(
     }
     let hero = world.hero();
     let party = world.party();
-    crate::scripting::install_data::with_install_data(&mut world, install, |f| {
+    // With the scripts: a restored creature's equipment delivers EQUIP at once to its script (0x00797D10 -> 0x006C16E0), and
+    // player_core's handler puts a worn item set's bonus on it (#422).
+    let mut cache = crate::scripting::ScriptCache::default();
+    crate::scripting::with_world_functions(&mut world, install, &mut cache, Some(talks), |f| {
         let h = &save.hero;
         // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
         // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
