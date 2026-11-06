@@ -283,7 +283,7 @@ pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i3
 /// ([`Functions::drop_dying_health`]), and finishes each death left in `World::dying`
 /// [`DEATH_DELAY`] or more ago ([`finish_death`]). The host calls this each frame, after moving
 /// the clock on; nothing else expires effects.
-/// (`SEffectsHolder::UpdateEffects` 0x007A1800 is the exe's call of `EffectsManager::Update` from an object's update.)
+/// (`SEffectsHolder::UpdateEffects` 0x007A1800 is the exe's call of `EffectsManager::Update` 0x007A1500 from an object's update.)
 pub fn expire_effects(functions: &mut Functions<'_>) {
     let now = functions.world.now;
     let mut due = Vec::new();

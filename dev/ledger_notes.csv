@@ -7806,6 +7806,7 @@ gog,decision,note
 0x006ad670,not-needed,CCCreature::RegisterHandler_SwitchWeaponSetNowMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006ad9a0,replaced,"CCCreature::GetMoveToLocationTarget: the player's MoveToLocation destination for the marker (command stack search, flag 6 the player's); presentation (proposal)"
 0x006ada50,not-needed,CCCreature::ApplySavedPortraitSettings: copies the saved hero's portrait settings (GFF4 0x3FCC to 0x3FD2) into the portrait; GUI host (proposal: the save reader)
+0x006ae450,not-needed,MinimizedAbilityHeaderList::IndexOf: std::find over a vector of attribute cells: Vec::iter().position.
 0x006ae550,not-needed,CCCreature::RefreshCommandDisplayStrings: the display name and icon of the current and next command for the GUI; interface host
 0x006ae780,replaced,CCCreature::UpdatePartyAreaSlot: the controlled member's destination marker (reserve or release the effect slot); presentation (proposal: paragon-agent)
 0x006aec30,not-needed,"SwapRemoveList::Remove: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
@@ -7832,6 +7833,7 @@ gog,decision,note
 0x006af260,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ClassRank*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006af280,not-needed,"SmartData::Attribute<ECBase::ECDynArray<EffectGUIInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006af790,not-needed,CCCreatureMember80C::~CCCreatureMember80C: frees a pooled queue's blocks and its mutex; Rust's Drop.
+0x006aff00,not-needed,MinimizedAbilityHeaderList::Remove: std::remove and erase over a vector: Vec::retain.
 0x006affe0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006b0050,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006b0060,replaced,"SmartData::IndexedMemberLookup<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
@@ -9766,6 +9768,7 @@ gog,decision,note
 0x007420a0,replaced,"Command::operator== compares type, sequence id, the static byte and the data arrays (when both have them): CommandData derives PartialEq."
 0x00742120,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubAction::SubAction)
 0x00742140,not-needed,SubAction::FreeData: deletes the sub-action's owned data; Rust's Drop.
+0x00742190,replaced,CSCommandHandler::End: Dispatches a command's end to the handler of its kind: core's commands module ends each kind through its own function.
 0x007421e0,not-needed,Examine has no script constructor and no engine call queues it (QueueNewCommand and QueuePlayerCommand callers use other types); only a saved queue could hold one.
 0x00742280,not-needed,DropItem has no script constructor and no engine call queues it; only a saved queue could hold one.
 0x007423c0,not-needed,PickupItem has no script constructor and no engine call queues it; only a saved queue could hold one.
@@ -9779,6 +9782,7 @@ gog,decision,note
 0x00742ce0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCommandController::CCommandController)
 0x00742cf0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCommandController::`scalar deleting destructor')
 0x00742d60,not-needed,DeathblowParams::DeathblowParams: zeroes the deathblow record's fields; Default.
+0x00742da0,replaced,CSCommandHandler::Start: Dispatches a command's start to the handler of its kind after marking it the object's current command: core's commands module starts each kind through its own function.
 0x00743290,not-needed,GiveItem has no script constructor and no engine call queues it; only a saved queue could hold one.
 0x00743420,not-needed,TakeItem has no script constructor and no engine call queues it; only a saved queue could hold one.
 0x00743990,replaced,CCItem::GetIconName: the host reads the item's template
@@ -11539,6 +11543,8 @@ gog,decision,note
 0x007c4420,not-needed,"CCWayPoint::~CCWayPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c4910,replaced,"CCWayPoint::RequestAILevelUpdate: Refreshes the global map-note list after an AI level update: the map builds its pin list from the waypoints' state when shown (ui/fog.rs, ui/map.rs)."
 0x007c4950,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c4970,replaced,"Lod::IsModelLevelAtMost2OrNull: A model whose level of detail is above 2 gives LookAt::Update no look-at: Paragon draws one level of detail, the host passes model_level_at_most_2 as true where the model is drawn."
+0x007c4990,replaced,"Lod::IsModelLevelAtMost2: Whether the model's level of detail is at most 2: the host's model_level_at_most_2 of anim_event_vfx_instant (world/objects/functions.rs), true for the one level drawn."
 0x007c4c30,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (TargetIterator::TargetIterator)
 0x007c4c50,not-needed,C++ destructor: Rust drops the value. (TargetIterator::~TargetIterator)
 0x007c4c60,not-needed,"AreaObjectsIterator::AreaObjectsIterator: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -11651,6 +11657,7 @@ gog,decision,note
 0x007cd160,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cd250,replaced,delegates to the player's FindConversationParticipant
 0x007cd270,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007cd2d0,replaced,"EC::Cutscene::Actor::ActionSound::Stop: A cut's sound action stops its sound instance: a cut's voices are the mixer's Cutscene slot, stopped at the action's end or a skip (conversation/cutscene.rs)."
 0x007cd340,replaced,a field store (the look-at applies at once on the next update): the host's look-at
 0x007cd360,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cd400,replaced,"a facing's forward vector from a quaternion with a dirty flag: the entity's Transform, whose forward Bevy derives"
@@ -11671,6 +11678,7 @@ gog,decision,note
 0x007ce410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007ce490,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007ce600,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce660,replaced,"EC::Cutscene::Actor::ActionSpeakLine::Stop: A spoken line's stop silences its voice and stops its face player: the voice goes with the Cutscene slot, the face eases to rest as 959ac833 ports (StopAnimation 0x0084EC40)."
 0x007ce960,replaced,"stops the facial player (1, 1) and clears +0x48: the face player's stop at release (face.rs)"
 0x007cec90,replaced,"Gff4::StructReader::ReadDouble: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x007cece0,not-needed,"WStringArray::Clear: Container, registry or hash helper; Rust's std collections replace it."
@@ -11701,6 +11709,7 @@ gog,decision,note
 0x007d3910,replaced,container helper: Vec and slices replace it
 0x007d3bc0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007d4410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007d4800,replaced,"EC::Cutscene::Actor::ActionFrameBufferEffect::Reset: Takes the action's effect out of the screen's effect list and clears its enabled byte: conversation/cutscene.rs builds the cut's effects afresh each frame from the live actions, so a reset effect is simply absent."
 0x007d55f0,replaced,"ECBase::ECDynArray<EC::Cutscene::Actor::ClipRecord>::RemoveAt: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x007d67e0,replaced,container helper: Vec and slices replace it
 0x007d7080,not-needed,"CutscenePlayer::BindRecord::BindRecord: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -14413,9 +14422,11 @@ gog,decision,note
 0x00a493b0,replaced,"Pathfinding::Grid::CellCentreXY: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
 0x00a49470,replaced,"Pathfinding::Grid::SetArrays: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
 0x00a49550,replaced,"Pathfinding::Grid::SetCellKind: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a49590,not-needed,"Pathfinding::Grid::HasOpenCellInBox: Whether any walkable cell lies in a box: its only caller is SaveStaticPhysics (0x0082A830), the writer of the physics cache; Paragon writes no physics cache."
 0x00a49730,replaced,"Pathfinding::MapAbstraction::Free: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
 0x00a497c0,replaced,"Pathfinding::Grid::SetAbstraction: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
 0x00a49800,not-needed,Pathfinding::Grid::~Grid: Destructor: Rust drops it.
+0x00a49890,replaced,"Pathfinding::Grid::TraceGround: A downward physics ray finds a cell's ground height and sound material (called by CellPosition 0x00A49B70): the walk grid's heights are core's navigation GridOf (movement/walkgrid.rs), and the footstep surface is read from the level's mesh by audio/creature_sound.rs."
 0x00a49bf0,replaced,"Pathfinding::Grid::CanStepCoarse: Kind below 9 and a height step of 0.5 m or less: the coarse flood's step test (WalkGrid, the 0x00A4B190 flood)."
 0x00a49c50,replaced,"Pathfinding::Grid::IsWalkableCell: Kind below 9 and a height step of 0.5 m or less: the coarse flood's step test (WalkGrid, the 0x00A4B190 flood)."
 0x00a49cb0,replaced,"Pathfinding::MapAbstraction::SuperBlockCells: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
@@ -14713,8 +14724,10 @@ gog,decision,note
 0x00a63ce0,replaced,"MovementController::PushAnimInput and UpdateAnimController: the controller hands its place, direction, facings, ground normal and speeds to the animation controller, and runs it; the walk and transition systems read the Walker's fields and blend the movement tree themselves."
 0x00a64620,not-needed,ILodRecycler::ILodRecycler: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00a64630,not-needed,EffectsHolder::HasEffectListField (second copy): the reader is DAOLib's
+0x00a64840,replaced,EffectList::RemoveEffect: Removes an effect from the list and recomputes the top animation effect: Functions::remove_effect (effects/apply.rs) takes it out of the holder's Vec and top_animation_effect is computed on demand.
 0x00a64880,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (EffectList::EffectList)
 0x00a648a0,not-needed,C++ destructor: Rust drops the value. (EffectList::~EffectList)
+0x00a64a80,replaced,"EffectList::CollectEffectsMatchingPattern: Collects the effects that match every matcher of a pattern: Rust iterator filters over the holder's effects (effect_icons, remove_effects_where)."
 0x00a64ce0,not-needed,EffectsHolder::AddEffectListField (second copy): the save template is DAOLib's
 0x00a64d10,replaced,EffectsHolder::CollectMatchingEffects: the GetEffects script commands' filters in crates/core/src/effects/functions.rs
 0x00a64e20,replaced,"EffectsHolder::WriteToSave: saved_effects in crates/core/src/effects/holder.rs (the slot count and the instant skip), written by crates/paragon/src/save/capture.rs"

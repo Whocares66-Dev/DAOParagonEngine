@@ -100,6 +100,8 @@ impl Functions<'_> {
             if !self.plot_flag(&plot_ref, visible, OBJECT_INVALID, false) {
                 continue;
             }
+            // `ChanterBoard::AddEntry` (0x006F3370): the entry of a plot whose visible flag is set, its name, the flag's journal text and
+            // the accepted state (from the journal's list).
             board.entries.push(ChanterEntry {
                 plot_name: self.text_of(plot.name),
                 journal_text: self.text_of(plot.flag(visible).map_or(u32::MAX, |f| f.journal)),

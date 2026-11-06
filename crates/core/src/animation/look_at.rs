@@ -174,6 +174,9 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// `PartLookAtController`'s constructor (0x007F5BC0: the settings' speeds, the turn speed -1, the identity quaternion) and, where
+    /// it has an owner, `StartClips` (0x007F5A20: whether the creature has the part's clips, [`Self::has_clips`]; the clips' playing is
+    /// the host's, from [`Self::pose`]).
     pub fn new(config: PartConfig, has_clips: bool) -> Self {
         Self {
             config,

@@ -282,7 +282,8 @@ impl<'a> Smoother<'a> {
             return true;
         }
         if !(self.tail - self.base > 2 || self.tail >= n - 1) {
-            // SlideWindow (0x00A4CE40).
+            // `CanCornerPass` (0x00A4C580) answers false (the tail is under 3 past the follower's waypoint and not at the last
+            // point): SlideWindow (0x00A4CE40).
             let hi = (self.tail + 10).min(n - 1);
             let r = self.smooth(self.tail, hi);
             self.tail = hi - r;
@@ -315,7 +316,7 @@ impl<'a> Smoother<'a> {
         self.settled - self.base > 5 || self.settled == self.tail
     }
 
-    /// 0x00A4CEE0: whether the tail is no longer one octile chain (or is done and must be collapsed).
+    /// 0x00A4CEE0 (its tail length is `ComputeTailLength`, 0x00A4C8A0: the x/y distances from the tail on): whether the tail is no longer one octile chain (or is done and must be collapsed).
     fn tail_bends(&mut self, done: bool) -> bool {
         let n = self.len();
         if done && self.tail < n - 1 {
