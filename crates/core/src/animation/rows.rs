@@ -33,8 +33,9 @@ pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
 
 /// The row `CCObject::Play` (0x0069B3D0) shows for a row asked: the row itself where the creature has it (`HasAnimation`
 /// 0x00694E70), else, for a creature, its `Replacement` taken once (the row masked to 16 bits first) where the creature has
-/// that; nothing otherwise. The replacement's own replacement is not followed. `is_creature` stands for the object's slot 17
-/// (INFERRED: true of creatures, false of the other objects, which have no animation set to ask).
+/// that; nothing otherwise. The replacement's own replacement is not followed. `is_creature` is the object's vtable +0x10, called
+/// at 0x0069B52A: `Stub::ReturnThis` (0x0079AF30) on `CCCreature`, `Stub::ReturnZero` (0x004137B0) on `CCObject`,
+/// `CCPlaceable`, `CCItem`, `CCArea`, `CCTrigger` and `CProjectile`, so it reads "as a creature" (DAOLib dev/ANIMATION.md).
 pub fn play_target(data: &dyn Data, row: i32, is_creature: bool, has: impl Fn(i32) -> bool) -> Option<i32> {
     if has(row) {
         return Some(row);

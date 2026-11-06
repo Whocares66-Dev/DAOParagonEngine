@@ -37,6 +37,9 @@ pub(crate) const WEAPON_SET: &str = "weapon_set";
 
 pub const GAMEMODE_CHANGE: i32 = 60;
 
+/// script.ldf's `EVENT_TYPE_TRAINING_UNPAUSE` (0x42D), the event a training step waits for to let the player unpause.
+pub const TRAINING_UNPAUSE: i32 = 1069;
+
 /// An object's first-entry flag, in its `state`: 1 once it has been added to an area or restored from save data, after
 /// which no SPAWN is sent ([`World::add_to_area`]; a creature's +0xC54, a placeable's +0x6D0, a trigger's +0x500).
 pub const SPAWNED: &str = "spawned";
@@ -1804,17 +1807,48 @@ impl World {
     /// (`ActionPlayAnimation::Reset` 0x007CD350 is the folded `mov byte [ecx+0x84], 0`, called on the module's +0x498, the
     /// `TutorialControl`: its `paused`) when the game goes on, so a tutorial's popup left open over a pause the player lifted
     /// no longer unpauses at its consume ([`crate::tutorials::TutorialControl::consume_in`]). The explore and combat modes'
-    /// own addition, `StopIfNoInput`, is the host's (steer.rs). INFERRED (#169): `SetPaused`'s refusal of an unpause while a
-    /// training step waits (0x005D6760..0x005D679F: the popup refreshed instead, unless the step waits for event 0x42D and the
-    /// call asked for it) is not modelled.
-    pub fn set_paused(&mut self, paused: bool) {
+    /// own addition, `StopIfNoInput`, is the host's (steer.rs).
+    ///
+    /// **A training mode refuses every unpause** (0x005D6780..0x005D67AF, DAOLib dev/PLOTS.md, "Training mode"): while the
+    /// tutorial control's mode (+0x88, `interface.training_mode`) is set, an unpause is not made and the answer is false (the
+    /// popup is refreshed instead, 0x005D68F1: the host's, from `tutorials.entries`). The one exception: the step waits for
+    /// `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D) and the call is the player's (`by_player`, the argument that only
+    /// `UserTogglePauseMessage`, 0x006403C7, passes as 1; `ToggleGamePause`, the dialogue, the GUI and loading pass 0):
+    /// `SendEvent(1069, 0)` (0x005D67CF) posts the event to `genev_tutorial` with the mode as its int, and the unpause goes on.
+    /// A call that changes nothing is dropped first (0x005D6757) and answers true. The answer is whether the game is now as
+    /// asked, so a host whose clock went on first puts it back where the world stays paused.
+    pub fn set_paused(&mut self, paused: bool, by_player: bool) -> bool {
         if self.paused == paused {
-            return;
+            return true;
+        }
+        if !paused && self.interface.training_mode != 0 {
+            let mode = self.interface.training_mode;
+            if !by_player
+                || self
+                    .interface
+                    .tutorials
+                    .send_event(mode, TRAINING_UNPAUSE, None)
+                    .is_none()
+            {
+                return false;
+            }
+            let module = self.module();
+            let mut event = crate::vm::events::EventData::new(TRAINING_UNPAUSE);
+            event.creator = module;
+            event.target = module;
+            event.ints = vec![mode];
+            let at = self.now;
+            self.queue(crate::vm::events::Queued {
+                at,
+                event,
+                script: Some(crate::tutorials::TUTORIAL_EVENT_SCRIPT.to_owned()),
+            });
         }
         self.paused = paused;
         if !paused {
             self.interface.tutorials.paused = false;
         }
+        true
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
@@ -2440,9 +2474,9 @@ mod clock_tests {
     fn a_paused_game_updates_no_creature() {
         let mut w = World::default();
         assert!(!w.update_held(7));
-        w.set_paused(true);
+        w.set_paused(true, false);
         assert!(w.update_held(7));
-        w.set_paused(false);
+        w.set_paused(false, false);
         assert!(!w.update_held(7));
     }
 

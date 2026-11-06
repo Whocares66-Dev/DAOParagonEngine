@@ -28,8 +28,8 @@
 //!   While an ability is aimed (`g_abilityTargeting`) the target_* shapes are chosen instead (0x0070F7F0-0x007100E6;
 //!   aim.rs `cursor_name`, #340), "standard_targeting" over the interface.
 //! - **An object's name** (0x0070CDA0): a creature (type byte 6) by the click's kind (0x0070CAD0; with input 0x32
-//!   `ShowSecondaryInteraction` held, the secondary's, 0x0070CC50): 4 "attack" (but "standard" while bit 4 of the
-//!   party's flags, 0x0062FFC0, is set), 3 "converse" (or "examine" with the creature's byte +0xC94), 8 "chest", -1
+//!   `ShowSecondaryInteraction` held, the secondary's, 0x0070CC50): 4 "attack" (but "standard" while bit 4,
+//!   EFFECT_FLAG_DISABLE_COMBAT, of the party's common effect flags, 0x0062FFC0, is set: `test bl, 4` at 0x0070CE4A), 3 "converse" (or "examine" with the creature's byte +0xC94), 8 "chest", -1
 //!   "invalid" (unless the creature's +0x4F8), else "standard". A placeable (type byte 10) whose +0x42C (interactive)
 //!   is set: `placeable_interactions` (table 100) at its action (slot 0x100: Action0, or Action1 with input 0x32
 //!   held), column `CursorID`, or `Disabledcursorid` where 0x006A8860 says the controlled creature cannot (only an
@@ -39,7 +39,7 @@
 //!   `Pre_PerformAction`, bound to button 0xD at 0x006E6A38).
 //!
 //! Input 0x32 (`ShowSecondaryInteraction`) is Shift alone (bound at 0x006E6B6C, input/tables.rs). INFERRED (#169): the
-//! party's flags bit 4 taken as clear (the statue byte +0xC94 and the party byte +0x4F8 are read); 0x0071BEC0 taken as "has the ability" and
+//! the statue byte +0xC94 and the party byte +0x4F8 are read); 0x0071BEC0 taken as "has the ability" and
 //! 0x007613A0 as "a backpack item of that tag"; the controller's +0x20 == 1 taken as the tactical view and the slot
 //! 0x48 as the middle button's grab being under way (camera.rs); the hit list's topmost movie taken as the last of the
 //! movies drawn that the pointer is over (`over`, ui/gui.rs), the capture as one holding a button; the interface's
@@ -468,7 +468,14 @@ fn object_cursor(
             // member of the party is 3 out of combat (converse) and -1 in it (standard).
             let statue = o.state.get("statue").copied().unwrap_or(0) != 0;
             let in_party = paragon_core::members_in_order(w).contains(&id);
+            // The attack is shown as standard while every selected creature has combat disabled, or none is selected:
+            // bit 4 (EFFECT_FLAG_DISABLE_COMBAT) of `CCParty::GetCommonEffectFlags` (0x0070CE4A `test bl, 4`).
+            let data = crate::scripting::install_data::InstallData::new(install, None);
+            let combat_off = paragon_core::common_effect_flags(w, Some(&data as &dyn paragon_core::Data))
+                & paragon_core::FLAG_DISABLE_COMBAT
+                != 0;
             match kind {
+                KIND_ATTACK if combat_off => STANDARD,
                 KIND_ATTACK => "attack",
                 KIND_TALK if statue => "examine",
                 KIND_TALK => "converse",

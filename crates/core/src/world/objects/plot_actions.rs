@@ -254,10 +254,10 @@ mod tests {
         let mut a = actions();
         a.set_cooldown(1, 1.0, 7, 0, 0, "");
         w.plot_actions = a;
-        w.set_paused(true);
+        w.set_paused(true, false);
         w.update_army_cooldowns(2.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
-        w.set_paused(false);
+        w.set_paused(false, false);
         w.update_army_cooldowns(0.4);
         assert!((w.plot_actions.cooldowns[&1].percent - 0.6).abs() < 1e-6);
         w.update_army_cooldowns(2.0);

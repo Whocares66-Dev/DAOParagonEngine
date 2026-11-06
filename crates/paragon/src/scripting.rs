@@ -691,7 +691,11 @@ pub(crate) fn run_scripts(
         Some(false) => clock.unpause(),
         None => {}
     }
-    world.0.set_paused(clock.is_paused());
+    // Whoever paused or unpaused the clock, not the player's own toggle (input.rs's `user_pause` asks the world first, with
+    // byPlayer set): a training mode refuses the unpause (`CClientExoApp::SetPaused` 0x005D6740), so the clock goes back.
+    if !world.0.set_paused(clock.is_paused(), false) {
+        clock.pause();
+    }
     // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).
     if world.0.interface.game_mode.is_explore_or_combat() {
         world.0.interface.color_fade.explore_update(time.delta_secs());

@@ -51,6 +51,7 @@ const TABLE_EFFECTS: i32 = 136;
 use crate::tables::TABLE_APPEARANCE;
 
 /// script.ldf's `EFFECT_FLAG_*`: what an effect disables in its holder (`GetEffectsFlags`; effects.gda's `Flags`).
+pub const FLAG_DISABLE_COMBAT: i32 = 4;
 pub const FLAG_DISABLE_TALENTS: i32 = 8;
 pub const FLAG_DISABLE_SPELLS: i32 = 16;
 pub const FLAG_DISABLE_SKILLS: i32 = 32;
@@ -75,6 +76,16 @@ pub fn effects_flags(world: &World, data: Option<&dyn crate::world::game::Data>,
             };
             o.effects.iter().filter(|e| !e.invalid).fold(base, |f, e| f | e.flags)
         })
+}
+
+/// `CCParty::GetCommonEffectFlags` (0x0062FFC0): the flags every selected creature has, the AND of each one's
+/// [`effects_flags`] (`EffectsHolder::GetEffectsFlags` 0x00A64740: its apr_base `DefaultEffectFlags` OR its valid effects'
+/// flags) over the selection (`CCParty` +0x194), from 0xFFFFFFFF: with nobody selected it is all ones (DAOLib dev/GUI.md,
+/// "The cursor"). The attack cursor tests its bit 4 ([`FLAG_DISABLE_COMBAT`], `test bl, 4` at 0x0070CE4A).
+pub fn common_effect_flags(world: &World, data: Option<&dyn crate::world::game::Data>) -> i32 {
+    crate::party::selection(world)
+        .into_iter()
+        .fold(-1, |all, o| all & effects_flags(world, data, o))
 }
 
 /// How long a death left to the default takes, in seconds: a host that plays no death animation

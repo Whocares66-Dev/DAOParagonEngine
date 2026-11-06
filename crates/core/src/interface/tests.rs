@@ -1510,7 +1510,7 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
         ],
     );
     assert!(w.interface.gui_highlights.iter().all(Option::is_none));
-    assert_eq!(w.interface.tutorials.send_event(1050, None), Some(2));
+    assert_eq!(w.interface.tutorials.send_event(2, 1050, None), Some(2));
 }
 
 /// SetAtmosphere fails the script for a colour id or one past the block (0x00664A10 returns -640), and ResetAtmosphere

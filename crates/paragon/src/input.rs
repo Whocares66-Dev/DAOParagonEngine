@@ -81,15 +81,22 @@ impl Plugin for InputPlugin {
 /// `UserTogglePauseMessage` (`GameModeController::HandleMessage` 0x006403C0): `CClientExoApp::SetPaused(!paused, user)`
 /// (0x005D6740), one flag for the game whoever paused, so the game's clock stops or goes on (the pause's sound event,
 /// `OnGamePause`, is ducking.rs's). The gate lets it through in the modes that take it.
-/// Not kept (#169): SetPaused's refusal to unpause while a training tutorial waits (module +0x498, its +0x88 set and its
-/// event +0x9C not 0x42D), which refreshes the tutorial's box instead (0x006931E0): Paragon has no training tutorial.
-fn user_pause(mut messages: MessageReader<KeyMessage>, mut time: ResMut<Time<Virtual>>) {
+/// It is the one caller that passes byPlayer (0x006403C7): the world takes the unpause (or refuses it, in a training mode
+/// whose step does not wait for event 1069; the popup is refreshed from the world's list, not here), and the clock follows.
+fn user_pause(
+    mut messages: MessageReader<KeyMessage>,
+    mut time: ResMut<Time<Virtual>>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+) {
     for m in messages.read() {
         if *m == KeyMessage::UserTogglePause {
-            if time.is_paused() {
-                time.unpause();
-            } else {
-                time.pause();
+            let pause = !time.is_paused();
+            if world.0.set_paused(pause, true) {
+                if pause {
+                    time.pause();
+                } else {
+                    time.unpause();
+                }
             }
             info!("user pause: {}", time.is_paused());
         }

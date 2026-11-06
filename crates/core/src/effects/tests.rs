@@ -1854,6 +1854,32 @@ fn effects_flags_take_the_appearances_base_and_not_the_spawned_dead_mark() {
     assert_eq!(effects_flags(&world, None, faker), 0);
 }
 
+/// GetCommonEffectFlags (0x0062FFC0): the AND of the selected creatures' flags from all ones, so the attack cursor's bit 4 is
+/// set only when every one has combat disabled, and when nobody is selected.
+#[test]
+fn common_effect_flags_are_the_selections_and_over_all_ones() {
+    let mut world = World::default();
+    world.party_state.selection.clear();
+    assert_eq!(common_effect_flags(&world, None), -1, "nobody selected: all ones");
+    let a = creature(&mut world, "");
+    let b = creature(&mut world, "");
+    let mut stun = held(1014, 3, 0, a, 1);
+    stun.flags = FLAG_DISABLE_COMBAT | FLAG_DISABLE_SPELLS;
+    world.get_mut(a).unwrap().effects = vec![stun];
+    world.party_state.selection = vec![a];
+    assert_eq!(
+        common_effect_flags(&world, None) & FLAG_DISABLE_COMBAT,
+        FLAG_DISABLE_COMBAT
+    );
+    // A second selected creature with nothing on it clears the bit: the attack cursor stays.
+    world.party_state.selection = vec![a, b];
+    assert_eq!(common_effect_flags(&world, None), 0);
+    let mut also = held(1014, 3, 0, b, 2);
+    also.flags = FLAG_DISABLE_COMBAT;
+    world.get_mut(b).unwrap().effects = vec![also];
+    assert_eq!(common_effect_flags(&world, None), FLAG_DISABLE_COMBAT);
+}
+
 /// The effect counter a save keeps is the id the next effect takes; a load puts it back, so new effects number on from the
 /// restored ones (SavegameEffectStartingID 16626).
 #[test]
