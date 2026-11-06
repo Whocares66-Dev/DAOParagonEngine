@@ -681,6 +681,7 @@ enum Bake {
         age: Option<String>,
         stubble: Option<String>,
         emotions: [Option<String>; 2],
+        tattoo: Option<String>,
     },
 }
 
@@ -697,9 +698,10 @@ fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image,
             age,
             stubble,
             emotions,
+            tattoo,
         } => {
             let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
-            let (age, stubble) = (optional(age), optional(stubble));
+            let (age, stubble, tattoo) = (optional(age), optional(stubble), optional(tattoo));
             let emotions = emotions.map(optional);
             let (diffuse, mask) = (read(&diffuse)?, read(&mask)?);
             convert::tinted_face(
@@ -709,6 +711,7 @@ fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image,
                     age: age.as_deref(),
                     stubble: stubble.as_deref(),
                     emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
+                    tattoo: tattoo.as_deref(),
                 },
                 look,
             )
@@ -2041,6 +2044,7 @@ impl Loader<'_> {
                     age: wanted("mml_tagediffusemap"),
                     stubble: wanted("mml_tbrowstubble"),
                     emotions: [wanted("mml_temotionsmask0"), wanted("mml_temotionsmask1")],
+                    tattoo: wanted("mml_ttattoomask"),
                 },
                 AlphaMode::Opaque,
             ),
@@ -4218,6 +4222,12 @@ struct Assembly {
     tints: HashMap<String, [Vec4; 10]>,
     /// The morph's material parameters by mesh node name in lower case, in place of the .mao's.
     parameters: HashMap<String, daolib_sys::MorphParameters>,
+    /// The face's tattoo colours, `mml_vTattooParameters`' vectors 1 to 4 (ApplyTattooTintParameters 0x006AB170 from the
+    /// head's tint file of slot 6: its tint vectors 2, 4, 6 and 8, the diffuse colours of the mask's four channels).
+    tattoo_colours: Option<[Vec4; 4]>,
+    /// The facial hair colour by mesh node name in lower case (ApplyFacialHairColor 0x006A0FA0 at 0x006BDAF3 and
+    /// 0x006BDB7C: FaceM1's from the head's tint file of slot 10, HairM1's from slot 11, each file's tint vector 2).
+    facial_hair: HashMap<String, Vec3>,
     /// The items' own tints by the model they colour, in lower case (character.rs).
     item_tints: HashMap<String, [Vec4; 10]>,
     /// The appearance slot an item's tint block is, by model, where it names one mesh (ApplyMaterialOverrides 0x00A5DEC0).
@@ -4459,9 +4469,16 @@ fn spawn_model_tree(
                 &mesh.material,
                 &convert::FaceLook {
                     tint,
-                    facial_hair_colour: vector("g_vFacialHairColour")
-                        .and_then(|v| v.first())
-                        .map_or(Vec3::ZERO, |v| Vec3::new(v[0], v[1], v[2])),
+                    facial_hair_colour: assembly
+                        .facial_hair
+                        .get(&node.name.to_ascii_lowercase())
+                        .copied()
+                        .or_else(|| {
+                            vector("g_vFacialHairColour")
+                                .and_then(|v| v.first())
+                                .map(|v| Vec3::new(v[0], v[1], v[2]))
+                        })
+                        .unwrap_or(Vec3::ZERO),
                     facial_hair_weights: std::array::from_fn(|i| {
                         vector("g_vFacialHairWeights")
                             .and_then(|v| v.get(i))
@@ -4471,6 +4488,15 @@ fn spawn_model_tree(
                         vector("mml_fAgeBlendWeight")
                             .and_then(|v| v.get(i))
                             .map_or(Vec4::ZERO, |v| Vec4::from_array(*v))
+                    }),
+                    tattoo: std::array::from_fn(|i| {
+                        let own = vector("mml_vTattooParameters")
+                            .and_then(|v| v.get(i))
+                            .map_or(Vec4::ZERO, |v| Vec4::from_array(*v));
+                        match assembly.tattoo_colours {
+                            Some(colours) if i > 0 && node.name.eq_ignore_ascii_case("facem1") => colours[i - 1],
+                            _ => own,
+                        }
                     }),
                 },
                 own.map_or(&[][..], |p| p.textures.as_slice()),
@@ -6254,6 +6280,22 @@ fn spawn_creature(
                             && let Ok(tint) = install.read(&format!("{name}.tnt")).and_then(|b| convert::tint(&b))
                         {
                             assembly.tints.insert(lower, tint);
+                        }
+                    }
+                    // Tint files not named leave the morph's own values (INFERRED: the exe's block stays at its
+                    // constructor's defaults, TintBlock::TintBlock, not read).
+                    let slot_tint = |slot: usize| {
+                        head.tints.get(slot).filter(|t| !t.is_empty()).and_then(|name| {
+                            install
+                                .read(&format!("{name}.tnt"))
+                                .and_then(|b| convert::tint(&b))
+                                .ok()
+                        })
+                    };
+                    assembly.tattoo_colours = slot_tint(6).map(|t| [t[2], t[4], t[6], t[8]]);
+                    for (node, slot) in [("facem1", 10), ("hairm1", 11)] {
+                        if let Some(t) = slot_tint(slot) {
+                            assembly.facial_hair.insert(node.to_owned(), t[2].truncate());
                         }
                     }
                     assembly.offsets = head

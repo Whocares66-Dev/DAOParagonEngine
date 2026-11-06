@@ -212,6 +212,23 @@ pub struct FaceLook {
     pub facial_hair_colour: Vec3,
     pub facial_hair_weights: [Vec4; 2],
     pub age: [Vec4; 6],
+    /// `mml_vTattooParameters`: the first the intensity of each of the tattoo mask's channels (red, green, blue, alpha),
+    /// the next four those channels' colours (ApplyTattooTintParameters 0x006AB170 fills them from the tattoo tint file).
+    /// All zero for none.
+    pub tattoo: [Vec4; 5],
+}
+
+/// Face0.psh's tattoo over the skin (face0.psh.asm lines 165-174, `smpTattooMask` s5, `mml_vTattooParameters` c28 to
+/// c32): the mask's texel times the intensities, `t`; the tattoo's colour the channels' colours weighed by `t`, and its
+/// share `sat(t.x + t.y + t.z + t.w)`; the skin `colour` goes to `colour * tattoo colour` by that share.
+pub fn tattooed(colour: Vec3, mask: Vec4, tattoo: &[Vec4; 5]) -> Vec3 {
+    let t = mask * tattoo[0];
+    let share = (t.x + t.y + t.z + t.w).clamp(0.0, 1.0);
+    let ink = tattoo[2].truncate() * t.y
+        + tattoo[1].truncate() * t.x
+        + tattoo[3].truncate() * t.z
+        + tattoo[4].truncate() * t.w;
+    colour + (ink * colour - colour) * share
 }
 
 /// A picture's texel nearest a coordinate, 0 to 1, as a colour 0 to 1.
@@ -231,10 +248,13 @@ pub struct FaceTextures<'a> {
     pub age: Option<&'a [u8]>,
     pub stubble: Option<&'a [u8]>,
     pub emotions: [Option<&'a [u8]>; 2],
+    /// `mml_tTattooMask`: none where the head has no tattoo mask.
+    pub tattoo: Option<&'a [u8]>,
 }
 
 /// A Face-shader surface's colour (the head's skin, the scalp's hair) baked as Face's pixel shader (face0.psh, lines
-/// 100-153 of its listing) makes it before lighting, the tattoos none: the diffuse blended to the age diffuse by the
+/// 100-153 of its listing) makes it before lighting, the tattoo as [`tattooed`] (DAOElgaraShaders tools/shader_hlsl.py's
+/// listing of the game's shaders.erf face0.psh): the diffuse blended to the age diffuse by the
 /// age weight, min(1, mask0 . age[0] + mask1 . age[1] + age[2].w); times the skin's colour, 1 to C[8] by the tint
 /// mask's alpha; to the facial hair colour by the stubble texture's weight, the brows' weights (the first) lerped to
 /// the beard's (the second) by one less the second emotion mask's colour; and to the tint's colour, C[2], C[4] and
@@ -245,6 +265,7 @@ pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> daolib_sys::Resu
     let mask = Picture::decode(textures.mask, false)?;
     let age = textures.age.and_then(|b| Picture::decode(b, false).ok());
     let stubble = textures.stubble.and_then(|b| Picture::decode(b, false).ok());
+    let tattoo = textures.tattoo.and_then(|b| Picture::decode(b, false).ok());
     let emotions = textures
         .emotions
         .map(|e| e.and_then(|b| Picture::decode(b, false).ok()));
@@ -262,6 +283,9 @@ pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> daolib_sys::Resu
         let m = texel(&mask, u, v);
         let skin = Vec3::ONE.lerp(tint[8].truncate(), m.w);
         let mut colour = base.truncate() * skin;
+        if let Some(t) = &tattoo {
+            colour = tattooed(colour, texel(t, u, v), &look.tattoo);
+        }
         let mut hair = 0.0;
         if let Some(s) = &stubble {
             let s = texel(s, u, v);
@@ -323,6 +347,30 @@ pub fn cube_image(cube: &daolib_sys::Cube) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Face0.psh's tattoo: no intensity leaves the skin, a full green channel takes the second colour times the skin
+    /// (`c30`), a half weight weighs the colour by a half and goes half way, and the share is capped at 1 where channels overlap.
+    #[test]
+    fn a_tattoo_darkens_the_skin_by_its_channel_colour() {
+        let skin = Vec3::new(0.8, 0.6, 0.4);
+        let ink = |c: Vec3| c.extend(1.0);
+        let mut tattoo = [
+            Vec4::ZERO,
+            ink(Vec3::ONE),
+            ink(Vec3::new(0.5, 0.0, 0.0)),
+            ink(Vec3::ONE),
+            ink(Vec3::ONE),
+        ];
+        assert_eq!(tattooed(skin, Vec4::ONE, &tattoo), skin);
+        tattoo[0] = Vec4::ONE;
+        let full = tattooed(skin, Vec4::new(0.0, 1.0, 0.0, 0.0), &tattoo);
+        assert!((full - skin * Vec3::new(0.5, 0.0, 0.0)).abs().max_element() < 1e-6);
+        let half = tattooed(skin, Vec4::new(0.0, 0.5, 0.0, 0.0), &tattoo);
+        assert!((half - skin * Vec3::new(0.625, 0.5, 0.5)).abs().max_element() < 1e-6);
+        let over = tattooed(skin, Vec4::ONE, &tattoo);
+        let colour = tattoo[1].truncate() + tattoo[2].truncate() + tattoo[3].truncate() + tattoo[4].truncate();
+        assert!((over - skin * colour).abs().max_element() < 1e-6);
+    }
 
     /// The halving as it was first written, a pixel and a channel at a time.
     fn halve_plainly(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
