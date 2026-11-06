@@ -567,6 +567,9 @@ std::string Narrow(const std::wstring &s)
 //     spt_bake --wind <speedtreert.dll> <out_file> <strength> <dx> <dy> <dz> <gust min> <gust max> <frequency> <min
 //     duration> <max duration>
 //
+// (2026-11-05: the exe's own GraphicsStructures::CSpeedTreeWind, 0x00A56BC0, is another wind, the world's, ported in
+// paragon-core's speedtree_wind; it does not give the DLL's leaf angles or start, checked against this table, so the
+// trees keep this bake.)
 // The trees' wind is five CSpeedWinds of the DLL, each loaded with a text the exe builds (SpeedTreeLibrary::LoadWinds
 // 0x005369C0) and given the area's strength, direction and gusts, then advanced each frame to the game's time plus
 // k * 0.2 (0x0052ED90); the matrices and the leaves' rock and rustle angles it gives are what the shaders read. The

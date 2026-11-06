@@ -1,0 +1,435 @@
+//! The exe's own wind: `GraphicsStructures::CSpeedTreeWind` (a `WindInstance` each), as a pure computation.
+//!
+//! What was read (GOG exe, 2026-11-05, #382). `ChunkManager::LoadWind` 0x005C8880 builds one (`Create` 0x00A57610), loads
+//! the area's .wnd into it (`LoadWnd` 0x00A57680) and installs it as the world's wind (`SpeedTreeWorld::SetWind`
+//! 0x005329C0): the wind proxies hand it to what samples the world's wind (`ClothWind::SampleWorldWind` 0x005865F0).
+//! `Advance` 0x00A57270 steps each instance: `WindInstance::Advance` 0x00A56BC0 with `Smoother::Advance` 0x00A56140,
+//! `Oscillation::Fill` 0x00A562B0, `Matrix4x4f::RotateAxis` 0x00A55F40 and `Multiply3x3` 0x00A56050.
+//!
+//! It is not the trees' wind. The trees' shaders take their matrices and leaf angles from five `CSpeedWind`s of
+//! speedtreert.dll (`SpeedTree::UpdateWinds` 0x0052ED90, `GetInstanceWindMatrices` 0x00534E80), loaded from the text
+//! `SpeedTreeLibrary::LoadWinds` 0x005369C0 builds. The two share a shape (the same text keys, smoothers and
+//! oscillations) but are not the same numbers: the tests hold what the DLL gave at a fixed wind. The matrices settle to
+//! the DLL's within a thousandth; the start differs and the leaf angles are of another form (the DLL's are not the
+//! exe's `n` phases of one sine). So the trees keep the DLL's winds, baked by tools/spt_bake, and this is the world's
+//! wind for the cloth and what else samples it.
+//!
+//! Angles are degrees through `RotateAxis` and in the leaf arrays; matrices are the exe's 16 floats, row vectors.
+//! Not ported: the instance's phase accumulator (+0x98, `pow(strength, 1) * s_phaseRate * dt`) and the leaf angle
+//! matrices (the `b` flag, `GetLeafAngleMatrix`), which nothing here reads yet.
+
+/// The area's wind as `LoadWinds` is given it (core's `wind::WindOf`, `dl_wind_read`): strength, direction, the gusts'
+/// strengths, the frequency a second, the gusts' durations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AreaWind {
+    pub strength: f32,
+    pub direction: [f32; 3],
+    pub gust_strength: [f32; 2],
+    pub gust_frequency: f32,
+    pub gust_duration: [f32; 2],
+}
+
+impl AreaWind {
+    /// From the nine numbers `wind_read` gives: strength, direction, gust min and max, frequency, duration min and max.
+    pub fn from_values(v: &[f32; 9]) -> Self {
+        Self {
+            strength: v[0],
+            direction: [v[1], v[2], v[3]],
+            gust_strength: [v[4], v[5]],
+            gust_frequency: v[6],
+            gust_duration: [v[7], v[8]],
+        }
+    }
+}
+
+/// An oscillation's four numbers as the text gives them: (low amplitude, low speed, high amplitude, high speed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OscillationParameters {
+    pub low_amplitude: f32,
+    pub low_speed: f32,
+    pub high_amplitude: f32,
+    pub high_speed: f32,
+}
+
+impl OscillationParameters {
+    const fn new(la: f32, ls: f32, ha: f32, hs: f32) -> Self {
+        Self {
+            low_amplitude: la,
+            low_speed: ls,
+            high_amplitude: ha,
+            high_speed: hs,
+        }
+    }
+}
+
+/// What a wind is made of (`LoadWnd` 0x00A57680 reads these from the .wnd; the names are the text's keys).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindParameters {
+    /// `NumWindMatricesAndLeafAngles`.
+    pub matrices: usize,
+    pub leaf_angles: usize,
+    /// `WindResponseAndLimit`: the smoothers' response and acceleration limit.
+    pub response: f32,
+    pub limit: f32,
+    /// `MaxBendAngle`.
+    pub max_bend_angle: f32,
+    /// `BranchExponent`, `LeafExponent`: the strength is raised to these.
+    pub branch_exponent: f32,
+    pub leaf_exponent: f32,
+    /// `GustStrengthMinMax`, `GustDurationMinMax`, `GustFrequency`.
+    pub gust_strength: [f32; 2],
+    pub gust_duration: [f32; 2],
+    pub gust_frequency: f32,
+    pub branch_x: OscillationParameters,
+    pub branch_y: OscillationParameters,
+    pub leaf_rocking: OscillationParameters,
+    pub leaf_rustling: OscillationParameters,
+    /// The strength before gusts (`SetStrengthAndDirection` 0x00A56450), 0 to 1.
+    pub strength: f32,
+}
+
+impl WindParameters {
+    /// The text `LoadWinds` 0x005369C0 builds (6 matrices, 8 leaf angles, response 0.4, limit 0.01, bend 35, exponents
+    /// 2, the oscillations of its four lines), with the area's wind as it gives it to the DLL: the strength, and
+    /// `SetGusting(min, max(min, max2), frequency, durationMin, max(durationMin, durationMax))`.
+    pub fn text_defaults(area: &AreaWind) -> Self {
+        let [gust_min, gust_max] = area.gust_strength;
+        let [duration_min, duration_max] = area.gust_duration;
+        Self {
+            matrices: 6,
+            leaf_angles: 8,
+            response: 0.4,
+            limit: 0.01,
+            max_bend_angle: 35.0,
+            branch_exponent: 2.0,
+            leaf_exponent: 2.0,
+            gust_strength: [gust_min, gust_max.max(gust_min)],
+            gust_duration: [duration_min, duration_max.max(duration_min)],
+            gust_frequency: area.gust_frequency,
+            branch_x: OscillationParameters::new(0.3, 3.0, 6.0, 3.0),
+            branch_y: OscillationParameters::new(0.1, 4.0, 8.0, 4.0),
+            leaf_rocking: OscillationParameters::new(1.0, 2.0, 2.0, 10.0),
+            leaf_rustling: OscillationParameters::new(3.0, 1.0, 2.0, 20.0),
+            strength: area.strength.clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// A value that follows its target with a response, its acceleration limited (`Smoother::Advance` 0x00A56140).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Smoother {
+    target: f32,
+    value: f32,
+    /// The last step and the (clamped) interval it took.
+    step: f32,
+    interval: f32,
+}
+
+impl Smoother {
+    fn set(&mut self, v: f32) {
+        self.target = v;
+        self.value = v;
+    }
+
+    fn advance(&mut self, dt: f32, response: f32, limit: f32) {
+        let a = dt.min(1.0);
+        let step = a * response * (self.target - self.value);
+        let taken = if limit == 0.0 || step.abs() <= self.step.abs() || a <= 0.0 || self.interval <= 0.0 {
+            step
+        } else {
+            // The acceleration the step asks of the last one, limited.
+            let acceleration = (step / a - self.step / self.interval).clamp(-limit, limit);
+            acceleration * a + self.step
+        };
+        if limit != 0.0 {
+            self.step = taken;
+            self.interval = a;
+        }
+        self.value += taken;
+    }
+}
+
+/// A sine oscillation of `n` values, a phase apart by 2 pi / n (`Oscillation::Fill` 0x00A562B0).
+#[derive(Clone, Debug, Default)]
+struct Oscillation {
+    phase: f32,
+    values: Vec<f32>,
+}
+
+/// The exe's constant 0x00B593A8 (a double, 2 pi cut to a float's bits).
+const FULL_TURN: f64 = 6.283_185_005_187_988;
+
+impl Oscillation {
+    fn new(n: usize) -> Self {
+        Self {
+            phase: 0.0,
+            values: vec![0.0; n],
+        }
+    }
+
+    fn fill(&mut self, p: &OscillationParameters, dt: f32, t: f32) {
+        let amplitude = (p.high_amplitude - p.low_amplitude) * t + p.low_amplitude;
+        let speed = (p.high_speed - p.low_speed) * t + p.low_speed;
+        self.phase += speed * dt;
+        let n = self.values.len();
+        let step = (FULL_TURN / n as f64) as f32;
+        for (i, v) in self.values.iter_mut().enumerate() {
+            *v = (i as f32 * step + self.phase).sin() * amplitude;
+        }
+    }
+}
+
+/// `Matrix4x4f::RotateAxis` 0x00A55F40: the whole matrix, an angle in degrees about (x, y, z).
+fn rotate_axis(degrees: f32, x: f32, y: f32, z: f32) -> [f32; 16] {
+    let radians = degrees / 57.29578;
+    let (s, c) = radians.sin_cos();
+    let t = 1.0 - c;
+    [
+        x * x * t + c,
+        y * x * t + z * s,
+        z * x * t - y * s,
+        0.0,
+        x * y * t - z * s,
+        c + y * y * t,
+        z * y * t + x * s,
+        0.0,
+        y * s + z * x * t,
+        z * y * t - x * s,
+        z * z * t + c,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    ]
+}
+
+/// `Matrix4x4f::Multiply3x3` 0x00A56050: the left's upper 3x3 times the right's (row vectors), the rest the identity.
+fn multiply_3x3(left: &[f32; 16], right: &[f32; 16]) -> [f32; 16] {
+    let mut out = [0.0; 16];
+    out[15] = 1.0;
+    for row in 0..3 {
+        for col in 0..3 {
+            out[row * 4 + col] = (0..3).map(|k| left[row * 4 + k] * right[k * 4 + col]).sum();
+        }
+    }
+    out
+}
+
+const IDENTITY: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
+/// One wind, advanced in time (`CSpeedTreeWind::WindInstance`, constructed at 0x00A572E0).
+#[derive(Clone, Debug)]
+pub struct Wind {
+    parameters: WindParameters,
+    /// The time of the last advance, the gust in progress (its strength, its end).
+    time: f32,
+    gust: f32,
+    gust_end: f32,
+    strength: Smoother,
+    direction: [Smoother; 3],
+    branch_x: Oscillation,
+    branch_y: Oscillation,
+    rocking: Oscillation,
+    rustling: Oscillation,
+    /// The matrix angle's base: strength^exponent * max bend * the direction's length.
+    bend: f32,
+    matrices: Vec<[f32; 16]>,
+}
+
+impl Wind {
+    /// A wind at rest, its strength and direction set (`SetStrengthAndDirection` 0x00A56450 with `all`: the smoothers'
+    /// targets and values together; the direction is normalised, and the strength clamped to 0 to 1).
+    pub fn new(parameters: WindParameters, direction: [f32; 3]) -> Self {
+        let length = direction.iter().map(|d| d * d).sum::<f32>().sqrt();
+        let unit = if length == 0.0 {
+            [0.0; 3]
+        } else {
+            direction.map(|d| d / length)
+        };
+        let mut strength = Smoother::default();
+        strength.set(parameters.strength.clamp(0.0, 1.0));
+        let mut smoothers = [Smoother::default(); 3];
+        for (s, d) in smoothers.iter_mut().zip(unit) {
+            s.set(d);
+        }
+        // `SetMatrixAndLeafAngleCounts` 0x00A56B10 and `SetNumWindMatricesAndLeafAngles` 0x00A571F0: 1 to 7 matrices, at least one leaf angle.
+        let n = parameters.matrices.clamp(1, 7);
+        let leaves = parameters.leaf_angles.max(1);
+        Self {
+            time: 0.0,
+            gust: 0.0,
+            gust_end: 0.0,
+            strength,
+            direction: smoothers,
+            branch_x: Oscillation::new(n),
+            branch_y: Oscillation::new(n),
+            rocking: Oscillation::new(leaves),
+            rustling: Oscillation::new(leaves),
+            bend: 0.0,
+            matrices: vec![IDENTITY; n],
+            parameters,
+        }
+    }
+
+    /// `WindInstance::Advance` 0x00A56BC0 to `time` (seconds; the matrices only). `rand` is the C runtime's `rand()`,
+    /// 0 to 32767, drawn for the gusts: none while the frequency is 0.
+    pub fn advance(&mut self, time: f32, rand: &mut dyn FnMut() -> u32) {
+        let p = &self.parameters;
+        let dt = time - self.time;
+        self.time = time;
+        if self.gust_end < time {
+            self.gust = 0.0;
+            if f64::from(rand()) / 32767.0 < f64::from(p.gust_frequency * dt) {
+                let r = (f64::from(rand()) / 32767.0) as f32;
+                self.gust = ((p.gust_strength[1] - p.gust_strength[0]) * r + p.gust_strength[0]) * p.strength;
+                let r = (f64::from(rand()) / 32767.0) as f32;
+                self.gust_end = (p.gust_duration[1] - p.gust_duration[0]) * r + p.gust_duration[0] + time;
+            }
+        }
+        self.strength.target = (p.strength + self.gust).clamp(0.0, 1.0);
+        self.strength.advance(dt, p.response, p.limit);
+        self.strength.value = self.strength.value.clamp(0.0, 1.0);
+        for d in &mut self.direction {
+            d.advance(dt, p.response, p.limit);
+        }
+        let strength = self.strength.value;
+        let branch = strength.powf(p.branch_exponent);
+        let leaf = strength.powf(p.leaf_exponent);
+        let [dx, dy, dz] = self.direction.each_ref().map(|d| d.value);
+        let length = (dx * dx + dy * dy + dz * dz).sqrt();
+        self.bend = branch * p.max_bend_angle * length;
+        self.branch_x.fill(&p.branch_x, dt, branch);
+        self.branch_y.fill(&p.branch_y, dt, branch);
+        self.rocking.fill(&p.leaf_rocking, dt, leaf);
+        self.rustling.fill(&p.leaf_rustling, dt, leaf);
+        let (sa, ca) = dx.atan2(dy).sin_cos();
+        for (m, matrix) in self.matrices.iter_mut().enumerate() {
+            let first = rotate_axis(self.branch_y.values[m] + self.bend, -ca, sa, 0.0);
+            let second = rotate_axis(self.branch_x.values[m], -sa, -ca, 0.0);
+            *matrix = multiply_3x3(&first, &second);
+        }
+    }
+
+    /// `GetWindMatrix` 0x00A56380: the matrix `index`, 16 floats (four rows of four), none past the count.
+    pub fn matrix(&self, index: usize) -> Option<&[f32; 16]> {
+        self.matrices.get(index)
+    }
+
+    /// `GetRockAngles` 0x00A56410, in degrees.
+    pub fn rock_angles(&self) -> &[f32] {
+        &self.rocking.values
+    }
+
+    /// `GetRustleAngles` 0x00A563D0, in degrees.
+    pub fn rustle_angles(&self) -> &[f32] {
+        &self.rustling.values
+    }
+
+    /// The smoothed strength (0 to 1) and direction (`GetSmoothedOscillationValues` 0x00A55CC0 gives the direction's three,
+    /// the smoother's value at +0x54, +0x64 and +0x74), as the cloth's `SampleWorldWind` reads them.
+    pub fn strength_and_direction(&self) -> (f32, [f32; 3]) {
+        (self.strength.value, self.direction.each_ref().map(|d| d.value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn no_rand() -> u32 {
+        32767
+    }
+
+    #[test]
+    fn matrices_are_counted_as_the_exe_counts_them() {
+        let area = AreaWind::from_values(&[0.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
+        wind.advance(1.0, &mut no_rand);
+        assert_eq!(wind.matrix(5).map(|m| m[15]), Some(1.0));
+        assert!(wind.matrix(6).is_none());
+        let many = WindParameters {
+            matrices: 40,
+            ..WindParameters::text_defaults(&area)
+        };
+        assert!(Wind::new(many, [0.0, 1.0, 0.0]).matrix(6).is_some());
+        assert!(Wind::new(WindParameters::text_defaults(&area), [0.0; 3])
+            .matrix(0)
+            .is_some());
+    }
+
+    #[test]
+    fn rotate_axis_turns_a_quarter_about_z() {
+        let m = rotate_axis(90.0, 0.0, 0.0, 1.0);
+        assert!((m[1] - 1.0).abs() < 1e-6 && (m[4] + 1.0).abs() < 1e-6 && m[0].abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_smoother_follows_its_target_and_clamps_its_interval() {
+        let mut s = Smoother {
+            target: 1.0,
+            ..Smoother::default()
+        };
+        s.advance(5.0, 0.4, 0.0);
+        assert!(
+            (s.value - 0.4).abs() < 1e-6,
+            "the interval is clamped to 1: {}",
+            s.value
+        );
+        // With a limit, the first step (no last one to accelerate from) is taken as it is.
+        let mut s = Smoother {
+            target: 1.0,
+            ..Smoother::default()
+        };
+        s.advance(0.1, 0.4, 0.01);
+        assert!((s.value - 0.04).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_oscillation_is_n_phases_of_a_sine() {
+        let mut o = Oscillation::new(4);
+        o.fill(&OscillationParameters::new(1.0, 1.0, 3.0, 1.0), 0.0, 0.5);
+        // Amplitude 2 at t = 0.5, phase 0: sin(0), sin(pi/2), sin(pi), sin(3 pi / 2).
+        let want = [0.0, 2.0, 0.0, -2.0];
+        for (v, w) in o.values.iter().zip(want) {
+            assert!((v - w).abs() < 1e-4, "{v} {w}");
+        }
+    }
+
+    #[test]
+    fn a_gust_raises_the_strength_for_its_duration() {
+        let area = AreaWind::from_values(&[0.2, 0.0, 1.0, 0.0, 1.0, 1.0, 1000.0, 2.0, 2.0]);
+        let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
+        wind.advance(0.0, &mut no_rand);
+        wind.advance(1.0, &mut no_rand);
+        // Frequency 1000 a second: the gust (strength 1 * 0.2 on top of 0.2) starts at once and lasts until t = 3.
+        assert!(wind.gust > 0.0 && (wind.gust_end - 3.0).abs() < 1e-5);
+        assert!(wind.strength_and_direction().0 > 0.2);
+    }
+
+    /// What the DLL's own `CSpeedWind` gave through tools/spt_bake (--wind 0.6 0.8 0.5 0.1 0.25 1 0 2 5, wind 0, no
+    /// gusts) at 16.7 s, sample 500 of the 30 Hz table, matrix 0 (first three rows). The matrices agree with this port
+    /// to a thousandth once the smoothers have settled; the transient differs and the leaf angles do not (the DLL's
+    /// are not the exe's n phases of a sine), so the DLL's winds stay baked for the trees (#382).
+    #[test]
+    fn the_matrices_settle_where_the_dlls_do() {
+        let area = AreaWind::from_values(&[0.6, 0.8, 0.5, 0.1, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
+        for i in 0..=500 {
+            wind.advance(i as f32 / 30.0, &mut no_rand);
+        }
+        let dll = [
+            0.9867, -0.0063, -0.1622, -0.0083, 0.996, -0.0887, 0.1621, 0.0889, 0.9828,
+        ];
+        let mine = wind.matrix(0).unwrap();
+        for (n, want) in dll.iter().enumerate() {
+            let got = mine[n / 3 * 4 + n % 3];
+            assert!(
+                (got - want).abs() < 0.005,
+                "element {n}: {got} against the DLL's {want}"
+            );
+        }
+    }
+}

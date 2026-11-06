@@ -40,6 +40,7 @@ pub use items::clear_newly_acquired;
 pub use items::runes;
 pub mod scene_object;
 pub mod screens;
+pub mod speedtree_wind;
 pub mod staging;
 pub mod store;
 pub mod strafe;

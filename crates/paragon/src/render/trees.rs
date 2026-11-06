@@ -21,7 +21,9 @@
 //! leaves' alpha reference and the billboard's fade. An instance's size is its box's scaled half-diagonal
 //! (0x0052E360), scaled by the graphics detail's factor (0x0052E8F0). `_bsh_` and `_gra_` models have no billboards
 //! (0x00533F18). The wind is the DLL's own CSpeedWind, baked into a table by tools/spt_bake (`--wind`) and read by
-//! time in dao_tree.wesl ([`wind_table`]; issue #382). Not yet: leaf meshes, the sun's shadows.
+//! time in dao_tree.wesl ([`wind_table`]; issue #382). The trees' winds are the DLL's (`SpeedTree::UpdateWinds` 0x0052ED90 calls
+//! its CSpeedWind::Advance), not the exe's own CSpeedTreeWind (0x00A56BC0; ported as core's speedtree_wind for the world's
+//! wind): the two differ (the DLL's leaf angles are not the exe's, its start differs), so the table stays. Not yet: leaf meshes, the sun's shadows.
 
 use crate::render::material::{
     ATTRIBUTE_TREE_B, ATTRIBUTE_TREE_CENTRE, ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_N, ATTRIBUTE_TREE_WIND,
