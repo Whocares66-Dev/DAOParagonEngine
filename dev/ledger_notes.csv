@@ -1288,6 +1288,7 @@ gog,decision,note
 0x00507200,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
 0x00507240,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x00507260,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
+0x00507280,replaced,"TestsPass is DAOLib core's materials::TestsPass (MaterialDefinition.cpp, a shader-model-3 device) and the detail level is Materials::set_detail from VideoOptions.GraphicsDetailLevel (main.rs, ui/options_menu.rs), so each pass picks its technique by it."
 0x00507330,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
 0x00507450,not-needed,memory-footprint accounting for the engine's resource tracker; Bevy and wgpu own GPU memory
 0x00507500,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
@@ -2601,11 +2602,17 @@ gog,decision,note
 0x0057b5a0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x0057b820,not-needed,GraphicsStructures::ObjectNodeCrust::ObjectNodeCrust: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x0057b8b0,not-needed,"GraphicsStructures::ObjectNodeCrust::~ObjectNodeCrust: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057b930,replaced,A crust node's hook id is the CrustHook component's id (creature/model_parts.rs); effect hooks are found by it in render/vfx/start.rs.
+0x0057b940,replaced,"SetAttachDependency: the effect's hook node is spawned as a child (ChildOf) of the owner's hook of its id (render/vfx/start.rs spawn_effect), Bevy's hierarchy being the dependency."
+0x0057b950,replaced,"GetAttachDependency: the owner's hook entity is found by id and copy index (hooks_of in render/vfx/start.rs), no stored dependency."
+0x0057b960,replaced,ClearAttachDependency: despawning the effect's hook nodes ends the attachment (render/vfx/).
+0x0057b970,replaced,DeleteAttachDependency frees the dependency object; the entity hierarchy has none to free.
 0x0057b9a0,not-needed,GraphicsStructures::ObjectNodeCrust::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
 0x0057b9e0,not-needed,"GraphicsStructures::ObjectNodeCrust::`scalar deleting destructor'`adjustor{4}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x0057b9f0,not-needed,"GraphicsStructures::ObjectNodeCrust::`scalar deleting destructor'`adjustor{8}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x0057ba00,not-needed,"GraphicsStructures::ObjectNodeCrust::`scalar deleting destructor'`adjustor{12}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x0057ba10,not-needed,"GraphicsStructures::ObjectNodeCrust::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057ba30,replaced,UpdateWorldTransform with a dependency composes each child by the hook's world and the node's own offset; Bevy's transform propagation does it for a hook node's children (render/vfx/start.rs). The game's InverseScaled by the effect object's scale (vtable +0xE0) is matched by the hook node taking that scale (Transform::from_scale) once; not compared against the game with a scaled owner.
 0x0057bd40,replaced,render/vfx/emitter.rs: the Particle struct
 0x0057bd90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -2823,6 +2830,7 @@ gog,decision,note
 0x0058c570,not-needed,"GraphicsStructures::ObjectNodeTerrainBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x0058c590,not-needed,"constructor, copy or assignment: plumbing"
 0x0058c5a0,not-needed,destructor: Rust ownership
+0x0058c5c0,replaced,"The blueprint's hook id is the effect item's crust_hook (daolib-sys EffectItem), used by spawn_effect and copy_counts (render/vfx/start.rs)."
 0x0058c5d0,not-needed,"GraphicsStructures::ObjectNodeCrustBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x0058c9d0,replaced,"Gff4::StructReader::ReadMatrix4: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
 0x0058d0a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
@@ -2966,8 +2974,10 @@ gog,decision,note
 0x005b2b90,replaced,"GraphicsStructures::ObjectNodeTerrainBlueprint::Instantiate: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
 0x005b2cc0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x005b2e40,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x005b2f80,not-needed,"GetTreeSize sizes the instantiate buffer (400 bytes a node and its subtree per owner hook); Paragon allocates entities, not a buffer."
 0x005b2fe0,not-needed,GraphicsStructures::ObjectNodeCrustBlueprint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
 0x005b3020,not-needed,GraphicsStructures::ObjectNodeCrust::ObjectNodeCrust: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x005b3180,replaced,InstantiateHook makes one crust copy per owner hook of its id (CrustHookMap::GetNodeCount) with its children; render/vfx/start.rs spawn_effect and copy_counts do the same.
 0x005b3260,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x005b32c0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x005b3330,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
