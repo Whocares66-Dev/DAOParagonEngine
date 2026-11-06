@@ -339,6 +339,7 @@ gog,decision,note
 0x004660d0,replaced,"Renderer::RenderContext::SetViewMatrix: render context state (view matrix, camera position, current shader param) is Bevy's view uniforms and the camera's Transform"
 0x00466120,not-needed,Renderer::RenderContext::RenderContext: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x004662d0,replaced,"Math::Matrix4x4f::Inverse: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x00466f10,not-needed,"PtrVector_AtOrDefault: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x00468270,replaced,Renderer::MoviePlayerInternal::ApplyVolume: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004687a0,replaced,Renderer::MoviePlayerInternal::Draw: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004689f0,replaced,Renderer::MoviePlayerInternal::SetElapsedTime: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
@@ -386,6 +387,9 @@ gog,decision,note
 0x0046c440,not-needed,LightState_Complete: the constructor plus three fields and two shared Vector4 arrays' sizes.
 0x0046c4f0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x0046c510,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
+0x0046c520,not-needed,Animation::AnimSceneManagerDefault::AnimSceneManagerDefault: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x0046c580,not-needed,Animation::AnimSceneManagerDefault::~AnimSceneManagerDefault: destructor of engine plumbing: Rust drops what it owns
+0x0046c5e0,not-needed,"Animation::AnimSceneManagerDefault::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x0046c600,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x0046c620,not-needed,scene sub-manager factory/plumbing (Create is a stub the sub-managers override); Bevy plugins replace the manager registry
 0x0046c720,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
@@ -1918,8 +1922,12 @@ gog,decision,note
 0x00542980,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x005429e0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x00542aa0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00542c30,not-needed,Graphics::IAnimatable::~IAnimatable: destructor of engine plumbing: Rust drops what it owns
+0x00542c40,not-needed,"Graphics::IAnimatable::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00542c60,not-needed,"Graphics::IRenderable::~IRenderable: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x00542c70,not-needed,"Graphics::IRenderable::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00542c90,not-needed,FacialAnimation::IFaceAnimatable::~IFaceAnimatable: destructor of engine plumbing: Rust drops what it owns
+0x00542ca0,not-needed,"FacialAnimation::IFaceAnimatable::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00542cc0,not-needed,destructor: Rust ownership
 0x00542ce0,not-needed,"constructor, copy or assignment: plumbing"
 0x00542d40,not-needed,destructor: Rust ownership
@@ -1958,9 +1966,12 @@ gog,decision,note
 0x00543fc0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00544090,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00544140,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x005442b0,replaced,"Animation::AccumulateOverrideFloat: Bevy's AnimationPlayer plays and blends the clips (creature/anim.rs, clipset.rs, tree_set.rs); the rules that are the game's own (weight tweens, override and additive shares) are core animation/clip_set.rs"
 0x00544370,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00544510,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00544700,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x005448c0,replaced,"Animation::AccumulateOverrideVector4: Bevy's AnimationPlayer plays and blends the clips (creature/anim.rs, clipset.rs, tree_set.rs); the rules that are the game's own (weight tweens, override and additive shares) are core animation/clip_set.rs"
+0x005449d0,replaced,"Animation::ApplyAdditiveVector4: Bevy's AnimationPlayer plays and blends the clips (creature/anim.rs, clipset.rs, tree_set.rs); the rules that are the game's own (weight tweens, override and additive shares) are core animation/clip_set.rs"
 0x00544ab0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00544e20,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00545170,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
@@ -2309,6 +2320,10 @@ gog,decision,note
 0x0055dba0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0055dcb0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055dcf0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x0055dd10,not-needed,Graphics::IAnimatableNode::~IAnimatableNode: destructor of engine plumbing: Rust drops what it owns
+0x0055dd20,not-needed,"Graphics::IAnimatableNode::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x0055dd40,not-needed,FacialAnimation::IFaceAnimatableNode::~IFaceAnimatableNode: destructor of engine plumbing: Rust drops what it owns
+0x0055dd50,not-needed,"FacialAnimation::IFaceAnimatableNode::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x0055dd70,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x0055dde0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0055de20,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
@@ -2489,6 +2504,7 @@ gog,decision,note
 0x00569320,not-needed,"Stub::Destruct3Strings_0x00: Entry point, folded stub or thunk."
 0x00569390,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005693a0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00569410,not-needed,"Vec16_AtOrDefault: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x00569450,not-needed,"Gff4::FlatRef::SetVector4FieldById: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
 0x00569490,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x005694b0,not-needed,"constructor, copy or assignment: plumbing"
@@ -3039,6 +3055,8 @@ gog,decision,note
 0x005aa420,not-needed,"GraphicsStructures::XMLToGff4Converter::DefinePHYTemplates: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005ab820,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005ab880,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005abaf0,not-needed,"stdext::hash_map<const wchar_t *,?>::find: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x005abb60,not-needed,Animation::FindNoCase: case-insensitive name lookup in a hash map (lowers the key): Rust's HashMap with lowercased keys replaces it (creature/tree_set.rs finds nodes by name)
 0x005ac340,replaced,"stdext::hash_map<const wchar_t *,?>::operator[]: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
 0x005ac3d0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x005ac5a0,replaced,render/vfx/emitter.rs: the Particle struct
@@ -3698,6 +3716,8 @@ gog,decision,note
 0x0069f620,replaced,SetWeightRequest: the weight a slot asks of a clip is creature/clipset.rs's share_weight and override_weight into the graph
 0x0069f780,not-needed,"StringHandlePair::~StringHandlePair: Container, registry or hash helper; Rust's std collections replace it."
 0x0069fab0,not-needed,"StringHandlePair::StringHandlePair(const StringHandlePair&): Container, registry or hash helper; Rust's std collections replace it."
+0x0069fc90,not-needed,PartLookAtController::~PartLookAtController: destructor of engine plumbing: Rust drops what it owns
+0x0069fca0,not-needed,"PartLookAtController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x006a0ce0,replaced,CCCreature::ReserveAreaSlot: a move order's marker takes a slot of the area's pooled visuals; core move_marker.rs AreaSlots holds a serial per creature and the host draws vfx 30000 by it (render/vfx/start.rs).
 0x006a0d40,replaced,CCCreature::ReleaseAreaSlot: releasing the pooled marker is dropping the slot from core move_marker.rs AreaSlots; the host's visual is stopped when its key is no longer wanted.
 0x006a1180,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
@@ -3796,6 +3816,7 @@ gog,decision,note
 0x006dc5a0,not-needed,constructor: the mode is a plain struct or Bevy state
 0x006ea8f0,replaced,"Input::LoadKeyBindings: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x006eace0,replaced,"Gff4::Block::WriteUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x006eeb10,not-needed,"Vector_RemoveValue: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x006f16c0,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006f1b90,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006f4150,replaced,Journal::AddCodexEntry: Codex::add_entry (world/codex.rs).
@@ -4095,6 +4116,7 @@ gog,decision,note
 0x007bd920,replaced,"Map<unsigned int,RefHandle>::Insert: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007c17c0,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c1a60,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
+0x007c1ee0,not-needed,SyncAlign::~SyncAlign: destructor of engine plumbing: Rust drops what it owns
 0x007c3a30,not-needed,CCWayPoint::CCWayPoint: object construction or destruction plumbing; Rust values own their fields
 0x007c5510,not-needed,MapObject::VectorAtOrEmpty<MapTrail>: container accessor
 0x007c58f0,replaced,"ECBase::ECDynArray<unsigned int>::TryGet: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -4169,11 +4191,38 @@ gog,decision,note
 0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
 0x007f6c60,replaced,MapLocation::GetConnection: interface/worldmap.rs PinDef's connections
 0x007f82c0,replaced,MapLocation::AddConnection: interface/worldmap.rs PinDef's connections
+0x0080e2e0,not-needed,Animation::AnimationManager::FlushCache: flushes the clip cache through a virtual slot: no cache is kept (see AnimationManager::LoadAnimation)
+0x0080e2f0,replaced,"Animation::AnimationManager::DeleteEventList: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
 0x0080e360,replaced,an event key's id (field 1): daolib-sys ClipEvent.id
+0x0080e3a0,replaced,"Animation::AnimationManager::ClearEvents: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
+0x0080e3f0,replaced,"Animation::AnimationManager::GetEventTime: an event's time in a clip by its id, from the clip's .evt: daolib-sys ClipEvent carries id and time, which creature/node_events.rs add_events puts in the Bevy clip"
+0x0080e6e0,not-needed,"Animation::AnimationManager::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
+0x0080e8c0,replaced,"Animation::AnimationManager::PopEvent: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
+0x0080ecf0,replaced,Animation::AnimationManager::ListTreeClips: lists a tree's node and clip names from its .anb: DAOLib's Anb reads them (creature/tree_set.rs builds the graph from them)
+0x0080eff0,replaced,"Animation::AnimationManager::AddEvent: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
+0x0080f160,not-needed,Animation::AnimationManager::PurgeReleased: drops registry entries nobody holds any more: Rust's Arc and Bevy's asset handles free what is unused
+0x0080f380,replaced,"Animation::AnimationManager::TakeEventsFor: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
+0x0080f4a0,replaced,Animation::AnimationManager::LoadAnimation: loads a clip by name with its .evt: daolib-sys Clip (through DAOLib's Clip.cpp) read as the creature's graph is built (creature/anim.rs)
+0x0080f650,replaced,"Animation::AnimationManager::FindTree: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
+0x0080f780,replaced,"Animation::AnimationManager::FindAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
+0x0080f8b0,replaced,"Animation::AnimationManager::GetAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
 0x0080f980,not-needed,AnimationManager::GetTree: a lookup in the manager's tree table; Paragon holds trees in the creature's tree set
+0x0080fc50,not-needed,"Animation::AnimationManager::CreateTreeFromXml: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
+0x0080fdf0,replaced,"Animation::AnimationManager::GetAnimationLength: a clip's length by name: daolib-sys Clip/Gad length (the .gad's AnimationAnimLength, creature/root_motion.rs GadTotals)"
+0x00810210,not-needed,Animation::AnimationManager::AnimationManager: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
 0x00810300,replaced,SetPaused: the game's pause is Bevy's virtual time pause (the animation systems run on it)
+0x00810310,replaced,"Animation::AnimationManager::SetTimeScale: the animation clock's time scale (+0x78, 1.0): Bevy's Time<Virtual> scales the game's clock and the pause gate (creature/pose_gate.rs)"
+0x00810320,replaced,Animation::AnimationManager::GetTime: the animation clock (the game's or the raw): Bevy's Time<Virtual> and Time<Real>
+0x00810360,not-needed,Animation::AnimationManager::~AnimationManager: destructor of engine plumbing: Rust drops what it owns
+0x00810620,not-needed,"Animation::AnimationManager::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x00810a60,not-needed,"Animation::AnimationManager::NameMap::operator[]: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x00810b50,replaced,"Animation::AnimationManager::RegisterAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
+0x00810c40,replaced,"Animation::AnimationManager::RegisterTree: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
 0x00810d30,replaced,"dispatches a scene object event (1 added, 2 removed) to the sub-manager's add/remove slots (0x00810D30); Bevy ECS spawn/despawn and change detection replace the scene sub-manager registry"
 0x00810d60,replaced,AnimSceneManagerDefault::BeginUpdate: Bevy's animation systems are the frame's update
+0x00810da0,not-needed,Animation::AnimSceneManagerDefault::WaitUpdate: waits for the animation task group of the scene's worker threads: Bevy's schedule runs animation in order with no join
+0x00810db0,replaced,Animation::AnimSceneManagerDefault::OnObjectAdded: which objects animate (an object whose flag 0x40 is clear is added to the scene's animation group): every creature entity with an AnimationPlayer is animated by Bevy's animation system
+0x00810e00,replaced,Animation::AnimSceneManagerDefault::OnObjectRemoved: removal from the scene's animation group: a despawned entity leaves Bevy's animation system
 0x00810e70,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00810e90,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00810ea0,replaced,"Math::VectorUA4f::Add: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
@@ -4187,39 +4236,104 @@ gog,decision,note
 0x008112a0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x008112e0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00811330,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00811370,replaced,"Animation::DecodeRotation32: decodes a 32-bit packed rotation key (smallest-three, 10-bit parts): DAOLib's Clip.cpp reads the clips' rotation tracks, the app never sees the packing"
+0x00811500,replaced,Animation::DecodeRotation48: decodes a 48-bit packed rotation key: DAOLib's Clip.cpp reads the clips' rotation tracks
+0x00811660,replaced,Animation::DecodeRotation64: decodes a 64-bit packed rotation key (20 and 21-bit parts): DAOLib's Clip.cpp reads the clips' rotation tracks
 0x008118d0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00811a60,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00811b20,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00811bd0,replaced,The entry's playhead and clip length are the AnimationPlayer's time and the loaded clip's length
+0x00811be0,replaced,"Animation::ModelAnimationTree::Entry::Advance: advances a tree node's playhead (a 16-bit fraction of the clip, wrapping when it loops, clamped at the end when it plays once): Bevy's ActiveAnimation advances and repeats the clip"
+0x00811c70,replaced,"Animation::ModelAnimationTree::Entry::RetireIfFinished: retires a finished node (a one-shot at its end with no weight) and frees its track row: ClipSet lets a clip go when its weight is out (clipset.rs releasing, WeightTween::is_out)"
 0x00811ce0,replaced,The entry's playhead and clip length are the AnimationPlayer's time and the loaded clip's length
+0x00811d10,replaced,Animation::ModelAnimationTree::Entry::FireEvents: sweeps the clip's events between the node's previous and current playhead: Bevy's AnimationClip events fire as the player passes them (node_events.rs); the BlendStart sweep argument is the unread debt noted on 0x00815990
 0x00811e30,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
 0x00811e90,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
 0x00811f00,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
 0x00811f70,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
 0x00811fa0,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00812030,not-needed,"Animation::AnimationTree::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
 0x00812320,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00812830,replaced,Animation::AnimationTree::GetClipNames: lists a tree's clip names: DAOLib's Anb (creature/tree_set.rs)
 0x00812880,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x008128e0,replaced,Animation::AnimationTree::GetNodeNames: lists a tree's node names: DAOLib's Anb (creature/tree_set.rs)
 0x00812e80,not-needed,"RefHandle::RefHandle: Container, registry or hash helper; Rust's std collections replace it."
 0x00812e90,not-needed,hash_map operator[]: Rust's HashMap replaces the container
+0x00813030,not-needed,Animation::AnimationTree::~AnimationTree: destructor of engine plumbing: Rust drops what it owns
+0x00813140,replaced,"Animation::AnimationTree::Load: reads a tree's GFF4 node list (names, clips, flags, start weights): DAOLib's Anb; the clips are found when creature/tree_set.rs builds the graph"
+0x00813300,not-needed,Animation::AnimationTree::AnimationTree: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x008133e0,not-needed,Animation::AnimationTree::AnimationTree: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x008134b0,not-needed,"Animation::ModelAnimationTree::ResizeEntries: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x008134e0,not-needed,"Animation::AnimationTree::ScalarDeletingDestructor: scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x00813510,replaced,"Animation::AnimationTree::CreateInstance: makes a tree's per-creature instance, an entry per node starting active (weight 1) where the node's StartWeight is set: creature/tree_set.rs builds each creature's graph whole from the .anb"
+0x00813630,replaced,"Animation::ModelAnimationTree::GetWeightByName: a node's weight by name: ClipSet and the movement tweens hold the weights (clipset.rs, core clip_set.rs)"
+0x00813650,replaced,Animation::ModelAnimationTree::HasNode: whether a tree has a node of that name: creature/tree_set.rs's name index
+0x00813670,replaced,Animation::ModelAnimationTree::Entry::SetTime: sets a node's playhead from seconds (to the 16-bit fraction): Bevy's ActiveAnimation::seek_to
+0x008136c0,replaced,Animation::ModelAnimationTree::Entry::SetPreviousTime: sets a node's previous playhead (the event sweep's start): Bevy's event sweep keeps its own
+0x00813710,replaced,Animation::ModelAnimationTree::GetTreeName: the tree's name: the tree set keeps each tree's name (creature/tree_set.rs)
 0x00813720,replaced,finding a node of the animation tree by name: Bevy's AnimationGraph and creature/tree_set.rs find nodes by name
 0x008138d0,not-needed,"a virtual slot only (data reference, no direct caller): sets a tree entry's notify time, whose consumer is the unread BlendStart sweep argument"
+0x00813950,replaced,Animation::ModelAnimationTree::GetWeight: a node's weight by index: ClipSet's tweens (clipset.rs)
+0x008139b0,replaced,Animation::ModelAnimationTree::IsActive: whether a node is active: the clip is playing in Bevy's AnimationPlayer (ActiveAnimation not paused)
+0x00813a00,replaced,Animation::ModelAnimationTree::StopNode: stops a node and frees its track row: ClipSet stops the clip (clipset.rs)
+0x00813a80,replaced,Animation::ModelAnimationTree::SetSpeed: sets a node's speed (rate x 65535 / clip length per second): ActiveAnimation::set_speed; the rate rule is movement.rs's
+0x00813b00,replaced,"Animation::ModelAnimationTree::Seek: seeks a node: Bevy's seek_to, firing events up to the time as the engine's FireEvents does for a playing node (node_events.rs)"
+0x00813c10,replaced,Animation::ModelAnimationTree::GetTime: a node's time in seconds: ActiveAnimation::seek_time
+0x00813cf0,replaced,Animation::ModelAnimationTree::GetNodesWithClips: lists the tree's nodes that have clips: creature/tree_set.rs
 0x00813d10,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00813d30,replaced,Animation::ModelAnimationTree::GetNodeNames: lists the tree's node names: creature/tree_set.rs
+0x00813d50,replaced,Animation::ModelAnimationTree::BindClip: binds a clip's tracks to the tree's bones: Bevy's AnimationTargetId and the graph built by creature/anim.rs
+0x00814000,not-needed,Animation::ModelAnimationTree::CountClips: counts nodes with a clip: debug and statistics only (its caller is DumpDebug-style listing)
+0x00814080,replaced,Animation::ModelAnimationTree::GetEntry: the node's entry by name: creature/tree_set.rs's name index
+0x008140e0,replaced,"Animation::ModelAnimationTree::ClearClipIds: clears every entry's track-row id: Bevy binds tracks once per graph, with no rows to free"
+0x00814160,not-needed,"Animation::ModelAnimationTree::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
+0x008141b0,not-needed,"Animation::ModelAnimationTree::EntryRange: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x00814260,replaced,ModelAnimationTree::Advance: Bevy's AnimationPlayer advances each node's clip
 0x008143f0,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
 0x00814460,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00814530,not-needed,Animation::ModelAnimationTree::~ModelAnimationTree: destructor of engine plumbing: Rust drops what it owns
+0x00814650,not-needed,"Animation::ModelAnimationTree::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x00814710,not-needed,Animation::ModelAnimationTree::DumpDebug: ModelAnimationTree::DumpDebug: formats the active nodes' weights and positions as debug text lines (an editor and console listing)
 0x00814fa0,replaced,appending a cached root node to a tree: the creature's graph is built whole from DAOLib's .anb reading (creature/tree_set.rs)
+0x00814fd0,not-needed,Animation::ModelAnimationTree::GetTreeHandle: copies the tree's handle out: smart-pointer plumbing
+0x00814ff0,not-needed,Animation::ModelAnimationTree::EntryVector::EntryVector: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x00815070,not-needed,Animation::ModelAnimationTree::ModelAnimationTree: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x008154a0,not-needed,Animation::AnimationTask::AnimationTask: constructor of the animation worker task: Bevy's schedule runs the animation systems
+0x008154c0,not-needed,Animation::AnimationTask::GetName: the animation task's debug name
 0x008155d0,not-needed,Destructor of the light-flicker controller (memory)
+0x00815800,replaced,Animation::ModelAnimation::MakeTrackRef: a track reference (the clip's node row and field word) used by the clip loader: DAOLib's Clip reads the tracks
+0x00815860,not-needed,Animation::ModelAnimationNode::~ModelAnimationNode: destructor of engine plumbing: Rust drops what it owns
 0x00815870,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
+0x00815880,not-needed,"Animation::ModelAnimationNode::`vector deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x008158e0,not-needed,"Animation::ModelAnimation::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
 0x00815950,replaced,an event key's target (field 2): read with the clip's events by DAOLib; the app takes id and text
 0x00815990,replaced,"the clip event sweep: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/anim.rs, node_events.rs); Done is clipset.rs's rule (OnAnimEventAnimationDone 0x00696C50). Not ported: the BlendStart (0xB) event at the sweep's blendStart time, whose caller's argument is unread (DAOLib dev/ANIMATION.md)"
+0x00815ee0,replaced,Animation::ModelAnimation::FindEventIndex: the index of the first event at or after a time in the clip's .evt list: Bevy's event sweep orders the keys (node_events.rs add_events)
 0x00815fb0,replaced,ModelAnimation::Load: the clip is read by core's ClipOf through daolib-sys (creature/anim.rs)
+0x00816770,not-needed,Animation::ModelAnimation::ModelAnimation: constructor of a clip: opens its two resources and loads the GFF (DAOLib's Clip reads them)
+0x00816860,not-needed,"Animation::ModelAnimation::`scalar deleting destructor'`adjustor{80}': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x00816870,not-needed,Animation::ModelAnimation::~ModelAnimation: destructor of engine plumbing: Rust drops what it owns
+0x00816960,not-needed,"Animation::ModelAnimation::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x008169f0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
 0x00816ad0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
+0x00816ba0,not-needed,"Animation::AnimationTreeBuilder::NodeVector::At: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x00816da0,not-needed,"Animation::AnimationTreeBuilder::LinkParents: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
 0x00816fe0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
 0x008170b0,replaced,"ECBase::ECHashMap<unsigned int,?>::Find: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00817120,not-needed,"Animation::AnimationTreeBuilder::ParseAttributes: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
+0x008176f0,not-needed,Animation::AnimationTreeBuilder::~AnimationTreeBuilder: destructor of engine plumbing: Rust drops what it owns
+0x00817940,not-needed,"Animation::AnimationTreeBuilder::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x00817960,not-needed,"Animation::AnimationTreeBuilder::NodeVector::PushBack: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x00817a00,not-needed,Animation::AnimationTreeBuilder::NodeVector::NodeVector: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x00817a70,not-needed,"Animation::AnimationTreeBuilder::NodeVector::Resize: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x00817aa0,not-needed,Animation::AnimationTreeBuilder::AnimationTreeBuilder: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x00817b40,not-needed,"Animation::AnimationTreeBuilder::StartElement: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
+0x00817ca0,not-needed,"Animation::AnimationTreeBuilder::EndElement: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
 0x00817eb0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
+0x008183a0,not-needed,"Animation::AnimationTreeBuilder::WriteGff: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
 0x00818490,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00818630,not-needed,"folded stub: an accessor returning this+0x10, shared by many types"
+0x00818640,not-needed,"Animation::ModelAnimationNode::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
 0x00818680,not-needed,"Physics::PhysicsManager::Lock: The SDK's locking, step loop, deferred release, material and user-record bookkeeping or container plumbing: the PhysX 5 host owns its scene's lifetime, with no step or lock to match."
 0x008186b0,not-needed,"Physics::PhysicsManager::Unlock: The SDK's locking, step loop, deferred release, material and user-record bookkeeping or container plumbing: the PhysX 5 host owns its scene's lifetime, with no step or lock to match."
 0x008186c0,not-needed,"Physics::PhysicsManager::ReleaseTriangleMesh: The SDK's locking, step loop, deferred release, material and user-record bookkeeping or container plumbing: the PhysX 5 host owns its scene's lifetime, with no step or lock to match."
@@ -4866,20 +4980,62 @@ gog,decision,note
 0x0084c490,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
 0x0084c4c0,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
 0x0084c590,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x0084c600,not-needed,FacialAnimation::FacialAnimationManager::Allocate: the face system's allocator hook (FaceFX SDK memory)
+0x0084c620,not-needed,FacialAnimation::FacialAnimationManager::AllocateDebug: the face system's debug allocator hook (FaceFX SDK memory)
+0x0084c630,not-needed,FacialAnimation::FacialAnimationManager::Free: the face system's free hook (FaceFX SDK memory)
+0x0084c720,not-needed,"FacialAnimation::FacialAnimationManager::Initialize: starts the FaceFX SDK and its allocator: Paragon reads .fxe/.fxa through DAOLib's FaceSet, no SDK is initialised"
+0x0084c7f0,replaced,FacialAnimation::CreateFxActor: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
+0x0084c860,replaced,FacialAnimation::CreateFxAnimSet: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
 0x0084caf0,replaced,the manager's per-frame update of every face player: creature/face.rs clock/apply systems run for every FacePlay each frame
 0x0084cb60,replaced,"the manager's locked update entry, forwarding the scene time to UpdatePlayers: the same face.rs systems (the lock is plumbing)"
 0x0084cbf0,replaced,"ECBase::ECList<?>::Advance: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0084cc50,replaced,FacialAnimation::FacialAnimationManager::UnloadBlueprintsOf: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
+0x0084cd70,not-needed,"FacialAnimation::FacialAnimationManager::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
 0x0084cf30,not-needed,hash container erase: Rust's HashMap replaces the container
+0x0084d060,replaced,FacialAnimation::FacialAnimationManager::DestroyPlayer: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
+0x0084d120,not-needed,"FacialAnimation::FacialAnimationManager::EraseBlueprint: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x0084d1a0,replaced,FacialAnimation::FacialAnimationManager::UnloadBlueprint: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
+0x0084d2f0,not-needed,FacialAnimation::FacialAnimationManager::~FacialAnimationManager: destructor of engine plumbing: Rust drops what it owns
+0x0084d380,not-needed,"FacialAnimation::FacialAnimationManager::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x0084d3a0,replaced,FacialAnimation::FacialAnimationManager::CreatePlayer: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
 0x0084d460,not-needed,hash_map insert: Rust's HashMap replaces the container
 0x0084d4f0,replaced,the blueprint indexes the actor's bone names with the 'default_' prefix removed: DAOLib's FaceActor and creature/face.rs rig order the master bones by the actor
+0x0084d660,not-needed,"FacialAnimation::FacialAnimationBlueprint::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
+0x0084d6d0,replaced,FacialAnimation::FacialAnimationBlueprint::GetBoneIndex: a face blueprint's bone index by name: creature/face.rs addresses face bones by name through the entity hierarchy
+0x0084d720,not-needed,FacialAnimation::FacialAnimationBlueprint::~FacialAnimationBlueprint: destructor of engine plumbing: Rust drops what it owns
+0x0084d7c0,not-needed,"FacialAnimation::FacialAnimationBlueprint::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x0084d7e0,not-needed,FacialAnimation::FacialAnimationManager::FacialAnimationManager: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x0084d870,replaced,FacialAnimation::FacialAnimationManager::GetBlueprint: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
 0x0084dba0,replaced,loading a .fxe into a FaceFX anim set and mounting it on its actors: creature/face.rs set_of reads the line's .fxe through DAOLib's FaceSet and caches it
 0x0084dcb0,not-needed,the face manager's singleton getter
+0x0084dd20,replaced,FacialAnimation::FacialAnimationManager::DeleteAllBlueprints: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
+0x0084ddb0,replaced,FacialAnimation::FacialAnimationManager::Shutdown: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
 0x0084dea0,replaced,"loading a line's anim set: the .fxe named by the line (the name lowered, '.fxe' removed), found as a resource: creature/face.rs set_of, line_of"
+0x0084e070,replaced,FacialAnimation::FacialAnimationManager::LoadAnimSetFromHandle: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
 0x0084e1e0,replaced,the locked wrapper of LoadAnimSetInternal 0x0084DEA0: creature/face.rs set_of
+0x0084e270,replaced,FacialAnimation::FacialAnimationManager::UnloadAnimSetInternal: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
+0x0084e3f0,replaced,"FacialAnimation::FacialAnimationManager::GetAnimDuration: a face anim's length (end time minus start, or the end when that is not larger) by name from the set: core animation/face.rs and creature/face.rs read each animation's span from the .fxe"
+0x0084e6c0,replaced,FacialAnimation::FacialAnimationManager::UnloadAnimSet: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
+0x0084e750,replaced,FacialAnimation::FacialAnimationPlayer::SetAnimatable: binds the face player to its animatable (the face model): creature/face.rs keys each FacePlay on the creature entity
+0x0084e780,replaced,FacialAnimation::FacialAnimationPlayer::SetPoseStore: gives the face player its pose store: creature/face.rs keeps the pose in components
 0x0084e790,replaced,cancelling a stopped face's fade (+0x68 = -1): creature/face.rs begin ends the FaceFade of a creature given a new face
+0x0084e7a0,not-needed,FacialAnimation::CreateFxActorInstance: creates an FxActorInstance (SDK allocation)
+0x0084e890,replaced,FacialAnimation::FacialAnimationPlayer::IsPlaying: whether a face animation is playing (the instance's state is not 2): creature/face.rs FacePlay's presence
 0x0084e8b0,replaced,"a face animation's length, max(end, end - start): daolib-sys FaceSet::anim_end, played to by creature/face.rs clock"
+0x0084e960,not-needed,"FacialAnimation::FacialAnimationPlayer::BoneArray::At: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x0084e9a0,not-needed,copy assignment of a pose entry (22 words)
 0x0084ea30,replaced,"binding an actor bone to a skeleton node by name: creature/face.rs rig binds the master bones' entities; the player's bone level (+0x80, level 0 whole tree, 1 one subtree) is not modelled, every bone is level 0"
+0x0084eb70,replaced,FacialAnimation::FacialAnimationPlayer::UnbindBones: unbinds the player's bones: creature/face.rs drops its FacePlay and the bones are Bevy entities
+0x0084ee40,not-needed,"FacialAnimation::FacialAnimationPlayer::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
+0x008507c0,not-needed,FacialAnimation::FacialAnimationPlayer::PoseVector::PoseVector: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x00850850,not-needed,"FacialAnimation::FacialAnimationPlayer::PoseVector::Resize: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x00850890,not-needed,"FacialAnimation::FacialAnimationPlayer::PoseVector::Clear: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x008509a0,not-needed,FacialAnimation::FacialAnimationPlayer::FacialAnimationPlayer: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x00850ae0,not-needed,FacialAnimation::FacialAnimationPlayer::GetString_BC: a string getter at +0xBC (folded accessor)
+0x00850af0,not-needed,FacialAnimation::FacialAnimationPlayer::~FacialAnimationPlayer: destructor of engine plumbing: Rust drops what it owns
+0x00850bb0,replaced,"FacialAnimation::FacialAnimationPlayer::SeekAnimation: seeks a face animation to a time: the group's start offset is added to the time and the instance plays at that point, then the pose is applied once: creature/face.rs clock and apply systems (face_time in core animation/face.rs)"
+0x008512e0,replaced,"FacialAnimation::FacialAnimationPlayer::Create: makes a face player on a blueprint (an instance, the pose vector sized to the bones, the group and anim names of the first FaceFX animation node): creature/face.rs set_of and its FacePlay"
+0x008514d0,not-needed,"FacialAnimation::FacialAnimationPlayer::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00851830,replaced,XMLParser2::ExpatParser::CharacterData: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x00851850,replaced,XMLParser2::ExpatParser::EndElement: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x008519d0,replaced,XMLParser2::ExpatParser::CharacterDataHandler: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
@@ -5656,8 +5812,10 @@ gog,decision,note
 0x00a38c60,replaced,"vector keys: a straight blend between two keys: DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
 0x00a38ea0,not-needed,"GFF4 files are read by DAOLib's core, not by engine reader classes"
 0x00a38ed0,replaced,"a clip's length in ms from the .gad's AnimationAnimLength (4009): DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
+0x00a38f70,replaced,"AnimClip::GetGobRotation: a clip's rotation at a time from its 'gob_gobrotation' track (the root rotation): daolib-sys Gad::yaw_degrees and the gad's rotation keys, used by creature/root_motion.rs (DAOLib #287 OrientationAt)"
 0x00a390f0,replaced,"a clip's gob_gobtranslation sampled at a time: DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
 0x00a39260,replaced,"the root translation: base + scale x rotate(orientation, gob translation(t)): creature/root_motion.rs RootMotion's update"
+0x00a39300,replaced,"AnimClip::GetRootRotation: the root rotation scaled by the controller's yaw factor (yaw, pitch and roll scaled separately), as a quaternion: creature/root_motion.rs applies the gad's orientation with the yaw scale"
 0x00a39430,replaced,"the clip wrapper built from a .gad, taking its start and end translations: GadTotals in creature/root_motion.rs"
 0x00a39600,not-needed,"ECFileAccess::PNGFileAccess::ComputeCrc: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x00a39650,not-needed,"ECFileAccess::PNGFileAccess::WriteDescriptionAndEndChunks: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
@@ -5785,15 +5943,20 @@ gog,decision,note
 0x00a5c830,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5c840,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5c8a0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5c900,replaced,AnimBase::StopAll: stops every animation of the creature (the previous and the current clip) and clears the clip ids and names: Bevy's AnimationPlayer::stop_all with ClipSet reset (creature/clipset.rs); on unload the entity is despawned
 0x00a5c980,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5c9d0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
 0x00a5c9e0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
 0x00a5ca00,not-needed,"The .tbi transition map: only humanoid.tbi carries curves (apr_base.BlendCurves) and none of its 7 pairs can resolve in the shipped data (every pair names shared.pause.ani, which only lbry.anb and noble.anb use as a node, or a clip no readable tree uses or that does not exist); the other .tbi files are empty or absent"
 0x00a5ca20,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x00a5ca40,replaced,"AnimBase::UpdateModelLoads: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
+0x00a5ca50,replaced,"AnimBase::ReleaseModelLod: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
 0x00a5ca60,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
 0x00a5cab0,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
+0x00a5cad0,replaced,"AnimBase::RequestModelLod: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
 0x00a5cae0,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
 0x00a5cb20,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
+0x00a5cb30,replaced,"AnimBase::CallModelSlot37: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a5cb50,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a5cb70,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5cba0,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
@@ -5805,16 +5968,30 @@ gog,decision,note
 0x00a5ceb0,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x00a5cf90,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x00a5d070,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x00a5d210,replaced,"AnimBase::SetTintMask: puts a texture in a mesh's mml_tTintMask: convert's tint mask textures on the creature's materials (BodyTintMask, creature/character.rs)"
 0x00a5d2b0,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5d2e0,replaced,AnimBase::StopAnimationById: stops the clip of an animation-table row by name: ClipSet and the clip's row (clipset.rs play_row)
+0x00a5d330,replaced,"AnimBase::ForwardAnimatable30: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a5d440,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
+0x00a5d4a0,replaced,"AnimBase::SetModelFlag20: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a5d4d0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
 0x00a5d5a0,not-needed,"The .tbi transition map: only humanoid.tbi carries curves (apr_base.BlendCurves) and none of its 7 pairs can resolve in the shipped data (every pair names shared.pause.ani, which only lbry.anb and noble.anb use as a node, or a clip no readable tree uses or that does not exist); the other .tbi files are empty or absent"
 0x00a5d640,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5d660,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5d710,replaced,"AnimBase::SetModelFlags: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a5d720,replaced,"AnimBase::ClearModelFlags: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a5d780,replaced,"AnimBase::SetColorAlpha: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a5d7a0,replaced,"AnimBase::SetColor: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a5d7e0,replaced,"AnimBase::ForwardModel134: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a5d800,replaced,"AnimBase::GetModelStateBits: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a5d820,replaced,SetAnimationPaused: Bevy's AnimationPlayer pause
 0x00a5d870,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5d920,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a5d980,replaced,AnimBase::RemoveFromScene: takes the creature's model out of its scene: despawning or hiding the creature entity (world/level.rs)
 0x00a5d9b0,replaced,The model's placement: the creature entity's Transform
+0x00a5da20,replaced,"AnimBase::Unload: unloads the creature's animation: stops the voice, resets the model's level list and the names: the creature entity is despawned (Drop)"
+0x00a5dd20,replaced,"AnimBase::RemoveAllTrees: removes every tree of the creature, last first, then the transition map: the creature's graph is dropped with its entity (creature/tree_set.rs)"
+0x00a5dec0,replaced,"AnimBase::ApplyMaterialOverrides: applies each tint block of an equipped item to the mesh it names ('<chest>' being the first of ArmorM1, RobeM1 and ClothesM1 the model has): creature/character.rs tints each part by its tint file and the item's override; a block naming one mesh of a part tints the whole part (a difference where a part has several meshes)"
 0x00a5e090,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a5e150,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a5e670,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
@@ -5822,16 +5999,20 @@ gog,decision,note
 0x00a5e8a0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a5ef30,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5efa0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f010,replaced,"AnimBase::ForwardClipGroup40: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a5f090,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f100,replaced,AnimBase::SetAnimationTime: sets a clip's time in the tree that holds it: Bevy's ActiveAnimation::seek_to on the clip's node (creature/anim.rs)
 0x00a5f1e0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f2a0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f300,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f350,not-needed,"FindBlendCurve finds no pair in the shipped data (see LoadTransitionMap 0x00a5d5a0), so a clip change is always the linear blend; WeightTween::set_curve stays for a mod's .tbi"
+0x00a5f440,replaced,AnimBase::GetClipRootTreeName: the name of the tree that holds a clip (by animation-table row): creature/tree_set.rs's node-to-tree index
 0x00a5f480,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
 0x00a5f810,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f860,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
 0x00a5f980,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5fda0,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
+0x00a5ffe0,not-needed,"Vec4Vector::Reserve: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x00a60010,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a60150,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a60220,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
@@ -5839,9 +6020,18 @@ gog,decision,note
 0x00a60980,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a60b30,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
 0x00a60b50,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a60d50,replaced,AnimBase::SetHeraldryMap: puts the heraldry texture in the mesh's mml_tHeraldryMap (index 0..2): creature/character.rs heraldry (ApplyHeraldry 0x006A1290)
+0x00a60e50,replaced,"AnimBase::ResetGore: resets every mesh's gore map to Gore_Default and threshold to 0: creature/gore.rs's threshold is a component of the render, 0 for a fresh creature"
+0x00a60fc0,replaced,AnimBase::StopTreeAnimations: stops every clip of a tree's nodes: creature/tree_set.rs and ClipSet when a tree is removed
+0x00a61610,not-needed,AnimBase::TreeClipCache::TreeClipCache: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
 0x00a616b0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61770,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a61900,replaced,"AnimBase::SetOpacity: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a61940,replaced,AnimBase::AddTreeResource: adds a tree to the creature's tree list (reference flags) and has the model's animation player load it: creature/tree_set.rs builds the graph of every tree at spawn
 0x00a61b10,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a62030,replaced,"AnimBase::RemoveTree: removes a tree reference by flags and, when no flags remain, stops its clips, unloads it and drops its count: creature/tree_set.rs; trees are never removed one by one in Paragon but with the creature"
+0x00a62300,not-needed,AnimBase::~AnimBase: destructor of engine plumbing: Rust drops what it owns
+0x00a62570,not-needed,"AnimBase::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00a64620,not-needed,ILodRecycler::ILodRecycler: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00a64630,not-needed,EffectsHolder::HasEffectListField (second copy): the reader is DAOLib's
 0x00a64ce0,not-needed,EffectsHolder::AddEffectListField (second copy): the save template is DAOLib's
@@ -5855,22 +6045,46 @@ gog,decision,note
 0x00a65490,replaced,An effect's save record is written from EffectData by the save capture (crates/paragon/src/save/capture.rs effects_of); vanilla's .das is read by DAOLib.
 0x00a656f0,replaced,An effect read back from a save is made by the save loader (crates/paragon/src/save/savegame.rs effect_of) with its saved id and not applied.
 0x00a659c0,replaced,"The save struct definition is DAOLib's reading of SavegameEffectList (daolib-sys save.rs), not Paragon's."
+0x00a65b70,not-needed,RootMotion::RootMotion: RootMotion's constructor: fields to zero and the scales to 1.0 (creature/root_motion.rs RootMotion::start sets the same on each start)
 0x00a65c80,replaced,"RootMotion init: position, base orientation from the facing's yaw, current = base: creature/root_motion.rs RootMotion::start"
 0x00a661e0,replaced,RootMotion rebase: the base placed so the clip's current point meets a position: creature/root_motion.rs
 0x00a66880,not-needed,constructor of engine plumbing with no behaviour of its own
+0x00a66930,replaced,"AnimBaseWield::RemoveFromScene: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a66950,replaced,"resetting a hand's weapon model levels: the held items are entities level.rs spawns and drops; creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
+0x00a66980,replaced,"AnimBaseWield::SetModelFlag20: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a66990,replaced,"AnimBaseWield::UpdateModelLoads: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
+0x00a66a00,replaced,"AnimBaseWield::ReleaseModelLod: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
+0x00a66a40,replaced,"AnimBaseWield::RequestModelLod: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
+0x00a66a90,replaced,"AnimBaseWield::AddToScene: adds the creature's two weapon models to the scene with its own: the held weapons are child entities of the creature (creature/character.rs, level.rs)"
+0x00a66af0,replaced,AnimBaseWield::RemoveWeaponsFromScene: takes the two weapon models out of the scene: the weapon entities are hidden or despawned with the equip (level.rs drive of equipment)
 0x00a66b40,replaced,"a hand slot's weapon model: the held item's entity (creature/model_parts.rs PhysicsPart item, level.rs)"
 0x00a66e70,replaced,"detaching a hand's weapon and releasing its dependencies: despawning the held item's entity (level.rs, creature/character.rs)"
 0x00a66ed0,replaced,unloading both hands' weapons: despawning both held items
+0x00a66f10,replaced,"AnimBaseWield::SetModelFlags: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a66f60,replaced,"AnimBaseWield::ClearModelFlags: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a66fb0,replaced,"AnimBaseWield::SetOpacity: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a67080,replaced,"AnimBaseWield::SetColorAlpha: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a670d0,replaced,"AnimBaseWield::SetColor: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a67130,replaced,"AnimBaseWield::GetModelStateBits: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a671d0,replaced,"handing the creature's room to the model and weapon models (for light selection): Paragon's lighting finds a creature's light from its position (render/), not a room handed to each model; inferred"
+0x00a67220,replaced,AnimBaseWield::Unload: unloads the weapons then the creature's animation: the weapon entities go with the creature
+0x00a67230,not-needed,AnimBaseWield::~AnimBaseWield: destructor of engine plumbing: Rust drops what it owns
+0x00a672d0,not-needed,"AnimBaseWield::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00a672f0,replaced,"loading a weapon model into a hand, giving its meshes the default gore map and applying the gore threshold: level.rs spawn of held items, with creature/gore.rs (ReapplyGoreThreshold 0x006B19B0, mml_tGoreMap = gore_default)"
+0x00a67510,replaced,AnimBaseWield::ApplyWeaponTint: tints the mesh list of a wielded weapon (slots 3 and 4 only) with the weapon's tint block: creature/character.rs WeaponPart::tint over the weapon's materials
 0x00a67830,not-needed,constructor of engine plumbing with no behaviour of its own
+0x00a67850,not-needed,AnimBaseVFX::~AnimBaseVFX: destructor of engine plumbing: Rust drops what it owns
 0x00a67860,replaced,loading a VFX model by names or by crust: render/vfx.rs spawns an effect's models; the graphics-thread flag is plumbing
+0x00a67900,not-needed,"AnimBaseVFX::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00a67a20,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
 0x00a67a90,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
 0x00a67ad0,replaced,"ECResMan::DeleteSourceTask::Execute: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a67b00,not-needed,ModelDeleteTask::Queue: defers a model's deletion to the graphics thread; entities are despawned by Bevy's commands
 0x00a67d80,replaced,AnimModelLods::ReleaseCurrentModel: a creature's model change despawns the old model entity; the LOD recycler pool and deferred delete queue are plumbing (creature/model_lod.rs)
+0x00a68220,not-needed,AnimModelLods::AnimModelLods: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x00a68320,not-needed,AnimModelLods::~AnimModelLods: destructor of engine plumbing: Rust drops what it owns
+0x00a68640,replaced,"AnimModelLods::RequestLodLikeCurrent: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
+0x00a68a40,replaced,"AnimModelLods::PollLoads: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
 0x00a68b30,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
 0x00a68c60,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
 0x00a68d50,replaced,"loading a model onto a crust target: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
@@ -5878,7 +6092,11 @@ gog,decision,note
 0x00a69770,not-needed,"acquiring a refcounted .tbi: no .tbi pair fires (see FindBlendCurve 0x00A69300; inferred, #169)"
 0x00a698a0,not-needed,"releasing a refcounted .tbi: no .tbi pair fires (see FindBlendCurve 0x00A69300; inferred, #169)"
 0x00a698c0,not-needed,constructor of engine plumbing with no behaviour of its own
+0x00a698e0,not-needed,AnimBaseParts::~AnimBaseParts: destructor of engine plumbing: Rust drops what it owns
+0x00a69940,not-needed,"AnimBaseParts::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00a69960,not-needed,constructor of engine plumbing with no behaviour of its own
+0x00a69980,not-needed,AnimBaseHead::~AnimBaseHead: destructor of engine plumbing: Rust drops what it owns
+0x00a699e0,not-needed,"AnimBaseHead::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00a69a00,not-needed,destructor of the movement anim controller
 0x00a69aa0,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the leaf loops are the cycle clips the walker starts and stops"
 0x00a69ad0,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the leaf loops restart at a phase (+0x64) which Paragon starts at 0: a known difference"
@@ -5888,14 +6106,24 @@ gog,decision,note
 0x00a69df0,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the settle when the tree's weight has faded"
 0x00a69e30,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
 0x00a69ec0,not-needed,constructor of engine plumbing with no behaviour of its own: the movement anim controller's fields; Paragon's are the Walker's
+0x00a6a090,not-needed,"MovementAnimController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00a6a830,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs) (the mode 2 enter: Motion 1, Transition 0 at the blend)"
 0x00a6aa70,replaced,"the play rate of the movement leaves: core movement.rs move_rate, called from movement/walk.rs"
 0x00a6b180,replaced,"the controller's per-frame input (position, directions, speed, target speed, distance): the Walker's fields set in movement/walk.rs"
+0x00a6b760,replaced,"MovementAnimController::OnEnterStopMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
+0x00a6b780,replaced,"MovementAnimController::OnEnterTurnMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
+0x00a6bc40,replaced,"MovementAnimController::SetMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
 0x00a6be40,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the combat tree is chosen where the creature has a move target (strafe), as UpdateStrafeWeights 0x00A6B9B0"
 0x00a6bf00,replaced,"the controller's frame (flags, no-motion or motion, weights): movement/walk.rs's walk system, whose parts cite UpdateMotion 0x00A6BD80, UpdateNoMotion 0x00A6BCC0, ComputeMoveFlags 0x00A6A0B0, UpdateMotionWeights 0x00A6B7A0"
 0x00a6d960,not-needed,"AnimModelLod::Entry::Entry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00a6da00,not-needed,"AnimModelLod::AnimModelLod: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00a6db20,not-needed,AnimModelLod::AnimModelLod: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00a6dd60,not-needed,InclineController::InclineController: constructor of engine plumbing with no behaviour of its own (fields start empty or zero) (the incline controller's two floats zero)
+0x00a6dd80,not-needed,InclineController::~InclineController: destructor of engine plumbing: Rust drops what it owns
+0x00a6dd90,not-needed,"InclineController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x00a6ddb0,not-needed,LeanController::~LeanController: destructor of engine plumbing: Rust drops what it owns
+0x00a6de80,not-needed,LeanController::LeanController: constructor of engine plumbing with no behaviour of its own (fields start empty or zero) (creature/lean.rs Lean::default is the same zero state)
+0x00a6dec0,not-needed,"LeanController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00ad3400,not-needed,`dynamic initializer for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00ad54c0,not-needed,`dynamic atexit destructor for 'Renderer::SetDepthPassColorWrite::s_stateNames'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
@@ -5919,245 +6147,17 @@ gog,decision,note
 0x00ad5fd0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad5fe0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateMergeObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8800,not-needed,`dynamic atexit destructor for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad8950,not-needed,AnimationManager_FindTree_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad8960,not-needed,AnimationManager_FindAnimation_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8970,not-needed,atexit destructor of the animation manager's singleton
+0x00ad8980,not-needed,`dynamic atexit destructor for 'Animation::GetNeutralRotation::s_identity'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad8990,not-needed,`dynamic atexit destructor for 'Animation::GetNeutralVector4::s_zero'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad89b0,not-needed,`dynamic atexit destructor for 'Physics::GetGeodesicSphere::s_sphere'': Static destructor run at exit: Rust drops statics.
 0x00ad89d0,not-needed,`dynamic atexit destructor for 'Physics::PhysicsManager::Get::s_instance'': Static destructor run at exit: Rust drops statics.
 0x00ad8b80,not-needed,`dynamic atexit destructor for 'TexManager::TextureManager::Load::s_extensions'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad8be0,not-needed,FacialAnimationManager_Instance_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8c00,not-needed,: unnamed function in the atexit destructor run (0x00ad5000-0x00ad9000): a C++ static destructor; Rust statics and Drop replace it
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x00466f10,not-needed,"PtrVector_AtOrDefault: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x0046c520,not-needed,Animation::AnimSceneManagerDefault::AnimSceneManagerDefault: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x0046c580,not-needed,Animation::AnimSceneManagerDefault::~AnimSceneManagerDefault: destructor of engine plumbing: Rust drops what it owns
-0x0046c5e0,not-needed,"Animation::AnimSceneManagerDefault::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00542c30,not-needed,Graphics::IAnimatable::~IAnimatable: destructor of engine plumbing: Rust drops what it owns
-0x00542c40,not-needed,"Graphics::IAnimatable::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00542c90,not-needed,FacialAnimation::IFaceAnimatable::~IFaceAnimatable: destructor of engine plumbing: Rust drops what it owns
-0x00542ca0,not-needed,"FacialAnimation::IFaceAnimatable::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x005442b0,replaced,"Animation::AccumulateOverrideFloat: Bevy's AnimationPlayer plays and blends the clips (creature/anim.rs, clipset.rs, tree_set.rs); the rules that are the game's own (weight tweens, override and additive shares) are core animation/clip_set.rs"
-0x005448c0,replaced,"Animation::AccumulateOverrideVector4: Bevy's AnimationPlayer plays and blends the clips (creature/anim.rs, clipset.rs, tree_set.rs); the rules that are the game's own (weight tweens, override and additive shares) are core animation/clip_set.rs"
-0x005449d0,replaced,"Animation::ApplyAdditiveVector4: Bevy's AnimationPlayer plays and blends the clips (creature/anim.rs, clipset.rs, tree_set.rs); the rules that are the game's own (weight tweens, override and additive shares) are core animation/clip_set.rs"
-0x0055dd10,not-needed,Graphics::IAnimatableNode::~IAnimatableNode: destructor of engine plumbing: Rust drops what it owns
-0x0055dd20,not-needed,"Graphics::IAnimatableNode::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x0055dd40,not-needed,FacialAnimation::IFaceAnimatableNode::~IFaceAnimatableNode: destructor of engine plumbing: Rust drops what it owns
-0x0055dd50,not-needed,"FacialAnimation::IFaceAnimatableNode::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00569410,not-needed,"Vec16_AtOrDefault: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x005abaf0,not-needed,"stdext::hash_map<const wchar_t *,?>::find: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x005abb60,not-needed,Animation::FindNoCase: case-insensitive name lookup in a hash map (lowers the key): Rust's HashMap with lowercased keys replaces it (creature/tree_set.rs finds nodes by name)
-0x0069fc90,not-needed,PartLookAtController::~PartLookAtController: destructor of engine plumbing: Rust drops what it owns
-0x0069fca0,not-needed,"PartLookAtController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x006eeb10,not-needed,"Vector_RemoveValue: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x007c1ee0,not-needed,SyncAlign::~SyncAlign: destructor of engine plumbing: Rust drops what it owns
-0x0080e2e0,not-needed,Animation::AnimationManager::FlushCache: flushes the clip cache through a virtual slot: no cache is kept (see AnimationManager::LoadAnimation)
-0x0080e2f0,replaced,"Animation::AnimationManager::DeleteEventList: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
-0x0080e3a0,replaced,"Animation::AnimationManager::ClearEvents: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
-0x0080e3f0,replaced,"Animation::AnimationManager::GetEventTime: an event's time in a clip by its id, from the clip's .evt: daolib-sys ClipEvent carries id and time, which creature/node_events.rs add_events puts in the Bevy clip"
-0x0080e6e0,not-needed,"Animation::AnimationManager::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
-0x0080e8c0,replaced,"Animation::AnimationManager::PopEvent: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
-0x0080ecf0,replaced,Animation::AnimationManager::ListTreeClips: lists a tree's node and clip names from its .anb: DAOLib's Anb reads them (creature/tree_set.rs builds the graph from them)
-0x0080eff0,replaced,"Animation::AnimationManager::AddEvent: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
-0x0080f160,not-needed,Animation::AnimationManager::PurgeReleased: drops registry entries nobody holds any more: Rust's Arc and Bevy's asset handles free what is unused
-0x0080f380,replaced,"Animation::AnimationManager::TakeEventsFor: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
-0x0080f4a0,replaced,Animation::AnimationManager::LoadAnimation: loads a clip by name with its .evt: daolib-sys Clip (through DAOLib's Clip.cpp) read as the creature's graph is built (creature/anim.rs)
-0x0080f650,replaced,"Animation::AnimationManager::FindTree: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
-0x0080f780,replaced,"Animation::AnimationManager::FindAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
-0x0080f8b0,replaced,"Animation::AnimationManager::GetAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
-0x0080fc50,not-needed,"Animation::AnimationManager::CreateTreeFromXml: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
-0x0080fdf0,replaced,"Animation::AnimationManager::GetAnimationLength: a clip's length by name: daolib-sys Clip/Gad length (the .gad's AnimationAnimLength, creature/root_motion.rs GadTotals)"
-0x00810210,not-needed,Animation::AnimationManager::AnimationManager: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00810310,replaced,"Animation::AnimationManager::SetTimeScale: the animation clock's time scale (+0x78, 1.0): Bevy's Time<Virtual> scales the game's clock and the pause gate (creature/pose_gate.rs)"
-0x00810320,replaced,Animation::AnimationManager::GetTime: the animation clock (the game's or the raw): Bevy's Time<Virtual> and Time<Real>
-0x00810360,not-needed,Animation::AnimationManager::~AnimationManager: destructor of engine plumbing: Rust drops what it owns
-0x00810620,not-needed,"Animation::AnimationManager::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00810a60,not-needed,"Animation::AnimationManager::NameMap::operator[]: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x00810b50,replaced,"Animation::AnimationManager::RegisterAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
-0x00810c40,replaced,"Animation::AnimationManager::RegisterTree: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
-0x00810da0,not-needed,Animation::AnimSceneManagerDefault::WaitUpdate: waits for the animation task group of the scene's worker threads: Bevy's schedule runs animation in order with no join
-0x00810db0,replaced,Animation::AnimSceneManagerDefault::OnObjectAdded: which objects animate (an object whose flag 0x40 is clear is added to the scene's animation group): every creature entity with an AnimationPlayer is animated by Bevy's animation system
-0x00810e00,replaced,Animation::AnimSceneManagerDefault::OnObjectRemoved: removal from the scene's animation group: a despawned entity leaves Bevy's animation system
-0x00811370,replaced,"Animation::DecodeRotation32: decodes a 32-bit packed rotation key (smallest-three, 10-bit parts): DAOLib's Clip.cpp reads the clips' rotation tracks, the app never sees the packing"
-0x00811500,replaced,Animation::DecodeRotation48: decodes a 48-bit packed rotation key: DAOLib's Clip.cpp reads the clips' rotation tracks
-0x00811660,replaced,Animation::DecodeRotation64: decodes a 64-bit packed rotation key (20 and 21-bit parts): DAOLib's Clip.cpp reads the clips' rotation tracks
-0x00811be0,replaced,"Animation::ModelAnimationTree::Entry::Advance: advances a tree node's playhead (a 16-bit fraction of the clip, wrapping when it loops, clamped at the end when it plays once): Bevy's ActiveAnimation advances and repeats the clip"
-0x00811c70,replaced,"Animation::ModelAnimationTree::Entry::RetireIfFinished: retires a finished node (a one-shot at its end with no weight) and frees its track row: ClipSet lets a clip go when its weight is out (clipset.rs releasing, WeightTween::is_out)"
-0x00811d10,replaced,Animation::ModelAnimationTree::Entry::FireEvents: sweeps the clip's events between the node's previous and current playhead: Bevy's AnimationClip events fire as the player passes them (node_events.rs); the BlendStart sweep argument is the unread debt noted on 0x00815990
-0x00812030,not-needed,"Animation::AnimationTree::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
-0x00812830,replaced,Animation::AnimationTree::GetClipNames: lists a tree's clip names: DAOLib's Anb (creature/tree_set.rs)
-0x008128e0,replaced,Animation::AnimationTree::GetNodeNames: lists a tree's node names: DAOLib's Anb (creature/tree_set.rs)
-0x00813030,not-needed,Animation::AnimationTree::~AnimationTree: destructor of engine plumbing: Rust drops what it owns
-0x00813140,replaced,"Animation::AnimationTree::Load: reads a tree's GFF4 node list (names, clips, flags, start weights): DAOLib's Anb; the clips are found when creature/tree_set.rs builds the graph"
-0x00813300,not-needed,Animation::AnimationTree::AnimationTree: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x008133e0,not-needed,Animation::AnimationTree::AnimationTree: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x008134b0,not-needed,"Animation::ModelAnimationTree::ResizeEntries: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x008134e0,not-needed,"Animation::AnimationTree::ScalarDeletingDestructor: scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00813510,replaced,"Animation::AnimationTree::CreateInstance: makes a tree's per-creature instance, an entry per node starting active (weight 1) where the node's StartWeight is set: creature/tree_set.rs builds each creature's graph whole from the .anb"
-0x00813630,replaced,"Animation::ModelAnimationTree::GetWeightByName: a node's weight by name: ClipSet and the movement tweens hold the weights (clipset.rs, core clip_set.rs)"
-0x00813650,replaced,Animation::ModelAnimationTree::HasNode: whether a tree has a node of that name: creature/tree_set.rs's name index
-0x00813670,replaced,Animation::ModelAnimationTree::Entry::SetTime: sets a node's playhead from seconds (to the 16-bit fraction): Bevy's ActiveAnimation::seek_to
-0x008136c0,replaced,Animation::ModelAnimationTree::Entry::SetPreviousTime: sets a node's previous playhead (the event sweep's start): Bevy's event sweep keeps its own
-0x00813710,replaced,Animation::ModelAnimationTree::GetTreeName: the tree's name: the tree set keeps each tree's name (creature/tree_set.rs)
-0x00813950,replaced,Animation::ModelAnimationTree::GetWeight: a node's weight by index: ClipSet's tweens (clipset.rs)
-0x008139b0,replaced,Animation::ModelAnimationTree::IsActive: whether a node is active: the clip is playing in Bevy's AnimationPlayer (ActiveAnimation not paused)
-0x00813a00,replaced,Animation::ModelAnimationTree::StopNode: stops a node and frees its track row: ClipSet stops the clip (clipset.rs)
-0x00813a80,replaced,Animation::ModelAnimationTree::SetSpeed: sets a node's speed (rate x 65535 / clip length per second): ActiveAnimation::set_speed; the rate rule is movement.rs's
-0x00813b00,replaced,"Animation::ModelAnimationTree::Seek: seeks a node: Bevy's seek_to, firing events up to the time as the engine's FireEvents does for a playing node (node_events.rs)"
-0x00813c10,replaced,Animation::ModelAnimationTree::GetTime: a node's time in seconds: ActiveAnimation::seek_time
-0x00813cf0,replaced,Animation::ModelAnimationTree::GetNodesWithClips: lists the tree's nodes that have clips: creature/tree_set.rs
-0x00813d30,replaced,Animation::ModelAnimationTree::GetNodeNames: lists the tree's node names: creature/tree_set.rs
-0x00813d50,replaced,Animation::ModelAnimationTree::BindClip: binds a clip's tracks to the tree's bones: Bevy's AnimationTargetId and the graph built by creature/anim.rs
-0x00814000,not-needed,Animation::ModelAnimationTree::CountClips: counts nodes with a clip: debug and statistics only (its caller is DumpDebug-style listing)
-0x00814080,replaced,Animation::ModelAnimationTree::GetEntry: the node's entry by name: creature/tree_set.rs's name index
-0x008140e0,replaced,"Animation::ModelAnimationTree::ClearClipIds: clears every entry's track-row id: Bevy binds tracks once per graph, with no rows to free"
-0x00814160,not-needed,"Animation::ModelAnimationTree::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
-0x008141b0,not-needed,"Animation::ModelAnimationTree::EntryRange: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x00814530,not-needed,Animation::ModelAnimationTree::~ModelAnimationTree: destructor of engine plumbing: Rust drops what it owns
-0x00814650,not-needed,"Animation::ModelAnimationTree::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00814710,not-needed,Animation::ModelAnimationTree::DumpDebug: ModelAnimationTree::DumpDebug: formats the active nodes' weights and positions as debug text lines (an editor and console listing)
-0x00814fd0,not-needed,Animation::ModelAnimationTree::GetTreeHandle: copies the tree's handle out: smart-pointer plumbing
-0x00814ff0,not-needed,Animation::ModelAnimationTree::EntryVector::EntryVector: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00815070,not-needed,Animation::ModelAnimationTree::ModelAnimationTree: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x008154a0,not-needed,Animation::AnimationTask::AnimationTask: constructor of the animation worker task: Bevy's schedule runs the animation systems
-0x008154c0,not-needed,Animation::AnimationTask::GetName: the animation task's debug name
-0x00815800,replaced,Animation::ModelAnimation::MakeTrackRef: a track reference (the clip's node row and field word) used by the clip loader: DAOLib's Clip reads the tracks
-0x00815860,not-needed,Animation::ModelAnimationNode::~ModelAnimationNode: destructor of engine plumbing: Rust drops what it owns
-0x00815880,not-needed,"Animation::ModelAnimationNode::`vector deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x008158e0,not-needed,"Animation::ModelAnimation::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
-0x00815ee0,replaced,Animation::ModelAnimation::FindEventIndex: the index of the first event at or after a time in the clip's .evt list: Bevy's event sweep orders the keys (node_events.rs add_events)
-0x00816770,not-needed,Animation::ModelAnimation::ModelAnimation: constructor of a clip: opens its two resources and loads the GFF (DAOLib's Clip reads them)
-0x00816860,not-needed,"Animation::ModelAnimation::`scalar deleting destructor'`adjustor{80}': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00816870,not-needed,Animation::ModelAnimation::~ModelAnimation: destructor of engine plumbing: Rust drops what it owns
-0x00816960,not-needed,"Animation::ModelAnimation::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00816ba0,not-needed,"Animation::AnimationTreeBuilder::NodeVector::At: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x00816da0,not-needed,"Animation::AnimationTreeBuilder::LinkParents: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
-0x00817120,not-needed,"Animation::AnimationTreeBuilder::ParseAttributes: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
-0x008176f0,not-needed,Animation::AnimationTreeBuilder::~AnimationTreeBuilder: destructor of engine plumbing: Rust drops what it owns
-0x00817940,not-needed,"Animation::AnimationTreeBuilder::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00817960,not-needed,"Animation::AnimationTreeBuilder::NodeVector::PushBack: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x00817a00,not-needed,Animation::AnimationTreeBuilder::NodeVector::NodeVector: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00817a70,not-needed,"Animation::AnimationTreeBuilder::NodeVector::Resize: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x00817aa0,not-needed,Animation::AnimationTreeBuilder::AnimationTreeBuilder: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00817b40,not-needed,"Animation::AnimationTreeBuilder::StartElement: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
-0x00817ca0,not-needed,"Animation::AnimationTreeBuilder::EndElement: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
-0x008183a0,not-needed,"Animation::AnimationTreeBuilder::WriteGff: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
-0x00818640,not-needed,"Animation::ModelAnimationNode::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
-0x0084c600,not-needed,FacialAnimation::FacialAnimationManager::Allocate: the face system's allocator hook (FaceFX SDK memory)
-0x0084c620,not-needed,FacialAnimation::FacialAnimationManager::AllocateDebug: the face system's debug allocator hook (FaceFX SDK memory)
-0x0084c630,not-needed,FacialAnimation::FacialAnimationManager::Free: the face system's free hook (FaceFX SDK memory)
-0x0084c720,not-needed,"FacialAnimation::FacialAnimationManager::Initialize: starts the FaceFX SDK and its allocator: Paragon reads .fxe/.fxa through DAOLib's FaceSet, no SDK is initialised"
-0x0084c7f0,replaced,FacialAnimation::CreateFxActor: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084c860,replaced,FacialAnimation::CreateFxAnimSet: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084cc50,replaced,FacialAnimation::FacialAnimationManager::UnloadBlueprintsOf: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084cd70,not-needed,"FacialAnimation::FacialAnimationManager::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
-0x0084d060,replaced,FacialAnimation::FacialAnimationManager::DestroyPlayer: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084d120,not-needed,"FacialAnimation::FacialAnimationManager::EraseBlueprint: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x0084d1a0,replaced,FacialAnimation::FacialAnimationManager::UnloadBlueprint: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084d2f0,not-needed,FacialAnimation::FacialAnimationManager::~FacialAnimationManager: destructor of engine plumbing: Rust drops what it owns
-0x0084d380,not-needed,"FacialAnimation::FacialAnimationManager::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x0084d3a0,replaced,FacialAnimation::FacialAnimationManager::CreatePlayer: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084d660,not-needed,"FacialAnimation::FacialAnimationBlueprint::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
-0x0084d6d0,replaced,FacialAnimation::FacialAnimationBlueprint::GetBoneIndex: a face blueprint's bone index by name: creature/face.rs addresses face bones by name through the entity hierarchy
-0x0084d720,not-needed,FacialAnimation::FacialAnimationBlueprint::~FacialAnimationBlueprint: destructor of engine plumbing: Rust drops what it owns
-0x0084d7c0,not-needed,"FacialAnimation::FacialAnimationBlueprint::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x0084d7e0,not-needed,FacialAnimation::FacialAnimationManager::FacialAnimationManager: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x0084d870,replaced,FacialAnimation::FacialAnimationManager::GetBlueprint: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084dd20,replaced,FacialAnimation::FacialAnimationManager::DeleteAllBlueprints: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084ddb0,replaced,FacialAnimation::FacialAnimationManager::Shutdown: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084e070,replaced,FacialAnimation::FacialAnimationManager::LoadAnimSetFromHandle: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084e270,replaced,FacialAnimation::FacialAnimationManager::UnloadAnimSetInternal: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084e3f0,replaced,"FacialAnimation::FacialAnimationManager::GetAnimDuration: a face anim's length (end time minus start, or the end when that is not larger) by name from the set: core animation/face.rs and creature/face.rs read each animation's span from the .fxe"
-0x0084e6c0,replaced,FacialAnimation::FacialAnimationManager::UnloadAnimSet: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
-0x0084e750,replaced,FacialAnimation::FacialAnimationPlayer::SetAnimatable: binds the face player to its animatable (the face model): creature/face.rs keys each FacePlay on the creature entity
-0x0084e780,replaced,FacialAnimation::FacialAnimationPlayer::SetPoseStore: gives the face player its pose store: creature/face.rs keeps the pose in components
-0x0084e7a0,not-needed,FacialAnimation::CreateFxActorInstance: creates an FxActorInstance (SDK allocation)
-0x0084e890,replaced,FacialAnimation::FacialAnimationPlayer::IsPlaying: whether a face animation is playing (the instance's state is not 2): creature/face.rs FacePlay's presence
-0x0084e960,not-needed,"FacialAnimation::FacialAnimationPlayer::BoneArray::At: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x0084eb70,replaced,FacialAnimation::FacialAnimationPlayer::UnbindBones: unbinds the player's bones: creature/face.rs drops its FacePlay and the bones are Bevy entities
-0x0084ee40,not-needed,"FacialAnimation::FacialAnimationPlayer::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
-0x008507c0,not-needed,FacialAnimation::FacialAnimationPlayer::PoseVector::PoseVector: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00850850,not-needed,"FacialAnimation::FacialAnimationPlayer::PoseVector::Resize: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x00850890,not-needed,"FacialAnimation::FacialAnimationPlayer::PoseVector::Clear: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x008509a0,not-needed,FacialAnimation::FacialAnimationPlayer::FacialAnimationPlayer: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00850ae0,not-needed,FacialAnimation::FacialAnimationPlayer::GetString_BC: a string getter at +0xBC (folded accessor)
-0x00850af0,not-needed,FacialAnimation::FacialAnimationPlayer::~FacialAnimationPlayer: destructor of engine plumbing: Rust drops what it owns
-0x00850bb0,replaced,"FacialAnimation::FacialAnimationPlayer::SeekAnimation: seeks a face animation to a time: the group's start offset is added to the time and the instance plays at that point, then the pose is applied once: creature/face.rs clock and apply systems (face_time in core animation/face.rs)"
-0x008512e0,replaced,"FacialAnimation::FacialAnimationPlayer::Create: makes a face player on a blueprint (an instance, the pose vector sized to the bones, the group and anim names of the first FaceFX animation node): creature/face.rs set_of and its FacePlay"
-0x008514d0,not-needed,"FacialAnimation::FacialAnimationPlayer::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00a38f70,replaced,"AnimClip::GetGobRotation: a clip's rotation at a time from its 'gob_gobrotation' track (the root rotation): daolib-sys Gad::yaw_degrees and the gad's rotation keys, used by creature/root_motion.rs (DAOLib #287 OrientationAt)"
-0x00a39300,replaced,"AnimClip::GetRootRotation: the root rotation scaled by the controller's yaw factor (yaw, pitch and roll scaled separately), as a quaternion: creature/root_motion.rs applies the gad's orientation with the yaw scale"
-0x00a5c900,replaced,AnimBase::StopAll: stops every animation of the creature (the previous and the current clip) and clears the clip ids and names: Bevy's AnimationPlayer::stop_all with ClipSet reset (creature/clipset.rs); on unload the entity is despawned
-0x00a5ca40,replaced,"AnimBase::UpdateModelLoads: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
-0x00a5ca50,replaced,"AnimBase::ReleaseModelLod: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
-0x00a5cad0,replaced,"AnimBase::RequestModelLod: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
-0x00a5cb30,replaced,"AnimBase::CallModelSlot37: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d210,replaced,"AnimBase::SetTintMask: puts a texture in a mesh's mml_tTintMask: convert's tint mask textures on the creature's materials (BodyTintMask, creature/character.rs)"
-0x00a5d2e0,replaced,AnimBase::StopAnimationById: stops the clip of an animation-table row by name: ClipSet and the clip's row (clipset.rs play_row)
-0x00a5d330,replaced,"AnimBase::ForwardAnimatable30: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d4a0,replaced,"AnimBase::SetModelFlag20: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d710,replaced,"AnimBase::SetModelFlags: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d720,replaced,"AnimBase::ClearModelFlags: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d780,replaced,"AnimBase::SetColorAlpha: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d7a0,replaced,"AnimBase::SetColor: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d7e0,replaced,"AnimBase::ForwardModel134: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d800,replaced,"AnimBase::GetModelStateBits: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5d980,replaced,AnimBase::RemoveFromScene: takes the creature's model out of its scene: despawning or hiding the creature entity (world/level.rs)
-0x00a5da20,replaced,"AnimBase::Unload: unloads the creature's animation: stops the voice, resets the model's level list and the names: the creature entity is despawned (Drop)"
-0x00a5dd20,replaced,"AnimBase::RemoveAllTrees: removes every tree of the creature, last first, then the transition map: the creature's graph is dropped with its entity (creature/tree_set.rs)"
-0x00a5dec0,replaced,"AnimBase::ApplyMaterialOverrides: applies each tint block of an equipped item to the mesh it names ('<chest>' being the first of ArmorM1, RobeM1 and ClothesM1 the model has): creature/character.rs tints each part by its tint file and the item's override; a block naming one mesh of a part tints the whole part (a difference where a part has several meshes)"
-0x00a5f010,replaced,"AnimBase::ForwardClipGroup40: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a5f100,replaced,AnimBase::SetAnimationTime: sets a clip's time in the tree that holds it: Bevy's ActiveAnimation::seek_to on the clip's node (creature/anim.rs)
-0x00a5f440,replaced,AnimBase::GetClipRootTreeName: the name of the tree that holds a clip (by animation-table row): creature/tree_set.rs's node-to-tree index
-0x00a5ffe0,not-needed,"Vec4Vector::Reserve: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x00a60d50,replaced,AnimBase::SetHeraldryMap: puts the heraldry texture in the mesh's mml_tHeraldryMap (index 0..2): creature/character.rs heraldry (ApplyHeraldry 0x006A1290)
-0x00a60e50,replaced,"AnimBase::ResetGore: resets every mesh's gore map to Gore_Default and threshold to 0: creature/gore.rs's threshold is a component of the render, 0 for a fresh creature"
-0x00a60fc0,replaced,AnimBase::StopTreeAnimations: stops every clip of a tree's nodes: creature/tree_set.rs and ClipSet when a tree is removed
-0x00a61610,not-needed,AnimBase::TreeClipCache::TreeClipCache: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00a61900,replaced,"AnimBase::SetOpacity: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a61940,replaced,AnimBase::AddTreeResource: adds a tree to the creature's tree list (reference flags) and has the model's animation player load it: creature/tree_set.rs builds the graph of every tree at spawn
-0x00a62030,replaced,"AnimBase::RemoveTree: removes a tree reference by flags and, when no flags remain, stops its clips, unloads it and drops its count: creature/tree_set.rs; trees are never removed one by one in Paragon but with the creature"
-0x00a62300,not-needed,AnimBase::~AnimBase: destructor of engine plumbing: Rust drops what it owns
-0x00a62570,not-needed,"AnimBase::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00a65b70,not-needed,RootMotion::RootMotion: RootMotion's constructor: fields to zero and the scales to 1.0 (creature/root_motion.rs RootMotion::start sets the same on each start)
-0x00a66930,replaced,"AnimBaseWield::RemoveFromScene: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a66980,replaced,"AnimBaseWield::SetModelFlag20: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a66990,replaced,"AnimBaseWield::UpdateModelLoads: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
-0x00a66a00,replaced,"AnimBaseWield::ReleaseModelLod: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
-0x00a66a40,replaced,"AnimBaseWield::RequestModelLod: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
-0x00a66a90,replaced,"AnimBaseWield::AddToScene: adds the creature's two weapon models to the scene with its own: the held weapons are child entities of the creature (creature/character.rs, level.rs)"
-0x00a66af0,replaced,AnimBaseWield::RemoveWeaponsFromScene: takes the two weapon models out of the scene: the weapon entities are hidden or despawned with the equip (level.rs drive of equipment)
-0x00a66f10,replaced,"AnimBaseWield::SetModelFlags: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a66f60,replaced,"AnimBaseWield::ClearModelFlags: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a66fb0,replaced,"AnimBaseWield::SetOpacity: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a67080,replaced,"AnimBaseWield::SetColorAlpha: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a670d0,replaced,"AnimBaseWield::SetColor: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a67130,replaced,"AnimBaseWield::GetModelStateBits: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
-0x00a67220,replaced,AnimBaseWield::Unload: unloads the weapons then the creature's animation: the weapon entities go with the creature
-0x00a67230,not-needed,AnimBaseWield::~AnimBaseWield: destructor of engine plumbing: Rust drops what it owns
-0x00a672d0,not-needed,"AnimBaseWield::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00a67510,replaced,AnimBaseWield::ApplyWeaponTint: tints the mesh list of a wielded weapon (slots 3 and 4 only) with the weapon's tint block: creature/character.rs WeaponPart::tint over the weapon's materials
-0x00a67850,not-needed,AnimBaseVFX::~AnimBaseVFX: destructor of engine plumbing: Rust drops what it owns
-0x00a67900,not-needed,"AnimBaseVFX::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00a68220,not-needed,AnimModelLods::AnimModelLods: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00a68320,not-needed,AnimModelLods::~AnimModelLods: destructor of engine plumbing: Rust drops what it owns
-0x00a68640,replaced,"AnimModelLods::RequestLodLikeCurrent: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
-0x00a68a40,replaced,"AnimModelLods::PollLoads: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads and swaps the level's model"
-0x00a698e0,not-needed,AnimBaseParts::~AnimBaseParts: destructor of engine plumbing: Rust drops what it owns
-0x00a69940,not-needed,"AnimBaseParts::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00a69980,not-needed,AnimBaseHead::~AnimBaseHead: destructor of engine plumbing: Rust drops what it owns
-0x00a699e0,not-needed,"AnimBaseHead::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00a6a090,not-needed,"MovementAnimController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00a6b760,replaced,"MovementAnimController::OnEnterStopMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
-0x00a6b780,replaced,"MovementAnimController::OnEnterTurnMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
-0x00a6bc40,replaced,"MovementAnimController::SetMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
-0x00a6dd60,not-needed,InclineController::InclineController: constructor of engine plumbing with no behaviour of its own (fields start empty or zero) (the incline controller's two floats zero)
-0x00a6dd80,not-needed,InclineController::~InclineController: destructor of engine plumbing: Rust drops what it owns
-0x00a6dd90,not-needed,"InclineController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00a6ddb0,not-needed,LeanController::~LeanController: destructor of engine plumbing: Rust drops what it owns
-0x00a6de80,not-needed,LeanController::LeanController: constructor of engine plumbing with no behaviour of its own (fields start empty or zero) (creature/lean.rs Lean::default is the same zero state)
-0x00a6dec0,not-needed,"LeanController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00ad8950,not-needed,AnimationManager_FindTree_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00ad8960,not-needed,AnimationManager_FindAnimation_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00ad8980,not-needed,`dynamic atexit destructor for 'Animation::GetNeutralRotation::s_identity'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00ad8990,not-needed,`dynamic atexit destructor for 'Animation::GetNeutralVector4::s_zero'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00ad8be0,not-needed,FacialAnimationManager_Instance_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
