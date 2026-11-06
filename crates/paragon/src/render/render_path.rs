@@ -114,8 +114,9 @@ pub struct PathLightmap(pub bevy::pbr::Lightmap);
 #[derive(Component)]
 pub struct PathLight;
 
-/// The camera the paths set up.
-#[derive(Component)]
+/// The camera the paths set up (extracted: the distortion mask draws for it, distortion_mask.rs).
+#[derive(Component, bevy::render::extract_component::ExtractComponent, Clone)]
+#[extract_app(bevy::render::RenderApp)]
 pub struct PathCamera;
 
 fn flip_on_key(keys: Res<ButtonInput<KeyCode>>, mut path: ResMut<RenderPath>) {
@@ -184,7 +185,7 @@ fn swap_materials(
             MeshMaterial3d<crate::render::material::DaoSky>,
             MeshMaterial3d<crate::render::material::DaoClouds>,
             MeshMaterial3d<crate::render::material::DaoVista>,
-            MeshMaterial3d<crate::render::material::DaoDistortion>,
+            crate::render::distortion_mask::DistortionDraw,
             MeshMaterial3d<crate::render::material::DaoWater>,
             MeshMaterial3d<crate::render::material::DaoFlowingWater>,
             MeshMaterial3d<crate::render::material::DaoLava>,
@@ -201,7 +202,9 @@ fn swap_materials(
             (RenderPath::Vanilla, Vanilla::Sky(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Clouds(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Vista(m)) => entity.insert(MeshMaterial3d(m.clone())),
-            (RenderPath::Vanilla, Vanilla::Distortion(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::Distortion(m)) => {
+                entity.insert(crate::render::distortion_mask::DistortionDraw(m.clone()))
+            }
             (RenderPath::Vanilla, Vanilla::Water(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::FlowingWater(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Lava(m)) => entity.insert(MeshMaterial3d(m.clone())),

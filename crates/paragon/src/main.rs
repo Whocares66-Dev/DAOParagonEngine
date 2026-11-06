@@ -353,6 +353,7 @@ fn main() -> AppExit {
             }),
     )
     .add_plugins(GpuDiagnostics)
+    .add_plugins(render::distortion_mask::DistortionMaskPlugin)
     .add_plugins((
         FreeCameraPlugin,
         audio::audio_device::AudioDevicePlugin,

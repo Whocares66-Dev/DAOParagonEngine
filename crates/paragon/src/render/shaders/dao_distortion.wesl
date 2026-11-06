@@ -1,28 +1,29 @@
-// The game's distortion for effects, its two passes in one: DADistortionMask.mat's Particle and
-// Particle_CS semantics (DistortionVFX.vsh, DistortionVFX_CS.vsh with DistortionGeom.psh), which
-// draw each particle's screen offset into the distortion mask, and DADistortion.mat's
-// ApplyDistortion (PassThrough.vsh with Distortion.psh, PPQuadNoBlendMirror.sta), which redraws
-// the frame from itself at each pixel's offset; ported from the listings elgara-agent's
-// tools/shader_hlsl.py made of the game's own (DAOElgaraShaders, build/scratch/materials/listings/
-// distortion*.asm and mat/dadistortion*.mat.xml, read 2026-10-18).
+// The game's distortion mask, DADistortionMask.mat's Particle and Particle_CS semantics (DistortionVFX.vsh,
+// DistortionVFX_CS.vsh) and Default (DistortionGeom.vsh) with DistortionGeom.psh under DistortionMask.sta, which draw each
+// particle's and surface's screen offset into the DistortionMask target (distortion_mask.rs: the target, its clear, the
+// state's blend and the composite, DADistortion.mat's ApplyDistortion, dao_distortion_composite.wesl); ported from the
+// listings of the game's own shaders (DAOElgaraShaders tools/shader_hlsl.py's input, fxc /dumpbin of shaders.erf:
+// distortiongeom.psh and the vertex shaders, read 2026-10-18 and 2026-10-24).
 //
-// Here the particle itself draws the frame from Bevy's copy of it taken after the opaque pass
-// (the view transmission texture: this material is drawn in the transmissive phase, before the
-// transparent geometry, as the game's distortion pass comes before its TransparentGeometry), at
-// the offset its mask would have held. Its depth test stands for the mask's texkill against the
-// scene's depth. Departures: the offset isn't quantised to the mask's eight bits; the composite's
-// test that the pixel sampled is itself distorted (so a nearer object isn't pulled in) can't be
-// made without the mask and is left out; the frame is sampled clamped, not mirrored.
+// The target is A8R8G8B8: x and y are the offset times 0.5 plus 0.5 (a pixel nothing drew holds the clear, 0.5), z the
+// offset along the normal, and alpha 0.707107 where the pixel passed the alpha test (modifier * colour alpha * fade -
+// 0.0001 >= 0; the state's ALPHATEST > 0 drops the rest, so a quad's corners write nothing). The state blends colour
+// by the target's own alpha (SRCBLEND DESTALPHA, DESTBLEND INVDESTALPHA) and writes alpha as source alpha times the
+// target's (SRCBLENDALPHA DESTALPHA, DESTBLENDALPHA ZERO): an overlap shares, and the target's alpha falls from the
+// clear's 0.705 with each draw. The scene's depth test stands for the shader's texkill against the distance target
+// (b5: `smpSceneDepth * g_fFocalPlane - v5.w < 0`), the main pass's depth buffer read as it stands.
 //
 // The particle's normal, tangent and binormal are the 68-byte vertex's (0x005506B0): its facing (+0x60), axis A
 // (+0x40) and axis B (+0x50), the binormal made here from the first two and the tangent's w (vfx.rs).
 
-import bevy_pbr::render::mesh_functions::get_world_from_local;
-import bevy_pbr::render::mesh_view_bindings::view;
-@if(VIEW_TRANSMISSION_TEXTURE)
-import bevy_pbr::render::mesh_view_bindings::{view_transmission_texture, view_transmission_sampler};
+struct MaskView {
+    clip_from_world: mat4x4<f32>,
+    // The view matrix's third row: the view-space z of a world point is its dot product with it.
+    view_z: vec4<f32>,
+};
 
 struct DaoDistortion {
+    world_from_local: mat4x4<f32>,
     // mml_fdistortion_magnitude, mml_fdistortion_invert, mml_fdistortion_fade_distance,
     // mml_fdistortion_fade_multiplier
     params: vec4<f32>,
@@ -30,11 +31,12 @@ struct DaoDistortion {
     contact_sheet: vec4<f32>,
 };
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoDistortion;
-@group(constants::MATERIAL_BIND_GROUP) @binding(1) var distortion_texture: texture_2d<f32>;  // smpDistortion
-@group(constants::MATERIAL_BIND_GROUP) @binding(2) var distortion_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(3) var modifier_texture: texture_2d<f32>;    // smpDistortionModifiers
-@group(constants::MATERIAL_BIND_GROUP) @binding(4) var modifier_sampler: sampler;
+@group(0) @binding(0) var<uniform> view: MaskView;
+@group(0) @binding(1) var<uniform> material: DaoDistortion;
+@group(0) @binding(2) var distortion_texture: texture_2d<f32>;  // smpDistortion (stage 1)
+@group(0) @binding(3) var distortion_sampler: sampler;
+@group(0) @binding(4) var modifier_texture: texture_2d<f32>;    // smpDistortionModifiers (stage 4)
+@group(0) @binding(5) var modifier_sampler: sampler;
 
 // DistortionGeom.vsh (DADistortionMask.mat's Default semantic, a level's surface; DAOElgaraShaders out-asm
 // distortiongeom.vsh.fxo and distortiongeom.psh.fxo, fxc /dumpbin, read 2026-10-24): the mesh's position, uv, normal
@@ -42,7 +44,6 @@ struct DaoDistortion {
 // The binormal is the mesh's own (the tangent's w gives it from the normal and tangent, as the model's loader made it).
 @if(DISTORTION_GEOM)
 struct Vertex {
-    @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(4) normal: vec3<f32>,
@@ -51,7 +52,6 @@ struct Vertex {
 
 @if(!DISTORTION_GEOM)
 struct Vertex {
-    @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) frame: vec2<f32>,
@@ -110,20 +110,19 @@ fn vertex_binormal(vertex: Vertex) -> vec3<f32> {
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
-    let world_from_local = get_world_from_local(vertex.instance_index);
-    let world = world_from_local * vec4<f32>(vertex.position, 1.0);
+    let world = material.world_from_local * vec4<f32>(vertex.position, 1.0);
     out.clip_position = view.clip_from_world * world;
     out.uv = vertex_uv(vertex);
     out.colour = vertex_colour(vertex);
     // The axes through the world-view-projection's first three rows (c8 to c10): directions in
     // clip space, unprojected.
-    let clip_from_local = view.clip_from_world * world_from_local;
+    let clip_from_local = view.clip_from_world * material.world_from_local;
     let binormal = vertex_binormal(vertex);
     out.normal = vec4<f32>((clip_from_local * vec4<f32>(vertex.normal, 0.0)).xyz, 0.0);
     out.tangent = (clip_from_local * vec4<f32>(vertex.tangent.xyz, 0.0)).xyz;
     out.binormal = (clip_from_local * vec4<f32>(binormal, 0.0)).xyz;
     // The fade by the view's depth: max((distance - |z|) / distance, multiplier) (o3.w).
-    let z = (view.view_from_world * world).z;
+    let z = dot(view.view_z, world);
     out.normal.w = max((material.params.z - abs(z)) / material.params.z, material.params.w);
     return out;
 }
@@ -139,24 +138,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // (the z by rsq, which takes the absolute value)
     var n = vec3<f32>(x, y, sqrt(abs(1.0 - x * x - y * y)));
     let modifier = textureSample(modifier_texture, modifier_sampler, in.uv).a;
-    // The alpha test: the pixel is written only where modifier * colour alpha * fade - 0.0001 >= 0
-    // (the state's ALPHATEST > 0 drops the rest); the quad's corners write nothing. The listing (distortiongeom.psh,
-    // fxc /dumpbin of shaders.erf's, DAOElgaraShaders tools/shader_hlsl.py's input, read 2026-11-05):
-    // `mad r0.w, r0.w, v2.w, c5.y` is modifier * colour alpha * fade - 1e-4 and `cmp oC0.w, r0.w, 0.707107, 0` the
-    // mask's alpha, 0 below the test. The xy are written as offset * 0.5 + 0.5 in 8 bits, so the offset is held to +-1.
+    // The alpha test: `mad r0.w, r0.w, v2.w, c5.y` then `cmp oC0.w, r0.w, 0.707107, 0` with the state's ALPHATEST
+    // GREATER 0: the pixel is written only where modifier * colour alpha * fade - 0.0001 >= 0.
     if (modifier * in.colour.a * in.normal.w - 0.0001 < 0.0) {
         discard;
     }
     n = n * (1.0 - 2.0 * material.params.y) * modifier * in.colour.a * in.normal.w * material.params.x * 0.1;
-    // The mask saturates: the offset is held to +-1.
-    let offset = clamp(n.y * in.tangent + n.x * in.binormal + n.z * in.normal.xyz, vec3<f32>(-1.0), vec3<f32>(1.0));
-    // Distortion.psh: the frame at the pixel moved by the mask's (offset) * 0.1, its x by the
-    // window's height over its width.
-    let size = view.viewport.zw;
-    let uv = in.clip_position.xy / size;
-    let moved = uv + vec2<f32>(offset.x * 0.1 * size.y / size.x, offset.y * 0.1);
-@if(VIEW_TRANSMISSION_TEXTURE)
-    return textureSampleLevel(view_transmission_texture, view_transmission_sampler, moved, 0.0);
-@if(!VIEW_TRANSMISSION_TEXTURE)
-    discard;
+    let offset = n.y * in.tangent + n.x * in.binormal + n.z * in.normal.xyz;
+    // `mad oC0.xyz, r0, c3.yyxw, c3.yyww`: xy * 0.5 + 0.5, z as it is; the 8-bit target clamps (the offset's +-1).
+    return vec4<f32>(offset.xy * 0.5 + 0.5, offset.z, 0.707107008);
 }

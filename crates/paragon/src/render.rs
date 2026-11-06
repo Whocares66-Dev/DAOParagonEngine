@@ -3,6 +3,7 @@
 pub(crate) mod arrows;
 pub(crate) mod cloth;
 pub(crate) mod display_gamma;
+pub(crate) mod distortion_mask;
 pub(crate) mod dof;
 pub(crate) mod draw_order;
 pub(crate) mod figure_light;

@@ -655,7 +655,7 @@ pub(crate) fn spawn_effect(
             ));
             match material {
                 VfxMaterial::Sprite(m) => drawn.insert(MeshMaterial3d(m)),
-                VfxMaterial::Distortion(m) => drawn.insert(MeshMaterial3d(m)),
+                VfxMaterial::Distortion(m) => drawn.insert(crate::render::distortion_mask::DistortionDraw(m)),
                 // Its own entities draw it ([`draw_mesh_particles`]).
                 VfxMaterial::Mesh(..) => drawn.remove::<Mesh3d>(),
             };

@@ -59,7 +59,6 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_lava.wesl");
         embedded_asset!(app, "shaders/dao_vfx.wesl");
         embedded_asset!(app, "shaders/dao_vfx_mesh.wesl");
-        embedded_asset!(app, "shaders/dao_distortion.wesl");
         embedded_asset!(app, "shaders/dao_tree.wesl");
         if let Err(e) = app
             .world_mut()
@@ -80,7 +79,6 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoLava>::default(),
             MaterialPlugin::<DaoVfx>::default(),
             MaterialPlugin::<DaoVfxMesh>::default(),
-            MaterialPlugin::<DaoDistortion>::default(),
             MaterialPlugin::<DaoTree>::default(),
         ))
         .add_systems(PreStartup, make_defaults)
@@ -1769,108 +1767,18 @@ pub struct DaoDistortionParams {
     pub contact_sheet: Vec4,
 }
 
-/// DADistortionMask.mat's Particle and Particle_CS with DADistortion.mat's composite, as one pass
-/// in Bevy's transmissive phase (`shaders/dao_distortion.wesl` says how): a distortion emitter's
-/// quads draw the frame behind them, offset.
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(DaoDistortionKey)]
+/// DADistortionMask.mat's Particle, Particle_CS and Default semantics with DistortionGeom.psh: what a distortion draw
+/// holds, drawn into the DistortionMask target by distortion_mask.rs (not a Bevy `Material`: its draws are the mask's
+/// pass of their own, `DistortionDraw`).
+#[derive(Asset, TypePath, Clone, Debug)]
 pub struct DaoDistortion {
-    #[uniform(0)]
     pub params: DaoDistortionParams,
     /// mml_tDistortion, a normal map (x in alpha, y in green), bound as stored.
-    #[texture(1)]
-    #[sampler(2)]
     pub distortion: Handle<Image>,
     /// mml_tDistortionModifiers (Default_White where none).
-    #[texture(3)]
-    #[sampler(4)]
     pub modifiers: Handle<Image>,
     /// A level mesh's DistortionGeom.vsh (position, uv, normal, tangent) in place of an emitter's particle vertex.
     pub geometry: bool,
-}
-
-/// What [`DaoDistortion`]'s pipeline is keyed by: the vertex it reads.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(C)]
-pub struct DaoDistortionKey {
-    geometry: bool,
-}
-
-impl From<&DaoDistortion> for DaoDistortionKey {
-    fn from(material: &DaoDistortion) -> Self {
-        Self {
-            geometry: material.geometry,
-        }
-    }
-}
-
-impl Material for DaoDistortion {
-    fn vertex_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_distortion.wesl".into()
-    }
-
-    fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/render/shaders/dao_distortion.wesl".into()
-    }
-
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Opaque
-    }
-
-    /// Drawn after the opaque pass, reading its copy of the frame.
-    fn reads_view_transmission_texture(&self) -> bool {
-        true
-    }
-
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-
-    /// The particle's vertex with its facing and tangent, no culling, no depth written, no blend:
-    /// the frame redrawn.
-    fn specialize(
-        _pipeline: &bevy::pbr::MaterialPipeline,
-        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        key: bevy::pbr::MaterialPipelineKey<Self>,
-    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        let vertex_layout = if key.bind_group_data.geometry {
-            descriptor.vertex.shader_defs.push("DISTORTION_GEOM".into());
-            layout.0.get_layout(&[
-                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
-                Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
-                Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
-            ])?
-        } else {
-            layout.0.get_layout(&[
-                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
-                ATTRIBUTE_VFX_FRAME.at_shader_location(2),
-                Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
-                Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
-                Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
-            ])?
-        };
-        descriptor.vertex.buffers = vec![vertex_layout];
-        // Bevy gives the fragment stage the def that declares the frame's copy; the one file is
-        // compiled for the vertex stage too.
-        descriptor.vertex.shader_defs.push("VIEW_TRANSMISSION_TEXTURE".into());
-        descriptor.primitive.cull_mode = None;
-        if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(false);
-        }
-        if let Some(fragment) = descriptor.fragment.as_mut() {
-            for target in fragment.targets.iter_mut().flatten() {
-                target.blend = None;
-            }
-        }
-        Ok(())
-    }
 }
 
 /// The uniform block of [`DaoTree`], laid out as `shaders/dao_tree.wesl`'s `DaoTree`.
