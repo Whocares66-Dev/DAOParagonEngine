@@ -2011,6 +2011,20 @@ impl Host for Hook {
                     .is_some_and(|m| m.abilities.contains(&(*ability as i32)));
                 Some(ExternalValue::Bool(has).into())
             }
+            // `GuiFSCommand::IsModalAbilityActive` 0x00716250, "<creature> <ability>": whether the ability is in the creature's stats'
+            // active modal list (creature +0x7C4, `VectorContains`), as the number 1 or 0; no such creature, no number (the return
+            // value is left of type 2, undefined).
+            "IsModalAbilityActive" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let [creature, ability] = n.as_slice() else { return None };
+                let active = self.lend.with(|lent| {
+                    lent.world
+                        .0
+                        .get(u32::try_from(*creature).ok()?)
+                        .map(|o| o.creature.modal.contains(&(*ability as i32)))
+                })??;
+                Some(ExternalValue::Number(f64::from(u8::from(active))).into())
+            }
             // The tactics screen's lists (gui_tactics.rs): `_root.fsc_retval`, and for targets and conditions `fsc_retval2`.
             "ListTacticTargets"
             | "ListTacticBaseConditions"
@@ -3545,8 +3559,10 @@ fn chargen_message(
         return true;
     }
     match name {
-        // New Game (`LoadModule single player`): the module is loaded and its start events sent (front_end below); its start
-        // script plays the intro, whose end opens creation (StartCharGen). The other campaigns are not played.
+        // New Game (`LoadModule single player`, `GuiFSCommand::LoadModule` 0x0051B8D0): the module is loaded and its start events
+        // sent (front_end below); its start script plays the intro, whose end opens creation (StartCharGen). The other campaigns are
+        // not played: the start menu's branch for an enabled Awakening add-in (DAO_PRC_EP_1, 0x0051B9BA), which pushes the NewGame
+        // screen instead, is not ported (add-ins are not played), and the "ep1_NewGame" online telemetry is not needed.
         "LoadModule" => {
             if tree.front_end == 0 {
                 if args.trim().eq_ignore_ascii_case("single player") {
@@ -4125,6 +4141,8 @@ fn screen_message(
         // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
         "Tutorials.ConsumeTutorial" => crate::ui::tutorials::consume(world, n.first().copied().unwrap_or(0)),
         "GUIItemExamine.ShowItemExamine" => crate::ui::examine::show(&mut tree.0.lock().unwrap(), args),
+        // `SetItemListFilterMessage` (GUIInventory's handler 0x00731B10): the backpack view's filter by the tab's key
+        // (`FilteredGroupedItemView::SetFilterByKey`), and the screen keeps the tab (+0x1F4).
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
         // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60): `CCParty::SetBackpackSort` (0x00630380) sets the
         // backpack location's sort, the party's (saved as 16299), then the views are refreshed.

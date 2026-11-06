@@ -851,7 +851,7 @@ gog,decision,note
 0x0047bf60,not-needed,"OnlineFeatures::SaveProfileAddinList: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047c180,not-needed,"OnlineFeatures::SaveProfileOfferList: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047c260,not-needed,"OnlineFeatures::BindDefaultProfileToAccount: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
-0x0047c410,not-needed,"OnlineFeatures::SaveProfile: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x0047c410,replaced,"OnlineFeatures::SaveProfile (the achievement list written into the PSAV root by LoadOrCreateProfile 0x0048A030): Paragon's own Profile.json (save/profile.rs) holds the names, ids and counts instead; the original's Profile.dap is only read."
 0x0047d3b0,not-needed,"OnlineFeatures::RequestTermsOfService: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0047d4d0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_SendOnlineTelemetry sends only when signed in (the command is a no-op in interface/functions.rs)."
 0x0047d7c0,not-needed,"OnlineFeatures::UnlockAchievementByName: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -874,6 +874,7 @@ gog,decision,note
 0x00480980,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_GetOnlineStatistic asks the service; the command answers 0.0 (interface/functions.rs)."
 0x00480fb0,not-needed,"OnlineFeatures::OnLoginFailed: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00481030,not-needed,"OnlineFeatures::LoadProfileFile: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x00481ce0,not-needed,Clears and frees a vector member's buffer (+0x14..+0x1C); Rust's Vec::clear and Drop.
 0x00481cf0,not-needed,"DADM::~DADM: the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled as 0 (ui/tree.rs)."
 0x004844d0,not-needed,"AddInItem::~AddInItem: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00484600,not-needed,"AddInRecord::~AddInRecord: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -886,6 +887,7 @@ gog,decision,note
 0x00485450,replaced,"ECBase::ECDynArray<OnlineRec24>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00485de0,not-needed,"Online::DatedRecord::operator=: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00485ef0,not-needed,AddInItem::AddInItem: Plain constructor or flag of a record; Rust initializes the struct.
+0x004860c0,not-needed,"Gff4::Template::Template: constructor that zeroes four words and an empty vector, then stores the id; struct construction."
 0x004860f0,replaced,"Gff4::Template::AddField: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00486170,not-needed,AddInRecord::AddInRecord: Plain constructor or flag of a record; Rust initializes the struct.
 0x00486350,not-needed,"OnlineFeatures::Shutdown: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
@@ -920,7 +922,7 @@ gog,decision,note
 0x00489c80,replaced,"SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetTextInto: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00489cb0,replaced,"SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00489e20,not-needed,"OnlineFeatures::DefineProfileFields: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
-0x0048a030,not-needed,"OnlineFeatures::LoadOrCreateProfile: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x0048a030,replaced,"OnlineFeatures::LoadOrCreateProfile writes the player's Settings\Profile.dap (the achievement records' New, Online, Count and Date, a blob of the online SDK's offline awards) at start, end, login, logout and each save's last step (GameModeLoading::Worker 0x006C6520 state 0xB); Paragon writes its own Profile.json beside its saves at a save's last step and at the end (save/profile.rs: the unlocked names and ids and the counts), because the player's original profile is never written and the blob's encoding is the online SDK's; a start reads the original first and then Paragon's file when it has one."
 0x0048a770,not-needed,"OnlineFeatures::SelectProfileForAccount: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0048a880,not-needed,"ListWithDefault::ListWithDefault: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0048a900,not-needed,"ListWithDefault::~ListWithDefault: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -5179,6 +5181,7 @@ gog,decision,note
 0x005ba240,not-needed,"SoundEventInstance::SoundEventInstance: FMOD instance and project bookkeeping (memory statistics, shutdown, emitters, content objects); the mixer owns its voices."
 0x005ba350,not-needed,"SoundEventInstance::~SoundEventInstance: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x005ba530,replaced,SoundEventInstance::Resolve: audio/gamesound.rs and creature_sound.rs resolve an event to voices and start them; stopping fades by the event's fade-out through the mixer.
+0x005bb040,replaced,"SoundManager::SyncProjects: loads and unloads the FMOD projects the sound-projects table (0x9D) lists for the module; audio/soundbank.rs finds a project's .fev by its bare name in the install's folders when an event is first played, so there is no loaded set to keep in step."
 0x005bbbd0,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
 0x005bbf60,not-needed,"SoundManager::Shutdown: FMOD instance and project bookkeeping (memory statistics, shutdown, emitters, content objects); the mixer owns its voices."
 0x005bc940,replaced,"SoundManager::PlayOnEmitter: makes an FMOD event instance on an emitter with volume, pitch and parameters; Paragon's mixer plays an event through audio::creature_sound::play_event and the emitter list is the mixer's."
@@ -6156,6 +6159,7 @@ gog,decision,note
 0x0060c530,replaced,"GUI::DragonAgeGUISystem::HandleMessage_ShowInventoryGUIMessage: ShowInventoryGUIMessage with a container (the container's object under the token 'Container', the scene's flags, then Inventory full-screen): core's interface (ShowContainerGUIMessage, 0x0064DC00) sets the container and ui/gui.rs opens the inventory over it."
 0x0060c920,not-needed,"GUI::DragonAgeGUISystem::IsMovieOnStage: Developer helpers that call MovieUtils.PrintHierarchy, IsMovieOnStage and CallFunctionOnMovie on a movie by name (vtable slots only, no caller)."
 0x0060c990,not-needed,"GUI::DragonAgeGUISystem::CallFunctionOnMovie: Developer helpers that call MovieUtils.PrintHierarchy, IsMovieOnStage and CallFunctionOnMovie on a movie by name (vtable slots only, no caller)."
+0x0060cb10,not-needed,DragonAgeGUISystem::RegisterHandler_SetFullScreenGUIMessage: files a member-function handler in the message registry; Paragon dispatches the GUI's messages by a match (ui/gui.rs).
 0x0060cbc0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ToggleMainInterfaceMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060cc70,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideFullScreenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x0060cd20,replaced,GUI::DragonAgeGUISystem::RegisterHandler_DisplayContextMenuMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
@@ -6184,6 +6188,7 @@ gog,decision,note
 0x0060da90,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ShowDialogBoxMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060db20,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ShowItemSplitDialogMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060dbb0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_SetSoundSetMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
+0x0060dc60,not-needed,"DragonAgeGUISystem::RegisterHandler_TestSoundSetMessage: files a member-function handler in the message registry; Paragon dispatches the GUI's messages by a match (ui/gui.rs, GUI.TestSoundSet)."
 0x0060dcf0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ForceInventoryRefreshMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060e840,replaced,"GUI::HighlightInfo::HighlightInfo: The attributes this constructor names are read from the interface tree's written values (ui/tree.rs), PortraitTint from the portraits row (core interface/views.rs)"
 0x0060e990,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
@@ -7197,6 +7202,8 @@ gog,decision,note
 0x006527f0,not-needed,OpenStoreMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x00652860,not-needed,Constructor or destructor of a command table: Rust values and Drop replace it.
 0x00652890,not-needed,Stores the script error text on the object for the debugger display; Paragon logs script errors in the VM.
+0x00652940,not-needed,"CVirtualMachineCommands::SaveGameDefinedStructure: the GFF3 (CResGFF) writer of a script structure value (event, location, command, effect, itemproperty, player id) in a vtable slot nothing calls (no call through slot +0x20 in the exe, no direct xref); Dragon Age's saves are GFF4 and write the queued events (AIMaster::WriteEventQueue 0x0064A9D0, SavedScriptEvent), effects and commands (CMD1 0x007439C0) with their own writers; the VM never serialises its stack (CVirtualMachineStack::SaveStack 0x00A2FB90 is an in-memory copy for STORE_STATE)."
+0x00652a60,not-needed,"CVirtualMachineCommands::LoadGameDefinedStructure: the GFF3 (CResGFF) reader paired with SaveGameDefinedStructure 0x00652940, in a vtable slot nothing calls (no call through slot +0x24); the saves Paragon reads and writes are GFF4 and carry events, effects and commands through their own readers (core's savegame), and no VM structure value is ever saved."
 0x00652cf0,replaced,Engine structures are Rust values in vm/value.rs (Engine); compared by the language.
 0x00652d60,replaced,Engine structures are Rust values in vm/value.rs (Engine); built where a command makes one.
 0x00652ea0,not-needed,Builds the script debugger's text for an object; Paragon has no script debugger.
@@ -8641,8 +8648,8 @@ gog,decision,note
 0x0070aa00,not-needed,SelectPartyMemberIndexMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0070aa40,not-needed,SelectPartyMemberIndexMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0070aaa0,replaced,SelectPartyMemberIndexMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
-0x0070aad0,not-needed,"GameModeExplore Show and HideAllFloatiesMessage: set the floaty layer's hidden byte; no key, movie or script sends them (no binding in the key tables, as for the target messages), so nothing in Paragon raises them (INFERRED, #169)."
-0x0070aae0,not-needed,"GameModeExplore Show and HideAllFloatiesMessage: set the floaty layer's hidden byte; no key, movie or script sends them (no binding in the key tables, as for the target messages), so nothing in Paragon raises them (INFERRED, #169)."
+0x0070aad0,not-needed,"GameModeExplore::HandleMessage_ShowAllFloatiesMessage: sets FloatyLayer +0x15 to 0; no reader of that byte exists in the image (Update reads +0x14), so the message changes nothing (DAOLib dev/GUI.md, FloatyLayer, lib-agent-3 2026-11-06, two readings)."
+0x0070aae0,not-needed,"GameModeExplore::HandleMessage_HideAllFloatiesMessage: sets FloatyLayer +0x15 to 1; no reader of that byte exists in the image (Update reads +0x14), so the message changes nothing (DAOLib dev/GUI.md, FloatyLayer, lib-agent-3 2026-11-06, two readings)."
 0x0070ab10,not-needed,"GameModeExplore::SetLodBandEdges: Explore mode's LodManager band edges for animation level of detail: a performance schedule, not a rule."
 0x0070abf0,not-needed,CameraZoomInMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0070ac30,not-needed,CameraZoomOutMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -8672,6 +8679,7 @@ gog,decision,note
 0x0070b9e0,not-needed,"GameModeExplore::HandleMessage_SelectNextCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070bc90,not-needed,SelectPartyMemberIndexMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0070bd00,not-needed,SelectPartyMemberIndexMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0070bdf0,replaced,"GameModeExplore::RetargetCamera: SetTarget(controlled) is movement/follow.rs mark_controlled's CameraTarget::Switched/Entered each frame (so the mode enters of explore and combat find the camera already on the controlled creature), SyncZoomToScene is camera/explore.rs place each frame; FlagSteeringReset's effect is deliberately not ported (open play check, camera/explore.rs)."
 0x0070c020,replaced,GameModeExplore::UpdatePartyFollowers: only CCParty::RefreshMembers (the party's GUI side); the app's interface tree is rebuilt from the world each frame (ui/tree.rs).
 0x0070c180,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0070c1f0,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
@@ -9524,6 +9532,8 @@ gog,decision,note
 0x00734110,not-needed,"GUI::GUILevelUp::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00734170,replaced,"Messages::RegisterText<CharGenSelectLevelupClassMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00734230,replaced,"GUI::GUILevelUp::GUILevelUp: Makes the level-up scene (token GUILevelUp, chargen layer 8) and files its message factories; the screen is Screen::LevelUp in ui/tree.rs and the messages are ui/gui.rs's."
+0x00734360,not-needed,IPaperdollLister::~IPaperdollLister: destructor that sets the vftable; Rust Drop.
+0x00734370,not-needed,IPaperdollLister scalar deleting destructor; Rust Drop.
 0x00734390,not-needed,GUI::GUICharGen::HandleMessage_CharGenUploadInfoMessage: Updates the hero's portrait for the online profile and uploads the character info (Online::UploadCharacterInfo): online service.
 0x007343c0,replaced,"GUI::GUICharGen::UpdatePaperdoll: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
 0x007343e0,not-needed,UpdateHeroAppearanceMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -10057,6 +10067,7 @@ gog,decision,note
 0x007645c0,not-needed,StatsFloaty::StatsFloaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
 0x007645e0,not-needed,MessageFloaty::MessageFloaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
 0x00764610,not-needed,IconFloaty::IconFloaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
+0x00764630,not-needed,"ActionBarFloaty::ActionBarFloaty: constructor (Floaty's, then the vftable); a Floaty is made by FloatyLayer::add (ui/floaty.rs)."
 0x00764650,not-needed,OffscreenIndicatorFloaty::OffscreenIndicatorFloaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
 0x00764670,not-needed,DebugWorldSpaceTextFloaty::DebugWorldSpaceTextFloaty: a debug text label floated at a world position; developer overlay.
 0x007646f0,not-needed,DebugWorldSpaceTextFloaty::~DebugWorldSpaceTextFloaty: a debug text label floated at a world position; developer overlay.
@@ -11604,9 +11615,11 @@ gog,decision,note
 0x007c81f0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c89f0,not-needed,MapObject::MapObject: object construction or destruction plumbing; Rust values own their fields
 0x007c9680,replaced,"MapExploredGrid::GetBits: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c9840,replaced,"MinimapRenderOperation::Execute: the render thread's stamp of one explored cell's brush into the mask target (BeginMaskRender, StampBrush, EndMaskRender); core's Grid::mask (interface/panels/fog.rs) adds every cell's brush into one 256 by 256 image."
 0x007c9870,not-needed,IGameRenderOperation::`scalar deleting destructor': Destructor or deleting-destructor thunk: Rust drops it.
 0x007c9940,not-needed,"ExploredAreaMap::~ExploredAreaMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c9c40,replaced,GetFullMapScene: GetFullMapScene (the GUI system's scene 0xF): ui/tree.rs's Screen::Map.
+0x007c9dd0,not-needed,MinimapRefreshOperation::Restore: asks the mask to be repainted after a Direct3D 9 device reset; Paragon's mask is a CPU image made from the grid whenever it is drawn (fog.rs Grid::mask).
 0x007c9de0,replaced,"MapExploredGrid::MakeCurrent: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
 0x007ca060,replaced,Money::Save: writes the purse as Money 16212; written by the .das writer and capture.rs (the party's money).
 0x007ca090,not-needed,"Money::SaveEmpty: writes Money 0; no caller of this slot was found, and a real save's pool members carry -1, which the .das writer writes."
@@ -11960,6 +11973,7 @@ gog,decision,note
 0x007fb4b0,not-needed,"FilteredGroupedItemView::~FilteredGroupedItemView: C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x007fbb20,not-needed,FilteredGroupedItemView::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x007fbb90,not-needed,"FilteredGroupedItemView::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007fbbf0,replaced,"FilteredGroupedItemView::SetCreatureId: sets the creature a backpack view shows and refreshes it; Paragon builds the item lists from GUI.SelectedChar's creature each time they are read (ui/tree.rs set_selected_char), so no view keeps a creature."
 0x007fbc10,not-needed,"LoadSeededCharactersMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
 0x007fbc70,not-needed,"UpdatePaperDollFromSeededCharacterMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
 0x007fbcf0,not-needed,LoadSeededCharactersMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
@@ -12073,6 +12087,9 @@ gog,decision,note
 0x007ff840,replaced,"GUIPaperdoll::FindMorphMaterialVectorParam: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
 0x007ffb70,replaced,"GUIPaperdoll::GetListIndex: The index of a name in a config list, 0 where absent; ui/appearance.rs first_value's `place` (and entry_of for the other way)."
 0x00800670,replaced,GUI::ComposeMorphTask::ReloadPartModel: Reloads the head's part models when the parts changed: HeadPreset::compose reads the parts' models each time.
+0x008007c0,not-needed,GUI::MorphMatParamList::operator=: a std::vector copy assignment; Vec's Clone.
+0x008007e0,not-needed,GUI::MorphMatVecParamList::operator=: a std::vector copy assignment; Vec's Clone.
+0x00800800,not-needed,GUI::MorphTextureParamList::operator=: a std::vector copy assignment; Vec's Clone.
 0x00802220,replaced,"WStringVector_DefaultConstruct: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00802870,replaced,"GUIPaperdoll::SetMorphTexture: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
 0x008029a0,replaced,"GUIPaperdoll::SetMorphMaterialFloat: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
@@ -14928,6 +14945,7 @@ gog,decision,note
 0x00ad6f10,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<Response*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6fa0,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<Tutorial*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad7030,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CCObject::DispatchAnimationEvents::s_events'')
+0x00ad7090,not-needed,dynamic atexit destructor for CScriptEvent::GetResource::s_emptyString: only std::wstring::~wstring() on a function-local static empty string; Rust statics and Drop replace it.
 0x00ad7110,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<Inventory>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad7120,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<Equipment>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad7130,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedMemberLookup<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -14988,11 +15006,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00652940,not-needed,"CVirtualMachineCommands::SaveGameDefinedStructure: the GFF3 (CResGFF) writer of a script structure value (event, location, command, effect, itemproperty, player id) in a vtable slot nothing calls (no call through slot +0x20 in the exe, no direct xref); Dragon Age's saves are GFF4 and write the queued events (AIMaster::WriteEventQueue 0x0064A9D0, SavedScriptEvent), effects and commands (CMD1 0x007439C0) with their own writers; the VM never serialises its stack (CVirtualMachineStack::SaveStack 0x00A2FB90 is an in-memory copy for STORE_STATE)."
-0x00652a60,not-needed,"CVirtualMachineCommands::LoadGameDefinedStructure: the GFF3 (CResGFF) reader paired with SaveGameDefinedStructure 0x00652940, in a vtable slot nothing calls (no call through slot +0x24); the saves Paragon reads and writes are GFF4 and carry events, effects and commands through their own readers (core's savegame), and no VM structure value is ever saved."
-0x00ad7090,not-needed,"dynamic atexit destructor for CScriptEvent::GetResource::s_emptyString: only std::wstring::~wstring() on a function-local static empty string; Rust statics and Drop replace it."
-0x0048a030,replaced,"OnlineFeatures::LoadOrCreateProfile writes the player's Settings\Profile.dap (the achievement records' New, Online, Count and Date, a blob of the online SDK's offline awards) at start, end, login, logout and each save's last step (GameModeLoading::Worker 0x006C6520 state 0xB); Paragon writes its own Profile.json beside its saves at a save's last step and at the end (save/profile.rs: the unlocked names and ids and the counts), because the player's original profile is never written and the blob's encoding is the online SDK's; a start reads the original first and then Paragon's file when it has one."
-0x0047c410,replaced,"OnlineFeatures::SaveProfile (the achievement list written into the PSAV root by LoadOrCreateProfile 0x0048A030): Paragon's own Profile.json (save/profile.rs) holds the names, ids and counts instead; the original's Profile.dap is only read."
-0x0070aad0,not-needed,"GameModeExplore::HandleMessage_ShowAllFloatiesMessage: sets FloatyLayer +0x15 to 0; no reader of that byte exists in the image (Update reads +0x14), so the message changes nothing (DAOLib dev/GUI.md, FloatyLayer, lib-agent-3 2026-11-06, two readings)."
-0x0070aae0,not-needed,"GameModeExplore::HandleMessage_HideAllFloatiesMessage: sets FloatyLayer +0x15 to 1; no reader of that byte exists in the image (Update reads +0x14), so the message changes nothing (DAOLib dev/GUI.md, FloatyLayer, lib-agent-3 2026-11-06, two readings)."
-0x0070bdf0,replaced,"GameModeExplore::RetargetCamera: SetTarget(controlled) is movement/follow.rs mark_controlled's CameraTarget::Switched/Entered each frame (so the mode enters of explore and combat find the camera already on the controlled creature), SyncZoomToScene is camera/explore.rs place each frame; FlagSteeringReset's effect is deliberately not ported (open play check, camera/explore.rs)."

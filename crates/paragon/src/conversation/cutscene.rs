@@ -122,7 +122,9 @@ const CHANGE_VISIBILITY: u8 = ActionKind::ChangeVisibility as u8;
 const DRAW_WEAPON: u8 = ActionKind::DrawWeapon as u8;
 /// ActionShake (`ASHK`, constructor 0x007DA990, update 0x007D0ED0), ActionSnapToWalkmesh (update 0x007CCD50), ActionSetGore (update
 /// 0x007CFCA0) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0) and TogglePhysics (36, 0x007CFC90) are carried by core and the shim but have nothing here to act
-/// on (no attachment of one actor's model to another's bone, no cloth switch).
+/// on (no cloth switch); LinkToActor is [`drive_links`].
+/// ActionLinkToActor (`ALNK`, update 0x007D3CF0, Unlink 0x007D1150, Reset 0x007D35F0): the actor's model on another actor's node.
+const LINK_TO_ACTOR: u8 = ActionKind::LinkToActor as u8;
 const SHAKE: u8 = ActionKind::Shake as u8;
 /// The light actions, each `Actor::SetLight*` on the point lights of the actor's model every live update (DAOLib
 /// dev/CUTSCENES.md): radius (update 0x007D3520), intensity (0x007D3550), colour (0x007D3580).
@@ -155,6 +157,7 @@ impl Plugin for CutscenePlugin {
                     prepare,
                     skip,
                     advance,
+                    drive_links,
                     drive_weapons,
                     drive_gore,
                     hold_replies,
@@ -387,6 +390,8 @@ struct Acted {
     hidden: bool,
     /// What its light actions (33 to 35) last wrote, given to its entity (render/vfx/lights.rs).
     light: crate::render::vfx::lights::CutLight,
+    /// The link its live LinkToActor (27) holds it in this step, if any ([`drive_links`]).
+    link: Option<Link>,
     /// What its latest DrawWeapon (41) asks: the main hand's weapon drawn, the off hand's.
     weapons: Option<(bool, bool)>,
     /// Each stage jump's pose, found by its first update.
@@ -413,6 +418,16 @@ struct Acted {
     prepared: bool,
     /// Whether its clips were added to a graph (and the actor marked `CutPrepared`).
     on_graph: bool,
+}
+
+/// An ActionLinkToActor live before its end: the target actor's id, the node (a `weaponparts.gda` row, or a crust hook's id when
+/// `crust`; -1 the target's default node), and the offset from the node when the action has UseOffset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Link {
+    target: i32,
+    node: i32,
+    crust: bool,
+    offset: Option<(Vec3, Quat)>,
 }
 
 /// A clip on an actor's graph: its node, its length, and whether it is an overlay.
@@ -530,6 +545,10 @@ fn to_core(q: Quat) -> CoreQuat {
     CoreQuat::from_xyzw(q.x, q.y, q.z, q.w)
 }
 
+fn core_quat(q: Quat) -> CoreQuat {
+    CoreQuat::from_xyzw(q.x, q.y, q.z, q.w)
+}
+
 fn from_core(q: CoreQuat) -> Quat {
     Quat::from_xyzw(q.x, q.y, q.z, q.w)
 }
@@ -591,6 +610,8 @@ struct JumpPose {
 /// `start_actions`, and an animation's clips are the host's (`weights`).
 fn advance_actor(ctx: &Ctx, a: usize, time: f32, acted: &mut Acted, player: &mut PlayerState) {
     let actor = &ctx.cut.actors[a];
+    // A link holds only for the step it is updated in (it detaches at its length, and Reset detaches it).
+    acted.link = None;
     let mut live_now: Vec<usize> = (0..actor.actions.len())
         .filter(|&n| live(&actor.actions[n], time))
         .collect();
@@ -859,6 +880,32 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         LIGHT_INTENSITY => acted.light.intensity = Some(sample(x, 0, t)),
         LIGHT_COLOUR => acted.light.colour = Some(Vec3::new(sample(x, 0, t), sample(x, 1, t), sample(x, 2, t))),
         SET_FOG => player.fog = x.fog.filter(|f| f.enabled),
+        // ActionLinkToActor::Update (0x007D3CF0): the model on the target's node, every live update until its length.
+        LINK_TO_ACTOR => {
+            if rules::link_attached(x.start, x.stop, t - x.start) {
+                let offset = x.link_use_offset.then(|| {
+                    let world = acted.position.unwrap_or(Vec3::ZERO);
+                    let local = rules::to_stage_local_position(world.to_array(), s.to_array(), core_quat(q));
+                    let turn = rules::to_stage_local_orientation(
+                        core_quat(acted.orientation.unwrap_or(Quat::IDENTITY)),
+                        core_quat(q),
+                    );
+                    let (p, o) = rules::link_offset(
+                        local,
+                        turn,
+                        actor.origin_position,
+                        core_quat(quat(actor.origin_orientation)),
+                    );
+                    (Vec3::from_array(p), from_core(o))
+                });
+                acted.link = Some(Link {
+                    target: x.actor,
+                    node: x.node,
+                    crust: x.link_is_target_crust,
+                    offset,
+                });
+            }
+        }
         // ActionDrawWeapon (0x007D1210): each hand's weapon on its drawn or sheathed node, every live update.
         DRAW_WEAPON => acted.weapons = Some((x.draw_main, x.draw_off)),
         _ => {}
@@ -2090,6 +2137,107 @@ fn drive_gore(
     });
 }
 
+/// `weaponparts.gda` (table 91): its `AttachNode` column names the node of the target's skeleton an ActionLinkToActor row hangs on.
+const WEAPON_PARTS: i32 = 91;
+
+/// ActionLinkToActor (0x007D3CF0 Update, 0x007D1150 Unlink): the linked actor's model is attached to a node of the target actor's,
+/// `Object::AttachToObjectNode` (0x0054D860, the model's virtual 0xF0) making an `ObjectAttachDependency` that, each frame,
+/// puts the model at the node's place plus the node's turn of the offset translation, turned by the node's orientation times the
+/// offset rotation (0x00568DB0): a Bevy child of the node's entity with the offset as its local transform. The node is the target's
+/// default node (its own entity) when the name is empty (`NodeID` -1, or a table cell left empty), the first crust hook of the id
+/// on the target's model when `IsTargetCrust` (`CrustHookMap::FindSlot`, the hook node's name), else the bone `weaponparts.gda`'s
+/// `AttachNode` names for the row (0x007D3D2F: table 0x5B, column 0x90028895). A target without the node attaches nothing. Unlink
+/// (also Reset and the end of the action) detaches it: the model goes back under the parent it had.
+///
+/// Not ported: in the player's state 5 (the skip's fast state) the engine also writes the node's pose into the actor's own place and
+/// orientation (0x007D3EAA..0x007D3F90); here the actor keeps the offset's place, and the node is read again once the cut plays on.
+#[allow(clippy::type_complexity)]
+fn drive_links(
+    cutscenes: Res<Cutscenes>,
+    install: Res<crate::world::level::Install>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    hooks: Query<&crate::creature::model_parts::CrustHook>,
+    parents: Query<&ChildOf>,
+    mut transforms: Query<&mut Transform>,
+    mut active: Local<HashMap<Entity, (Option<Entity>, Entity)>>,
+) {
+    let mut wanted: Vec<(Entity, Entity, Option<(Vec3, Quat)>)> = Vec::new();
+    if let Some(playing) = cutscenes.playing.as_ref() {
+        let ids: Vec<i32> = playing
+            .cut
+            .actors
+            .iter()
+            .map(|a| i32::try_from(a.id).unwrap_or(-1))
+            .collect();
+        for acted in &playing.actors {
+            let (Some(entity), Some(link)) = (acted.entity, acted.link) else {
+                continue;
+            };
+            let Some(target) = rules::find_actor_by_id(&ids, link.target)
+                .and_then(|i| playing.actors.get(i))
+                .and_then(|t| t.entity)
+                .filter(|t| *t != entity)
+            else {
+                continue;
+            };
+            let node = if link.node == -1 {
+                Some(target)
+            } else if link.crust {
+                children
+                    .iter_descendants(target)
+                    .find(|e| hooks.get(*e).is_ok_and(|h| i32::from(h.0) == link.node))
+            } else {
+                let name = install
+                    .0
+                    .worksheet_cell(WEAPON_PARTS, link.node, "AttachNode")
+                    .ok()
+                    .and_then(|c| c.text().map(|t| t.trim().to_owned()))
+                    .unwrap_or_default();
+                if name.is_empty() {
+                    Some(target)
+                } else {
+                    children
+                        .iter_descendants(target)
+                        .find(|e| names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case(&name)))
+                }
+            };
+            if let Some(node) = node {
+                wanted.push((entity, node, link.offset));
+            }
+        }
+    }
+    active.retain(|&entity, &mut (prev, _)| {
+        if wanted.iter().any(|w| w.0 == entity) {
+            return true;
+        }
+        match prev {
+            Some(parent) => commands.entity(entity).try_insert(ChildOf(parent)),
+            None => commands.entity(entity).try_remove::<ChildOf>(),
+        };
+        false
+    });
+    for (entity, node, offset) in wanted {
+        match active.get_mut(&entity) {
+            Some((_, at)) if *at == node => {}
+            Some((_, at)) => {
+                *at = node;
+                commands.entity(entity).try_insert(ChildOf(node));
+            }
+            None => {
+                active.insert(entity, (parents.get(entity).ok().map(ChildOf::parent), node));
+                commands.entity(entity).try_insert(ChildOf(node));
+            }
+        }
+        if let Ok(mut at) = transforms.get_mut(entity) {
+            let (translation, rotation) = offset.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
+            at.translation = translation;
+            at.rotation = rotation;
+        }
+    }
+}
+
 /// The weapons of the creatures a cut has bound, hung where the cut says. A bound creature's weapons go to their sheathed
 /// nodes (BindLookAt's equip events 5 and 6, 0x007F2460); an ActionDrawWeapon (41, update 0x007D1210) then attaches each hand's
 /// to its drawn node or back to its sheathed one, every live update, so here whenever the ask changes. The release does not
@@ -2588,11 +2736,14 @@ fn advance(
         }
         // The actor's model's lights are marked priority when the model is set, and take the light actions' writes.
         commands.entity(entity).try_insert(acted.light);
-        if let Some(p) = acted.position {
-            at.translation = p;
-        }
-        if let Some(q) = acted.orientation {
-            at.rotation = q;
+        // A linked model is placed by its node ([`drive_links`]).
+        if acted.link.is_none() {
+            if let Some(p) = acted.position {
+                at.translation = p;
+            }
+            if let Some(q) = acted.orientation {
+                at.rotation = q;
+            }
         }
         // A line's face the cut begins (ActionAnimateFace), in place of whatever face it had.
         if let Some(&(.., text, start, head_move)) = faces_begun.iter().find(|b| b.0 == i) {
@@ -3953,6 +4104,38 @@ mod tests {
         ] {
             playing.run_to(t);
             assert_eq!(playing.actors[0].weapons, weapons, "at {t}");
+        }
+    }
+
+    /// ActionLinkToActor holds its link on the steps before its length and lets go at it (0x007D3CF0, detach 0x007D4015).
+    #[test]
+    fn a_link_holds_until_its_length() {
+        let link = CutsceneAction {
+            kind_type: LINK_TO_ACTOR,
+            start: 1.0,
+            stop: 3.0,
+            actor: 7,
+            node: 4,
+            link_is_target_crust: true,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 10.0,
+            actors: vec![CutsceneActor {
+                actions: vec![link],
+                origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        for (t, linked) in [(0.5, false), (1.5, true), (2.9, true), (3.5, false)] {
+            playing.run_to(t);
+            let link = playing.actors[0].link;
+            assert_eq!(link.is_some(), linked, "at {t}");
+            if let Some(l) = link {
+                assert_eq!((l.target, l.node, l.crust, l.offset), (7, 4, true, None));
+            }
         }
     }
 

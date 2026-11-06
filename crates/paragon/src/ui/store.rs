@@ -113,6 +113,8 @@ pub(crate) fn message(
                 }
             }
         }
+        // `SetItemListFilterMessage` (GUIStore's handler 0x00729A00): both views (the party's backpack and the store's) take the
+        // tab's key as their filter (`FilteredGroupedItemView::SetFilterByKey`); the tree's one category stands for both.
         "GUIStore.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0) as i32,
         // GUIStore's `SetBackpackSortMessage` handler (0x00729A70): the party's sort (`CCParty::SetBackpackSort` 0x00630380).
         "GUIStore.SetBackpackSort" | "GUIStore.SetSort" => {

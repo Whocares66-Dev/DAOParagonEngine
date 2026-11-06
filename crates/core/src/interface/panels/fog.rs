@@ -93,7 +93,8 @@ impl Grid {
         }
     }
 
-    /// `MarkPosition` (0x007C9D20): the cell of a place is set when it is not the last one marked. True where a bit changed.
+    /// `MarkPosition` (0x007C9D20): the cell of a place is set when it is not the last one marked, by `ExploredAreaMap::MarkCell`
+    /// (0x007C99C0: `bits[idx >> 3] |= 1 << (idx & 7)` for a cell inside the grid). True where a bit changed.
     pub fn mark(&mut self, x: f32, y: f32) -> bool {
         let cell = self.cell(x, y);
         if self.last == Some(cell) {

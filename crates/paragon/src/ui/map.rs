@@ -251,13 +251,17 @@ pub fn map_view(
     mut fog: Local<Fog>,
     (camera, time, mut batch): (Option<Res<crate::camera::GameCamera>>, Res<Time<Real>>, Local<Batch>),
 ) {
-    let (screens_up, map_up, front_end, plot_assist) = {
+    let (screens_up, map_up, front_end, plot_assist, plot_assist_level) = {
         let t = tree.0.lock().unwrap();
         (
             t.up(Screen::Map) || t.up(Screen::WorldMap),
             t.up(Screen::Map),
             t.front_end,
             t.options.get(&["GameOptions", "PlotAssist"]).as_deref() != Some("0"),
+            t.options
+                .get(&["GameOptions", "PlotAssist"])
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(1),
         )
     };
     if front_end != 2 {
@@ -423,7 +427,15 @@ pub fn map_view(
         return;
     };
     let Fog { grid, names, .. } = &mut *fog;
-    let (givers, destinations, notes) = pins(w, area, &install.0, &talks, plot_assist, grid.as_ref(), names);
+    let (givers, destinations, notes) = pins(
+        w,
+        area,
+        &install.0,
+        &talks,
+        (plot_assist, plot_assist_level),
+        grid.as_ref(),
+        names,
+    );
     let view = MapView {
         map,
         north,
@@ -534,13 +546,16 @@ pub(crate) fn object_name(
 /// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370): the waypoints with HasMapNote and MapNoteEnabled in the area; the
 ///   pin's picture is the Icon of the waypointtypes row (table 106) of the note's type.
 ///
-/// `MapNoteVisible` is true within 34.2 m of an explored cell (0x007C9A50), or whatever there is no grid to say.
+/// `MapNoteVisible` is true within 34.2 m of an explored cell (`ExploredAreaMap::UpdateMapNoteVisible` 0x007C9BF0, written as
+/// `!NoExploredCellNear` 0x007C9A50, over the map notes, the plot givers and the plot destinations by `UpdateMapNoteVisibility`
+/// 0x007C9E30), or whatever there is no grid to say. With the PlotAssist option above 1 (`g_ClientOptions + 0xA8`, 0x007C9ED7) every
+/// plot destination is visible without the test.
 fn pins(
     w: &paragon_core::World,
     area: Option<u32>,
     install: &daolib_sys::Index,
     talks: &Talks,
-    plot_assist: bool,
+    (plot_assist, plot_assist_level): (bool, i32),
     grid: Option<&Grid>,
     names: &mut HashMap<String, String>,
 ) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
@@ -591,8 +606,9 @@ fn pins(
             }
             for id in w.tagged(tag) {
                 if w.get(id).is_some_and(|o| o.area == area && o.is_active())
-                    && let Some(object) = object(id, names)
+                    && let Some(mut object) = object(id, names)
                 {
+                    object.visible |= plot_assist_level > 1;
                     destinations.push(DestinationView {
                         object,
                         tooltip: tooltip.clone(),

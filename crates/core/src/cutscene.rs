@@ -670,6 +670,33 @@ pub fn to_stage_local_orientation(world: Quat, stage_orientation: Quat) -> Quat 
     stage_orientation.conjugate() * world
 }
 
+/// `ActionLinkToActor::Update` (0x007D3CF0), the offset of a link that uses one (UseOffset, +0x30): the linked actor's stage-local
+/// place less its origin's (`CutsceneActorOriginPos`, actor +0xE0), turned by the inverse of its origin's orientation (+0xF0), and
+/// its stage-local orientation turned the same way (`conj(origin) x local`). It is the offset `Object::AttachToObjectNode`
+/// (0x0054D860) is given, which `ObjectAttachDependency::Update` (0x00568DB0) puts at the node's place plus the node's turn of
+/// the translation, the node's orientation times the rotation. Without UseOffset the link has no offset: the model sits on its node.
+pub fn link_offset(
+    local_position: Vec3,
+    local_orientation: Quat,
+    origin_position: Vec3,
+    origin_orientation: Quat,
+) -> (Vec3, Quat) {
+    let d = [
+        local_position[0] - origin_position[0],
+        local_position[1] - origin_position[1],
+        local_position[2] - origin_position[2],
+    ];
+    let inverse = origin_orientation.conjugate();
+    (inverse.rotate(d), inverse * local_orientation)
+}
+
+/// Whether a link is attached at a local time (`ActionLinkToActor::Update` 0x007D3CF0, `ActionLinkToActor::Unlink` 0x007D1150):
+/// every live update attaches the model, and the update with `stop - start <= tLocal` detaches it again (0x007D4015), so it is
+/// seen only on the frames before its length. Reset and the destructor detach too.
+pub fn link_attached(start: f32, stop: f32, t_local: f32) -> bool {
+    t_local < stop - start
+}
+
 /// What `ActionPlayMovie::Update` (0x007CE740) does in a step: nothing while the player seeks (state 5); the first step at or
 /// before `dt` into the action (`tLocal < 0.001` and `tLocal - dt <= 0`) starts the movie and the OnMovie ducking sound; once
 /// started, a step at or past the action's length (`stop - start <= tLocal`) stops it and goes no further; every other step
@@ -1085,6 +1112,16 @@ mod tests {
         assert!(undo_applied_gad(&AppliedGad { flag_a: true, ..g }, [3.0; 3], Quat::IDENTITY).is_none());
         let local = to_stage_local_position([5.0, 0.0, 0.0], [1.0, 0.0, 0.0], Quat::IDENTITY);
         assert_eq!(local, [4.0, 0.0, 0.0]);
+        // A link's offset: the place less the origin's, turned back by the origin's orientation; a link ends at its length.
+        let quarter = Quat::from_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_2);
+        let (p, o) = link_offset([2.0, 1.0, 0.0], quarter * quarter, [1.0, 1.0, 0.0], quarter);
+        assert!(
+            (p[0]).abs() < 1e-5 && (p[1] + 1.0).abs() < 1e-5 && p[2].abs() < 1e-5,
+            "{p:?}"
+        );
+        let expect = quarter;
+        assert!((o.z - expect.z).abs() < 1e-5 && (o.w - expect.w).abs() < 1e-5);
+        assert!(link_attached(1.0, 3.0, 1.9) && !link_attached(1.0, 3.0, 2.0) && !link_attached(1.0, 3.0, 2.5));
         assert_eq!(movie_step(true, false, 0.0, 0.1, 5.0), MovieStep::Nothing);
         assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
         assert_eq!(movie_step(false, true, 5.0, 0.1, 5.0), MovieStep::Stop);
