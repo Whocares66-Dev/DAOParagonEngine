@@ -2791,12 +2791,90 @@ gog,decision,note
 0x00510710,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x00510760,replaced,"a typed material parameter (name, default, min/max, sampler stage, value) and its binding to a shader register; each family material's uniform struct and textures in render/material.rs carry these, defaults as ported"
 0x005107f0,replaced,"a typed material parameter (name, default, min/max, sampler stage, value) and its binding to a shader register; each family material's uniform struct and textures in render/material.rs carry these, defaults as ported"
+0x00510850,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x005108e0,not-needed,GUI::InstallScaleformAllocators: Installs Scaleform's allocators; Ruffle hosts the movies.
+0x00510930,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510980,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005109b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x005109e0,not-needed,"GPtr<GFxMovieView>::~GPtr: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x00510a00,not-needed,"GPtr<GFxMovieDef>::~GPtr: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
+0x00510f00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f60,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511030,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00511050,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00511070,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005110b0,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x005110f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00511350,replaced,"Messages::Private::MessageHandler::Handle_ScaleformManagerReceiver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x005113a0,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00511730,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005117c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005117e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005118c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511a50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511a70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511ca0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005122a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512310,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x005125e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005126f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512840,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005128d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512960,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512970,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512980,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512990,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512e20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512eb0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512f40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00513060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005130f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00513180,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00513210,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005132a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005146e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00514af0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00514b10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00514c70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00514c90,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x005150c0,replaced,"ECBase::ECDynArray<std::wstring>::InsertAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00515150,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005151c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005151f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00515290,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00515320,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00515fe0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005166c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00516a20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517390,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00517790,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517bf0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517c20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517c50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517ed0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00518060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00518190,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005182c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005182d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00518340,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00518e40,replaced,"stdext::hash_map<std::wstring,?>::equal_range: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x00519dc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00519e00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00519fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x0051ada0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x0051af70,replaced,"memcmp: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x0051b000,not-needed,PlayMovieMessage::PlayMovieMessage: message constructor (stores arguments into fields); plumbing.
 0x0051b060,not-needed,PlayMovieMessage::PlayMovieMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -2818,6 +2896,34 @@ gog,decision,note
 0x0051caa0,not-needed,StopMovieMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0051cb10,not-needed,PushGUIScreenMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0051cb80,not-needed,PushGUIScreenMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00522f50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522fc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522fe0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522ff0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523030,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523080,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005230f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523100,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523120,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523140,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523150,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523220,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523460,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005234e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523570,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523580,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523630,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523690,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523710,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005237a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523830,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524a80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524b10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524b80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524ba0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524bc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00524be0,replaced,Messages::FromCallbackText: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x00525ef0,replaced,"Messages::RegisterText<PrintToConsoleMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00525fb0,replaced,"Messages::RegisterText<PrintToLogMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
@@ -2826,6 +2932,11 @@ gog,decision,note
 0x005261f0,replaced,"Messages::RegisterText<RunClientScriptMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x005262b0,replaced,"Messages::RegisterText<RunScriptMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00526370,replaced,"Messages::RegisterText<SetCursorMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x005265e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00526620,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00526640,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00526650,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00526de0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00527080,replaced,Messages::GFxValueDataStream::SetValues: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x005270d0,replaced,Messages::GFxValueDataStream::GFxValueDataStream: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x00527110,replaced,Messages::GFxValueDataStream::ReadUInt8: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
@@ -5474,6 +5585,9 @@ gog,decision,note
 0x00606f30,not-needed,Messages::MessageFactoryEntry::~MessageFactoryEntry: destructor plumbing; Rust drops it.
 0x006072e0,not-needed,ShowCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607360,not-needed,HideCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006078a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00607900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00607a20,not-needed,RotatePaperdollLeftMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607a90,not-needed,RotatePaperdollRightMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607b00,not-needed,RotatePaperdollCameraMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
@@ -5483,6 +5597,18 @@ gog,decision,note
 0x00607cb0,not-needed,DetachRuneFromItemMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607d30,not-needed,SetSoundSetMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607e20,not-needed,PlaySoundSetEntryMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00609980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006099b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609a40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609ab0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609ae0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609b50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609b70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609be0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609c10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609c80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609ca0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0060a300,not-needed,RotatePaperdollLeftMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0060a370,not-needed,RotatePaperdollLeftMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0060a3e0,not-needed,RotatePaperdollRightMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -5614,6 +5740,12 @@ gog,decision,note
 0x00619200,not-needed,ErrorResultMessage::ErrorResultMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00619270,not-needed,"SetForwardingIdMessage::SetForwardingIdMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x006192d0,not-needed,"SetForwardingIdMessage::SetForwardingIdMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619340,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006193b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006193d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00619410,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00619430,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006194e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00619550,not-needed,"DoLoginMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x006195b0,not-needed,"DoLogoutMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00619610,not-needed,"DoCancelLoginMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -5685,6 +5817,29 @@ gog,decision,note
 0x0061ab20,not-needed,"SetForwardingIdMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x0061ab90,not-needed,"SetForwardingIdMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x0061abb0,not-needed,"SetForwardingIdMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061ac20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ad40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ae50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061afd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b050,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b0e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b170,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b2b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b4e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b590,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b760,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b830,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b8b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b930,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b9b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ba30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bab0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bb30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bbb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bc30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bcb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bf10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c090,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061c110,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUIISOEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0061c180,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUIISOEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0061c190,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUIISOEntry*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -5692,8 +5847,25 @@ gog,decision,note
 0x0061c230,replaced,"SmartData::Attribute<ECBase::ECDynArray<GUIISOEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0061c260,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<GUIISOEntry*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x0061c2a0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUIISOEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0061c2c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061c440,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUIISOEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0061c4c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c4f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c520,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c680,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c760,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c950,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c960,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c970,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061cb60,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUIISOEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0061cbe0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ce40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ceb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061d540,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061d650,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061d6b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061d750,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061d970,not-needed,"Messages::RegisterText<DoLoginMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x0061da30,not-needed,"Messages::RegisterText<DoLogoutMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x0061daf0,not-needed,"Messages::RegisterText<DoCancelLoginMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -5708,8 +5880,22 @@ gog,decision,note
 0x0061e1b0,not-needed,"Messages::RegisterText<AcceptTOSMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x0061e270,replaced,"Messages::RegisterText<HandleOptionChangesMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x0061e330,not-needed,"Messages::RegisterText<SetForwardingIdMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061e3f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e470,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e4f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e570,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e590,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e950,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061fcc0,replaced,DateTimeLocalization::ReadColumn: The date and time text of the save and screenshot screens: interface/panels/datetime.rs and ui/datetime.rs.
 0x006208a0,replaced,DateTimeLocalization::FormatDate: The date and time text of the save and screenshot screens: interface/panels/datetime.rs and ui/datetime.rs.
+0x00620900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620910,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620940,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006209a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006209b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006209d0,not-needed,"RetrieveAchievementListMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00620a30,not-needed,"RetrieveAchievementInfoMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00620ab0,not-needed,"ClearAchievementStatusMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -5771,6 +5957,7 @@ gog,decision,note
 0x00621ca0,not-needed,"LoadScreenshotInfoMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00621d10,not-needed,"LoadScreenshotInfoMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00621d30,not-needed,"LoadScreenshotInfoMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621da0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00621ed0,replaced,"SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::operator+=: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00621ef0,replaced,"ECBase::ECDynArray<AchievementRecord*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00621f20,not-needed,"SmartData::Attribute<GUI::GUICommunityFeatures::GUIAchievementInfo*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -5778,6 +5965,45 @@ gog,decision,note
 0x00621f60,not-needed,"SmartData::Attribute<GUI::GUICommunityFeatures::GUIAchievementInfo*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00621fc0,replaced,"ECBase::ECDynArray<GUIScreenshotInfo*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00621ff0,not-needed,"SmartData::Attribute<GUI::GUICommunityFeatures::GUIAchievementInfo*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00622010,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006220a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006221d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622250,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006222d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622350,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622a00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623060,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623190,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006231a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006231b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006231c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623220,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623240,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623310,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006233b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623780,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623880,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006239c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623a40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623ac0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623b40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623bc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623fb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623fc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623fd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623fe0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624120,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624140,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006243a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006243b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006243c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006243d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006244f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624510,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006246f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624870,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006248f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00624970,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUIScreenshotInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006249e0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUIScreenshotInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006249f0,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::GUIScreenshotInfo*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -5792,11 +6018,25 @@ gog,decision,note
 0x00624c40,replaced,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUICommunityFeatures::tagFilterData*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x00624c70,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<GUI::GUICommunityFeatures::tagFilterData*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x00624cb0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUICommunityFeatures::tagFilterData*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00624cd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00624d00,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUIScreenshotInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00624d80,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUICommunityFeatures::tagFilterData*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00624e00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624f70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624f80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624f90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624fa0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00624fd0,not-needed,"SmartData::Attribute<GUI::GUICommunityFeatures::GUIAchievementInfo*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00625000,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUIScreenshotInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00625080,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUICommunityFeatures::tagFilterData*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00625100,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625270,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625390,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006256e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625720,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006257a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625810,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625830,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00625bd0,not-needed,"Messages::RegisterText<RetrieveAchievementListMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00625c90,not-needed,"Messages::RegisterText<RetrieveAchievementInfoMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00625d50,not-needed,"Messages::RegisterText<ClearAchievementStatusMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -5809,6 +6049,17 @@ gog,decision,note
 0x00626290,not-needed,"Messages::RegisterText<GUICanDeleteSSMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00626350,not-needed,"Messages::RegisterText<FilterScreenshotListMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00626410,not-needed,"Messages::RegisterText<LoadScreenshotInfoMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006264d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00626850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00626890,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006268b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00626d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627270,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006272f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627370,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006273a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627c70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00627da0,replaced,"ECBase::ECDynArray<Alert*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006285f0,replaced,"ECBase::ECDynArray<unsigned int>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00628650,not-needed,"AlertPool::Release: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
@@ -6845,6 +7096,19 @@ gog,decision,note
 0x00706ef0,not-needed,SpellRimSlots::ReleaseById: Rim-light slots released on a script event (GPU rim glow reference counts); the renderer here has no slot pool.
 0x00707000,not-needed,SpellRimSlots::OnScriptEvent: Rim-light slots released on a script event (GPU rim glow reference counts); the renderer here has no slot pool.
 0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow
+0x00707460,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707480,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007074a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007075e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007079f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707b80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707c20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707c90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00709080,not-needed,ScriptDialogResultMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00709100,not-needed,ScriptDialogResultMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00709130,not-needed,ScriptDialogResultMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -7036,6 +7300,7 @@ gog,decision,note
 0x007203a0,replaced,"Messages::RegisterText<ShowItemExamineMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00720750,not-needed,ECFileAccess::PNGFileAccess::~PNGFileAccess: destructor or thunk; Rust drops it.
 0x00720760,not-needed,ECFileAccess::PNGFileAccess::`scalar deleting destructor': destructor or thunk; Rust drops it.
+0x00720790,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00720820,not-needed,"DeleteScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00720880,not-needed,"UploadScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x007208e0,not-needed,"SelectNoneAllScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -7051,11 +7316,32 @@ gog,decision,note
 0x00720bd0,not-needed,"SelectNoneAllScreenshotsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00720c40,not-needed,"SelectNoneAllScreenshotsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00720c60,not-needed,"SelectNoneAllScreenshotsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720cd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00720f50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007210e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007213b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721460,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007214e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721560,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007215e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721610,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007216d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007216e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007216f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721700,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721730,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721810,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x007218c0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00721940,replaced,"ECBase::ECDynArray<?>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00721a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721b10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721bc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721c30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007220f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00722180,not-needed,"Messages::RegisterText<DeleteScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00722240,not-needed,"Messages::RegisterText<UploadScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00722300,not-needed,"Messages::RegisterText<SelectNoneAllScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007223c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x007228a0,not-needed,"AddInDetailsMessage::AddInDetailsMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00722900,not-needed,"AddInDetailsMessage::AddInDetailsMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00722970,not-needed,Stub::MessageDtor_WString_0x4: destructor plumbing; Rust drops it.
@@ -7207,6 +7493,7 @@ gog,decision,note
 0x0072ae90,not-needed,"GUI::GUIDebugOptions::Clone: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
 0x0072af00,replaced,"Messages::RegisterText<TestMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x0072afc0,not-needed,"GUI::GUIDebugOptions::GUIDebugOptions: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x0072b750,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0072b930,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::TournamentScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072b9a0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::TournamentScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072b9b0,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::TournamentScoreboardEntry*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -7217,7 +7504,23 @@ gog,decision,note
 0x0072bae0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::TournamentScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072bc30,replaced,"ECBase::ECDynArray<?>::operator=: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x0072bc50,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::TournamentScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0072bcd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bf50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bf60,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bf70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bf80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bfb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0072bff0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::TournamentScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0072c070,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c0f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c180,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c1f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c2d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c4b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c4c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c4d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c4e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c560,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0072c580,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::ChampionshipScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072c5f0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::ChampionshipScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072c600,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::ChampionshipScoreboardEntry*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -7227,7 +7530,23 @@ gog,decision,note
 0x0072c710,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::ChampionshipScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072c7e0,replaced,"ECBase::ECDynArray<?>::ReserveIfAboveSize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0072c810,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::ChampionshipScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0072c890,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0072cbb0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::ChampionshipScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0072cc30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072ccb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cd40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cdb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cdd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d110,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d120,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d130,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d140,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d1f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0072d210,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GeneralScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072d280,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GeneralScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072d290,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::GeneralScoreboardEntry*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -7236,7 +7555,18 @@ gog,decision,note
 0x0072d360,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<GUI::GeneralScoreboardEntry*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x0072d3a0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GeneralScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0072d3c0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GeneralScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0072d440,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d610,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d620,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d630,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d640,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d670,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0072d6b0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GeneralScoreboardEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0072d730,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d7b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d970,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d9e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x007306d0,not-needed,PartyBackpackChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00730730,not-needed,PartyPlotItemsChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00730790,not-needed,ContainerChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
@@ -8666,6 +8996,7 @@ gog,decision,note
 0x007b27c0,not-needed,"SmartData::Attribute<unsigned char,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007b27f0,replaced,"ECBase::ECDynArray<SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007b2830,replaced,"ECBase::ECDynArray<GUI::GUIPaperdoll::CharData*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007b2df0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x007b49d0,replaced,"Map<unsigned int,RefHandle>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007b4a60,replaced,"ECBase::ECDynArray<SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::IndexOf: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007b5170,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUIPaperdoll::CharData*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -10448,16 +10779,59 @@ gog,decision,note
 0x00a1ed30,not-needed,Renderer::RenderCommandProcessorTask::RenderCommandProcessorTask: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00a1eda0,not-needed,Renderer::PlayCommand: Plays one command of the threaded driver's recorded command stream.
 0x00a1f980,not-needed,Renderer::RenderCommandProcessorTask::Run: the threaded driver's command ring and render-thread processor; wgpu and Bevy's render world replace it
+0x00a1fa00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fa50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fa90,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00a1fad0,not-needed,Renderer::MipDownsample2xA8: CPU 2x downsample of an A8 mip level for the driver's texture upload; wgpu and the texture converters (paragon-convert) build mips.
+0x00a1fba0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fbd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fc00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fc20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fd20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fd70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1ff10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1ff80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00a1ffc0,replaced,"Renderer::ScaleformRenderer::FillStyle::Disable: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
 0x00a1ffd0,replaced,"Renderer::ScaleformRenderer::FillStyle::SetCxform: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00a20020,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20200,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a202b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20340,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20380,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a203c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a204b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a204c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a204d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20550,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a205b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00a20600,not-needed,Renderer::ScaleformRenderer::FillStyle::FillStyle: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00a20630,replaced,"Renderer::ScaleformRenderer::FillStyle::SetColor: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00a20680,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20770,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a207a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a207d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a208e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a209a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00a20b30,replaced,"Renderer::ScaleformRenderer::FillStyle::Apply: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
 0x00a20c20,replaced,"Renderer::ScaleformRenderer::FillStyle::SetBitmap: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
 0x00a20c80,replaced,"Renderer::ScaleformRenderer::FillStyle::SetGouraud: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00a20d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20d40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20d70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20e80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20f10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a215e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21630,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a216a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00a216b0,not-needed,"Renderer::ScaleformRenderer::ShaderRecord::~ShaderRecord: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00a216c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a217d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00a217f0,not-needed,Renderer::ScaleformRenderer::ShaderRecord::ShaderRecord: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00a21800,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21850,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21860,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21f00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00a21f10,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
 0x00a21f20,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
 0x00a21f30,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
@@ -10607,6 +10981,17 @@ gog,decision,note
 0x00a26be0,replaced,"Renderer::GDynamicVertexStream::DrawIndexedPrimitive: Dynamic vertex and index stream of immediate-mode batches (lines, bitmaps, indexed triangles) over Direct3D buffers: Bevy meshes and gizmos, Ruffle's own wgpu drawing for the interface."
 0x00a26ec0,replaced,"Renderer::GDynamicVertexStream::DrawBitmaps: Dynamic vertex and index stream of immediate-mode batches (lines, bitmaps, indexed triangles) over Direct3D buffers: Bevy meshes and gizmos, Ruffle's own wgpu drawing for the interface."
 0x00a270e0,replaced,"Renderer::GDynamicVertexStream::Initialize: Dynamic vertex and index stream of immediate-mode batches (lines, bitmaps, indexed triangles) over Direct3D buffers: Bevy meshes and gizmos, Ruffle's own wgpu drawing for the interface."
+0x00a27950,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27a20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27b60,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27c00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27c40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27cb0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27d10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a28190,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a28240,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a283b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a28420,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
 0x00a28440,replaced,Math::FloatsToHalfFloats: vertex and texture data go to the GPU as wgpu formats converted by the half crate or convert; no hand-rolled float16 packing
 0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x00a28550,replaced,"IRoomLayout::EnsureFrameBufferEffects: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
@@ -11271,6 +11656,7 @@ gog,decision,note
 0x00ad56a0,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<PRCOffer*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad56b0,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<PRCDownloadingContent*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad56c0,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<PRCInstalledContent*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00ad56e0,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad57d0,not-needed,"`dynamic atexit destructor for 'Multithreading::SynchSafeDeleteQueue::Get::s_instance'': Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x00ad57e0,not-needed,"`dynamic atexit destructor for 'Math::Vector4f::Zero::s_vector'': Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x00ad57f0,not-needed,"`dynamic atexit destructor for 'Math::Vector4f::UnitW::s_vector2'': Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
@@ -11299,6 +11685,34 @@ gog,decision,note
 0x00ad6400,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedMemberLookup<ECBase::ECDynArray<SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6410,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedMemberLookup<ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad64b0,not-needed,`dynamic atexit destructor for 'g_moduleResourcesMutex'': destructor or thunk; Rust drops it.
+0x00ad64e0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad64f0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6500,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6510,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6520,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6530,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6540,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6550,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6560,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6570,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6580,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6590,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65a0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65b0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65c0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65d0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65e0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65f0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6600,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6610,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6620,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6630,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6640,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6650,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6660,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6670,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6680,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6760,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6770,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::HighlightInfo*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6990,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUIISOEntry*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6a60,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::GUICommunityFeatures::tagFilterData*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -11371,417 +11785,3 @@ gog,decision,note
 0x00ad9390,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetLocalHostAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00510850,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510930,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510980,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005109b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510f00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510f10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510f20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510f40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510f50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510f60,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00510f80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00511030,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
-0x00511050,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
-0x00511070,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005110b0,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
-0x005110f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005113a0,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
-0x00511730,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005117c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005117e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005118c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00511a50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00511a70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00511ca0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00511d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005122a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512310,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
-0x005125e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005126f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512840,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005128d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512960,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512970,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512980,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512990,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005129a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005129b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005129c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005129d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005129e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005129f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512e20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512eb0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512f40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00512fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00513060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005130f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00513180,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00513210,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005132a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005146e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00514af0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00514b10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00514c70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00514c90,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00515150,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005151c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005151f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00515290,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00515320,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00515fe0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005166c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00516a20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00517390,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
-0x00517790,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00517bf0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00517c20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00517c50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00517ed0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00518060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00518190,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005182c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005182d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00518340,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00519dc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00519e00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00519fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x0051ada0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00522f50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00522fc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00522fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00522fe0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00522ff0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523030,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523080,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005230f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523100,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523120,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523140,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523150,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523220,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523460,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005234e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523570,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523580,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523630,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523690,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523710,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005237a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00523830,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00524a80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00524b10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00524b80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00524ba0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00524bc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x005265e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00526620,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00526640,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00526650,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00526de0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00607840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006078a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00607900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006099b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609a40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609ab0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609ae0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609b50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609b70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609be0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609c10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609c80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00609ca0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00619340,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006193b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006193d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00619410,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00619430,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006194e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061ac20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061ad40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061ae50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061afd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b050,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b0e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b170,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b2b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b4e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b590,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b760,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b830,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b8b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b930,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061b9b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061ba30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061bab0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061bb30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061bbb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061bc30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061bcb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061bf10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c090,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c2c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c4c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c4f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c520,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c680,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c760,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c950,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c960,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c970,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061c980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061cbe0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061ce40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061ceb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061d540,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061d650,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061d6b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061d750,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061e3f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061e470,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061e4f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061e570,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061e590,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061e850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061e900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0061e950,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00620900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00620910,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00620940,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00620980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006209a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006209b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00621da0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00622010,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006220a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006221d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00622250,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006222d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00622350,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00622a00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623060,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623190,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006231a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006231b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006231c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623220,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623240,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623310,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006233b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623780,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623880,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006239c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623a40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623ac0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623b40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623bc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623fb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623fc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623fd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00623fe0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624120,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624140,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006243a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006243b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006243c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006243d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006244f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624510,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006246f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624870,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006248f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624cd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624e00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624f70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624f80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624f90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00624fa0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625100,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625270,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625390,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006256e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625720,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006257a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625810,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00625830,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006264d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00626850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00626890,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006268b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00626d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00627270,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006272f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00627370,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x006273a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00627c70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00627d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707460,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707480,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007074a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007075e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007079f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707a00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707a10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707a50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707a90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707b80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707c20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00707c90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00720790,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00720cd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00720f50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007210e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007213b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721460,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007214e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721560,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007215e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721610,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007216d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007216e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007216f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721700,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721730,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721810,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721b10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721bc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00721c30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007220f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007223c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072b750,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072bcd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072bf50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072bf60,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072bf70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072bf80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072bfb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c070,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c0f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c180,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c1f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c2d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c4b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c4c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c4d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c4e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c560,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072c890,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cb10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cb20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cb30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cb40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cb70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cc30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072ccb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cd40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cdb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072cdd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d110,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d120,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d130,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d140,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d1f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d440,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d610,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d620,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d630,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d640,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d670,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d730,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d7b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d970,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x0072d9e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x007b2df0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
-0x00a1fa00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1fa50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1fa90,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1fba0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1fbd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1fc00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1fc20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1fd20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1fd70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1ff10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a1ff80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20020,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20200,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a202b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20340,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20380,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a203c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a204b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a204c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a204d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20550,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a205b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20680,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20770,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a207a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a207d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a208e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a209a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20d40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20d70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20e80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a20f10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a215e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a21630,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a216a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a216c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a217d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a21800,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a21850,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a21860,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a21d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a21f00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a27950,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a27a20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a27b60,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a27c00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a27c40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a27cb0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a27d10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a28190,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a28240,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a283b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00a28420,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
-0x00ad56e0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad64e0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad64f0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6500,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6510,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6520,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6530,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6540,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6550,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6560,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6570,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6580,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6590,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65a0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65b0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65c0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65d0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65e0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65f0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6600,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6610,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6620,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6630,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6640,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6650,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6660,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6670,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6680,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6760,not-needed,Static destructor of a message's name string: Rust statics need none.
