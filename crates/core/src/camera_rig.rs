@@ -1,0 +1,549 @@
+//! The scene camera's behaviour list and its timed blends (`CameraRig`, DAOLib dev/CAMERA.md "The scene camera's behaviours"):
+//! a place, an orientation and a field of view that go to a new value over seconds by an ease, as the exe's records do.
+//!
+//! The rig keeps a list of behaviours sorted by key, one record each (`AddBehaviour` 0x006C4430, `FindBehaviour` 0x006C2A90,
+//! `HasBehaviour` 0x006C29F0, `RemoveBehaviour` 0x006C3960, `ReleaseAllBehaviours` 0x006C3D60). Three kinds are timed blends
+//! that this module runs: the position blend (kind 0, key 0, `UpdatePositionBlend` 0x006C2580), the rotation blend (kind 1,
+//! key 0, `UpdateRotationBlend` 0x006C2680) and the scalar blend (kind 5, key 3, the field of view, `UpdateScalarBlend`
+//! 0x006C2220). The orbit (2), the look-at (3) and the cutscene camera (4) are the records the explore camera (camera.rs) and
+//! the cutscene player run themselves; here they are only kept in the list, with the look-at's data ([`LookAt`], `StartLookAt`
+//! 0x006C4A00). `CameraRigBehaviour::CameraRigBehaviour` 0x006C23F0 zeroes a record, the rotations' w at 1 (the unit quaternion).
+//!
+//! The ease kinds of a blend (the record's mode word, +0x90): 1 is [`sine_ease_lookup`] of the progress p, 2 is the mean of it
+//! and p, 3 is 2 (table(p / 2 + 0.5) - 0.5), anything else is linear. A kind of 4 or more also leaves the progress where it
+//! is, unadvanced, which only a caller that sets it by hand uses (the three blends' first step is `p += dt / duration` only
+//! below 4). Every caller read in the exe that places the camera for the dialogue (`PlaceDialogueCamera` 0x0068D4B0), a
+//! cutscene's end (`GameModeCutscene::Leave` 0x00692450), the party picker (`SetStageCamera` 0x007672C0), the explore
+//! camera's field of view (`UpdateFieldOfView` 0x0076F120) and the free camera passes 0 seconds, so the camera is set at once;
+//! the timed ones are the paperdoll's (`GUIPaperdoll` 0x007B2430, 0x007B38A0, 0x007B4BB0).
+
+use crate::animation::quat::Quat;
+
+/// The sine ease's table size less one: the table has 1001 entries (0x00AF16A8).
+const TABLE_STEPS: usize = 1000;
+
+/// `Math::SineEaseLookup` (0x004EDF40): the table entry at `trunc(t x 1000)`, clamped to 0..=1000 (a negative t is entry 0,
+/// above 1 is entry 1000). The exe's table is 1001 floats of (1 - cos(pi i / 1000)) / 2, computed here rather than copied: it
+/// agrees with the exe's to 3e-8 (21 of the 1001 differ in the last bit; the table is baked in the exe's .rdata by a
+/// computation not identified, `get_data_at` 0x00AF16A8 read against the closed form).
+pub fn sine_ease_lookup(t: f32) -> f32 {
+    let index = ((t * 1000.0) as i64).clamp(0, TABLE_STEPS as i64) as usize;
+    (1.0 - (std::f64::consts::PI * index as f64 / TABLE_STEPS as f64).cos()) as f32 * 0.5
+}
+
+/// A blend's progress p (0 to 1) eased by its kind (the three updaters' common switch).
+pub fn eased(ease: u32, p: f32) -> f32 {
+    match ease {
+        1 => sine_ease_lookup(p),
+        2 => p * 0.5 + sine_ease_lookup(p) * 0.5,
+        3 => {
+            let s = sine_ease_lookup(p * 0.5 + 0.5);
+            (s - 0.5) + (s - 0.5)
+        }
+        _ => p,
+    }
+}
+
+/// The kinds of behaviour record, as the dispatch of `CameraRig::Update` (0x006C4C60) numbers them.
+pub const POSITION_BLEND: u32 = 0;
+pub const ROTATION_BLEND: u32 = 1;
+pub const ORBIT: u32 = 2;
+pub const LOOK_AT: u32 = 3;
+pub const CUTSCENE_CAMERA: u32 = 4;
+pub const SCALAR_BLEND: u32 = 5;
+
+/// Which kinds exclude each other under one key (the table at 0x00B107D0, indexed by kind): a new record whose mask meets the
+/// mask of the one already under its key takes that one's place.
+const KIND_MASKS: [u32; 6] = [1, 2, 3, 2, 7, 4];
+
+/// The key of the position and rotation blends, the look-at, and the field of view's scalar blend.
+pub const POSITION_KEY: i32 = 0;
+pub const LOOK_AT_KEY: i32 = 1;
+pub const FOV_KEY: i32 = 3;
+
+/// The look-at record's data (`StartLookAt` 0x006C4A00): the object looked at (-1 for none), the offset added to it and the
+/// focus point used when there is no object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookAt {
+    pub object: u32,
+    pub offset: [f32; 4],
+    pub focus: [f32; 4],
+}
+
+/// What a record holds besides its kind and key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Data {
+    /// A record whose updater is run elsewhere (the orbit, the cutscene camera), or not filled yet.
+    Other,
+    LookAt(LookAt),
+    /// +0x10 target, +0x20 start, +0x80 progress, +0x84 duration, +0x90 ease.
+    Position {
+        target: [f32; 4],
+        start: [f32; 4],
+        progress: f32,
+        duration: f32,
+        ease: u32,
+    },
+    /// +0x60 the end, +0x70 the start, +0x80 the rate (seconds, or degrees a second), +0x84 the angle to cover, +0x88 the
+    /// progress, +0x90 whether the rate is seconds (nonzero) or degrees a second (0).
+    Rotation {
+        to: Quat,
+        from: Quat,
+        rate: f32,
+        angle: f32,
+        progress: f32,
+        in_seconds: bool,
+    },
+    /// +0x88 the start, +0x8c the end, +0x80 progress, +0x84 duration, +0x90 ease.
+    Scalar {
+        from: f32,
+        to: f32,
+        progress: f32,
+        duration: f32,
+        ease: u32,
+    },
+}
+
+/// One behaviour record: its kind and key (+0 and +4) and its data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Behaviour {
+    pub kind: u32,
+    pub key: i32,
+    pub data: Data,
+}
+
+/// The rig's place and look: the final place (+0x70), the place the blends write (+0x80), the orientation (+0x90, a unit
+/// quaternion) and the vertical field of view (+0xA0, degrees as the game keeps it), with the list of behaviours.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rig {
+    pub place: [f32; 4],
+    pub blended: [f32; 4],
+    pub orientation: Quat,
+    pub fov: f32,
+    behaviours: Vec<Behaviour>,
+}
+
+impl Default for Rig {
+    fn default() -> Self {
+        Self {
+            place: [0.0; 4],
+            blended: [0.0; 4],
+            orientation: Quat::IDENTITY,
+            fov: 0.0,
+            behaviours: Vec::new(),
+        }
+    }
+}
+
+fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+impl Rig {
+    pub fn behaviours(&self) -> &[Behaviour] {
+        &self.behaviours
+    }
+
+    /// `AddBehaviour` (0x006C4430): a new record of `kind` under `key`, in the list sorted by key. The scan goes along the
+    /// list: at the first record of the same key, a record whose kind excludes the new one (the masks) is dropped, and the new
+    /// one is put before it; at the first record of a greater key the new one goes before that; past them all it goes last.
+    /// Answers the record's index. A kind past 5 has no mask and excludes nothing (the exe reads past its table).
+    pub fn add_behaviour(&mut self, kind: u32, key: i32) -> usize {
+        let fresh = Behaviour {
+            kind,
+            key,
+            data: Data::Other,
+        };
+        let mask = |kind: u32| KIND_MASKS.get(kind as usize).copied().unwrap_or(0);
+        let mut index = 0;
+        while index < self.behaviours.len() {
+            let there = self.behaviours[index];
+            if there.key == key {
+                if mask(kind) & mask(there.kind) != 0 {
+                    self.behaviours.remove(index);
+                }
+                self.behaviours.insert(index, fresh);
+                return index;
+            }
+            if key < there.key {
+                break;
+            }
+            index += 1;
+        }
+        self.behaviours.insert(index, fresh);
+        index
+    }
+
+    /// `FindBehaviour` (0x006C2A90): the first record of that kind and key.
+    pub fn find_behaviour(&self, kind: u32, key: i32) -> Option<&Behaviour> {
+        self.behaviours.iter().find(|b| b.kind == kind && b.key == key)
+    }
+
+    /// `HasBehaviour` (0x006C29F0).
+    pub fn has_behaviour(&self, kind: u32, key: i32) -> bool {
+        self.find_behaviour(kind, key).is_some()
+    }
+
+    /// `RemoveBehaviour` (0x006C3960): the records of that kind and key. The exe's loop steps past the record after a removal
+    /// (its index is not held back), so of two such records in a row the second stays; with one record per kind and key,
+    /// which `add_behaviour` keeps for the kinds that exclude themselves, that is no difference.
+    pub fn remove_behaviour(&mut self, kind: u32, key: i32) {
+        let mut index = 0;
+        while index < self.behaviours.len() {
+            let b = self.behaviours[index];
+            if b.key == key && b.kind == kind {
+                self.behaviours.remove(index);
+            }
+            index += 1;
+        }
+    }
+
+    /// `ReleaseAllBehaviours` (0x006C3D60).
+    pub fn release_all_behaviours(&mut self) {
+        self.behaviours.clear();
+    }
+
+    /// `IsPositionBlending` (0x006C3240): a position blend (kind 0, key 0) is in the list.
+    pub fn is_position_blending(&self) -> bool {
+        self.has_behaviour(POSITION_BLEND, POSITION_KEY)
+    }
+
+    /// `StartLookAt` (0x006C4A00): with no object (-1) and no focus the look-at is removed; else its record (kind 3, key 1)
+    /// is made with the object and the offset, and the focus if one is given (kept as it was otherwise).
+    pub fn start_look_at(&mut self, object: u32, offset: [f32; 4], focus: Option<[f32; 4]>) {
+        if object == u32::MAX && focus.is_none() {
+            self.remove_behaviour(LOOK_AT, LOOK_AT_KEY);
+            return;
+        }
+        let at = self.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        self.behaviours[at].data = Data::LookAt(LookAt {
+            object,
+            offset,
+            focus: focus.unwrap_or([0.0; 4]),
+        });
+    }
+
+    /// `SetFOV` (0x006C4B20): at once with no seconds (and the blend is removed), else a scalar blend (kind 5, key 3) from the
+    /// present field of view to `fov` over `seconds` by ease kind `ease`.
+    pub fn set_fov(&mut self, fov: f32, seconds: f32, ease: u32) {
+        if seconds == 0.0 {
+            self.fov = fov;
+            self.remove_behaviour(SCALAR_BLEND, FOV_KEY);
+            return;
+        }
+        let at = self.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        self.behaviours[at].data = Data::Scalar {
+            from: self.fov,
+            to: fov,
+            progress: 0.0,
+            duration: seconds,
+            ease,
+        };
+    }
+
+    /// `SetPosition` (0x006C45F0): at once (the final place) with no seconds or a move shorter than 1e-6 m (x, y, z), else a
+    /// position blend (kind 0, key 0) from the present final place to `to` over `seconds` by ease kind `ease`.
+    pub fn set_position(&mut self, to: [f32; 4], seconds: f32, ease: u32) {
+        let d = [to[0] - self.place[0], to[1] - self.place[1], to[2] - self.place[2]];
+        if seconds == 0.0 || (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < 1e-6 {
+            self.place = to;
+            return;
+        }
+        let at = self.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        self.behaviours[at].data = Data::Position {
+            target: to,
+            start: self.place,
+            progress: 0.0,
+            duration: seconds,
+            ease,
+        };
+    }
+
+    /// `SetOrientation` (0x006C4EC0): a rotation blend (kind 1, key 0) from the present orientation to `to`. `rate` is seconds
+    /// when `in_seconds`, else degrees a second over the angle between them (acos of the dot of the two, times 57.29582: the
+    /// exe's measure). With a rate of 0 the camera is turned at once (the rig is updated by 0 seconds, which ends the blend).
+    pub fn set_orientation(&mut self, to: Quat, rate: f32, in_seconds: bool) {
+        let at = self.add_behaviour(ROTATION_BLEND, POSITION_KEY);
+        let from = self.orientation;
+        let angle = if rate == 0.0 || in_seconds {
+            0.0
+        } else {
+            self.orientation.dot(to).min(1.0).acos() * 57.295_826
+        };
+        self.behaviours[at].data = Data::Rotation {
+            to,
+            from,
+            rate,
+            angle,
+            progress: 0.0,
+            in_seconds,
+        };
+        if rate == 0.0 {
+            self.update_blends(0.0);
+        }
+    }
+
+    /// The blends' share of `CameraRig::Update` (0x006C4C60): the blended place starts each frame as the last final place; `dt`
+    /// is capped at 0.15, and each blend runs in steps of at most 0.015 s (at least one, as camera.rs counts them), the records
+    /// that answer true (their blend is over) taken out of the list. The orbit, look-at and cutscene camera records are left
+    /// to their own updaters, and the pull-in that moves the final place from the blended one is camera.rs's.
+    pub fn update_blends(&mut self, dt: f32) {
+        use crate::camera::{MANAGER_STEP, SUBSTEP};
+        let dt = dt.min(MANAGER_STEP);
+        self.blended = self.place;
+        let mut left = dt;
+        let steps = (dt / SUBSTEP).ceil().max(1.0) as usize;
+        for _ in 0..steps {
+            let step = left.min(SUBSTEP);
+            let mut index = 0;
+            while index < self.behaviours.len() {
+                if self.step_blend(index, step) {
+                    self.behaviours.remove(index);
+                } else {
+                    index += 1;
+                }
+            }
+            left -= SUBSTEP;
+        }
+        // Where no pull-in works the final place is the blended one (0x006C4E1F: + the pull-in's distance along a direction).
+        self.place = self.blended;
+    }
+
+    /// One record's step: whether it is over.
+    fn step_blend(&mut self, index: usize, dt: f32) -> bool {
+        let mut b = self.behaviours[index];
+        let over = match &mut b.data {
+            Data::Position {
+                target,
+                start,
+                progress,
+                duration,
+                ease,
+            } => {
+                // 0x006C2580: the progress advances for ease kinds below 4; at 1 or more the blend ends on the target.
+                if *ease < 4 {
+                    *progress += dt / *duration;
+                }
+                if *progress < 1.0 || progress.is_nan() {
+                    self.blended = lerp4(*start, *target, eased(*ease, *progress));
+                    false
+                } else {
+                    self.blended = *target;
+                    true
+                }
+            }
+            Data::Rotation {
+                to,
+                from,
+                rate,
+                angle,
+                progress,
+                in_seconds,
+            } => {
+                // 0x006C2680: a rate of 0 ends it on the target; in degrees a second the step is rate x dt / angle, else
+                // dt / rate. Always the sine table.
+                let mut over = true;
+                if *rate != 0.0 {
+                    *progress += if *in_seconds { dt / *rate } else { *rate * dt / *angle };
+                    if *progress < 1.0 || progress.is_nan() {
+                        self.orientation = from.slerp(*to, sine_ease_lookup(*progress));
+                        over = false;
+                    }
+                }
+                if over {
+                    self.orientation = *to;
+                }
+                over
+            }
+            Data::Scalar {
+                from,
+                to,
+                progress,
+                duration,
+                ease,
+            } => {
+                // 0x006C2220: as the position blend, and a duration of 0 ends it at once.
+                if *ease < 4 {
+                    *progress += dt / *duration;
+                }
+                if *duration != 0.0 && (*progress < 1.0 || progress.is_nan()) {
+                    self.fov = *from + (*to - *from) * eased(*ease, *progress);
+                    false
+                } else {
+                    self.fov = *to;
+                    true
+                }
+            }
+            Data::Other | Data::LookAt(_) => false,
+        };
+        self.behaviours[index] = b;
+        over
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sine_table_is_the_cosine_ease_and_clamps() {
+        assert_eq!(sine_ease_lookup(0.0), 0.0);
+        assert_eq!(sine_ease_lookup(0.5), 0.5);
+        assert_eq!(sine_ease_lookup(1.0), 1.0);
+        assert_eq!(sine_ease_lookup(-3.0), 0.0);
+        assert_eq!(sine_ease_lookup(7.0), 1.0);
+        // The table's entry for 0.001 (read from the exe): 2.4674e-6.
+        assert!((sine_ease_lookup(0.001) - 2.467_4e-6).abs() < 1e-9);
+        let mut last = 0.0;
+        for i in 0..=1000 {
+            let v = sine_ease_lookup(i as f32 / 1000.0 + 1e-4);
+            assert!(v >= last);
+            last = v;
+        }
+    }
+
+    #[test]
+    fn ease_kinds() {
+        assert_eq!(eased(0, 0.3), 0.3);
+        assert_eq!(eased(9, 0.3), 0.3);
+        assert_eq!(eased(1, 0.5), 0.5);
+        assert!((eased(1, 0.25) - 0.146_446_6).abs() < 1e-5);
+        assert!((eased(2, 0.25) - (0.25 + 0.146_446_6) / 2.0).abs() < 1e-5);
+        // Kind 3 is the second half of the sine, stretched: 0 at 0, 1 at 1.
+        assert!(eased(3, 0.0).abs() < 1e-6);
+        assert!((eased(3, 1.0) - 1.0).abs() < 1e-6);
+        assert!((eased(3, 0.5) - 2.0 * (sine_ease_lookup(0.75) - 0.5)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn records_are_kept_by_key_and_exclude_by_mask() {
+        let mut rig = Rig::default();
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        rig.add_behaviour(ORBIT, 0);
+        rig.add_behaviour(LOOK_AT, LOOK_AT_KEY);
+        let keys: Vec<i32> = rig.behaviours().iter().map(|b| b.key).collect();
+        assert_eq!(keys, [0, 1, 3]);
+        // The position blend (mask 1) meets the orbit's (3) under key 0: the orbit goes.
+        rig.add_behaviour(POSITION_BLEND, POSITION_KEY);
+        assert!(!rig.has_behaviour(ORBIT, 0));
+        assert!(rig.is_position_blending());
+        // The field of view's own kind replaces itself, and nothing else of key 3 exists.
+        rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
+        assert_eq!(rig.behaviours().iter().filter(|b| b.kind == SCALAR_BLEND).count(), 1);
+        // A look-at (mask 2) next to the rotation blend (2) under key 0 is a different key, so both stay.
+        rig.add_behaviour(ROTATION_BLEND, 0);
+        assert!(rig.has_behaviour(LOOK_AT, LOOK_AT_KEY) && rig.has_behaviour(ROTATION_BLEND, 0));
+        rig.remove_behaviour(LOOK_AT, LOOK_AT_KEY);
+        assert!(!rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
+        rig.release_all_behaviours();
+        assert!(rig.behaviours().is_empty());
+    }
+
+    #[test]
+    fn a_look_at_with_nothing_to_look_at_is_removed() {
+        let mut rig = Rig::default();
+        rig.start_look_at(7, [0.0, 0.0, 1.0, 0.0], None);
+        let Some(Behaviour {
+            data: Data::LookAt(look),
+            ..
+        }) = rig.find_behaviour(LOOK_AT, LOOK_AT_KEY).copied()
+        else {
+            panic!("no look-at");
+        };
+        assert_eq!((look.object, look.offset[2]), (7, 1.0));
+        rig.start_look_at(u32::MAX, [0.0; 4], None);
+        assert!(!rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
+    }
+
+    #[test]
+    fn a_position_with_no_seconds_is_set_at_once_and_one_with_seconds_blends() {
+        let mut rig = Rig::default();
+        rig.set_position([1.0, 2.0, 3.0, 0.0], 0.0, 0);
+        assert_eq!(rig.place, [1.0, 2.0, 3.0, 0.0]);
+        assert!(!rig.is_position_blending());
+        // A move to where it already is blends nothing.
+        rig.set_position([1.0, 2.0, 3.0, 0.0], 2.0, 0);
+        assert!(!rig.is_position_blending());
+        rig.set_position([3.0, 2.0, 3.0, 0.0], 2.0, 0);
+        assert!(rig.is_position_blending());
+        // Linear: after 1 s of 2, half way (frames of 0.1 s).
+        for _ in 0..10 {
+            rig.update_blends(0.1);
+        }
+        assert!((rig.place[0] - 2.0).abs() < 1e-3, "{:?}", rig.place);
+        for _ in 0..11 {
+            rig.update_blends(0.1);
+        }
+        assert_eq!(rig.place, [3.0, 2.0, 3.0, 0.0]);
+        assert!(!rig.is_position_blending());
+    }
+
+    #[test]
+    fn the_field_of_view_blends_by_its_ease_and_ends_on_the_target() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(30.0, 1.0, 1);
+        assert!(rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
+        // A quarter of a second in, the sine ease has covered 14.6 % of the way.
+        for _ in 0..25 {
+            rig.update_blends(0.01);
+        }
+        assert!((rig.fov - (60.0 - 30.0 * 0.146_446_6)).abs() < 0.1, "{}", rig.fov);
+        for _ in 0..100 {
+            rig.update_blends(0.1);
+        }
+        assert_eq!(rig.fov, 30.0);
+        assert!(!rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
+        // No seconds: at once, and a blend under way is dropped.
+        rig.set_fov(10.0, 5.0, 0);
+        rig.set_fov(45.0, 0.0, 0);
+        assert_eq!(rig.fov, 45.0);
+        assert!(!rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
+    }
+
+    #[test]
+    fn an_orientation_turns_at_once_with_no_rate_and_by_slerp_otherwise() {
+        let mut rig = Rig::default();
+        let turned = Quat::from_rotation_z(1.0);
+        rig.set_orientation(turned, 0.0, true);
+        assert_eq!(rig.orientation, turned);
+        assert!(!rig.has_behaviour(ROTATION_BLEND, 0));
+        // Over 1 s: the middle is the slerp's half (the sine table is 0.5 at 0.5).
+        let back = Quat::IDENTITY;
+        rig.set_orientation(back, 1.0, true);
+        for _ in 0..50 {
+            rig.update_blends(0.01);
+        }
+        let half = turned.slerp(back, 0.5);
+        assert!((rig.orientation.dot(half)).abs() > 0.999_99);
+        for _ in 0..60 {
+            rig.update_blends(0.01);
+        }
+        assert_eq!(rig.orientation, back);
+        assert!(!rig.has_behaviour(ROTATION_BLEND, 0));
+    }
+
+    #[test]
+    fn a_rate_in_degrees_covers_the_angle_in_the_time_it_implies() {
+        let mut rig = Rig::default();
+        let to = Quat::from_rotation_z(0.5);
+        rig.set_orientation(to, 100.0, false);
+        let Some(Behaviour {
+            data: Data::Rotation { angle, .. },
+            ..
+        }) = rig.find_behaviour(ROTATION_BLEND, 0).copied()
+        else {
+            panic!()
+        };
+        // The exe's angle: acos(dot) x 57.29582, which is half the turn in degrees (cos of half the 0.5 rad).
+        assert!((angle - (0.25f32).cos().acos() * 57.295_826).abs() < 1e-3);
+        let seconds = angle / 100.0;
+        let mut t = 0.0;
+        while rig.has_behaviour(ROTATION_BLEND, 0) {
+            rig.update_blends(0.01);
+            t += 0.01;
+            assert!(t < seconds + 0.05);
+        }
+        assert!(t > seconds - 0.05);
+    }
+}

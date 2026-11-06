@@ -21,6 +21,7 @@ pub mod cast;
 
 pub mod animation;
 pub mod camera;
+pub mod camera_rig;
 pub mod chanters;
 pub mod chargen;
 mod combat;

@@ -30,10 +30,9 @@ pub const IDLE_TURN: f32 = 90.0;
 /// A length above this runs (0x007636A0's test of +0x20).
 pub const RUN_LENGTH: f32 = 0.95;
 
-/// An angle wrapped into -180 to 180 degrees (`Angle::Wrap`).
+/// An angle wrapped into -180 to 180 degrees (`Angle::Wrap` 0x004EDD70, core's `wrap_degrees`: -180 stays -180).
 pub fn wrap(angle: f32) -> f32 {
-    let a = angle.rem_euclid(360.0);
-    if a > 180.0 { a - 360.0 } else { a }
+    paragon_core::wrap_degrees(angle, -180.0, 180.0)
 }
 
 /// The engine's angle of a direction, degrees (`Vector::ToAngle` 0x004EE570): 0 along +y, counter-clockwise.
@@ -536,6 +535,9 @@ mod tests {
         assert!((to_angle(Vec2::X) + 90.0).abs() < 1e-4);
         assert!((from_angle(90.0) - Vec2::NEG_X).length() < 1e-5);
         assert!((wrap(270.0) + 90.0).abs() < 1e-4);
+        // Angle::Wrap keeps the range's ends: -180 stays -180 (rem_euclid turned it into +180).
+        assert_eq!(wrap(-180.0), -180.0);
+        assert_eq!(wrap(180.0), 180.0);
     }
 
     #[test]
