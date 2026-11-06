@@ -66,6 +66,9 @@ pub struct PointerOverGui {
     /// The interface's default cursor (`GUISystem` +0x104, set each frame by `ScaleformManager::Update` 0x00516760;
     /// cursor.rs `interface_default`); empty until the interface has set one, which reads as "standard".
     pub cursor: String,
+    /// The cursors the movies asked for with `SetCursorMessage` since the last frame, in order (`GUISystem::SetCursor` 0x00523960,
+    /// reached by the message's handler 0x00523940); an empty name is the interface's own.
+    pub asked: Vec<String>,
 }
 
 /// Present when the game's own HUD movies are played: the placeholder below is not drawn.

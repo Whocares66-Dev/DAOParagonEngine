@@ -34,7 +34,11 @@ use paragon_core::cast::{
     cast_end_row, cast_impacts, conjure_loop_from, plan_aimed,
 };
 use paragon_core::swing::{AIM, AIM_LOOP, FIRE, NO_SPACE, WITHDRAW};
-use paragon_core::{ATTACK, CommandData, SUCCESSFUL, USE_ABILITY, World};
+use paragon_core::{
+    ATTACK, CommandData, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT,
+    SUBACTION_APPROACH_POINT, SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING, SUBACTION_TURN_OBJECT,
+    SUBACTION_TURN_POINT, SUCCESSFUL, USE_ABILITY, World,
+};
 use std::time::Duration;
 
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
@@ -137,6 +141,9 @@ pub struct Casting {
     walked_off: bool,
     /// The turn to face the target (sub-action 39, 0x007A51F0) has begun: the arrival is not asked again.
     turning: bool,
+    /// The approach's and the turn's sub-actions have had their first step (their `begin` on the progress record is once).
+    approach_begun: bool,
+    turn_begun: bool,
     /// The walk into range, the same as an attack's (approach.rs); its timeout is the command's float 5 ([`approach_timeout`]).
     approach: Approach,
     phase: CastPhase,
@@ -172,7 +179,8 @@ impl CastPhase {
     /// The phase with its animation's event times `lost` seconds later (the aim's wait and the phases' ends are sub-actions').
     fn postponed(self, lost: f32) -> Self {
         match self {
-            Self::Conjure { until, loop_from } => Self::Conjure {
+            Self::Conjure { from, until, loop_from } => Self::Conjure {
+                from,
                 until,
                 loop_from: loop_from.map(|(at, row)| (at + lost, row)),
             },
@@ -241,6 +249,8 @@ enum CastPhase {
     Approach,
     /// The conjure, until when, and when its loop clip takes over from its start.
     Conjure {
+        /// When the conjure sub-action began, for its progress bar (`CSSubActionHandler::StoreProgress` 0x007A3130).
+        from: f32,
         until: f32,
         loop_from: Option<(f32, i32)>,
     },
@@ -547,6 +557,8 @@ impl Abilities<'_> {
             stance,
             walked_off: false,
             turning: false,
+            approach_begun: false,
+            turn_begun: false,
             approach: Approach::new(now, approach_timeout(command)),
             phase: CastPhase::Approach,
             away: paragon_core::scene_away(&self.world.0, object),
@@ -753,15 +765,28 @@ impl Abilities<'_> {
                 }
                 self.cast_clip(object, state, body, 0.0)
             }
-            CastPhase::Conjure { until, loop_from } => {
+            CastPhase::Conjure { from, until, loop_from } => {
                 if let Some((from, row)) = loop_from
                     && now >= from
                 {
                     if let Some((node, _)) = body.clip(row) {
                         body.play_with(node, true, TRANSITION_BLEND);
                     }
-                    state.phase = CastPhase::Conjure { until, loop_from: None };
+                    state.phase = CastPhase::Conjure {
+                        from,
+                        until,
+                        loop_from: None,
+                    };
                 }
+                // The conjure's step stores its progress (`CSSubActionHandler::Execute` 0x007A7300 -> `StoreProgress`): its time
+                // over its length going on, full when it answers done.
+                // Milliseconds: the sub-action record's elapsed (+0xC, field 0x415E) and length (+0x14, 0x4160) are in ms
+                // (`SubAction::Read` 0x00744FC0; DAOLib dev/SAVES.md), which `StoreProgress` 0x007A3130 divides.
+                let length = ((until - from) * 1000.0).round() as i32;
+                // The elapsed ms, never past the length.
+                let spent = (((now - from) * 1000.0).round() as i32).min(length); // record +0xC, `SubAction::Read` 0x00744FC0
+                let result = i32::from(now >= until);
+                self.progress_end(object, SUBACTION_CONJURE, spent, length, result);
                 if now < until {
                     return (Some(state), None);
                 }
@@ -815,6 +840,21 @@ impl Abilities<'_> {
             return (None, None);
         };
         state.seen = there;
+        // The approach's sub-action takes its first step (`CSSubActionHandler::Execute` 0x007A7300 begins every sub-action's
+        // progress): 4 for a melee use, 15 for another object, 14 for a point; none for the user itself.
+        if !state.approach_begun {
+            state.approach_begun = true;
+            if state.target != object {
+                let kind = if state.melee {
+                    SUBACTION_APPROACH_MELEE
+                } else if state.target == paragon_core::OBJECT_INVALID {
+                    SUBACTION_APPROACH_POINT
+                } else {
+                    SUBACTION_APPROACH_OBJECT
+                };
+                self.progress_begin(object, kind);
+            }
+        }
         let here = body.at.translation;
         let stop_left = super::approach::stop_left(
             self.install,
@@ -940,6 +980,15 @@ impl Abilities<'_> {
         }
         // In range: stop, turn to face the target, and ask the scripts.
         body.stand();
+        if !state.turn_begun {
+            state.turn_begun = true;
+            let kind = if state.target == paragon_core::OBJECT_INVALID {
+                SUBACTION_TURN_POINT
+            } else {
+                SUBACTION_TURN_OBJECT
+            };
+            self.progress_begin(object, kind);
+        }
         // The turn (sub-action 39 for an object target, 40 for a point: `CSSubActionHandler::TurnToward` 0x007A51F0): within a
         // degree nothing to do; else `SetDesiredFacing` gives the movement controller its state 4 (movement/walk.rs: out of
         // the first 30 degrees its turn clip, 59 or 61, at 120 degrees a second, 240 with the combat flag, else the fast turn),
@@ -983,6 +1032,8 @@ impl Abilities<'_> {
         }
         body.face(goal);
         let mana = current_of(&self.world.0, object, 8);
+        // Sub-action 50's first step begins its progress before the handler runs (`Execute` 0x007A7300), refused or not.
+        self.progress_begin(object, SUBACTION_PENDING);
         let pending = self.with(|f| paragon_core::ability_pending(f, object, ability, target, state.item, point));
         if let Err(status) = pending {
             self.say(format!(
@@ -994,6 +1045,8 @@ impl Abilities<'_> {
         self.say(format!(
             "{now:.2} s: object {object}: COMMAND_PENDING allows ability {ability} (mana {mana:?})"
         ));
+        // `UseAbilityPending` (0x007A83F0) clears the creature's progress record once it has queued the conjure and the use.
+        paragon_core::cast::sub_action_pending_done(&mut self.world.0, object);
         // The conjure: its start clip, then its loop clip `loops` times.
         let start = body.clip(state.row.conjure_anim);
         let looped = state.loop_anim.and_then(|r| body.clip(r));
@@ -1040,13 +1093,30 @@ impl Abilities<'_> {
             self.say(format!(
                 "{now:.2} s: object {object} conjures ability {ability} for {seconds:.2} s"
             ));
+            // The sub-action record's length is in ms (+0x14, field 0x4160, `SubAction::Read` 0x00744FC0).
+            let length = (seconds * 1000.0).round() as i32;
+            self.progress_begin(object, SUBACTION_CONJURE);
+            self.progress_end(object, SUBACTION_CONJURE, 0, length, 0);
             state.phase = CastPhase::Conjure {
+                from: now,
                 until: now + seconds,
                 loop_from,
             };
             return (Some(state), None);
         }
         self.cast(object, state, body)
+    }
+
+    /// A sub-action of this creature's use begins its first step: the progress record taken or held (`CSSubActionHandler::Execute`
+    /// 0x007A7300, [`paragon_core::cast::sub_action_begin`]): every sub-action of the use does, whatever its kind; the dispatch has no
+    /// list of kinds for the begin, only for the end's `StoreProgress`.
+    fn progress_begin(&mut self, object: u32, kind: u32) {
+        paragon_core::cast::sub_action_begin(&mut self.world.0, object, kind, 0);
+    }
+
+    /// After a step ([`paragon_core::cast::sub_action_end`]).
+    fn progress_end(&mut self, object: u32, kind: u32, spent_ms: i32, length_ms: i32, result: i32) {
+        paragon_core::cast::sub_action_end(&mut self.world.0, object, kind, spent_ms, length_ms, result);
     }
 
     /// Sub-action 8: ABILITY_CAST_START, then the cast clip played (or none, the impact at once).
@@ -1059,6 +1129,7 @@ impl Abilities<'_> {
         let now = self.now;
         let (ability, target, point) = (state.ability, state.target, state.point.to_array());
         let mana = current_of(&self.world.0, object, 8);
+        self.progress_begin(object, SUBACTION_CAST);
         // Sub-action 8's checks before CAST_START (0x007A7440; DAOLib 5996ac5 dev/ABILITIES.md, "The instant impact with
         // CastAnim 0 and the other answers of sub-action 8"): a `Range` 0 ability at another object fails with -1 where
         // that object is a creature out of striking reach (`CCCreature::InStrikingReach` 0x006A3DC0; the ring is not
@@ -1109,6 +1180,8 @@ impl Abilities<'_> {
     ) -> (Option<Casting>, Option<Projectile>) {
         let now = self.now;
         let ability = state.ability;
+        // The stance's and the cast clip's sub-actions (37) begin here, as do the aim's.
+        self.progress_begin(object, SUBACTION_ANIMATION);
         if state.row.flags & 1 != 0
             && let Some((aim, aim_length)) = body.clip(AIM)
         {
@@ -1772,6 +1845,8 @@ mod cast_end_tests {
             stance: None,
             walked_off: false,
             turning: false,
+            approach_begun: false,
+            turn_begun: false,
             approach: Approach::default(),
             away: 0.0,
             // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).

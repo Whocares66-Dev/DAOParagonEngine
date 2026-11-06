@@ -41,6 +41,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
+use paragon_core::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
 use paragon_core::{FloatyRequest, GameMode, ObjectType};
 use paragon_gui::player::ExternalValue;
 use std::collections::{BTreeMap, HashMap};
@@ -52,6 +53,7 @@ pub(crate) enum Kind {
     Stats = 1,
     Message = 2,
     Icon = 3,
+    ActionBar = 4, // `IsKind` 0x00764640; `UpdateInteractionMarker` 0x006A52C0 adds it (AddFloaty call 0x006A53BA)
     Offscreen = 5,
 }
 
@@ -143,6 +145,8 @@ pub(crate) trait Scene {
     /// The owner's arrow (0x00765210): none for an owner not a creature; else its type (0 a party member, 1 another),
     /// whether it shows and its screen place.
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))>;
+    /// The owner's sub-action progress (creature +0xB64), a zeroed record for none.
+    fn progress(&self, owner: u32) -> SubActionProgress;
 }
 
 /// One floaty: the object's fields the layer and the movie use (`Floaty::Init` 0x00764580, `Update` 0x00764820).
@@ -169,6 +173,8 @@ struct Floaty {
     sent: [i32; 4],
     /// An arrow's last place sent (+0x50, +0x54).
     arrow: (i32, i32),
+    /// An action bar's last value and held byte sent (+0x50, +0x54: `ActionBarFloaty::Init` 0x00764AE0).
+    bar: ActionBarSent,
 }
 
 impl Floaty {
@@ -189,6 +195,7 @@ impl Floaty {
             style: 0,
             sent: [0; 4],
             arrow: (0, 0),
+            bar: ActionBarSent::default(),
         }
     }
 
@@ -236,6 +243,9 @@ pub(crate) struct Batch {
     offscreen_ys: Vec<i32>,
     /// `FloatyLayer.DisplayStatusMessage(text, colour)` (0x0063C260), in order.
     pub(crate) status: Vec<(String, u32)>,
+    /// `FloatyLayer.UpdateActionBarFloatyData(id, value, held)` (`ActionBarFloaty::Update` 0x00764B20): a direct call from the
+    /// floaty's own update, so made before the frame's arrays are set.
+    pub(crate) bars: Vec<(u32, f32, bool)>,
 }
 
 impl Batch {
@@ -274,7 +284,8 @@ impl Batch {
             offscreen_types,
             offscreen_xs,
             offscreen_ys,
-            status
+            status,
+            bars
         );
     }
 
@@ -377,6 +388,17 @@ impl Batch {
     /// The batch given to the movie: the arrays, then `FloatyLayer.ProcessBatchUpdates()` once if any was set (0x0063F96B),
     /// and the status lines' calls (0x0063C260: a string and the colour as an unsigned number).
     pub(crate) fn deliver(self, gui: &mut paragon_gui::player::Gui) {
+        for (id, value, held) in &self.bars {
+            gui.invoke(
+                "FloatyLayer",
+                "UpdateActionBarFloatyData",
+                &[
+                    ExternalValue::Number(f64::from(*id)),
+                    ExternalValue::Number(f64::from(*value)),
+                    ExternalValue::Bool(*held),
+                ],
+            );
+        }
         let arrays = self.arrays();
         let any = !arrays.is_empty();
         for (path, value) in arrays {
@@ -406,6 +428,8 @@ pub(crate) struct FloatyLayer {
     batch: Batch,
     stats: HashMap<u32, u32>,
     arrows: HashMap<u32, u32>,
+    /// Each creature's action bar floaty (+0xC68), made once its progress shows and kept till the creature goes.
+    bars: HashMap<u32, u32>,
     /// The plot icon each object was last given (`UpdatePlotMarker`), and the area they were given in.
     plot: HashMap<u32, String>,
     plot_area: Option<u32>,
@@ -447,6 +471,7 @@ impl FloatyLayer {
         }
         self.stats.remove(&owner);
         self.arrows.remove(&owner);
+        self.bars.remove(&owner);
         self.plot.remove(&owner);
     }
 
@@ -546,6 +571,15 @@ impl FloatyLayer {
         }
     }
 
+    /// The action bar floaty `UpdateInteractionMarker` (0x006A52C0) adds once a creature's progress shows (`wants_action_bar`),
+    /// +0xC68, kept till the creature goes (`~CCCreature` 0x006BB4B5).
+    fn ensure_bar(&mut self, owner: u32) {
+        if !self.bars.contains_key(&owner) {
+            let id = self.add(owner, Kind::ActionBar);
+            self.bars.insert(owner, id);
+        }
+    }
+
     /// `CreateOffscreenIndicatorFloaty` / `DestroyOffscreenIndicatorFloaty` (0x0069E490, 0x0069E4C0), from `CCParty::Add`
     /// and `Remove`.
     fn set_arrow(&mut self, owner: u32, on: bool) {
@@ -612,6 +646,11 @@ impl FloatyLayer {
         } else if f.shown {
             f.shown = false;
             batch.hide_ids.push(id);
+        }
+        if f.kind == Kind::ActionBar
+            && let Some((value, held)) = f.bar.update(&scene.progress(f.owner))
+        {
+            batch.bars.push((id, value, held));
         }
         if f.kind == Kind::Stats {
             let s = scene.stats(f.owner);
@@ -858,6 +897,10 @@ impl Scene for Frame<'_> {
             total: paragon_core::property(self.w, owner, 7, 1) as i32,
             rank: o.state.get("rank").copied().unwrap_or(0),
         }
+    }
+
+    fn progress(&self, owner: u32) -> SubActionProgress {
+        self.w.get(owner).map(|o| o.progress).unwrap_or_default()
     }
 
     fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
@@ -1125,6 +1168,10 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
             };
             layer.set_stats(id, stats);
         }
+        // The action bar, past the stats part whatever its answer (0x006A5374).
+        if o.kind == ObjectType::Creature && explore && wants_action_bar(&o.progress) {
+            layer.ensure_bar(id);
+        }
         // The plot icon.
         let icon = if in_world && plot_assist && !f.members.contains(&id) {
             let destination = w
@@ -1242,6 +1289,13 @@ mod tests {
         fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
             Some((1, true, (-5, 300)))
         }
+        fn progress(&self, _owner: u32) -> SubActionProgress {
+            SubActionProgress {
+                kind: 7,
+                value: 0.5,
+                held: false,
+            }
+        }
     }
 
     /// 0x0063BFA0: full size to 5 m, two thirds from 30 m, linear between; the alpha always 1 (0x0063C020).
@@ -1303,6 +1357,27 @@ mod tests {
         layer.pass(100.0, &Still { shows: true });
         assert!(layer.floaties.contains_key(&bark));
         assert!(!layer.floaties.values().any(|f| f.owner == 1), "the timed ones ran out");
+    }
+
+    /// 0x006A52C0, 0x00764B20: a creature's action bar is one floaty for its life, and its movie is told the progress when the
+    /// frame's update finds it changed, not the frame the floaty is made.
+    #[test]
+    fn an_action_bar_is_one_floaty_and_sends_its_progress_once() {
+        let mut layer = FloatyLayer::default();
+        layer.ensure_bar(7);
+        layer.ensure_bar(7);
+        assert_eq!(layer.floaties.values().filter(|f| f.kind == Kind::ActionBar).count(), 1);
+        assert!(
+            layer.pass(0.1, &Still { shows: true }).bars.is_empty(),
+            "not the frame it is made"
+        );
+        let first = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(first.bars.len(), 1);
+        assert_eq!((first.bars[0].1, first.bars[0].2), (0.5, false));
+        assert!(
+            layer.pass(0.1, &Still { shows: true }).bars.is_empty(),
+            "nothing changed"
+        );
     }
 
     /// 0x00764E40: the stats sent once, then again only when a number changes; off screen it is hidden, not removed.

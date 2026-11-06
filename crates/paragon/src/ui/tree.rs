@@ -291,6 +291,8 @@ pub struct Tree {
     pub journal_scene: crate::ui::journal::Scene,
     /// `GUIBookback`'s two switches ([`BookBack`]).
     pub bookback: BookBack,
+    /// The cursor names `SetCursorMessage`s asked for, till the frame's cursor takes them (`PointerOverGui::asked`).
+    pub cursor_asks: Vec<String>,
     /// The interface's external drag (`StartDragging`/`StopDragging`), `GUI.Dragging`.
     pub drag: ExternalDrag,
     /// A `SetFullScreenGUI` asked during a conversation or a cutscene, kept until the mode is over (the controller keeps the
@@ -646,7 +648,9 @@ impl Tree {
             "GUI" if rest.first() == Some(&"SelectedChar") => self.selected_member(&rest[1..]),
             "GUI" => match rest {
                 ["Dragging"] => Some(u8::from(self.drag.active).to_string()),
-                ["GuiHighlights", _, _] | ["DragData", ..] => Some("0".into()),
+                ["GuiHighlights", _, _] => Some("0".into()),
+                // `DragData::DragData` (0x0060DD80): the fields as the constructor leaves them.
+                ["DragData", field] => paragon_core::views::drag_data_default(field).map(Into::into),
                 // The book the screens are read in, drawn behind and over them while one is up.
                 ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
                 _ => None,

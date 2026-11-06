@@ -139,6 +139,15 @@ pub const SUBACTION_ANIMATION: u32 = 37;
 /// The swing (1), the conjure (7) and the move through points (52).
 pub const SUBACTION_SWING: u32 = 1;
 pub const SUBACTION_CONJURE: u32 = 7;
+/// An ability's approach: to the target's melee ring (4, `Range` 0), to within range of an object (15) or of a point (14)
+/// (0x00743F50, DAOLib dev/ABILITIES.md), and the turn after it, toward an object (39) or a point (40).
+pub const SUBACTION_APPROACH_MELEE: u32 = 4;
+pub const SUBACTION_APPROACH_OBJECT: u32 = 15;
+pub const SUBACTION_APPROACH_POINT: u32 = 14;
+pub const SUBACTION_TURN_OBJECT: u32 = 39;
+pub const SUBACTION_TURN_POINT: u32 = 40;
+/// The ability's cast (ABILITY_CAST_START and the impact, `UseAbility` 0x007A7440).
+pub const SUBACTION_CAST: u32 = 8;
 pub const SUBACTION_MOVE_POINTS: u32 = 52;
 pub const SUBACTION_PENDING: u32 = 50;
 /// ExecuteEffect's, which shows a creature's top effect (0x007AAC10).

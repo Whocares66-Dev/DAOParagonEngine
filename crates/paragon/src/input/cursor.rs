@@ -355,7 +355,7 @@ fn choose(
     time: Res<Time>,
     mut idle: Local<Idle>,
     under: Res<UnderCursor>,
-    over: Res<crate::ui::hud::PointerOverGui>,
+    mut over: ResMut<crate::ui::hud::PointerOverGui>,
     buttons: Res<crate::input::controls::MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
     inputs: Res<crate::input::Inputs>,
@@ -420,25 +420,34 @@ fn choose(
         // `GameMode::UpdateCursorShape` (0x00694800), the other modes': the empty name.
         Some(Request::Interface)
     };
-    let Some(request) = request else { return };
-    let name = match request {
-        Request::Name(name) => name,
-        Request::Interface if over.cursor.is_empty() => STANDARD.to_owned(),
-        Request::Interface => over.cursor.clone(),
-    };
-    if name == cursors.current {
-        return;
-    }
-    let Some(image) = cursors.by_name.get(&name.to_ascii_lowercase()).cloned() else {
-        // A name with no cursor (a table's empty cell): the set passes over a null handle, leaving the last.
-        return;
-    };
-    debug!("cursor {name}");
-    cursors.current = name;
-    for (window, _) in &windows {
-        commands
-            .entity(window)
-            .insert(CursorIcon::Custom(CustomCursor::Image(image.clone())));
+    // The movies' `SetCursorMessage`s (0x00523940 -> `SetCursor`) were handled as they were sent, before the mode's own ask.
+    let asked = std::mem::take(&mut over.asked).into_iter().map(|name| {
+        if name.is_empty() {
+            Request::Interface
+        } else {
+            Request::Name(name)
+        }
+    });
+    for request in asked.chain(request) {
+        let name = match request {
+            Request::Name(name) => name,
+            Request::Interface if over.cursor.is_empty() => STANDARD.to_owned(),
+            Request::Interface => over.cursor.clone(),
+        };
+        if name == cursors.current {
+            continue;
+        }
+        let Some(image) = cursors.by_name.get(&name.to_ascii_lowercase()).cloned() else {
+            // A name with no cursor (a table's empty cell): the set passes over a null handle, leaving the last.
+            continue;
+        };
+        debug!("cursor {name}");
+        cursors.current = name;
+        for (window, _) in &windows {
+            commands
+                .entity(window)
+                .insert(CursorIcon::Custom(CustomCursor::Image(image.clone())));
+        }
     }
 }
 

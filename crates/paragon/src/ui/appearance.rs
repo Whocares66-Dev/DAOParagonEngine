@@ -72,7 +72,8 @@ pub fn sliders(
     name: &dyn Fn(u32) -> String,
 ) -> Vec<Slider> {
     let rg = race_gender(race, gender);
-    let male = gender != 2;
+    // `GetGender() == 1` (0x007FDCA0's test).
+    let male = gender == 1;
     // A beard where the race and gender's beards list has more than its empty first entry (inferred: the engine's test of
     // "the race has beards" is not read); the stubble for a male not an elf (racial type 2; DAOLib dev/CHARGEN.md).
     let beards = male && config.list("beards", rg).len() > 1;
@@ -427,7 +428,7 @@ const HERO_MORPH_NAME: &str = "Head_Morph";
 /// morph file the engine keeps in the hero and its saves.
 pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), String> {
     let rg = race_gender(head.race, head.gender);
-    let male = head.gender != 2;
+    let male = head.gender == 1;
     let config = head.config;
     let mut p = HeadPreset::parse(head.preset).map_err(|e| e.to_string())?;
     for edit in head.loaded {

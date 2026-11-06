@@ -227,6 +227,15 @@ impl SubActionProgress {
         }
     }
 
+    /// `CSSubActionHandler::UseAbilityPending` (0x007A83F0, sub-action 50) once it has queued sub-actions 7 and 8: the record is
+    /// zeroed, kind, value and held byte (0x007A8744 region: `*p = 0`, `SetValue(0.0)`, the byte at +0x14 = 0), whatever an earlier
+    /// use left on it.
+    pub fn clear(&mut self) {
+        self.kind = 0;
+        self.set(0.0);
+        self.held = false;
+    }
+
     /// `Execute` after a step, for the kinds that keep a bar: `CSSubActionHandler::StoreProgress` (0x007A3130), the sub-action's
     /// own progress (`SubAction::GetProgress` 0x00742160: time spent over its length, 1 for an untimed one) while it goes on
     /// (result 0), full when done (1), empty on any failure.
@@ -245,6 +254,65 @@ impl SubActionProgress {
             _ => 0.0,
         });
     }
+}
+
+/// `CSSubActionHandler::Execute` (0x007A7300) before a sub-action's step on a creature: its progress record taken or held
+/// ([`SubActionProgress::begin`]). `time_spent` is the sub-action's own (record +0xC); the host calls it as each sub-action of a
+/// cast starts, with 0. A creature that is gone has no record (the handler's `GetOrCreateSubActionProgress` answers a creature's).
+pub fn sub_action_begin(world: &mut World, creature: u32, kind: u32, time_spent: i32) {
+    if let Some(o) = world.get_mut(creature) {
+        o.progress.begin(kind, time_spent);
+    }
+}
+
+/// `Execute` after a step ([`SubActionProgress::end`]): the handler's answer `result` (0 going on, 1 done, anything else a
+/// failure) stored for the kinds that keep a bar.
+pub fn sub_action_end(world: &mut World, creature: u32, kind: u32, spent_ms: i32, length_ms: i32, result: i32) {
+    if let Some(o) = world.get_mut(creature) {
+        o.progress.end(kind, spent_ms, length_ms, result);
+    }
+}
+
+/// `UseAbilityPending` (0x007A83F0) done on a creature: its progress record cleared ([`SubActionProgress::clear`]).
+pub fn sub_action_pending_done(world: &mut World, creature: u32) {
+    if let Some(o) = world.get_mut(creature) {
+        o.progress.clear();
+    }
+}
+
+/// What an `ActionBarFloaty` has last sent its movie (`ActionBarFloaty::Init` 0x00764AE0: the value -1.0 and the held byte 0, so
+/// the first update always sends).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActionBarSent {
+    pub value: f32,
+    pub held: bool,
+}
+
+impl Default for ActionBarSent {
+    fn default() -> Self {
+        Self {
+            value: -1.0,
+            held: false,
+        }
+    }
+}
+
+impl ActionBarSent {
+    /// `ActionBarFloaty::Update` (0x00764B20) past the base update: the owner's progress compared with what was last sent; when
+    /// either the value or the held byte differs, the arguments of `FloatyLayer.UpdateActionBarFloatyData(id, value, held)`
+    /// (the id is the caller's). Both are remembered either way.
+    pub fn update(&mut self, progress: &SubActionProgress) -> Option<(f32, bool)> {
+        let changed = self.value != progress.value || self.held != progress.held;
+        self.value = progress.value;
+        self.held = progress.held;
+        changed.then_some((progress.value, progress.held))
+    }
+}
+
+/// Whether a creature gets an action-bar floaty (`CCCreature::UpdateInteractionMarker` 0x006A52C0, past its stats part): its
+/// progress value is not 0 or its held byte is set. Once made the floaty stays until the creature goes (`~CCCreature` 0x006BB4B5).
+pub fn wants_action_bar(progress: &SubActionProgress) -> bool {
+    progress.value != 0.0 || progress.held
 }
 
 #[cfg(test)]
@@ -372,5 +440,60 @@ mod tests {
         assert_eq!(bar.value, 1.0);
         bar.end(crate::commands::SUBACTION_CONJURE, 0, 1000, -1);
         assert_eq!(bar.value, 0.0);
+    }
+
+    /// The action-bar floaty tells its movie only when the bar changed, first of all at once (`ActionBarFloaty::Update` 0x00764B20,
+    /// `Init` 0x00764AE0's -1.0), and a creature is given one only once it has a bar to show (`UpdateInteractionMarker` 0x006A52C0).
+    #[test]
+    fn the_action_bar_floaty_sends_changes_only() {
+        let mut bar = SubActionProgress::default();
+        let mut sent = ActionBarSent::default();
+        assert!(!wants_action_bar(&bar));
+        assert_eq!(sent.update(&bar), Some((0.0, false)), "the first update always sends");
+        assert_eq!(sent.update(&bar), None);
+        bar.begin(crate::commands::SUBACTION_CONJURE, 0);
+        bar.end(crate::commands::SUBACTION_CONJURE, 250, 1000, 0);
+        assert!(wants_action_bar(&bar));
+        assert_eq!(sent.update(&bar), Some((0.25, false)));
+        assert_eq!(sent.update(&bar), None);
+        bar.begin(crate::commands::SUBACTION_ANIMATION, 0);
+        assert_eq!(
+            sent.update(&bar),
+            Some((0.25, true)),
+            "a held bar is sent though its value stood"
+        );
+    }
+
+    /// A bar an earlier use left partway, or held, is cleared once the next use's pending step has passed (0x007A83F0), so the
+    /// conjure that follows takes it from empty and an interrupted bar does not show on the next use.
+    #[test]
+    fn a_new_use_clears_a_bar_left_partway() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        sub_action_begin(&mut w, c, crate::commands::SUBACTION_CONJURE, 0);
+        sub_action_end(&mut w, c, crate::commands::SUBACTION_CONJURE, 400, 1000, 0);
+        sub_action_begin(&mut w, c, crate::commands::SUBACTION_PENDING, 0);
+        assert!(
+            w.get(c).unwrap().progress.held,
+            "the pending step finds the old bar partway"
+        );
+        sub_action_pending_done(&mut w, c);
+        assert_eq!(w.get(c).unwrap().progress, SubActionProgress::default());
+        sub_action_begin(&mut w, c, crate::commands::SUBACTION_CONJURE, 0);
+        assert!(!w.get(c).unwrap().progress.held);
+    }
+
+    /// A creature's record is its own: the conjure fills the caster's bar and no one else's.
+    #[test]
+    fn a_conjure_fills_the_casters_bar_only() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "", area, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", area, [1.0, 0.0, 0.0]);
+        sub_action_begin(&mut w, a, crate::commands::SUBACTION_CONJURE, 0);
+        sub_action_end(&mut w, a, crate::commands::SUBACTION_CONJURE, 500, 1000, 0);
+        assert_eq!(w.get(a).unwrap().progress.value, 0.5);
+        assert_eq!(w.get(b).unwrap().progress, SubActionProgress::default());
     }
 }

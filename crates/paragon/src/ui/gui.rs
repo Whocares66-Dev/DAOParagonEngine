@@ -3200,7 +3200,7 @@ fn drive(
     pointer_over.over = movies.0.iter().any(|m| m.over && m.gui.is_some());
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the pointer's.
     {
-        let t = tree.0.lock().unwrap();
+        let mut t = tree.0.lock().unwrap();
         let cursor_of = |m: &Movie| t.cursors.get(&m.name).map_or("standard", String::as_str).to_owned();
         let live = |m: &&Movie| m.gui.is_some();
         let capture = movies
@@ -3211,6 +3211,7 @@ fn drive(
             .map(cursor_of);
         let topmost = movies.0.iter().filter(live).rfind(|m| m.over).map(cursor_of);
         // `GUI.Dragging` (StartDraggingMessage 0x0060F3D0 sets it, StopDragging clears it).
+        pointer_over.asked.append(&mut t.cursor_asks);
         let kept = std::mem::take(&mut pointer_over.cursor);
         pointer_over.cursor =
             crate::input::cursor::interface_default(pointer_over.over, capture, topmost, t.drag.active, kept);
@@ -4764,6 +4765,11 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
     // `GUI.UpdateFloatyLayerStageSize <width> <height>`, the floaty movie's own message (0x00606840).
     if message.starts_with("GUI.UpdateFloatyLayerStageSize ") {
         crate::ui::floaty::stage_size(&mut tree.0.lock().unwrap(), message);
+        return true;
+    }
+    // `SetCursorMessage` (`GUISystem::HandleMessage_SetCursorMessage` 0x00523940): the name to `SetCursor`, the frame's cursor.
+    if let Some(name) = paragon_core::panels::messages::set_cursor_name(message) {
+        tree.0.lock().unwrap().cursor_asks.push(name);
         return true;
     }
     // `StartDragging` / `StopDragging` (DragonAgeGUISystem, 0x0060F3D0, 0x0060F5E0): `GUI.Dragging` set or cleared; the movies'

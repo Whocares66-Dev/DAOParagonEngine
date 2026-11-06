@@ -78,9 +78,11 @@ pub fn groups(name: &dyn Fn(u32) -> String) -> Vec<String> {
 }
 
 /// The config's race and gender index (core's RaceGender) of a race (1 dwarf, 2 elf, 3 human) and a gender (1 male, 2
-/// female).
+/// female): `GUIPaperdoll::GetRaceGenderIndex` (0x007FDCA0), for the racial type 1 dwarf 2 + female, 2 elf 4 + female, any
+/// other human 0 + female, where female is any gender but 1 (`GetGender() != 1`). `GetHeroRaceGenderIndex` (0x007FDCF0) is this
+/// for the paperdoll's hero (+0x58): the callers pass that creature's race and gender.
 pub fn race_gender(race: i32, gender: i32) -> u8 {
-    let female = u8::from(gender == 2);
+    let female = u8::from(gender != 1);
     match race {
         1 => 2 + female,
         2 => 4 + female,
@@ -538,6 +540,14 @@ pub fn read_back(rg: u8, models: &[(String, f32)]) -> Vec<(u8, f32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The index runs human, dwarf, elf, each male then female, and a gender that is not male is female (0x007FDCA0).
+    #[test]
+    fn the_race_and_gender_index_runs_human_dwarf_elf_male_first() {
+        let all = [(3, 1), (3, 2), (1, 1), (1, 2), (2, 1), (2, 2)];
+        assert_eq!(all.map(|(r, g)| race_gender(r, g)), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(race_gender(3, 0), 1);
+    }
 
     /// A morph slider's value made a weight and shown again is the value (0x007FEBB0 and 0x007FE9E0), for the signed, the
     /// inverted and the unsigned ones; a preset's pair reads back as its positive target less its negative.

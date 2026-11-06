@@ -184,9 +184,26 @@ pub fn from_values(values: &[Value]) -> Option<String> {
     Some(out)
 }
 
+/// A `SetCursorMessage` as the movies' text has it, its cursor name (`GUISystem::HandleMessage_SetCursorMessage` 0x00523940 hands the
+/// message's string, +4, to `GUISystem::SetCursor` 0x00523960): empty when the message carries none, which is the interface's own
+/// cursor. None for any other message.
+pub fn set_cursor_name(message: &str) -> Option<String> {
+    let (head, rest) = message.split_once(char::is_whitespace).unwrap_or((message, ""));
+    (find(head)?.name == "SetCursorMessage").then(|| rest.trim().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The message a movie sends to change the cursor carries the cursor's name and nothing else makes one.
+    #[test]
+    fn a_set_cursor_message_gives_its_name() {
+        assert_eq!(set_cursor_name("GUI.SetCursorMessage hand2").as_deref(), Some("hand2"));
+        assert_eq!(set_cursor_name("SetCursor standard").as_deref(), Some("standard"));
+        assert_eq!(set_cursor_name("GUI.SetCursorMessage").as_deref(), Some(""));
+        assert_eq!(set_cursor_name("GUI.StartDragging 1 2"), None);
+    }
 
     #[test]
     fn the_table_holds_forty_names_and_one_a_binding_may_make() {

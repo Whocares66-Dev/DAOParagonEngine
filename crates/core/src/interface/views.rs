@@ -527,7 +527,41 @@ impl ExternalDrag {
     }
 }
 
-/// `GUIBookback` (scene 0x3B; both false from the constructor 0x007178B0).
+/// `GUI.DragData`'s fields as the constructor leaves them (`DragData::DragData` 0x0060DD80, which names each attribute by the CRC of
+/// its name): the eight strings empty, the rest 0 or false. The movies fill them for the drag they begin; this is what a field
+/// holds before that. None for a name the object has no attribute under.
+pub fn drag_data_default(field: &str) -> Option<&'static str> {
+    // The string attributes `DragData::DragData` 0x0060DD80 makes, each from an empty wstring (0x0060DD80).
+    const STRINGS: [&str; 8] = [
+        "DragImage",
+        "ItemTag",
+        "RefTemplate",
+        "DragSource",
+        "OnPickupCallback",
+        "OnValidDropCallback",
+        "OnInvalidDropCallback",
+        "DragAbortAttribute",
+    ];
+    // The uint, int and bool attributes the same constructor 0x0060DD80 makes, from 0 or false.
+    const NUMBERS: [&str; 9] = [
+        "AbilityID",
+        "ObjectID",
+        "StackSize",
+        "InfiniteStock",
+        "OwnedByStore",
+        "OwnedByBook",
+        "OwnedByInventory",
+        "OwnedByQuickbar",
+        "Indestructible",
+    ];
+    if STRINGS.contains(&field) {
+        Some("")
+    } else {
+        NUMBERS.contains(&field).then_some("0")
+    }
+}
+
+/// `GUIBookback` (scene 0x3B; `SetShowBlack` 0x00716A00 and `SetShowContents` 0x00716A20 only set the two attributes below; both false from the constructor 0x007178B0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BookBack {
     /// `ShowContents` (+0xC0): 0 on a fresh show (0x007169D0), on the close (0x00717090) and when the book is hidden
@@ -665,6 +699,14 @@ impl ItemView {
 
 #[cfg(test)]
 mod tests {
+    /// A drag's fields read empty or zero until a movie fills them, as the constructor leaves them (0x0060DD80).
+    #[test]
+    fn a_drag_data_field_starts_empty_or_zero() {
+        assert_eq!(super::drag_data_default("ItemTag"), Some(""));
+        assert_eq!(super::drag_data_default("StackSize"), Some("0"));
+        assert_eq!(super::drag_data_default("NoSuchField"), None);
+    }
+
     use super::*;
 
     /// A float attribute reads as the engine's `stringstream << float` writes it (String::FromFloat 0x00458520): six
