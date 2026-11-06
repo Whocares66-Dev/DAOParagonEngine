@@ -52,7 +52,7 @@
 //     fronds' atlas, <level>_Diffuse.dds), [6] the billboards' (char*[8]).
 //
 // The file written (.ptree), little-endian, every field 4 bytes and every array padded to 4:
-//   "PTRE", u32 version (6)
+//   "PTRE", u32 version (7)
 //   f32[6] the tree's box (min x y z, max x y z), in the tree's space (Z up, the file's units)
 //   f32 the tree's size and its variance (GetTreeSize), which its levels of detail go by
 //   6 strings (u32 length, the bytes, padding): the branches' diffuse and normal maps, the
@@ -76,7 +76,10 @@
 //     (SLodValues, 0x24 bytes: i32 branch level, f32 its alpha, i32 frond level, f32 its alpha, i32[2] two
 //     leaf levels, f32[2] their alphas, f32 the billboard's fade), the alphas 84 (opaque) to 255
 //   u32 the tree's collision objects (GetNumCollisionObjects): the level's model puts a tree with any into the forest
-//     the roof fade hides (0x005CBDE0 at 0x005CC00B), and gives its model flag 0x40000000 (0x00533F0E)
+//     the roof fade hides (0x005CBDE0 at 0x005CC00B), and gives its model flag 0x40000000 (0x00533F0E);
+//     then each one (GetCollisionObject, as SpeedTreeInstance::CreatePhysicsActor 0x005313E0 reads them): u32 type
+//     (0 sphere, 1 capsule, 2 box), f32 position[3], f32 dimensions[3] (a sphere's radius, a capsule's radius and
+//     height, a box's three), f32 angles[3] (degrees; the engine's yaw, pitch and roll arguments, in this order)
 //
 // The levels of detail are the DLL's own: the engine asks GetLodValues each frame for each instance whose
 // level is above 0 (0x0052CD60, DAOLib dev/TREES.md 3), and the 64-bit Paragon cannot call it, so it is
@@ -105,6 +108,7 @@ using SetStatic = void(__cdecl *)(bool);
 using CurrentError = const char *(__cdecl *)();
 using GetLodValues = void(__thiscall *)(void *, void *, float);
 using Count = int(__thiscall *)(void *);
+using GetCollisionObject = void(__thiscall *)(void *, unsigned int, int &, float *, float *, float *);
 using GetLightParams = void(__thiscall *)(const void *, void *);
 
 // The DLL's functions the engine calls, by their mangled names.
@@ -129,6 +133,7 @@ struct SpeedTree
     Construct constructLodValues = nullptr;
     GetLodValues lodValues = nullptr;
     Count collisionObjects = nullptr;
+    GetCollisionObject collisionObject = nullptr;
     Construct constructLightParams = nullptr;
     GetLightParams lightParams = nullptr;
 
@@ -162,6 +167,7 @@ struct SpeedTree
         get(constructLodValues, "??0SLodValues@CSpeedTreeRT@@QAE@XZ");
         get(lodValues, "?GetLodValues@CSpeedTreeRT@@QAEXAAUSLodValues@1@M@Z");
         get(collisionObjects, "?GetNumCollisionObjects@CSpeedTreeRT@@QAEHXZ");
+        get(collisionObject, "?GetCollisionObject@CSpeedTreeRT@@QAEXIAAW4ECollisionObjectType@1@PAM11@Z");
         get(constructLightParams, "??0SLightShaderParams@CSpeedTreeRT@@QAE@XZ");
         get(lightParams, "?GetLightShaderParams@CSpeedTreeRT@@QBEXAAUSLightShaderParams@1@@Z");
         return missing.empty();
@@ -460,7 +466,7 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     st.dropToBillboard(true);
 
     out.Raw("PTRE", 4);
-    out.U32(6);
+    out.U32(7);
     float box[6] = {};
     st.box(tree, box);
     out.Raw(box, sizeof box);
@@ -502,7 +508,20 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     }
     // After the geometry, as the engine asks it per frame of a tree already made.
     WriteLods(st, tree, out);
-    out.U32(static_cast<uint32_t>(st.collisionObjects(tree)));
+    {
+        const int objects = st.collisionObjects(tree);
+        out.U32(static_cast<uint32_t>(objects));
+        for (int i = 0; i < objects; ++i)
+        {
+            int type = 0;
+            float position[3] = {}, dimensions[3] = {}, angles[3] = {};
+            st.collisionObject(tree, static_cast<unsigned int>(i), type, position, dimensions, angles);
+            out.U32(static_cast<uint32_t>(type));
+            out.F32(position[0]), out.F32(position[1]), out.F32(position[2]);
+            out.F32(dimensions[0]), out.F32(dimensions[1]), out.F32(dimensions[2]);
+            out.F32(angles[0]), out.F32(angles[1]), out.F32(angles[2]);
+        }
+    }
     // The DLL's objects are left for the process's end: their destructors are not needed.
     return true;
 }

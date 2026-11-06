@@ -2257,6 +2257,27 @@ extern "C"
     // hierarchy: each shape is taken in the frame of the model node it hangs under.
     int64_t dl_collision_add_prop(dl_collision *collision, const uint8_t *phy, size_t len, const uint8_t *mmh,
                                   size_t mmh_len, const float at[3], const float turn[4]);
+    // A SpeedTree collision object as the DLL gives it (CSpeedTreeRT::GetCollisionObject): kind 0 sphere, 1 capsule,
+    // 2 box; dimensions a sphere's radius, a capsule's radius and height, a box's three; angles in degrees.
+    typedef struct dl_tree_object
+    {
+        int32_t kind;
+        float position[3];
+        float dimensions[3];
+        float angles[3];
+    } dl_tree_object;
+    // One tree instance: its collision objects (not owned), its place, heading about z and scale.
+    typedef struct dl_tree_instance
+    {
+        const dl_tree_object *objects;
+        size_t count;
+        float at[3];
+        float yaw;
+        float scale;
+    } dl_tree_instance;
+    // Adds the static actors SpeedTreeInstance::CreatePhysicsActor (0x005313E0) makes for each tree, one shape per
+    // collision object at mask 0x01001020, to the level's solids; returns the shapes added.
+    int64_t dl_collision_add_trees(dl_collision *collision, const dl_tree_instance *trees, size_t count);
     // Switches a placeable's shapes off and on (a door's state).
     void dl_collision_prop_enable(dl_collision *collision, uint32_t prop, int enabled);
     // The model nodes a placeable's kinematic shapes hang under (a cobj's MMHNodeCollisionObjType 1, a door's leaf),

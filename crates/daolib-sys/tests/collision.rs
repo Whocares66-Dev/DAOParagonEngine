@@ -388,3 +388,66 @@ fn mesh_rays_preserve_winding_and_capsule_overlap_tests_the_surface() {
     assert!(scene.overlaps_capsule([0.0, 0.0, -0.2], 0.3, 0.1, 0.0, 32));
     assert!(!scene.overlaps_capsule([0.0, 0.0, 1.0], 0.3, 0.1, 0.0, 32));
 }
+
+/// A tree's collision objects as `SpeedTreeInstance::CreatePhysicsActor` (0x005313E0) makes them: scaled by the instance,
+/// a capsule stood up on the ground (its prototype's inner pose, 0x0052D380), the actor turned by the tree's heading, the
+/// mask 0x01001020 (a ray with the camera's 0x1024 meets it, one with 0x4 does not).
+#[test]
+fn a_trees_collision_objects_stand_where_the_instance_puts_them() {
+    use daolib_sys::{TreeActor, TreeObject};
+    use std::sync::Arc;
+    let capsule = TreeObject {
+        kind: 1,
+        position: [0.0; 3],
+        dimensions: [1.0, 6.0, 0.0],
+        angles: [0.0; 3],
+    };
+    let mut scene = Collision::new();
+    let added = scene.add_trees(&[TreeActor {
+        objects: Arc::new(vec![capsule]),
+        at: [10.0, 0.0, 0.0],
+        yaw: 0.0,
+        scale: 0.5,
+    }]);
+    assert_eq!(added, 1);
+    // Radius 0.5, 3 m between the caps' centres, its centre at 0.5 + 1.5 = 2 m up.
+    let hit = scene
+        .cast([0.0, 0.0, 2.0], [20.0, 0.0, 2.0], 0x1024)
+        .expect("the trunk is met");
+    assert!((hit.point[0] - 9.5).abs() < 0.01, "met at {:?}", hit.point);
+    assert!(
+        scene.cast([0.0, 0.0, 3.9], [20.0, 0.0, 3.9], 0x1024).is_some(),
+        "up to the top cap (0.5 + 3 + 0.5)"
+    );
+    assert!(
+        scene.cast([0.0, 0.0, 4.2], [20.0, 0.0, 4.2], 0x1024).is_none(),
+        "and no higher"
+    );
+    assert!(
+        scene.cast([0.0, 0.0, 2.0], [20.0, 0.0, 2.0], 0x4).is_none(),
+        "placeables' mask alone does not meet it"
+    );
+
+    // A box of half-extents 2 in x and 0.5 in y, turned a quarter about z by the heading: 0.5 in x.
+    let mut scene = Collision::new();
+    let box_object = TreeObject {
+        kind: 2,
+        position: [0.0, 0.0, 1.0],
+        dimensions: [2.0, 0.5, 1.0],
+        angles: [0.0; 3],
+    };
+    scene.add_trees(&[TreeActor {
+        objects: Arc::new(vec![box_object]),
+        at: [10.0, 0.0, 0.0],
+        yaw: std::f32::consts::FRAC_PI_2,
+        scale: 1.0,
+    }]);
+    let hit = scene
+        .cast([0.0, 0.0, 1.0], [20.0, 0.0, 1.0], 0x1000)
+        .expect("the box is met");
+    assert!(
+        (hit.point[0] - 9.5).abs() < 0.01,
+        "turned, its half-extent along x is 0.5: met at {:?}",
+        hit.point
+    );
+}

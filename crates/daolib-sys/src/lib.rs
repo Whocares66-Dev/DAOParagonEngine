@@ -16,7 +16,7 @@ pub use video::{Decoded, Video, VideoInfo};
 pub mod player_profile;
 pub mod profile;
 pub mod save;
-pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit};
+pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit, TreeActor, TreeObject};
 mod sound;
 pub use sound::{
     AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter, Fsb,
@@ -1293,6 +1293,25 @@ pub mod ffi {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_tree_object {
+        pub kind: i32,
+        pub position: [f32; 3],
+        pub dimensions: [f32; 3],
+        pub angles: [f32; 3],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_tree_instance {
+        pub objects: *const dl_tree_object,
+        pub count: usize,
+        pub at: [f32; 3],
+        pub yaw: f32,
+        pub scale: f32,
+    }
+
+    #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
     pub struct dl_geometry {
         pub kind: i32,
@@ -1539,6 +1558,7 @@ pub mod ffi {
         pub fn dl_collision_new() -> *mut Collision;
         pub fn dl_collision_free(collision: *mut Collision);
         pub fn dl_collision_add_level(collision: *mut Collision, opf: *const u8, len: usize) -> i64;
+        pub fn dl_collision_add_trees(collision: *mut Collision, trees: *const dl_tree_instance, count: usize) -> i64;
         pub fn dl_collision_add_prop(
             collision: *mut Collision,
             phy: *const u8,

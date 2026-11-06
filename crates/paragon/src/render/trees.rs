@@ -77,7 +77,7 @@ const OPAQUE_ALPHA: f32 = 84.0 / 255.0;
 
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
-const BAKE_REVISION: &[u8] = b"PTRE6";
+const BAKE_REVISION: &[u8] = b"PTRE7";
 
 /// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
 /// file or baker makes a new entry.
@@ -240,8 +240,8 @@ struct Baked {
     billboard: Option<Billboard>,
     /// What GetLodValues gives at L = (i + 1)/n, i < n.
     lods: Vec<LodValues>,
-    /// Its collision objects (GetNumCollisionObjects).
-    collision_objects: u32,
+    /// Its collision objects (GetNumCollisionObjects, GetCollisionObject).
+    collision: Arc<Vec<daolib_sys::TreeObject>>,
 }
 
 /// SpeedTree's SLodValues (DAOLib dev/TREES.md 3: ctor 0x10024030), as GetLodValues fills it: each
@@ -411,7 +411,7 @@ fn wind_vertices(weights: &[[f32; 2]], matrices: &[u8]) -> Vec<[f32; 4]> {
 impl Baked {
     fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != b"PTRE" || r.u32()? != 6 {
+        if r.take(4)? != b"PTRE" || r.u32()? != 7 {
             return Err("not a baked tree of this version".into());
         }
         let [min, max] = r.floats::<3>(2)?.try_into().map_err(|_| "the box")?;
@@ -517,7 +517,22 @@ impl Baked {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let collision_objects = r.u32()?;
+        let objects = r.u32()? as usize;
+        let mut collision = Vec::with_capacity(objects.min(1024));
+        for _ in 0..objects {
+            let kind = r.u32()? as i32;
+            let three = |r: &mut Reader| -> Result<[f32; 3], String> { Ok([r.f32()?, r.f32()?, r.f32()?]) };
+            let position = three(&mut r)?;
+            let dimensions = three(&mut r)?;
+            let angles = three(&mut r)?;
+            collision.push(daolib_sys::TreeObject {
+                kind,
+                position,
+                dimensions,
+                angles,
+            });
+        }
+        let collision = Arc::new(collision);
         Ok(Self {
             half_extent,
             bark,
@@ -531,7 +546,7 @@ impl Baked {
             cards,
             billboard,
             lods,
-            collision_objects,
+            collision,
         })
     }
 }
@@ -1091,6 +1106,7 @@ struct Parts {
     billboard_maps: (String, String),
     billboard: Option<Billboard>,
     leaf_scalars: [f32; 2],
+    collision: Arc<Vec<daolib_sys::TreeObject>>,
 }
 
 /// An instance's size for its levels of detail: the length of half its box times its scale
@@ -1131,7 +1147,16 @@ fn lod_factor(detail: i32) -> f32 {
     }
 }
 
-/// Places the level's trees and grass under `root` (the level's root, in the game's space).
+/// The trees' collision, which the walk grid's step gives the ground (`Ground::add_trees`): vanilla makes it when a tree is
+/// placed (`EC::CExteriorChunk::BuildTreeForests` 0x005CBDE0, the call at 0x005CC005 to `SpeedTreeInstance::AttachToPhysicsScene`
+/// 0x00531E90, which calls `CreatePhysicsActor` 0x005313E0), for every tree with a collision object. INFERRED (#169): the
+/// 0x005CC005 call is skipped when the chunk's room id (+0x14) is -3, as the level's room ids give no such chunk it is not
+/// modelled.
+#[derive(Resource, Default)]
+pub struct TreeActors(pub Vec<daolib_sys::TreeActor>);
+
+/// Places the level's trees and grass under `root` (the level's root, in the game's space); the collision of those with any
+/// collision object is returned.
 pub fn spawn(
     commands: &mut Commands,
     install: &Index,
@@ -1141,7 +1166,7 @@ pub fn spawn(
     root: Entity,
     look: &AreaLook,
     mut assets: TreeAssets,
-) {
+) -> Vec<daolib_sys::TreeActor> {
     let placed: Vec<(Vec3, Quat, daolib_sys::PlacedTree)> = rooms
         .iter()
         .flat_map(|(_, room)| {
@@ -1151,7 +1176,7 @@ pub fn spawn(
         })
         .collect();
     if placed.is_empty() {
-        return;
+        return Vec::new();
     }
     let started = std::time::Instant::now();
     let detail = crate::ui::options::load().number("VideoOptions.GraphicsDetailLevel") as i32;
@@ -1189,7 +1214,7 @@ pub fn spawn(
                 .as_ref()
                 .filter(|_| !(name.contains("_bsh_") || name.contains("_gra_")))
                 .map(billboard_mesh)),
-            cut_away: tree.collision_objects > 0,
+            cut_away: !tree.collision.is_empty(),
         };
         let any = |meshes: &[Option<Handle<Mesh>>]| meshes.iter().any(Option::is_some);
         let mut slots = Vec::new();
@@ -1227,6 +1252,7 @@ pub fn spawn(
                 billboard_maps: tree.billboard_maps.clone(),
                 billboard: tree.billboard.clone(),
                 leaf_scalars: tree.leaf_scalars,
+                collision: tree.collision.clone(),
             },
         );
     }
@@ -1238,6 +1264,7 @@ pub fn spawn(
     };
     let mut materials: HashMap<(String, TreePart, [u32; 4]), PathMaterials> = HashMap::default();
     let mut drawn = 0usize;
+    let mut actors = Vec::new();
     let offset = wind_offset(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1259,6 +1286,14 @@ pub fn spawn(
         // g_vColorMultiplier is the instance's EnvTreeColorTint alone (DAOLib dev/TREES.md, 4: 0x5CBFD5 copies the .rml
         // node's tint into the instance, `SpeedTreeModel::SetInstanceConstants`, 0x0052DFA0, writes it to +0xC5C per part drawn); the level's EnvTreeColorLevelTint is
         // read into the controller list and never reaches the draw.
+        if !tree_parts.collision.is_empty() {
+            actors.push(daolib_sys::TreeActor {
+                objects: tree_parts.collision.clone(),
+                at: at.to_array(),
+                yaw: heading,
+                scale: tree.scale,
+            });
+        }
         let tint = Vec4::from_array(tree.tint);
         let (near, far) = lod_distances(lod_size(tree_parts.half_extent, tree.scale), tree.draw_distance, detail);
         let levels = &tree_parts.levels;
@@ -1322,6 +1357,7 @@ pub fn spawn(
         drawn,
         started.elapsed().as_secs_f32()
     );
+    actors
 }
 
 /// Both paths' materials of a tree's part with a tint.

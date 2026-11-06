@@ -196,13 +196,20 @@ pub fn read_grid(
     mut route: ResMut<Route>,
     install: Res<Install>,
     level: Res<LevelName>,
+    trees: Option<Res<crate::render::trees::TreeActors>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let _phase = daolib_sys::profile::phase("read_grid (self)");
     // The level's collision, for the ground under a creature (issue #72).
     match crate::movement::ground::Ground::read(&install.0, &level.0) {
-        Some(ground) => commands.insert_resource(ground),
+        Some(ground) => {
+            // The trees' actors, which vanilla makes as each tree is placed (render/trees.rs).
+            if let Some(trees) = &trees {
+                ground.add_trees(&trees.0);
+            }
+            commands.insert_resource(ground)
+        }
         None => commands.remove_resource::<crate::movement::ground::Ground>(),
     }
     let grid = match install

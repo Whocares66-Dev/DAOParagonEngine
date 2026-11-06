@@ -706,6 +706,13 @@ impl Ground {
         Some(prop)
     }
 
+    /// The trees' static actors (`SpeedTreeInstance::CreatePhysicsActor`, 0x005313E0; see [`crate::render::trees::TreeActors`]),
+    /// each collision object a shape at mask 0x01001020 that the controller, the camera's pull-in (mask 0x1024) and the
+    /// walk-height rays (0x2011134) meet. The shapes added.
+    pub fn add_trees(&self, trees: &[daolib_sys::TreeActor]) -> usize {
+        self.0.collision.write().map_or(0, |mut c| c.add_trees(trees))
+    }
+
     /// The model nodes a placeable's kinematic shapes hang under, lower case (`Collision::prop_nodes`).
     pub fn prop_nodes(&self, prop: u32) -> Vec<String> {
         self.0.collision.read().map(|c| c.prop_nodes(prop)).unwrap_or_default()

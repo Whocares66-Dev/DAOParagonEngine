@@ -7318,6 +7318,79 @@ extern "C"
         });
     }
 
+    // SpeedTreeInstance::CreatePhysicsActor 0x005313E0: per collision object a sphere, capsule or box with every
+    // dimension times the instance's scale and a pose of the object's position times the scale and its angles
+    // (Quaternion::FromYawPitchRoll 0x0052E6D0, the three degrees converted by 0.01745328, about x, y, z in turn: the
+    // matrix is Rx Ry Rz, checked against brc000d.opf's capsule for a tree with all three angles, to 1e-7, and its
+    // translation too); a capsule's inner pose is the
+    // prototype's (0x0052D380: R_x(-pi/2), (0, 0, radius + height / 2)). The actor is the instance's place turned by
+    // its heading about z (FromYawPitchRoll(0, 0, yaw)). Every shape's groups mask is 0x01001020 (0x0053167B).
+    int64_t dl_collision_add_trees(dl_collision *c, const dl_tree_instance *trees, size_t count)
+    {
+        return Guard([&]() -> int64_t {
+            constexpr float kDegrees = 0.01745328F;
+            constexpr std::uint32_t kMask = 0x01001020;
+            const auto axis = [](int a, float angle) {
+                std::array<float, 4> q{};
+                q[static_cast<size_t>(a)] = std::sin(angle * 0.5F);
+                q[3] = std::cos(angle * 0.5F);
+                return q;
+            };
+            const auto multiply = [](const std::array<float, 4> &p, const std::array<float, 4> &q) {
+                return std::array<float, 4>{p[3] * q[0] + p[0] * q[3] + p[1] * q[2] - p[2] * q[1],
+                                            p[3] * q[1] - p[0] * q[2] + p[1] * q[3] + p[2] * q[0],
+                                            p[3] * q[2] + p[0] * q[1] - p[1] * q[0] + p[2] * q[3],
+                                            p[3] * q[3] - p[0] * q[0] - p[1] * q[1] - p[2] * q[2]};
+            };
+            int64_t added = 0;
+            for (size_t i = 0; i < count; ++i)
+            {
+                const auto &tree = trees[i];
+                const auto actor = PoseOf(axis(2, tree.yaw), {tree.at[0], tree.at[1], tree.at[2]});
+                for (size_t k = 0; k < tree.count; ++k)
+                {
+                    const auto &o = tree.objects[k];
+                    Solid solid;
+                    solid.bits0 = kMask;
+                    const float s = tree.scale;
+                    switch (o.kind)
+                    {
+                    case 0:
+                        solid.kind = core::collision::Kind::Sphere;
+                        solid.radius = s * o.dimensions[0];
+                        break;
+                    case 1:
+                        solid.kind = core::collision::Kind::Capsule;
+                        solid.radius = s * o.dimensions[0];
+                        solid.height = s * o.dimensions[1];
+                        break;
+                    case 2:
+                        solid.kind = core::collision::Kind::Box;
+                        solid.dimensions = {s * o.dimensions[0], s * o.dimensions[1], s * o.dimensions[2]};
+                        break;
+                    default:
+                        continue;
+                    }
+                    const auto turn = multiply(multiply(axis(0, o.angles[0] * kDegrees), axis(1, o.angles[1] * kDegrees)),
+                                               axis(2, o.angles[2] * kDegrees));
+                    auto local = PoseOf(turn, {s * o.position[0], s * o.position[1], s * o.position[2]});
+                    if (o.kind == 1)
+                        local = core::collision::Compose(
+                            local, PoseOf(axis(0, -1.57079637F), {0.0F, 0.0F, solid.radius + solid.height * 0.5F}));
+                    solid.pose = core::collision::Compose(actor, local);
+                    c->solids.push_back(solid);
+                    ++added;
+                }
+            }
+            if (added > 0)
+            {
+                c->solidIndex = SolidIndex(c->solids);
+                c->controllerScene.reset();
+            }
+            return added;
+        });
+    }
+
     void dl_collision_prop_enable(dl_collision *c, uint32_t prop, int enabled)
     {
         if (prop < c->props.size() && c->props[prop].enabled != (enabled != 0))

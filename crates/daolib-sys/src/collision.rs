@@ -56,6 +56,28 @@ pub struct SweepHit {
     pub starts_inside: bool,
 }
 
+/// A SpeedTree collision object as the DLL gives it (`CSpeedTreeRT::GetCollisionObject`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreeObject {
+    /// 0 sphere, 1 capsule, 2 box.
+    pub kind: i32,
+    pub position: [f32; 3],
+    /// A sphere's radius; a capsule's radius and height; a box's three.
+    pub dimensions: [f32; 3],
+    /// Degrees.
+    pub angles: [f32; 3],
+}
+
+/// One tree instance's collision: its objects, place, heading about z (radians) and scale.
+#[derive(Clone, Debug)]
+pub struct TreeActor {
+    pub objects: std::sync::Arc<Vec<TreeObject>>,
+    pub at: [f32; 3],
+    pub yaw: f32,
+    pub scale: f32,
+}
+
 /// A level's static shapes and placeables, with PhysX cooked meshes and analytic primitives; a ray meets a shape when
 /// `bits0 & mask != 0`. The game's space, z up.
 pub struct Collision(*mut ffi::Collision);
@@ -141,6 +163,23 @@ impl Collision {
     pub fn add_level(&mut self, opf: &[u8]) -> Result<usize> {
         let n = unsafe { ffi::dl_collision_add_level(self.0, opf.as_ptr(), opf.len()) };
         usize::try_from(n).map_err(|_| last_error())
+    }
+
+    /// Adds the static actors the engine makes for SpeedTree trees (`SpeedTreeInstance::CreatePhysicsActor`, 0x005313E0):
+    /// each tree's collision objects, scaled and placed as the instance, at mask 0x01001020. The shapes added.
+    pub fn add_trees(&mut self, trees: &[TreeActor]) -> usize {
+        let instances: Vec<ffi::dl_tree_instance> = trees
+            .iter()
+            .map(|t| ffi::dl_tree_instance {
+                objects: t.objects.as_ptr().cast(),
+                count: t.objects.len(),
+                at: t.at,
+                yaw: t.yaw,
+                scale: t.scale,
+            })
+            .collect();
+        let n = unsafe { ffi::dl_collision_add_trees(self.0, instances.as_ptr(), instances.len()) };
+        usize::try_from(n).unwrap_or(0)
     }
 
     /// Adds a placeable's shapes from its model's `.phy`, at `at` turned by the quaternion `turn`

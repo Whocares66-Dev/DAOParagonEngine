@@ -3828,7 +3828,7 @@ pub fn spawn_level(
                 })
                 .clone()
         };
-        crate::render::trees::spawn(
+        let actors = crate::render::trees::spawn(
             &mut commands,
             install,
             &game.0,
@@ -3845,6 +3845,9 @@ pub fn spawn_level(
                 wind,
             },
         );
+        commands.insert_resource(crate::render::trees::TreeActors(actors));
+    } else {
+        commands.insert_resource(crate::render::trees::TreeActors::default());
     }
 
     if placed_count > 0 {
