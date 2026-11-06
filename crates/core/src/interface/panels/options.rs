@@ -158,7 +158,8 @@ pub fn parse(text: &str) -> Values {
 }
 
 impl Options {
-    /// The game's file and Paragon's kept changes over it, as the two files' texts (none for a file that is not there).
+    /// The game's file and Paragon's kept changes over it, as the two files' texts (none for a file that is not there): the
+    /// groups the exe reads one by one in `LoadGroupFromIni` (0x005DE2B0), held here as the file's keys.
     pub fn from_texts(game: Option<&str>, own: Option<&str>) -> Self {
         let game = game.map(parse).unwrap_or_default();
         let mut values = game.clone();

@@ -267,6 +267,41 @@ pub fn save_allowed(world: &World, kind: i32) -> bool {
     crate::may_autosave(world) && (kind == 1 || saving_enabled(world))
 }
 
+/// The event `RaiseModulePresave` (0x005D6C40) sends the module before a save: type 0x3E (62).
+pub const MODULE_PRESAVE: i32 = 62;
+
+/// The event a save's start gives the module (`CClientExoApp::RaiseModulePresave` 0x005D6C40, from `BeginSave` 0x005D7FC0 for
+/// every kind of save, before the loading mode is asked for): type 62 from the controlled creature (the event's +4), to the
+/// module, delivered at once (`AIMaster::DeliverNow(module, 10)`). Nothing without a controlled creature or a module (the
+/// app's +0x1AC, the module object), so a save in no game raises none. INFERRED (#169): the script's name for type 62.
+pub fn module_presave_event(world: &World) -> Option<EventData> {
+    let player = crate::party::controlled(world);
+    let module = world.module();
+    if player == OBJECT_INVALID
+        || world.get(player).is_none()
+        || module == OBJECT_INVALID
+        || world.get(module).is_none()
+    {
+        return None;
+    }
+    let mut e = EventData::new(MODULE_PRESAVE);
+    e.creator = player;
+    e.target = module;
+    Some(e)
+}
+
+/// Raises the module's presave event ([`module_presave_event`]); whether it was raised.
+pub fn raise_module_presave(f: &mut crate::vm::functions::Functions<'_>) -> bool {
+    let Some(e) = module_presave_event(f.world) else {
+        return false;
+    };
+    let module = e.target;
+    if let Err(error) = f.run_on_object(module, e) {
+        f.log.push(format!("MODULE_PRESAVE: {error}"));
+    }
+    true
+}
+
 /// Captured's OK (DeathResurrectPartyMessage, 0x0076E400): DEATH_RES_PARTY queued for the module, the player's creature
 /// object 0; true where it was queued. Only the death mode answers the message.
 pub fn death_resurrect(world: &mut World) -> bool {
@@ -478,5 +513,17 @@ mod tests {
         w.interface.game_mode = GameMode::Dead;
         assert!(death_resurrect(&mut w));
         assert_eq!(events(&mut w), [(DEATH_RES_PARTY, vec![hero])]);
+    }
+
+    /// A save tells the module first (`RaiseModulePresave` 0x005D6C40), from the controlled creature.
+    #[test]
+    fn a_save_starts_by_telling_the_module_from_the_controlled_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(crate::world::ObjectType::Creature, "a", "", here, [0.0; 3]);
+        assert!(crate::party::set_selection(&mut w, a));
+        let e = module_presave_event(&w).expect("a controlled creature");
+        assert_eq!((e.kind, e.creator, e.target), (MODULE_PRESAVE, a, w.module()));
     }
 }

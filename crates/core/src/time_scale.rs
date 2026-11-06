@@ -1,0 +1,156 @@
+//! The game's time scale (`CClientExoApp` +0x2BC..+0x2E8): what a deathblow's slow motion changes, read in the GOG exe.
+//!
+//! - **The state** is a `Math::SineFade` (`CClientExoApp` +0x2BC: from, to, duration, current, elapsed, progress) and a
+//!   list of creature ids that hold the scale (+0x2DC). At first it is 1.0 to 1.0, no duration, current 1.0.
+//! - **Holding** (`AcquireTimeScale` 0x00745DF0, from `DeathblowStart` 0x0074641C): the creature's id is pushed;
+//!   `ReleaseTimeScale` (0x005D8240, from `DeathblowEnd` 0x007473DE) removes it and, once the list is empty, sets 1.0 at once.
+//! - **Setting** (`SetTimeScale` 0x005D81C0): a call that names a creature that doesn't hold the scale is dropped (-1 names
+//!   none and always goes through). Else from = the current value, to = the scale, the duration the ramp, the elapsed time
+//!   0; with no ramp the current value is the scale at once, with one it stays and the frame's advance moves it.
+//!   `ResetTimeScale` (0x005D8E50) is `SetTimeScale(1.0, 0, -1)` (after a GUI call, 0x005198D0, that isn't a scale's).
+//! - **The event** (`CCObject::OnAnimEventGameSpeed` 0x00696D20, animation event 33 `GameSpeed`): the event's text read as
+//!   a float, and where it is above 0 a `SetTimeScale(value, 0.1 s, the creature)` (the ramp is the float at 0x00C02088).
+//! - **The frame** (`CClientExoApp::FrameUpdate` 0x005D7560): the fade advances by the frame's seconds (0 where the world
+//!   timer's speed is 0: a pause), and a current value of 0 or more is the world timer's scale (+0x54) and the animation
+//!   manager's (slot 0x18). [`TimeScale::advance`] and [`TimeScale::current`] are those.
+//! - **The fade** (`Math::SineFade::Advance` 0x005CC4D0): only while the duration is above 0 and the elapsed time under it;
+//!   the elapsed time clamped to the duration, the progress its fraction, the value `SineEase` (0x005CBC90) of it:
+//!   `from + (to - from) * (sin(pi t - pi / 2) + 1) / 2`.
+
+/// The ramp the game speed event asks for (0x00C02088), seconds.
+pub const EVENT_RAMP: f32 = 0.1;
+
+/// The scale and the creatures that hold it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeScale {
+    from: f32,
+    to: f32,
+    duration: f32,
+    current: f32,
+    elapsed: f32,
+    holders: Vec<u32>,
+}
+
+impl Default for TimeScale {
+    fn default() -> Self {
+        Self {
+            from: 1.0,
+            to: 1.0,
+            duration: 0.0,
+            current: 1.0,
+            elapsed: 0.0,
+            holders: Vec::new(),
+        }
+    }
+}
+
+impl TimeScale {
+    /// The scale now (+0x2C8).
+    pub fn current(&self) -> f32 {
+        self.current
+    }
+
+    /// A creature takes hold of the scale (`AcquireTimeScale` 0x00745DF0).
+    pub fn acquire(&mut self, creature: u32) {
+        self.holders.push(creature);
+    }
+
+    /// A creature lets go (`ReleaseTimeScale` 0x005D8240): the scale is 1.0 again once nobody holds it.
+    pub fn release(&mut self, creature: u32) {
+        let Some(at) = self.holders.iter().position(|&c| c == creature) else {
+            return;
+        };
+        self.holders.remove(at);
+        if self.holders.is_empty() {
+            self.set(1.0, 0.0, None);
+        }
+    }
+
+    /// `ResetTimeScale` (0x005D8E50).
+    pub fn reset(&mut self) {
+        self.set(1.0, 0.0, None);
+    }
+
+    /// `SetTimeScale` (0x005D81C0): `by` is the creature asking, `None` for the engine's own (-1).
+    pub fn set(&mut self, scale: f32, ramp: f32, by: Option<u32>) {
+        if by.is_some_and(|c| !self.holders.contains(&c)) {
+            return;
+        }
+        self.from = self.current;
+        self.to = scale;
+        self.duration = ramp;
+        self.elapsed = 0.0;
+        if ramp <= 0.0 {
+            self.current = scale;
+        }
+    }
+
+    /// The game speed animation event (`OnAnimEventGameSpeed` 0x00696D20): the event's text as a float, above 0 only.
+    pub fn animation_event(&mut self, text: &str, creature: u32) {
+        let value = text.trim().parse::<f32>().unwrap_or(0.0);
+        if value > 0.0 {
+            self.set(value, EVENT_RAMP, Some(creature));
+        }
+    }
+
+    /// The fade a frame on (`SineFade::Advance` 0x005CC4D0): `dt` is the frame's seconds, 0 while the world timer is stopped.
+    pub fn advance(&mut self, dt: f32) {
+        if self.duration <= 0.0 || self.elapsed >= self.duration {
+            return;
+        }
+        self.elapsed = (self.elapsed + dt).min(self.duration);
+        let t = self.elapsed / self.duration;
+        self.current = self.from
+            + (self.to - self.from) * ((t * std::f32::consts::PI - std::f32::consts::FRAC_PI_2).sin() + 1.0) * 0.5;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a creature that holds the scale (a deathblow's) changes it, and when the last lets go the world is at full
+    /// speed at once (0x005D81C0, 0x005D8240).
+    #[test]
+    fn only_a_holder_slows_the_world_and_the_last_to_let_go_restores_it() {
+        let mut s = TimeScale::default();
+        s.animation_event("0.2", 7);
+        assert_eq!(s.current(), 1.0);
+        s.acquire(7);
+        s.animation_event("0.2", 7);
+        s.advance(1.0);
+        assert!((s.current() - 0.2).abs() < 1e-6);
+        s.acquire(8);
+        s.release(7);
+        assert!((s.current() - 0.2).abs() < 1e-6);
+        s.release(8);
+        assert_eq!(s.current(), 1.0);
+    }
+
+    /// The ramp eases between the scales and ends on the asked one, never past it.
+    #[test]
+    fn the_ramp_eases_to_the_asked_scale() {
+        let mut s = TimeScale::default();
+        s.acquire(1);
+        s.set(0.5, 0.1, Some(1));
+        assert_eq!(s.current(), 1.0);
+        s.advance(0.05);
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.advance(10.0);
+        assert!((s.current() - 0.5).abs() < 1e-6);
+        s.advance(1.0);
+        assert!((s.current() - 0.5).abs() < 1e-6);
+    }
+
+    /// A text that isn't above zero changes nothing (0x00696D20).
+    #[test]
+    fn a_game_speed_event_needs_a_positive_number() {
+        let mut s = TimeScale::default();
+        s.acquire(3);
+        s.animation_event("", 3);
+        s.animation_event("-1", 3);
+        s.animation_event("0", 3);
+        s.advance(1.0);
+        assert_eq!(s.current(), 1.0);
+    }
+}

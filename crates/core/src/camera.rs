@@ -234,7 +234,8 @@ pub fn ease_zoom(zoom: &mut f32, speed: &mut f32, goal: f32, dt: f32) {
     }
 }
 
-/// Where the screen's edge pans (ReadInput 0x007EE515): x -1 within the pixels of the left edge, 1 of the right; y 1 of the
+/// Where the screen's edge pans (ReadInput 0x007EE515, over `PlatformWin32::GetCursorEdge` 0x004139C0: the cursor's client
+/// point, x under 1 is -1 and from the width less 1 is 1, y likewise, in the back buffer's pixels): x -1 within the pixels of the left edge, 1 of the right; y 1 of the
 /// top, -1 of the bottom (in the window's physical pixels, as the game's client rectangle).
 pub fn edge_pan(at: [f32; 2], size: [f32; 2]) -> [f32; 2] {
     let near = |v: f32, max: f32| {

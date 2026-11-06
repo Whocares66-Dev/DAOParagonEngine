@@ -173,6 +173,23 @@ pub fn step(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
     })
 }
 
+/// The steering's analog axes (`PlayerSteering::ReadAnalogAxes` 0x00763C10): the lateral and forward values of inputs 0
+/// (`AccelerateCharacterLateral`) and 1 (`AccelerateCharacterForward`) as x and y, nothing while input 57
+/// (`DisableMovement`) is down.
+pub fn analog_axes(movement_disabled: bool, lateral: f32, forward: f32) -> [f32; 3] {
+    if movement_disabled {
+        [0.0; 3]
+    } else {
+        [lateral, forward, 0.0]
+    }
+}
+
+/// The direction the steering takes (`PlayerSteering::UpdateDirection` 0x00763CD0): what the keys give (`ReadInput`
+/// 0x00763A00), and only where that is nothing, the analog axes ([`analog_axes`]).
+pub fn steering_input(keys: [f32; 3], analog: [f32; 3]) -> [f32; 3] {
+    if keys == [0.0; 3] { analog } else { keys }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +276,15 @@ mod tests {
         assert!(!world.party_state.follow.swapped);
         steer_drive(&mut world, a, 0.0, steer(120.0, false));
         assert!(world.party_state.follow.swapped);
+    }
+
+    /// The keys come first: the analog axes steer only while no key does, and never while movement is disabled
+    /// (0x00763CD0, 0x00763C10).
+    #[test]
+    fn the_analog_axes_steer_only_where_no_key_does() {
+        let stick = analog_axes(false, 0.5, -1.0);
+        assert_eq!(steering_input([0.0; 3], stick), [0.5, -1.0, 0.0]);
+        assert_eq!(steering_input([0.0, 1.0, 0.0], stick), [0.0, 1.0, 0.0]);
+        assert_eq!(steering_input([0.0; 3], analog_axes(true, 0.5, -1.0)), [0.0; 3]);
     }
 }

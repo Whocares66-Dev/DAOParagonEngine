@@ -12,12 +12,28 @@ gog,decision,note
 0x00401d80,not-needed,"SmartData::IAttribute::IAttribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00401d90,not-needed,"SmartData::IAttribute::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00401e90,replaced,"LocString::operator=: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x00401ed0,not-needed,"UpdateSplashScreenTask::Execute: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
 0x00401f30,replaced,"EclipseGame::Get: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
-0x00401fd0,replaced,"PhysX 5: PxCreateFoundation + PxCreatePhysics (+ PxTolerancesScale); Runtime and Runtime::Physics, native/physx_queries.cpp"
-0x00401fe0,replaced,"PhysX 5: PxPhysics::release / PxTriangleMesh::release / PxFoundation::release; Runtime::~Runtime and Mesh::Impl::~Impl, native/physx_queries.cpp"
+0x00401f40,not-needed,"EngineServices::CreateServices: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
+0x00401fa0,replaced,"EclipseGame::ShutdownStart: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00401fb0,replaced,"EclipseGame::InitializeWorldDatabase: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00401fc0,replaced,"EclipseGame::ShutdownWorldDatabase: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00401fd0,replaced,"EclipseGame::InitializePhysics: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00401fe0,replaced,"EclipseGame::ShutdownPhysics: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00401ff0,replaced,"EclipseGame::InitializeFacialAnimation: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00402000,replaced,"EclipseGame::ShutdownFacialAnimation: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00402010,replaced,"EclipseGame::ShutdownGraphics: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00402060,replaced,"EclipseGame::InitializeGUISounds: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00402070,replaced,"EclipseGame::ShutdownGUI: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00402080,replaced,"EclipseGame::ShutdownSound: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00402090,replaced,"EclipseGame::ShutdownGame: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
 0x00402100,replaced,Resources::LoadCoreRimFiles: loads the core RIMs at priority 100004; core Index holds the data RIMs from that priority (DAOLib dev/FILES.md).
 0x004021c0,replaced,"Resources::AreCoreRimFilesLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004025b0,replaced,"EclipseGame::DispatchInput: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x004025c0,replaced,"EclipseGame::FrameStep: EclipseGame::FrameStep: the frame timer's step and delta into the animation manager, and a smoothed frame rate: Bevy's Time and PARAGON_FPS."
+0x00402790,not-needed,Eclipse::UpdateTask::GetName: Task name string for the thread manager log.
+0x004027a0,not-needed,Eclipse::InitializeTask::GetName: Task name string for the thread manager log.
+0x004027b0,not-needed,Eclipse::ShutdownTask::GetName: Task name string for the thread manager log.
 0x004027c0,replaced,"EclipseGame::GetClientRect: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x004027e0,replaced,"EclipseGame::SetDisplayMode: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x004028a0,replaced,"EclipseGame::IsInputSuspended: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
@@ -30,8 +46,13 @@ gog,decision,note
 0x00402b30,not-needed,"SmartData::SmartObject::RegisterClass: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00402c30,replaced,"Input::DeviceStates::Get: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x00402ca0,replaced,"EclipseGame::Get: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00402cb0,replaced,"EclipseGame::ShutdownUtilities: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
 0x00402ce0,replaced,"AddInsManager::LoadAddInsXml: read as core install::Index reads Settings/AddIns.xml (daolib-sys Index::build, add-in order by Priority, AddInOrder.h)."
+0x00402e10,replaced,"EclipseGame::InitializeInput: Stage hooks that make the input device states, the console and the online features: Bevy's input resources; the console and online features are not ported."
+0x00402e20,replaced,"EclipseGame::InitializeConsole: Stage hooks that make the input device states, the console and the online features: Bevy's input resources; the console and online features are not ported."
+0x00402e30,replaced,"EclipseGame::SetTextureQuality: Switches the TEXTURES: and PATCH_TEXTURES: aliases between the medium and high folders and tells the module resources and add-ins: Paragon reads the install's textures once, through daolib-sys's Index; the quality option changes nothing."
 0x004031f0,replaced,"EclipseGame::Shutdown: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00403220,replaced,"EclipseGame::InitializeOnlineFeatures: Stage hooks that make the input device states, the console and the online features: Bevy's input resources; the console and online features are not ported."
 0x00403260,not-needed,"Stub::ReturnEmptyWString: Entry point, folded stub or thunk."
 0x00403280,not-needed,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00403300,not-needed,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -48,7 +69,12 @@ gog,decision,note
 0x00403a90,not-needed,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00403ab0,not-needed,"SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00403e30,replaced,"EclipseGame::Restart: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00403e70,replaced,"EclipseGame::ShutdownResourceManager: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
 0x00404260,replaced,"EclipseGame::InitializeSound: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00404350,replaced,"EclipseGame::InitializeGame: EclipseGame::InitializeGame: timers, ClientApp.Initialize, three option flags into EclipseGame (+0x208..0x20A), the Startup console file, then the start-up movies or the start menu: main.rs, ui/video.rs startup_movies."
+0x004044f0,replaced,"EclipseGame::ShutdownSystems: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00404f90,replaced,"Eclipse::ShutdownTask::Execute: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
+0x00405000,replaced,"EclipseGame::PauseWhileChunksPending: Pauses the game while the area's chunk queue has rooms pending and unpauses after (the +0xD8 flag overrides): Paragon builds an area before it plays (area load step, scripting.rs load_step_pause)."
 0x00405a40,replaced,"EclipseGame::ProcessCommandIni: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x00406000,replaced,SmartData::IAttribute::GetMemberId: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x00406030,replaced,"ECBase::ECList<?>::GetNext: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -57,6 +83,7 @@ gog,decision,note
 0x00406800,replaced,"SmartData::MapMemberIteratorImpl<ECBase::ECHashMap<unsigned int,SmartData::IAttribute*,ECBase::ECHashParams<unsigned int>>>::GetKey: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00406840,replaced,"SmartData::MapMemberIteratorImpl<ECBase::ECHashMap<unsigned int,SmartData::IAttribute*,ECBase::ECHashParams<unsigned int>>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x004068c0,replaced,"EclipseGame::DestroyScene: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00406e10,replaced,"EclipseGame::~EclipseGame: EclipseGame's ordered Initialize/Shutdown stage hooks (world database, physics, facial animation, graphics, GUI, sound, resources): Bevy plugins build their resources at start and drop them when the App exits."
 0x00407230,replaced,SmartData::IAttribute::HasMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x00407290,replaced,"SmartData::Attribute<ECBase::ECHashMap<unsigned int,SmartData::IAttribute*,ECBase::ECHashParams<unsigned int>>,SmartData::NamedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x004072f0,replaced,SmartData::NamedMemberLookup::FindMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -64,12 +91,15 @@ gog,decision,note
 0x00407e00,replaced,"EclipseGame::Destroy: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x00407e30,replaced,"EclipseGame::ProcessCommandLine: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x00409ea0,replaced,"ECFileAccess::FindLanguageEntry: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x0040afe0,not-needed,EclipseGame::CreateScenes: Creates and destroys the main and GUI scenes and the graphics driver: Bevy's renderer.
 0x0040dcb0,replaced,"EclipseGame::EclipseGame: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x0040df70,replaced,"EclipseGame::Create: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x0040dff0,replaced,"ECResMan::SetUpSources: the fixed folder sources (WRITE_OVERRIDE 0, OVERRIDE 1, LOCALE 100001, ENV 100002, PATCH 100000, DATA 100005, AUDIO_VO 100006, AUDIO_SOUND 100008; texture quality via 0x00459060) are core install::Index priorities (DAOLib dev/FILES.md); Paragon passes the texture quality (daolib-sys set_texture_quality). The LOCALE: language comes from the options (+0x118): Paragon always builds with en-us (gap, see the report)."
 0x0040e850,replaced,"EclipseGame::Initialize: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x0040f000,replaced,"EclipseGame::SetUpFileAliases: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x00410bf0,replaced,"Eclipse::InitializeTask::Execute: The initialize task (Initialize, then queue the update task, set the ready flag, or request shutdown): Bevy's App::run."
 0x00410d30,replaced,"EclipseGame::Run: command line, aliases, log, then the thread manager runs InitializeTask and ShutdownTask; Bevy's App::run and main.rs replace it (the one rule, the command line and ini, is main.rs's)."
+0x00410f00,not-needed,EclipseGame::RemoveQueuedSceneObjects: Removes the scene objects queued for removal at the frame's end: Bevy despawns through Commands.
 0x00412e20,not-needed,"HashMapUIntToString::TryInsert: Container, registry or hash helper; Rust's std collections replace it."
 0x00413310,not-needed,"Eclipse::UpdateTask::Execute: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x00413370,replaced,"SmartData::Attribute<ECBase::ECHashMap<unsigned int,SmartData::IAttribute*,ECBase::ECHashParams<unsigned int>>,SmartData::NamedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::AddMember: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
@@ -88,12 +118,38 @@ gog,decision,note
 0x004136f0,not-needed,"ECMemory::PoolScope::~PoolScope: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00413700,not-needed,"ECMemory::AllocateInPool: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00413770,not-needed,"Stub::ReturnMaxInt: Entry point, folded stub or thunk."
+0x00413780,not-needed,Eclipse::IPlatform::IPlatform: Interface base constructor.
+0x00413790,not-needed,Eclipse::IPlatform::~IPlatform: Destructor: Rust drops it.
 0x004137d0,not-needed,"Stub::ReturnFalse_12: Entry point, folded stub or thunk."
-0x00413e20,replaced,"PhysX 5: PxCreateFoundation + PxCreatePhysics (+ PxTolerancesScale); Runtime and Runtime::Physics, native/physx_queries.cpp"
+0x004137e0,not-needed,Eclipse::IPlatform::`scalar deleting destructor': Destructor: Rust drops it.
+0x00413840,replaced,"ECInput::RawInputWin32::SetPendingEvent: Stores the one synthesized raw event (Print Screen, which Windows gives no key-down for, WM_HOTKEY 0x312): winit delivers keys as Bevy KeyMessages."
+0x00413870,not-needed,"Eclipse::SplashScreen::Destroy: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
+0x004138f0,replaced,"Eclipse::PlatformWin32::HideMainWindow: Hide, destroy, foreground, show and client-rectangle of the main window: Bevy's Window."
+0x00413900,replaced,Eclipse::PlatformWin32::ClipCursorToWindow: ClipCursor to the window's client rectangle (deferred into +0x30 while the cursor is held) and its release: Bevy confines or locks the cursor through CursorOptions; Paragon locks it only for the orbit hold (camera/orbit.rs).
+0x004139a0,replaced,Eclipse::PlatformWin32::UnclipCursor: ClipCursor to the window's client rectangle (deferred into +0x30 while the cursor is held) and its release: Bevy confines or locks the cursor through CursorOptions; Paragon locks it only for the orbit hold (camera/orbit.rs).
+0x00413a70,replaced,"Eclipse::PlatformWin32::DestroyMainWindow: Hide, destroy, foreground, show and client-rectangle of the main window: Bevy's Window."
+0x00413aa0,not-needed,"Eclipse::PlatformWin32::PumpSplashScreenMessages: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
+0x00413b00,not-needed,"Eclipse::PlatformWin32::DestroySplashScreen: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
+0x00413bd0,not-needed,"Eclipse::SplashScreen::WindowProc: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
+0x00413cb0,replaced,"Eclipse::PlatformWin32::ApplyPendingDisplayMode: Stores a pending display mode and applies it (waits for the render thread, hides, resets the driver, falls back to the desktop mode): Paragon opens in a window at the ini's resolution and does not change it (ui/options.rs)."
+0x00413d70,replaced,"Eclipse::PlatformWin32::SetPendingDisplayMode: Stores a pending display mode and applies it (waits for the render thread, hides, resets the driver, falls back to the desktop mode): Paragon opens in a window at the ini's resolution and does not change it (ui/options.rs)."
+0x00413da0,replaced,"Eclipse::PlatformWin32::SetForegroundWindow: Hide, destroy, foreground, show and client-rectangle of the main window: Bevy's Window."
+0x00413db0,replaced,"Eclipse::PlatformWin32::ShowMainWindow: Hide, destroy, foreground, show and client-rectangle of the main window: Bevy's Window."
+0x00413dd0,replaced,"Eclipse::PlatformWin32::GetClientRect: Hide, destroy, foreground, show and client-rectangle of the main window: Bevy's Window."
+0x00413e10,not-needed,"Eclipse::PlatformWin32::IsSSESupported: The SSE support check (CpuFeatures): Rust builds target x86-64, which has SSE2."
+0x00413e20,not-needed,Eclipse::PlatformWin32::InitializePhysics: Starts the physics middleware on the platform: not used.
 0x00413e50,not-needed,CommitOptionsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00413e90,not-needed,CommitOptionsMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00413ef0,not-needed,"Eclipse::PlatformWin32::CreateSplashScreen: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
 0x004141e0,not-needed,CommitOptionsMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00414250,not-needed,CommitOptionsMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x004142c0,not-needed,Eclipse::PlatformWin32::GetExecutableVersion: Reads the exe's file version for the log and the online features.
+0x00414750,replaced,Eclipse::PlatformWin32::SetCursorClientPosition: SetCursorPos from a client point and the held-cursor point: Bevy's Window::set_cursor_position (camera/orbit.rs puts the cursor back where the hold began).
+0x00414860,replaced,"Eclipse::PlatformWin32::QueueKeyEvent: Queues a key event (press 0x10000 or release 0, the modifier mask then, the ToAscii character): winit's keyboard events as KeyMessages with the logical key (input.rs)."
+0x00415260,not-needed,Eclipse::PlatformWin32::WindowProc: The window procedure trampoline into OnWindowMessage on g_platform: winit owns the window procedure.
+0x004168f0,not-needed,Eclipse::PlatformWin32::PlatformWin32: Constructor or copy constructor: Rust's struct construction and Clone.
+0x004169b0,not-needed,Eclipse::PlatformWin32::~PlatformWin32: Destructor: Rust drops it.
+0x00416aa0,not-needed,Eclipse::PlatformWin32::`scalar deleting destructor': Destructor: Rust drops it.
 0x00416ad0,not-needed,"WinMain: Entry point, folded stub or thunk."
 0x0041cd70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00423da0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -422,11 +478,30 @@ gog,decision,note
 0x00467750,not-needed,"Renderer::EclipseUmbraScene::EclipseUmbraScene: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x004678f0,not-needed,"Renderer::EclipseUmbraScene::AddNode: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00467ff0,not-needed,"Renderer::EclipseUmbraScene::AddObject: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00468250,replaced,Renderer::MoviePlayerInternal::SetDirectSound: Gives Bink the DirectSound device: the movie's sound is a Bevy audio stream (ui/video.rs MovieSound).
 0x00468270,replaced,Renderer::MoviePlayerInternal::ApplyVolume: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x004682d0,replaced,"Renderer::MoviePlayerInternal::SetCropToFill: Sets cover-the-screen (crop to fill, default off, +0x40): Paragon's player always fits the movie's aspect (ui/video.rs); no caller of the game's sets it."
+0x00468300,not-needed,"Renderer::MoviePlayerInternal::CreateFrameBuffers: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
+0x004683c0,not-needed,"Renderer::MoviePlayerInternal::DestroyFrameBuffers: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
+0x00468450,not-needed,Graphics::IMoviePlayer::IMoviePlayer: Interface base constructor.
+0x00468460,not-needed,Graphics::IMoviePlayer::`scalar deleting destructor': Destructor: Rust drops it.
+0x00468480,replaced,"Renderer::MoviePlayerInternal::IsPlaying: The player's playing flag (+0x41, cleared at the movie's end or Close): ui/video.rs Movies::busy."
+0x004684b0,replaced,Renderer::MoviePlayerInternal::SetHidden: Hides the movie while suspended (+0x43: Update skips its frame): the player shows or removes the movie's node (ui/video.rs present).
+0x004684e0,replaced,"Renderer::MoviePlayerInternal::Pause: BinkPause of the open movie: the game does not pause a movie (GameModeMovie freezes the world, not the movie); the clock in ui/video.rs runs on."
+0x00468520,replaced,"Renderer::MoviePlayerInternal::Close: Close and Stop (BinkClose, frame buffers destroyed, flags cleared): ui/video.rs stop()."
 0x004687a0,replaced,Renderer::MoviePlayerInternal::Draw: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x004688a0,not-needed,"Renderer::MoviePlayerInternal::OnDeviceReset: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
 0x004689f0,replaced,Renderer::MoviePlayerInternal::SetElapsedTime: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x00468a20,replaced,"Renderer::MoviePlayerInternal::Stop: Close and Stop (BinkClose, frame buffers destroyed, flags cleared): ui/video.rs stop()."
 0x00468a90,replaced,Renderer::MoviePlayerInternal::OpenBink: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x00468bf0,replaced,Renderer::MoviePlayerInternal::GetDuration: A movie's length as frames over frame rate: the shim's VideoInfo duration (FFmpeg's container duration).
+0x00468d00,not-needed,Renderer::MoviePlayerInternal::MoviePlayerInternal: Constructor or copy constructor: Rust's struct construction and Clone.
+0x00468e10,replaced,"Renderer::MoviePlayerInternal::SetSoundEnabled: Sound on or off for the next movie (+0x50, default on): nothing turns a movie's sound off in the game; PARAGON_VOICE does not touch movies."
+0x00468e20,not-needed,Renderer::MoviePlayerInternal::Preload: Preloads a .bik into a name-keyed cache so OpenMovie takes it already open: the shim opens it when it plays; no load stall to hide.
 0x00468f20,replaced,Renderer::MoviePlayerInternal::ClearPreloaded: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x00469070,not-needed,Renderer::MoviePlayerInternal::~MoviePlayerInternal: Destructor: Rust drops it.
+0x00469370,not-needed,Renderer::MoviePlayerInternal::`scalar deleting destructor': Destructor: Rust drops it.
+0x00469390,replaced,"Renderer::MoviePlayerInternal::Play: Play: closes the last, opens the movie (OpenMovie), makes the frame buffers, sets playing: ui/video.rs play()."
 0x00469470,not-needed,"Renderer::EclipseUmbraServices::error: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x004694c0,not-needed,"Renderer::EclipseUmbraServices::allocateMemory: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x004694e0,not-needed,"Renderer::EclipseUmbraServices::deallocateMemory: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
@@ -1264,16 +1339,29 @@ gog,decision,note
 0x004bf060,replaced,"Resource::GetBuffer: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x004bf090,not-needed,swprintf: destructor or thunk; Rust drops it.
 0x004bf0b0,not-needed,ECLog::GetChannelName: Logging plumbing; Paragon logs through tracing.
+0x004bf180,replaced,"ECLog::CloseLogFile: ECLog: the log file, its per-channel enable bytes, the ini path and the formatted writer (1024 characters): the log crate and tracing in Bevy; the game's log file is not written."
+0x004bf1c0,replaced,"ECLog::SetChannelEnabled: ECLog: the log file, its per-channel enable bytes, the ini path and the formatted writer (1024 characters): the log crate and tracing in Bevy; the game's log file is not written."
 0x004bf220,not-needed,ECLog::DisableChannel: destructor or thunk; Rust drops it.
+0x004bf250,replaced,"ECLog::~ECLog: ECLog: the log file, its per-channel enable bytes, the ini path and the formatted writer (1024 characters): the log crate and tracing in Bevy; the game's log file is not written."
+0x004bf300,replaced,"ECLog::SetIniPath: ECLog: the log file, its per-channel enable bytes, the ini path and the formatted writer (1024 characters): the log crate and tracing in Bevy; the game's log file is not written."
+0x004bf3d0,replaced,"ECLog::OpenLogFile: ECLog: the log file, its per-channel enable bytes, the ini path and the formatted writer (1024 characters): the log crate and tracing in Bevy; the game's log file is not written."
 0x004bf790,not-needed,ECLog::WriteEntry: Logging plumbing; Paragon logs through tracing.
+0x004bf960,replaced,"ECLog::SetLogFile: ECLog: the log file, its per-channel enable bytes, the ini path and the formatted writer (1024 characters): the log crate and tracing in Bevy; the game's log file is not written."
+0x004bf9a0,replaced,"ECLog::Log: ECLog: the log file, its per-channel enable bytes, the ini path and the formatted writer (1024 characters): the log crate and tracing in Bevy; the game's log file is not written."
 0x004bfa20,not-needed,ECLog::LogNoFlush: Logging plumbing; Paragon logs through tracing.
 0x004bfaa0,not-needed,ECLog::LoadIni: Logging plumbing; Paragon logs through tracing.
 0x004bfd00,not-needed,ECLog::ECLog: Logging plumbing; Paragon logs through tracing.
+0x004bff10,not-needed,"EngineServices::InitPerformanceFrequency: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
+0x004bff40,not-needed,EngineServices::GetMicroseconds: QueryPerformanceCounter as microseconds: std::time::Instant and Bevy's Time.
 0x004bff90,not-needed,EngineServices::GetByte_0xE4: Logging plumbing; Paragon logs through tracing.
+0x004bffa0,not-needed,"EngineServices::GetBuildVersion: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
+0x004bffc0,not-needed,"EngineServices::Get: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004bffd0,not-needed,EngineServices::GetLog: Logging plumbing; Paragon logs through tracing.
 0x004c0010,not-needed,"ECFileAccess::Aliases::Get: Win32 file and directory access and the folder alias table; std::fs, and core install::Index for the alias folders (DAOLib dev/FILES.md)."
 0x004c0030,replaced,EngineServices::GetRandomGenerator: the process-wide generator is the Randoms the host hands from world to world (random.rs).
 0x004c0050,not-needed,EngineServices::EngineServices: Logging plumbing; Paragon logs through tracing.
+0x004c01a0,not-needed,"EngineServices::~EngineServices: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
+0x004c0260,not-needed,EngineServices::LaunchProcess: Launches an external process (the updater and online features): not used.
 0x004c0330,not-needed,swprintf_s: Logging plumbing; Paragon logs through tracing.
 0x004c0b00,replaced,"ECBase::ECString::PrefixEqualsNoCase: String helper; Rust's str/String, parse and format replace it."
 0x004c0b60,replaced,"ECBase::ECString::EqualsNoCase(const wchar_t*,unsigned int): String helper; Rust's str/String, parse and format replace it."
@@ -1460,6 +1548,7 @@ gog,decision,note
 0x004d1c70,replaced,"LocString::LocString: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004d1d50,replaced,"LocString::Resolve: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004d1eb0,replaced,"LocString::GetText: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x004d1f80,not-needed,Core::ListQueue<?>::ExecuteAndDeleteAll: Runs and deletes a queue of queued tasks (template ListQueue): the thread manager's plumbing.
 0x004d1fc0,replaced,Messages::EnsureMessageSuffix: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x004d2070,not-needed,Messages::Message::Message: message constructor (stores arguments into fields); plumbing.
 0x004d2080,not-needed,Messages::Message::Message_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -1469,6 +1558,7 @@ gog,decision,note
 0x004d2160,replaced,stdext::hash_map::_Lower_bound: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x004d22b0,replaced,Messages::MessageFactory::CreateByHash: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x004d2320,replaced,Messages::FromText: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004d2610,not-needed,"CpuFeatures::Get: The SSE support check (CpuFeatures): Rust builds target x86-64, which has SSE2."
 0x004d2d30,replaced,"Math::AABB::DistanceSquared: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004d2eb0,replaced,"Math::AABB::Merge: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004d3360,replaced,"Math::Matrix4x4f::operator=: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
@@ -1531,7 +1621,12 @@ gog,decision,note
 0x004d68a0,replaced,"WorldDatabase::ReleaseObject: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004d68b0,replaced,WorldDatabase::ReleaseObjectPtr: World::destroy removes an object; the proxy reference count is Rust's ownership
 0x004d68d0,replaced,BinkVideo::DestroyPlaneTextures: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x004d6960,not-needed,"BinkVideo::CreatePlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
+0x004d6a50,not-needed,"BinkVideo::LockPlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
+0x004d6bd0,not-needed,"BinkVideo::UnlockPlaneTextures: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
 0x004d6c50,replaced,BinkVideo::DrawFrame: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x004d74f0,not-needed,"BinkVideo::ReleaseDrawResources: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
+0x004d7540,not-needed,"BinkVideo::CreateDrawResources: Direct3D 9 plane textures, shaders and device-reset recreation for Bink's YUV frames: FFmpeg decodes to RGBA in the shim (native/video.cpp) and Bevy owns the device."
 0x004d7ae0,not-needed,"Multithreading::SynchSafePointerListBase::ReleaseStrong: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d7ba0,not-needed,"Multithreading::SynchSafePointerListBase::AcquireStrong: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004d7f20,replaced,"MessageRegistry::AssignClassId: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
@@ -1584,6 +1679,7 @@ gog,decision,note
 0x004e11f0,replaced,"TwoDimArrayCache::AddReference: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004e1210,replaced,"TwoDimArrayCache::ReleaseReference: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004e13d0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x004e2900,not-needed,IniFile::Clear: Clears an IniFile's section map: Rust drops it.
 0x004e29c0,not-needed,ECFileAccess::JPGFileAccess::PatchExifTemplate: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
 0x004e2a10,not-needed,ECFileAccess::JPGFileAccess::ReadExifSoftwareTag: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
 0x004e2ac0,not-needed,"OnlineFeatures::QueueLockerUpload: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -2476,6 +2572,8 @@ gog,decision,note
 0x0052afe0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052b490,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052bba0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
+0x0052bd90,not-needed,Eclipse::CreateGraphics: Creates and destroys the main and GUI scenes and the graphics driver: Bevy's renderer.
+0x0052be10,not-needed,Eclipse::DestroyGraphics: Creates and destroys the main and GUI scenes and the graphics driver: Bevy's renderer.
 0x0052be60,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
 0x0052bec0,not-needed,SpeedTree library plumbing: path and extension string helpers and the DLL's allocator hook; tools/spt_bake and render/trees.rs name the .spt by the layout's own file name
 0x0052bf80,not-needed,SpeedTree library plumbing: path and extension string helpers and the DLL's allocator hook; tools/spt_bake and render/trees.rs name the .spt by the layout's own file name
@@ -3265,6 +3363,7 @@ gog,decision,note
 0x0055cb60,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055cba0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055cbd0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0055cbe0,not-needed,Stub::GetDword_0x848: Folded getter stub (a dword at +0x848).
 0x0055cbf0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
 0x0055cc30,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
 0x0055cc40,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
@@ -4302,8 +4401,10 @@ gog,decision,note
 0x005b5d00,not-needed,GraphicsStructures::ObjectNodeBone::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
 0x005b5d40,replaced,GraphicsStructures::ObjectNodeBone::UpdateWorldTransform: skinning is Bevy's: the bone entity's GlobalTransform times its inverse bind pose
 0x005b5db0,replaced,"GraphicsStructures::ObjectNodeBone::UpdateBindPose: inverse bind poses are built from the model's bones in world/level.rs (SkinnedMeshInverseBindposes), after DAOLib dev/CHARACTERS.md's reading of 0x005B5DB0"
+0x005b5ea0,not-needed,SoundManager::GetCPUUsage: Sound manager CPU usage and its output handle for the sound middleware: not used.
 0x005b5f00,replaced,stopping a voice: audio/ stops the voice's sink (StopVO 0x00A5D360's path); the manager's call to the sound backend is Bevy's audio
 0x005b60d0,not-needed,SoundManager::GetSpeakerModeName: forwards to the sound driver for the options screen's speaker-mode label; Paragon plays through Bevy audio.
+0x005b60f0,not-needed,SoundManager::GetOutputHandle: Sound manager CPU usage and its output handle for the sound middleware: not used.
 0x005b65c0,replaced,the voice's playback position: audio's voice position feeds creature/face.rs clock (face_time in core animation/face.rs)
 0x005b7170,replaced,"Core::VectorAtOrEmpty<?>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x005b8aa0,not-needed,"SoundEmitter::SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -4313,6 +4414,7 @@ gog,decision,note
 0x005b8f70,not-needed,"SoundManager::~SoundManager: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b9490,not-needed,"SoundEmitter::~SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b9710,not-needed,"MusicThemeWrapper::MusicThemeWrapper: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x005bd660,replaced,SoundManager::Initialize: SoundManager::Initialize (the sound middleware's start-up and its settings): Bevy audio with audio/audio_device.rs.
 0x005c5a60,not-needed,"SmartData::SmartObject::GetOwner: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005c5a70,not-needed,"SmartData::Attribute<ECBase::ECHashMap<unsigned int,SmartData::IAttribute*,ECBase::ECHashParams<unsigned int>>,SmartData::NamedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005c5b00,not-needed,"SmartData::Attribute<ECBase::ECHashMap<unsigned int,SmartData::IAttribute*,ECBase::ECHashParams<unsigned int>>,SmartData::NamedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -4540,15 +4642,20 @@ gog,decision,note
 0x005d41b0,not-needed,SaveGameMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005d4210,replaced,SaveGameMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x005d4250,not-needed,SaveGameMessage::SaveGameMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d42c0,not-needed,"CClientExoApp::DestroyInstance: CClientExoApp's instance, class-info and registration plumbing."
 0x005d42e0,not-needed,ResumeGameMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005d4320,not-needed,ResumeGameMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005d4380,not-needed,LoadExternalSaveMessage::LoadExternalSaveMessage: message constructor (stores arguments into fields); plumbing.
 0x005d43e0,not-needed,LoadExternalSaveMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005d4420,not-needed,LoadExternalSaveMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005d4480,not-needed,LoadExternalSaveMessage::LoadExternalSaveMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d44f0,replaced,CClientExoApp::InitializeGUISounds: The GUI system's sounds and its destruction: the Ruffle host (ui/gui.rs) and its audio; dropped with the App.
+0x005d4500,replaced,CClientExoApp::DestroyGUISystem: The GUI system's sounds and its destruction: the Ruffle host (ui/gui.rs) and its audio; dropped with the App.
 0x005d4540,not-needed,"Stub::ReturnOne_16: Entry point, folded stub or thunk."
 0x005d4550,replaced,"Resources::BuildModulePath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x005d4740,replaced,"Resources::BuildPackagePath: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x005d4770,replaced,CClientExoApp::NewSaveGame: Makes and frees the SaveGame record (+0x14C) that BeginSave fills: save/capture.rs builds each save whole.
+0x005d4810,replaced,CClientExoApp::DeleteSaveGame: Makes and frees the SaveGame record (+0x14C) that BeginSave fills: save/capture.rs builds each save whole.
 0x005d4880,not-needed,GUIDialogResultMessage::GUIDialogResultMessage: message constructor (stores arguments into fields); plumbing.
 0x005d48e0,not-needed,GUIDialogResultMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005d4910,not-needed,GUIDialogResultMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -4556,6 +4663,7 @@ gog,decision,note
 0x005d49a0,not-needed,Stub::Message_Destructor_IntWString: destructor plumbing; Rust drops it.
 0x005d4a00,not-needed,LoadModuleSkipUnauthorizedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005d4a30,not-needed,LoadModuleSkipUnauthorizedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4a50,not-needed,"CClientExoApp::StaticClassInfo: CClientExoApp's instance, class-info and registration plumbing."
 0x005d4ab0,not-needed,GameModeData::GameModeData: Constructor.
 0x005d4ac0,not-needed,GUIDialogResultMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x005d4b30,not-needed,LoadModuleSkipUnauthorizedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
@@ -4566,16 +4674,22 @@ gog,decision,note
 0x005d4eb0,not-needed,LoadExternalSaveMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x005d4f20,replaced,"CClientExoApp::SetGUISystem: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d4f50,not-needed,LoadExternalSaveMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x005d5020,replaced,"CClientExoApp::GetCameraPosition: The camera's position (CameraRig +0x70), zero with no camera: the game camera resource (camera/)."
+0x005d5080,replaced,"CClientExoApp::LoadModuleResources: Loads and releases the module's resources (projectile manager, hostility table, the module talk tables, moduleglobal.rim and extradesignerscripts.rim): Paragon's install reads the module's archives and tables through daolib-sys's Index."
+0x005d5290,replaced,"CClientExoApp::UnloadModuleResources: Loads and releases the module's resources (projectile manager, hostility table, the module talk tables, moduleglobal.rim and extradesignerscripts.rim): Paragon's install reads the module's archives and tables through daolib-sys's Index."
 0x005d5460,replaced,"CClientExoApp::UpdateGUI: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d54b0,replaced,"CClientExoApp::UpdateSound: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005d5640,not-needed,CClientExoApp::SendShutdownTelemetry: Sends shutdown telemetry (the game and playtime) to the online service: no online features.
 0x005d57c0,replaced,"CClientExoApp::GetParty: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5810,replaced,"CClientExoApp::GetJournal: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005d5910,replaced,CClientExoApp::GetModuleById: Looks an object up by id and returns it if it is a module or an area-of-effect: World::get with the object's type (core).
 0x005d5960,replaced,"CClientExoApp::GetAreaById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d59b0,replaced,"CClientExoApp::GetSoundObjectById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5a00,replaced,"CClientExoApp::GetMapObjectById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5a50,replaced,"CClientExoApp::GetMapLocationById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5aa0,replaced,"CClientExoApp::GetTriggerById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5af0,replaced,"CClientExoApp::GetProjectileById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005d5b90,replaced,CClientExoApp::GetAreaOfEffectObjectById: Looks an object up by id and returns it if it is a module or an area-of-effect: World::get with the object's type (core).
 0x005d5c60,replaced,"CClientExoApp::GetWayPointById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5cc0,replaced,"CClientExoApp::GetControlledCreature: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5cd0,replaced,"CClientExoApp::GetControlledCreatureAreaId: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -4583,6 +4697,9 @@ gog,decision,note
 0x005d5dd0,replaced,"Resources::BuildPackageFolder: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x005d5e90,replaced,"CClientExoApp::SetGameMode: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5ea0,replaced,"CClientExoApp::GetLoadingData: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005d5ec0,not-needed,"CClientExoApp::AutosaveAndWaitForLoading: Autosave, then run the mode controller until the loading mode ends, used by the restart that applies add-in changes: Paragon reads add-ins once at start and offers no restart."
+0x005d5fd0,replaced,CClientExoApp::SendResumeGame: Sends ResumeGameMessage and LoadExternalSaveMessage to the save proxy (flag +0x204 set): the start menu's continue and load go straight to savegame.rs (paragon/load).
+0x005d6060,replaced,CClientExoApp::SendLoadExternalSave: Sends ResumeGameMessage and LoadExternalSaveMessage to the save proxy (flag +0x204 set): the start menu's continue and load go straight to savegame.rs (paragon/load).
 0x005d6110,not-needed,GUIDialogResultMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x005d6180,not-needed,GUIDialogResultMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x005d61f0,not-needed,Stub::ScalarDeletingDestructor_MessageIntWString8: destructor plumbing; Rust drops it.
@@ -4595,6 +4712,8 @@ gog,decision,note
 0x005d6400,replaced,SmartData::ExplicitObjectIDMemberLookup<unsigned int>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x005d64e0,replaced,"CTlkTable::CreateGlobal: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
 0x005d6610,replaced,"CClientExoApp::UpdateSoundListener: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005d6b50,replaced,CClientExoApp::RunScriptOnControlledCreature: Runs a named script on the controlled creature with the area as its context (CVirtualMachine::RunScript): the remote control's and the debug console's runscript; Paragon has no console.
+0x005d6c20,not-needed,CClientExoApp::RemakeTreeBounds: Rebuilds the area's chunk manager tree bounds after the tree option changes: trees are drawn from baked geometry (render/trees.rs).
 0x005d6d10,replaced,RefreshAreaCreatureLightSubsets re-reads every creature's cell light subset after the party is placed; figure_light.rs reads the grid under each figure every frame.
 0x005d6d90,not-needed,"ModuleInfo::ModuleInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d6f60,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -4602,6 +4721,7 @@ gog,decision,note
 0x005d6f80,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d6f90,not-needed,"ModuleInfo::~ModuleInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d7060,replaced,"SmartData::Attribute<unsigned int,ExplicitObjectIDMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
+0x005d7180,replaced,"CClientExoApp::ShutdownGame: CClientExoApp::ShutdownGame (stops the module, releases the party and the area): the world is dropped on quit or replaced on load."
 0x005d7840,replaced,"ModuleInfo::LoadFromCif: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x005d8070,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d8290,not-needed,RIMTreeManager::~RIMTreeManager: destructor or thunk; Rust drops it.
@@ -4615,22 +4735,43 @@ gog,decision,note
 0x005d8530,replaced,"SmartData::Attribute<ECBase::ECDynArray<?*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::FindMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x005d8580,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ModuleInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005d8e80,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ModuleInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x005d9340,not-needed,"CClientExoApp::~CClientExoApp: Destructor, copy constructor and Clone of CClientExoApp."
+0x005d94e0,not-needed,"CClientExoApp::GetClassInfo: CClientExoApp's instance, class-info and registration plumbing."
+0x005d94f0,not-needed,"CKeyboardLCD::`scalar deleting destructor': The Logitech LCD keyboard display object (constructor, destructor, deleting destructor): a hardware display, unused."
+0x005d9510,not-needed,CClientExoApp::`scalar deleting destructor': Destructor: Rust drops it.
+0x005d9520,not-needed,CClientExoApp::`scalar deleting destructor': Destructor: Rust drops it.
+0x005d9530,not-needed,CClientExoApp::`scalar deleting destructor': Destructor: Rust drops it.
 0x005d9540,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ModuleInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005d95c0,replaced,"CClientExoApp::LoadModule: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da500,replaced,"CClientExoApp::LoadGameFromSlot: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da7b0,replaced,"CClientExoApp::LoadGameFromFile: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005daa30,replaced,"CClientExoApp::HandleMessage_GUIDialogResultMessage: The add-in prompt's answer (1 enable the listed add-ins and apply, 2 a popup, 3 note it) before it loads the save from its slot or file: Paragon loads a save with the add-ins given by PARAGON_ADDINS (main.rs); no prompt."
+0x005dad90,replaced,CClientExoApp::HandleMessage_LoadModuleSkipUnauthorizedMessage: Closes the dialog and loads the module with the unauthorized-content skip flag: no authorization of modules in Paragon.
 0x005daeb0,replaced,"RIMTreeManager::RIMTreeManager: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
+0x005daf60,not-needed,"CClientExoApp::CClientExoApp_copy: Destructor, copy constructor and Clone of CClientExoApp."
+0x005db4a0,not-needed,CClientExoApp::`scalar deleting destructor': Destructor: Rust drops it.
 0x005db4c0,replaced,"SmartData::Attribute<ECBase::ECDynArray<ModuleInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x005db540,not-needed,"CClientExoApp::RegisterHandler_GUIDialogResultMessage: Message-handler registration (GUIDialogResult, LoadModuleSkipUnauthorized)."
+0x005db5a0,not-needed,"CClientExoApp::RegisterHandler_LoadModuleSkipUnauthorizedMessage: Message-handler registration (GUIDialogResult, LoadModuleSkipUnauthorized)."
 0x005db6e0,replaced,"ModuleResourceManager::ModuleResourceManager: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x005db760,not-needed,ModuleResourceManager::~ModuleResourceManager: destructor or thunk; Rust drops it.
 0x005db7d0,not-needed,ModuleResourceManager::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x005db7f0,replaced,"CClientExoApp::Initialize: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005dc190,not-needed,"CClientExoApp::Clone: Destructor, copy constructor and Clone of CClientExoApp."
 0x005dc200,replaced,"Messages::RegisterText<GUIDialogResultMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x005dc2c0,replaced,"Messages::RegisterText<LoadModuleSkipUnauthorizedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x005dc380,not-needed,"CClientExoApp::RegisterMessageHandlers: CClientExoApp's instance, class-info and registration plumbing."
+0x005dc3a0,not-needed,"CClientExoApp::RegisterClass: CClientExoApp's instance, class-info and registration plumbing."
 0x005dc510,replaced,"CClientExoApp::CClientExoApp: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005dcc20,not-needed,"CClientExoApp::CreateInstance: CClientExoApp's instance, class-info and registration plumbing."
 0x005dcd00,replaced,"CClientExoApp::RefreshModuleInfoList: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005dd600,not-needed,CClientOptions::DestroyGlobals: Destroys the options globals (the defaults and saved copies): Rust drops them.
+0x005dd660,replaced,"CClientOptions::CompareResolutions: Orders resolutions by aspect (height x16 / width, descending) then width: paragon_core panels::options builds the resolution list (BuildResolutionChoices 0x005E40F0)."
 0x005dd6d0,not-needed,SetClientOptionMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x005dd710,not-needed,RestoreDefaultsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005dd750,not-needed,CClientOptions::StaticClassInfo: CClientOptions class-info and registration plumbing.
+0x005dd7d0,replaced,"EclipseGame::GetVOLanguageOverride: Getters of the voice-over language and locale overrides (+0x218, +0x234; the command line sets them): Paragon plays en-us (language::locale_search_order is core's rule)."
+0x005dd800,replaced,"EclipseGame::GetLocaleOverride: Getters of the voice-over language and locale overrides (+0x218, +0x234; the command line sets them): Paragon plays en-us (language::locale_search_order is core's rule)."
 0x005dda30,replaced,CClientOptions::ApplyAudioOptions: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs.
 0x005ddb90,not-needed,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005ddbc0,replaced,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
@@ -4647,6 +4788,9 @@ gog,decision,note
 0x005ddf60,replaced,"SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x005ddfc0,not-needed,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005ddfe0,not-needed,"SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x005de180,replaced,"CClientOptions::HandleMessage_SetClientOptionMessage: SetClientOptionMessage: finds ""Group.Option"" (or a bare name), sets its value, applies the audio options: core panels::options Options::set and ui/options.rs."
+0x005de5b0,replaced,"CClientOptions::SaveGroupToIni: Writes a group of options, and all six with IniVersion 0x410, into DragonAge.ini: Paragon never writes the games ini; OK keeps the changed keys in its own file (ui/options.rs commit, core Options::commit)."
+0x005de8a0,not-needed,CClientOptions::RegisterHandler_SetClientOptionMessage: Message-handler registration and Clone for the options object.
 0x005dec10,replaced,CClientOptions::SendOptionTelemetry: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs.
 0x005df7e0,replaced,"CClientOptions::VectorIndexOf<std::pair<int,int>>: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs."
 0x005dfdc0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -4671,12 +4815,20 @@ gog,decision,note
 0x005e34e0,replaced,"ECBase::ECDynArray<SmartData::Attribute<int>>::ECDynArray_copy: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005e3800,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005e3940,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x005e3980,replaced,CClientOptions::BuildRefreshRateChoices: Rebuilds the refresh-rate list for the chosen resolution from the driver's modes: ui/options.rs's stand-in lists (the display mode is not changed).
+0x005e3b80,replaced,"CClientOptions::OnNotify: Option observers: gamma applies brightness/contrast/gamma to the driver, the refresh-rate list rebuilds, the perform-action keys reset: render/display_gamma.rs, ui/options.rs."
 0x005e3e60,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005e4020,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x005e4060,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x005e40f0,replaced,CClientOptions::BuildResolutionChoices: Builds the resolution list from the drivers display modes (sorted by CompareResolutions) and the current one: core panels::options keeps a stand-in list plus the configured size; the display mode is not changed.
 0x005e4880,replaced,CClientOptions::CopyToSaved: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs.
 0x005e49c0,replaced,CClientOptions::CopyTabFrom: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs.
 0x005e4c10,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x005e4ca0,not-needed,CClientOptions::~CClientOptions: CClientOptions destructor and copy constructor (the Backup copy): Options is Clone.
+0x005e52a0,not-needed,CClientOptions::GetClassInfo: CClientOptions class-info and registration plumbing.
+0x005e5320,not-needed,CClientOptions::`scalar deleting destructor': Destructor: Rust drops it.
+0x005e5330,not-needed,CClientOptions::`scalar deleting destructor': Destructor: Rust drops it.
+0x005e5340,not-needed,CClientOptions::`scalar deleting destructor': Destructor: Rust drops it.
 0x005e5350,not-needed,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005e5a20,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x005e5aa0,not-needed,"DebugOptions::SliderRangeMap::~SliderRangeMap: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
@@ -4687,8 +4839,23 @@ gog,decision,note
 0x005e5f10,not-needed,"DebugOptions::`scalar deleting destructor': the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
 0x005e5f20,not-needed,"DebugOptions::`scalar deleting destructor': the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
 0x005e5f30,not-needed,"DebugOptions::`scalar deleting destructor': the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
+0x005e5f40,replaced,CClientOptions::RestoreTabDefaults: Restore Defaults for a tab (and the keys' defaults for the Controls tab): core panels::options Options::restore.
 0x005e5f60,replaced,CClientOptions::RevertAll: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs.
+0x005e6040,not-needed,CClientOptions::`scalar deleting destructor': Destructor: Rust drops it.
 0x005e60a0,replaced,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x005e61a0,not-needed,CClientOptions::HandleMessage_RestoreDefaultsMessage: Message-handler registration and Clone for the options object.
+0x005e6200,not-needed,CClientOptions::RegisterHandler_RestoreDefaultsMessage: Message-handler registration and Clone for the options object.
+0x005e6280,replaced,"CClientOptions::SaveToDragonAgeIni: Writes a group of options, and all six with IniVersion 0x410, into DragonAge.ini: Paragon never writes the games ini; OK keeps the changed keys in its own file (ui/options.rs commit, core Options::commit)."
+0x005e6360,not-needed,"CClientOptions::ApplyIniVersionDefaults: Migrates a DragonAge.ini older than IniVersion 0x410 (clears one option, sets the start-up movie to dragon_age_main.bik, restores three): the game rewrites the file on every exit, so a current install's file is already past it; Paragon reads the file as it is."
+0x005e6600,replaced,"CClientOptions::LoadFromDragonAgeIni: Loads the six option groups, the debug options, the ini version defaults, the multisample request and vsync: core panels::options Options::from_texts."
+0x005e6b60,replaced,"CClientOptions::HandleMessage_CommitOptionsMessage: CommitOptionsMessage: applies the changed video, audio and key options and saves the ini: ui/options.rs commit keeps them in Paragons file; audio takes effect (audio/mixer.rs), the display mode does not."
+0x005e7440,not-needed,CClientOptions::CClientOptions_copy: CClientOptions destructor and copy constructor (the Backup copy): Options is Clone.
+0x005e7bf0,not-needed,CClientOptions::RegisterHandler_CommitOptionsMessage: Message-handler registration and Clone for the options object.
+0x005e7c70,not-needed,CClientOptions::Clone: Message-handler registration and Clone for the options object.
+0x005e7ce0,not-needed,CClientOptions::RegisterMessageHandlers: Message-handler registration and Clone for the options object.
+0x005e7db0,not-needed,CClientOptions::RegisterClass: CClientOptions class-info and registration plumbing.
+0x005e7dd0,not-needed,CClientOptions::CClientOptions: Constructor or copy constructor: Rust's struct construction and Clone.
+0x005ec7a0,replaced,"CClientOptions::CreateGlobals: Makes the options, saved and default copies, loads the ini and applies the command lines VO-language and locale overrides: ui/options.rs load (Options::from_texts); no overrides."
 0x005ecb30,replaced,AddInsManager::AddFolderSource: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005ecf00,replaced,"AddInsManager::ReleaseFolderSource: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
 0x005ed030,replaced,"AddInsManager::SetModuleTalkTable: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
@@ -4704,6 +4871,8 @@ gog,decision,note
 0x005f4610,replaced,AddInsManager::ApplyChanges: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f5b10,replaced,AddInsManager::ClassifyAddInFiles: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f5f40,replaced,AddInsManager::EnableAddIn: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
+0x005f9070,not-needed,AddInsManager::ReleaseAllResources: AddInsManager::ReleaseAllResources: releases each add-in's resource sources at shutdown or reload; add-ins are read once from PARAGON_ADDINS.
+0x005fa730,not-needed,AddInsManager::WriteAddInsXmlIfDirty: Writes AddIns.xml when marked dirty: Paragon never writes the player's add-in list.
 0x005fb800,replaced,"ModuleResourceManager::BuildTextureFolders: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x005fbab0,replaced,"ModuleResourceManager::SetCurrentTree: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."
 0x005fbb10,not-needed,LoadModuleResourcesTask::LoadModuleResourcesTask: the resource manager's task pool and lock for its worker threads; Bevy's task pools and the asset server replace them.
@@ -5823,6 +5992,8 @@ gog,decision,note
 0x006c6d70,not-needed,scalar deleting destructor: Rust drops the mode
 0x006c6ee0,replaced,GameModeLoading::IsAnyObjectLoading: Polls each party creature's and each area's waiting objects until none loads; world/transition.rs and the load's own threads finish the area's objects before the first frame (PARAGON_PROFILE).
 0x006c6fd0,replaced,"GameModeLoading::RegisterAreaToken: Registers the token Area as the controlled creature's area name (views.rs and ui/tree.rs answer it); the journal's plot givers and destinations are rebuilt by core's journal as flags change, not at the load (not read for a difference)."
+0x006c9760,not-needed,"CKeyboardLCD::CKeyboardLCD: The Logitech LCD keyboard display object (constructor, destructor, deleting destructor): a hardware display, unused."
+0x006c9780,not-needed,"CKeyboardLCD::~CKeyboardLCD: The Logitech LCD keyboard display object (constructor, destructor, deleting destructor): a hardware display, unused."
 0x006c97b0,not-needed,CKeyboardLCD::Refresh: Logitech LCD keyboard display; not needed.
 0x006c97d0,not-needed,CKeyboardLCD::FormatText: Logitech LCD keyboard display; not needed.
 0x006c97f0,not-needed,CKeyboardLCD::Initialize: Logitech LCD keyboard display; not needed.
@@ -5857,6 +6028,7 @@ gog,decision,note
 0x006dc530,not-needed,virtual clone of the mode object: Rust Clone
 0x006dc5a0,not-needed,constructor: the mode is a plain struct or Bevy state
 0x006ea8f0,replaced,"Input::LoadKeyBindings: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x006ea970,not-needed,Input::SaveKeyBindings: Writes KeyBindings.ini after an options commit: Paragon never writes the game's own settings files (input/bindings.rs only reads it); the Controls tab does not remap yet.
 0x006eace0,replaced,"Gff4::Block::WriteUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x006ead00,not-needed,SetActiveQuestMessage::SetActiveQuestMessage: message constructor (stores arguments into fields); plumbing.
 0x006ead60,not-needed,SetActiveQuestMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -8853,6 +9025,8 @@ gog,decision,note
 0x0083a6d0,not-needed,"Plumbing, destructor of a joint object; PhysX 5: PxJoint (PxD6Joint/PxRevoluteJoint, PxExtensions) ::release, none built (no dynamic body to constrain)"
 0x0083a740,not-needed,"Plumbing, destructor of a joint object; PhysX 5: PxJoint (PxD6Joint/PxRevoluteJoint, PxExtensions) ::release, none built (no dynamic body to constrain)"
 0x0083a760,not-needed,"A joint ties dynamic bodies, none exists (no type-0 object in the 17,763 .phy) and core reads no joint; PhysX 5: PxD6JointCreate / PxRevoluteJointCreate / PxSphericalJointCreate / PxDistanceJointCreate / PxFixedJointCreate / PxPrismaticJointCreate (PxExtensions); none in the host"
+0x00840b00,not-needed,"Console::IConsole::IConsole: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00840b10,not-needed,"Console::IConsole::`scalar deleting destructor': The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
 0x00840b30,not-needed,Console::Console::ClearInput: The in-game console; not needed.
 0x00840b50,not-needed,Console::Console::EchoInput: The in-game console; not needed.
 0x00840c20,not-needed,Console::Console::GetLineScreenPosition: The in-game console; not needed.
@@ -8870,6 +9044,8 @@ gog,decision,note
 0x00841b20,not-needed,Console::Console::NavigateHistory: The in-game console; not needed.
 0x00841bf0,not-needed,Console::Console::RemoveMessage: The in-game console; not needed.
 0x00841cc0,not-needed,Console::Console::DrawStrings: The in-game console; not needed.
+0x00841fd0,not-needed,"Console::DeleteAndClearMap<std::wstring,Console::ConsoleFunc *>: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00842460,not-needed,"Console::Console::RunCommandWithoutArguments: Runs a console command line (expands nested commands, looks the command up by lowercase name, echoes): the developer console, debug only."
 0x00842e60,not-needed,Console::Console::AddFunction: The in-game console; not needed.
 0x00843090,not-needed,"PtrVector::DeleteAll: Container, registry or hash helper; Rust's std collections replace it."
 0x008431a0,not-needed,Console::Console::PrintAt: The in-game console; not needed.
@@ -8884,12 +9060,27 @@ gog,decision,note
 0x00843ec0,not-needed,Console::Console::UnbindKey: The in-game console; not needed.
 0x00843f90,not-needed,Console::Console::Console: The in-game console; not needed.
 0x00844120,not-needed,Console::Console::vfunction14: The in-game console; not needed.
+0x00844130,not-needed,"Console::Console::~Console: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
 0x008442b0,not-needed,Console::Console::HandleCharacter: The in-game console; not needed.
 0x00844400,not-needed,Console::Console::`scalar deleting destructor': The in-game console; not needed.
 0x00844420,not-needed,Console::Console::OnCharacter: The in-game console; not needed.
 0x00844640,not-needed,Console::ExecuteFile: The in-game console; not needed.
 0x00844970,not-needed,"Console print used by the SDK's error stream; PhysX 5: PxErrorCallback::reportError (Errors, native/physx_queries.cpp)"
+0x008449a0,not-needed,"Console::ConsoleString::SetText: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x008449b0,not-needed,"Console::ConsoleString::ConsoleString: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844a80,not-needed,"Console::ConsoleString::GetColor: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844a90,not-needed,"Console::ConsoleString::~ConsoleString: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844aa0,not-needed,"Console::ConsoleString::UpdateColor: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844ba0,not-needed,"Console::ConsoleString::`scalar deleting destructor': The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844bc0,not-needed,"Console::ConsoleString::Update: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844bf0,not-needed,"Console::TemplateConsoleFunc<wchar_t const*(*)(wchar_t const*)>::ExecuteNoArguments: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844c10,not-needed,"Console::ConsoleFunc::ConsoleFunc: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844c80,not-needed,"Console::ConsoleFunc::`scalar deleting destructor': The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844cb0,not-needed,"Console::TemplateConsoleFunc<wchar_t const*(*)(wchar_t const*)>::TemplateConsoleFunc: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844ce0,not-needed,"Console::ConsoleFunc::~ConsoleFunc: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
+0x00844cf0,not-needed,"Console::TemplateConsoleFunc<wchar_t const*(*)(wchar_t const*)>::`scalar deleting destructor': The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
 0x00844d10,not-needed,Console::TemplateConsoleFunc<wchar_t const*(*)(wchar_t const*)>::Create: The in-game console; not needed.
+0x00844d80,not-needed,"Console::TemplateConsoleFunc<wchar_t const*(*)(wchar_t const*)>::Execute: The developer console (its lines and their colour fade, command registry, template command objects): debug only; Paragon has the remote control for the same work."
 0x00844eb0,not-needed,EC::PureResourceHelper::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00844ed0,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
 0x00844f10,not-needed,"the singleton's lifetime, device-texture release and memory accounting"
@@ -9508,6 +9699,7 @@ gog,decision,note
 0x0087b450,not-needed,"D3DDriver::ShaderConstantTable::ReadParameters: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0087b630,replaced,"InputMapper::Entry::Entry: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0087b970,replaced,"InputMapper::IsKeyValidForEntry: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x0087d280,not-needed,InputMapper::InputMapper: Constructor or copy constructor: Rust's struct construction and Clone.
 0x0087d320,replaced,"InputMapper::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0087d480,replaced,"InputMapper::AddEntry: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0087d5a0,replaced,"InputMapper::SetMappingValue: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
@@ -9516,6 +9708,8 @@ gog,decision,note
 0x0087da50,replaced,"Input::DeviceStates::GetInputState: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087dc50,replaced,"Input::DeviceStates::AddRawInputDevice: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087dd00,replaced,"Input::DeviceStates::DeviceStates: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
+0x0087dd90,not-needed,ECInput::IRawInput::~IRawInput: Destructor: Rust drops it.
+0x0087dda0,not-needed,ECInput::IRawInput::`scalar deleting destructor': Destructor: Rust drops it.
 0x0087ddc0,replaced,"ECInput::RawInputWin32::RefreshDeviceStates: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087de40,replaced,"Stub::GetAddress_0x150: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087de50,replaced,"ECInput::RawInputWin32::IsScancodeDown: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
@@ -9524,11 +9718,14 @@ gog,decision,note
 0x0087df20,replaced,"ECInput::RawInputWin32::Acquire: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087df60,replaced,"ECInput::RawInputWin32::IsModifierScancode: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087e050,replaced,"ECInput::RawInputWin32::IsKeyDown: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
+0x0087ec60,replaced,"ECInput::RawInputWin32::AddTypedCharacter: The typed-character queue (WM_CHAR) and its clear: text comes from Bevy's keyboard text, in input.rs."
 0x0087ec80,replaced,"ECInput::RawInputWin32::QueueEvent: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
+0x0087ee60,replaced,"ECInput::RawInputWin32::ClearTypedInput: The typed-character queue (WM_CHAR) and its clear: text comes from Bevy's keyboard text, in input.rs."
 0x0087ee80,replaced,"ECInput::RawInputWin32::ReleaseHeldKeys: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087ef30,replaced,"ECInput::RawInputWin32::ReleaseHeldMouseButtons: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087f5e0,replaced,"ECInput::RawInputWin32::EmitMouseButtonPresses: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087f890,replaced,"ECInput::RawInputWin32::RawInputWin32: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
+0x0087fc00,not-needed,ECInput::RawInputWin32::~RawInputWin32: Destructor: Rust drops it.
 0x0087fcf0,replaced,"ECInput::RawInputWin32::PollKeyboard: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087ff40,replaced,"ECInput::RawInputWin32::ReadMouse: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x008804d0,replaced,"ECInput::RawInputWin32::`scalar deleting destructor': DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
@@ -9553,11 +9750,16 @@ gog,decision,note
 0x00880c40,replaced,"InputWord::Validated: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00880ff0,replaced,"InputMapper::KeyRecordMap::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00881090,replaced,"InputWord::ToDisplayText: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00881aa0,replaced,"InputNames::HasName: The input-name registry (name to input word and back, by std::map): the static tables in input/tables.rs and input/word.rs."
 0x00881c70,replaced,"InputMapper::KeyRecordMap::Add: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00882010,replaced,"InputNames::Register: The input-name registry (name to input word and back, by std::map): the static tables in input/tables.rs and input/word.rs."
+0x008820f0,replaced,"InputNames::WordOf: The input-name registry (name to input word and back, by std::map): the static tables in input/tables.rs and input/word.rs."
 0x00882160,replaced,"InputNames::NameByWord::NameByWord: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00882200,replaced,"InputNames::WordByName::WordByName: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00882280,replaced,"InputNames::InputNames: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008822f0,replaced,"InputNames::~InputNames: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00882350,replaced,"InputNames::Get: The input-name registry (name to input word and back, by std::map): the static tables in input/tables.rs and input/word.rs."
+0x0088eca0,replaced,InputModes::FindName: The input-mode groups' map lookup by name (GroupAt creates the group): input/modes.rs keys its groups by an enum.
 0x0088f5a0,replaced,"InputModeGroup::TextSet::Insert: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0088f930,replaced,"InputModeGroup::TextSet::TextSet_copy: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0088f9a0,replaced,"InputModeGroup::TextSet::TextSet: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
@@ -9565,17 +9767,21 @@ gog,decision,note
 0x0088fb30,replaced,"InputModeGroup::InputModeGroup_copy: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0088fbf0,replaced,"InputModeGroup::InputModeGroup: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0088fcb0,replaced,"InputModeGroup::~InputModeGroup: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x008909d0,replaced,InputModes::GroupAt: The input-mode groups' map lookup by name (GroupAt creates the group): input/modes.rs keys its groups by an enum.
 0x00890c60,replaced,"InputModes::Group: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00890e50,replaced,"InputModes::GroupByName::GroupByName: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00890f00,replaced,"InputModes::GroupByName::~GroupByName: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00890f90,not-needed,InputModes::InputModes: Constructor or copy constructor: Rust's struct construction and Clone.
 0x00891010,replaced,"InputModes::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00891090,replaced,"InputBinding::InputBinding: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008910a0,replaced,"InputBinding::InputBinding(int): Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008910c0,replaced,"InputBinding::InputBinding(int,int): Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008910e0,replaced,"InputBinding::FirstKey: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x008910f0,replaced,InputBinding::SecondKey: Returns an InputBinding's second key (+4): input/bindings.rs keeps both keys of an action.
 0x00891100,replaced,"Input::IsKeyValidForBinding: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00891170,replaced,"Input::Bind: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00891b40,replaced,"stdext::hash_map<int,Input::BindingList>::hash_map(stdext::hash_compare): Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00891bc0,not-needed,Input::Input: Constructor or copy constructor: Rust's struct construction and Clone.
 0x00891c30,replaced,"Input::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00892130,replaced,"stdext::hash_map<int,Input::BindingList>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00892210,replaced,"Input::AppendBinding: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
@@ -9588,21 +9794,36 @@ gog,decision,note
 0x00893810,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::GetKeyWord: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00893840,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::IsKeyValid: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00893a40,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::SetKey: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00893e80,not-needed,Eclipse::GroupedInputMappings::GroupedInputs::~GroupedInputs: Destructor: Rust drops it.
+0x00894080,not-needed,Eclipse::GroupedInputMappings::GroupedInputs::`scalar deleting destructor': Destructor: Rust drops it.
+0x00894090,not-needed,Eclipse::GroupedInputMappings::GroupedInputs::`scalar deleting destructor': Destructor: Rust drops it.
+0x008940a0,not-needed,Eclipse::GroupedInputMappings::GroupedInputs::`scalar deleting destructor': Destructor: Rust drops it.
+0x008940b0,not-needed,Eclipse::GroupedInputMappings::GroupedInputs::`scalar deleting destructor': Destructor: Rust drops it.
 0x00894140,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::GroupedInputs: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894490,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::AddMapperEntries: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008944e0,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::AddInputBindingEntries: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894630,replaced,"Eclipse::GroupedInputMappings::GetAction: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008947f0,replaced,"Eclipse::GroupedInputMappings::HandleMessage_EnableKeyRemappingMessage: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894880,replaced,"Eclipse::GroupedInputMappings::HandleMessage_DisableKeyRemappingMessage: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x008948f0,not-needed,"Eclipse::GroupedInputMappings::RegisterHandler_EnableKeyRemappingMessage: Message-handler registration for GroupedInputMappings (EnableKeyRemapping, DisableKeyRemapping, RawInput): the registry plumbing; the handlers' rules are the key bindings in input/bindings.rs."
+0x00894970,not-needed,"Eclipse::GroupedInputMappings::RegisterHandler_DisableKeyRemappingMessage: Message-handler registration for GroupedInputMappings (EnableKeyRemapping, DisableKeyRemapping, RawInput): the registry plumbing; the handlers' rules are the key bindings in input/bindings.rs."
+0x008949f0,not-needed,Eclipse::GroupedInputMappings::~GroupedInputMappings: Destructor: Rust drops it.
 0x00894b70,replaced,"Eclipse::GroupedInputMappings::GetClassInfo: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894b80,replaced,"Eclipse::GroupedInputMappings::`scalar deleting destructor'`adjustor{8}': Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894b90,replaced,"Eclipse::GroupedInputMappings::`scalar deleting destructor'`adjustor{28}': Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894ba0,replaced,"Eclipse::GroupedInputMappings::`scalar deleting destructor'`adjustor{32}': Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00894ed0,replaced,"Eclipse::GroupedInputMappings::HandleRawInput: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00895090,not-needed,"Eclipse::GroupedInputMappings::RegisterHandler_RawInputMessage: Message-handler registration for GroupedInputMappings (EnableKeyRemapping, DisableKeyRemapping, RawInput): the registry plumbing; the handlers' rules are the key bindings in input/bindings.rs."
+0x00895110,not-needed,Eclipse::GroupedInputMappings::`scalar deleting destructor': Destructor: Rust drops it.
 0x00895130,not-needed,"SmartData::Attribute<ECBase::ECHashMap<unsigned int,SmartData::IAttribute*,ECBase::ECHashParams<unsigned int>>,SmartData::NamedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x008951b0,not-needed,Eclipse::GroupedInputMappings::GroupedInputMappings: Constructor or copy constructor: Rust's struct construction and Clone.
+0x00895270,not-needed,"Eclipse::GroupedInputMappings::RegisterMessageHandlers: Message-handler registration for GroupedInputMappings (EnableKeyRemapping, DisableKeyRemapping, RawInput): the registry plumbing; the handlers' rules are the key bindings in input/bindings.rs."
+0x008952a0,not-needed,Eclipse::GroupedInputMappings::Clone: Clone of GroupedInputMappings.
 0x00895310,replaced,"Eclipse::GroupedInputMappings::RegisterClass: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00895330,not-needed,Eclipse::GroupedInputMappings::GroupedInputMappings: Constructor or copy constructor: Rust's struct construction and Clone.
 0x00895980,replaced,"Eclipse::GroupedInputMappings::SaveToConfig: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00895dc0,replaced,"Eclipse::GroupedInputMappings::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00895eb0,replaced,"Input::RegisterInputName: The input-name registry (name to input word and back, by std::map): the static tables in input/tables.rs and input/word.rs."
 0x00920030,replaced,"a typed material parameter (name, default, min/max, sampler stage, value) and its binding to a shader register; each family material's uniform struct and textures in render/material.rs carry these, defaults as ported"
 0x00933d70,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x0095ba40,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
@@ -10397,6 +10618,7 @@ gog,decision,note
 0x00a6dec0,not-needed,"LeanController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00ace470,not-needed,"`dynamic initializer for 'g_plasmaGlobalCrit'': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00ad3400,not-needed,`dynamic initializer for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5260,not-needed,`dynamic atexit destructor for 'Eclipse::PlatformWin32::GetExecutableVersion::s_version'': Static destructor at exit: Rust statics.
 0x00ad5390,not-needed,"`dynamic atexit destructor for 'g_plasmaGlobalCrit'': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00ad54c0,not-needed,`dynamic atexit destructor for 'Renderer::SetDepthPassColorWrite::s_stateNames'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
@@ -10486,11 +10708,14 @@ gog,decision,note
 0x00ad8990,not-needed,`dynamic atexit destructor for 'Animation::GetNeutralVector4::s_zero'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad89b0,not-needed,"Static destructor at exit, Rust drops statics; PhysX 5: PxPhysics/PxFoundation::release (Runtime::~Runtime, native/physx_queries.cpp)"
 0x00ad89d0,not-needed,"Static destructor at exit, Rust drops statics; PhysX 5: PxPhysics/PxFoundation::release (Runtime::~Runtime, native/physx_queries.cpp)"
+0x00ad8a90,not-needed,`dynamic atexit destructor for 'Console::Console::PrintAt::s_line'': Static destructor at exit: Rust statics.
+0x00ad8aa0,not-needed,`dynamic atexit destructor for 'Console::Console::Get::s_instance'': Static destructor at exit: Rust statics.
 0x00ad8b80,not-needed,`dynamic atexit destructor for 'TexManager::TextureManager::Load::s_extensions'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8be0,not-needed,FacialAnimationManager_Instance_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8c00,not-needed,: unnamed function in the atexit destructor run (0x00ad5000-0x00ad9000): a C++ static destructor; Rust statics and Drop replace it
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00ad8f10,not-needed,`dynamic atexit destructor for 'Eclipse::GroupedInputMappings::GetKeyText::s_noKeyMappedText'': Static destructor at exit: Rust statics.
 0x00ad9340,not-needed,"`dynamic atexit destructor for 'CNetLayer::GetHostAddressPortString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad9380,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetEndpointAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad9390,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetLocalHostAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."

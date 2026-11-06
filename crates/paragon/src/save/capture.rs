@@ -1215,7 +1215,7 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
 }
 
 /// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions, set on
-/// every save and every load, 0x00646622, 0x00645799; DAOLib SAVES.md:247), whatever asked for it (a screen, a script, the
+/// every save and every load, 0x00646622, 0x00645799, through `SetLastPlayedGame` 0x006CB8D0; DAOLib SAVES.md:247), whatever asked for it (a screen, a script, the
 /// remote control). The game's ini is never written, so Paragon's is a file of its own beside its saves (a test's
 /// PARAGON_SAVES keeps its own), holding a load name (`<character>/<slot>`, or `paragon:<name>`).
 pub fn last_played_file() -> PathBuf {

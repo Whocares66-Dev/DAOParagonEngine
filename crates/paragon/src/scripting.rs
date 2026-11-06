@@ -404,6 +404,7 @@ impl Plugin for ScriptPlugin {
                     fade_corpses,
                     tutorial_pause,
                     load_step_pause,
+                    game_time_scale,
                     lod_bands,
                     scene_fades,
                     scene_model::scene_model,
@@ -434,6 +435,19 @@ fn load_step_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual
             time.unpause();
         }
         _ => {}
+    }
+}
+
+/// The game's time scale (`CClientExoApp::FrameUpdate` 0x005D7560): its fade advances by the frame's real seconds, none while
+/// the game is paused (the world timer's speed 0), and a value of 0 or more is the game clock's speed (the world timer's +0x54;
+/// the animation manager and the effects take it from the same clock). Only a deathblow's slow motion moves it from 1.0
+/// (core's `time_scale`).
+fn game_time_scale(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>>, real: Res<Time<Real>>) {
+    let scale = &mut world.0.interface.time_scale;
+    scale.advance(if time.is_paused() { 0.0 } else { real.delta_secs() });
+    let current = scale.current();
+    if current >= 0.0 && time.relative_speed() != current {
+        time.set_relative_speed(current);
     }
 }
 

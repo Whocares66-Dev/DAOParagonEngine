@@ -133,6 +133,8 @@ pub struct Interface {
     /// The GUI scenes shown (the scene's shown byte, +0xBC), by `GUI_*` id: what `gui_opened` raises
     /// EVENT_TYPE_GUI_OPENED once for, and `gui_closed` lets go.
     pub gui_shown: HashSet<i32>,
+    /// The game's time scale (a deathblow's slow motion; core's `time_scale`, `CClientExoApp` +0x2BC).
+    pub time_scale: crate::time_scale::TimeScale,
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
@@ -296,6 +298,7 @@ impl Default for Interface {
             max_level: 25,
             party_picker: 0,
             gui_shown: HashSet::new(),
+            time_scale: crate::time_scale::TimeScale::default(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
             plot_destinations: Vec::new(),

@@ -16,7 +16,10 @@
 //!   the current language's `locale` before `data\movies` in each (DAOLib dev/CUTSCENES.md, "A movie (.bik) as the
 //!   engine plays it");
 //! - the sound is Bink's own through DirectSound, at full volume and outside the music (OnMovie ducks nothing, mode 10
-//!   leaves the music alone); no subtitles; each frame cleared to black with one aspect-fit, centred quad.
+//!   leaves the music alone); no subtitles; each frame cleared to black with one aspect-fit, centred quad (`MoviePlayerInternal::OpenMovie`
+//!   0x00469120: the movie's aspect against the back buffer's, bars on the side that is longer, unless `SetCropToFill` 0x004682D0 (off
+//!   from the constructor, 0x00468D00) asks to cover; Paragon's player never covers). `Update` 0x004685A0's pacing (BinkWait, frames
+//!   skipped while behind, a looping movie back to its first key frame, the end clearing the playing flag) is the clock above.
 //!
 //! Not read: the skip key (SkipMovieMessage stops the current movie, refused while the ini's [Movies] FirstRun is 1;
 //! Space and Escape are taken here).
@@ -302,7 +305,7 @@ fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Mo
     }
 }
 
-/// The start-up list (0x005DD5A0, 0x006DC730; DAOLib dev/CUTSCENES.md): `[Movies] 0` to `9` of DragonAge.ini queued, names
+/// The start-up list (0x005DD5A0, 0x006DC730, each by `GetStartupMovie` 0x006DBFE0; DAOLib dev/CUTSCENES.md): `[Movies] 0` to `9` of DragonAge.ini queued, names
 /// as given and `(UNASSIGNED)` left out, unless `DisableIntroMovies` is set. Played before the start menu (the menu's movie
 /// waits on them, gui.rs). Not modelled: the skip refused while `FirstRun` is 1, and FirstRun's clearing (the ini is not
 /// written).

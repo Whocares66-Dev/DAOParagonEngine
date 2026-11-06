@@ -25,6 +25,9 @@
 //!   (`SetPaused(0)`, whatever the pause was before, 0x006C6C79) and the mode is finished (slot 0x38), so the controller
 //!   takes the standing base mode. Here the states are one step in one frame.
 //!
+//! `BeginSave` (0x005D7FC0) first makes the save's record and tells the module (`RaiseModulePresave` 0x005D6C40, event 62: core's
+//! `screens::raise_module_presave`, at the ask).
+//!
 //! Inferred: the picture is the world without the interface, taken here in the frame the save begins, before the scene is
 //! drawn (what the graphics' slot 0x8C renders was not read); the quicksave key is taken where the screens' keys are, in
 //! the explore and combat modes with no screen up (the contexts it is bound in were not read).
@@ -115,7 +118,23 @@ pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
     }
     info!("save: {} asked (kind {})", what.file, what.kind);
     saving.asked = Some(what);
+    raise_module_presave(world);
     true
+}
+
+/// `BeginSave` (0x005D7FC0) tells the module before it asks for the loading mode: `RaiseModulePresave` (0x005D6C40, core's
+/// `screens::raise_module_presave`), delivered at once from the controlled creature, whatever the kind of save.
+fn raise_module_presave(world: &mut World) {
+    world.resource_scope(|world, mut script: Mut<ScriptWorld>| {
+        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+            let Some(install) = world.get_resource::<crate::world::level::Install>() else {
+                return;
+            };
+            crate::scripting::with_functions(&mut script, &install.0, &mut cache, None, |f| {
+                paragon_core::screens::raise_module_presave(f)
+            });
+        });
+    });
 }
 
 /// The loading mode's save, a frame at a time.
