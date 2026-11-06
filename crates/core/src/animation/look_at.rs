@@ -243,7 +243,7 @@ impl Controller {
         let candidate = (self.max_speed - self.min_speed) * t + self.min_speed;
         self.speed = self.speed.max(candidate);
         let step = self.speed * dt;
-        if f64::from(step) > 1.570_796_3 || (f64::from(step) * 0.5).cos() as f32 <= dot {
+        if f64::from(step) > std::f64::consts::FRAC_PI_2 || (f64::from(step) * 0.5).cos() as f32 <= dot {
             self.current = q;
             self.speed = -1.0;
         } else {
@@ -703,7 +703,6 @@ impl Glance {
 mod tests {
     use super::*;
 
-    const EYES: usize = 0;
     const HEAD: usize = 1;
 
     fn parts(has_clips: [bool; 3]) -> Parts {
