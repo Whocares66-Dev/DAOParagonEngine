@@ -7383,6 +7383,8 @@ gog,decision,note
 0x0069ea50,replaced,"CCCreature::SetLookAtEnabled: the look-at's switch is the app's (world.rs look-at requests, creature/lookat.rs); on turning it off the look-at goes back to neutral (proposal)"
 0x0069eaf0,replaced,CCCreature::UpdateLookAt: the look-at's per-frame update is the app's (creature/lookat.rs)
 0x0069ebd0,not-needed,CCCreature::RefreshControllerInteraction: applies the controller interaction count to the PhysX controller; physics is the host's
+0x0069ec40,not-needed,"CCItem::CallVisualSlot6: Thunk to the item's visual object (slot 0x70 of its vtable); Paragon's item visuals are the host's (creature/character.rs worn items, effects/property_vfx.rs)."
+0x0069ec50,not-needed,"CCItem::CallVisualSlot5Null: Thunk to the item's visual object (slot 0x70 of its vtable); Paragon's item visuals are the host's (creature/character.rs worn items, effects/property_vfx.rs)."
 0x0069ed50,not-needed,CCCreature::RenderPortrait: renders the portrait; GUI host
 0x0069ed70,not-needed,HideAbilityHeaderMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069edb0,not-needed,"Plumbing, destructor of the controller wrapper or its descriptor; PhysX 5: PxCapsuleController/PxControllerDesc, PxUserControllerHitReport; ControllerScene::Controller, native/physx_queries.cpp"
@@ -9078,6 +9080,14 @@ gog,decision,note
 0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
 0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
 0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
+0x0073f5c0,replaced,"Inventory::SameKey: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
+0x0073f5e0,replaced,"Inventory::GetItemByIndex: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
+0x0073f640,replaced,"Inventory::CanRemove: True for a plot item or copper, else the location's CanRemove, which is true for any item (no override of 0x007612B0): the exe never refuses a removal here, nor does items/inventory.rs."
+0x0073f670,replaced,"Inventory::GetItemCount: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
+0x0073f680,replaced,"Inventory::ContainsItem: Routes a plot item to the plot list and copper to no list (copper is money); Paragon's one list holds plot items (put_in) and copper goes to the purse (add_item, 0x00740950 cited)."
+0x0073f6d0,replaced,"Inventory::GetItemAt: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
+0x0073f6f0,replaced,"Inventory::FindItemLocation: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
+0x0073f710,replaced,"Inventory::FindLocationFor: Routes a plot item to the plot list and copper to no list (copper is money); Paragon's one list holds plot items (put_in) and copper goes to the purse (add_item, 0x00740950 cited)."
 0x0073f7f0,not-needed,"SmartData::Attribute<Backpack*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0073f820,replaced,"SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0073f840,replaced,"SmartData::Attribute<Equipment*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::HasMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
@@ -9100,9 +9110,10 @@ gog,decision,note
 0x0073fbf0,not-needed,"SmartData::Attribute<Money*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0073fc10,replaced,"SmartData::Attribute<Backpack*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0073fc40,replaced,"SmartData::Attribute<PlotItems*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
-0x00740200,not-needed,C++ destructor: Rust drops the value. (Inventory::~Inventory)
-0x007402e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Inventory::`scalar deleting destructor')
-0x007405e0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Inventory::Inventory)
+0x00740200,not-needed,"Inventory::~Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
+0x007402e0,not-needed,"Inventory::`scalar deleting destructor': Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
+0x00740530,replaced,"Inventory::CreateIterator: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
+0x007405e0,not-needed,"Inventory::Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x00740af0,replaced,ThreatTable::GetEntry: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
 0x00740d70,replaced,ThreatTable::FindEntryIndex: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
 0x00741840,replaced,ThreatTable::RemoveAt: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
@@ -9210,16 +9221,32 @@ gog,decision,note
 0x00751160,not-needed,C++ destructor: Rust drops the value. (CCPlaceable::~CCPlaceable)
 0x007515d0,not-needed,`CCObject::CCObject_copy`: a copy constructor (the renderer's clones).
 0x00752110,not-needed,C++ copy constructor: Rust Clone. (CCPlaceable::CCPlaceable_copy)
+0x00752b10,replaced,CCItem::SetBaseItem: Sets the base item row and refreshes the object; Paragon's ItemData.base_item is set once when the item is made from its template (items/inventory.rs make_item).
 0x00752b80,not-needed,`CCObject::ReleaseAnimation`: releases the animation set: the host's.
-0x00756280,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{56}')
-0x00756290,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{32}')
-0x007562a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{1088}')
-0x007562b0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{112}')
-0x007562c0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{52}')
-0x007562d0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{24}')
-0x007564f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor')
-0x00756a40,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCItem::CCItem)
-0x00756da0,not-needed,C++ copy constructor: Rust Clone. (CCItem::CCItem_copy)
+0x00752bd0,replaced,"CCItem::SetUnique: Setter of the Unique attribute (+0x610), called by the template load; ItemData.unique (items.rs, ItemData::of)."
+0x00752c70,replaced,"CCItem::GetBaseItemType: The cached bitm_base Type (+0x6E0); Paragon reads the Type column where it needs it (items.rs hands_of, items/equipment.rs)."
+0x00752dc0,not-needed,"CCItem::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x00752e20,replaced,"CCItem::SetDescription: Sets the item's description text from the template; the description is read from the .uti by the host's item view (ui/gui.rs, interface/views.rs ItemView)."
+0x00753030,replaced,CCItem::GetArea: The item's area is its holder's (the holder looked up by +0x4E8); items/inventory.rs put_in gives a held item its holder's area.
+0x00753670,replaced,"CCItem::SetPropertyEffectId: Stores the effect id of a property by index; ItemProps.property_effects (items.rs, items/item_props.rs)."
+0x00753fa0,not-needed,"CCItem::RegisterHandler_RepairItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x00755820,replaced,"CCItem::LoadTemplate: Finds the .uti and hands it to ReadFields (0x007572D0, cited); the host reads it (scripting/install_data.rs item_template) and ItemData::of builds the item."
+0x00756270,not-needed,"CCItem::GetClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x00756280,not-needed,"CCItem::`scalar deleting destructor'`adjustor{56}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x00756290,not-needed,"CCItem::`scalar deleting destructor'`adjustor{32}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007562a0,not-needed,"CCItem::`scalar deleting destructor'`adjustor{1088}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007562b0,not-needed,"CCItem::`scalar deleting destructor'`adjustor{112}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007562c0,not-needed,"CCItem::`scalar deleting destructor'`adjustor{52}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007562d0,not-needed,"CCItem::`scalar deleting destructor'`adjustor{24}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007564f0,not-needed,"CCItem::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x00756a40,not-needed,"CCItem::CCItem: Constructor: its attribute defaults (stack 1, everything else 0 or false, ability and the shown property vfx 200000, owner -1) are what ItemData::of and InitDefaults 0x00752E90 give; checked field by field."
+0x00756da0,not-needed,"CCItem::CCItem_copy: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
+0x007582c0,not-needed,"CCItem::CloneObject: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
+0x00758330,not-needed,"CCItem::Clone: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
+0x00759e50,not-needed,"CCItem::RegisterHandler_AttachRuneToItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x00759ed0,not-needed,"CCItem::RegisterHandler_DetachRuneFromItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x00759f50,not-needed,"CCItem::RegisterMessageHandlers: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x00759f80,not-needed,"CCItem::RegisterClass: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x00759fe0,replaced,"SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0075a000,not-needed,"SmartData::Attribute<Ability*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0075a010,not-needed,"SmartData::Attribute<Ability*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -9255,11 +9282,22 @@ gog,decision,note
 0x0075dac0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotManager::PlotManager)
 0x0075e9f0,not-needed,C++ destructor: Rust drops the value. (PlotManager::~PlotManager)
 0x007607f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyFollow::PartyFollow)
-0x00761170,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemLocation::ItemLocation)
-0x00761190,not-needed,C++ destructor: Rust drops the value. (ItemLocation::~ItemLocation)
-0x007612c0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ItemLocation::`scalar deleting destructor')
+0x00761170,not-needed,"ItemLocation::ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x00761190,not-needed,"ItemLocation::~ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007611e0,replaced,ItemLocation::CanRemoveChecked: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
+0x00761220,replaced,"ItemLocation::GetItemCount: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
+0x00761230,replaced,"ItemLocation::ContainsItemOrFalse: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
+0x00761260,replaced,"ItemLocation::GetItemAt: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
+0x00761270,replaced,"ItemLocation::GetItemCount: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
+0x00761280,replaced,"ItemLocation::GetItemAttributeByIndex: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
+0x007612a0,replaced,ItemLocation::CanAdd: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
+0x007612b0,replaced,ItemLocation::CanRemove: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
+0x007612c0,not-needed,"ItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007612e0,replaced,"ItemLocation::FindItemLocationOrInvalid: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
 0x007616c0,not-needed,C++ destructor: Rust drops the value. (ItemMove::~ItemMove)
+0x00761720,replaced,"ItemLocation::DestroyAllItems: Removes each item and deletes it (the load's clear); items/inventory.rs remove_and_destroy, as load_items_from_template clears a creature's items."
 0x007617f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemMove::ItemMove)
+0x00761870,replaced,"ItemLocation::AppendItemsTo: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
 0x00763020,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemPossessor::ItemPossessor)
 0x00763030,not-needed,C++ destructor: Rust drops the value. (ItemPossessor::~ItemPossessor)
 0x00763650,replaced,"PlayerSteering::PlayerSteering: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
@@ -10285,15 +10323,22 @@ gog,decision,note
 0x00796940,replaced,"ECBase::ECDynArray<CreatureProperty *>::DeleteAllVirtual: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00796a50,not-needed,C++ destructor: Rust drops the value. (CreatureProperties::~CreatureProperties)
 0x00796ad0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CreatureProperties::CreatureProperties)
+0x00797100,replaced,"Equipment::GetItemCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x00797110,not-needed,C++ destructor: Rust drops the value. (EquipmentItemIteratorImpl::~EquipmentItemIteratorImpl)
+0x007973a0,replaced,"Equipment::SameKey: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x007975d0,not-needed,C++ scalar deleting destructor: Rust drops the value. (EquipmentItemIteratorImpl::`scalar deleting destructor')
+0x00797660,replaced,"Equipment::RemoveItemWhereHeld: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
+0x007977b0,replaced,"Equipment::GetSetCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
+0x00797b80,replaced,"Equipment::ContainsItem: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
+0x00797c80,replaced,"Equipment::FindItemLocation: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x00798040,not-needed,C++ destructor: Rust drops the value. (DirtyFlaggable::~DirtyFlaggable)
 0x00798060,not-needed,C++ scalar deleting destructor: Rust drops the value. (DirtyFlaggable::`scalar deleting destructor')
-0x007980b0,not-needed,C++ destructor: Rust drops the value. (Equipment::~Equipment)
-0x00798160,not-needed,C++ scalar deleting destructor: Rust drops the value. (Equipment::`scalar deleting destructor'`adjustor{8}')
-0x00798170,not-needed,C++ scalar deleting destructor: Rust drops the value. (Equipment::`scalar deleting destructor')
-0x00798410,not-needed,C++ copy constructor: Rust Clone. (SlotItemLocation::SlotItemLocation_copy)
-0x007984a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (SlotItemLocation::`scalar deleting destructor')
+0x007980b0,not-needed,"Equipment::~Equipment: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x00798150,replaced,"Equipment::GetItemByIndex: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
+0x00798160,not-needed,"Equipment::`scalar deleting destructor'`adjustor{8}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x00798170,not-needed,"Equipment::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x00798410,not-needed,"SlotItemLocation::SlotItemLocation_copy: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007984a0,not-needed,"SlotItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00798530,not-needed,C++ scalar deleting destructor: Rust drops the value. (EquipmentSet::`scalar deleting destructor')
 0x00798de0,replaced,CCTrigger::GetNearestPointOnOutline: audio/ambience.rs heard_from takes the sound's place from the region (its only caller is CCSoundObjectPannable::AIUpdate)
 0x00799010,replaced,CCTrigger::GetBoundingBox: audio/ambience.rs reverb_preset_at (its only caller is GetReverbPresetAtPoint)
@@ -10674,17 +10719,25 @@ gog,decision,note
 0x007c9940,not-needed,"ExploredAreaMap::~ExploredAreaMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c9c40,replaced,GetFullMapScene: GetFullMapScene (the GUI system's scene 0xF): ui/tree.rs's Screen::Map.
 0x007c9de0,replaced,"MapExploredGrid::MakeCurrent: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
-0x007ca110,not-needed,C++ destructor: Rust drops the value. (Money::~Money)
-0x007ca1e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor'`adjustor{8}')
-0x007ca1f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor'`adjustor{88}')
-0x007ca200,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor'`adjustor{28}')
-0x007ca210,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor'`adjustor{32}')
-0x007ca220,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor')
-0x007ca240,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Money::Money)
+0x007ca110,not-needed,"Money::~Money: Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
+0x007ca1e0,not-needed,"Money::`scalar deleting destructor'`adjustor{8}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
+0x007ca1f0,not-needed,"Money::`scalar deleting destructor'`adjustor{88}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
+0x007ca200,not-needed,"Money::`scalar deleting destructor'`adjustor{28}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
+0x007ca210,not-needed,"Money::`scalar deleting destructor'`adjustor{32}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
+0x007ca220,not-needed,"Money::`scalar deleting destructor': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
+0x007ca240,not-needed,"Money::Money: Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
 0x007ca4d0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ListItemIteratorImpl::ListItemIteratorImpl)
+0x007ca500,replaced,"ListItemLocation::CreateIterator: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
 0x007ca570,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArrayItemIteratorImpl::`scalar deleting destructor')
-0x007cab90,not-needed,C++ destructor: Rust drops the value. (ListItemLocation::~ListItemLocation)
-0x007cacc0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ListItemLocation::`scalar deleting destructor')
+0x007ca5c0,replaced,"ListItemLocation::SameKey: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
+0x007ca850,replaced,"ListItemLocation::GetItemIdAtIndex: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
+0x007ca920,replaced,"ListItemLocation::GetItemCount: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
+0x007ca940,replaced,"ListItemLocation::GetItemAtLocation: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
+0x007ca9e0,replaced,"ListItemLocation::ContainsItem: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
+0x007caa00,replaced,"ListItemLocation::FindItemLocation: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
+0x007caaa0,replaced,"ListItemLocation::RemoveItem: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
+0x007cab90,not-needed,"ListItemLocation::~ListItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007cacc0,not-needed,"ListItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007cbc50,replaced,"MeleeRings::ClearBody: clears a creature that UpdatePerception found gone from every ring's places; refresh_bodies in combat/melee_ring.rs builds each ring's bodies afresh every frame from the creatures the owner perceives, so a creature gone from the list is on no place."
 0x007cbf30,not-needed,MeleeRing::MeleeRing: the ring's constructor zeroes its fields and makes its two empty place arrays; Ring::default in combat/melee_ring.rs does it.
 0x007cbfc0,not-needed,MeleeRing::~MeleeRing: frees the ring's place arrays and claimant list; Rust drops them.
@@ -10869,21 +10922,34 @@ gog,decision,note
 0x007eb230,not-needed,SellItemMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
 0x007eb2b0,not-needed,SellItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
 0x007eb2d0,not-needed,SellItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
-0x007ebb40,not-needed,C++ destructor: Rust drops the value. (Store::~Store)
-0x007ebc80,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{112}')
-0x007ebc90,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{52}')
-0x007ebca0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{24}')
-0x007ebcb0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{56}')
-0x007ebcc0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{32}')
-0x007ebcd0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{1088}')
+0x007eb340,not-needed,"Store::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x007eb3a0,replaced,"Store::LoadTemplate: Opens the .utm and runs its ReadFields (0x007EBDD0); the host reads it (scripting/install_data.rs, world/area.rs store_template) and store::stock makes the stock."
+0x007eb4e0,replaced,Store::FindItemByTag: The store's repository and its by-tag find; a store's items are its object's inventory list (items/inventory.rs held_by_tag).
+0x007eb500,replaced,Store::GetItemLocation: The store's repository and its by-tag find; a store's items are its object's inventory list (items/inventory.rs held_by_tag).
+0x007ebae0,not-needed,"Store::RegisterHandler_OpenStoreMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x007ebb40,not-needed,"Store::~Store: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ebc80,not-needed,"Store::`scalar deleting destructor'`adjustor{112}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ebc90,not-needed,"Store::`scalar deleting destructor'`adjustor{52}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ebca0,not-needed,"Store::`scalar deleting destructor'`adjustor{24}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ebcb0,not-needed,"Store::`scalar deleting destructor'`adjustor{56}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ebcc0,not-needed,"Store::`scalar deleting destructor'`adjustor{32}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ebcd0,not-needed,"Store::`scalar deleting destructor'`adjustor{1088}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ebce0,not-needed,"Store::GetClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x007ebcf0,not-needed,"SmartData::Attribute::Get`adjustor{1084}': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x007ebdb0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor')
-0x007ec4f0,not-needed,C++ copy constructor: Rust Clone. (Store::Store_copy)
+0x007ebdb0,not-needed,"Store::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ec4f0,not-needed,"Store::Store_copy: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007ec600,replaced,"SaveSchema::MakeSTO1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x007ed210,not-needed,"Store::RegisterHandler_SellItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x007ed270,not-needed,"Store::RegisterHandler_CloseStoreMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x007ed2d0,not-needed,"Store::CloneObject: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007ed530,replaced,"Messages::RegisterText<BuyItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007ed5f0,replaced,"Messages::RegisterText<SellItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007ed6b0,replaced,"Messages::RegisterText<CloseStoreMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
-0x007ed830,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Store::Store)
+0x007ed770,not-needed,"Store::RegisterHandler_BuyItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x007ed7d0,not-needed,"Store::Clone: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007ed7e0,not-needed,"Store::RegisterMessageHandlers: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x007ed810,not-needed,"Store::RegisterClass: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
+0x007ed830,not-needed,"Store::Store: Constructor: MarkUp 100, MarkDown 100, StoreGold -1, MaxBuyPrice -1, the others empty; StoreData::default (store.rs) has the same, checked."
 0x007edbc0,replaced,"ClearWheelAccumulator: the message reader drains the notches each frame, camera/explore.rs controls"
 0x007edc10,replaced,"GetOrbitOffset (the camera's offset from the pivot) is orbit_direction times the radius, camera/explore.rs place"
 0x007ee810,not-needed,looks a creature up by object id; Paragon holds the followed creature as an entity
@@ -10913,9 +10979,21 @@ gog,decision,note
 0x007f4c40,not-needed,"destructor of the weight requests, a vector of requests"
 0x007f4ce0,not-needed,"constructor of engine plumbing with no behaviour of its own (AnimBase +0x208: the body overlay's weight request, id 0x63); the weight rule is the setter 0x007F4D10, not this"
 0x007f4da0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SlotItemIteratorImpl::SlotItemIteratorImpl)
+0x007f4dc0,replaced,SlotItemLocation::SameKey: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f4de0,replaced,SlotItemLocation::CreateIterator: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
 0x007f4e50,not-needed,C++ scalar deleting destructor: Rust drops the value. (MapItemIteratorImpl::`scalar deleting destructor')
-0x007f5290,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SlotItemLocation::SlotItemLocation)
-0x007f5320,not-needed,C++ destructor: Rust drops the value. (SlotItemLocation::~SlotItemLocation)
+0x007f4ee0,replaced,SlotItemLocation::GetSlotOfItem: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f4f00,replaced,SlotItemLocation::FindLocationFor: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f4f30,replaced,SlotItemLocation::ItemIn: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f4f40,replaced,SlotItemLocation::GetItemIdAt: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f4fd0,replaced,SlotItemLocation::ContainsItem: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f5080,replaced,SlotItemLocation::FindItemLocation: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f5170,replaced,"SlotItemLocation::GetItemAt: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
+0x007f51a0,replaced,SlotItemLocation::AddSlot: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f5200,replaced,SlotItemLocation::SetItemAt: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f5250,replaced,SlotItemLocation::ClearItem: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
+0x007f5290,not-needed,"SlotItemLocation::SlotItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
+0x007f5320,not-needed,"SlotItemLocation::~SlotItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6860,not-needed,"MapLocationConnection::MapLocationConnection: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -13571,122 +13649,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0069ec40,not-needed,"CCItem::CallVisualSlot6: Thunk to the item's visual object (slot 0x70 of its vtable); Paragon's item visuals are the host's (creature/character.rs worn items, effects/property_vfx.rs)."
-0x0069ec50,not-needed,"CCItem::CallVisualSlot5Null: Thunk to the item's visual object (slot 0x70 of its vtable); Paragon's item visuals are the host's (creature/character.rs worn items, effects/property_vfx.rs)."
-0x0073f5c0,replaced,"Inventory::SameKey: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
-0x0073f5e0,replaced,"Inventory::GetItemByIndex: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
-0x0073f640,replaced,"Inventory::CanRemove: True for a plot item or copper, else the location's CanRemove, which is true for any item (no override of 0x007612B0): the exe never refuses a removal here, nor does items/inventory.rs."
-0x0073f670,replaced,"Inventory::GetItemCount: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
-0x0073f680,replaced,"Inventory::ContainsItem: Routes a plot item to the plot list and copper to no list (copper is money); Paragon's one list holds plot items (put_in) and copper goes to the purse (add_item, 0x00740950 cited)."
-0x0073f6d0,replaced,"Inventory::GetItemAt: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
-0x0073f6f0,replaced,"Inventory::FindItemLocation: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
-0x0073f710,replaced,"Inventory::FindLocationFor: Routes a plot item to the plot list and copper to no list (copper is money); Paragon's one list holds plot items (put_in) and copper goes to the purse (add_item, 0x00740950 cited)."
-0x00740200,not-needed,"Inventory::~Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
-0x007402e0,not-needed,"Inventory::`scalar deleting destructor': Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
-0x00740530,replaced,"Inventory::CreateIterator: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
-0x007405e0,not-needed,"Inventory::Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
-0x00752b10,replaced,CCItem::SetBaseItem: Sets the base item row and refreshes the object; Paragon's ItemData.base_item is set once when the item is made from its template (items/inventory.rs make_item).
-0x00752bd0,replaced,"CCItem::SetUnique: Setter of the Unique attribute (+0x610), called by the template load; ItemData.unique (items.rs, ItemData::of)."
-0x00752c70,replaced,"CCItem::GetBaseItemType: The cached bitm_base Type (+0x6E0); Paragon reads the Type column where it needs it (items.rs hands_of, items/equipment.rs)."
-0x00752dc0,not-needed,"CCItem::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x00752e20,replaced,"CCItem::SetDescription: Sets the item's description text from the template; the description is read from the .uti by the host's item view (ui/gui.rs, interface/views.rs ItemView)."
-0x00753030,replaced,CCItem::GetArea: The item's area is its holder's (the holder looked up by +0x4E8); items/inventory.rs put_in gives a held item its holder's area.
-0x00753670,replaced,"CCItem::SetPropertyEffectId: Stores the effect id of a property by index; ItemProps.property_effects (items.rs, items/item_props.rs)."
-0x00753fa0,not-needed,"CCItem::RegisterHandler_RepairItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x00755820,replaced,"CCItem::LoadTemplate: Finds the .uti and hands it to ReadFields (0x007572D0, cited); the host reads it (scripting/install_data.rs item_template) and ItemData::of builds the item."
-0x00756270,not-needed,"CCItem::GetClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x00756280,not-needed,"CCItem::`scalar deleting destructor'`adjustor{56}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x00756290,not-needed,"CCItem::`scalar deleting destructor'`adjustor{32}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007562a0,not-needed,"CCItem::`scalar deleting destructor'`adjustor{1088}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007562b0,not-needed,"CCItem::`scalar deleting destructor'`adjustor{112}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007562c0,not-needed,"CCItem::`scalar deleting destructor'`adjustor{52}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007562d0,not-needed,"CCItem::`scalar deleting destructor'`adjustor{24}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007564f0,not-needed,"CCItem::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x00756a40,not-needed,"CCItem::CCItem: Constructor: its attribute defaults (stack 1, everything else 0 or false, ability and the shown property vfx 200000, owner -1) are what ItemData::of and InitDefaults 0x00752E90 give; checked field by field."
-0x00756da0,not-needed,"CCItem::CCItem_copy: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
-0x007582c0,not-needed,"CCItem::CloneObject: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
-0x00758330,not-needed,"CCItem::Clone: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
-0x00759e50,not-needed,"CCItem::RegisterHandler_AttachRuneToItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x00759ed0,not-needed,"CCItem::RegisterHandler_DetachRuneFromItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x00759f50,not-needed,"CCItem::RegisterMessageHandlers: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x00759f80,not-needed,"CCItem::RegisterClass: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x00761170,not-needed,"ItemLocation::ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x00761190,not-needed,"ItemLocation::~ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007611e0,replaced,ItemLocation::CanRemoveChecked: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
-0x00761220,replaced,"ItemLocation::GetItemCount: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x00761230,replaced,"ItemLocation::ContainsItemOrFalse: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x00761260,replaced,"ItemLocation::GetItemAt: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x00761270,replaced,"ItemLocation::GetItemCount: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x00761280,replaced,"ItemLocation::GetItemAttributeByIndex: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x007612a0,replaced,ItemLocation::CanAdd: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
-0x007612b0,replaced,ItemLocation::CanRemove: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
-0x007612c0,not-needed,"ItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007612e0,replaced,"ItemLocation::FindItemLocationOrInvalid: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x00761720,replaced,"ItemLocation::DestroyAllItems: Removes each item and deletes it (the load's clear); items/inventory.rs remove_and_destroy, as load_items_from_template clears a creature's items."
-0x00761870,replaced,"ItemLocation::AppendItemsTo: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x00797100,replaced,"Equipment::GetItemCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-0x007973a0,replaced,"Equipment::SameKey: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-0x00797660,replaced,"Equipment::RemoveItemWhereHeld: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-0x007977b0,replaced,"Equipment::GetSetCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-0x00797b80,replaced,"Equipment::ContainsItem: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-0x00797c80,replaced,"Equipment::FindItemLocation: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-0x007980b0,not-needed,"Equipment::~Equipment: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x00798150,replaced,"Equipment::GetItemByIndex: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-0x00798160,not-needed,"Equipment::`scalar deleting destructor'`adjustor{8}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x00798170,not-needed,"Equipment::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x00798410,not-needed,"SlotItemLocation::SlotItemLocation_copy: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007984a0,not-needed,"SlotItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ca110,not-needed,"Money::~Money: Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
-0x007ca1e0,not-needed,"Money::`scalar deleting destructor'`adjustor{8}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
-0x007ca1f0,not-needed,"Money::`scalar deleting destructor'`adjustor{88}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
-0x007ca200,not-needed,"Money::`scalar deleting destructor'`adjustor{28}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
-0x007ca210,not-needed,"Money::`scalar deleting destructor'`adjustor{32}': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
-0x007ca220,not-needed,"Money::`scalar deleting destructor': Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
-0x007ca240,not-needed,"Money::Money: Constructor (a total of 0, the data tree's Gold token) and destructors; the purse starts at 0 (World::money) and the HUD reads it as a token."
-0x007ca500,replaced,"ListItemLocation::CreateIterator: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
-0x007ca5c0,replaced,"ListItemLocation::SameKey: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
-0x007ca850,replaced,"ListItemLocation::GetItemIdAtIndex: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
-0x007ca920,replaced,"ListItemLocation::GetItemCount: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x007ca940,replaced,"ListItemLocation::GetItemAtLocation: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
-0x007ca9e0,replaced,"ListItemLocation::ContainsItem: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
-0x007caa00,replaced,"ListItemLocation::FindItemLocation: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
-0x007caaa0,replaced,"ListItemLocation::RemoveItem: A list location's vector of items; a holder's inventory Vec (World::backpack, items/inventory.rs take_item removes)."
-0x007cab90,not-needed,"ListItemLocation::~ListItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007cacc0,not-needed,"ListItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007eb340,not-needed,"Store::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007eb3a0,replaced,"Store::LoadTemplate: Opens the .utm and runs its ReadFields (0x007EBDD0); the host reads it (scripting/install_data.rs, world/area.rs store_template) and store::stock makes the stock."
-0x007eb4e0,replaced,Store::FindItemByTag: The store's repository and its by-tag find; a store's items are its object's inventory list (items/inventory.rs held_by_tag).
-0x007eb500,replaced,Store::GetItemLocation: The store's repository and its by-tag find; a store's items are its object's inventory list (items/inventory.rs held_by_tag).
-0x007ebae0,not-needed,"Store::RegisterHandler_OpenStoreMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007ebb40,not-needed,"Store::~Store: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ebc80,not-needed,"Store::`scalar deleting destructor'`adjustor{112}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ebc90,not-needed,"Store::`scalar deleting destructor'`adjustor{52}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ebca0,not-needed,"Store::`scalar deleting destructor'`adjustor{24}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ebcb0,not-needed,"Store::`scalar deleting destructor'`adjustor{56}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ebcc0,not-needed,"Store::`scalar deleting destructor'`adjustor{32}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ebcd0,not-needed,"Store::`scalar deleting destructor'`adjustor{1088}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ebce0,not-needed,"Store::GetClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007ebdb0,not-needed,"Store::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ec4f0,not-needed,"Store::Store_copy: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ed210,not-needed,"Store::RegisterHandler_SellItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007ed270,not-needed,"Store::RegisterHandler_CloseStoreMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007ed2d0,not-needed,"Store::CloneObject: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ed770,not-needed,"Store::RegisterHandler_BuyItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007ed7d0,not-needed,"Store::Clone: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007ed7e0,not-needed,"Store::RegisterMessageHandlers: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007ed810,not-needed,"Store::RegisterClass: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
-0x007ed830,not-needed,"Store::Store: Constructor: MarkUp 100, MarkDown 100, StoreGold -1, MaxBuyPrice -1, the others empty; StoreData::default (store.rs) has the same, checked."
-0x007f4dc0,replaced,SlotItemLocation::SameKey: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f4de0,replaced,SlotItemLocation::CreateIterator: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f4ee0,replaced,SlotItemLocation::GetSlotOfItem: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f4f00,replaced,SlotItemLocation::FindLocationFor: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f4f30,replaced,SlotItemLocation::ItemIn: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f4f40,replaced,SlotItemLocation::GetItemIdAt: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f4fd0,replaced,SlotItemLocation::ContainsItem: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f5080,replaced,SlotItemLocation::FindItemLocation: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f5170,replaced,"SlotItemLocation::GetItemAt: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
-0x007f51a0,replaced,SlotItemLocation::AddSlot: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f5200,replaced,SlotItemLocation::SetItemAt: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f5250,replaced,SlotItemLocation::ClearItem: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
-0x007f5290,not-needed,"SlotItemLocation::SlotItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-0x007f5320,not-needed,"SlotItemLocation::~SlotItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
