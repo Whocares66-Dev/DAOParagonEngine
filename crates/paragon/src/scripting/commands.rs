@@ -969,7 +969,9 @@ pub(crate) fn carry_out(
             continue;
         }
         // A turn to a facing (the game's degrees, as GetFacing gives them): turned toward at the
-        // mover's rate (sub-action 42, TurnToward: commands.md), done once faced.
+        // mover's rate (sub-action 42, TurnToward: commands.md; `Commands::TurnStart` 0x00742200 adds sub-action 42 with the
+        // command's data), done once faced. Its end (`Commands::TurnEnd` 0x00746E10) zeroes the controller's desired facing and
+        // sets its state 0 before the shared end: the walker's own stop when the turn is done.
         if command.kind == TURN {
             // CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the engine's.
             walker.turning = Some(carry_out::turn_to(&command));
@@ -979,7 +981,8 @@ pub(crate) fn carry_out(
             walker.running = false;
             continue;
         }
-        // Sheathing (sub-action 48, commands.md): see `sheathing`.
+        // Sheathing (`Commands::SheathingStart` 0x007429F0: a wait, sub-action 36, then sub-action 48; commands.md): see
+        // `sheathing`.
         if command.kind == SHEATHING {
             sheathing(
                 &mut world.0,
@@ -993,8 +996,9 @@ pub(crate) fn carry_out(
             );
             continue;
         }
-        // A weapon switch (sub-action 22, ForScript_SwitchWeaponSet): the set made active, the drawn
-        // state kept. Not yet: the new set's models drawn on the creature.
+        // A weapon switch (`Commands::SwitchWeaponSetsStart` 0x00743570: sub-action 22, ForScript_SwitchWeaponSet, then
+        // sub-action 48 with 1 when the weapons are drawn): the set made active, the drawn state kept. Not yet: the new set's
+        // models drawn on the creature (the redraw is sub-action 48's).
         if command.kind == SWITCH_WEAPON_SETS {
             let set = command.ints.first().copied().unwrap_or(-1);
             with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
@@ -1003,8 +1007,8 @@ pub(crate) fn carry_out(
             world.0.complete(object.0, SUCCESSFUL);
             continue;
         }
-        // A flight (sub-action 47, commands.md): done once at the place and facing. Stand-in: put
-        // there at once, the fly animations not read.
+        // A flight (`Commands::FlyStart` 0x00742C30: sub-action 47, commands.md): done once at the place and facing. Stand-in: put
+        // there at once, the fly animations not read; its end (`Commands::FlyEnd` 0x00747330, `EnableControllerCollision`) not ported.
         if command.kind == FLY {
             if let Some(l) = command.location {
                 at.translation = Vec3::from_array(l.position);
@@ -1296,7 +1300,8 @@ pub(crate) fn carry_out(
                 world.0.complete(object.0, carry_out::no_target_status(command.kind));
                 continue;
             };
-            // A jump (0x007A4100 to a location, 20 m; JumpToObject's, 5 m; lib-agent-2-jumpz.md): to
+            // A jump (`Commands::JumpToObjectStart` 0x007426D0 adds sub-action 32, `JumpToLocationStart` 0x00742770 sub-action 33,
+            // and each answers 0 for no object; 0x007A4100 to a location, 20 m; JumpToObject's, 5 m; lib-agent-2-jumpz.md): to
             // GetSafeLocation's point about the target, reachable, on the ground; with none the command
             // fails and the creature stays. Without a grid, the target as given. A jump to an object
             // aims at `jump_spot` (0x006AA440): a follower sent to the controlled creature takes its

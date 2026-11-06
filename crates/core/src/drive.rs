@@ -117,8 +117,8 @@ pub struct Apply {
 }
 
 /// `CSSubActionHandler::Drive` (0x007A8C20), for the creature whose current command is a drive under way; none otherwise.
-/// - A creature whose effects disable movement (`MoveBlockedByHoldPosition` 0x007A2AE0: `GetEffectsFlags` & 1; its hold-position
-///   branch is for commands that are not the player's, which the drive is) fails the command with -8.
+/// - A creature whose moves are held back (`MoveBlockedByHoldPosition` 0x007A2AE0, at 0x007A8C89: [`crate::move_blocked_by_hold_position`];
+///   the drive's row has `RespectHoldPosition` 0, so for it only the effects' bit 0 holds) fails the command with -8.
 /// - The direction is given on a refresh (flag 2, cleared here), the first run (flag 0 clear: it is set, the modes whose
 ///   AutoCancel has bit 0 are switched off, the party asked to replan) and each frame the controller is moving (state 1 or 2),
 ///   where the creature is not in a party or is its controlled one.
@@ -128,7 +128,7 @@ pub struct Apply {
 /// and `PlaceObstacle` (the walk grid's own stamps are the host's), the vector 0 write of the position (never read).
 pub fn step(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
     let live = f.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
-    if crate::effects::effects_flags(f.world, f.data, object) & 1 != 0 {
+    if crate::commands::queue::move_blocked_by_hold_position(f.world, f.data, object) {
         f.world.complete(object, crate::combat::ability::DISABLED);
         return None;
     }

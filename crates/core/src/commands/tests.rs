@@ -1,7 +1,7 @@
 //! Tests of commands: their script functions, the queue, locations and facing, and PlayAnimation's steps.
 
 use super::animation::{AnimationStep, PlayingAnimation, TABLE_ANIMATIONS};
-use super::queue::{TABLE_COMMANDS, queue_player_command};
+use super::queue::{TABLE_COMMANDS, move_blocked_by_hold_position, queue_player_command};
 use super::*;
 use crate::combat::tests::call;
 use crate::vm::events::EventData;
@@ -625,6 +625,7 @@ impl crate::world::game::Data for Tables {
         match (table, column, row) {
             (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", WAIT | PLAY_ANIMATION) => Some(1),
             (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", JUMP_TO_LOCATION) => Some(2),
+            (TABLE_COMMANDS, "RespectHoldPosition", MOVE_TO_LOCATION | ATTACK) => Some(1),
             (TABLE_COMMANDS, "AddBehavior", USE_ABILITY) => Some(2),
             (TABLE_COMMANDS, "AddBehaviorSelf", USE_ABILITY) => Some(1),
             (TABLE_ANIMATIONS, "Type", 652 | 660) => Some(1),
@@ -1032,4 +1033,36 @@ fn a_restored_command_under_way_resumes_with_its_sub_actions() {
     // No command under way: nothing to resume.
     assert!(w.restore_commands(c, None, Vec::new(), Some(vec![Subaction::default()])));
     assert!(w.get(c).unwrap().resumed.is_none());
+}
+
+/// A party member's AI-given move is held back while the party's HoldPositions is set, but not the player's own order, not a
+/// command whose type ignores it, and not a creature out of the party (`MoveBlockedByHoldPosition` 0x007A2AE0).
+#[test]
+fn hold_positions_holds_back_the_ai_moves_of_a_party_member_only() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let go = |kind: i32, player: bool| {
+        let mut command = CommandData {
+            kind,
+            ..CommandData::default()
+        };
+        command.set_flag(FLAG_PLAYER, player);
+        Some(command)
+    };
+    let blocked = |w: &World| move_blocked_by_hold_position(w, Some(&Tables), c);
+    w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, false);
+    w.party_state.hold = true;
+    assert!(!blocked(&w), "not in the party");
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert("follower_state", crate::party::ACTIVE);
+    assert!(blocked(&w));
+    w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, true);
+    assert!(!blocked(&w), "the player's own order");
+    w.get_mut(c).unwrap().current = go(WAIT, false);
+    assert!(!blocked(&w), "a command that ignores it");
+    w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, false);
+    w.party_state.hold = false;
+    assert!(!blocked(&w), "hold off");
 }

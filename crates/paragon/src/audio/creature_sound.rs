@@ -123,6 +123,21 @@ fn cell_int(install: &Index, table: &str, row: i32, column: &str) -> Option<i32>
     install.table_number(table, row, column).ok().map(|v| v as i32)
 }
 
+/// A slot's item's variation row's SoundMatType (CAppearance::GetSlotSoundMatType 0x007485D0 over
+/// EquipmentVariationTable 0x00748550): the row of the worksheet bitm_base's Variation_Worksheet names for the base item;
+/// none for no variation (a byte of 0xFF) or a base item without a worksheet.
+fn chest_variation_sound(install: &Index, base_item: i32, variation: i32) -> Option<i32> {
+    if variation & 0xFF == 0xFF || base_item < 0 {
+        return None;
+    }
+    let sheet = cell_int(install, "bitm_base.gda", base_item, "Variation_Worksheet")?;
+    install
+        .worksheet_cell(sheet, variation, "SoundMatType")
+        .ok()
+        .and_then(|c| c.number())
+        .map(|v| v as i32)
+}
+
 /// What a creature's sounds are made of, from its appearance, its items and the ground.
 #[derive(Clone, Debug)]
 pub struct Materials {
@@ -161,10 +176,21 @@ pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Optio
             .and_then(|i| world.get(*i))
             .and_then(|i| i.item.as_ref())
         && item.material > 0
-        && let Some(m) = cell_int(install, "materialtypes.gda", item.material, "Sound_MatType")
-        && m > 0
     {
-        armour = m;
+        if let Some(m) = cell_int(install, "materialtypes.gda", item.material, "Sound_MatType")
+            && m > 0
+        {
+            armour = m;
+        }
+        // The chest item's variation row's SoundMatType, when above 0, replaces it
+        // (CAppearance::GetSlotSoundMatType 0x007485D0, in SetSoundMaterials 0x006A0910 inside the same test: armour sounds
+        // on and a material above 0). The row is in the table its base item's Variation_Worksheet names
+        // (EquipmentVariationTable 0x00748550); an item with no variation (0xFF) has none.
+        if let Some(m) = chest_variation_sound(install, item.base_item, item.variation)
+            && m > 0
+        {
+            armour = m;
+        }
     }
     let hand = |slot: i32| {
         if flag("Disabled_Weapon_Sounds") {

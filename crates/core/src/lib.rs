@@ -108,7 +108,9 @@ pub use combat::{
 pub use combat::{ability_open, hostile_to, prereq_root, set_conjuring};
 pub use commands::animation::{AnimationStep, Blend, PlayingAnimation};
 pub use commands::interact;
-pub use commands::queue::{queue_command_back, queue_command_front, queue_player_command};
+pub use commands::queue::{
+    move_blocked_by_hold_position, queue_command_back, queue_command_front, queue_player_command,
+};
 pub use commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, EXECUTE_EFFECT, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
     INVALID_DATA, JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOOPING, Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION,

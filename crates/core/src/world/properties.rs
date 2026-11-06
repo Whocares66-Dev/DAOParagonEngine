@@ -110,8 +110,12 @@ fn above_ten(rows: &Rows, o: &Object, attribute: i32) -> f32 {
     (get(rows, o, attribute, TOTAL) - 10.0).max(0.0)
 }
 
-/// The engine's share of a total by EngineLink (the table at 0x00C0F604): from the attributes'
-/// totals, 1 STR, 2 DEX, 3 WIL, 4 MAG, 5 CUN, 6 CON.
+/// The engine's share of a total by EngineLink (the table at 0x00C0F604, read by `DerivedFunctionality::Evaluate` 0x0079C5B0,
+/// which answers 0 for an index of 12 or more, for a link with no function and while the formula is already running): from
+/// the attributes' totals, 1 STR, 2 DEX, 3 WIL, 4 MAG, 5 CUN, 6 CON. The links' functions: 1 `Formula_Attack` 0x0079CB30, 2
+/// `Formula_Defense` 0x0079CC90, 4 `Formula_ApBonus` 0x0079CD40, 5 `Formula_SpellPower` 0x0079CDF0, 6 `Formula_Health`
+/// 0x0079CEA0, 7 `Formula_ManaStamina` 0x0079CF50, 8 `Formula_ResistanceMind` 0x0079D000, 9 `Formula_ResistancePhysical`
+/// 0x0079D0F0; the others share 0 (0x0083A430). Each reads a missing attribute as 0, which `get` does for one never set.
 fn engine_share(rows: &Rows, o: &Object, link: i32) -> f32 {
     let a = |id| above_ten(rows, o, id);
     let less_ten = |id| get(rows, o, id, TOTAL) - 10.0;

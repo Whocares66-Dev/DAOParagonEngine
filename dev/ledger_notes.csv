@@ -13225,3 +13225,349 @@ gog,decision,note
 0x00ad9390,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetLocalHostAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x0062d380,not-needed,C++ destructor: Rust drops the value. (CreatureAbilities::~CreatureAbilities)
+0x0062e460,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyData::PartyData)
+0x0062ea80,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyMemberRecord::PartyMemberRecord)
+0x00630580,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyMemberApproval::PartyMemberApproval)
+0x00630760,not-needed,C++ scalar deleting destructor: Rust drops the value. (PartyMemberApproval::`scalar deleting destructor')
+0x00630770,not-needed,C++ scalar deleting destructor: Rust drops the value. (PartyMemberApproval::`scalar deleting destructor')
+0x00630780,not-needed,C++ scalar deleting destructor: Rust drops the value. (PartyMemberApproval::`scalar deleting destructor')
+0x00630790,not-needed,C++ destructor: Rust drops the value. (PartyMemberApproval::~PartyMemberApproval)
+0x006315a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (PartyMemberApproval::`scalar deleting destructor')
+0x00689b00,not-needed,C++ scalar deleting destructor: Rust drops the value. (CGameObject::`scalar deleting destructor')
+0x00693390,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Tutorial::Tutorial)
+0x00693560,not-needed,C++ scalar deleting destructor: Rust drops the value. (Tutorial::`scalar deleting destructor')
+0x00693570,not-needed,C++ scalar deleting destructor: Rust drops the value. (Tutorial::`scalar deleting destructor')
+0x00693580,not-needed,C++ scalar deleting destructor: Rust drops the value. (Tutorial::`scalar deleting destructor')
+0x00693590,not-needed,C++ destructor: Rust drops the value. (Tutorial::~Tutorial)
+0x00693610,not-needed,C++ scalar deleting destructor: Rust drops the value. (Tutorial::`scalar deleting destructor')
+0x00693c30,not-needed,C++ scalar deleting destructor: Rust drops the value. (TutorialControl::`scalar deleting destructor')
+0x00693c40,not-needed,C++ scalar deleting destructor: Rust drops the value. (TutorialControl::`scalar deleting destructor')
+0x00693c50,not-needed,C++ scalar deleting destructor: Rust drops the value. (TutorialControl::`scalar deleting destructor')
+0x00693d10,not-needed,C++ copy constructor: Rust Clone. (TutorialControl::TutorialControl_copy)
+0x00693de0,not-needed,C++ destructor: Rust drops the value. (TutorialControl::~TutorialControl)
+0x006941f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (TutorialControl::`scalar deleting destructor')
+0x00694cb0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (AnimationRequest::AnimationRequest)
+0x0069f670,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CommandParameterBlock::CommandParameterBlock)
+0x0069f750,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (MoveUpdateFrame::MoveUpdateFrame)
+0x006a9640,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubActionProgress::SubActionProgress)
+0x006a96c0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCreatureAttribute::CCreatureAttribute)
+0x006a9900,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCreatureAttribute::`scalar deleting destructor'`adjustor{28}')
+0x006a9910,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCreatureAttribute::`scalar deleting destructor'`adjustor{32}')
+0x006a9920,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCreatureAttribute::`scalar deleting destructor'`adjustor{8}')
+0x006a9930,not-needed,C++ destructor: Rust drops the value. (CCreatureAttribute::~CCreatureAttribute)
+0x006a99d0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCreatureAttribute::`scalar deleting destructor')
+0x006b23b0,not-needed,C++ copy constructor: Rust Clone. (ItemMove::ItemMove_copy)
+0x006ebd60,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (JournalEntry::JournalEntry)
+0x006ec2f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (JournalEntry::`scalar deleting destructor'`adjustor{28}')
+0x006ec300,not-needed,C++ scalar deleting destructor: Rust drops the value. (JournalEntry::`scalar deleting destructor'`adjustor{32}')
+0x006ec310,not-needed,C++ scalar deleting destructor: Rust drops the value. (JournalEntry::`scalar deleting destructor'`adjustor{8}')
+0x006ec320,not-needed,C++ destructor: Rust drops the value. (JournalEntry::~JournalEntry)
+0x006ec400,not-needed,C++ scalar deleting destructor: Rust drops the value. (JournalEntry::`scalar deleting destructor')
+0x006ec420,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotGroup::PlotGroup)
+0x006ec6e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotGroup::`scalar deleting destructor'`adjustor{8}')
+0x006ec6f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotGroup::`scalar deleting destructor'`adjustor{28}')
+0x006ec700,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotGroup::`scalar deleting destructor'`adjustor{32}')
+0x006ec710,not-needed,C++ destructor: Rust drops the value. (PlotGroup::~PlotGroup)
+0x006ec7b0,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotGroup::`scalar deleting destructor')
+0x006ec9b0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotTip::PlotTip)
+0x006ecb70,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotTip::`scalar deleting destructor'`adjustor{28}')
+0x006ecb80,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotTip::`scalar deleting destructor'`adjustor{32}')
+0x006ecb90,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotTip::`scalar deleting destructor'`adjustor{8}')
+0x006ecba0,not-needed,C++ destructor: Rust drops the value. (PlotTip::~PlotTip)
+0x006ecc20,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotTip::`scalar deleting destructor')
+0x006ecc40,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ChanterEntry::ChanterEntry)
+0x006ecef0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterEntry::`scalar deleting destructor'`adjustor{28}')
+0x006ecf00,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterEntry::`scalar deleting destructor'`adjustor{32}')
+0x006ecf10,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterEntry::`scalar deleting destructor'`adjustor{8}')
+0x006ecf20,not-needed,C++ destructor: Rust drops the value. (ChanterEntry::~ChanterEntry)
+0x006ecfc0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterEntry::`scalar deleting destructor')
+0x006f2b50,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexEntry::`scalar deleting destructor'`adjustor{28}')
+0x006f2b60,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexEntry::`scalar deleting destructor'`adjustor{32}')
+0x006f2b70,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexEntry::`scalar deleting destructor'`adjustor{8}')
+0x006f2b80,not-needed,C++ destructor: Rust drops the value. (CodexEntry::~CodexEntry)
+0x006f2c30,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexEntry::`scalar deleting destructor')
+0x006f2d20,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CodexGroup::CodexGroup)
+0x006f2f80,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexGroup::`scalar deleting destructor'`adjustor{28}')
+0x006f2f90,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexGroup::`scalar deleting destructor'`adjustor{32}')
+0x006f2fa0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexGroup::`scalar deleting destructor'`adjustor{8}')
+0x006f2fb0,not-needed,C++ destructor: Rust drops the value. (CodexGroup::~CodexGroup)
+0x006f3070,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ChanterBoard::ChanterBoard)
+0x006f32a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterBoard::`scalar deleting destructor'`adjustor{8}')
+0x006f32b0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterBoard::`scalar deleting destructor'`adjustor{28}')
+0x006f32c0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterBoard::`scalar deleting destructor'`adjustor{32}')
+0x006f32d0,not-needed,C++ destructor: Rust drops the value. (ChanterBoard::~ChanterBoard)
+0x006f3350,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterBoard::`scalar deleting destructor')
+0x006f4b20,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexGroup::`scalar deleting destructor')
+0x006f6210,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotDestinationMap::PlotDestinationMap)
+0x006f62c0,not-needed,C++ destructor: Rust drops the value. (PlotDestinationMap::~PlotDestinationMap)
+0x006f6b00,not-needed,C++ scalar deleting destructor: Rust drops the value. (Journal::`scalar deleting destructor'`adjustor{28}')
+0x006f6b10,not-needed,C++ scalar deleting destructor: Rust drops the value. (Journal::`scalar deleting destructor'`adjustor{32}')
+0x006f6b20,not-needed,C++ scalar deleting destructor: Rust drops the value. (Journal::`scalar deleting destructor'`adjustor{8}')
+0x006f7070,not-needed,C++ destructor: Rust drops the value. (Journal::~Journal)
+0x006f82b0,not-needed,C++ copy constructor: Rust Clone. (PlotDestinationMap::PlotDestinationMap_copy)
+0x006f8320,not-needed,C++ copy constructor: Rust Clone. (Journal::Journal_copy)
+0x006f8510,not-needed,C++ scalar deleting destructor: Rust drops the value. (Journal::`scalar deleting destructor')
+0x006fc580,not-needed,C++ destructor: Rust drops the value. (ArmyInfo::~ArmyInfo)
+0x006fc650,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyInfo::`scalar deleting destructor'`adjustor{28}')
+0x006fc660,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyInfo::`scalar deleting destructor'`adjustor{32}')
+0x006fc670,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyInfo::`scalar deleting destructor'`adjustor{8}')
+0x006fcbd0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ArmyInfo::ArmyInfo)
+0x006fcf10,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyInfo::`scalar deleting destructor')
+0x006fd580,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ArmyControl::ArmyControl)
+0x006fd880,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyControl::`scalar deleting destructor'`adjustor{28}')
+0x006fd890,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyControl::`scalar deleting destructor'`adjustor{32}')
+0x006fd8a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyControl::`scalar deleting destructor'`adjustor{8}')
+0x006fd960,not-needed,C++ copy constructor: Rust Clone. (ArmyControl::ArmyControl_copy)
+0x006fdfd0,not-needed,C++ destructor: Rust drops the value. (ArmyControl::~ArmyControl)
+0x006fe1e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyControl::`scalar deleting destructor')
+0x0071a280,not-needed,C++ destructor: Rust drops the value. (CooldownEntry::~CooldownEntry)
+0x0071a8f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownEntry::CooldownEntry)
+0x0071c660,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownManager::CooldownManager)
+0x0071c6c0,not-needed,C++ destructor: Rust drops the value. (CooldownManager::~CooldownManager)
+0x00740200,not-needed,C++ destructor: Rust drops the value. (Inventory::~Inventory)
+0x007402e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Inventory::`scalar deleting destructor')
+0x007405e0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Inventory::Inventory)
+0x00741ec0,not-needed,C++ destructor: Rust drops the value. (ThreatTable::~ThreatTable)
+0x00741f10,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Command::Command)
+0x00741f30,not-needed,C++ copy constructor: Rust Clone. (Command::Command_copy)
+0x00742120,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubAction::SubAction)
+0x00742ce0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCommandController::CCommandController)
+0x00742cf0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCommandController::`scalar deleting destructor')
+0x00745ae0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CurrentActionQueue::CurrentActionQueue)
+0x00745ba0,not-needed,C++ destructor: Rust drops the value. (CommandPool::~CommandPool)
+0x00745c50,not-needed,C++ destructor: Rust drops the value. (CurrentActionQueue::~CurrentActionQueue)
+0x00745cc0,not-needed,C++ destructor: Rust drops the value. (CSCommandHandler::~CSCommandHandler)
+0x00745dd0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CSCommandHandler::`scalar deleting destructor')
+0x00746490,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CommandPool::CommandPool)
+0x00746840,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CSCommandHandler::CSCommandHandler)
+0x00748280,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (TintBlock::TintBlock)
+0x00749c30,not-needed,C++ destructor: Rust drops the value. (CAppearance::~CAppearance)
+0x00749cb0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CAppearance::`scalar deleting destructor')
+0x0074a260,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (AppearanceCache::AppearanceEntry::AppearanceEntry)
+0x0074a390,not-needed,C++ destructor: Rust drops the value. (AppearanceCache::AppearanceEntry::~AppearanceEntry)
+0x0074a420,not-needed,C++ scalar deleting destructor: Rust drops the value. (AppearanceCache::AppearanceEntry::`scalar deleting destructor')
+0x0074a440,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CAppearance::CAppearance)
+0x00750ce0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCPlaceable::CCPlaceable)
+0x00750fb0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ItemPossessor::`scalar deleting destructor')
+0x00751070,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{112}')
+0x00751080,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{52}')
+0x00751090,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{24}')
+0x007510a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{56}')
+0x007510b0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{32}')
+0x007510c0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{1088}')
+0x00751160,not-needed,C++ destructor: Rust drops the value. (CCPlaceable::~CCPlaceable)
+0x00752110,not-needed,C++ copy constructor: Rust Clone. (CCPlaceable::CCPlaceable_copy)
+0x00756280,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{56}')
+0x00756290,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{32}')
+0x007562a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{1088}')
+0x007562b0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{112}')
+0x007562c0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{52}')
+0x007562d0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor'`adjustor{24}')
+0x007564f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCItem::`scalar deleting destructor')
+0x00756a40,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCItem::CCItem)
+0x00756da0,not-needed,C++ copy constructor: Rust Clone. (CCItem::CCItem_copy)
+0x0075a0e0,not-needed,C++ destructor: Rust drops the value. (AbilityInstance::~AbilityInstance)
+0x0075a200,not-needed,C++ scalar deleting destructor: Rust drops the value. (AbilityInstance::`scalar deleting destructor'`adjustor{28}')
+0x0075a210,not-needed,C++ scalar deleting destructor: Rust drops the value. (AbilityInstance::`scalar deleting destructor'`adjustor{32}')
+0x0075a220,not-needed,C++ scalar deleting destructor: Rust drops the value. (AbilityInstance::`scalar deleting destructor'`adjustor{8}')
+0x0075a230,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (AbilityInstance::AbilityInstance)
+0x0075a880,not-needed,C++ scalar deleting destructor: Rust drops the value. (AbilityInstance::`scalar deleting destructor')
+0x0075aa50,not-needed,C++ destructor: Rust drops the value. (Ability::~Ability)
+0x0075ac30,not-needed,C++ scalar deleting destructor: Rust drops the value. (Ability::`scalar deleting destructor'`adjustor{28}')
+0x0075ac40,not-needed,C++ scalar deleting destructor: Rust drops the value. (Ability::`scalar deleting destructor'`adjustor{32}')
+0x0075ac50,not-needed,C++ scalar deleting destructor: Rust drops the value. (Ability::`scalar deleting destructor'`adjustor{8}')
+0x0075ad40,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Ability::Ability)
+0x0075b920,not-needed,C++ scalar deleting destructor: Rust drops the value. (Ability::`scalar deleting destructor')
+0x0075dac0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotManager::PlotManager)
+0x0075e9f0,not-needed,C++ destructor: Rust drops the value. (PlotManager::~PlotManager)
+0x007607f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyFollow::PartyFollow)
+0x00761170,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemLocation::ItemLocation)
+0x00761190,not-needed,C++ destructor: Rust drops the value. (ItemLocation::~ItemLocation)
+0x007612c0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ItemLocation::`scalar deleting destructor')
+0x007616c0,not-needed,C++ destructor: Rust drops the value. (ItemMove::~ItemMove)
+0x007617f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemMove::ItemMove)
+0x00763020,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemPossessor::ItemPossessor)
+0x00763030,not-needed,C++ destructor: Rust drops the value. (ItemPossessor::~ItemPossessor)
+0x00764220,not-needed,C++ destructor: Rust drops the value. (ItemIteratorImpl::~ItemIteratorImpl)
+0x00764230,not-needed,C++ scalar deleting destructor: Rust drops the value. (ItemIteratorImpl::`scalar deleting destructor')
+0x007642f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (MapItemIteratorImpl::MapItemIteratorImpl)
+0x00764480,not-needed,C++ destructor: Rust drops the value. (ArrayItemIteratorImpl::~ArrayItemIteratorImpl)
+0x007644a0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ArrayItemIteratorImpl::ArrayItemIteratorImpl)
+0x00795930,not-needed,C++ destructor: Rust drops the value. (CreatureProperty::~CreatureProperty)
+0x00795950,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreatureProperty::`scalar deleting destructor')
+0x00795970,not-needed,C++ scalar deleting destructor: Rust drops the value. (DerivedFunctionality::`scalar deleting destructor')
+0x00795a60,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CreaturePropertyDerived::CreaturePropertyDerived)
+0x00795af0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertyDerived::`scalar deleting destructor'`adjustor{60}')
+0x00795b00,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertySimple::`scalar deleting destructor'`adjustor{60}')
+0x00795b10,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertySimple::`scalar deleting destructor')
+0x00795b70,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertyDerived::`scalar deleting destructor')
+0x00796a50,not-needed,C++ destructor: Rust drops the value. (CreatureProperties::~CreatureProperties)
+0x00796ad0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CreatureProperties::CreatureProperties)
+0x00797110,not-needed,C++ destructor: Rust drops the value. (EquipmentItemIteratorImpl::~EquipmentItemIteratorImpl)
+0x007975d0,not-needed,C++ scalar deleting destructor: Rust drops the value. (EquipmentItemIteratorImpl::`scalar deleting destructor')
+0x00798040,not-needed,C++ destructor: Rust drops the value. (DirtyFlaggable::~DirtyFlaggable)
+0x00798060,not-needed,C++ scalar deleting destructor: Rust drops the value. (DirtyFlaggable::`scalar deleting destructor')
+0x007980b0,not-needed,C++ destructor: Rust drops the value. (Equipment::~Equipment)
+0x00798160,not-needed,C++ scalar deleting destructor: Rust drops the value. (Equipment::`scalar deleting destructor'`adjustor{8}')
+0x00798170,not-needed,C++ scalar deleting destructor: Rust drops the value. (Equipment::`scalar deleting destructor')
+0x00798410,not-needed,C++ copy constructor: Rust Clone. (SlotItemLocation::SlotItemLocation_copy)
+0x007984a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (SlotItemLocation::`scalar deleting destructor')
+0x00798530,not-needed,C++ scalar deleting destructor: Rust drops the value. (EquipmentSet::`scalar deleting destructor')
+0x0079c330,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CreatureProperty::CreatureProperty)
+0x0079c560,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (DerivedFunctionality::DerivedFunctionality)
+0x0079c580,not-needed,C++ copy constructor: Rust Clone. (DerivedFunctionality::DerivedFunctionality_copy)
+0x0079c610,not-needed,C++ copy constructor: Rust Clone. (CreaturePropertySimple::CreaturePropertySimple_copy)
+0x0079c660,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CreaturePropertySimple::CreaturePropertySimple)
+0x0079c720,not-needed,C++ copy constructor: Rust Clone. (CreaturePropertyAttribute::CreaturePropertyAttribute_copy)
+0x0079c7d0,not-needed,C++ copy constructor: Rust Clone. (CreaturePropertyDepletable::CreaturePropertyDepletable_copy)
+0x0079ca30,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CreaturePropertyDepletable::CreaturePropertyDepletable)
+0x007a2300,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CSubActionController::CSubActionController)
+0x007a2310,not-needed,C++ scalar deleting destructor: Rust drops the value. (CSubActionController::`scalar deleting destructor')
+0x007a23f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (AnimationPlacement::AnimationPlacement)
+0x007a7840,not-needed,C++ destructor: Rust drops the value. (SubActionPool::~SubActionPool)
+0x007a98c0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubActionPool::SubActionPool)
+0x007c4c30,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (TargetIterator::TargetIterator)
+0x007c4c50,not-needed,C++ destructor: Rust drops the value. (TargetIterator::~TargetIterator)
+0x007c4d00,not-needed,C++ scalar deleting destructor: Rust drops the value. (TargetIterator::`scalar deleting destructor')
+0x007ca110,not-needed,C++ destructor: Rust drops the value. (Money::~Money)
+0x007ca1e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor'`adjustor{8}')
+0x007ca1f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor'`adjustor{88}')
+0x007ca200,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor'`adjustor{28}')
+0x007ca210,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor'`adjustor{32}')
+0x007ca220,not-needed,C++ scalar deleting destructor: Rust drops the value. (Money::`scalar deleting destructor')
+0x007ca240,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Money::Money)
+0x007ca4d0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ListItemIteratorImpl::ListItemIteratorImpl)
+0x007ca570,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArrayItemIteratorImpl::`scalar deleting destructor')
+0x007cab90,not-needed,C++ destructor: Rust drops the value. (ListItemLocation::~ListItemLocation)
+0x007cacc0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ListItemLocation::`scalar deleting destructor')
+0x007e8ab0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ProjectileCache::ProjectileEntry::ProjectileEntry)
+0x007e8ba0,not-needed,C++ destructor: Rust drops the value. (ProjectileCache::ProjectileEntry::~ProjectileEntry)
+0x007e8bf0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ProjectileCache::ProjectileEntry::`scalar deleting destructor')
+0x007ebb40,not-needed,C++ destructor: Rust drops the value. (Store::~Store)
+0x007ebc80,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{112}')
+0x007ebc90,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{52}')
+0x007ebca0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{24}')
+0x007ebcb0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{56}')
+0x007ebcc0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{32}')
+0x007ebcd0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor'`adjustor{1088}')
+0x007ebdb0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Store::`scalar deleting destructor')
+0x007ec4f0,not-needed,C++ copy constructor: Rust Clone. (Store::Store_copy)
+0x007ed830,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Store::Store)
+0x007f41d0,not-needed,C++ copy constructor: Rust Clone. (CAppearance::CAppearance_copy)
+0x007f4da0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SlotItemIteratorImpl::SlotItemIteratorImpl)
+0x007f4e50,not-needed,C++ scalar deleting destructor: Rust drops the value. (MapItemIteratorImpl::`scalar deleting destructor')
+0x007f5290,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SlotItemLocation::SlotItemLocation)
+0x007f5320,not-needed,C++ destructor: Rust drops the value. (SlotItemLocation::~SlotItemLocation)
+0x0080d030,not-needed,C++ destructor: Rust drops the value. (PlotItems::~PlotItems)
+0x0080d070,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotItems::`scalar deleting destructor'`adjustor{72}')
+0x0080d080,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotItems::`scalar deleting destructor')
+0x0080d0a0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotItems::PlotItems)
+0x0080d1b0,not-needed,C++ destructor: Rust drops the value. (Backpack::~Backpack)
+0x0080d1f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Backpack::`scalar deleting destructor'`adjustor{72}')
+0x0080d200,not-needed,C++ scalar deleting destructor: Rust drops the value. (Backpack::`scalar deleting destructor')
+0x0080d220,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Backpack::Backpack)
+0x0080d2a0,not-needed,C++ destructor: Rust drops the value. (ItemRepository::~ItemRepository)
+0x0080d2e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ItemRepository::`scalar deleting destructor'`adjustor{72}')
+0x0080d2f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ItemRepository::`scalar deleting destructor')
+0x0080d390,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (EquipmentSet::EquipmentSet)
+0x0080d400,not-needed,C++ destructor: Rust drops the value. (EquipmentSet::~EquipmentSet)
+0x00a2cb70,not-needed,C++ destructor: Rust drops the value. (CRules::~CRules)
+0x00a2cda0,not-needed,C++ destructor: Rust drops the value. (PooledList::~PooledList)
+0x00a2cdc0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CRules::CRules)
+0x00a2ce50,not-needed,C++ scalar deleting destructor: Rust drops the value. (CRules::`scalar deleting destructor')
+0x00a3bf90,not-needed,C++ destructor: Rust drops the value. (PlaceableStateTableCache::~PlaceableStateTableCache)
+0x00a58230,not-needed,C++ destructor: Rust drops the value. (CGameObject::~CGameObject)
+0x00a58240,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CGameObject::CGameObject)
+0x00a59e10,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CDataArrays::CDataArrays)
+0x00a5b3b0,not-needed,C++ destructor: Rust drops the value. (CDataArrays::~CDataArrays)
+0x00a5b480,not-needed,C++ scalar deleting destructor: Rust drops the value. (CDataArrays::`scalar deleting destructor')
+0x00a5b4a0,not-needed,C++ copy constructor: Rust Clone. (CDataArrays::CDataArrays_copy)
+0x00a64880,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (EffectList::EffectList)
+0x00a648a0,not-needed,C++ destructor: Rust drops the value. (EffectList::~EffectList)
+0x00a66270,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CItem::CItem)
+0x00a66320,not-needed,C++ copy constructor: Rust Clone. (CItem::CItem_copy)
+0x00a663e0,not-needed,C++ destructor: Rust drops the value. (CItem::~CItem)
+0x00a66550,not-needed,C++ scalar deleting destructor: Rust drops the value. (CItem::`scalar deleting destructor')
+0x00ad7030,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CCObject::DispatchAnimationEvents::s_events'')
+0x00ad7a20,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'g_appearanceCache'')
+0x00ad87e0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CProjectile::SetWeaponTrailsActive::s_trailObjects'')
+0x00ad87f0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'g_projectileCache'')
+0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
+0x006a4f00,replaced,"LoadFromCreatureTemplate reads a creature template's appearance fields and its Equip_ItemList into the appearance: DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) does the same from the template (Character.cpp Equip_ItemList), used for cut actors made from a CreatureResRef."
+0x00747cf0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747d30,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747d70,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747d90,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747db0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747dd0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747df0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747e10,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747e30,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747e50,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747e70,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747e90,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747eb0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747ed0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00748240,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747b40,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747b50,replaced,"SetGender stores 1 to 3 and any other value as 1. The gender is the creature's ""gender"" state (world/creature.rs, 0x0065A470) and DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) takes it as the template gives it; the clamp to 1 is not in the core (reported to lib-agent: out-of-range gender)."
+0x00747ba0,replaced,"SetMorphName cuts the head morph's name at its first ""."" (DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) names the morph from the template's HeadMorph)."
+0x007480b0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x007480c0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00748160,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00748550,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00748630,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00748ae0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00748e60,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00749020,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x007490d0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00749200,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x0074ab40,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x0074b010,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x0074b7e0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x007486c0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00748790,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00749b40,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00749b60,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00749b80,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00749ba0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x00749bc0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x0074a610,not-needed,Copies one appearance record over another: Rust Clone of the resolved character.
+0x0066de30,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x0066e3a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x006744e0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x006749a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x00674a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x00698420,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x00745a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x00741fc0,replaced,Command::CopyFrom copies the record and deep-copies its data arrays: CommandData is Clone.
+0x00742060,replaced,Command::FreeData deletes the data arrays: Rust Drop.
+0x00742080,replaced,Command::SetSequence and SetType set the record's sequence id and type byte: CommandData.id and kind.
+0x00742090,replaced,Command::SetSequence and SetType set the record's sequence id and type byte: CommandData.id and kind.
+0x007420a0,replaced,"Command::operator== compares type, sequence id, the static byte and the data arrays (when both have them): CommandData derives PartialEq."
+0x0064a500,replaced,"Commands::Start and End dispatch through the creature's command handler vtable: World::start_next and command_completed, and the host's carry_out, are the dispatch."
+0x0064a510,replaced,"Commands::Start and End dispatch through the creature's command handler vtable: World::start_next and command_completed, and the host's carry_out, are the dispatch."
+0x007425a0,replaced,"Commands::DefaultStart answers whether the object exists and adds no sub-action: a start that adds none ends the command with success (World::start_next, `starts_empty`)."
+0x00746e70,replaced,Commands::EquipItemEnd only chains to EndShared (0x00746900): World::command_completed and end_shared_creature.
+0x00a59f10,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
+0x00a5a220,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
+0x00a5a2e0,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
+0x00a59e30,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
+0x00a5a3a0,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
+0x00a5b710,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
+0x004d9f60,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00630810,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00630880,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x006303c0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x006968e0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00697c10,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x0069f9f0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x006a4860,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00a5a890,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00a5a960,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00a5b2d0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00a5b330,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00695470,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x006954a0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00697aa0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
