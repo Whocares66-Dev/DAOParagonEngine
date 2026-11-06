@@ -27,6 +27,10 @@
 // azimuth and pitch plus the card's offsets and the leaf's rustle, with the rock about the card's axis
 // (spt_leafcards.vsh).
 //
+// No light probe: each tree model is given the room probe's irradiance (g_mIrradianceParams, chosen per forest by the
+// light manager), but none of the spt_* vertex or pixel shaders reads it (their constant tables, SM2 and SM3, hold no such
+// register), so trees take the sun and the level tint alone, as here.
+//
 // Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
 // (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
