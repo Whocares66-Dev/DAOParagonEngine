@@ -1268,6 +1268,8 @@ gog,decision,note
 0x004b1cb0,not-needed,"Online::HttpRequest::BuildHeaders: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004b1d60,not-needed,"Online::HttpRequest::BuildQueryString: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004b1e30,not-needed,"Online::HttpRequest::AddDefaultParameters: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x004b24a0,not-needed,"GUI::DialogBoxClosedMessage::GetType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x004b24d0,not-needed,"GUI::DialogBoxClosedMessage::RegisterClass: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x004b24f0,not-needed,"RefreshBalanceAndEntitlementsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x004b2520,not-needed,"RefreshBalanceAndEntitlementsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x004b2540,not-needed,"OpenTechnicalHelpMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -1310,6 +1312,8 @@ gog,decision,note
 0x004b3300,not-needed,"PRCGUIShared::`scalar deleting destructor': the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled as 0 (ui/tree.rs)."
 0x004b3310,not-needed,"PRCGUIShared::`scalar deleting destructor': the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled as 0 (ui/tree.rs)."
 0x004b3320,not-needed,"PRCGUIShared::`scalar deleting destructor': the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled as 0 (ui/tree.rs)."
+0x004b3330,not-needed,"GUI::DialogBoxClosedMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x004b33a0,not-needed,"GUI::DialogBoxClosedMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x004b3410,not-needed,"RefreshBalanceAndEntitlementsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x004b3480,not-needed,"RefreshBalanceAndEntitlementsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x004b34f0,not-needed,"OpenTechnicalHelpMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -5548,6 +5552,12 @@ gog,decision,note
 0x00604380,not-needed,"CCModule::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006048b0,replaced,"CCModule::ReadCifAreaLists: daolib-sys Campaign.areas, DAOLib's reader"
 0x00604e30,replaced,"CCModule::LoadCampaignCif: daolib-sys Campaign (entry area, place, script, variables, areas)"
+0x006058c0,not-needed,"GUI::GoToQuestMessage::GoToQuestMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00605920,not-needed,"GUI::GoToQuestMessage::GoToQuestMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00605990,not-needed,"GUI::GoToCodexMessage::GoToCodexMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x006059f0,not-needed,"GUI::GoToCodexMessage::GoToCodexMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00605a60,not-needed,"GUI::GoToJournalPRCTabMessage::GoToJournalPRCTabMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00605ac0,not-needed,"GUI::GoToJournalPRCTabMessage::GoToJournalPRCTabMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x00605c00,replaced,"`vector copy constructor iterator': Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00605c40,not-needed,RotatePaperdollLeftMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00605c70,not-needed,RotatePaperdollLeftMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -5583,11 +5593,21 @@ gog,decision,note
 0x00606510,not-needed,PlaySoundSetEntryMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00606550,not-needed,PlaySoundSetEntryMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00606f30,not-needed,Messages::MessageFactoryEntry::~MessageFactoryEntry: destructor plumbing; Rust drops it.
+0x00607080,replaced,GUI::ShowJournalGUIMessage::Create: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
+0x006070e0,replaced,GUI::HideJournalGUIMessage::Create: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
+0x00607140,not-needed,"GUI::ShowConversationGUIMessage::Create: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x006071a0,not-needed,"GUI::HideConversationGUIMessage::Create: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x006072e0,not-needed,ShowCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607360,not-needed,HideCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x006074a0,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::Create: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
+0x00607520,replaced,GUI::GoToQuestMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
+0x00607590,replaced,GUI::GoToCodexMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
+0x00607600,replaced,GUI::GoToJournalPRCTabMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
+0x006076f0,replaced,GUI::GoToLevelUpMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
 0x00607840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006078a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00607900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00607960,not-needed,"GUI::ShowDialogBoxMessage::CreateDefault: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00607a20,not-needed,RotatePaperdollLeftMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607a90,not-needed,RotatePaperdollRightMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607b00,not-needed,RotatePaperdollCameraMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
@@ -5596,7 +5616,49 @@ gog,decision,note
 0x00607c30,not-needed,AttachRuneToItemMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607cb0,not-needed,DetachRuneFromItemMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607d30,not-needed,SetSoundSetMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607da0,not-needed,"GUI::TestSoundSetMessage::CreateDefault: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00607e20,not-needed,PlaySoundSetEntryMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607f90,not-needed,"GUI::DialogBoxClosedMessage::CreateDefault: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x006085d0,not-needed,"GUI::ShowJournalGUIMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00608600,not-needed,"GUI::ShowJournalGUIMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00608670,not-needed,"GUI::ShowJournalGUIMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00608690,not-needed,"GUI::ShowJournalGUIMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00608700,not-needed,"GUI::HideJournalGUIMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00608730,not-needed,"GUI::HideJournalGUIMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x006087a0,not-needed,"GUI::HideJournalGUIMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x006087c0,not-needed,"GUI::HideJournalGUIMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00608830,not-needed,"GUI::ShowConversationGUIMessage::GetType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00608860,not-needed,"GUI::ShowConversationGUIMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x006088d0,not-needed,"GUI::ShowConversationGUIMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x006088f0,not-needed,"GUI::ShowConversationGUIMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00608960,not-needed,"GUI::HideConversationGUIMessage::GetType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00608990,not-needed,"GUI::HideConversationGUIMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00608a00,not-needed,"GUI::HideConversationGUIMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00608a20,not-needed,"GUI::HideConversationGUIMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00608f50,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::GetType: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
+0x00608f80,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::Clone: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
+0x00608ff0,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::InitType: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
+0x00609010,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::Read: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
+0x00609040,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::GetName: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
+0x006090b0,not-needed,"GUI::GoToQuestMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x006090e0,not-needed,"GUI::GoToQuestMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609150,not-needed,"GUI::GoToQuestMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609170,not-needed,GUI::GoToQuestMessage::Read: The message read from an archive stream; Paragon builds these messages from their text (core interface/panels/messages.rs).
+0x006091a0,not-needed,"GUI::GoToQuestMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609210,not-needed,"GUI::GoToCodexMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609240,not-needed,"GUI::GoToCodexMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x006092b0,not-needed,"GUI::GoToCodexMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x006092d0,not-needed,GUI::GoToCodexMessage::Read: The message read from an archive stream; Paragon builds these messages from their text (core interface/panels/messages.rs).
+0x006092f0,not-needed,"GUI::GoToCodexMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609360,not-needed,"GUI::GoToJournalPRCTabMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609390,not-needed,"GUI::GoToJournalPRCTabMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609400,not-needed,"GUI::GoToJournalPRCTabMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609420,not-needed,"GUI::GoToJournalPRCTabMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x006095c0,not-needed,"GUI::GoToLevelUpMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x006095f0,not-needed,"GUI::GoToLevelUpMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609660,not-needed,"GUI::GoToLevelUpMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609680,not-needed,GUI::GoToLevelUpMessage::Read: The message read from an archive stream; Paragon builds these messages from their text (core interface/panels/messages.rs).
+0x006096b0,not-needed,"GUI::GoToLevelUpMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00609980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006099b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00609a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
@@ -5609,6 +5671,14 @@ gog,decision,note
 0x00609c10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00609c80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00609ca0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609d10,not-needed,"GUI::ShowDialogBoxMessage::GetType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00609d40,not-needed,"GUI::ShowDialogBoxMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00609db0,not-needed,"GUI::ShowDialogBoxMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00609dd0,not-needed,"GUI::ShowDialogBoxMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00609f70,not-needed,"GUI::TestSoundSetMessage::GetType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00609fa0,not-needed,"GUI::TestSoundSetMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0060a010,not-needed,"GUI::TestSoundSetMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0060a030,not-needed,"GUI::TestSoundSetMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x0060a300,not-needed,RotatePaperdollLeftMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0060a370,not-needed,RotatePaperdollLeftMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0060a3e0,not-needed,RotatePaperdollRightMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -5656,6 +5726,12 @@ gog,decision,note
 0x0060c360,replaced,"SmartData::Attribute<unsigned int,ObjectIDMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::vfunction20: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0060c3f0,not-needed,"SmartData::Attribute<unsigned int,ObjectIDMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0060c480,replaced,"Messages::Private::MessageHandler::Handle: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x0060e840,replaced,"GUI::HighlightInfo::HighlightInfo: The attributes this constructor names are read from the interface tree's written values (ui/tree.rs), PortraitTint from the portraits row (core interface/views.rs)"
+0x0060e990,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x0060e9a0,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x0060e9b0,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x0060e9c0,not-needed,GUI::HighlightInfo::~HighlightInfo: Destructor thunk; Rust Drop replaces it
+0x0060ea40,not-needed,GUI::HighlightInfo::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x0060f0d0,replaced,"ECBase::ECDynArray<unsigned int>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0060fc50,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0060fcc0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -5824,6 +5900,10 @@ gog,decision,note
 0x0061b050,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061b0e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061b170,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b1f0,not-needed,GUIISOEntry::~GUIISOEntry: Destructor thunk; Rust Drop replaces it
+0x0061b280,not-needed,GUIISOEntry::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x0061b290,not-needed,GUIISOEntry::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x0061b2a0,not-needed,GUIISOEntry::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x0061b2b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061b4e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061b590,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
@@ -5838,6 +5918,8 @@ gog,decision,note
 0x0061bbb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061bc30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061bcb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bd50,replaced,"GUIISOEntry::GUIISOEntry: The attributes this constructor names are read from the interface tree's written values (ui/tree.rs), PortraitTint from the portraits row (core interface/views.rs)"
+0x0061bef0,not-needed,GUIISOEntry::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x0061bf10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061c090,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0061c110,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUIISOEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6061,6 +6143,11 @@ gog,decision,note
 0x00627c70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00627d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00627da0,replaced,"ECBase::ECDynArray<Alert*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006283d0,not-needed,Alert::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x006283e0,not-needed,Alert::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x006283f0,not-needed,Alert::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x00628400,not-needed,Alert::~Alert: Destructor thunk; Rust Drop replaces it
+0x00628570,not-needed,Alert::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x006285f0,replaced,"ECBase::ECDynArray<unsigned int>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00628650,not-needed,"AlertPool::Release: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00628770,not-needed,"AlertPool::ReleaseAll: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
@@ -6071,9 +6158,17 @@ gog,decision,note
 0x006288e0,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<Alert*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x00628920,replaced,"SmartData::Attribute<ECBase::ECDynArray<Alert*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x00628950,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Alert*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x006289e0,not-needed,AlertPool::~AlertPool: Destructor thunk; Rust Drop replaces it
 0x00628a90,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Alert*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00628b10,not-needed,"AlertPool::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00628bc0,not-needed,"AlertPool::Acquire: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
+0x00628cb0,not-needed,Notifications::~Notifications: Destructor thunk; Rust Drop replaces it
+0x00628de0,not-needed,Notifications::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x00628df0,not-needed,Notifications::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x00628e00,not-needed,Notifications::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x00629430,not-needed,AlertPool::AlertPool: AlertPool is a memory pool of alerts; the party's alerts are a Vec of AlertView
+0x006294c0,replaced,"AlertPool::NewAlert: A new Alert is AlertView::of (core interface/panels/approval.rs), kept in a Vec"
+0x00629600,not-needed,Notifications::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x00629f90,replaced,CreatureAbilities::GetInstanceList: The creature's ability instance lists by type: party/item_abilities.rs and combat/modal.rs find an instance by ability and item tag.
 0x00629fd0,not-needed,"QuickslotEntry::QuickslotEntry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x0062a040,replaced,"Gff4::Block::WriteByte: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -6263,6 +6358,49 @@ gog,decision,note
 0x0063c1d0,replaced,"ECBase::ECDynArray<ActionBarFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0063c200,replaced,"ECBase::ECDynArray<OffscreenIndicatorFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0063c230,replaced,"ECBase::ECDynArray<DebugWorldSpaceTextFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0063c540,not-needed,GUI::FloatyPool<StatsFloaty>::Release: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063c660,not-needed,GUI::FloatyPool<MessageFloaty>::Release: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063c780,not-needed,GUI::FloatyPool<IconFloaty>::Release: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063c8a0,not-needed,GUI::FloatyPool<ActionBarFloaty>::Release: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063c9c0,not-needed,GUI::FloatyPool<OffscreenIndicatorFloaty>::Release: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063cae0,not-needed,GUI::FloatyPool<DebugWorldSpaceTextFloaty>::Release: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063cc00,not-needed,GUI::FloatyPool<StatsFloaty>::ReleaseAll: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063cc50,not-needed,GUI::FloatyPool<MessageFloaty>::ReleaseAll: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063cca0,not-needed,GUI::FloatyPool<IconFloaty>::ReleaseAll: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063ccf0,not-needed,GUI::FloatyPool<ActionBarFloaty>::ReleaseAll: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063cd40,not-needed,GUI::FloatyPool<OffscreenIndicatorFloaty>::ReleaseAll: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063cd90,not-needed,GUI::FloatyPool<DebugWorldSpaceTextFloaty>::ReleaseAll: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063cea0,not-needed,GUI::FloatyPool<StatsFloaty>::~FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063cf50,not-needed,GUI::FloatyPool<MessageFloaty>::~FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d000,not-needed,GUI::FloatyPool<IconFloaty>::~FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d0b0,not-needed,GUI::FloatyPool<ActionBarFloaty>::~FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d160,not-needed,GUI::FloatyPool<OffscreenIndicatorFloaty>::~FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d210,not-needed,GUI::FloatyPool<DebugWorldSpaceTextFloaty>::~FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d340,not-needed,GUI::FloatyPool<StatsFloaty>::Grow: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d3f0,not-needed,GUI::FloatyPool<StatsFloaty>::Acquire: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d4e0,not-needed,GUI::FloatyPool<MessageFloaty>::Grow: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d590,not-needed,GUI::FloatyPool<MessageFloaty>::Acquire: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d680,not-needed,GUI::FloatyPool<IconFloaty>::Grow: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d730,not-needed,GUI::FloatyPool<IconFloaty>::Acquire: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d820,not-needed,GUI::FloatyPool<ActionBarFloaty>::Grow: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d8d0,not-needed,GUI::FloatyPool<ActionBarFloaty>::Acquire: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063d9c0,not-needed,GUI::FloatyPool<OffscreenIndicatorFloaty>::Grow: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063da70,not-needed,GUI::FloatyPool<OffscreenIndicatorFloaty>::Acquire: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063db60,not-needed,GUI::FloatyPool<DebugWorldSpaceTextFloaty>::Grow: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063dc10,not-needed,GUI::FloatyPool<DebugWorldSpaceTextFloaty>::Acquire: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063de60,not-needed,GUI::FloatyPool<StatsFloaty>::FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063def0,not-needed,GUI::FloatyPool<StatsFloaty>::AcquireAndConstruct: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063df50,not-needed,GUI::FloatyPool<MessageFloaty>::FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063dfe0,not-needed,GUI::FloatyPool<MessageFloaty>::AcquireAndConstruct: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e040,not-needed,GUI::FloatyPool<IconFloaty>::FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e0d0,not-needed,GUI::FloatyPool<IconFloaty>::AcquireAndConstruct: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e130,not-needed,GUI::FloatyPool<ActionBarFloaty>::FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e1c0,not-needed,GUI::FloatyPool<ActionBarFloaty>::AcquireAndConstruct: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e220,not-needed,GUI::FloatyPool<OffscreenIndicatorFloaty>::FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e2b0,not-needed,GUI::FloatyPool<OffscreenIndicatorFloaty>::AcquireAndConstruct: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e310,not-needed,GUI::FloatyPool<DebugWorldSpaceTextFloaty>::FloatyPool: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e3a0,not-needed,GUI::FloatyPool<DebugWorldSpaceTextFloaty>::AcquireAndConstruct: FloatyPool is a memory pool of floaties; Paragon's FloatyLayer keeps them in a map by id (ui/floaty.rs)
+0x0063e400,replaced,GUI::GUIFloatyLayer::GUIFloatyLayer: The layer's own data (floaty map and batch vectors) is FloatyLayer and Batch in ui/floaty.rs
 0x0063fe70,not-needed,"GameModeController::HandleMessage_RawInputMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0063fe90,not-needed,UserTogglePauseMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0063fed0,not-needed,ShutDownToStartMenuMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -6684,12 +6822,24 @@ gog,decision,note
 0x006a4d30,not-needed,Messages::Private::MessageHandler::`scalar deleting destructor': destructor plumbing; Rust drops it.
 0x006a4d50,replaced,"Gff4::Block::ReadUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x006a5490,replaced,UpdateLightSubsetIndex reads the cell's light subset at the creature and stores it; figure_light.rs reads the grid cell under the figure when it lights it.
+0x006a99f0,not-needed,"EffectGUIInfo::EffectGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x006a9c30,not-needed,"EffectGUIInfo::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x006a9c40,not-needed,"EffectGUIInfo::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x006a9c50,not-needed,"EffectGUIInfo::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x006a9c60,not-needed,"EffectGUIInfo::~EffectGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x006a9d00,not-needed,"EffectGUIInfo::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x006a9d20,not-needed,"ClassRank::ClassRank: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x006a9e70,not-needed,"ClassRank::`scalar deleting destructor': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x006a9e80,not-needed,"ClassRank::`scalar deleting destructor': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x006a9e90,not-needed,"ClassRank::`scalar deleting destructor': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x006a9ea0,not-needed,"ClassRank::~ClassRank: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
+0x006a9f10,replaced,"PortraitProperties::PortraitProperties: The attributes this constructor names are read from the interface tree's written values (ui/tree.rs), PortraitTint from the portraits row (core interface/views.rs)"
+0x006aa020,not-needed,PortraitProperties::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x006aa030,not-needed,PortraitProperties::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x006aa040,not-needed,PortraitProperties::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x006aa050,not-needed,PortraitProperties::~PortraitProperties: Destructor thunk; Rust Drop replaces it
 0x006ad320,not-needed,"ClassRank::`scalar deleting destructor': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
+0x006ad340,not-needed,PortraitProperties::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x006ad400,replaced,"ECBase::ECList<?>::GetPrev: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006ad480,replaced,"DefaultSet<?>::Begin: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006ad4d0,replaced,"DefaultSet<?>::Next: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
@@ -7115,13 +7265,33 @@ gog,decision,note
 0x00707b80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00707c20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00707c90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707f10,not-needed,"GUI::GUIJournal::~GUIJournal: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00708050,not-needed,"GUI::GUIJournal::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00708060,not-needed,"GUI::GUIJournal::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00708070,not-needed,"GUI::GUIJournal::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00708080,not-needed,"GUI::GUIJournal::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x007080b0,not-needed,"GUI::GUIJournal::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x007080f0,not-needed,"GUI::GUIJournal::GUIJournal(const GUIJournal&): Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00708360,not-needed,"GUI::GUIJournal::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x007083d0,not-needed,"GUI::GUIJournal::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x00709080,not-needed,ScriptDialogResultMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00709100,not-needed,ScriptDialogResultMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00709130,not-needed,ScriptDialogResultMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x007091b0,not-needed,ScriptDialogResultMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x007091d0,replaced,ScriptDialogResultMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x00709210,not-needed,ScriptDialogResultMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00709400,not-needed,GUI::GUIPopupLayer::~GUIPopupLayer: Destructor thunk; Rust Drop replaces it
+0x007095e0,not-needed,GUI::GUIPopupLayer::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x007095f0,not-needed,GUI::GUIPopupLayer::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x00709600,not-needed,GUI::GUIPopupLayer::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x00709610,not-needed,"GUI::GUIPopupLayer::GetClassInfo: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00709640,not-needed,"SmartData::Attribute<unsigned int,ObjectIDMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00709670,not-needed,GUI: Copy constructor; Rust Clone replaces it
+0x00709a00,not-needed,"GUI::GUIPopupLayer::RegisterHandler_ScriptDialogResultMessage: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00709a80,not-needed,"GUI::GUIPopupLayer::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00709af0,not-needed,GUI::GUIPopupLayer::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x00709b10,not-needed,"GUI::GUIPopupLayer::RegisterMessageHandlers: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00709b20,not-needed,"GUI::GUIPopupLayer::RegisterClass: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00709b70,replaced,"Messages::RegisterText<ScriptDialogResultMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x0070aa00,not-needed,SelectPartyMemberIndexMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0070aa40,not-needed,SelectPartyMemberIndexMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -7412,6 +7582,20 @@ gog,decision,note
 0x00724910,not-needed,"CancelPurchaseMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00724ce0,not-needed,"Messages::RegisterText<ConfirmPurchaseMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00724da0,not-needed,"Messages::RegisterText<CancelPurchaseMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724fe0,replaced,"GUI::GUIFloatyLayer::GUIFloatyLayer: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built"
+0x007250a0,not-needed,GUI::GUIFloatyLayer::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x007250e0,not-needed,GUI::GUIFloatyLayer::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x007250f0,not-needed,GUI::GUIFloatyLayer::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x00725100,not-needed,GUI::GUIFloatyLayer::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x00725110,not-needed,"GUI::GUIFloatyLayer::GetClassInfo: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00725140,not-needed,"GUI::GUIFloatyLayer::RegisterClass: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00725180,not-needed,"GUI::GUIFloatyLayer::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x007252b0,not-needed,GUI::GUITooltips::~GUITooltips: Destructor thunk; Rust Drop replaces it
+0x007253e0,not-needed,GUI::GUITooltips::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x007253f0,not-needed,GUI::GUITooltips::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x00725400,not-needed,GUI::GUITooltips::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x00725410,replaced,"GUI::GUITooltips::GUITooltips: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built; the GUITooltips token's attributes (TooltipText, TooltipCompare0/1, TooltipType, HostAnchor, TooltipAnchor, Min/MaxTooltipWidth, HostX/Y/Width/Height) are the tree's written values (ui/tree.rs)"
+0x00725b10,not-needed,GUI::GUITooltips::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x00725b30,not-needed,CountIngredientsMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00725b90,not-needed,CraftItemMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00725c10,not-needed,CountIngredientsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -7539,6 +7723,16 @@ gog,decision,note
 0x0072ae90,not-needed,"GUI::GUIDebugOptions::Clone: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
 0x0072af00,replaced,"Messages::RegisterText<TestMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x0072afc0,not-needed,"GUI::GUIDebugOptions::GUIDebugOptions: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x0072b1c0,replaced,"GUI::GUIArmyControl::GUIArmyControl: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built"
+0x0072b280,not-needed,GUI::GUIArmyControl::~GUIArmyControl: Destructor thunk; Rust Drop replaces it
+0x0072b2a0,not-needed,GUI::GUIArmyControl::OnShow: Only calls GUIScene::OnShow
+0x0072b2b0,not-needed,GUI::GUIArmyControl::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x0072b2c0,not-needed,GUI::GUIArmyControl::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x0072b2d0,not-needed,GUI::GUIArmyControl::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x0072b2e0,not-needed,"GUI::GUIArmyControl::GetClassInfo: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0072b310,not-needed,GUI::GUIArmyControl::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x0072b330,not-needed,"GUI::GUIArmyControl::RegisterClass: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0072b370,not-needed,"GUI::GUIArmyControl::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x0072b3f0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
 0x0072b4b0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x0072b4d0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -7624,6 +7818,26 @@ gog,decision,note
 0x0072d840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0072d970,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x0072d9e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072da00,not-needed,"GUI::GUITactics::GUITactics: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072dac0,not-needed,"GUI::GUITactics::~GUITactics: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072dae0,not-needed,"GUI::GUITactics::OnShow: A show counter (+0xC0) after the base show; no reader of it exists in the tactics fscommands or the GUI system (DAOLib GUI.md), so Paragon keeps none."
+0x0072db00,replaced,GUI::GUITactics::Close: A bare jump to GUIScene::Close; the tactics screen closes with every scene in ui/gui.rs (Screen::Tactics).
+0x0072db10,not-needed,"GUI::GUITactics::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072db20,not-needed,"GUI::GUITactics::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072db30,not-needed,"GUI::GUITactics::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072db40,not-needed,"GUI::GUITactics::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0072db70,not-needed,"GUI::GUITactics::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072db90,not-needed,"GUI::GUITactics::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0072dbd0,not-needed,"GUI::GUITactics::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0072dc60,replaced,"GUI::GUIChanters::GUIChanters: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built"
+0x0072dd20,not-needed,GUI::GUIChanters::~GUIChanters: Destructor thunk; Rust Drop replaces it
+0x0072dd40,not-needed,GUI::GUIChanters::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x0072dd50,not-needed,GUI::GUIChanters::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x0072dd60,not-needed,GUI::GUIChanters::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x0072dd70,not-needed,"GUI::GUIChanters::GetClassInfo: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0072dda0,not-needed,GUI::GUIChanters::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x0072ddc0,not-needed,"GUI::GUIChanters::RegisterClass: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0072de00,not-needed,"GUI::GUIChanters::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x0072de80,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
 0x0072df40,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x0072df60,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -7639,6 +7853,16 @@ gog,decision,note
 0x0072e110,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x0072e190,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x0072e1d0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072e2c0,not-needed,GUI::GUIDeath::~GUIDeath: Destructor thunk; Rust Drop replaces it
+0x0072e340,not-needed,GUI::GUIDeath::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x0072e350,not-needed,GUI::GUIDeath::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x0072e360,not-needed,GUI::GUIDeath::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x0072e370,not-needed,"GUI::GUIDeath::GetClassInfo: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0072e3a0,not-needed,"GUI::GUIDeath::RegisterClass: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0072e3e0,not-needed,GUI: Copy constructor; Rust Clone replaces it
+0x0072e460,not-needed,"GUI::GUIDeath::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0072e4d0,not-needed,GUI::GUIDeath::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x0072e4f0,replaced,"GUI::GUIDeath::GUIDeath: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built"
 0x0072e6c0,not-needed,GUIStartMenu::Close hides the scene and drops its parsed Scaleform movie (UncacheScene 0x00524070); the Ruffle host owns the movie's lifetime.
 0x0072e6e0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x0072e760,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -7680,6 +7904,22 @@ gog,decision,note
 0x0072f4f0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x0072f9a0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x0072fa10,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x0072fb10,not-needed,"GUI::GUISkills::~GUISkills: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fb30,not-needed,"GUI::GUISkills::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fb40,not-needed,"GUI::GUISkills::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fb50,not-needed,"GUI::GUISkills::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fb60,not-needed,"GUI::GUISkills::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0072fb90,not-needed,"GUI::GUISkills::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fc50,not-needed,"GUI::GUISkills::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0072fc90,not-needed,"GUI::GUISkills::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0072fe30,not-needed,"GUI::GUISpellsTalents::~GUISpellsTalents: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fe50,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fe60,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fe70,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fe80,not-needed,"GUI::GUISpellsTalents::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0072feb0,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0072fed0,not-needed,"GUI::GUISpellsTalents::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00730000,not-needed,"GUI::GUISpellsTalents::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x007306d0,not-needed,PartyBackpackChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00730730,not-needed,PartyPlotItemsChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00730790,not-needed,ContainerChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
@@ -7718,12 +7958,43 @@ gog,decision,note
 0x00732580,replaced,"Messages::RegisterText<SetItemListFilterMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00732640,replaced,"Messages::RegisterText<ClearNewlyAcquiredFlagMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00732700,replaced,"Messages::RegisterText<SetBackpackSortMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x007334c0,replaced,"GUI::GUICutscene::GUICutscene: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built"
+0x00733580,not-needed,GUI::GUICutscene::~GUICutscene: Destructor thunk; Rust Drop replaces it
+0x007335a0,not-needed,GUI::GUICutscene::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x007335b0,not-needed,GUI::GUICutscene::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x007335c0,not-needed,GUI::GUICutscene::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x007335d0,not-needed,"GUI::GUICutscene::GetClassInfo: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00733600,not-needed,GUI::GUICutscene::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x00733620,not-needed,"GUI::GUICutscene::RegisterClass: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00733660,not-needed,"GUI::GUICutscene::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x007336e0,replaced,"GUI::GUIConversation::GUIConversation: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built"
+0x007337a0,not-needed,GUI::GUIConversation::~GUIConversation: Destructor thunk; Rust Drop replaces it
+0x007337c0,not-needed,GUI::GUIConversation::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
+0x007337d0,not-needed,GUI::GUIConversation::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
+0x007337e0,not-needed,GUI::GUIConversation::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
+0x007337f0,not-needed,"GUI::GUIConversation::GetClassInfo: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00733820,not-needed,GUI::GUIConversation::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
+0x00733870,not-needed,"GUI::GUIConversation::RegisterClass: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x007338b0,not-needed,"GUI::GUIConversation::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00733940,not-needed,"GUI::GUILevelUp::~GUILevelUp: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00733960,not-needed,"GUI::GUILevelUp::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00733970,not-needed,"GUI::GUILevelUp::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00733980,not-needed,"GUI::GUILevelUp::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x00733990,not-needed,CharGenSelectLevelupClassMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x007339d0,not-needed,CharGenSelectLevelupClassMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00733a30,not-needed,CharGenSelectLevelupClassMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00733aa0,not-needed,"GUI::GUILevelUp::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00733ae0,not-needed,"GUI::GUILevelUp::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x00733b00,not-needed,CharGenSelectLevelupClassMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00733b80,not-needed,CharGenSelectLevelupClassMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00733cb0,not-needed,"GUI::GUILevelUp::GUILevelUp(const GUILevelUp&): Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00733e90,replaced,GUI::GUILevelUp::RegisterHandler_CharGenStartMessage: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
+0x00733f40,replaced,GUI::GUILevelUp::RegisterHandler_CharGenSelectLevelupClassMessage: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
+0x00734080,not-needed,"GUI::GUILevelUp::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x007340f0,replaced,GUI::GUILevelUp::RegisterMessageHandlers: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
+0x00734110,not-needed,"GUI::GUILevelUp::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00734170,replaced,"Messages::RegisterText<CharGenSelectLevelupClassMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00734230,replaced,"GUI::GUILevelUp::GUILevelUp: Makes the level-up scene (token GUILevelUp, chargen layer 8) and files its message factories; the screen is Screen::LevelUp in ui/tree.rs and the messages are ui/gui.rs's."
 0x007343e0,not-needed,UpdateHeroAppearanceMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00734420,not-needed,ImportHeroMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00734460,not-needed,CharGenUpdateBeardMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -7861,6 +8132,16 @@ gog,decision,note
 0x0073b240,replaced,"SmartData::Attribute<unsigned char,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetTextInto: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0073b270,replaced,"SmartData::Attribute<unsigned char,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0073b300,replaced,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::CustomStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x0073bff0,not-needed,"GUI::GUICharacterRecord::~GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0073c0e0,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0073c0f0,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0073c100,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0073c110,not-needed,"GUI::GUICharacterRecord::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0073c140,not-needed,"GUI::GUICharacterRecord::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0073c180,not-needed,"GUI::GUICharacterRecord::GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0073c3b0,not-needed,"GUI::GUICharacterRecord::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x0073c420,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0073c440,not-needed,"GUI::GUICharacterRecord::GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0073c620,replaced,"ECBase::ECDynArray<?>::GetAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
 0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
@@ -7922,6 +8203,12 @@ gog,decision,note
 0x0075a040,not-needed,"SmartData::Attribute<Ability*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0075a0a0,replaced,"SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0075a0c0,not-needed,"SmartData::Attribute<Ability*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0075ac60,not-needed,"AbilityGUIInfo::~AbilityGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0075ad10,not-needed,"AbilityGUIInfo::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0075ad20,not-needed,"AbilityGUIInfo::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0075ad30,not-needed,"AbilityGUIInfo::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0075b940,not-needed,"AbilityGUIInfo::AbilityGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0075bbf0,not-needed,"AbilityGUIInfo::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0075bd30,replaced,"LocalisedString::ReadGFF4: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0075be70,replaced,"LocalisedString::ReadGFF4: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0075c160,replaced,"Gff4::StructReader::GetLocalisedString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -7933,8 +8220,15 @@ gog,decision,note
 0x00763650,replaced,"PlayerSteering::PlayerSteering: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x007641d0,not-needed,"ItemIteratorHandle::ItemIteratorHandle: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007641f0,not-needed,"ItemIteratorHandle::~ItemIteratorHandle: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x00764550,not-needed,Floaty::Floaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
+0x00764570,not-needed,Floaty::~Floaty: Destructor thunk; Rust Drop replaces it
+0x007645c0,not-needed,StatsFloaty::StatsFloaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
+0x007645e0,not-needed,MessageFloaty::MessageFloaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
+0x00764610,not-needed,IconFloaty::IconFloaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
+0x00764650,not-needed,OffscreenIndicatorFloaty::OffscreenIndicatorFloaty: Constructor and destructor; a Floaty is made by FloatyLayer::add (ui/floaty.rs)
 0x00764670,not-needed,DebugWorldSpaceTextFloaty::DebugWorldSpaceTextFloaty: a debug text label floated at a world position; developer overlay.
 0x007646f0,not-needed,DebugWorldSpaceTextFloaty::~DebugWorldSpaceTextFloaty: a debug text label floated at a world position; developer overlay.
+0x00764740,not-needed,Floaty::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x00764790,not-needed,DebugWorldSpaceTextFloaty::`scalar deleting destructor': a debug text label floated at a world position; developer overlay.
 0x00764c90,not-needed,DebugWorldSpaceTextFloaty::Update: a debug text label floated at a world position; developer overlay.
 0x00765360,not-needed,GameModePartyPicker entry constructor: field initialisation; Paragon keeps the entry in ui/picker_stage.rs Pose.
@@ -9108,6 +9402,7 @@ gog,decision,note
 0x007b1f70,not-needed,SetCameraPresetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
 0x007b1fe0,not-needed,SetCameraPresetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
 0x007b2000,not-needed,SetCameraPresetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007b2730,replaced,PortraitSettings::CopyFrom: Paragon uses a portraits row directly as the renderer's settings (ui/portrait.rs)
 0x007b2780,replaced,"ECBase::ECDynArray<GUI::HeadPreset::ModelWeight>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007b27c0,not-needed,"SmartData::Attribute<unsigned char,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007b27f0,replaced,"ECBase::ECDynArray<SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -9322,6 +9617,9 @@ gog,decision,note
 0x007ee8f0,replaced,"GetCameraPlace feeds the position blend's target, absent in explore: the camera is placed from the orbit, camera/explore.rs place"
 0x007eea40,not-needed,destructor
 0x007eea50,not-needed,scalar deleting destructor
+0x007f3120,replaced,"PortraitRenderer::UpdateGraphicsObject: The portrait's render target and scene are Bevy entities, made and despawned with the portrait (ui/portrait.rs); the queued-screenshot flush is its readback"
+0x007f3950,replaced,"PortraitRenderer::Release: The portrait's render target and scene are Bevy entities, made and despawned with the portrait (ui/portrait.rs); the queued-screenshot flush is its readback"
+0x007f3d00,not-needed,PortraitRenderer::~PortraitRenderer: Destructor thunk; Rust Drop replaces it
 0x007f4c40,not-needed,"destructor of the weight requests, a vector of requests"
 0x007f4ce0,not-needed,"constructor of engine plumbing with no behaviour of its own (AnimBase +0x208: the body overlay's weight request, id 0x63); the weight rule is the setter 0x007F4D10, not this"
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
@@ -11804,8 +12102,8 @@ gog,decision,note
 0x00ad64e0,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad64f0,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6500,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6510,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6520,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6510,not-needed,"`dynamic atexit destructor for 'GUI::ShowJournalGUIMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00ad6520,not-needed,"`dynamic atexit destructor for 'GUI::HideJournalGUIMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00ad6530,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6540,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6550,not-needed,Static destructor of a message's name string: Rust statics need none.
@@ -11813,11 +12111,11 @@ gog,decision,note
 0x00ad6570,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6580,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6590,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65a0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65b0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65c0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65a0,not-needed,"`dynamic atexit destructor for 'GUI::GoToQuestMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00ad65b0,not-needed,"`dynamic atexit destructor for 'GUI::GoToCodexMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00ad65c0,not-needed,"`dynamic atexit destructor for 'GUI::GoToJournalPRCTabMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00ad65d0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad65e0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65e0,not-needed,"`dynamic atexit destructor for 'GUI::GoToLevelUpMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00ad65f0,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6600,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6610,not-needed,Static destructor of a message's name string: Rust statics need none.
@@ -11901,119 +12199,3 @@ gog,decision,note
 0x00ad9390,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetLocalHostAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x006058c0,not-needed,"GUI::GoToQuestMessage::GoToQuestMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00605920,not-needed,"GUI::GoToQuestMessage::GoToQuestMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00605990,not-needed,"GUI::GoToCodexMessage::GoToCodexMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x006059f0,not-needed,"GUI::GoToCodexMessage::GoToCodexMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00605a60,not-needed,"GUI::GoToJournalPRCTabMessage::GoToJournalPRCTabMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00605ac0,not-needed,"GUI::GoToJournalPRCTabMessage::GoToJournalPRCTabMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00607080,replaced,GUI::ShowJournalGUIMessage::Create: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
-0x006070e0,replaced,GUI::HideJournalGUIMessage::Create: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
-0x00607520,replaced,GUI::GoToQuestMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
-0x00607590,replaced,GUI::GoToCodexMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
-0x00607600,replaced,GUI::GoToJournalPRCTabMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
-0x006076f0,replaced,GUI::GoToLevelUpMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
-0x006085d0,not-needed,"GUI::ShowJournalGUIMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00608600,not-needed,"GUI::ShowJournalGUIMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00608670,not-needed,"GUI::ShowJournalGUIMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00608690,not-needed,"GUI::ShowJournalGUIMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00608700,not-needed,"GUI::HideJournalGUIMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00608730,not-needed,"GUI::HideJournalGUIMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006087a0,not-needed,"GUI::HideJournalGUIMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006087c0,not-needed,"GUI::HideJournalGUIMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006090b0,not-needed,"GUI::GoToQuestMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006090e0,not-needed,"GUI::GoToQuestMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609150,not-needed,"GUI::GoToQuestMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609170,not-needed,GUI::GoToQuestMessage::Read: The message read from an archive stream; Paragon builds these messages from their text (core interface/panels/messages.rs).
-0x006091a0,not-needed,"GUI::GoToQuestMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609210,not-needed,"GUI::GoToCodexMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609240,not-needed,"GUI::GoToCodexMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006092b0,not-needed,"GUI::GoToCodexMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006092d0,not-needed,GUI::GoToCodexMessage::Read: The message read from an archive stream; Paragon builds these messages from their text (core interface/panels/messages.rs).
-0x006092f0,not-needed,"GUI::GoToCodexMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609360,not-needed,"GUI::GoToJournalPRCTabMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609390,not-needed,"GUI::GoToJournalPRCTabMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609400,not-needed,"GUI::GoToJournalPRCTabMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609420,not-needed,"GUI::GoToJournalPRCTabMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006095c0,not-needed,"GUI::GoToLevelUpMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006095f0,not-needed,"GUI::GoToLevelUpMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609660,not-needed,"GUI::GoToLevelUpMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00609680,not-needed,GUI::GoToLevelUpMessage::Read: The message read from an archive stream; Paragon builds these messages from their text (core interface/panels/messages.rs).
-0x006096b0,not-needed,"GUI::GoToLevelUpMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x006a99f0,not-needed,"EffectGUIInfo::EffectGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x006a9c30,not-needed,"EffectGUIInfo::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x006a9c40,not-needed,"EffectGUIInfo::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x006a9c50,not-needed,"EffectGUIInfo::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x006a9c60,not-needed,"EffectGUIInfo::~EffectGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x006a9d00,not-needed,"EffectGUIInfo::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00707f10,not-needed,"GUI::GUIJournal::~GUIJournal: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00708050,not-needed,"GUI::GUIJournal::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00708060,not-needed,"GUI::GUIJournal::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00708070,not-needed,"GUI::GUIJournal::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00708080,not-needed,"GUI::GUIJournal::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x007080b0,not-needed,"GUI::GUIJournal::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x007080f0,not-needed,"GUI::GUIJournal::GUIJournal(const GUIJournal&): Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00708360,not-needed,"GUI::GUIJournal::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x007083d0,not-needed,"GUI::GUIJournal::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072da00,not-needed,"GUI::GUITactics::GUITactics: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072dac0,not-needed,"GUI::GUITactics::~GUITactics: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072dae0,not-needed,"GUI::GUITactics::OnShow: A show counter (+0xC0) after the base show; no reader of it exists in the tactics fscommands or the GUI system (DAOLib GUI.md), so Paragon keeps none."
-0x0072db00,replaced,GUI::GUITactics::Close: A bare jump to GUIScene::Close; the tactics screen closes with every scene in ui/gui.rs (Screen::Tactics).
-0x0072db10,not-needed,"GUI::GUITactics::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072db20,not-needed,"GUI::GUITactics::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072db30,not-needed,"GUI::GUITactics::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072db40,not-needed,"GUI::GUITactics::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0072db70,not-needed,"GUI::GUITactics::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072db90,not-needed,"GUI::GUITactics::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0072dbd0,not-needed,"GUI::GUITactics::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0072fb10,not-needed,"GUI::GUISkills::~GUISkills: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fb30,not-needed,"GUI::GUISkills::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fb40,not-needed,"GUI::GUISkills::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fb50,not-needed,"GUI::GUISkills::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fb60,not-needed,"GUI::GUISkills::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0072fb90,not-needed,"GUI::GUISkills::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fc50,not-needed,"GUI::GUISkills::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0072fc90,not-needed,"GUI::GUISkills::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0072fe30,not-needed,"GUI::GUISpellsTalents::~GUISpellsTalents: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fe50,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fe60,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fe70,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fe80,not-needed,"GUI::GUISpellsTalents::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0072feb0,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0072fed0,not-needed,"GUI::GUISpellsTalents::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00730000,not-needed,"GUI::GUISpellsTalents::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00733940,not-needed,"GUI::GUILevelUp::~GUILevelUp: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00733960,not-needed,"GUI::GUILevelUp::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00733970,not-needed,"GUI::GUILevelUp::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00733980,not-needed,"GUI::GUILevelUp::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00733aa0,not-needed,"GUI::GUILevelUp::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00733ae0,not-needed,"GUI::GUILevelUp::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00733cb0,not-needed,"GUI::GUILevelUp::GUILevelUp(const GUILevelUp&): Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00733e90,replaced,GUI::GUILevelUp::RegisterHandler_CharGenStartMessage: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
-0x00733f40,replaced,GUI::GUILevelUp::RegisterHandler_CharGenSelectLevelupClassMessage: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
-0x00734080,not-needed,"GUI::GUILevelUp::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x007340f0,replaced,GUI::GUILevelUp::RegisterMessageHandlers: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
-0x00734110,not-needed,"GUI::GUILevelUp::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00734230,replaced,"GUI::GUILevelUp::GUILevelUp: Makes the level-up scene (token GUILevelUp, chargen layer 8) and files its message factories; the screen is Screen::LevelUp in ui/tree.rs and the messages are ui/gui.rs's."
-0x0073bff0,not-needed,"GUI::GUICharacterRecord::~GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0073c0e0,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0073c0f0,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0073c100,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0073c110,not-needed,"GUI::GUICharacterRecord::GetClassInfo: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0073c140,not-needed,"GUI::GUICharacterRecord::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0073c180,not-needed,"GUI::GUICharacterRecord::GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0073c3b0,not-needed,"GUI::GUICharacterRecord::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x0073c420,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0073c440,not-needed,"GUI::GUICharacterRecord::GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0075ac60,not-needed,"AbilityGUIInfo::~AbilityGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0075ad10,not-needed,"AbilityGUIInfo::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0075ad20,not-needed,"AbilityGUIInfo::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0075ad30,not-needed,"AbilityGUIInfo::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0075b940,not-needed,"AbilityGUIInfo::AbilityGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x0075bbf0,not-needed,"AbilityGUIInfo::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
-0x00ad6510,not-needed,"`dynamic atexit destructor for 'GUI::ShowJournalGUIMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00ad6520,not-needed,"`dynamic atexit destructor for 'GUI::HideJournalGUIMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00ad65a0,not-needed,"`dynamic atexit destructor for 'GUI::GoToQuestMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00ad65b0,not-needed,"`dynamic atexit destructor for 'GUI::GoToCodexMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00ad65c0,not-needed,"`dynamic atexit destructor for 'GUI::GoToJournalPRCTabMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00ad65e0,not-needed,"`dynamic atexit destructor for 'GUI::GoToLevelUpMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."

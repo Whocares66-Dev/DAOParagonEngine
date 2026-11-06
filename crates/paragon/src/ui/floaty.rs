@@ -172,12 +172,15 @@ struct Floaty {
 }
 
 impl Floaty {
+    /// `Floaty::Init` (0x00764580) leaves the lifetime at -1.0 (never); `MessageFloaty::Init` (0x00764A80) then makes it 4.0 s
+    /// until `SetMessage` gives its own, and `IconFloaty::Init` (0x00764AB0) and `OffscreenIndicatorFloaty::Init` (0x00764C30)
+    /// add nothing but the create's queueing ([`FloatyLayer::add`]).
     fn new(owner: u32, kind: Kind) -> Self {
         Self {
             owner,
             kind,
             shown: false,
-            lifetime: -1.0,
+            lifetime: if kind == Kind::Message { 4.0 } else { -1.0 },
             expired: false,
             dirty: false,
             fixed: None,
@@ -411,7 +414,8 @@ pub(crate) struct FloatyLayer {
 }
 
 impl FloatyLayer {
-    /// `AddFloaty` (0x0063E530): the next id, the floaty made and its create queued (`Init(1, owner, id)`).
+    /// `AddFloaty` (0x0063E530): the next id, the floaty made (`GUIFloatyLayer::CreateFloaty` 0x0063E4A0: the pool of its kind,
+    /// 1 to 6, the kind stored at +0x28; any other kind makes none) and its create queued (`Init(1, owner, id)`).
     fn add(&mut self, owner: u32, kind: Kind) -> u32 {
         self.next += 1;
         let id = self.next;
@@ -421,7 +425,8 @@ impl FloatyLayer {
         id
     }
 
-    /// `RemoveFloaty` (0x0063DD00): hidden whatever it was (0x0063DD48), then destroyed (`ReleaseFloaty`).
+    /// `RemoveFloaty` (0x0063DD00): hidden whatever it was (0x0063DD48), then destroyed (`ReleaseFloaty`; `Floaty::QueueDestroy`
+    /// 0x007647D0 files its id in the destroy batch).
     fn remove(&mut self, id: u32) {
         if self.floaties.remove(&id).is_some() {
             self.batch.hide_ids.push(id);
@@ -470,6 +475,7 @@ impl FloatyLayer {
                 .values()
                 .filter(|f| f.owner == owner && f.kind == Kind::Message)
         };
+        // `MessageFloaty::HasStyle` (0x00764600) is this comparison.
         if style == STYLE_DESCRIPTION && mine().any(|f| f.style == STYLE_DESCRIPTION) {
             return None;
         }

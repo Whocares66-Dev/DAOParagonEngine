@@ -13,7 +13,8 @@
 //! - The answer is EVENT_TYPE_POPUP_RESULT (76) to the module: object 0 the owner, int 0 the row, int 1 the button (1 to 4),
 //!   string 0 the input's text (module_core.nss and sp_module.nss read it so, and module_core sends row 1's, the area
 //!   transition's, on to its owner, whose Placeable_HandlePopupResult takes the party through). The popup layer's handler
-//!   (ScriptDialogResultMessage, 0x007098C0, read) runs the event **at once** on the module (0x0064AD80, SignalEvent's
+//!   (ScriptDialogResultMessage, 0x007098C0, read; the show message's handler `DragonAgeGUISystem::HandleMessage_ShowDialogBoxMessage`
+//!   0x0060BB60 shows the popup scene if it is not, then has the movie run `PopupLayer.ShowDialogBoxFromGame`) runs the event **at once** on the module (0x0064AD80, SignalEvent's
 //!   immediate path), creator the main controlled creature; paragon-core's `screens::popup_result` makes it, and it is
 //!   run here with `event_now`.
 //! - A script's box holds nothing (the world goes on under it); the game holds one asked for in a conversation until the

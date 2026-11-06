@@ -21,6 +21,17 @@ pub const ALERT_LEVEL_UP: i32 = 4;
 /// add-ins' list scripts hand their items over (DAOLib dev/LOAD_EVENTS.md "The add-ins' list scripts (PRCSCR)").
 pub const ALERT_ITEMS_RECEIVED: i32 = 3;
 
+/// The alert types the other `Notifications::Add*` functions make (the type is the Alert's first member, +0x58): 0 the
+/// screenshot's (`AddScreenshotAlert` 0x00629C20), 5 money (`AddMoney` 0x00629690), 6 a tactics slot gained
+/// (`AddTacticsSlotAlert` 0x00629870), 7 an ability learned (`AddAbilityAlert` 0x00629DC0, `AddUberAbilityAlert` 0x006291C0),
+/// 9 an offer (`AddOfferAlert` 0x00629AB0), 12 the connection lost (`AddConnectionLostAlert` 0x00629B20).
+pub const ALERT_SCREENSHOT: i32 = 0;
+pub const ALERT_MONEY: i32 = 5;
+pub const ALERT_TACTICS_SLOT: i32 = 6;
+pub const ALERT_ABILITY: i32 = 7;
+pub const ALERT_OFFER: i32 = 9;
+pub const ALERT_CONNECTION_LOST: i32 = 12;
+
 /// A follower's approval record (`Party.Approval.<n>`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApprovalView {
@@ -48,6 +59,11 @@ pub struct AlertView {
     pub quest_completed: bool,
     /// `.WasUber`: raised at a banner's end (`HideUberAlert` 0x00629E50), shown without its sound and slide-in.
     pub was_uber: bool,
+    /// `.CustomText` (+0x100), `.CustomIcon` (+0x128) and `.Portrait` (+0x78): an ability banner's name, icon and the
+    /// creature's portrait.
+    pub custom_text: String,
+    pub custom_icon: String,
+    pub portrait: String,
 }
 
 impl AlertView {
@@ -73,7 +89,9 @@ impl AlertView {
             ["QuestResRef"] => self.quest_resref.clone(),
             ["QuestName"] => self.quest_name.clone(),
             ["QuestCompleted"] => u8::from(self.quest_completed).to_string(),
-            ["CustomText" | "CustomIcon" | "Portrait"] => String::new(),
+            ["CustomText"] => self.custom_text.clone(),
+            ["CustomIcon"] => self.custom_icon.clone(),
+            ["Portrait"] => self.portrait.clone(),
             _ => return None,
         })
     }
@@ -264,6 +282,108 @@ impl Alerts {
                 }
             }
         }
+    }
+
+    /// `Notifications::AddMoney` (0x00629690; the amount is its one argument): nothing in the loading mode; the party's one
+    /// type 5 alert (made if none, the list notified as it is added, 0x006296EE), set `New` and its `IntegerArg` to the amount
+    /// (it replaces the last, it does not add to it), and the list notified again (0x00629751).
+    pub fn money(&mut self, mode: GameMode, amount: i32) {
+        if mode == GameMode::Loading {
+            return;
+        }
+        let at = match self.list.iter().position(|a| a.kind == ALERT_MONEY) {
+            Some(at) => at,
+            None => {
+                self.list.push(AlertView::of(ALERT_MONEY));
+                self.notify();
+                self.list.len() - 1
+            }
+        };
+        self.list[at].new = true;
+        self.list[at].amount = amount;
+        self.notify();
+    }
+
+    /// `Notifications::AddTacticsSlotAlert` (0x00629870, no mode test): only when there is no type 6 alert, a new one with
+    /// the follower as its `ObjectID` and the number of tactics as its `IntegerArg`, the list notified.
+    pub fn tactics_slot(&mut self, follower: u32, tactics: i32) {
+        if self.list.iter().any(|a| a.kind == ALERT_TACTICS_SLOT) {
+            return;
+        }
+        self.list.push(AlertView {
+            object: follower,
+            amount: tactics,
+            ..AlertView::of(ALERT_TACTICS_SLOT)
+        });
+        self.notify();
+    }
+
+    /// `Notifications::AddOfferAlert` (0x00629AB0) and `AddConnectionLostAlert` (0x00629B20) are one rule over two types (9
+    /// and 12): nothing in the loading mode; a new alert of the type if the party has none, the list notified.
+    pub fn plain(&mut self, mode: GameMode, kind: i32) {
+        if mode == GameMode::Loading || self.list.iter().any(|a| a.kind == kind) {
+            return;
+        }
+        self.list.push(AlertView::of(kind));
+        self.notify();
+    }
+
+    /// `Notifications::AddScreenshotAlert` (0x00629C20): nothing in the loading mode; the party's one type 0 alert (made if
+    /// none, `GetOrCreateByType` 0x00629B90) given the text (+0x100), the icon (+0x128) and the flag (+0x170, `WasUber`),
+    /// the list notified once.
+    pub fn screenshot(&mut self, mode: GameMode, text: &str, icon: &str, flag: bool) {
+        if mode == GameMode::Loading {
+            return;
+        }
+        let at = match self.list.iter().position(|a| a.kind == ALERT_SCREENSHOT) {
+            Some(at) => at,
+            None => {
+                self.list.push(AlertView::of(ALERT_SCREENSHOT));
+                self.list.len() - 1
+            }
+        };
+        let a = &mut self.list[at];
+        a.custom_text = text.to_owned();
+        a.custom_icon = icon.to_owned();
+        a.was_uber = flag;
+        self.notify();
+    }
+
+    /// `Notifications::AddAbilityAlert` (0x00629DC0; creature, ability, flag; no mode test): the ability's
+    /// `GuiAbilityRecords` record (0x0062C730) must exist and its category (+0x1B8) not be 12 (`record` is None otherwise, and
+    /// nothing happens); the party's one type 7 alert (made if none) is given the record's +0x68 value as `IntegerArg`, the
+    /// creature as `ObjectID` and the flag as `WasUber`, and the list notified.
+    pub fn ability(&mut self, creature: u32, record: Option<i32>, flag: bool) {
+        let Some(value) = record else { return };
+        let at = match self.list.iter().position(|a| a.kind == ALERT_ABILITY) {
+            Some(at) => at,
+            None => {
+                self.list.push(AlertView::of(ALERT_ABILITY));
+                self.list.len() - 1
+            }
+        };
+        let a = &mut self.list[at];
+        a.amount = value;
+        a.object = creature;
+        a.was_uber = flag;
+        self.notify();
+    }
+
+    /// `Notifications::AddUberAbilityAlert` (0x006291C0; creature, an unused second argument, ability; no mode test): with the
+    /// ability's record present and its category not 12 (the caller's test, as in [`Alerts::ability`]), a new type 7 alert at
+    /// the end of `UberAlerts` (+0x84): `ObjectID` the creature, `IntegerArg` the ability's id, `Portrait` the creature's
+    /// portrait (its +0x4C0 string, if the creature exists), `CustomText` the ability's name and `CustomIcon` its icon; the
+    /// uber list notified.
+    pub fn uber_ability(&mut self, creature: u32, ability: i32, portrait: Option<&str>, name: &str, icon: &str) {
+        self.uber.push_back(AlertView {
+            object: creature,
+            amount: ability,
+            portrait: portrait.unwrap_or_default().to_owned(),
+            custom_text: name.to_owned(),
+            custom_icon: icon.to_owned(),
+            ..AlertView::of(ALERT_ABILITY)
+        });
+        self.notify_uber();
     }
 
     /// The items-received alert: one at a time, the movie showing it until it has played it in.
@@ -514,5 +634,39 @@ mod tests {
         alerts.uber_quest_alert("q4", "Fourth", 0);
         alerts.hide_uber(GameMode::Loading, |_| false);
         assert!(alerts.uber.is_empty() && alerts.list.is_empty());
+    }
+
+    /// A money alert shows the last amount, not a running total (`AddMoney` 0x00629690), and none is raised while loading.
+    #[test]
+    fn money_alert_replaces_amount_and_loading_raises_none() {
+        let mut alerts = Alerts::default();
+        alerts.money(GameMode::Loading, 5);
+        assert!(alerts.list.is_empty());
+        alerts.money(GameMode::Explore, 5);
+        alerts.money(GameMode::Explore, 7);
+        let money: Vec<_> = alerts.list.iter().filter(|a| a.kind == ALERT_MONEY).collect();
+        assert_eq!((money.len(), money[0].amount, money[0].new), (1, 7, true));
+    }
+
+    /// One alert of a type at a time: a second tactics slot, offer or connection-lost notice makes none (0x00629870,
+    /// 0x00629AB0, 0x00629B20), while an ability alert is rewritten in place (0x00629DC0) and an uber one appended (0x006291C0).
+    #[test]
+    fn one_alert_per_type_except_uber_abilities() {
+        let mut alerts = Alerts::default();
+        alerts.tactics_slot(3, 2);
+        alerts.tactics_slot(4, 3);
+        alerts.plain(GameMode::Explore, ALERT_OFFER);
+        alerts.plain(GameMode::Explore, ALERT_OFFER);
+        alerts.ability(3, Some(10), false);
+        alerts.ability(4, Some(11), true);
+        alerts.ability(4, None, true);
+        assert_eq!(alerts.list.len(), 3);
+        let tactics = alerts.list.iter().find(|a| a.kind == ALERT_TACTICS_SLOT).unwrap();
+        assert_eq!((tactics.object, tactics.amount), (3, 2));
+        let ability = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
+        assert_eq!((ability.object, ability.amount, ability.was_uber), (4, 11, true));
+        alerts.uber_ability(3, 1, None, "A", "i");
+        alerts.uber_ability(3, 2, None, "B", "j");
+        assert_eq!(alerts.uber.len(), 2);
     }
 }
