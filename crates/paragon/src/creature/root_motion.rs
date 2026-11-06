@@ -62,7 +62,6 @@ pub fn totals(install: &Index, clip_file: &str) -> Option<GadTotals> {
     })
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Its caller is paragon-agent-2's approach and route patch (#429).
 /// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature: the travel its transition clip has left, 0 where
 /// the controller has no anim controller, its `speed` (+0xE0) is not above 0 or there is no clip (the rule is
 /// `paragon_core::movement::stop_clip_travel_left`). `clip` is the clip's `.gad` (see [`gad`]) and `playhead` its time in

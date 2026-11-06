@@ -381,15 +381,22 @@ pub(crate) fn carry_out(
             }
             // A walk waiting for a creature in its way searches nothing (the move update answers at its head in state 4,
             // 0x007A9190); its re-goal is taken when the wait is out.
-            // The stop clip's travel still to come (StopClipTravelLeft 0x00A636B0) is taken as 0: INFERRED (#169), the
-            // walker's transition clip is not read here; it is 0 for a walker that runs on.
+            let stop_left = super::approach::stop_left(
+                &install.0,
+                &world.0,
+                object.0,
+                None,
+                &walker,
+                Some(&performer),
+                Some(&player),
+            );
             if let Some(there) = target
                 && !matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_))
                 && paragon_core::approach::goal_moved(
                     Some(follow.seen.to_array()),
                     at.translation.truncate().to_array(),
                     there.truncate().to_array(),
-                    0.0,
+                    stop_left,
                 )
             {
                 // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update.

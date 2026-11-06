@@ -816,6 +816,15 @@ impl Abilities<'_> {
         };
         state.seen = there;
         let here = body.at.translation;
+        let stop_left = super::approach::stop_left(
+            self.install,
+            &self.world.0,
+            object,
+            body.tree,
+            body.walker,
+            body.performer.as_deref(),
+            body.player.as_deref(),
+        );
         // A melee use walks to its place on the target's melee ring, as an attack does (-5 where the
         // ring has no room); any other to within its reach.
         let (arrived, goal) = if state.turning {
@@ -859,8 +868,7 @@ impl Abilities<'_> {
                 least: 0.0,
                 sight: sees,
                 spaces,
-                // StopClipTravelLeft 0x00A636B0, taken as 0 (INFERRED, #169: the walker's transition clip is not read here).
-                stop_left: 0.0,
+                stop_left,
             };
             let arrived = state.approach.ranged_over(run, || {
                 ranged_goal(
@@ -910,6 +918,7 @@ impl Abilities<'_> {
                 blocked: body.performer.as_deref_mut().map_or(&mut unblocked, |p| &mut p.blocked),
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
                 look_ahead,
+                stop_left,
             };
             match walk(&mut state.approach, cx, goal, true) {
                 Walk::Ended(status) => {
@@ -1231,12 +1240,7 @@ impl Abilities<'_> {
     /// The trees an object's animations are looked up by, from the world where its body gives none: its appearance and
     /// gender, no weapon set.
     fn clip_tree(&self, object: u32) -> Option<crate::world::level::ClipTree> {
-        let o = self.world.0.get(object)?;
-        Some(crate::world::level::ClipTree {
-            appearance: o.appearance,
-            gender: o.state.get("gender").copied().unwrap_or(1),
-            style: None,
-        })
+        super::approach::clip_tree_of(&self.world.0, object)
     }
 
     /// How long a cast's sub-action 37 lasts (flag 3 set by sub-action 8, 0x007A767F): `L - L * 20 / 100` integer

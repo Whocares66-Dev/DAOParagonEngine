@@ -197,6 +197,16 @@ impl Attacking<'_> {
     /// One frame of a creature's attack: its approach, its swing, or its end.
     pub(super) fn carry_out(&mut self, object: u32, body: &mut Body<'_>) {
         let now = self.now;
+        // StopClipTravelLeft (0x00A636B0), for the approach's goal tests below.
+        let stop_left = super::approach::stop_left(
+            self.install,
+            &self.world.0,
+            object,
+            None,
+            &*body.walker,
+            Some(&*body.performer),
+            Some(&*body.player),
+        );
         let Some(state) = body.performer.attack.as_mut() else {
             return;
         };
@@ -544,8 +554,7 @@ impl Attacking<'_> {
                 least: spaces,
                 sight,
                 spaces,
-                // StopClipTravelLeft 0x00A636B0, taken as 0 (INFERRED, #169: the walker's transition clip is not read here).
-                stop_left: 0.0,
+                stop_left,
             };
             let arrived = state.approach.ranged_over(run, || {
                 ranged_goal(
@@ -607,6 +616,7 @@ impl Attacking<'_> {
                 blocked: &mut body.performer.blocked,
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
                 look_ahead,
+                stop_left,
             };
             let at_step = here.truncate();
             let walk = walk(&mut state.approach, cx, goal, ranged.is_none());

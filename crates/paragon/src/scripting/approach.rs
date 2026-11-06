@@ -37,6 +37,8 @@ pub(super) struct Cx<'a> {
     pub(super) view: &'a dyn Fn(&paragon_core::World, u32, u32) -> bool,
     /// An `ApproachMelee` (sub-action 4) to a creature: a moved goal first cuts the path (`LookAheadApproach`, in [`walk`]).
     pub(super) look_ahead: bool,
+    /// The stop clip's travel still to come ([`stop_left`]).
+    pub(super) stop_left: f32,
 }
 
 /// Whether `target` is a creature: the test `ApproachMelee` (0x007AA560) makes of its target (its vtable +0x10), which gives a
@@ -45,6 +47,40 @@ pub(super) fn is_creature(world: &paragon_core::World, target: u32) -> bool {
     world
         .get(target)
         .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature)
+}
+
+/// The trees an object's animations are looked up by, from the world where its body gives none: its appearance and gender,
+/// no weapon set.
+pub(super) fn clip_tree_of(world: &paragon_core::World, object: u32) -> Option<crate::world::level::ClipTree> {
+    let o = world.get(object)?;
+    Some(crate::world::level::ClipTree {
+        appearance: o.appearance,
+        gender: o.state.get("gender").copied().unwrap_or(1),
+        style: None,
+    })
+}
+
+/// The stop clip's travel still to come for the creature (`MovementController::StopClipTravelLeft` 0x00A636B0, which the
+/// approach's goal tests take, `ApproachGoalMoved` 0x007A50F0 and the ranged band): from its walker's state and its player's
+/// ([`crate::movement::transition::stop_travel_left`]); `tree` is its body's where it has one, else the world's.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stop_left(
+    install: &daolib_sys::Index,
+    world: &paragon_core::World,
+    object: u32,
+    tree: Option<crate::world::level::ClipTree>,
+    walker: &crate::world::level::Walker,
+    performer: Option<&super::performer::Performer>,
+    player: Option<&AnimationPlayer>,
+) -> f32 {
+    let tree = tree.or_else(|| clip_tree_of(world, object));
+    crate::movement::transition::stop_travel_left(
+        install,
+        tree.as_ref(),
+        performer.is_some_and(|p| p.in_combat()),
+        walker,
+        player,
+    )
 }
 
 /// A path taken in a step.
@@ -118,9 +154,7 @@ pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, flag: bool) 
     let repath = *cx.blocked == paragon_core::in_way::Blocked::Repath;
     // Flag 3: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged approach's and a moved
     // target's, ApproachGoalMoved 0x007A50F0); the update's search block runs with it or with state 2 (0x007A9190, 0x007A9240).
-    // The stop clip's travel still to come (StopClipTravelLeft 0x00A636B0) is taken as 0: INFERRED (#169), the walker's
-    // transition clip is not read here; it is 0 for a walker that runs on (no stop or start clip playing).
-    let mut chosen = approach.goal_chosen(cx.here.to_array(), goal.to_array(), 0.0);
+    let mut chosen = approach.goal_chosen(cx.here.to_array(), goal.to_array(), cx.stop_left);
     // `ApproachMelee` (0x007AA560) to a creature, on a later run whose ring place has moved (0x007AA9A4): after SetApproachGoal
     // the walker's path is first cut to join the new place (`MovementPath::LookAheadApproach` 0x00A62C90, at 0x007AA9FB); a cut
     // clears flag 3, so the update searches nothing and the walker walks the cut path on.
@@ -309,6 +343,7 @@ mod tests {
                 blocked: &mut blocked,
                 view: &|_, _, _| true,
                 look_ahead: true,
+                stop_left: 0.0,
             };
             // Standing for 6.6 s in combat with the counter running would have ended it with -4; waiting, it goes on.
             assert!(matches!(

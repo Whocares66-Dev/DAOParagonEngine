@@ -15,6 +15,7 @@
 //!   `runpausefr` at 0.80), a start clip names `shuffle` and then `runpausefr`, a stop clip `pause` (none).
 
 use crate::creature::root_motion::GadTotals;
+use crate::world::level::{ClipTree, Walker};
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
 use std::collections::HashMap;
@@ -58,6 +59,39 @@ const PAUSE: i32 = 1;
 /// none or the pause.
 pub fn stop_row(named: i32) -> Option<i32> {
     (named != 0 && named != PAUSE).then_some(named)
+}
+
+/// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature, from its walker and its animation player: the clip is
+/// the one the chooser names ([`stop_row`], `GetTransitionClipId` 0x00A69BA0), at its start, else, while the controller
+/// stops (state 3), the clip it holds at its own time (the player's); a creature in combat plays no transition clip (the
+/// combat trees' `Transition` node is empty), and one with no animation player (`player` none) has no anim controller.
+pub fn stop_travel_left(
+    install: &Index,
+    tree: Option<&ClipTree>,
+    in_combat: bool,
+    walker: &Walker,
+    player: Option<&AnimationPlayer>,
+) -> f32 {
+    let (Some(tree), Some(player)) = (tree, player) else {
+        return 0.0;
+    };
+    let gad_of = |row: i32| {
+        let file = install.anim_clip(tree.appearance, tree.gender, row)?;
+        crate::creature::root_motion::gad(install, &file)
+    };
+    let clip = match (stop_row(walker.stop_row), walker.held, in_combat) {
+        (_, _, true) => None,
+        (Some(row), _, _) => gad_of(row).map(|gad| (gad, 0.0)),
+        (None, Some(held), _) if walker.motion == Motion::Stopping => {
+            gad_of(held.row).map(|gad| (gad, player.animation(held.node).map_or(0.0, |a| a.seek_time())))
+        }
+        _ => None,
+    };
+    crate::creature::root_motion::stop_clip_travel_left(
+        true,
+        walker.speed,
+        clip.as_ref().map(|(gad, playhead)| (&**gad, *playhead)),
+    )
 }
 
 /// The tolerance of the controller's comparisons (double 0x00AE09B0).
