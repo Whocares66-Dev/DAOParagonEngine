@@ -556,8 +556,8 @@ pub struct PaperEffects(pub Vec<i64>);
 pub(crate) struct PaperEffectsStarted;
 
 /// Starts the effects the paperdoll's figure wears, once, each held on the figure (`DuplicateAttachedEffects` copies
-/// them to the figure as they play on the hero). The copies' emitters born on the owner's physics shapes (attachment
-/// 1) are hidden (the second loop of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`); the exe calls
+/// them to the figure as they play on the hero). The copies' emitters born on the owner's physics shapes
+/// (attachment 1) are hidden (the second loop of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`); the exe calls
 /// the other emitters' slot +0x88 with (1, 0x00AE1998), whose effect was not read (inferred: none drawn differently).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_paperdoll_effects(
