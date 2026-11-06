@@ -204,7 +204,8 @@ impl Functions<'_> {
         self.world.destroy(item);
     }
 
-    /// One entry of a template's item list made and added (the list loader 0x00761EC0, which a creature's backpack
+    /// One entry of a template's item list made and added (the list loader 0x00761EC0 and its entry reader
+    /// `CCItem::LoadFromListEntry` 0x00753800 / `ReadEntryFields` 0x00753710, which a creature's backpack
     /// and a placeable's inventory share): the item as made from its `.uti`, with the entry's StackSize, Droppable and
     /// Stealable over it and, for a store's stock, its infinite flag set before the add; added through
     /// `Backpack::Add` (0x00762240), which merges it onto a stack that takes it (a template's three poultices are one

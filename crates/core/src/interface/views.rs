@@ -151,7 +151,9 @@ pub struct ConversationView {
     pub slideshow: bool,
 }
 
-/// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...).
+/// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...): `GetItemAttributes` (0x007141F0) fills it from
+/// the item's getters, `GetDescription` (0x007141A0, the +0x51C text), `GetIconName` (0x00743990, the +0x570 string) and
+/// `GetRuneSlotMask` (0x007532D0, +0x4D8).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemView {
     pub id: u32,
@@ -189,7 +191,7 @@ pub struct ItemView {
     pub group_size: i32,
     /// A store holds it in infinite supply.
     pub infinite: bool,
-    /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`): the equipment slots a rune fits.
+    /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`, 0x007532D0): the equipment slots a rune fits.
     pub rune_mask: i32,
     /// Its rune slots (item +0x4BC, `RuneSlots`), each the rune in it or none.
     pub runes: Vec<Option<ItemView>>,

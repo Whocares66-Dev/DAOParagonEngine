@@ -236,7 +236,9 @@ impl Functions<'_> {
                 self.remove_item(item, n);
             }
             379 => {
-                // RemoveItemsByTag (0x006660C0, inventory.md): the backpack's first; the
+                // RemoveItemsByTag (0x006660C0, inventory.md; each location's loop is `ItemLocation::RemoveByTag`
+                // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
+                // met; -1 is all): the backpack's first; the
                 // equipment's only for an n given (not -1) the backpack did not fill. Each taken
                 // as RemoveItem takes it.
                 let o = m.pop_object()?;

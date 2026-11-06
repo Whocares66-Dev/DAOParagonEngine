@@ -104,7 +104,7 @@ pub fn slot_fits(item_slots: i32, available: i32) -> bool {
 }
 
 /// The tail's stack test (0x006AEBDD..0x006AEC0A): a stack with fewer places held than items is free to any; a full one only to the
-/// creatures holding a place (`CCItem::HasReservation`).
+/// creatures holding a place (`CCItem::HasReservation` 0x006AE360: the creature is in the item's +0x6EC list).
 pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
     (reservations.len() as i64) < i64::from(stack) || reservations.contains(&creature)
 }

@@ -175,10 +175,12 @@ pub fn stock(f: &mut Functions<'_>, store: u32, template: &StoreTemplate) {
     // The store's StoreList through the list loader, under the flag 0x2 (no INVENTORY_ADDED), the infinite flag set
     // before the add (`Store::ReadFields` 0x007EBDD0 -> `Backpack::LoadItemsFromTemplate` 0x00761EC0).
     for it in &template.items {
+        // A store's entry has no Droppable or Stealable: `CCItem::ReadEntryFields` (0x00753710) reads them with the item's
+        // own as the default, which is 0 (the template load 0x007572D0 reads Droppable and Stealable with 0, and no `.uti`
+        // of the install has either), so a stocked item is neither.
         let entry = crate::items::TemplateItem {
             resref: it.resref.clone(),
             stack: it.stack,
-            droppable: true,
             ..crate::items::TemplateItem::default()
         };
         f.add_listed(store, &entry, it.infinite);
@@ -770,5 +772,9 @@ mod tests {
         assert_eq!(s.held(s.store), [("sword".to_owned(), 1), ("arrows".to_owned(), 30)]);
         let arrows = s.world.get(s.store).unwrap().inventory[1];
         assert!(s.item_infinite(arrows));
+        // An entry that names no Droppable leaves the item as its template made it: not droppable (0x00753710).
+        for &item in &s.world.get(s.store).unwrap().inventory {
+            assert!(!s.world.get(item).unwrap().item.as_ref().unwrap().droppable);
+        }
     }
 }

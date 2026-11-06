@@ -259,6 +259,7 @@ impl Functions<'_> {
                 continue;
             };
             let progression = self.item(item).map_or(0, |i| i.material_progress);
+            // `CCItem::GetShowMaterial` (0x00752C80): the item's +0x6E4, bitm_base's `ShowMaterial`.
             if self.base_column(item, "ShowMaterial").unwrap_or(0) == 0 || progression == 0 {
                 continue;
             }

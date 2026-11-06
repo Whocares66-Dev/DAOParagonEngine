@@ -501,7 +501,8 @@ impl paragon_core::Data for InstallData<'_> {
     }
 }
 
-/// A creature's or placeable's list of items (`ItemList`, `Equip_ItemList`), through the typed view: each entry's `.uti`
+/// A creature's or placeable's list of items (`ItemList`, `Equip_ItemList`; the entry reader `CCItem::LoadFromListEntry`
+/// 0x00753800: TemplateResRef, else InventoryRes, then its StackSize, Droppable and Stealable 0x00753710), through the typed view: each entry's `.uti`
 /// its TemplateResRef (no creature or placeable template of the install has an InventoryRes); its slot its GFF3 struct
 /// ID, its set its SetNumber, its StackSize, Droppable and Stealable (a placeable's entry has the schema's TemplateResRef
 /// and StackSize only, and none of the install's has the others: crates/daolib-sys/tests/templates.rs).
@@ -554,7 +555,10 @@ fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::
                 stack: e.stack_size.map_or(1, |v| v as i32),
                 slot: e.id as i32,
                 set: e.set_number.map_or(-1, |v| v as i32),
-                droppable: e.droppable.is_none_or(|v| v != 0),
+                // An entry without the field leaves the item as its template made it, and the template's own Droppable is
+                // read with the default 0 (`CCItem::ReadEntryFields` 0x00753710 over `ReadFields` 0x007572D0; no `.uti`
+                // of the install has the field): not droppable.
+                droppable: e.droppable.is_some_and(|v| v != 0),
                 stealable: e.stealable.is_some_and(|v| v != 0),
             })
         })

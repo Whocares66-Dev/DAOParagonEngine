@@ -664,7 +664,8 @@ impl Functions<'_> {
         }
         if command == 447 {
             // OpenStore (0x0065A8B0, DAOLib dev/script_commands/stores.md): a store object alone
-            // is sent OpenStoreMessage, which opens the full-screen GUI `Store` (GUI mode, which
+            // is sent OpenStoreMessage (handler `Store::HandleMessage_OpenStoreMessage` 0x007EB9D0: binds the object to the
+            // data tree's `Store` token, then SetFullScreenGUI `Store`), which opens the full-screen GUI `Store` (GUI mode, which
             // pauses) over it; anything else nothing. The GUI, its prices and its buying and
             // selling are the host's.
             let store = m.pop_object()?;

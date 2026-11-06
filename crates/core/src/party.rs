@@ -1252,13 +1252,13 @@ impl Functions<'_> {
             }
             // AddCreatureMoney 0x0066AB30: handler (DAOLib dev/script_commands)
             406 => {
-                // AddCreatureMoney: not read in the exe; added, never below 0.
+                // AddCreatureMoney (COMMAND_ADDGOLD 0x0066AB30): `Money::Add` (0x007C9FE0) on the creature's purse, the total
+                // plus the amount with no clamp (a negative amount takes below 0); the notice is the interface's.
                 let coppers = m.pop_int()?;
                 let o = m.pop_object()?;
                 m.pop_int()?;
                 if self.purse(o).is_some() {
-                    self.world
-                        .set_money(o, self.world.money(o).saturating_add(coppers).max(0));
+                    self.world.purse_add(o, coppers);
                 }
             }
 
@@ -1985,8 +1985,9 @@ mod tests {
         call(&mut w, hero, 406, &[I(150), O(hero), I(1)]);
         call(&mut w, hero, 406, &[I(-50), O(hero), I(1)]);
         assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(100)]);
+        // AddCreatureMoney does not clamp either: `Money::Add` 0x007C9FE0 is a plain sum (0x0066AB30).
         call(&mut w, hero, 406, &[I(-500), O(hero), I(0)]);
-        assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(-400)]);
         call(&mut w, hero, 409, &[I(7), O(hero), I(0)]);
         assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(7)]);
         // SetCreatureMoney does not clamp (inventory.md, 0x0066AA00).

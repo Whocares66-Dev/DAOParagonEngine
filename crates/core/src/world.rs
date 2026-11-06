@@ -1120,9 +1120,11 @@ impl World {
         }
     }
 
-    /// The purse raised by `by` (lowered by a negative one), saturating.
+    /// The purse raised by `by` (lowered by a negative one): `Money::Add` (0x007C9FE0), a plain 32-bit sum with no clamp
+    /// (`Money::Subtract` 0x007CA020 the same lowered). The denominations the interface shows (`UpdateDenominations`
+    /// 0x007C9F50: gold total / 10000, silver (total % 10000) / 100, copper total % 100) are derived from the total.
     pub fn purse_add(&mut self, who: u32, by: i32) {
-        self.set_money(who, self.money(who).saturating_add(by));
+        self.set_money(who, self.money(who).wrapping_add(by));
     }
 
     /// What an object's backpack holds, in order: the shared one for a pool member.
