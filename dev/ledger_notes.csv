@@ -11785,3 +11785,119 @@ gog,decision,note
 0x00ad9390,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetLocalHostAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00630b80,not-needed,"PartyPickerEntry (CCParty) constructor: field initialisation; Paragon keeps the entry's state in core screens (picker_offered, PickerView)."
+0x00630e70,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00630e80,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00630e90,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00630ea0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00630f40,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0071f6c0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0071f760,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0071f770,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0071f780,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0071f790,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0071f7c0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0071f800,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0071f8f0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0071f960,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0071f980,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x007280b0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x00728170,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728190,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728250,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728260,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728270,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728280,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728290,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x007282a0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x007283c0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x007283f0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728410,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x00728440,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728530,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x00728570,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x007285f0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728600,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728610,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00728620,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x00728650,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x00728690,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x007287c0,not-needed,"FadeCompleteMessage registered by name on the scene; Paragon routes a movie message by its name in the host (ui/gui.rs), no registry."
+0x00728850,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x007288c0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x007288e0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x00728960,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x007289f0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x00728db0,not-needed,"The scene registers its message handlers by name; Paragon routes a movie message by its name in the host (ui/gui.rs), no registry."
+0x00728dc0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x00728ed0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x0072b3f0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x0072b4b0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072b4d0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072b4e0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072b4f0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072b500,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072b530,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072b550,replaced,"GUIPartyPicker::Close puts the pause flag back to the byte OnShow saved; Paragon holds the virtual clock for the picker and gives it back at its close (ui/party.rs hold), which stands for the exe's unpaused game with no world pass (mode 12, 0x005C5E80); the saved byte is not kept (INFERRED, #169)."
+0x0072b570,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072b5b0,replaced,"GUIPartyPicker::OnShow builds the list, saves the pause flag and unpauses; Paragon builds the list in ui/party.rs open (BuildPartyPickerList 0x00638580 is picker_offered) and holds the virtual clock instead of unpausing (ui/party.rs hold; INFERRED, #169)."
+0x0072b600,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072de80,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x0072df40,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072df60,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072df70,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072df80,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072df90,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072dfd0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x0072e090,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e0b0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e0c0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e0d0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e0e0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072e110,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e190,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072e1d0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072e6c0,not-needed,GUIStartMenu::Close hides the scene and drops its parsed Scaleform movie (UncacheScene 0x00524070); the Ruffle host owns the movie's lifetime.
+0x0072e6e0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e760,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e770,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e780,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e790,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072e7c0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072e800,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072e880,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072e8f0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072e910,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x0072ea80,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x0072eb40,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072eb60,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072eb70,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072eb80,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072eb90,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072ebc0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072ec20,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072ec60,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072eda0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072eec0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072eed0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072eee0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072eef0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072ef20,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072ef70,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072efb0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072f030,replaced,"GUIMap brush scale of the mapmask stamp on a D3D9 render target; Paragon draws the fog mask on the CPU (ui/fog.rs, panels/fog.rs)."
+0x0072f1b0,replaced,"GUIMap::EndMaskRender restores the D3D9 back buffer after the mask stamp; Paragon has no render-target switch, the fog mask is built on the CPU (ui/fog.rs)."
+0x0072f220,not-needed,"GUIMap::ReleaseMaskResources frees the mask's D3D9 geometry, viewport and materials; Rust drops them."
+0x0072f2d0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072f350,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072f360,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072f370,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072f380,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072f3b0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072f3f0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x0072f4f0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072f9a0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x0072fa10,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x00765360,not-needed,GameModePartyPicker entry constructor: field initialisation; Paragon keeps the entry in ui/picker_stage.rs Pose.
+0x00765390,not-needed,GameModePartyPicker entry constructor: field initialisation; Paragon keeps the entry in ui/picker_stage.rs Pose.
+0x007653e0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.

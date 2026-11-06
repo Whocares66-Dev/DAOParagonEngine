@@ -597,7 +597,7 @@ fn poses(
     }
 }
 
-/// The unavailable entry's tint amount (0x00C0D700, the float 0.85): FUN_00765830 gives an entry in state 3 this and the
+/// The unavailable entry's tint amount (0x00C0D700, the float 0.85): `PartyPickerEntry::RefreshTint` (0x00765830, and its twin 0x00765950) gives an entry in state 3 this and the
 /// others 0, with the colour at 0x00C374B0 (three floats nothing writes: black).
 const UNAVAILABLE_TINT: f32 = 0.85;
 
