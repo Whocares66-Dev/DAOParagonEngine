@@ -61,7 +61,7 @@ pub struct BodyOverlay {
 pub enum Step {
     /// Nothing to do.
     None,
-    /// The clip is wanted, at this weight over this blend: made, then [`BodyOverlay::added`].
+    /// The clip is wanted, at this weight over this blend: made, then [`BodyOverlay::clip_made`].
     Make { weight: f32, blend: f32 },
 }
 
@@ -76,10 +76,15 @@ impl BodyOverlay {
         for (slot, weight, blend) in [(0, slot0, BLEND), (1, slot1, -1.0)] {
             match self.requests.set_request(slot, MODE_MAX, weight, blend, true) {
                 Some(Applied::SetWeight { weight, blend }) => {
-                    self.tween.set_linear(weight, Duration::from_secs_f32(blend.max(0.0)));
+                    // Both slots are filed by now: the weight is what they give together.
+                    let _ = weight;
+                    self.tween
+                        .set_linear(self.requests.combined(), Duration::from_secs_f32(blend.max(0.0)));
                 }
                 // A clip of weight 0 changes nothing: it waits until there is some.
-                Some(Applied::AddClip { weight, blend }) if weight > 0.0 => step = Step::Make { weight, blend },
+                Some(Applied::AddClip { weight, blend }) if weight > 0.0 && step == Step::None => {
+                    step = Step::Make { weight, blend }
+                }
                 _ => {}
             }
         }
@@ -87,12 +92,15 @@ impl BodyOverlay {
     }
 
     /// The clip is made at `node` (or could not be): the exe stores the result of its adding (+0x18).
-    fn added(&mut self, node: Option<AnimationNodeIndex>, weight: f32, blend: f32) {
+    fn clip_made(&mut self, node: Option<AnimationNodeIndex>, weight: f32, blend: f32) {
         self.requests.clip_added(node.is_some());
         self.node = node;
         if node.is_some() {
             self.tween = WeightTween::at(0.0);
-            self.tween.set_linear(weight, Duration::from_secs_f32(blend.max(0.0)));
+            // Both slots are filed by now: the weight is what they give together.
+            let _ = weight;
+            self.tween
+                .set_linear(self.requests.combined(), Duration::from_secs_f32(blend.max(0.0)));
         }
     }
 }
@@ -181,7 +189,7 @@ pub(super) fn overlay(
                 &mut performer,
                 ROW,
             );
-            overlay.added(made.map(|(node, _)| node), weight, blend);
+            overlay.clip_made(made.map(|(node, _)| node), weight, blend);
             if let Some((node, _)) = made {
                 player.play(node).repeat().set_weight(0.0);
             }
@@ -210,7 +218,7 @@ mod tests {
     fn the_slots_follow_race_gender_and_chest() {
         assert_eq!(weights(3, 2, chest(12), false, 0.1, 0.2), (0.2, 0.1));
         assert_eq!(weights(3, 2, None, false, 0.1, 0.2), (0.0, 0.1));
-        assert_eq!(weights(3, 1, chest(12), false, 0.1, 0.25), (0.1, 0.25));
+        assert_eq!(weights(3, 1, chest(12), false, 0.1, 0.25), (0.0, 0.25));
         assert_eq!(weights(1, 2, chest(12), false, 0.1, 0.2), (0.0, 0.0));
     }
 
@@ -227,7 +235,7 @@ mod tests {
                 blend: BLEND
             }
         );
-        o.added(Some(AnimationNodeIndex::new(5)), 0.2, BLEND);
+        o.clip_made(Some(AnimationNodeIndex::new(5)), 0.2, BLEND);
         assert_eq!(o.ask(0.2, 0.1), Step::None);
         // Taken off: the weight goes back to slot 1's alone, over the blend.
         assert_eq!(o.ask(0.0, 0.1), Step::None);
@@ -243,7 +251,7 @@ mod tests {
     fn a_clip_that_failed_is_tried_again() {
         let mut o = BodyOverlay::default();
         assert!(matches!(o.ask(0.2, 0.0), Step::Make { .. }));
-        o.added(None, 0.2, BLEND);
+        o.clip_made(None, 0.2, BLEND);
         assert!(matches!(o.ask(0.15, 0.0), Step::Make { .. }));
     }
 }
