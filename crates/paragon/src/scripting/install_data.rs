@@ -573,6 +573,7 @@ mod model_length_tests {
                 bones_used: Vec::new(),
                 cut_away: false,
                 use_variation_tint: false,
+                casts_shadow: false,
             }),
             trail: None,
         }

@@ -16,8 +16,11 @@
 //!   only when the camera's float +0x138 `a` is above 0.4; that float is 0 from the camera's constructor (0x00465E71) and its
 //!   only writer, SetFloat138 (0x00465690), has no caller found, so in the shipped game the branch is never taken and the
 //!   reaches stay 10 and 30 (lib-agent-2; DAOLib dev/FRAME_EFFECTS.md, d8800e2, SetLightDirection and UpdateSplits).
-//! - Only figures and what they carry are drawn into them (pssmmesh.vsh, pssmskinmesh.vsh; the
-//!   pssmtree* shaders exist and never draw; a building's shadow is the lightmaps' alpha). The
+//! - Who casts is each mesh's own flag (#425): `MarkNodeInPartition` 0x00454D70 takes a node with a sphere, no flag 0x400
+//!   and its casts-shadow slot true (+0x20; for a mesh 0x0055B450, the model's MMHMeshCastRuntimeShadow read by
+//!   `ReadMeshBlueprint` 0x00594F5A, DAOLib #322), drawn by pssmmesh.vsh and pssmskinmesh.vsh. A figure's meshes
+//!   set it (hm_arm_medd's ArmorM1); a placeable's or a level model's that set it cast too; the pssmtree* shaders
+//!   exist and never draw, and a building's shadow is the lightmaps' alpha. The
 //!   level's shaders read them (static1 and its variants, prop1, terrain1 to 3, spt_branch and
 //!   spt_fronds: dao_shadow.wesl), the figures' own do not.
 //! - The sun's way (0x00452A90): the scene light's direction, normalised, with its z set to
@@ -46,7 +49,7 @@
 //!
 //! Stand-ins: the maps are Bevy's cascades of a shadow-only sun, their matrices replaced by the
 //! engine's fit; which objects the light's camera reports is Umbra's (occlusion and cells included,
-//! 0x00452E90) and is here every figure whose sphere meets the camera's box (inferred); a figure's
+//! 0x00452E90) and is here every caster whose sphere meets the camera's box (inferred), one sphere a creature, one a mesh for any other model (inferred: the exe takes one an object); a figure's
 //! sphere is the sphere about its meshes' bounds (figure_light.rs takes them; the engine asks the
 //! object, vfunction 0x88, not read); an invisible caster (drawn into the map and not the main
 //! pass, 0x00454E75) is not done: a hidden figure casts nothing here; Bevy's shadow pass culls back
@@ -164,13 +167,14 @@ pub struct VanillaSun {
     going: Vec3,
 }
 
-/// A mesh that is a figure or carried by one: it casts the sun's shadow on the vanilla path.
+/// A mesh whose model node casts into the sun's maps (MMHMeshCastRuntimeShadow, the node's casts-shadow slot
+/// 0x0055B450): on the vanilla path these cast and no other mesh does. Inserted where a model's mesh is spawned.
 #[derive(Component)]
-struct Figure;
+pub struct CastsShadow;
 
-/// A mesh that is not: on the vanilla path it casts none.
+/// A mesh already sorted (a dome or not).
 #[derive(Component)]
-struct Scenery;
+struct Sorted;
 
 /// A mesh of the sky dome, which casts on neither path (it is about the eye, and would shade the world).
 #[derive(Component)]
@@ -201,27 +205,23 @@ pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
     )
 }
 
-/// Sorts each new mesh into figures and scenery, by whether a creature (or the hero) is above it.
+/// Sorts each new mesh: the sky dome's meshes cast on neither path.
 fn classify(
     mut commands: Commands,
-    meshes: Query<Entity, (With<Mesh3d>, Without<Figure>, Without<Scenery>)>,
+    meshes: Query<Entity, (With<Mesh3d>, Without<Sorted>)>,
     parents: Query<&ChildOf>,
-    figures: Query<(), Or<(With<DrawnAs>, With<Player>)>>,
     domes: Query<(), With<crate::render::sky::SkyDome>>,
 ) {
     for mesh in &meshes {
-        let figure = figures.contains(mesh) || parents.iter_ancestors(mesh).any(|a| figures.contains(a));
-        if figure {
-            commands.entity(mesh).insert(Figure);
-        } else if parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
-            commands.entity(mesh).insert((Scenery, Dome, NotShadowCaster));
+        if parents.iter_ancestors(mesh).any(|a| domes.contains(a)) {
+            commands.entity(mesh).insert((Sorted, Dome, NotShadowCaster));
         } else {
-            commands.entity(mesh).insert(Scenery);
+            commands.entity(mesh).insert(Sorted);
         }
     }
 }
 
-/// On the vanilla path the scenery casts nothing, and the maps are the options' size (or there are
+/// On the vanilla path only a mesh with [`CastsShadow`] casts, and the maps are the options' size (or there are
 /// none); on the enhanced, everything casts.
 fn apply(
     mut commands: Commands,
@@ -229,8 +229,8 @@ fn apply(
     quality: Res<Quality>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut suns: Query<&mut DirectionalLight, Added<VanillaSun>>,
-    all: Query<Entity, (With<Scenery>, Without<Dome>)>,
-    added: Query<Entity, (Added<Scenery>, Without<Dome>)>,
+    all: Query<(Entity, Has<CastsShadow>), (With<Sorted>, Without<Dome>)>,
+    added: Query<(Entity, Has<CastsShadow>), (Added<Sorted>, Without<Dome>)>,
 ) {
     for mut sun in &mut suns {
         sun.shadow_maps_enabled = quality.0.is_some();
@@ -241,15 +241,15 @@ fn apply(
             RenderPath::Enhanced => 2048,
         };
     }
-    let targets: Vec<Entity> = if path.is_changed() {
+    let targets: Vec<(Entity, bool)> = if path.is_changed() {
         all.iter().collect()
     } else {
         added.iter().collect()
     };
-    for entity in targets {
+    for (entity, casts) in targets {
         match *path {
-            RenderPath::Vanilla => commands.entity(entity).insert(NotShadowCaster),
-            RenderPath::Enhanced => commands.entity(entity).remove::<NotShadowCaster>(),
+            RenderPath::Vanilla if !casts => commands.entity(entity).insert(NotShadowCaster),
+            _ => commands.entity(entity).remove::<NotShadowCaster>(),
         };
     }
 }
@@ -370,7 +370,7 @@ fn fit(
     map: Res<DirectionalLightShadowMap>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     views: Query<(&GlobalTransform, &Projection)>,
-    casters: Query<(Entity, &GlobalTransform, &Aabb, &InheritedVisibility), With<Figure>>,
+    casters: Query<(Entity, &GlobalTransform, &Aabb, &InheritedVisibility), With<CastsShadow>>,
     parents: Query<&ChildOf>,
     objects: Query<(), Or<(With<DrawnAs>, With<Player>)>>,
     mut suns: Query<(&VanillaSun, &DirectionalLight, &CascadeShadowConfig, &mut Cascades)>,

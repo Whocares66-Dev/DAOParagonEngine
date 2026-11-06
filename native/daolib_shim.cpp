@@ -1460,6 +1460,7 @@ extern "C"
         out->trail_duration = n.trail ? n.trail->duration : 0.0f;
         out->trail_use_variation_tint = n.trail && n.trail->useVariationTint ? 1 : 0;
         out->cut_away = n.mesh && n.mesh->cutAway ? 1 : 0;
+        out->casts_shadow = n.mesh && n.mesh->castsRuntimeShadow ? 1 : 0;
         out->use_variation_tint = n.mesh && n.mesh->useVariationTint ? 1 : 0;
         return 1;
     }

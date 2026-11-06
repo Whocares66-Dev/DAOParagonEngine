@@ -90,6 +90,7 @@ pub mod ffi {
         pub trail_use_variation_tint: i32,
         pub cut_away: i32,
         pub use_variation_tint: i32,
+        pub casts_shadow: i32,
     }
 
     #[repr(C)]
@@ -1910,6 +1911,9 @@ pub struct MeshRef {
     pub cut_away: bool,
     /// MMHUseVariationTint: a visual effect's tint reaches this mesh's material (`Object::SetTint`, 0x00546700).
     pub use_variation_tint: bool,
+    /// MMHMeshCastRuntimeShadow (6176): the mesh casts into the sun's shadow maps (`ReadMeshBlueprint` 0x00594F5A into
+    /// the blueprint's +0x1A4, the node's casts-shadow slot 0x0055B450; DAOLib #322).
+    pub casts_shadow: bool,
 }
 
 impl Model {
@@ -1953,6 +1957,7 @@ impl Model {
                         },
                         cut_away: raw.cut_away != 0,
                         use_variation_tint: raw.use_variation_tint != 0,
+                        casts_shadow: raw.casts_shadow != 0,
                     }
                 });
                 let trail = (raw.has_trail != 0).then(|| WeaponTrail {
