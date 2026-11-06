@@ -991,6 +991,42 @@ mod tests {
         assert!(!perceives(&w, me, foe) && !perceives(&w, foe, me));
     }
 
+    /// What the scripts' end of combat reads (combat_h.nss `Combat_HandleCreatureDisappear`, module_core.nss
+    /// DELAYED_GM_CHANGE): `IsPartyPerceivingHostiles` (0x0062F9F0), the party members' lists. A hostile met at 10 m
+    /// holds the party in combat while it stands at 48 m (a list is only re-tested against the fixed 60 m, 0x006A8D60).
+    /// Dead, or 60 m away, it leaves the list and DISAPPEAR reaches the member (the script's trigger); after that the
+    /// party perceives no hostile.
+    #[test]
+    fn the_party_leaves_combat_when_its_last_hostile_is_dead_or_past_60_m_and_not_before() {
+        for dies in [true, false] {
+            let (mut w, area, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+            let hero = w.hero();
+            w.get_mut(me).unwrap().active = false;
+            w.get_mut(hero).unwrap().area = area;
+            w.get_mut(hero).unwrap().active = true;
+            w.interface.game_mode = GameMode::Combat;
+            let held = |w: &mut World| call(w, hero, 165, &[O(hero)]) == [I(1)];
+            perceive(&mut w, SEE);
+            assert!(held(&mut w));
+            w.get_mut(foe).unwrap().position = [48.0, 0.0, 0.0];
+            events(&mut w);
+            perceive(&mut w, SEE);
+            assert!(held(&mut w) && events(&mut w).iter().all(|e| e.1 != DISAPPEAR));
+            if dies {
+                w.set_dead_for_test(foe, true);
+            } else {
+                w.get_mut(foe).unwrap().position = [60.5, 0.0, 0.0];
+            }
+            perceive(&mut w, SEE);
+            assert!(
+                events(&mut w)
+                    .iter()
+                    .any(|e| e.0 == hero && e.1 == DISAPPEAR && e.2 == foe)
+            );
+            assert!(!held(&mut w), "dies {dies}: the party still perceives a hostile");
+        }
+    }
+
     #[test]
     fn hostility_change_reannounced() {
         let (mut w, _, me, other) = setup(0, [5.0, 0.0, 0.0]);
