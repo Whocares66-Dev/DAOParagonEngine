@@ -87,6 +87,8 @@ struct Row {
     /// AddSound and RemoveSound: the entry's +0x1C and +0x20 (soundset entries 47 SS_YES and 54 SS_CUSS).
     add_sound: i32,
     remove_sound: i32,
+    /// ID: the entry's sort key (0x0076C170), `STAGE_NO_ROW_KEY` where no row has the creature's tag.
+    id: i32,
     /// Stature (default 1).
     stature: i64,
     /// VFX: the entry's effect row (+0x2C; only Morrigan's 3042 and Wynne's 3043, the crust rows `fxc_mor_gui_c` and
@@ -106,6 +108,7 @@ fn row(install: &daolib_sys::Index, tag: &str) -> Row {
             remove_animation: number("RemoveAnimation").unwrap_or(0.0) as i32,
             add_sound: number("AddSound").unwrap_or(0.0) as i32,
             remove_sound: number("RemoveSound").unwrap_or(0.0) as i32,
+            id: number("ID").map_or(paragon_core::STAGE_NO_ROW_KEY, |n| n as i32),
             stature: number("Stature").map_or(1, |s| s as i64),
             vfx: number("VFX").unwrap_or(0.0) as i32,
         })
@@ -121,10 +124,18 @@ fn row(install: &daolib_sys::Index, tag: &str) -> Row {
             return row;
         }
     }
-    first.unwrap_or(Row {
-        stature: 1,
+    // No row of the creature's: row 0's anim/sound/blend tree (0x00767830), but the entry's key stays unset (0x0076C170 reads
+    // the ID only from a matching row).
+    let none = Row {
+        id: paragon_core::STAGE_NO_ROW_KEY,
         ..Row::default()
-    })
+    };
+    first
+        .map(|f| Row {
+            id: paragon_core::STAGE_NO_ROW_KEY,
+            ..f
+        })
+        .unwrap_or(Row { stature: 1, ..none })
 }
 
 /// The clones made when the picker opens (the pool's creatures: the hero, the chosen, the offered) and destroyed when it
@@ -184,6 +195,20 @@ fn clones(
             }
         }
         ids
+    };
+    // The figures go to their marks in the order of 0x0076AE90's sort: by the table row's ID, stably.
+    let ids: Vec<u32> = {
+        let mut keyed: Vec<(u32, i32)> = ids
+            .into_iter()
+            .map(|id| {
+                let key = world.0.get(id).map_or(paragon_core::STAGE_NO_ROW_KEY, |o| {
+                    row(&install.0, &o.tag.to_ascii_lowercase()).id
+                });
+                (id, key)
+            })
+            .collect();
+        paragon_core::order_stage_entries(&mut keyed);
+        keyed.into_iter().map(|e| e.0).collect()
     };
     stage.made = true;
     let area = crate::world::area::Area::read(&install.0, "char_stage").ok();

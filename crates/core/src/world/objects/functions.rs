@@ -533,16 +533,8 @@ impl Functions<'_> {
                         } else {
                             d.map(|c| c / sq.sqrt())
                         };
-                        let dot = f[0] * d[0] + f[1] * d[1];
-                        let angle = if dot >= 1.0 {
-                            0.0
-                        } else if dot <= -1.0 {
-                            180.0
-                        } else {
-                            dot.acos().to_degrees()
-                        };
-                        let signed = if f[0] * d[1] - f[1] * d[0] < 0.0 { -angle } else { angle };
-                        signed + 180.0
+                        // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80).
+                        crate::angle::signed_angle_between([f[0], f[1], 0.0], d) + 180.0
                     }
                     _ => 0.0,
                 };

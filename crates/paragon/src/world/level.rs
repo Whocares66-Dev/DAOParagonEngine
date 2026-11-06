@@ -5293,8 +5293,9 @@ impl Drawing<'_, '_, '_, '_> {
         let mut swing_events = HashMap::default();
         let mut explore_files: Vec<(i32, String)> = Vec::new();
         let mut cast_events = HashMap::default();
-        for id in crate::scripting::attack::SWINGS
-            .into_iter()
+        for id in crate::scripting::attack::swings(install)
+            .iter()
+            .copied()
             .chain(crate::scripting::abilities::CASTS)
             .chain(crate::scripting::death::DEATHS)
             .chain(crate::scripting::performer::TWITCHES)
@@ -5320,7 +5321,7 @@ impl Drawing<'_, '_, '_, '_> {
             {
                 explore_files.push((id, off));
             }
-            if crate::scripting::attack::SWINGS.contains(&id)
+            if crate::scripting::attack::swings(install).contains(&id)
                 && let Some(file) = &file
             {
                 swing_events.insert(id, crate::scripting::attack::swing_events(install, file));
@@ -7428,8 +7429,9 @@ pub fn spawn_character(
     let mut swing_events = HashMap::default();
     let mut cast_events = HashMap::default();
     if let Some(appearance) = built.appearance {
-        for id in crate::scripting::attack::SWINGS
-            .into_iter()
+        for id in crate::scripting::attack::swings(&install.0)
+            .iter()
+            .copied()
             .chain(crate::scripting::abilities::CASTS)
             .chain(crate::scripting::death::DEATHS)
             .chain(crate::scripting::performer::TWITCHES)
@@ -7463,7 +7465,7 @@ pub fn spawn_character(
                     ),
                 ));
             }
-            if crate::scripting::attack::SWINGS.contains(&id)
+            if crate::scripting::attack::swings(&install.0).contains(&id)
                 && let Some(file) = &file
             {
                 swing_events.insert(id, crate::scripting::attack::swing_events(&install.0, file));

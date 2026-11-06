@@ -46,6 +46,24 @@ pub fn wrap_degrees(mut angle: f32, min: f32, max: f32) -> f32 {
     angle
 }
 
+/// `Vector3::SignedAngleBetweenRadians` (0x004D4CC0) of two unit vectors: `AngleBetweenUnit` (0x004D4B80: the 3D dot, summed
+/// z first, then x and y; 0 or pi where its magnitude reaches 1, else the x87 `acos` rounded to a float), negated when the xy
+/// cross `b.y * a.x - a.y * b.x` is below 0 (counterclockwise is positive).
+pub fn signed_angle_between_radians(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let dot = a[2] * b[2] + a[0] * b[0] + a[1] * b[1];
+    let angle = if dot.abs() >= 1.0 {
+        if dot < 0.0 { std::f32::consts::PI } else { 0.0 }
+    } else {
+        f64::from(dot).acos() as f32
+    };
+    if b[1] * a[0] - a[1] * b[0] < 0.0 { -angle } else { angle }
+}
+
+/// `Vector3::SignedAngleBetween` (0x004D4D10): the same in degrees (the radians times 57.295826).
+pub fn signed_angle_between(a: [f32; 3], b: [f32; 3]) -> f32 {
+    signed_angle_between_radians(a, b) * 57.295_826
+}
+
 #[cfg(test)]
 mod tests {
     use super::wrap_degrees;
@@ -62,5 +80,18 @@ mod tests {
         assert_eq!(wrap_degrees(-180.0, -180.0, 180.0), -180.0);
         assert_eq!(wrap_degrees(180.0, -180.0, 180.0), 180.0);
         assert_eq!(wrap_degrees(37.25, -180.0, 180.0), 37.25);
+    }
+
+    /// The signed angle is positive counterclockwise (toward +y from +x), negative clockwise, 0 ahead and pi behind, and
+    /// swapping the vectors flips its sign (0x004D4CC0).
+    #[test]
+    fn the_signed_angle_turns_counterclockwise_positive() {
+        use super::signed_angle_between;
+        let x = [1.0, 0.0, 0.0];
+        let y = [0.0, 1.0, 0.0];
+        assert!((signed_angle_between(x, y) - 90.0).abs() < 1e-3);
+        assert!((signed_angle_between(y, x) + 90.0).abs() < 1e-3);
+        assert_eq!(signed_angle_between(x, x), 0.0);
+        assert!((signed_angle_between(x, [-1.0, 0.0, 0.0]).abs() - 180.0).abs() < 1e-3);
     }
 }

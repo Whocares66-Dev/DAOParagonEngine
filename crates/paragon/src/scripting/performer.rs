@@ -5,7 +5,7 @@
 pub(super) mod effects;
 
 use super::abilities::{CASTS, MISSING_NODE_MS, cast_events, has_own_node};
-use super::attack::{ATTACK_SWING, AttackState, Body, HIT_ROWS, MISS_ROWS, SwingEvents};
+use super::attack::{ATTACK_SWING, AttackState, Body, CombatAnimTable, SwingEvents};
 use super::install_data::InstallData;
 use super::route::Searching;
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
@@ -1226,16 +1226,13 @@ impl Performer {
     }
 
     /// The row of a swing's clip (`CombatAnimTable::PickAnimation` 0x00A3B0D0, the picker 0x00A3AFE0, lib-agent-2 anim2-hits): of the
-    /// rows of its result that fit the hands that landed (`mask`: 1 the main hand's, 2 the off hand's,
-    /// 3 both), at random, never the one it last swung for the same key (with more than two, nor the one
-    /// before it). The pool is the table's, whatever clips the creature has: a row it has no clip for plays Attack v1
-    /// (`0x006A41A0`'s fallback to row 107, DAOLib dev/ANIMATION.md), so the rage demon, with no v5, swings v1 for two picks in six.
-    pub(super) fn pick_swing(&mut self, missed: bool, mask: u8) -> i32 {
-        let pool: Vec<i32> = if missed { &MISS_ROWS[..] } else { &HIT_ROWS[..] }
-            .iter()
-            .filter(|(_, wield)| wield & mask != 0)
-            .map(|(row, _)| *row)
-            .collect();
+    /// table's rows for the swing's result (3 for a miss, else 1) and the hands that landed (`mask`: 1 the main hand's, 2 the off
+    /// hand's, 3 both, and for every creature that does not dual wield, which takes the rows of either hand: [`CombatAnimTable::animations_for`]), at random, never the one
+    /// it last swung for the same key (with more than two, nor the one before it). The pool is the table's, whatever clips the
+    /// creature has: a row it has no clip for plays Attack v1 (`0x006A41A0`'s fallback to row 107, DAOLib dev/ANIMATION.md), as an
+    /// empty pool does.
+    pub(super) fn pick_swing(&mut self, table: &CombatAnimTable, missed: bool, mask: u8) -> i32 {
+        let pool = table.animations_for(u32::from(mask), if missed { 3 } else { 1 });
         if pool.len() <= 1 {
             return pool.first().copied().unwrap_or(ATTACK_SWING);
         }

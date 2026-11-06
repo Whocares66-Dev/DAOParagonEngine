@@ -30,8 +30,21 @@ use std::time::Duration;
 // The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
 pub(crate) use paragon_core::approach::fighting;
 pub(super) use paragon_core::approach::{TIMEOUT, approach_timeout};
-pub(super) use paragon_core::swing::{ATTACK_SWING, AttackState, HIT_ROWS, MISS_ROWS};
-pub use paragon_core::swing::{SWINGS, SwingEvents};
+pub use paragon_core::swing::SwingEvents;
+pub(super) use paragon_core::swing::{ATTACK_SWING, AttackState, CombatAnimTable};
+
+/// The combat animation table (table 104) as the install has it, read once (`CombatAnimTable::Load` 0x00A3B240 runs once, in
+/// the sub-action handler's constructor).
+pub fn combat_anims(install: &daolib_sys::Index) -> &'static CombatAnimTable {
+    static TABLE: std::sync::OnceLock<CombatAnimTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| CombatAnimTable::load(&super::install_data::InstallData::new(install, None)))
+}
+
+/// The rows a creature is given clips for, for its swings: those the table's hit and miss rows play.
+pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
+    static ROWS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| combat_anims(install).swing_animations())
+}
 
 /// A swing clip's events: when the blow lands (1 AttackImpact) and when its target reacts (2
 /// AttackImpactReaction), seconds into the clip. Every `mh_c.*_atk_v*` clip has event 1, the two-handers' too
@@ -768,7 +781,9 @@ impl Attacking<'_> {
             }
         });
         let mask = paragon_core::performing::swing_hand_mask(style, [landed(0), landed(1)]);
-        let row = body.performer.pick_swing(swing.missed(), mask.max(1));
+        let row = body
+            .performer
+            .pick_swing(combat_anims(self.install), swing.missed(), mask.max(1));
         let clips = &body.performer.clips;
         // The row played: the picked one, else Attack v1 (the creature has no clip for the pick).
         let row = if clips.contains_key(&row) { row } else { ATTACK_SWING };

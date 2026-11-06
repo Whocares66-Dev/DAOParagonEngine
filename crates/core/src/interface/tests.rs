@@ -285,7 +285,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         QuickSlot {
             ability: 500,
             item,
-            tag: "gen_im_potion".into(),
+            tag: "GEN_IM_POTION".into(),
             template: "gen_im_cns_pot".into(),
             numbered: true,
         }
@@ -298,7 +298,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         (500, item),
         "the id stays"
     );
-    assert_eq!(bar.slots[&(0, 7)].tag, "gen_im_potion", "the copies stay");
+    assert_eq!(bar.slots[&(0, 7)].tag, "GEN_IM_POTION", "the copies stay");
     assert_eq!(
         quickslot_usable(&world, Some(&PotionRow), hero, 7, None),
         Err(Some(crate::combat::ability::REASON_NO_ITEM))

@@ -1331,14 +1331,17 @@ impl World {
         groups
     }
 
-    /// Sets two groups hostile or not (`SetGroupHostility`); a group with itself is left be.
+    /// Sets two groups hostile or not (`SetGroupHostility`); a group with itself is left be. The exe keeps a sorted row of the
+    /// lower groups per group: `HostilityRow::FindGroupIndex` 0x0064B5B0 is a binary search of it and `RemoveHostileGroup`
+    /// 0x0064BB10 (a not-hostile set, 0x0064C0DA) takes a group out; the map's insert of `false` and `true` is the same answer.
     pub fn set_hostile(&mut self, a: i32, b: i32, hostile: bool) {
         if a != b {
             self.hostile.insert((a.min(b), a.max(b)), hostile);
         }
     }
 
-    /// The matrix a save keeps (`GroupHostility::Load` 0x0064C310): emptied (`AIMaster::ClearHostility` 0x0064BE80),
+    /// The matrix a save keeps (`GroupHostility::Load` 0x0064C310, each row by `HostilityRow::Load` 0x0064BD20: the group raw
+    /// from 0x4043, then every element of the list 0x4044 by `AddHostileGroup`): emptied (`AIMaster::ClearHostility` 0x0064BE80),
     /// then made of the saved rows alone, each a group (16451) and the groups listed hostile to it (16452, each by
     /// `HostilityRow::AddHostileGroup` 0x0064BC00). The engine asks the row of the higher group whether it lists the lower
     /// (`AIMaster::IsCreatureHostileToGroup` 0x0064B9E0, `HostilityRow::IsHostileTo` 0x0064B810), so a row's listing of a

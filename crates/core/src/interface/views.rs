@@ -350,7 +350,8 @@ impl QuestView {
     }
 }
 
-/// One save of the list the save and load screens show (`SaveLoad.SaveFileList.<n>.*`).
+/// One save of the list the save and load screens show (`SaveLoad.SaveFileList.<n>.*`), a `SaveFileInfo` of the indexed-pointer
+/// list attribute (members named by their decimal index, `GetMemberName` 0x006CD870).
 #[derive(Clone, Debug, Default)]
 pub struct SaveEntry {
     pub name: String,
@@ -372,7 +373,11 @@ pub struct SaveEntry {
     pub at: u64,
 }
 
-/// One character of the hero list (`SaveLoad.HeroList.<n>.*`).
+/// One character of the hero list (`SaveLoad.HeroList.<n>.*`). The fields are the attributes `HeroInfo::HeroInfo` 0x006CCF30
+/// registers by name (Level, Name, Class, ClassID, Race, Gender, Background, LastPlayed, TimePlayed, LastLocation, Screenshot),
+/// read from the newest save's `.das.met` (`ReadMetaName` 0x006CC090, the name at 0x41A7); the list is an indexed-pointer
+/// attribute whose members are named by their decimal index (`IndexedPointerMemberLookup::GetMemberName` 0x006CDA80), which
+/// the tree's path segments are.
 #[derive(Clone, Debug, Default)]
 pub struct HeroEntry {
     pub name: String,

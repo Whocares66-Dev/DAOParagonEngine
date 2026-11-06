@@ -166,6 +166,18 @@ pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> 
     entries
 }
 
+/// The sort key of a stage entry whose creature has no row in the `partypicker` table (`GameModePartyPicker::BuildEntries`
+/// 0x0076C170 starts the entry's key at 0x7FFFFFFF and the row's ID replaces it).
+pub const STAGE_NO_ROW_KEY: i32 = 0x7FFF_FFFF;
+
+/// The order the picker's stage places its figures in (`GameModePartyPicker::SortAndPlaceEntries` 0x0076AE90 sorts the entries
+/// by key before it gives each its mark; `operator<(PartyPickerEntry, PartyPickerEntry)` 0x007657C0 is `a.key < b.key`, and the
+/// sort 0x00769F60 is an insertion sort for the few entries a pool has, so entries of one key keep their order). Each entry is
+/// (creature, key), the key its `partypicker` row's ID or [`STAGE_NO_ROW_KEY`].
+pub fn order_stage_entries(entries: &mut [(u32, i32)]) {
+    entries.sort_by_key(|e| e.1);
+}
+
 /// Where a stored item came from (`PartyStoredItem`; the save's PTIT: owner, slot, weapon set), to be put back there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoredItem {
@@ -365,5 +377,20 @@ mod tests {
         assert_eq!(rows[0].state, super::super::LOCKED_ACTIVE);
         assert_eq!((rows[1].creature, rows[1].state), (a, super::super::ACTIVE));
         assert_eq!((rows[2].creature, rows[2].state), (OBJECT_INVALID, 0));
+    }
+
+    /// Figures go to the stage's marks in table order, those without a row last, and creatures with equal keys in the order
+    /// they were given (0x0076AE90 sorting by 0x007657C0).
+    #[test]
+    fn the_stage_places_figures_by_their_table_row_and_the_unlisted_last() {
+        let mut entries = [
+            (10, STAGE_NO_ROW_KEY),
+            (11, 3),
+            (12, 0),
+            (13, STAGE_NO_ROW_KEY),
+            (14, 1),
+        ];
+        order_stage_entries(&mut entries);
+        assert_eq!(entries.map(|e| e.0), [12, 14, 11, 10, 13]);
     }
 }

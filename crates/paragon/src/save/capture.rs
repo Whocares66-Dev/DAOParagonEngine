@@ -503,7 +503,8 @@ pub(crate) fn travelling(world: &World) -> Vec<u32> {
 
 /// The groups' hostilities as the save keeps them (SavegameGroupList): the first nine and every group a script has set
 /// (`SetGroupHostility`), each with the groups it is hostile to. The matrix is over all groups, not the first nine: the
-/// Wilds' darkspawn (group 18) were not hostile to the party after a load (#186). One row is the engine's `HostilityRow::Save`
+/// Wilds' darkspawn (group 18) were not hostile to the party after a load (#186). The list is `GroupHostility::Save` 0x0064C260
+/// (a template of `HostilityRow::DefineSaveStruct` 0x0064BDA0, fields 0x4043 and 0x4044, under 0x4042). One row is the engine's `HostilityRow::Save`
 /// (0x0064B690: the group as 0x4043, the groups it lists as the list 0x4044), here in the model the writers lay over their
 /// format.
 fn groups_of(world: &World) -> Vec<(i32, Vec<i32>)> {

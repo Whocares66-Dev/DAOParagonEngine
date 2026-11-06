@@ -20,6 +20,17 @@ pub struct Quickbar {
     pub locked: bool,
 }
 
+impl Quickbar {
+    /// `CreatureAbilities::HasQuickslotFor` (0x0062ACA0): whether the CURRENT bar has a slot of `ability` (a call by
+    /// `SetQuickslot`'s first-free search, 0x0071F32D) that is for the item tag given, an empty tag matching any slot of the
+    /// ability, a given one the slot's tag, compared exactly (the exe's wide-string `==`, case-sensitive).
+    pub fn has_quickslot_for(&self, ability: i32, tag: &str) -> bool {
+        self.slots
+            .iter()
+            .any(|(&(bar, _), s)| bar == self.current && s.ability == ability && (tag.is_empty() || s.tag == tag))
+    }
+}
+
 /// A quickbar slot, the GUI ability record's one record (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"): its
 /// ability, the item it is used from by object id (`SourceItem` +0xB8), and an item slot's copies of that item's tag
 /// (+0xC8) and template (+0x118). 0x0062D760 rewrites the copies only while the item exists, so a gone item's stay and
@@ -108,14 +119,24 @@ pub fn set_quickslot(
     tag: &str,
 ) {
     // A tag finds the item in the creature's backpack (0x006A6400, by ability and tag); none, nothing.
-    let item = if tag.is_empty() {
+    let item = if tag.is_empty() || ability == 0 {
         OBJECT_INVALID
     } else {
-        let found = world.backpack(o).iter().copied().find(|&i| {
-            world.get(i).is_some_and(|i| {
-                i.tag.eq_ignore_ascii_case(tag) && i.item.as_ref().is_some_and(|d| d.ability == ability)
-            })
-        });
+        // `CCCreature::FindAbilityItem` (0x006A6400, called by 0x0071F230): the first item of the ability whose tag matches
+        // without case, else the first item of the ability. The script command (0x0066B690) passes no template, so a tag with
+        // no such item is a slot not set (0x0071F2D7: no template, nothing).
+        let of_ability = |i: &&u32| {
+            world
+                .get(**i)
+                .is_some_and(|i| i.item.as_ref().is_some_and(|d| d.ability == ability))
+        };
+        let pack = world.backpack(o);
+        let found = pack
+            .iter()
+            .filter(of_ability)
+            .find(|&&i| world.get(i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
+            .or_else(|| pack.iter().find(of_ability))
+            .copied();
         match found {
             Some(i) => i,
             None => return,
@@ -127,7 +148,9 @@ pub fn set_quickslot(
     // The item's copies (none for an ability not an item's).
     let mut record = QuickSlot::ability(ability);
     if let Some(i) = (item != OBJECT_INVALID).then(|| world.get(item)).flatten() {
-        record.tag = i.tag.clone();
+        // The slot keeps the tag as given (the entry's string is the argument, 0x0071F458), which `has_quickslot_for` compares
+        // exactly; the template is the found item's (0x0071F2C0).
+        record.tag = tag.to_owned();
         record.template = i.resref.clone();
     }
     record.item = item;
@@ -142,12 +165,8 @@ pub fn set_quickslot(
         return;
     }
     let slot = if slot == -1 {
-        // Nothing if the ability (and item) is on the bar already, else the first free slot.
-        if bar
-            .slots
-            .iter()
-            .any(|(&(b, _), v)| b == current && (v.ability, v.item) == (ability, item))
-        {
+        // Nothing if the bar holds the ability (for that item's tag) already, else the first free slot.
+        if bar.has_quickslot_for(ability, tag) {
             return;
         }
         let from = if skill { 9 } else { 0 };
@@ -239,5 +258,30 @@ impl Functions<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bar already holding an ability does not take it again: for no item tag any slot of the ability counts, for a tag
+    /// only a slot of that tag does, and only the current bar is looked in (`CreatureAbilities::HasQuickslotFor`
+    /// 0x0062ACA0).
+    #[test]
+    fn a_bar_holding_the_ability_for_that_item_is_not_given_it_twice() {
+        let mut bar = Quickbar::default();
+        let mut potion = QuickSlot::ability(7);
+        potion.tag = "gen_im_potion".into();
+        bar.slots.insert((0, 3), potion);
+        bar.slots.insert((1, 0), QuickSlot::ability(9));
+        assert!(bar.has_quickslot_for(7, ""), "no tag: any slot of the ability");
+        assert!(bar.has_quickslot_for(7, "gen_im_potion"));
+        assert!(!bar.has_quickslot_for(7, "GEN_IM_POTION"), "the tag compare is exact");
+        assert!(
+            !bar.has_quickslot_for(7, "gen_im_other"),
+            "another item's slot is not this item's"
+        );
+        assert!(!bar.has_quickslot_for(9, ""), "the other bar is not the current one");
     }
 }

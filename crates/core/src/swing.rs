@@ -38,14 +38,105 @@ const AIM_CONE: f32 = 67.5;
 
 /// anim_combat's Attack v1 and Miss v1: the swings an attack plays, for a hit and a miss.
 pub const ATTACK_SWING: i32 = 107;
-/// The swings a creature is given clips for (level.rs).
-pub const SWINGS: [i32; 10] = [107, 106, 138, 139, 140, 102, 105, 182, 191, 192];
 
-/// The swings' rows and the weapon hands they are for (nosynccombatanims, table 104, which `CombatAnimTable::Load` 0x00A3B240
-/// reads into a key's rows by result, wield mask and target: here the table's rows as the swing's two pools; WeaponWield 1
-/// the main hand's, 2 the off hand's, as a dual wielder's "|Left" clips): the hits, then the misses.
-pub const HIT_ROWS: [(i32, u8); 6] = [(107, 1), (106, 1), (138, 1), (139, 2), (140, 2), (102, 2)];
-pub const MISS_ROWS: [(i32, u8); 4] = [(105, 1), (182, 1), (191, 2), (192, 2)];
+/// The combat animation table (`CombatAnimTable`, 0x00A3B240 `Load`; the swings' is table 104, `nosynccombatanims`): which
+/// animation rows an attack may play, by the hands that landed and its result. Each table row gives a WeaponWield, an
+/// AttackerResult and the AttackerAnimation (anim_combat's row) it plays.
+///
+/// The sub-action handler's `Initialize` (0x007AB8D0) hands `Load` (the call at 0x007ABC79) its column lists: the first
+/// list holds WeaponWield (0x1DE44006, built at 0x007ABC14), the second AttackerResult (0xE4D64BCE, built at 0x007ABBB7), the
+/// third is empty (TargetResult is never read). The swing (`CSSubActionHandler::Swing` 0x007A87C0) fills the vectors it gives
+/// `PickAnimation` the same way round: the hands' mask first (from `GetSwingResults` 0x006A40D0), the result second, the third
+/// empty (0x007A89CB to 0x007A8A0A). So the key's first field is the hands and its second the result, and the parameter names
+/// "result" and "wield" Ghidra gives `PickAnimation` and `Load` are the other way about.
+///
+/// The exe packs a key as `PackKey` 0x00A3A340 / `UnpackKey` 0x00A3A2E0 (fields as wide as `ComputeColumnWidths` 0x00A3AE10 and
+/// `GetColumnBitWidth` 0x00A3A260 find for each column's largest value, `SplitKey` 0x00A3AD20 taking a field back to its
+/// columns) and reads a row's columns by `ReadRowColumns` 0x00A3AEF0; each field has one column, so a row's value is compared
+/// with the key's directly, which is the same test.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CombatAnimTable {
+    rows: Vec<AnimRow>,
+}
+
+/// A row of the table 104: its columns as the table loader reads them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnimRow {
+    /// WeaponWield: the hands the row is for (1 main, 2 off, 0 none).
+    pub wield: u32,
+    /// AttackerResult: 1 a hit, 3 a miss, 9 a backstab, 4 a deathblow.
+    pub result: u32,
+    pub animation: i32,
+}
+
+/// The table `CombatAnimTable::Load` is given for the swings (`CSSubActionHandler::Initialize`: `push 0x68`).
+pub const SWING_TABLE: i32 = 104;
+
+impl CombatAnimTable {
+    /// The table as `Load` reads it: from the second row on (the first is "Invalid"), a row used only if its key columns read
+    /// (0x00A3AEF0), the animation being the AttackerAnimation of the row (read at the pick, 0x007A8A47).
+    pub fn load(data: &dyn crate::world::game::Data) -> Self {
+        let count = data.m2da_rows(SWING_TABLE, "").unwrap_or(0);
+        let rows = (1..count)
+            .filter_map(|index| {
+                let id = data.m2da_row_id(SWING_TABLE, index, "")?;
+                let column = |name: &str| data.m2da_int(SWING_TABLE, name, id, "");
+                Some(AnimRow {
+                    wield: u32::try_from(column("WeaponWield")?).ok()?,
+                    result: u32::try_from(column("AttackerResult")?).ok()?,
+                    animation: column("AttackerAnimation").unwrap_or(0),
+                })
+            })
+            .collect();
+        Self { rows }
+    }
+
+    /// The table of these rows.
+    pub fn new(rows: Vec<AnimRow>) -> Self {
+        Self { rows }
+    }
+
+    /// A key field's width in bits (`GetColumnBitWidth` 0x00A3A260: `log(max) / log(2) + 1` of the column's largest value).
+    fn width(&self, column: impl Fn(&AnimRow) -> u32) -> u32 {
+        let max = self.rows.iter().map(column).max().unwrap_or(0);
+        max.checked_ilog2().map_or(1, |l| l + 1)
+    }
+
+    /// The animations an attack may play when the `hands` that landed (`swing_hand_mask`: 1 the main hand, 2 the off hand, 3
+    /// both, and for every creature that does not dual wield) and its `result` (1 a hit, a critical folded into it, 3 a miss),
+    /// in the order the table's key lists hold them (`Load` files every row under each key it fits, the keys in the packed
+    /// order 0x00A3A340, the rows of a key in the table's order), as `PickAnimation` (0x00A3B0D0) looks them up. A row fits a key
+    /// when
+    /// - its hands are all among the key's (0x00A3B5F4: `row & key == row`), so a key of both hands takes the rows of either,
+    /// - its result is the key's, exactly (0x00A3B5FB).
+    ///
+    /// A value the key cannot hold (above its field's width) finds nothing.
+    pub fn animations_for(&self, hands: u32, result: u32) -> Vec<i32> {
+        let fits = |value: u32, width: u32| value >> width == 0;
+        if !fits(hands, self.width(|r| r.wield)) || !fits(result, self.width(|r| r.result)) {
+            return Vec::new();
+        }
+        let mut found: Vec<&AnimRow> = self
+            .rows
+            .iter()
+            .filter(|r| r.wield & hands == r.wield && r.result == result)
+            .collect();
+        found.sort_by_key(|r| (r.wield, r.result));
+        found.iter().map(|r| r.animation).collect()
+    }
+
+    /// The animations of the rows a swing's hit or miss can play (results 1 and 3), in the table's order: the clips a
+    /// creature is given for its swings.
+    pub fn swing_animations(&self) -> Vec<i32> {
+        let mut out = Vec::new();
+        for r in self.rows.iter().filter(|r| matches!(r.result, 1 | 3)) {
+            if !out.contains(&r.animation) {
+                out.push(r.animation);
+            }
+        }
+        out
+    }
+}
 
 /// A creature's attack command under way.
 pub struct AttackState {
@@ -363,6 +454,52 @@ pub fn plan_shot(
 
 #[cfg(test)]
 mod tests {
+    /// Table 104 as the install has it (nosynccombatanims): hit and miss rows, a backstab, a deathblow.
+    fn table_104() -> CombatAnimTable {
+        let row = |result, wield, animation| AnimRow {
+            wield,
+            result,
+            animation,
+        };
+        CombatAnimTable::new(vec![
+            row(1, 1, 107),
+            row(1, 1, 106),
+            row(1, 1, 138),
+            row(1, 2, 139),
+            row(1, 2, 140),
+            row(1, 2, 102),
+            row(3, 1, 105),
+            row(3, 1, 182),
+            row(3, 2, 191),
+            row(3, 2, 192),
+            row(9, 0, 2006),
+            row(4, 0, 0),
+        ])
+    }
+
+    /// A swing plays only rows of its result and of the hands that landed: a creature with one weapon (the hands asked for are
+    /// 3, `swing_hand_mask`) is given the table's rows of both hands for a hit, in table order, and for a miss the miss rows; a
+    /// dual wielder with one hand landing only that hand's rows; a backstab its own row (0x00A3B240 `Load`, 0x007A87C0 `Swing`).
+    #[test]
+    fn a_swing_is_given_the_rows_made_for_its_result_and_the_hands_that_landed() {
+        let t = table_104();
+        assert_eq!(
+            t.animations_for(3, 1),
+            [107, 106, 138, 139, 140, 102],
+            "a single-weapon hit"
+        );
+        assert_eq!(
+            t.animations_for(3, 3),
+            [105, 182, 191, 192],
+            "a single-weapon miss has no hit row among its rows"
+        );
+        assert_eq!(t.animations_for(1, 1), [107, 106, 138], "only the main hand landed");
+        assert_eq!(t.animations_for(2, 1), [139, 140, 102], "only the off hand landed");
+        assert_eq!(t.animations_for(0, 9), [2006], "a backstab");
+        assert!(t.animations_for(3, 16).is_empty(), "a result the key cannot hold");
+        assert_eq!(t.swing_animations(), [107, 106, 138, 139, 140, 102, 105, 182, 191, 192]);
+    }
+
     use super::*;
 
     #[test]
