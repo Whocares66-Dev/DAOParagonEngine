@@ -222,19 +222,29 @@ pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Op
         tattoo: whole(CreatureInt::Tattoo),
         head_rows,
         equipment: {
-            // What it wears now where the install can read the item (an add-in's items are enciphered), else
-            // what its template starts it in, slot by slot.
-            let mut worn: std::collections::BTreeMap<i32, LookItem> = file
+            let started: std::collections::BTreeMap<i32, LookItem> = file
                 .equipped()
                 .into_iter()
                 .filter_map(|e| Some((e.id as i32, LookItem::of_template(e.id as i32, e.template?))))
                 .collect();
-            for item in equipment {
-                if item.template.is_empty() || install.read(&format!("{}.uti", item.template)).is_ok() {
-                    worn.insert(item.slot, item);
+            // What it wears now, and nothing else: the appearance is rebuilt from the equipment alone
+            // (RebuildAppearanceFromEquipment 0x006C1BF0, each slot SetSlotFromItem 0x00748DA0), so a slot the creature has
+            // no item in is bare whatever its template starts it in (Daveth's offhand dagger, which took the appearance's
+            // slot 4 from the quiver of his made ammunition, #423). Where the install cannot read an item (an add-in's
+            // are enciphered) its slot's template item stands in. With no equipment given it is the template's own.
+            if equipment.is_empty() {
+                started.into_values().collect()
+            } else {
+                let mut worn = std::collections::BTreeMap::new();
+                for item in equipment {
+                    if item.template.is_empty() || install.read(&format!("{}.uti", item.template)).is_ok() {
+                        worn.insert(item.slot, item);
+                    } else if let Some(own) = started.get(&item.slot) {
+                        worn.insert(item.slot, own.clone());
+                    }
                 }
+                worn.into_values().collect()
             }
-            worn.into_values().collect()
         },
     })
 }
@@ -576,6 +586,30 @@ mod tests {
             worn.iter().map(|i| i.template.as_str()).collect::<Vec<_>>(),
             ["gen_im_sword"]
         );
+    }
+
+    /// A loaded archer is drawn in what it wears and nothing of its template's beside: Daveth's template starts him with an
+    /// offhand dagger, which would take the appearance's slot 4 from the quiver of the ammunition made for his bow (#423).
+    #[test]
+    fn a_look_is_the_equipment_not_the_templates_beside_it() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let template = template_look(&install, "pre100cr_daveth", Vec::new()).expect("his template");
+        assert!(
+            template.equipment.iter().any(|i| i.slot == 1),
+            "the template's own offhand"
+        );
+        let worn = vec![
+            LookItem::of_template(0, "gen_im_wep_rng_lbw_lbw"),
+            LookItem {
+                base_item: 27,
+                ..LookItem::of_template(2, "")
+            },
+        ];
+        let look = template_look(&install, "pre100cr_daveth", worn).expect("his look");
+        let slots: Vec<i32> = look.equipment.iter().map(|i| i.slot).collect();
+        assert_eq!(slots, vec![0, 2]);
     }
 
     #[test]
