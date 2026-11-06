@@ -2148,9 +2148,18 @@ impl Host for Hook {
                 }
                 None
             }
-            // `GuiFSCommand::SetCursor` (0x0051C420) only writes the movie's +0xE4, which nothing in GuiMovie's code reads
-            // (0x00510000-0x00526000: its constructor, destructor and this): as good as nothing. The rest: nothing yet.
-            "SetCursor" | "MoveToFront" | "AdvanceFrame" | "SetTimeScale" | "Warning" => None,
+            // `GuiFSCommand::SetCursor` (0x0051C420) writes the movie's cursor (+0xE4), which `ScaleformManager::Update`
+            // (0x00516760) gives the interface's default cursor each frame (cursor.rs `interface_default`).
+            "SetCursor" => {
+                self.tree
+                    .lock()
+                    .unwrap()
+                    .cursors
+                    .insert(self.movie.clone(), args.to_owned());
+                None
+            }
+            // The rest: nothing yet.
+            "MoveToFront" | "AdvanceFrame" | "SetTimeScale" | "Warning" => None,
             _ => {
                 self.log(format!("fscommand {name} {args}"));
                 None
@@ -3050,6 +3059,22 @@ fn drive(
     drop(lending);
     // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
     pointer_over.over = movies.0.iter().any(|m| m.over && m.gui.is_some());
+    // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the pointer's.
+    {
+        let t = tree.0.lock().unwrap();
+        let cursor_of = |m: &Movie| t.cursors.get(&m.name).map_or("standard", String::as_str).to_owned();
+        let live = |m: &&Movie| m.gui.is_some();
+        let capture = movies
+            .0
+            .iter()
+            .filter(live)
+            .find(|m| m.held.iter().any(|h| *h))
+            .map(cursor_of);
+        let topmost = movies.0.iter().filter(live).rfind(|m| m.over).map(cursor_of);
+        // Dragging between movies (`GUI.Dragging`, StartDraggingMessage 0x0060F3D0) is not played yet: false.
+        let kept = std::mem::take(&mut pointer_over.cursor);
+        pointer_over.cursor = crate::input::cursor::interface_default(pointer_over.over, capture, topmost, false, kept);
+    }
     pointer_over.targeted_player = tree
         .0
         .lock()

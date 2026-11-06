@@ -252,6 +252,9 @@ pub struct Tree {
     pub slots: Vec<Slot>,
     /// What the interface itself wrote (`SetValue`), by path.
     pub written: HashMap<String, String>,
+    /// Each movie's cursor, as its `SetCursor` fscommand last wrote it (`GuiFSCommand::SetCursor` 0x0051C420: the movie's
+    /// +0xE4); a movie not yet heard from has the constructor's "standard" (0x0051A040).
+    pub cursors: HashMap<String, String>,
     /// The window's size, which the game's video options hold.
     pub resolution: (u32, u32),
     /// The characters a text field takes none of, as `FilterKeyboardInput` set them.

@@ -63,6 +63,9 @@ impl GuiTaken {
 pub struct PointerOverGui {
     pub over: bool,
     pub targeted_player: Option<u32>,
+    /// The interface's default cursor (`GUISystem` +0x104, set each frame by `ScaleformManager::Update` 0x00516760;
+    /// cursor.rs `interface_default`); empty until the interface has set one, which reads as "standard".
+    pub cursor: String,
 }
 
 /// Present when the game's own HUD movies are played: the placeholder below is not drawn.

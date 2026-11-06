@@ -7,14 +7,19 @@
 //! - **The set** (`PlatformWin32` slot 15, 0x00415490, reached through `GUISystem` slot 0x110, 0x00523960): the name
 //!   given, ".cur" put on, its handle from the map, `SetCursor` only when it differs from the last; nothing while the
 //!   orbit holds the cursor (+0x5A, camera.rs). An empty name is the interface's own cursor, `GUISystem` +0x104, which
-//!   its constructor makes "standard" (0x00524379) and nothing else was found writing.
+//!   its constructor makes "standard" (0x00524379) and `ScaleformManager::Update` (0x00516760) writes each frame through
+//!   slot 0x114 (`SetDefaultCursorName` 0x005239B0, `DragonAgeGUISystem`'s 0x0060BBC0): [`interface_default`].
+//! - **The modes' own**: the base `GameMode::UpdateCursorShape` (0x00694800: the loading, GUI, character creation, party
+//!   picker, fixed, fly-camera, dead and start-menu modes) asks for the empty name; a conversation, a cutscene and a movie
+//!   (0x0068CD50) have the idle cursor ([`Idle`], 0x00694880).
 //! - **The choice**, each frame (`GameModeExplore` slot 0x70, 0x0070F600, which `GameModeCombat` inherits), over what
 //!   `UpdateCursor` (0x0070F270) left (controls.rs `UnderCursor`):
 //!   1. The middle button held (input 0x10 `CameraPanMode`) with the camera controller's slot 0x44 true
 //!      (`CameraControllerExplore` 0x0076EF50: its +0x20 is 1): "panning" when its slot 0x48 (0x0076EF60: its +0x70,
 //!      +0x74 not both 0x80000000) is true, else "panning1".
-//!   2. The pointer over the interface with no cursor object: "" (the interface's, "standard"), or
-//!      "standard_targeting" while an ability is aimed.
+//!   2. The pointer over the interface with no cursor object: "" (the interface's default cursor, [`interface_default`]:
+//!      what the movie under the pointer asked for through its `SetCursor` fscommand), or "standard_targeting" while an
+//!      ability is aimed. A portrait's party member is a cursor object, so it takes branch 4, not the movie's.
 //!   3. The select button held (input 0x4B `Pre_Selection`, bound to button 0xC at 0x006E6344): "standard_pressed".
 //!   4. An object: 0x0070CDA0's name for it (below).
 //!   5. The ground: "invalid_move" where none was met or it cannot be walked to; else "standard", or
@@ -36,8 +41,9 @@
 //! Input 0x32 (`ShowSecondaryInteraction`) is Shift alone (bound at 0x006E6B6C, input/tables.rs). INFERRED (#169): the
 //! party's flags bit 4, the creature's +0xC94 and +0x4F8 taken as clear; 0x0071BEC0 taken as "has the ability" and
 //! 0x007613A0 as "a backpack item of that tag"; the controller's +0x20 == 1 taken as the tactical view and the slot
-//! 0x48 as the middle button's grab being under way (camera.rs); outside the explore and combat modes (a
-//! conversation, a screen, the start menu) "standard". Not ported: the other modes' own cursor choices.
+//! 0x48 as the middle button's grab being under way (camera.rs); the hit list's topmost movie taken as the last of the
+//! movies drawn that the pointer is over (`over`, ui/gui.rs), the capture as one holding a button; the interface's
+//! `GUI.Dragging` (hand2) never set, the engine's external drag (StartDraggingMessage 0x0060F3D0) not being played.
 
 use crate::input::controls::{KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, UnderCursor};
 use crate::scripting::ScriptWorld;
@@ -45,6 +51,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
+use paragon_core::GameMode;
 use std::collections::HashMap;
 
 /// The names `LoadCursors` (0x004158C0) loads, in its order (the strings at 0x00AE0218..0x00AE0540).
@@ -258,12 +265,94 @@ fn read_cur(b: &[u8]) -> Option<(Vec<u8>, (u32, u32), (u16, u16))> {
     Some((rgba, (width, height), hotspot))
 }
 
+/// What `GUISystem::SetCursor` (0x00523960) is given: a name, or the empty name, which is the interface's default cursor.
+#[derive(Debug, PartialEq, Eq)]
+enum Request {
+    Name(String),
+    Interface,
+}
+
+/// The interface's default cursor (`GUISystem` +0x104), as `ScaleformManager::Update` (0x00516760) sets it each frame through
+/// the GUI system's slot 0x114 (`DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0):
+/// - with the pointer over no movie and no movie holding a button (`MouseOverInterface` 0x00511420): "standard";
+/// - else the cursor its capture movie (the one that took a press, +0xA0) last asked for through `SetCursor` (0x0051C420),
+///   or, where there is none, that of the topmost movie under the pointer (the back of the manager's hit list, +0x80);
+///   with neither, the last one stays;
+/// - while the interface is dragging (`GUI.Dragging`, the attribute at +0x194) whatever is asked is "hand2".
+///
+/// So a movie's own rollover cursor (the quickbar's "Hand", a text field's "ibeam") reaches the screen only where a mode asks
+/// for the empty name: over the interface in explore and combat ([`early`]), and always in the modes of the base `GameMode`.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface's (ui/gui.rs)
+pub fn interface_default(
+    under: bool,
+    capture: Option<String>,
+    topmost: Option<String>,
+    dragging: bool,
+    kept: String,
+) -> String {
+    let asked = if under || capture.is_some() {
+        capture.or(topmost).unwrap_or(kept)
+    } else {
+        STANDARD.to_owned()
+    };
+    if dragging { "hand2".to_owned() } else { asked }
+}
+
+/// What the explore mode answers before it looks at an object (0x0070F600's first two branches).
+#[derive(Debug, PartialEq, Eq)]
+enum Early {
+    Name(&'static str),
+    Interface,
+    /// The pick decides.
+    Pick,
+}
+
+/// `panning` is the middle button's pan with the tactical camera: whether the grab is under way. `over` and `object` are the
+/// pointer over the interface and the cursor object (+0xCC, a portrait's party member or the pick's creature) set.
+fn early(panning: Option<bool>, over: bool, object: bool, aiming: bool) -> Early {
+    if let Some(grabbing) = panning {
+        return Early::Name(if grabbing { "panning" } else { "panning1" });
+    }
+    if over && !object {
+        return if aiming {
+            Early::Name("standard_targeting")
+        } else {
+            Early::Interface
+        };
+    }
+    Early::Pick
+}
+
+/// `GameMode::UpdateIdleCursor` (0x00694880), the cursor of a conversation, a cutscene and a movie (their slot 0x70 is
+/// `GameModeDialog`'s 0x0068CD50): "standard" on each frame the pointer is not where it was, "hidden_cursor" each frame
+/// once it has not moved for over 3 s, set directly, not through the interface's default.
+#[derive(Default)]
+struct Idle {
+    at: Option<(i32, i32)>,
+    still: f32,
+}
+
+impl Idle {
+    fn step(&mut self, at: (i32, i32), dt: f32) -> Option<&'static str> {
+        let moved = self.at != Some(at);
+        self.at = Some(at);
+        if moved {
+            self.still = 0.0;
+            return Some(STANDARD);
+        }
+        self.still += dt;
+        (self.still > 3.0).then_some("hidden_cursor")
+    }
+}
+
 /// The frame's cursor (0x0070F600) set on the window when it changes (0x00415490 sets it only then too).
 #[allow(clippy::too_many_arguments)]
 fn choose(
     mut commands: Commands,
     mut cursors: ResMut<Cursors>,
-    windows: Query<Entity, With<PrimaryWindow>>,
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    time: Res<Time>,
+    mut idle: Local<Idle>,
     under: Res<UnderCursor>,
     over: Res<crate::ui::hud::PointerOverGui>,
     buttons: Res<crate::input::controls::MouseButtons>,
@@ -277,47 +366,64 @@ fn choose(
     targeting: Res<crate::input::aim::AbilityTargeting>,
 ) {
     let w = &world.0;
-    // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
-    let name = if !w.interface.game_mode.is_explore_or_combat() {
-        STANDARD.to_owned()
-    } else if mouse.pressed(MouseButton::Middle) && camera.as_ref().is_some_and(|c| c.is_on() && c.tactical()) {
-        if camera.as_ref().is_some_and(|c| c.grabbing()) {
-            "panning".to_owned()
-        } else {
-            "panning1".to_owned()
-        }
-    } else if over.over && !matches!(*under, UnderCursor::Object(_)) {
-        if targeting.aiming() {
-            "standard_targeting".to_owned()
-        } else {
-            STANDARD.to_owned()
-        }
-    } else if let Some(aim) = targeting.aim.as_ref() {
-        let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-        crate::input::aim::cursor_name(w, aim, &under, portrait, mouse.pressed(buttons.select))
-    } else if mouse.pressed(buttons.select) {
-        "standard_pressed".to_owned()
+    // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
+    let request: Option<Request> = if w.interface.game_mode.is_explore_or_combat() {
+        // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
+        let panning = (mouse.pressed(MouseButton::Middle)
+            && camera.as_ref().is_some_and(|c| c.is_on() && c.tactical()))
+        .then(|| camera.as_ref().is_some_and(|c| c.grabbing()));
+        let object = matches!(*under, UnderCursor::Object(_));
+        Some(match early(panning, over.over, object, targeting.aiming()) {
+            Early::Name(name) => Request::Name(name.to_owned()),
+            Early::Interface => Request::Interface,
+            Early::Pick => Request::Name(if let Some(aim) = targeting.aim.as_ref() {
+                let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
+                crate::input::aim::cursor_name(w, aim, &under, portrait, mouse.pressed(buttons.select))
+            } else if mouse.pressed(buttons.select) {
+                "standard_pressed".to_owned()
+            } else {
+                match *under {
+                    UnderCursor::Object(id) => {
+                        let secondary = inputs.down(crate::input::NumberedInput::ShowSecondaryInteraction);
+                        let dialog = dialogs.iter().any(|o| o.0 == id);
+                        let name = object_cursor(w, &install.0, id, secondary, dialog);
+                        if name != STANDARD && mouse.pressed(buttons.act) {
+                            format!("{name}_pressed")
+                        } else {
+                            name
+                        }
+                    }
+                    UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
+                        if orbit.armed() {
+                            "standard_pressed".to_owned()
+                        } else {
+                            STANDARD.to_owned()
+                        }
+                    }
+                    _ => "invalid_move".to_owned(),
+                }
+            }),
+        })
+    } else if matches!(
+        w.interface.game_mode,
+        GameMode::Dialog | GameMode::Cutscene | GameMode::Movie
+    ) {
+        // 0x0068CD50: the idle cursor, set directly.
+        let at = windows
+            .iter()
+            .find_map(|(_, window)| window.physical_cursor_position())
+            .map_or((0, 0), |p| (p.x as i32, p.y as i32));
+        idle.step(at, time.delta_secs())
+            .map(|name| Request::Name(name.to_owned()))
     } else {
-        match *under {
-            UnderCursor::Object(id) => {
-                let secondary = inputs.down(crate::input::NumberedInput::ShowSecondaryInteraction);
-                let dialog = dialogs.iter().any(|o| o.0 == id);
-                let name = object_cursor(w, &install.0, id, secondary, dialog);
-                if name != STANDARD && mouse.pressed(buttons.act) {
-                    format!("{name}_pressed")
-                } else {
-                    name
-                }
-            }
-            UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
-                if orbit.armed() {
-                    "standard_pressed".to_owned()
-                } else {
-                    STANDARD.to_owned()
-                }
-            }
-            _ => "invalid_move".to_owned(),
-        }
+        // `GameMode::UpdateCursorShape` (0x00694800), the other modes': the empty name.
+        Some(Request::Interface)
+    };
+    let Some(request) = request else { return };
+    let name = match request {
+        Request::Name(name) => name,
+        Request::Interface if over.cursor.is_empty() => STANDARD.to_owned(),
+        Request::Interface => over.cursor.clone(),
     };
     if name == cursors.current {
         return;
@@ -328,7 +434,7 @@ fn choose(
     };
     debug!("cursor {name}");
     cursors.current = name;
-    for window in &windows {
+    for (window, _) in &windows {
         commands
             .entity(window)
             .insert(CursorIcon::Custom(CustomCursor::Image(image.clone())));
@@ -410,6 +516,68 @@ fn can_do(w: &paragon_core::World, placeable: &paragon_core::Object, action: i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn s(v: &str) -> String {
+        v.to_owned()
+    }
+
+    /// A movie's own rollover cursor (the quickbar's hand) is what the pointer shows over it: the explore mode asks for the
+    /// interface's default there (0x0070F600), and `ScaleformManager::Update` (0x00516760) makes that default the topmost
+    /// movie's cursor, the capture movie's while a button is held, and "standard" where no movie is under the pointer.
+    #[test]
+    fn a_movies_rollover_cursor_shows_over_the_interface_and_nowhere_else() {
+        assert_eq!(early(None, true, false, false), Early::Interface);
+        let hand = || Some(s("Hand"));
+        assert_eq!(interface_default(true, None, hand(), false, s("standard")), "Hand");
+        // The pointer left every movie: the movie's last request is no longer shown.
+        assert_eq!(interface_default(false, None, None, false, s("Hand")), "standard");
+        // A press taken by a movie keeps that movie's cursor wherever the pointer goes, and over the topmost one.
+        assert_eq!(
+            interface_default(true, Some(s("panning_h")), hand(), false, s("standard")),
+            "panning_h"
+        );
+        assert_eq!(
+            interface_default(false, Some(s("panning_h")), None, false, s("standard")),
+            "panning_h"
+        );
+        // Under the pointer, with no movie of a hit list to ask: the last default stays.
+        assert_eq!(interface_default(true, None, None, false, s("ibeam")), "ibeam");
+    }
+
+    /// While the interface drags something, every default it is given is the closed hand (`DragonAgeGUISystem`
+    /// 0x0060BBC0).
+    #[test]
+    fn a_drag_in_the_interface_shows_the_closed_hand() {
+        assert_eq!(
+            interface_default(true, None, Some(s("Hand")), true, s("standard")),
+            "hand2"
+        );
+        assert_eq!(interface_default(false, None, None, true, s("standard")), "hand2");
+    }
+
+    /// What outranks the interface's cursor in the explore mode: the middle button's pan, then an ability being aimed; and
+    /// a cursor object (a party member under a portrait) sends the choice to the object's own cursor, not the movie's.
+    #[test]
+    fn the_pan_the_aim_and_a_portrait_outrank_the_interface_cursor() {
+        assert_eq!(early(Some(true), true, false, true), Early::Name("panning"));
+        assert_eq!(early(Some(false), false, false, false), Early::Name("panning1"));
+        assert_eq!(early(None, true, false, true), Early::Name("standard_targeting"));
+        assert_eq!(early(None, true, true, false), Early::Pick);
+        assert_eq!(early(None, false, false, false), Early::Pick);
+    }
+
+    /// A conversation hides the cursor when it has not moved for three seconds, and shows it on the next move
+    /// (`GameMode::UpdateIdleCursor` 0x00694880).
+    #[test]
+    fn a_still_pointer_in_a_conversation_is_hidden_after_three_seconds() {
+        let mut idle = Idle::default();
+        assert_eq!(idle.step((5, 5), 0.1), Some("standard"));
+        assert_eq!(idle.step((5, 5), 1.0), None);
+        assert_eq!(idle.step((5, 5), 1.0), None);
+        assert_eq!(idle.step((5, 5), 1.5), Some("hidden_cursor"));
+        assert_eq!(idle.step((6, 5), 0.1), Some("standard"));
+        assert_eq!(idle.step((6, 5), 0.1), None);
+    }
 
     /// A 2 x 2 8-bit cursor: palette black and white, the top-left pixel masked, hotspot (1, 0).
     #[test]

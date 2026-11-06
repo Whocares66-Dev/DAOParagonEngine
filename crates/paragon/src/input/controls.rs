@@ -1158,6 +1158,20 @@ fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
 mod tests {
     use super::*;
 
+    /// Over another member's portrait the cursor is the "converse" one and over the controlled creature's own it is
+    /// "standard": the primary action on a member of the party is a talk (3) and on the controlled creature none (0)
+    /// (`GetPrimaryActionKind` 0x0070CAD0), and cursor.rs names 3 "converse" and 0 "standard" (0x0070CDA0).
+    #[test]
+    fn another_member_is_talked_to_and_the_controlled_creature_is_not() {
+        let mut w = paragon_core::World::default();
+        let hero = w.hero();
+        let member = w.add(paragon_core::ObjectType::Creature, "member", "", w.module(), [0.0; 3]);
+        paragon_core::set_follower_state(&mut w, member, 1);
+        assert_eq!(paragon_core::controlled(&w), hero);
+        assert!(talks(&w, member, false));
+        assert!(!talks(&w, hero, false));
+    }
+
     #[test]
     fn a_ray_meets_a_body_and_misses_beside_it() {
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
