@@ -276,10 +276,13 @@ impl Stage {
         let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
         let numbers: Vec<f32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
         match name {
+            // HandleMessage_SetCameraPresetMessage (0x007B49B0) is `UpdateCamera(preset)` and nothing else.
             "SetCameraPreset" => {
                 self.preset = numbers.first().map_or(0.0, |n| *n) as u8;
                 self.recamera = true;
             }
+            // The handlers 0x007B2310 and 0x007B23A0 turn the orientation by the frame's time x 25 x 0.001 about the vertical, the
+            // right one's angle negated, and SetOrientation (0x007B22A0) gives it to the figure's node.
             "RotatePaperdollLeft" => self.yaw -= TURN_SPEED * dt,
             "RotatePaperdollRight" => self.yaw += TURN_SPEED * dt,
             // The movie sends the mouse's change times -0.8; the engine turns by its negation about the vertical.
@@ -289,7 +292,8 @@ impl Stage {
                 let pitch = numbers.get(1).copied().unwrap_or(0.0);
                 self.camera.rotate(self.preset, pitch);
             }
-            // The figure's portrait is made when the figure is (gui_portrait.rs); nothing to do.
+            // The figure's portrait is made when the figure is (portrait.rs, which photographs a figure made again): the
+            // engine's handler (0x007BC6C0) hands the figure's head morph to UpdatePortrait and nothing else.
             "UpdatePortrait" => {}
             _ => return false,
         }
@@ -486,7 +490,14 @@ fn tell_tree(
     let mut tree = tree.0.lock().unwrap();
     tree.paperdoll.camera_mode = i32::from(stage.preset);
     tree.paperdoll.portrait = names.0.get(&crate::ui::portrait::PAPERDOLL).cloned();
-    tree.paperdoll.tint = *tint.get_or_insert_with(|| crate::ui::portrait::tint_of(&install.0, "paperdoll"));
+    // The backdrop's frame is the paper creature's PortraitTint, which the Background slider (0x38) writes
+    // (SetPortraitBackground 0x007FF450, read back by 0x007FE9A0).
+    let own = *tint.get_or_insert_with(|| crate::ui::portrait::tint_of(&install.0, "paperdoll"));
+    let moved = crate::ui::portrait::paper_moves(&tree);
+    let mut pose = crate::ui::portrait::Pose::DEFAULT;
+    pose.tint = own;
+    crate::ui::portrait::apply_moves(&mut pose, &moved);
+    tree.paperdoll.tint = pose.tint;
 }
 
 /// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the rig's

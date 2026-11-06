@@ -284,6 +284,59 @@ fn row_of(
     )
 }
 
+/// The paper creature's portrait settings the appearance page's portrait sliders have moved (0x32 to 0x39): the values the
+/// movie wrote, as `GUIPaperdoll::SetPortrait*` store them in the creature's +0x598 record (LookUpDown 0x007FF310, TurnLeftRight
+/// 0x007FF350, CameraDistance 0x007FF390, MoveLeftRight 0x007FF3D0, MoveUpDown 0x007FF410, Background 0x007FF450, Expression
+/// 0x007FF4E0), each ending in `CCCreature::RenderPortrait`. Not done: the Background setter also writes the party hero's own
+/// record (0x007FF450), so the hero's portrait takes the backdrop chosen.
+pub(crate) fn paper_moves(tree: &Tree) -> Vec<(u8, f32)> {
+    crate::ui::appearance::moved(&tree.appearance.sliders, &tree.written)
+        .into_iter()
+        .filter(|(id, _)| (0x32..=0x39).contains(id))
+        .collect()
+}
+
+/// The record's fields the sliders write, as the setters and getters have them (0x007FE900 to 0x007FE9C0): the pitch (Look Up /
+/// Down, +0x58), the turn (+0x5C), the camera's distance (+0x60), the move left / right (+0x64, which Render gives the camera
+/// the other way: `x`), the move up / down (+0x68, `z`), the backdrop (+0x6C, `PortraitTint`) and the expression (+0x7C).
+pub(crate) fn apply_moves(pose: &mut Pose, moves: &[(u8, f32)]) {
+    for &(id, v) in moves {
+        match id {
+            0x32 => pose.pitch = v,
+            0x33 => pose.rotation = v,
+            0x34 => pose.distance = v,
+            0x35 => pose.x = -v,
+            0x36 => pose.z = v,
+            0x38 => pose.tint = v.round() as i32,
+            0x39 => pose.expression = v,
+            _ => {}
+        }
+    }
+}
+
+/// The camera the paper creature begins with: the Default row's, which CharGenStartAppearanceScene (0x00739D20) copies into its
+/// +0x598 record (0x00739FDB to 0x0073A042), and so the portrait sliders' first values (their getters, 0x007FE900 to 0x007FE9C0,
+/// read the record).
+pub(crate) fn paper_default(install: &daolib_sys::Index) -> Pose {
+    row_of(install, "paperdoll", 0, None).0
+}
+
+/// A portrait slider's value as the record holds it, the inverse of [`apply_moves`]: the getters 0x007FE900 (pitch), 0x007FE920
+/// (turn), 0x007FE940 (distance), 0x007FE960 (left / right), 0x007FE980 (up / down), 0x007FE9A0 (background), 0x007FE9C0
+/// (expression).
+pub(crate) fn slider_value(pose: &Pose, id: u8) -> Option<f32> {
+    Some(match id {
+        0x32 => pose.pitch,
+        0x33 => pose.rotation,
+        0x34 => pose.distance,
+        0x35 => -pose.x,
+        0x36 => pose.z,
+        0x38 => pose.tint as f32,
+        0x39 => pose.expression,
+        _ => return None,
+    })
+}
+
 /// The party's members that have no portrait yet are asked for, in the party's order.
 fn ask(
     tree: Res<crate::ui::gui::SharedTree>,
@@ -297,6 +350,7 @@ fn ask(
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
     mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize)>>,
+    mut last_moves: Local<Vec<(u8, f32)>>,
 ) {
     // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
     // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the creature
@@ -348,6 +402,13 @@ fn ask(
     if paper.iter().next().is_some() && tree.0.lock().unwrap().front_end == 1 {
         members.push((PAPERDOLL, "paperdoll".into()));
     }
+    // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in
+    // CCCreature::RenderPortrait).
+    let moves = paper_moves(&tree.0.lock().unwrap());
+    if *last_moves != moves {
+        *last_moves = moves;
+        studio.asked.remove(&PAPERDOLL);
+    }
     for (id, tag) in members {
         if studio.asked.contains(&id) {
             continue;
@@ -393,6 +454,7 @@ struct Figures<'w, 's> {
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     loaded: Option<Res<'w, crate::save::savegame::LoadedGame>>,
     rig: Option<Res<'w, PortraitRig>>,
+    tree: Res<'w, crate::ui::gui::SharedTree>,
 }
 
 /// The studio: one portrait at a time, a camera until the figure is drawn, then the readback.
@@ -445,6 +507,7 @@ fn make(
         standards,
         loaded,
         rig,
+        tree,
     } = figures;
     let Some(rig) = rig.as_deref() else {
         return;
@@ -583,7 +646,10 @@ fn make(
     }
     let (tag, appearance, female) = who(member);
     let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
-    let (pose, _) = row_of(&install.0, &tag, appearance, record);
+    let (mut pose, _) = row_of(&install.0, &tag, appearance, record);
+    if member == PAPERDOLL {
+        apply_moves(&mut pose, &paper_moves(&tree.0.lock().unwrap()));
+    }
     // The figure's looks, without the weapons and the helmet (0x007F4440: the appearance's slots 3, 4 and 5, which the
     // inventory's MAIN, OFFHAND, RANGEDAMMO and HEAD fill).
     let (file, look) = sitter_look(&install.0, &world.0, member, paper.iter().next().map(|(_, p)| p));
@@ -949,4 +1015,38 @@ pub(crate) fn aim(
             )
         }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The appearance page's portrait sliders write the paper creature's portrait settings (SetPortrait*, 0x007FF310 to
+    /// 0x007FF4E0): a slider moved changes its own field of the camera and no other, and the sideways one reaches the camera
+    /// the other way (Render, 0x007F46E0).
+    #[test]
+    fn a_portrait_slider_moves_its_own_field() {
+        let before = Pose::DEFAULT;
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x34, 0.7), (0x35, 0.01), (0x38, 4.0)]);
+        assert_eq!(pose.distance, 0.7);
+        assert_eq!(pose.x, -0.01);
+        assert_eq!(pose.tint, 4);
+        for id in [0x32, 0x33, 0x34, 0x35, 0x36, 0x38, 0x39] {
+            assert!(slider_value(&pose, id).is_some());
+        }
+        assert_eq!(
+            slider_value(&pose, 0x35),
+            Some(0.01),
+            "a slider reads back what it was given"
+        );
+        assert_eq!(
+            (pose.pitch, pose.rotation, pose.z, pose.expression),
+            (before.pitch, before.rotation, before.z, before.expression)
+        );
+        // A head slider's id is not a portrait one.
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x22, 3.0), (0x37, 3.0)]);
+        assert_eq!(pose.distance, before.distance);
+    }
 }

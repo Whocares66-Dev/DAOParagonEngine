@@ -902,14 +902,16 @@ impl Tree {
                 ["CameraMode"] => Some(self.paperdoll.camera_mode.to_string()),
                 ["PaperCreature", "Portrait"] => self.paperdoll.portrait.clone(),
                 ["PaperCreature", "PortraitProperties", "PortraitTint"] => Some(self.paperdoll.tint.to_string()),
-                // Whether the head has a tattoo (the dwarf commoner's prompt, AppearanceSoundSetScene.as:540): the Tattoo
-                // slider's value, as the movie left it, 1 or more (inferred: the engine's getter is not read; the game
-                // answered 0 for a new hero).
+                // Whether the head has a tattoo (the dwarf commoner's prompt, AppearanceSoundSetScene.as:540): the token
+                // SetTattoo (0x008039B0) writes, `value != 0` (RegisterTokens 0x007BD030 gives it the paperdoll's +0x154);
+                // here the Tattoo slider's value as the movie left it, which is what the setter was given. The engine's
+                // value is the last call's, and the editor's reset (0x00808040) does not clear it (inferred: that the
+                // origin's first tattoo, a call of 1.0, is the same as the slider's first value).
                 ["HasTattoo"] => {
                     let at = self.appearance.sliders.iter().position(|s| s.id == 0x22)?;
                     let path = format!("GUICharGen.AppearanceSliders.{at}.Value");
                     let value = self.written.get(&path).and_then(|v| v.parse::<f32>().ok());
-                    Some(u8::from(value.unwrap_or(self.appearance.sliders[at].value) >= 1.0).to_string())
+                    Some(u8::from(value.unwrap_or(self.appearance.sliders[at].value) != 0.0).to_string())
                 }
                 _ => None,
             },

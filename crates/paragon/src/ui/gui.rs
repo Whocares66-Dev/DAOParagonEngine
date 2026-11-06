@@ -3338,6 +3338,15 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
         ),
         beard: false,
     };
+    // The portrait sliders read the paper creature's portrait record, which the appearance scene's start filled from the
+    // Default row (0x00739D20, getters 0x007FE900 to 0x007FE9C0).
+    let pose = crate::ui::portrait::paper_default(install);
+    for s in &mut tree.appearance.sliders {
+        if let Some(v) = crate::ui::portrait::slider_value(&pose, s.id) {
+            s.value = v;
+            s.stored = v;
+        }
+    }
     tree.written
         .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
     state.head_made = None;
@@ -3352,21 +3361,7 @@ fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talk
         return;
     }
     // The sliders the movie has moved, with their values.
-    let moved = |t: &Tree| -> Vec<(u8, f32)> {
-        t.appearance
-            .sliders
-            .iter()
-            .enumerate()
-            .filter_map(|(at, s)| {
-                let v = t
-                    .written
-                    .get(&format!("GUICharGen.AppearanceSliders.{at}.Value"))?
-                    .parse::<f32>()
-                    .ok()?;
-                ((v - s.value).abs() > 1e-4).then_some((s.id, v))
-            })
-            .collect()
-    };
+    let moved = |t: &Tree| crate::ui::appearance::moved(&t.appearance.sliders, &t.written);
     let mut now = moved(&t);
     if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
         state.preset_at = at.round().max(0.0) as usize;
@@ -3382,8 +3377,8 @@ fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talk
     let head = crate::ui::appearance::HeadOf {
         config,
         race: state.race,
-        gender,
         background: state.background,
+        gender,
         preset: &state.preset,
         loaded: &state.loaded,
         sliders: &t.appearance.sliders,

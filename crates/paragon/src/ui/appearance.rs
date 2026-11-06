@@ -213,9 +213,8 @@ pub fn sliders(
 }
 
 /// A list slider's first value: the head preset's where it says it, as 0x00805F20 reads them back (an entry's place in its
-/// list), else the game's first value (the portrait's distance 0.6, a tattoo's intensity 1, the backdrop 0) or 0. Inferred:
-/// the portrait sliders' getters (on the paper creature's portrait settings) are not read; these are the values the game
-/// showed for a new hero.
+/// list), else the game's first value (a tattoo's intensity 1) or 0. The portrait sliders' (0x32 to 0x39) are the paper
+/// creature's portrait record's, given by the caller (`portrait::paper_default`).
 fn first_value(config: &MorphConfig, rg: u8, id: u8, preset: Option<&Morph>, tattoos: &[TattooEntry]) -> f32 {
     // An entry's place in a list, by its name without case or extension.
     let place = |kind: &str, name: &str| -> f32 {
@@ -281,10 +280,25 @@ fn first_value(config: &MorphConfig, rg: u8, id: u8, preset: Option<&Morph>, tat
             .map_or(0.0, |p| p as f32)
         }
         0x24 => 1.0,
-        0x34 => 0.6,
         _ => 0.0,
     }
 }
+/// The sliders the movie has moved, with their values: those whose written value (`GUICharGen.AppearanceSliders.<n>.Value`)
+/// differs from the one they were built with.
+pub fn moved(sliders: &[Slider], written: &std::collections::HashMap<String, String>) -> Vec<(u8, f32)> {
+    sliders
+        .iter()
+        .enumerate()
+        .filter_map(|(at, s)| {
+            let v = written
+                .get(&format!("GUICharGen.AppearanceSliders.{at}.Value"))?
+                .parse::<f32>()
+                .ok()?;
+            ((v - s.value).abs() > 1e-4).then_some((s.id, v))
+        })
+        .collect()
+}
+
 /// A list's entry at a slider's value, "" past its end.
 pub fn entry_of(config: &MorphConfig, kind: &str, rg: u8, at: f32) -> String {
     config
