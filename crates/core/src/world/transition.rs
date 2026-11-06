@@ -189,4 +189,41 @@ mod tests {
         // No member beyond the hero: nothing asked, and the hero is left where the transition put it.
         assert!(asked.is_empty());
     }
+
+    /// A pool member crosses an area transition as the same object (the arrival, 0x006C73C0, adds the creature itself to the new
+    /// area: slot +0xF8, which takes it out of the old; DAOLib dev/PARTY.md "On an area transition the whole party pool goes"): every
+    /// property it left with arrives, the immortal flag (+0x2C0), its locals, its flags, in the active party or out of it.
+    #[test]
+    fn a_pool_member_arrives_with_every_property_it_left_with() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let old = world.add(ObjectType::Area, "old", "old", world.module(), [0.0; 3]);
+        let new = world.add(ObjectType::Area, "new", "new", world.module(), [0.0; 3]);
+        world.get_mut(hero).unwrap().area = old;
+        let mut ids = Vec::new();
+        for (tag, state) in [("active", 1), ("away", 3)] {
+            let id = world.add(ObjectType::Creature, tag, tag, old, [5.0, 5.0, 0.0]);
+            let o = world.get_mut(id).unwrap();
+            o.state.insert("immortal", 1);
+            o.state.insert("plot", 1);
+            o.locals.ints.insert("MY_LOCAL".into(), 7);
+            crate::party::set_follower_state(&mut world, id, state);
+            ids.push(id);
+        }
+        world.get_mut(hero).unwrap().area = new;
+        let arrival = Arrival {
+            at: [10.0, 20.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            ahead: [0.0, 1.0, 0.0],
+            facing: 0.0,
+        };
+        place_party(&mut world, arrival, |_, _, spot| Some(spot));
+        for id in ids {
+            let o = world.get(id).expect("the member still exists");
+            assert_eq!(o.area, new);
+            assert_eq!(o.state.get("immortal"), Some(&1));
+            assert_eq!(o.state.get("plot"), Some(&1));
+            assert_eq!(o.locals.ints.get("MY_LOCAL"), Some(&7));
+        }
+    }
 }
