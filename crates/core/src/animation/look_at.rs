@@ -97,7 +97,11 @@ impl PartConfig {
         let int = |c: &str| data.m2da_int(TABLE_LOOK_AT, c, row, "");
         let float = |c: &str| data.m2da_float(TABLE_LOOK_AT, c, row, "");
         Some(Self::from_row(RawRow {
-            rows: [int("LookCenterAnimation")?, int("LookupAnimation")?, int("LookDownAnimation")?],
+            rows: [
+                int("LookCenterAnimation")?,
+                int("LookupAnimation")?,
+                int("LookDownAnimation")?,
+            ],
             min_yaw: float("MinAnimationYaw")?,
             max_yaw: float("MaxAnimationYaw")?,
             min_pitch: float("MinAnimationPitch")?,
@@ -261,13 +265,21 @@ impl Controller {
         let span = cfg.max_yaw - cfg.min_yaw;
         self.pose = Pose {
             weights: [1.0 - (up + down), up, down],
-            sweep: if span.abs() > 0.0 { (yaw - cfg.min_yaw) / span } else { 0.0 },
+            sweep: if span.abs() > 0.0 {
+                (yaw - cfg.min_yaw) / span
+            } else {
+                0.0
+            },
         };
     }
 }
 
 fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// The target limited as the controller limits it (`PartLookAtController::Update` 0x007F53E0, 0x007F5456 to 0x007F5599): one
@@ -370,7 +382,11 @@ impl Parts {
     pub fn apply(&mut self, target: Quat, dt: f32) {
         let on = self.switches.in_use();
         let mut rest = target;
-        for (c, on) in [(&mut self.body, on[2]), (&mut self.head, on[1]), (&mut self.eyes, on[0])] {
+        for (c, on) in [
+            (&mut self.body, on[2]),
+            (&mut self.head, on[1]),
+            (&mut self.eyes, on[0]),
+        ] {
             if on {
                 c.update(dt, rest);
             } else if c.current.w.abs() < 0.9999 {
@@ -442,7 +458,8 @@ pub const SLOT_LIMIT: f32 = 65505.0;
 /// The eye hooks of a model, in the order `GetModelEyePlacement` (0x006CA450) tries them: crust node 5, else 6, else 1.
 pub const EYE_HOOKS: [i32; 3] = [5, 6, 1];
 
-/// Where an object's eyes are (`LookAt::GetObjectEyePlacement` 0x006CABF0 through `GetModelEyePlacement`): the world place of the
+/// Where an object's eyes are (`LookAt::GetObjectEyePlacement` 0x006CABF0 through `GetModelEyePlacementThiscall` 0x006CAAD0, the
+/// thiscall wrapper of `GetModelEyePlacement`): the world place of the
 /// first of its model's crust hooks 5, 6 and 1 that it has, as the host posed it (`CreatureData::crust_nodes`), else the
 /// object's own place (+0x120).
 pub fn eye_place(crust: &[(i32, [f32; 3])], position: [f32; 3]) -> [f32; 3] {
@@ -731,7 +748,10 @@ mod tests {
             })
         };
         let c = wide(90.0, -5.0);
-        assert!((c.allowed_yaw - 30f32.to_radians()).abs() < 1e-5, "the range's start, negated");
+        assert!(
+            (c.allowed_yaw - 30f32.to_radians()).abs() < 1e-5,
+            "the range's start, negated"
+        );
         assert_eq!(c.allowed_pitch, 0.0);
     }
 
@@ -758,7 +778,11 @@ mod tests {
         let mut head = Controller::new(PartConfig::shipped()[HEAD], true);
         head.update(0.1, turn_of((5f32.to_radians(), 0.0)));
         let (yaw, _) = head.angles();
-        assert!((yaw - 2f32.to_radians()).abs() < 1e-3, "slow: {} degrees in 0.1 s", yaw.to_degrees());
+        assert!(
+            (yaw - 2f32.to_radians()).abs() < 1e-3,
+            "slow: {} degrees in 0.1 s",
+            yaw.to_degrees()
+        );
         let mut head = Controller::new(PartConfig::shipped()[HEAD], true);
         head.update(0.05, turn_of((40f32.to_radians(), 0.0)));
         let (yaw, _) = head.angles();
@@ -799,7 +823,10 @@ mod tests {
         let mut p = parts([true, false, true]);
         run(&mut p, (30f32.to_radians(), 0.0), 2.0);
         assert!(p.head.angles().0.abs() < 1e-6);
-        assert!((p.eyes.angles().0 - 20f32.to_radians()).abs() < 2e-3, "the eyes take what they may of the whole");
+        assert!(
+            (p.eyes.angles().0 - 20f32.to_radians()).abs() < 2e-3,
+            "the eyes take what they may of the whole"
+        );
         let mut p = parts([true; 3]);
         run(&mut p, (30f32.to_radians(), 0.0), 2.0);
         assert!(p.head.angles().0 > 0.4);
@@ -866,13 +893,23 @@ mod tests {
         assert!((yaw - FRAC_PI_2).abs() < 1e-5);
         let limits = Globals::shipped().slot_limits();
         // Slot 1 behind, slot 3 in front and near: slot 3.
-        let found = aim(eye, 0.0, [None, Some([0.0, -2.0, 1.6]), None, Some([0.0, 3.0, 1.6])], limits);
+        let found = aim(
+            eye,
+            0.0,
+            [None, Some([0.0, -2.0, 1.6]), None, Some([0.0, 3.0, 1.6])],
+            limits,
+        );
         assert!(found.is_some_and(|(yaw, _)| yaw.abs() < 1e-5));
         // Slot 3 at 6 m is past its 5 m; slot 2 (the player-select's) takes 25 m.
         assert!(aim(eye, 0.0, [None, None, None, Some([0.0, 6.0, 1.6])], limits).is_none());
         assert!(aim(eye, 0.0, [None, None, Some([0.0, 6.0, 1.6]), None], limits).is_some());
         // Slot 0 is first when in range.
-        let first = aim(eye, 0.0, [Some([-3.0, 0.0, 1.6]), None, None, Some([0.0, 3.0, 1.6])], limits);
+        let first = aim(
+            eye,
+            0.0,
+            [Some([-3.0, 0.0, 1.6]), None, None, Some([0.0, 3.0, 1.6])],
+            limits,
+        );
         assert!(first.is_some_and(|(yaw, _)| (yaw - FRAC_PI_2).abs() < 1e-5));
         assert_eq!(target_of(None), (0.0, 0.0));
         assert_eq!(target_of(Some((3.0, -3.0))), (FRAC_PI_2, -FRAC_PI_2));
@@ -882,7 +919,10 @@ mod tests {
     #[test]
     fn the_eyes_are_the_first_eye_hook_the_model_has() {
         let at = |x| [x, 0.0, 1.7];
-        assert_eq!(eye_place(&[(1, at(1.0)), (6, at(6.0)), (5, at(5.0))], [0.0; 3]), at(5.0));
+        assert_eq!(
+            eye_place(&[(1, at(1.0)), (6, at(6.0)), (5, at(5.0))], [0.0; 3]),
+            at(5.0)
+        );
         assert_eq!(eye_place(&[(1, at(1.0)), (6, at(6.0))], [0.0; 3]), at(6.0));
         assert_eq!(eye_place(&[(1, at(1.0))], [0.0; 3]), at(1.0));
         assert_eq!(eye_place(&[(2, at(2.0))], [9.0, 9.0, 0.0]), [9.0, 9.0, 0.0]);
@@ -901,7 +941,13 @@ mod tests {
         assert_eq!(attack_slot(&world, archer), AttackSlot::None);
         world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
         assert_eq!(attack_slot(&world, archer), AttackSlot::Object(foe));
-        let arrow = world.add(ObjectType::Projectile, "", "", crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        let arrow = world.add(
+            ObjectType::Projectile,
+            "",
+            "",
+            crate::vm::value::OBJECT_INVALID,
+            [0.0; 3],
+        );
         let shot = |target| Projectile {
             kind: 1,
             point: [7.0, 7.0, 1.0],
@@ -967,7 +1013,10 @@ mod tests {
         assert!((k - (0.75 + 0.25 * 38.0 / 32767.0)).abs() < 1e-6);
         assert_eq!(g.acquire(true, &globals, &mut rng), None);
         let k = g.acquire(false, &globals, &mut rng).expect("lost");
-        assert!((k - (0.4 + 0.2 * 38.0 / 32767.0)).abs() < 1e-6, "the shared stream's first unit");
+        assert!(
+            (k - (0.4 + 0.2 * 38.0 / 32767.0)).abs() < 1e-6,
+            "the shared stream's first unit"
+        );
         assert_eq!(g.acquire(false, &globals, &mut rng), None);
         assert_eq!(g.multiplier, k);
     }

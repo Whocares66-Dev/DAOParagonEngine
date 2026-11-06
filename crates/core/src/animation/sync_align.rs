@@ -378,18 +378,33 @@ mod tests {
         s.attach_record(false);
         s.record_mut().a = Some(1);
         // The defender faces the negated facing vector.
-        let (at, rot) = s.goal_pose(([0.0; 3], Quat::IDENTITY), node(1.0, 0.0), node(3.0, 0.0), [0.0, 1.0, 0.0]);
+        let (at, rot) = s.goal_pose(
+            ([0.0; 3], Quat::IDENTITY),
+            node(1.0, 0.0),
+            node(3.0, 0.0),
+            [0.0, 1.0, 0.0],
+        );
         assert_eq!(at, [-2.0, 0.0, 0.0], "own - 1 * (partner - root)");
         let forward = rot.rotate([0.0, 1.0, 0.0]);
         assert!(forward[1] < -0.999, "turned about: {forward:?}");
         // The dwarf offset scales the way between.
         s.set_dwarf_offset(0.5);
-        let (at, _) = s.goal_pose(([0.0; 3], Quat::IDENTITY), node(1.0, 0.0), node(3.0, 0.0), [0.0, 1.0, 0.0]);
+        let (at, _) = s.goal_pose(
+            ([0.0; 3], Quat::IDENTITY),
+            node(1.0, 0.0),
+            node(3.0, 0.0),
+            [0.0, 1.0, 0.0],
+        );
         assert_eq!(at, [-0.5, 0.0, 0.0]);
         // The attacker's yaw is its node's less the partner's plus the root's.
         s.attach_record(true);
         s.record_mut().a = Some(1);
-        let (_, rot) = s.goal_pose(([0.0; 3], Quat::from_rotation_z(0.1)), node(0.0, 0.5), node(0.0, 0.2), [0.0, 1.0, 0.0]);
+        let (_, rot) = s.goal_pose(
+            ([0.0; 3], Quat::from_rotation_z(0.1)),
+            node(0.0, 0.5),
+            node(0.0, 0.2),
+            [0.0, 1.0, 0.0],
+        );
         assert!((yaw_of(rot) - 0.4).abs() < 1e-5);
         // Stepping: at the record's rate, then held at the goal.
         s.set_rate(1.0);

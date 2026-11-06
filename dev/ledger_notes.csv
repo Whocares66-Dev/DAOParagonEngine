@@ -4125,6 +4125,7 @@ gog,decision,note
 0x00a5c980,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5c9d0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
 0x00a5c9e0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
+0x00a5ca00,not-needed,"The .tbi transition map: only humanoid.tbi carries curves (apr_base.BlendCurves) and none of its 7 pairs can resolve in the shipped data (every pair names shared.pause.ani, which only lbry.anb and noble.anb use as a node, or a clip no readable tree uses or that does not exist); the other .tbi files are empty or absent"
 0x00a5ca20,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x00a5ca60,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
 0x00a5cab0,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
@@ -4144,6 +4145,7 @@ gog,decision,note
 0x00a5d2b0,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5d440,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
 0x00a5d4d0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
+0x00a5d5a0,not-needed,"The .tbi transition map: only humanoid.tbi carries curves (apr_base.BlendCurves) and none of its 7 pairs can resolve in the shipped data (every pair names shared.pause.ani, which only lbry.anb and noble.anb use as a node, or a clip no readable tree uses or that does not exist); the other .tbi files are empty or absent"
 0x00a5d640,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5d660,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5d820,replaced,SetAnimationPaused: Bevy's AnimationPlayer pause
@@ -4161,7 +4163,7 @@ gog,decision,note
 0x00a5f1e0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f2a0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f300,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
-0x00a5f350,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f350,not-needed,"FindBlendCurve finds no pair in the shipped data (see LoadTransitionMap 0x00a5d5a0), so a clip change is always the linear blend; WeightTween::set_curve stays for a mod's .tbi"
 0x00a5f480,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
 0x00a5f810,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f860,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"

@@ -42,10 +42,26 @@ use bevy::app::AnimationSystems;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
-use paragon_core::animation::look_at::{EYE_HEIGHT, Glance, Part, Parts, aim, angles, clip_mix, target_of};
+use paragon_core::animation::look_at::{
+    AttackSlot, Controller, Glance, Globals, PartConfig, Parts, Which, aim, angles, attack_slot, eyes_of, target_of,
+    turn_of,
+};
 
-/// The bones the look turns, by name in lower case.
-pub const BONES: [&str; 5] = ["neck", "neck1", "head", "eye_left", "eye_right"];
+/// The bones the look turns, by name in lower case: the head's, the eyes' and the body's.
+pub const BONES: [&str; 9] = [
+    "neck",
+    "neck1",
+    "head",
+    "eye_left",
+    "eye_right",
+    "lowerback",
+    "chest",
+    "chest1",
+    "chest2",
+];
+
+/// Where a cut's head tracking looks on an actor that is no creature of the script world (no model's eyes to find): above its place.
+const NO_MODEL_EYES: f32 = 1.6;
 
 pub struct LookAtPlugin;
 
@@ -72,7 +88,10 @@ struct Clips {
 pub struct LookAt {
     head: Clips,
     eyes: Clips,
+    body: Clips,
     parts: Parts,
+    /// The globals table's numbers the glances read, once.
+    globals: Globals,
     /// The object a conversation has it look at (slot 1), and its glances (slot 3; the rules are core's).
     talk: Option<u32>,
     glance: Glance,
@@ -91,15 +110,20 @@ pub struct LookAt {
     written: HashMap<Entity, (Quat, Quat)>,
 }
 
-/// The look-at of a creature drawn with these bones (by name in lower case), where its trees have
-/// the six clips (anim_base 4, 5, 6 the head's centre, up and down; 12, 13, 14 the eyes').
+/// The look-at of a creature drawn with these bones (by name in lower case): the three parts' settings from the look_at table,
+/// each part with its clips where the creature's trees have the three (the table's rows: the eyes' 12, 13, 14, the head's 4, 5,
+/// 6, the body's 7, 8, 9 of anim_base). A part without them stays at neutral and hands the target on, as the exe's controller
+/// does (`PartLookAtController::Update` 0x007F53E0); a creature with none of the three has no look-at.
 pub fn make(
     install: &daolib_sys::Index,
     appearance: i32,
     gender: i32,
     bones: &HashMap<String, Entity>,
-    seed: u32,
+    _seed: u32,
 ) -> Option<LookAt> {
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    let config = PartConfig::load_all(&data)?;
+    let globals = Globals::load(&data);
     let clips = |rows: [i32; 3]| -> Option<Clips> {
         let mut length = 0.0;
         let mut set: [Keyed; 3] = Default::default();
@@ -124,19 +148,39 @@ pub fn make(
         }
         Some(Clips { set, length })
     };
-    let (head, eyes) = (clips([4, 5, 6])?, clips([12, 13, 14])?);
+    let (eyes, head, body) = (
+        clips(config[Which::Eyes as usize].rows),
+        clips(config[Which::Head as usize].rows),
+        clips(config[Which::Body as usize].rows),
+    );
+    if eyes.is_none() && head.is_none() && body.is_none() {
+        return None;
+    }
+    let has = [eyes.is_some(), head.is_some(), body.is_some()];
+    let empty = || Clips {
+        set: Default::default(),
+        length: 1.0,
+    };
+    let (eyes, head, body) = (
+        eyes.unwrap_or_else(empty),
+        head.unwrap_or_else(empty),
+        body.unwrap_or_else(empty),
+    );
     info!(
-        "look-at: {} head and {} eye bones keyed of {} found",
+        "look-at: {} head, {} eye and {} body bones keyed of {} found",
         head.set[0].len(),
         eyes.set[0].len(),
+        body.set[0].len(),
         bones.len()
     );
     Some(LookAt {
         head,
         eyes,
-        parts: Parts::neutral(),
+        body,
+        parts: Parts::new(config, has),
+        globals,
         talk: None,
-        glance: Glance::new(seed | 1, 0.0),
+        glance: Glance::default(),
         bound: false,
         track: None,
         on: true,
@@ -148,7 +192,7 @@ pub fn make(
 #[cfg(test)]
 impl crate::creature::figure::Holds for LookAt {
     fn held(&self) -> Vec<Entity> {
-        [&self.head, &self.eyes]
+        [&self.head, &self.eyes, &self.body]
             .into_iter()
             .flat_map(|c| c.set.iter().flatten().map(|(bone, _)| *bone))
             .chain(self.written.keys().copied())
@@ -173,9 +217,11 @@ impl LookAt {
         Self {
             head: clips(bones),
             eyes: clips(&[]),
-            parts: Parts::neutral(),
+            body: clips(&[]),
+            parts: Parts::new(PartConfig::shipped(), [true; 3]),
+            globals: Globals::shipped(),
             talk: None,
-            glance: Glance::new(7, 0.0),
+            glance: Glance::default(),
             bound: false,
             track: None,
             on: true,
@@ -193,7 +239,7 @@ impl LookAt {
         self.glance.target = None;
         self.track = None;
         self.glance.had = false;
-        self.parts = Parts::neutral();
+        self.parts.reset();
     }
 }
 
@@ -213,8 +259,9 @@ fn sample(keys: &[(f32, Quat)], t: f32) -> Quat {
 /// The rotation a part's clips add at a yaw and pitch: the yaw the time in the clips (-45 degrees at
 /// their start to +45 at their end, from 1/30 s), the pitch the weights of the up or the down clip
 /// and the centre's the rest.
-fn deltas(clips: &Clips, part: &Part) -> Vec<(Entity, Quat)> {
-    let (time, weights) = clip_mix(part, clips.length);
+fn deltas(clips: &Clips, part: &Controller) -> Vec<(Entity, Quat)> {
+    let time = part.clip_time(clips.length);
+    let weights = part.pose().weights;
     let mut out: HashMap<Entity, Quat> = HashMap::default();
     for (set, weight) in clips.set.iter().zip(weights) {
         if weight <= 0.0 {
@@ -268,8 +315,17 @@ pub(crate) fn look_at(
         .unwrap_or_default()
         .into_iter()
         .map(|(entity, track, target)| {
-            let eyes = target.and_then(|t| bones.get(t).map(|b| b.translation).ok());
-            (entity, (track, eyes.map(|p| p + Vec3::Z * EYE_HEIGHT)))
+            // The target actor's eyes: its model's (the creature's, in the script world), else above its place.
+            let eyes = target.and_then(|t| {
+                let at = bones.get(t).map(|b| b.translation).ok()?;
+                let object = creatures.get(t).ok().and_then(|(o, _)| o.map(|o| o.0));
+                Some(
+                    object
+                        .and_then(|o| eyes_of(&world.0, o))
+                        .map_or(at + Vec3::Z * NO_MODEL_EYES, Vec3::from_array),
+                )
+            });
+            (entity, (track, eyes))
         })
         .collect();
     for (of, mut look) in &mut figures {
@@ -280,10 +336,15 @@ pub(crate) fn look_at(
         };
         let object = object.map(|o| o.0);
         // The current animation's row, followed every frame; ResumeLookAt reads it (0x006A0040).
-        let row = performers
-            .get_mut(entity)
-            .ok()
-            .and_then(|(mut p, t)| p.current_row(t.main()));
+        let (row, combat) = performers.get_mut(entity).ok().map_or((None, false), |(mut p, t)| {
+            (p.current_row(t.main()), p.clips.combat_trees())
+        });
+        // The stance switch (0x006A7F30): the eyes and head are off in the combat trees; a loaded shot is the alternate set,
+        // which has the body on (`LookAt::Apply` 0x006CA990).
+        look.parts.switches.set_stance(combat);
+        let loaded = object.is_some_and(|o| world.0.get(o).is_some_and(|o| o.creature.loaded.look_loaded));
+        look.parts.switches.loaded = loaded;
+        look.parts.switches.alternate = [false, false, true];
         // ResumeLookAt (0x006A0040): the animation's DisableLookAt puts the look-at to neutral and off
         // (ResetToNeutralNoRestart 0x006CAB40); otherwise it goes on (CCreatureAnimController::Resume 0x006CAB00, which
         // does nothing in mode 1 or 2). Run where the engine runs it: a command's end (EndShared 0x00746900), the end of a
@@ -302,7 +363,10 @@ pub(crate) fn look_at(
             }
         }
         let dead = object.is_some_and(|o| world.0.creature_dead(o));
-        let eye = at.translation + Vec3::Z * EYE_HEIGHT;
+        // Its eyes: the place of its model's hook 5, 6 or 1 as the model was last posed, else its own place (0x006CABF0).
+        let eye = object
+            .and_then(|o| eyes_of(&world.0, o))
+            .map_or(at.translation, Vec3::from_array);
         let facing_now = at.rotation.to_euler(EulerRot::ZXY).0;
         // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
         // (0x007F108A).
@@ -320,20 +384,21 @@ pub(crate) fn look_at(
         look.in_conv = in_conv;
         if disabled {
             look.on = false;
-            look.parts = Parts::neutral();
+            look.parts.reset();
         }
         // Bound by a cut: back to neutral at once and off (0x007F2460, once in a conversation); let go (the cut
         // over, and its conversation): on again from neutral at a multiplier of 1 (0x007F2800).
         if acting && !look.bound {
             look.bound = true;
             look.track = None;
-            look.parts = Parts::neutral();
+            look.parts.reset();
         } else if look.bound && !acting && !talking {
             look.bound = false;
             look.track = None;
             look.glance.multiplier = 1.0;
             look.glance.had = false;
-            look.parts = Parts::neutral();
+            look.parts.reset();
+            look.parts.set_multiplier(1.0);
             // ResetToNeutral leaves it on, then ResumeLookAt follows.
             look.on = true;
             resume = true;
@@ -341,7 +406,7 @@ pub(crate) fn look_at(
         if resume && let (Some(install), Some(row)) = (install.as_deref(), row) {
             if crate::scripting::performer::disables_look_at(&install.0, row) {
                 look.on = false;
-                look.parts = Parts::neutral();
+                look.parts.reset();
             } else {
                 look.on = true;
             }
@@ -372,6 +437,7 @@ pub(crate) fn look_at(
                     if look.track != Some(track.start) {
                         look.track = Some(track.start);
                         look.glance.multiplier = track.speed;
+                        look.parts.set_multiplier(track.speed);
                     }
                     eyes.map(angles)
                 }
@@ -386,29 +452,46 @@ pub(crate) fn look_at(
             // The glance decision (core: every 1.5 to 4 s, 70 % to look at the player when not looking, half to go on
             // looking when looking; the controlled creature has none), then the slots in order: slot 1 with no limit, slot
             // 3 within 5 m, each the creature's own object excluded.
-            look.glance.decide(dt, leader.is_some() && leader == object, player);
-            let place = |id: Option<u32>| {
-                let t = world.0.get(id.filter(|&t| Some(t) != object)?)?;
-                Some(t.position)
-            };
+            let globals = look.globals;
+            look.glance.decide(
+                dt,
+                leader.is_some() && leader == object,
+                player,
+                &globals,
+                &mut world.bypass_change_detection().0.random,
+            );
+            // The four slots' objects' eyes: the attack target (or a loaded shot's), a conversation's, the glance's.
+            let place = |id: Option<u32>| eyes_of(&world.0, id.filter(|&t| Some(t) != object)?);
+            let attack = object.and_then(|me| match attack_slot(&world.0, me) {
+                AttackSlot::Object(id) => eyes_of(&world.0, id),
+                AttackSlot::Point(p) => Some(p),
+                AttackSlot::None => None,
+            });
             let aim = aim(
                 eye.to_array(),
                 facing,
-                [(place(look.talk), f32::INFINITY), (place(look.glance.target), 5.0)],
+                [attack, place(look.talk), None, place(look.glance.target)],
+                globals.slot_limits(),
             );
             // The multiplier on the turn speeds, drawn as a target is acquired or lost (globals rows 3 to 6).
-            look.glance.acquire(aim.is_some());
+            if let Some(k) = look
+                .glance
+                .acquire(aim.is_some(), &globals, &mut world.bypass_change_detection().0.random)
+            {
+                look.parts.set_multiplier(k);
+            }
             aim
         };
         let target = target_of(aim);
-        let multiplier = look.glance.multiplier;
         let look = &mut *look;
         if !hold {
-            // The parts in the engine's order, the head before the eyes (core's `Parts::turn`).
-            look.parts.turn(target, multiplier, dt);
+            // The parts in the engine's order, the body, the head and the eyes, each handed what the one before left (core's
+            // `Parts::apply`).
+            look.parts.apply(turn_of(target), dt);
         }
         let mut deltas_now = deltas(&look.head, &look.parts.head);
         deltas_now.extend(deltas(&look.eyes, &look.parts.eyes));
+        deltas_now.extend(deltas(&look.body, &look.parts.body));
         for (bone, delta) in deltas_now {
             let Ok(mut transform) = bones.get_mut(bone) else {
                 continue;
