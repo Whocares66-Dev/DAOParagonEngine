@@ -1453,9 +1453,16 @@ impl World {
                 self.conversation_taken = true;
                 return;
             }
-            if let Some((name, replacements)) = request.cutscene {
-                self.cutscene = Some(name);
-                self.cutscene_replacements = replacements;
+            // A cutscene's data is its player (`GameModeCutsceneData::Create` 0x00692150 builds it, and a cut that fails to load
+            // asks for no mode: `Self::ask_cutscene`); `GameModeCutscene::AcceptData` (0x00691D20) takes data that is not one,
+            // or holds no player, as refused, and the take goes on to the next request.
+            match (request.mode, request.cutscene) {
+                (GameMode::Cutscene, None) => continue,
+                (_, Some((name, replacements))) => {
+                    self.cutscene = Some(name);
+                    self.cutscene_replacements = replacements;
+                }
+                _ => {}
             }
             self.switch_game_mode(request.mode, request.force);
             return;
@@ -1625,8 +1632,23 @@ impl World {
     /// The game is paused or not (the host's clock; `CClientExoApp::SetPaused` 0x005D6740): a paused world updates no
     /// creature, so a command queued in a pause (the save's own: the module's GAMEMODE_CHANGE handler gives the party a
     /// Wait) begins when the game goes on, as the original's saves hold it queued.
+    ///
+    /// A change is `CClientExoApp::SetPaused`'s: it tells the current mode (`GameModeController::OnPausedChanged` 0x006402F0,
+    /// the mode's slot +0x3C). Every mode's, `GameMode::OnPausedChanged` (0x006946E0), clears the tutorial control's byte +0x84
+    /// (`ActionPlayAnimation::Reset` 0x007CD350 is the folded `mov byte [ecx+0x84], 0`, called on the module's +0x498, the
+    /// `TutorialControl`: its `paused`) when the game goes on, so a tutorial's popup left open over a pause the player lifted
+    /// no longer unpauses at its consume ([`crate::tutorials::TutorialControl::consume_in`]). The explore and combat modes'
+    /// own addition, `StopIfNoInput`, is the host's (steer.rs). INFERRED (#169): `SetPaused`'s refusal of an unpause while a
+    /// training step waits (0x005D6760..0x005D679F: the popup refreshed instead, unless the step waits for event 0x42D and the
+    /// call asked for it) is not modelled.
     pub fn set_paused(&mut self, paused: bool) {
+        if self.paused == paused {
+            return;
+        }
         self.paused = paused;
+        if !paused {
+            self.interface.tutorials.paused = false;
+        }
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,

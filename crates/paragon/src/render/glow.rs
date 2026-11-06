@@ -57,6 +57,17 @@ pub struct ObjectGlow {
     pub hover: Option<u32>,
 }
 
+impl ObjectGlow {
+    /// `GameModeExplore::Leave` (0x00711480, which the combat mode's leave calls too: 0x0076E69C) puts the glow out as it goes:
+    /// `ClearAllGlow` (0x0070D410: slot 0x1B8 with 0, black, on every object of the controlled creature's area), `SetHoverObject(-1)`
+    /// and the `DisableObjectGlowMessage`'s handler (the key's byte, 0x00C3525C, cleared). A Tab held through a conversation or a
+    /// cutscene lights nothing, and is not still lit when the explore mode comes back. The objects' glow is drawn from this
+    /// state ([`draw`]), so clearing it is the clear of every object.
+    pub fn leave_explore(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// An object whose meshes were given a glow colour: the colour, so that black is given back once.
 #[derive(Component)]
 struct Glowing(Vec3);
@@ -76,7 +87,17 @@ impl Plugin for GlowPlugin {
 
 /// `HighlightObjects`' press and release: `EnableObjectGlowMessage` and `DisableObjectGlowMessage` (0x0070D6A0,
 /// 0x0070D6C0), let through by the explore and combat modes.
-fn highlight_key(mut messages: MessageReader<crate::input::KeyMessage>, mut glow: ResMut<ObjectGlow>) {
+fn highlight_key(
+    mut messages: MessageReader<crate::input::KeyMessage>,
+    mut glow: ResMut<ObjectGlow>,
+    world: Res<ScriptWorld>,
+    mut mode: Local<GameMode>,
+) {
+    let now = world.0.interface.game_mode;
+    let left = std::mem::replace(&mut *mode, now);
+    if left != now && left.is_explore_or_combat() {
+        glow.leave_explore();
+    }
     for m in messages.read() {
         if let crate::input::KeyMessage::ObjectGlow(on) = *m {
             glow.key = on;
@@ -84,7 +105,9 @@ fn highlight_key(mut messages: MessageReader<crate::input::KeyMessage>, mut glow
     }
 }
 
-/// 0x0070D170: the object under the cursor that glows for it. The explore mode's update marks it (0x0070F600 →
+/// 0x0070D170 (`UpdateHoverObject`; `UpdateHighlightedObject` 0x0070D6E0, from the update at 0x00713071, moves the explore
+/// mode's +0x6F0 to the cursor object (+0xCC): the old one's slot 0x1AC with 0, the new one's with 1, here the `hover` below):
+/// the object under the cursor that glows for it. The explore mode's update marks it (0x0070F600 →
 /// 0x0070C040), so it is marked only in the explore and combat modes (GameModeCombat inherits it): in a conversation or a
 /// cutscene nothing under the cursor glows.
 fn hover(
@@ -256,5 +279,23 @@ fn draw(
         } else if glowing.is_none_or(|g| g.0 != colour) {
             commands.entity(entity).insert(Glowing(colour));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Leaving the explore mode puts every glow out: the key held through a conversation lights nothing and is not still
+    /// held when the mode comes back (`GameModeExplore::Leave` 0x00711480: `ClearAllGlow`, `SetHoverObject(-1)`, the
+    /// `DisableObjectGlowMessage`'s handler).
+    #[test]
+    fn leaving_explore_clears_the_key_and_the_hover() {
+        let mut glow = ObjectGlow {
+            key: true,
+            hover: Some(7),
+        };
+        glow.leave_explore();
+        assert!(!glow.key && glow.hover.is_none());
     }
 }

@@ -174,7 +174,7 @@ pub use party::names::{
 pub use party::selection::{
     PARTY_MONEY_CHANGED, PickerEntry, StoredItem, announce_money, append_to_selection, controlled_area,
     forget_stored_item, is_object_in_member_room, member_rooms, party_picker_entries, raise_entry_events,
-    select_all_controllable, selection_filtered, set_selection_list,
+    rebuild_drag_selection, select_all_controllable, selection_filtered, set_selection_list,
 };
 pub use party::{
     BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, away as scene_away, band, band_of, controlled, creature_show_distance,

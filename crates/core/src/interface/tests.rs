@@ -859,6 +859,22 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
     assert_eq!(world.cutscene.as_deref(), Some("other"));
 }
 
+/// A queued cutscene request with no cut to play is refused by the mode (`GameModeCutscene::AcceptData` 0x00691D20) and the
+/// take goes on to the next: the world never sits in cutscene mode with nothing to play.
+#[test]
+fn a_cutscene_request_without_its_cut_is_not_taken() {
+    let mut world = World::default();
+    world.interface.mode_requests.push_back(crate::interface::ModeRequest {
+        mode: GameMode::Cutscene,
+        force: true,
+        ..Default::default()
+    });
+    world.set_game_mode(GameMode::Dialog, true);
+    world.leave_dialogue();
+    assert_ne!(world.interface.game_mode, GameMode::Cutscene);
+    assert!(world.cutscene.is_none());
+}
+
 #[test]
 fn the_story_plot_is_kept() {
     let mut world = World::default();

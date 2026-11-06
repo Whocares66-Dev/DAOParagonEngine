@@ -1868,7 +1868,10 @@ fn release(
 }
 
 /// A script's cutscene loaded (LoadCutscene): read and bound, or, where it does not read, ended at
-/// once as a skipped one is (its end script run).
+/// once as a skipped one is (its end script run). This is `GameModeCutsceneData::Create` (0x00692150): the player is built first
+/// and a cut that fails to load (its state 6) is torn down and gives no data, so no mode is asked for
+/// (`World::ask_cutscene`); `GameModeCutscene::AcceptData` (0x00691D20) takes the data's player as the mode's (+0x50) and refuses
+/// data with none (`World::take_mode_request`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn load(
     mut commands: Commands,
@@ -2484,7 +2487,10 @@ fn skip(
 }
 
 /// The clock moved on, the actors placed and their clips weighted; a script's cutscene finished at
-/// its end.
+/// its end. This is `GameModeCutscene::Update` (0x00692C60): the player's update, and when it answers false `MarkFinished`
+/// (0x00691F40); else the focus room of the camera rig's place for the scene (light.rs, the host's room tracking) and a tick of the
+/// area's sound objects (`AIUpdate`, slot 0x160, over the area's vector at +0x408: audio/ambience.rs, which runs in every
+/// mode but loading); the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `World::scene_bound`.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn advance(
     mut commands: Commands,

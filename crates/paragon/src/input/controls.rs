@@ -995,7 +995,9 @@ fn talk_order(world: &mut paragon_core::World, target: u32) {
 /// with Shift those already selected are kept, even off the screen. At the release a list that is not empty replaces
 /// the selection and control goes to its first member in the party's order; an empty one keeps the selection (a box
 /// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
-/// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle. Inferred (#169): the colour's channel order; the gate at slot
+/// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle. The list is the core's `rebuild_drag_selection`
+/// (`RebuildDragSelection` 0x007121E0); the press arms the drag as `BeginDragSelect` (0x0070BDB0) does (the dragging flag
+/// and the moved flag cleared, the box's corners both at the press). Inferred (#169): the colour's channel order; the gate at slot
 /// 0x40 of [[app+0x114]+0x60] not ported.
 #[derive(Resource, Default)]
 pub struct DragBox {
@@ -1042,7 +1044,7 @@ fn spawn_drag_outline(mut commands: Commands) {
 fn drag_box(
     buttons: Res<MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    inputs: Res<crate::input::Inputs>,
     gui: Res<crate::ui::hud::GuiTaken>,
     mut drag: ResMut<DragBox>,
     pointer: Pointer,
@@ -1053,6 +1055,17 @@ fn drag_box(
     aiming: Res<crate::input::aim::AbilityTargeting>,
 ) {
     drag.ended = false;
+    // The drag is the explore mode's update (0x00712450, from 0x00712F90), and its leave hides the box (0x0071160B: the box's
+    // visible byte +0x78 cleared): in another mode no press begins one.
+    if !world.0.interface.game_mode.is_explore_or_combat() {
+        if drag.from.is_some() {
+            *drag = DragBox::default();
+            if let Ok((_, mut shown)) = outline.single_mut() {
+                *shown = Visibility::Hidden;
+            }
+        }
+        return;
+    }
     let cursor = pointer.position();
     // The targeting contexts bind no drag (0x00710120 chooses them while an ability is aimed).
     if mouse.just_pressed(buttons.select) && !gui.0 && !aiming.aiming() {
@@ -1086,12 +1099,9 @@ fn drag_box(
                         (p.x >= low.x && p.x < high.x && p.y >= low.y && p.y < high.y).then_some(o.0)
                     })
                     .collect();
-                let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-                let kept = if shift { paragon_core::selection(w) } else { Vec::new() };
-                taken = paragon_core::members_in_order(w)
-                    .into_iter()
-                    .filter(|m| !w.creature_dead(*m) && (inside.contains(m) || kept.contains(m)))
-                    .collect();
+                // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
+                let inclusive = inputs.down(crate::input::tables::NumberedInput::InclusiveDragSelect);
+                taken = paragon_core::rebuild_drag_selection(w, |m| inside.contains(&m), inclusive);
             }
             drag.taken = taken;
             if let Ok((mut node, mut shown)) = outline.single_mut() {

@@ -244,6 +244,8 @@ pub struct Interface {
     pub quest_banners: std::collections::VecDeque<QuestBanner>,
     /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
     pub tutorials: crate::tutorials::TutorialControl,
+    /// The screen's colour fade and the explore mode's fade-out of it (mode_effects.rs).
+    pub color_fade: mode_effects::ColorFade,
     /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
     /// (+0x8C) keeps and does not clear when taken (DAOLib dev/TURN_BASED.md). `GameModeGUI`'s leave goes back to it.
     pub base_mode: GameMode,
@@ -335,6 +337,7 @@ impl Default for Interface {
             quest_notices: Vec::new(),
             quest_banners: std::collections::VecDeque::new(),
             tutorials: Default::default(),
+            color_fade: Default::default(),
             base_mode: GameMode::Explore,
             mode_requests: Default::default(),
             gui_was_paused: false,

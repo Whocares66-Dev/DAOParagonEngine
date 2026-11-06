@@ -41,6 +41,20 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
     true
 }
 
+/// The box select's list while a drag lasts (`GameModeExplore::RebuildDragSelection` 0x007121E0): the living members of the
+/// active party, in its order (+0x234; `ForScript_IsDead` false, no controllable test), that `in_box` says the screen
+/// rectangle holds (the host's projection of the creature's origin: a point behind the camera is in no box), and with
+/// `inclusive` (input 49, `InclusiveDragSelect`: IsDown at 0x0071220F) also those already selected
+/// (`ForScript_IsControlled` 0x007123D0, a vector-contains on the selection), wherever they are. The host marks each one for
+/// the glow (`SetDragSelectHighlight` 0x0070C900).
+pub fn rebuild_drag_selection(world: &World, in_box: impl Fn(u32) -> bool, inclusive: bool) -> Vec<u32> {
+    let selected = super::selection(world);
+    super::members_in_order(world)
+        .into_iter()
+        .filter(|&m| !world.creature_dead(m) && (in_box(m) || (inclusive && selected.contains(&m))))
+        .collect()
+}
+
 /// One creature appended to the selection unless it is there (`CCParty::AppendToSelection` 0x006355A0): false for an id
 /// with no creature. Control stays with the first selected.
 pub fn append_to_selection(world: &mut World, o: u32) -> bool {
@@ -257,6 +271,21 @@ mod tests {
         assert!(!set_selection_list(&mut w, &[hero, 0x7fff_0000], true));
         assert!(!set_selection_list(&mut w, &[], true));
         assert_eq!(super::super::selection(&w), [b, a]);
+    }
+
+    /// A drag's list keeps the living members in the party's order that the box holds; the inclusive key keeps the selected
+    /// ones too, wherever they are, and a dead one is never taken (0x007121E0).
+    #[test]
+    fn a_drag_takes_the_living_members_in_the_box_and_the_inclusive_key_keeps_the_selected() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert_eq!(rebuild_drag_selection(&w, |m| m == b || m == hero, false), [hero, b]);
+        assert!(set_selection_list(&mut w, &[a], true));
+        assert_eq!(rebuild_drag_selection(&w, |m| m == b, false), [b]);
+        assert_eq!(
+            rebuild_drag_selection(&w, |m| m == b, true),
+            [a, b],
+            "party order, a kept off the box"
+        );
     }
 
     /// Select all adds the members that can be controlled and are alive, once each, and leaves control where it was.

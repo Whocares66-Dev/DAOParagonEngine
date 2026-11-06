@@ -449,6 +449,61 @@ pub fn leave_resets_camera(mode: GameMode) -> bool {
     matches!(mode, GameMode::Movie)
 }
 
+/// The screen's colour fade (`FadeEffects`, the 0x20-byte struct at `CClientExoApp`+0x154: its `da_colorfade` effect +0x14 and
+/// its value +0x1C) and the explore mode's fade-out of it (`GameModeExplore::Update` 0x00712F90, the block at 0x0071318F to
+/// 0x00713238). The mode waits 2 s from the first frame it sees the value above 0 (its timer +0xC0, flag +0xC4, the value then
+/// +0xC8), then takes the value down by half of it a second from what it was, to 0, where the flag is cleared.
+///
+/// INFERRED (#169): the explore mode's update runs for combat too; what raises the value (`SetColorFade`'s one caller is this
+/// fade-out, so the writer is another path, not found) is unread, and the host does not yet draw the effect.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ColorFade {
+    /// The fade's value (+0x1C): above 0 the effect is in the screen's effect list.
+    pub value: f32,
+    timer: f32,
+    fading: bool,
+    start: f32,
+}
+
+/// How long the explore mode leaves the fade as it is before it lets it go (0x0071320A, the constant 2.0).
+const COLOR_FADE_HOLD: f32 = 2.0;
+/// How much of the value goes each second after that (0.5).
+const COLOR_FADE_RATE: f32 = 0.5;
+
+impl ColorFade {
+    /// `FadeEffects::SetColorFade` (0x0064C5A0): the value kept; the effect joins the screen's list when it leaves 0 and leaves it
+    /// at 0 (the host reads [`Self::shown`]).
+    pub fn set(&mut self, value: f32) {
+        self.value = value;
+    }
+
+    /// Whether the colour fade effect is in the screen's list (a value other than 0).
+    pub fn shown(&self) -> bool {
+        self.value != 0.0
+    }
+
+    /// One frame of the explore mode's update: the value, once held 2 s, goes down by 0.5 a second of what it was at the start.
+    pub fn explore_update(&mut self, dt: f32) {
+        if self.value <= 0.0 {
+            return;
+        }
+        if !self.fading {
+            self.timer = 0.0;
+            self.fading = true;
+            self.start = self.value;
+        }
+        self.timer += dt;
+        if self.timer > COLOR_FADE_HOLD {
+            let mut value = self.start - (self.timer - COLOR_FADE_HOLD) * COLOR_FADE_RATE;
+            if value < 0.0 {
+                value = 0.0;
+                self.fading = false;
+            }
+            self.set(value);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,6 +656,29 @@ mod tests {
         assert!(!creation.is_interruptible());
         creation.enter(false);
         assert!(creation.is_interruptible());
+    }
+
+    /// A colour fade left up at the end of a cut holds for 2 s in explore, then lets go over the time its value takes at half a
+    /// unit a second, and is out of the screen's list at the end (`GameModeExplore::Update` 0x00712F90).
+    #[test]
+    fn the_explore_mode_lets_a_colour_fade_go_after_two_seconds() {
+        let mut fade = ColorFade::default();
+        fade.explore_update(1.0);
+        assert!(!fade.shown());
+        fade.set(0.9);
+        for _ in 0..4 {
+            fade.explore_update(0.5);
+        }
+        assert_eq!(fade.value, 0.9, "held for the first 2 s");
+        fade.explore_update(0.5);
+        assert!(fade.value < 0.9 && fade.shown());
+        for _ in 0..8 {
+            fade.explore_update(0.5);
+        }
+        assert!(!fade.shown(), "gone once its 2 s more have run");
+        fade.set(0.5);
+        fade.explore_update(0.1);
+        assert_eq!(fade.value, 0.5, "a new fade holds again from its start");
     }
 
     #[test]

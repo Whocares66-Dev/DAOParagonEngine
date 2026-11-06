@@ -606,6 +606,10 @@ pub(crate) fn run_scripts(
 ) {
     world.0.tick(time.elapsed_secs_f64());
     world.0.set_paused(clock.is_paused());
+    // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).
+    if world.0.interface.game_mode.is_explore_or_combat() {
+        world.0.interface.color_fade.explore_update(time.delta_secs());
+    }
     // CREATURE_SPAWN_DEAD for the creatures placed or let go since the last frame (Functions::spawn_dead).
     for object in std::mem::take(&mut world.0.spawn_dead_pending) {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {

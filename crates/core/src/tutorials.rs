@@ -275,6 +275,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_the_player_lifts_leaves_the_tutorial_no_longer_holding_it() {
+        // GameMode::OnPausedChanged (0x006946E0): the game going on clears the control's +0x84, so the popup's later consume
+        // does not unpause a game the player has paused again meanwhile.
+        let mut world = World::default();
+        set(&mut world, "tut", 0);
+        world.set_paused(true);
+        assert!(world.interface.tutorials.paused, "pausing leaves the flag");
+        world.set_paused(false);
+        assert!(!world.interface.tutorials.paused);
+        world.set_paused(true);
+        let lifts = world.interface.tutorials.consume_in(Consume::All, GameMode::Explore);
+        assert!(!lifts, "nothing of the control's to lift");
+    }
+
+    #[test]
     fn consuming_the_head_or_all_unpauses_when_empty() {
         let mut world = World::default();
         set(&mut world, "tut", 0);
