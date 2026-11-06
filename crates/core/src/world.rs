@@ -1594,6 +1594,12 @@ impl World {
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
         self.set_held(mode == GameMode::Cutscene);
         self.interface.tutorials.mode_changed(old, mode);
+        // `GameModeExplore::Enter` (0x0070E820) has the party's members auto levelled (0x0070E966, `AutoLevelUpParty`); the combat
+        // mode's (+0x5C 1) does not.
+        if mode == GameMode::Explore {
+            let members = crate::interface::explore_targeting::auto_level_up_party(self);
+            self.interface.auto_level_requests.extend(members);
+        }
         if self.module == OBJECT_INVALID {
             return;
         }

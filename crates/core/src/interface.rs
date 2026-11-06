@@ -9,6 +9,8 @@
 
 pub(crate) mod chains;
 mod console;
+pub mod explore_actions;
+pub mod explore_targeting;
 pub(crate) mod functions;
 mod game_mode;
 pub(crate) mod gui;
@@ -168,6 +170,11 @@ pub struct Interface {
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
+    /// The members `GameModeExplore::Enter` (0x0070E820) found to auto level up (`AutoLevelUpParty` 0x0070D760), for the host to send
+    /// the level-up event 56 to.
+    pub auto_level_requests: Vec<u32>,
+    /// A script's request for a target (`RequestTarget`), for the host to begin the aim from: [`explore_targeting::ScriptTarget`].
+    pub target_request: Option<explore_targeting::ScriptTarget>,
     /// The journal's plot destinations (`Journal+0x118`, exe 0x006F58E0): the tag of each object the map points to and the
     /// GUIDs (lower case) of the plots naming it, in the order they were added. A plot flag's setting adds a tag of its
     /// PlotAssistList (13019) or, for one that advances the plot, removes it (0x0075F7E0, 0x006F6130).
@@ -357,6 +364,8 @@ impl Default for Interface {
             time_scale: crate::time_scale::TimeScale::default(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
+            auto_level_requests: Vec::new(),
+            target_request: None,
             plot_destinations: Vec::new(),
             explored: HashMap::new(),
             minimap_links: Vec::new(),

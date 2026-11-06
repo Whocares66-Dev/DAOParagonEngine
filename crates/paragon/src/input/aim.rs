@@ -10,7 +10,8 @@
 //!   - else on the selected target (`g_selectedTarget` 0x00C06794, which only the target-cycling messages set,
 //!     0x0070D030) when there is one, if [`valid_target`] takes it; there is one and it is not taken: the aim begins;
 //!   - else, where `AutoTarget` is set, on the caster's attack target (`GameModeExplore::AttackTarget` 0x0070B980: the
-//!     combat data's +4, none for a dead caster) if [`valid_target`] takes it;
+//!     combat data's +4, none for a dead caster; by a creature's id, `AttackTargetById` 0x0070C970, which the mode's update
+//!     asks for the cursor's marker, 0x007130C8) if [`valid_target`] takes it;
 //!   - else the aim begins (`GameModeExplore::BeginTargeting` 0x0070BA30). The aim (`g_abilityTargeting` 0x00C35F60)
 //!     keeps the ability (+0x40), its `AbilityType` (+0x44), the item (+0x48), its `TargetType` (+0x4C) and the caster
 //!     (+0x50), and the mode's cursor is chosen again at once (slot 0x70 with 0, 0x0070F600). The shape
@@ -129,6 +130,9 @@ pub struct Aim {
     pub reach: f32,
     /// Counts the aims begun, so a new one makes its mark anew (0x00C35E74, set by each PerformAbility).
     pub generation: u32,
+    /// A script's request for a target (`RequestTarget`, 0x0070BB70) instead of an ability's: `ability` is 0, the pick is
+    /// delivered to the script as an event (core `ScriptTarget`) and the aim ended.
+    pub script: Option<paragon_core::ScriptTarget>,
 }
 
 /// The aim, if one is up.
@@ -136,9 +140,13 @@ pub struct Aim {
 pub struct AbilityTargeting {
     pub aim: Option<Aim>,
     generation: u32,
+    /// Whether the explore or combat mode was current last frame, for its leave.
+    was_running: bool,
 }
 
 impl AbilityTargeting {
+    /// `GameModeExplore::IsInTargetingMode` (0x0070B4E0): the targeting attribute, set while an ability or a script's request
+    /// waits for its target.
     pub fn aiming(&self) -> bool {
         self.aim.is_some()
     }
@@ -180,7 +188,13 @@ impl Plugin for AimPlugin {
             .add_systems(PreUpdate, escape.after(bevy::input::InputSystems))
             .add_systems(
                 Update,
-                (end_checks, click.after(crate::ui::hud::pick), update_aim)
+                (
+                    take_script_request,
+                    end_checks,
+                    perform_on_selected,
+                    click.after(crate::ui::hud::pick),
+                    update_aim,
+                )
                     .chain()
                     .in_set(AimSystems),
             );
@@ -325,8 +339,151 @@ fn begin_targeting(
         scale,
         reach,
         generation: targeting.generation,
+        script: None,
     });
     info!("aiming ability {ability} ({shape:?})");
+}
+
+/// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the aim of a script's `RequestTarget`, judged by the script's own
+/// target-type mask (`GetAimTargetType`, +0x54, with no ability). The size is the script's radius and the length 0; a size
+/// that is not 0 makes it a circle, else the creature's shape. A radius or length of 0 is taken as 10 as an ability's is
+/// (`UpdateAim`). The caster is the controlled creature; no reach (INFERRED: there is no ability row to give one).
+fn begin_script_targeting(targeting: &mut AbilityTargeting, request: paragon_core::ScriptTarget, caster: u32) {
+    let (shape, mut size, mut length, mut scale) = if request.size != 0.0 {
+        (Shape::Circle, request.size, 0.0, request.size / 10.0)
+    } else {
+        (Shape::Creature, 0.0, 0.0, 0.0)
+    };
+    if scale == 0.0 {
+        (size, length, scale) = (10.0, 10.0, 1.0);
+    }
+    targeting.generation = targeting.generation.wrapping_add(1);
+    targeting.aim = Some(Aim {
+        ability: 0,
+        item: OBJECT_INVALID,
+        target_type: request.target_type,
+        caster,
+        shape,
+        size,
+        length,
+        scale,
+        reach: 0.0,
+        generation: targeting.generation,
+        script: Some(request),
+    });
+    info!("aiming for a script ({shape:?})");
+}
+
+/// A script's `RequestTarget` (core `Interface::request_target`) begun as the aim, in the frame it was asked.
+fn take_script_request(mut world: ResMut<ScriptWorld>, mut targeting: ResMut<AbilityTargeting>) {
+    if let Some(request) = world.0.interface.target_request.take() {
+        let caster = paragon_core::controlled(&world.0);
+        begin_script_targeting(&mut targeting, request, caster);
+    }
+}
+
+/// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none for the
+/// ground) at `point`, run at once on its receiver, and the aim ended.
+#[allow(clippy::too_many_arguments)]
+fn deliver_target_event(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    targeting: &mut AbilityTargeting,
+    request: &paragon_core::ScriptTarget,
+    target: u32,
+    point: Vec3,
+) {
+    let event = request.event(&world.0, target, point.to_array());
+    let receiver = request.receiver;
+    if let Err(e) = crate::scripting::event_now(world, install, cache, talks, receiver, event) {
+        info!("target event {}: {e}", request.event);
+    }
+    targeting.end();
+}
+
+/// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event delivered.
+#[allow(clippy::too_many_arguments)]
+fn pick_for_aim(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    targeting: &mut AbilityTargeting,
+    aim: &Aim,
+    target: u32,
+    point: Option<Vec3>,
+) {
+    match &aim.script {
+        Some(request) => {
+            // An object's pick carries the object's position (+0x120); the ground's has none of an object.
+            let at = point.or_else(|| world.0.get(target).map(|o| Vec3::from(o.position)));
+            deliver_target_event(
+                world,
+                install,
+                cache,
+                talks,
+                targeting,
+                request,
+                target,
+                at.unwrap_or_default(),
+            );
+        }
+        None => use_ability(
+            world,
+            install,
+            cache,
+            talks,
+            targeting,
+            aim.ability,
+            aim.caster,
+            aim.item,
+            target,
+            point,
+        ),
+    }
+}
+
+/// `PerformAbilityOnPlayerMessage` (0x00711940, a party member by id: a portrait's) and `PerformAbilityOnSelectedTargetMessage`
+/// (0x00711A00, `g_selectedTarget`): the aim picks the object where `ValidTarget` takes it for the aim's target type
+/// (`GetAimTargetType`), as the click on it does (0x007116C0): the ability used on it (its point the zero vector), or the
+/// script's event delivered with the object's position. Nothing where no aim is up, or the object is not there or not taken.
+#[allow(clippy::too_many_arguments)]
+pub fn perform_on_object(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    targeting: &mut AbilityTargeting,
+    object: u32,
+) {
+    let Some(aim) = targeting.aim.clone() else { return };
+    if world.0.get(object).is_none() || !valid_target(&world.0, object, aim.target_type) {
+        return;
+    }
+    pick_for_aim(world, install, cache, talks, targeting, &aim, object, None);
+}
+
+/// `PerformAbilityOnSelectedTargetMessage` from its key (0x00711A00).
+fn perform_on_selected(
+    mut keys: MessageReader<crate::input::KeyMessage>,
+    selected: Res<crate::input::target_cycle::SelectedTarget>,
+    install: Res<crate::world::level::Install>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    mut targeting: ResMut<AbilityTargeting>,
+) {
+    let asked = keys.read().any(|m| {
+        matches!(
+            m,
+            crate::input::KeyMessage::Other("PerformAbilityOnSelectedTargetMessage")
+        )
+    });
+    if let (true, Some(id)) = (asked, selected.0) {
+        perform_on_object(&mut world, &install.0, &mut cache, talks.as_deref(), &mut targeting, id);
+    }
 }
 
 /// `GameModeExplore::UseAbility` (0x00711680): the order given (`Orders::UseAbility` 0x007F6690: hud.rs
@@ -373,22 +530,31 @@ fn use_ability(
     targeting.end();
 }
 
-/// 0x00711E80, and the mode's leave (0x00711480): the aim ends when its caster is not the controlled creature, cannot use
-/// the ability any more, or the game is in neither explore nor combat.
+/// 0x00711E80, and the mode's leave (0x00711480): the aim ends when the explore or combat mode is left for another mode
+/// (`GameModeExplore::Leave` ends it for any but explore and combat, the GUI mode among them), and, while the mode runs
+/// (its update), when its caster is not the controlled creature or cannot use the ability any more. An aim begun in the GUI
+/// mode (`GameModeGUI::PerformAbility` 0x00718110, gui.rs) lives on while that mode does: the explore mode's update, which
+/// holds the checks, does not run then, and its leave has been made.
 fn end_checks(
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut targeting: ResMut<AbilityTargeting>,
 ) {
-    let Some(aim) = targeting.aim.as_ref() else { return };
     let w = &world.0;
+    let mode = w.interface.game_mode;
+    let running = mode.is_explore_or_combat();
+    let left = std::mem::replace(&mut targeting.was_running, running) && !running;
+    let Some(aim) = targeting.aim.as_ref() else { return };
     let data = InstallData::new(&install.0, talks.as_deref());
-    // The aim lives in explore and combat: 0x00711480 ends it on leaving them for any other.
-    let ends = !w.interface.game_mode.is_explore_or_combat()
-        || paragon_core::controlled(w) != aim.caster
-        || w.get(aim.caster).is_none()
-        || paragon_core::usable(w, Some(&data), aim.caster, aim.ability).is_err();
+    // A script's has no ability to lose its caster's use of (INFERRED: 0x00711E80's test is of the ability, which is 0 there).
+    let ends = left
+        || !(running || mode == paragon_core::GameMode::Gui)
+        || (running
+            && aim.script.is_none()
+            && (paragon_core::controlled(w) != aim.caster
+                || w.get(aim.caster).is_none()
+                || paragon_core::usable(w, Some(&data), aim.caster, aim.ability).is_err()));
     if ends {
         debug!("aim of {} ended", aim.ability);
         targeting.end();
@@ -491,24 +657,12 @@ fn click(
         return;
     }
     let talks = talks.as_deref();
-    let use_on = |world: &mut ScriptWorld,
-                  cache: &mut crate::scripting::ScriptCache,
-                  targeting: &mut AbilityTargeting,
-                  target: u32,
-                  point: Option<Vec3>| {
-        use_ability(
-            world,
-            &install.0,
-            cache,
-            talks,
-            targeting,
-            aim.ability,
-            aim.caster,
-            aim.item,
-            target,
-            point,
-        )
-    };
+    let use_on =
+        |world: &mut ScriptWorld,
+         cache: &mut crate::scripting::ScriptCache,
+         targeting: &mut AbilityTargeting,
+         target: u32,
+         point: Option<Vec3>| { pick_for_aim(world, &install.0, cache, talks, targeting, &aim, target, point) };
     if let Some(id) = portrait {
         if valid_target(w, id, aim.target_type) {
             use_on(&mut world, &mut cache, &mut targeting, id, None);

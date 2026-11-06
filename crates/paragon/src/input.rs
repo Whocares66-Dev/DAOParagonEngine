@@ -49,7 +49,8 @@ impl Plugin for InputPlugin {
             .init_resource::<target_cycle::SelectedTarget>()
             .add_systems(
                 Update,
-                target_cycle::cycle.run_if(resource_exists::<crate::world::level::Install>),
+                (target_cycle::cycle, target_cycle::perform_actions)
+                    .run_if(resource_exists::<crate::world::level::Install>),
             )
             .configure_sets(
                 PreUpdate,

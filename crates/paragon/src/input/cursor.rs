@@ -455,12 +455,13 @@ fn object_cursor(
     };
     match o.kind {
         paragon_core::ObjectType::Creature => {
-            let mut kind = crate::input::controls::creature_kind(w, install, id, has_dialog);
-            // The secondary's kind (0x0070CC50; DAOLib dev/GUI.md's table): nothing for a member of the party; otherwise
-            // the primary's (a corpse's use for its body bag).
-            if secondary && kind != KIND_ATTACK && paragon_core::members_in_order(w).contains(&id) {
-                kind = 0;
-            }
+            // The kind the click would carry out: the secondary's (0x0070CC50) with Shift held, else the primary's (0x0070CAD0).
+            let host = crate::input::controls::ClickHost::new(install, if has_dialog { vec![id] } else { Vec::new() });
+            let kind = if secondary {
+                paragon_core::secondary_kind(w, &host, id)
+            } else {
+                paragon_core::primary_kind(w, &host, id)
+            };
             match kind {
                 KIND_ATTACK => "attack",
                 KIND_TALK => "converse",

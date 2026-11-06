@@ -105,6 +105,7 @@ fn cross_triggers(triggers: Res<Triggers>, mut world: ResMut<ScriptWorld>) {
 /// cleared), carried out by its walk to the placeable and EVENT_TYPE_USE to its script. The order's
 /// action (the command's int 0, which GetPlaceableAction reads as the use begins) is the one the
 /// placeable's state controller offers for its state (`placeable_action`).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's use (remote.rs); a click goes through the core's rules
 pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: u32, user: u32) {
     if !world.0.get(object).is_some_and(interactive) {
         info!(
@@ -125,6 +126,7 @@ pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: 
 use paragon_core::use_rules::interactive;
 
 /// A placeable's use action in a state, by its template (sf-objects; see `use_object`).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
 fn placeable_action(install: &daolib_sys::Index, resref: &str, state: i32) -> Option<i32> {
     placeable_action_n(install, resref, state, 0)
 }

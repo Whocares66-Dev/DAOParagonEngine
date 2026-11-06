@@ -14429,3 +14429,5 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x0070c020,replaced,"GameModeExplore::UpdatePartyFollowers: only CCParty::RefreshMembers (the party's GUI side); the app's interface tree is rebuilt from the world each frame (ui/tree.rs)."
+0x0070b9b0,replaced,"GameModeExplore::HandleMessage_FocusCameraOnObject: CameraControllerBase::SetTarget(id) on the explore controller; camera/explore.rs CameraTarget::Switched (sent by follow.rs when control moves, as 0x00637220 sends the message)."

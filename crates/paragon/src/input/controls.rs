@@ -5,10 +5,13 @@
 //!   (ClientOptions +0x350 through 0x00838210, which swaps DirectInput's 0x0C and 0x0D both for events, 0x00880230, and
 //!   for the polled query, 0x0087E13B).
 //! - **The action** fires on the act button's release (`MoveCharacterToLocationMessage` 0x0070C9A0, armed by the press's
-//!   `PreMoveCharacterToLocationMessage`, and `PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830): a
-//!   hostile creature is attacked by every selected member; another is talked to as 0x0070CAD0 answers (`talks`, #34:
-//!   one with a conversation outside combat, a member of the party outside a fight), and an interactive placeable used,
-//!   by the first selected (the controlled creature); the ground is walked to by the party's group move
+//!   `PreMoveCharacterToLocationMessage` 0x0070AAF0, whose whole work is the byte `s_movePressed`, and
+//!   `PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830): the
+//!   kind the object offers is carried out by the selected members (core `interface/explore_actions.rs`, from 0x0070CAD0 and
+//!   0x00712830: a hostile creature is attacked by every selected member, one with a conversation talked to outside combat,
+//!   a member of the party swapped to outside a fight, an interactive placeable or a corpse's bag used by the first
+//!   selected); with Shift the secondary action's (0x0070CC50: a placeable's Action1; target_cycle.rs `perform_actions`);
+//!   the ground is walked to by the party's group move
 //!   (walk.rs `click_route`). An item is not picked up by a click. Nothing over the interface (`MouseOverInterface`
 //!   0x00511420 gates the pick at 0x0070EAAC).
 //! - **The orbit** is the act button held: the camera's (`CameraControllerBase::ReadInput` 0x007EDC60) latches once the
@@ -22,8 +25,7 @@
 //! Inferred (#169): a release after the orbit latched does not act (the move is disarmed: 0x00710120 clears the
 //! pre-move byte 0x00C35E77 at 0x0071016C while the camera's state is 1, the input context `CursorLookMode`, read by
 //! paragon-agent-2's helper; that the context blocks the primary action is not read); a creature met by a capsule in
-//! place of its own shapes and selection volume (`object_verdict` and `pick` list the pick's other inferences); Shift's
-//! secondary action (a placeable's Action1) not ported; the attack order clearing what each member was doing. The
+//! place of its own shapes and selection volume (`object_verdict` and `pick` list the pick's other inferences). The
 //! cursor's shapes are cursor.rs's (#338), the glow glow.rs's (#339). The double-click's centring is hud.rs's
 //! `double_click`.
 //!
@@ -38,7 +40,6 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::GameMode;
 
 /// The mouse travel, in mickeys summed over x and y with their signs, that makes a held act button an orbit
 /// (`DelayCameraLookOffset`; latched past it either way, 0x007EDF31-0x007EDF43).
@@ -267,6 +268,7 @@ pub fn update_cursor(
 fn act_button(
     buttons: Res<MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     gui: Res<crate::ui::hud::GuiTaken>,
     mut orbit: ResMut<Orbit>,
@@ -335,9 +337,20 @@ fn act_button(
         return;
     }
     match *under {
+        // The primary action is bound to the act button with no modifier held (`PerformPrimaryAction`'s key, 0x2000000D); with
+        // Shift the same release is the secondary action's (target_cycle.rs `perform_actions`).
         UnderCursor::Object(target) => {
-            let dialog = dialogs.iter().any(|o| o.0 == target);
-            act_on(&mut world, &install.0, target, controlled, dialog);
+            let modified = keys.any_pressed([
+                KeyCode::ShiftLeft,
+                KeyCode::ShiftRight,
+                KeyCode::ControlLeft,
+                KeyCode::ControlRight,
+                KeyCode::AltLeft,
+                KeyCode::AltRight,
+            ]);
+            if !modified {
+                act_on(&mut world, &install.0, target, dialogs.iter().map(|o| o.0).collect());
+            }
         }
         UnderCursor::Ground { walkable: true, at } => ground.0 = Some(Clicked::At(at)),
         // UpdateCursor (0x0070F270) has `GameModeExplore::CanMoveTo` (0x0070C840) judge the ground; a click on
@@ -860,132 +873,52 @@ fn object_verdict(
     }
 }
 
-/// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830).
-fn act_on(world: &mut ScriptWorld, install: &daolib_sys::Index, target: u32, controlled: u32, has_dialog: bool) {
-    let w = &mut world.0;
-    if !w
-        .get(target)
-        .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature)
-    {
-        crate::world::interact::use_object(world, install, target, controlled);
-        return;
-    }
-    let kind = creature_kind(w, install, target, has_dialog);
-    if w.creature_dead(target) {
-        // A corpse's use goes to its bag in its place (GameModeExplore::PerformActionOnTarget 0x00712830, then
-        // Orders::UseObject; DAOLib dev/GUI.md, "What the click does by target"). #238: the Wilds' blood vials are taken
-        // this way.
-        if let Some(bag) = crate::scripting::install_data::lootable_body_bag(w, install, target) {
-            crate::world::interact::use_object(world, install, bag, controlled);
+/// What the core's action rules ask of the app (`paragon_core::ActionHost`): the install's game data, and which creatures have
+/// a conversation (the dialogue marks).
+pub struct ClickHost<'a> {
+    data: crate::scripting::install_data::InstallData<'a>,
+    talkers: Vec<u32>,
+}
+
+impl<'a> ClickHost<'a> {
+    pub fn new(install: &'a daolib_sys::Index, talkers: Vec<u32>) -> Self {
+        Self {
+            data: crate::scripting::install_data::InstallData::new(install, None),
+            talkers,
         }
-        return;
-    }
-    if kind == KIND_ATTACK {
-        // Orders::Attack for each selected member.
-        for member in paragon_core::selection(w) {
-            if w.creature_dead(member) {
-                continue;
-            }
-            w.clear_all_commands(member);
-            let mut order = paragon_core::CommandData {
-                kind: paragon_core::ATTACK,
-                ints: vec![0],
-                objects: vec![target],
-                ..paragon_core::CommandData::default()
-            };
-            order.set_flag(paragon_core::FLAG_PLAYER, true);
-            w.add_command(member, order);
-        }
-        info!("attack {}", w.get(target).map_or("?", |o| o.tag.as_str()));
-    } else if kind == KIND_TALK {
-        talk_order(w, target);
-        info!("talk to {}", w.get(target).map_or("?", |o| o.tag.as_str()));
-    } else {
-        info!("no action on {}", w.get(target).map_or("?", |o| o.tag.as_str()));
     }
 }
 
-/// The primary click's kinds (`GameModeExplore::GetPrimaryActionKind` 0x0070CAD0) a creature is given.
-pub const KIND_TALK: i32 = 3;
-pub const KIND_ATTACK: i32 = 4;
-pub const KIND_USE: i32 = 8;
-/// The kind -1: nothing, as 0, but the cursor shows it as invalid (0x0070CDA0).
-pub const KIND_NONE: i32 = -1;
+impl paragon_core::ActionHost for ClickHost<'_> {
+    fn data(&self) -> Option<&dyn paragon_core::Data> {
+        Some(&self.data)
+    }
 
-/// The primary click's kind for a creature (0x0070CAD0, ID 16224; DAOLib dev/GUI.md "What the click does by target"):
-/// a corpse 8 (use) when it has a lootable body bag (`CCCreature::HasLootableBodyBag` 0x006AB100), else 0; a hostile
-/// one 4 (attack, by its `IsHostile` at +0x4E8, here `hostile_to`); one it talks to 3 ([`talks`]); another member of
-/// the active party in a fight -1; else 0.
+    fn has_conversation(&self, creature: u32) -> bool {
+        self.talkers.contains(&creature)
+    }
+}
+
+/// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830), the core's
+/// rules (core `interface/explore_actions.rs`): the kind the object offers, carried out by the selected members.
+fn act_on(world: &mut ScriptWorld, install: &daolib_sys::Index, target: u32, talkers: Vec<u32>) {
+    let host = ClickHost::new(install, talkers);
+    let kind = paragon_core::primary_kind(&world.0, &host, target);
+    info!(
+        "primary action {kind} on {}",
+        world.0.get(target).map_or("?", |o| o.tag.as_str())
+    );
+    paragon_core::perform_action_on_target(&mut world.0, &host, target, kind, false);
+}
+
+/// The primary click's kinds (`GameModeExplore::GetPrimaryActionKind` 0x0070CAD0), the core's.
+pub use paragon_core::{KIND_ATTACK, KIND_INVALID as KIND_NONE, KIND_TALK, KIND_USE};
+
+/// The primary click's kind for a creature (0x0070CAD0, ID 16224): the core's [`paragon_core::primary_kind`], with `has_dialog`
+/// the target's conversation.
 pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, target: u32, has_dialog: bool) -> i32 {
-    let controlled = paragon_core::controlled(w);
-    if w.creature_dead(target) {
-        return if crate::scripting::install_data::lootable_body_bag(w, install, target).is_some() {
-            KIND_USE
-        } else {
-            0
-        };
-    }
-    if paragon_core::hostile_to(w, controlled, target) {
-        KIND_ATTACK
-    } else if talks(w, target, has_dialog) {
-        KIND_TALK
-    } else if target != controlled && paragon_core::members_in_order(w).contains(&target) {
-        KIND_NONE
-    } else {
-        0
-    }
-}
-
-/// Whether the primary click talks to a living creature that is not hostile: 0x0070CAD0's (ID 16224) answer 3 for an
-/// object of type 6, read by paragon-agent-2's helper (2026-10-23, #34). A corpse (kind 8, its body bag) and a hostile
-/// creature (kind 4, by its `IsHostile` at +0x4E8, here `hostile_to`) are taken ahead of this in `act_button`.
-///
-/// - the controlled creature: 0, nothing;
-/// - a member of the active party (`CCParty::IsInParty` 0x00631830): 3 while the controlled creature's combat data
-///   (+0xC60) word 0 is 0, else -1, nothing; that word taken as its combat state (inferred, as follow.rs takes it);
-/// - another with the byte +0x860 set (inferred: a conversation) and the game mode not 1 (combat): 3;
-/// - else 0, nothing, and no move either, the ground not being under the cursor.
-///
-/// The test of +0x7F0 ahead of the last (0 lets it run) is not read and is taken as 0 (inferred).
-fn talks(world: &paragon_core::World, object: u32, has_dialog: bool) -> bool {
-    let controlled = paragon_core::controlled(world);
-    if object == controlled || world.get(object).is_none() {
-        return false;
-    }
-    if paragon_core::members_in_order(world).contains(&object) {
-        return world
-            .get(controlled)
-            .is_some_and(|c| c.state.get("combat_state").copied().unwrap_or(0) == 0);
-    }
-    // 0x0070CAD0 gives no talk in combat (`GameModeController::GetGameMode() == 1`).
-    has_dialog && world.interface.game_mode != GameMode::Combat
-}
-
-/// The primary click's talk (0x00712830 case 3 → `Orders::Talk` 0x007F64C0, ID 21387, read 2026-10-23): the first
-/// selected creature (the selection less those whose effects disable input, mask 0x80: not kept, #34) is given, where it
-/// and the target are not hostile (IsObjectHostile 0x0064B900), CommandStartConversation (0x0069EE80, ID 14349: type 18,
-/// object 0 the target, string 0 the name at 0x00C2BE00, taken as empty (inferred), so the target's own conversation) at
-/// the back of its queue (QueueNewCommand 0x0073D000's front argument 0), after the add behaviour's clear: the override -1
-/// makes `CCObject::QueueCommand` (0x0073CD10) take commands.gda's (table 94) `AddBehavior` (`AddBehaviorSelf` behind one
-/// of its own kind), 2 for row 18 "Initiate Dialog" in both, so `ClearAllCommands(1)` first: a second click does not
-/// queue a second conversation (seen in play before this). The target's AI level raised to 1 where it is 0 is the AI
-/// master's, not kept.
-fn talk_order(world: &mut paragon_core::World, target: u32) {
-    let Some(&speaker) = paragon_core::selection(world).first() else {
-        return;
-    };
-    if paragon_core::hostile_to(world, speaker, target) {
-        return;
-    }
-    let mut order = paragon_core::CommandData {
-        kind: paragon_core::START_CONVERSATION,
-        objects: vec![target],
-        strings: vec![String::new()],
-        ..paragon_core::CommandData::default()
-    };
-    order.set_flag(paragon_core::FLAG_PLAYER, true);
-    world.clear_all_commands(speaker);
-    world.add_command(speaker, order);
+    let host = ClickHost::new(install, if has_dialog { vec![target] } else { Vec::new() });
+    paragon_core::primary_kind(w, &host, target)
 }
 
 /// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
@@ -1165,20 +1098,6 @@ fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
 mod tests {
     use super::*;
 
-    /// Over another member's portrait the cursor is the "converse" one and over the controlled creature's own it is
-    /// "standard": the primary action on a member of the party is a talk (3) and on the controlled creature none (0)
-    /// (`GetPrimaryActionKind` 0x0070CAD0), and cursor.rs names 3 "converse" and 0 "standard" (0x0070CDA0).
-    #[test]
-    fn another_member_is_talked_to_and_the_controlled_creature_is_not() {
-        let mut w = paragon_core::World::default();
-        let hero = w.hero();
-        let member = w.add(paragon_core::ObjectType::Creature, "member", "", w.module(), [0.0; 3]);
-        paragon_core::set_follower_state(&mut w, member, 1);
-        assert_eq!(paragon_core::controlled(&w), hero);
-        assert!(talks(&w, member, false));
-        assert!(!talks(&w, hero, false));
-    }
-
     #[test]
     fn a_ray_meets_a_body_and_misses_beside_it() {
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
@@ -1229,34 +1148,6 @@ mod tests {
         paragon_core::restore_selected(&mut w, hero, paragon_core::OBJECT_INVALID);
         let area = w.get(hero).map_or(0, |o| o.area);
         (w, hero, area)
-    }
-
-    /// One with a conversation is talked to outside combat; the controlled creature and one without a conversation are
-    /// not (0x0070CAD0's creature branch).
-    #[test]
-    fn who_the_primary_click_talks_to() {
-        let (mut w, hero, area) = with_hero();
-        let friend = w.add(ObjectType::Creature, "friend", "friend", area, [2.0, 0.0, 0.0]);
-        assert!(talks(&w, friend, true));
-        assert!(!talks(&w, friend, false));
-        assert!(!talks(&w, hero, true));
-        w.interface.game_mode = GameMode::Combat;
-        assert!(!talks(&w, friend, true));
-    }
-
-    /// The talk goes to the first selected as a conversation command on the target, its own conversation, in place of
-    /// what it was doing: two clicks give one conversation.
-    #[test]
-    fn the_talk_order_is_one_conversation_command() {
-        let (mut w, hero, area) = with_hero();
-        let friend = w.add(ObjectType::Creature, "friend", "friend", area, [2.0, 0.0, 0.0]);
-        talk_order(&mut w, friend);
-        talk_order(&mut w, friend);
-        let h = w.get(hero).unwrap();
-        let talks: Vec<_> = h.current.iter().chain(h.commands.iter()).collect();
-        assert_eq!(talks.len(), 1);
-        assert_eq!(talks[0].kind, paragon_core::START_CONVERSATION);
-        assert_eq!(talks[0].objects, vec![friend]);
     }
 
     /// #253: the left button's pick is the capsule before the ground, not a 0.8 m sphere about the middle: a ray passing

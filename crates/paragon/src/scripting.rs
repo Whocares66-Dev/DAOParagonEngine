@@ -416,6 +416,12 @@ impl Plugin for ScriptPlugin {
                 )
                     .chain(),
             )
+            .add_systems(
+                Update,
+                chargen::auto_level_party
+                    .after(run_scripts)
+                    .run_if(resource_exists::<crate::world::level::Install>),
+            )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.

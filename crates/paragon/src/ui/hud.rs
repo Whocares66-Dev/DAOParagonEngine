@@ -104,6 +104,7 @@ impl Plugin for HudPlugin {
                     drop_stale_selection.before(pick).before(quickbar_keys),
                     pick.before(crate::movement::walk::click_route),
                     double_click.after(pick).after(crate::movement::follow::mark_controlled),
+                    center_on_party,
                     quickbar_keys,
                     update,
                 ),
@@ -296,13 +297,11 @@ pub fn pick(
         }
         // A hostile one (`SelectHostileUnderCursorMessage` 0x00712DE0, bound under the cursor over a hostile, 0x00710120):
         // each selected member's attack target (its combat data's +4) becomes it, which an AutoTarget ability then uses
-        // (aim.rs). Its primary action sent for each member that 0x00710B60 answers is not read, not ported.
+        // (aim.rs), and the primary action is performed again for each where the controlled creature is already going for
+        // a hostile one (0x00710B60, core `select_hostile_under_cursor`).
         if paragon_core::hostile_to(&world.0, hero, object) {
-            for member in paragon_core::selection(&world.0) {
-                if let Some(o) = world.0.get_mut(member) {
-                    o.creature.attack_target = Some(object);
-                }
-            }
+            let host = crate::input::controls::ClickHost::new(&install.0, Vec::new());
+            paragon_core::select_hostile_under_cursor(&mut world.0, &host, object);
         }
         selected.0 = Some(object);
         taken.0 = true;
@@ -337,6 +336,33 @@ fn double_click(
         targets.write(crate::camera::CameraTarget::Snap);
         *last = (f64::NEG_INFINITY, controlled);
     }
+}
+
+/// `CenterOnMainPartyMemberMessage` (`GameModeExplore` 0x0070C0E0): the explore camera controller's slot 0x20, which
+/// `CenterOnObjectUnderCursorMessage` (0x0070C100) and `CenterOnObjectMessage` (0x0070C140, [`center_on_object`]) call as
+/// well after their `CCParty::Select(id, 0)`: `SnapToTarget` (0x0076FCE0), the focus on the controlled creature at once.
+/// INFERRED: slot 0x20 is `SnapToTarget`, as hud.rs's double-click takes it.
+fn center_on_party(
+    mut keys: MessageReader<crate::input::KeyMessage>,
+    mut targets: MessageWriter<crate::camera::CameraTarget>,
+) {
+    for m in keys.read() {
+        if matches!(m, crate::input::KeyMessage::Other("CenterOnMainPartyMemberMessage")) {
+            targets.write(crate::camera::CameraTarget::Snap);
+        }
+    }
+}
+
+/// `CenterOnObjectMessage` (0x0070C140): the object selected alone (`CCParty::Select(id, 0)`), then the camera snapped to the
+/// controlled creature (slot 0x20).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface's message (ui/gui.rs)
+pub fn center_on_object(
+    world: &mut paragon_core::World,
+    id: u32,
+    targets: &mut MessageWriter<crate::camera::CameraTarget>,
+) {
+    paragon_core::select(world, id, false);
+    targets.write(crate::camera::CameraTarget::Snap);
 }
 
 /// Two presses of a button within this are a double-click (0x0088028F: 200 ms).

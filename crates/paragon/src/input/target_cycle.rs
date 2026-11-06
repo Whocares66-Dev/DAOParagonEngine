@@ -1,6 +1,8 @@
 //! Cycling the explore mode's target with the messages `SelectNext/PreviousCreatureTargetMessage`,
 //! `...HostileTargetMessage` and `...UsableObjectMessage` (`GameModeExplore::HandleMessage_*` 0x0070EE10 .. 0x0070F580):
-//! the core's candidate rules and sorted step (`paragon_core::step_sorted_target`, 0x007C52C0), with the host's answers
+//! (`SelectNextCreatureTargetMessage` 0x0070EE10, `SelectPreviousCreatureTargetMessage` 0x0070EE90, `SelectNextHostileTargetMessage`
+//! 0x0070F400, `SelectPreviousHostileTargetMessage` 0x0070F480, `SelectNextUsableObjectMessage` 0x0070F500,
+//! `SelectPreviousUsableObjectMessage` 0x0070F580), the core's candidate rules and sorted step (`paragon_core::step_sorted_target`, 0x007C52C0), with the host's answers
 //! (screen x, distance, the primary action's kind) built here from the camera and the script world.
 //!
 //! Each handler is `StepSortedTarget` over the objects its rule accepts, from `g_selectedTarget` (0x00C06794), then
@@ -108,6 +110,61 @@ pub fn cycle(
         if let Some(id) = step_sorted_target(&candidates, rule, selected.0, step) {
             selected.0 = Some(id);
         }
+    }
+}
+
+/// The explore mode's action messages on a target, and the pad's target modes: `PerformSecondaryActionOnTargetUnderCursorMessage` (0x00713300, Shift and
+/// the act button's release) on the object under the cursor, and `PerformDefaultActionOnTargetMessage` (0x00713350) and
+/// `PerformSecondaryActionOnTargetMessage` (0x00713390) on the target the cycling messages selected ([`SelectedTarget`]): the
+/// object's primary or secondary kind, carried out as a click does (core `interface/explore_actions.rs`). An object gone does
+/// nothing.
+pub fn perform_actions(
+    mut messages: MessageReader<KeyMessage>,
+    dialogs: Query<&ScriptObject, With<crate::conversation::dialogue::Dialog>>,
+    under: Res<crate::input::controls::UnderCursor>,
+    mut selected: ResMut<SelectedTarget>,
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+) {
+    for m in messages.read() {
+        let (target, secondary) = match m {
+            // The pad's targeting modes begin from `GetTargetingStartObjectId` (0x0070C7D0): `ActivateLinearTargetModeMessage`
+            // (0x0070D650, which first zeroes the stick's +0xB4 and +0xB8, a pad's: not kept) and
+            // `ActivateAnalogTargetModeMessage` (0x0070D680) select that object. No pad target is pending here.
+            KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
+                let exists = |id: &u32| world.0.get(*id).is_some();
+                let controlled = Some(paragon_core::controlled(&world.0)).filter(exists);
+                selected.0 = paragon_core::targeting_start(None, selected.0.filter(exists), controlled);
+                continue;
+            }
+            KeyMessage::PerformSecondaryActionUnderCursor => match *under {
+                crate::input::controls::UnderCursor::Object(id) => (id, true),
+                _ => continue,
+            },
+            KeyMessage::Other("PerformDefaultActionOnTargetMessage") => match selected.0 {
+                Some(id) => (id, false),
+                None => continue,
+            },
+            KeyMessage::Other("PerformSecondaryActionOnTargetMessage") => match selected.0 {
+                Some(id) => (id, true),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if world.0.get(target).is_none() {
+            continue;
+        }
+        let host = crate::input::controls::ClickHost::new(&install.0, dialogs.iter().map(|o| o.0).collect());
+        if secondary {
+            paragon_core::perform_secondary_action(&mut world.0, &host, target);
+        } else {
+            paragon_core::perform_primary_action(&mut world.0, &host, target);
+        }
+        info!(
+            "{} action on {}",
+            if secondary { "secondary" } else { "primary" },
+            world.0.get(target).map_or("?", |o| o.tag.as_str())
+        );
     }
 }
 

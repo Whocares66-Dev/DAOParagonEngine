@@ -168,6 +168,38 @@ pub(super) fn new_game(
 /// The hero character creation makes, against what the game itself makes (Eluvian's `chargen` over a new game, 2026-10-21,
 /// the same choices each time: the scripts' own starting equipment and points, the player's spending of them as the screen
 /// sends it). Skipped where there is no install.
+/// `EVENT_TYPE_CHARGEN_AUTOLEVEL` (56), the event `AutoLevelUpMessage` raises (DAOLib dev/CHARGEN.md).
+const CHARGEN_AUTOLEVEL: i32 = 56;
+
+/// The party's auto level-up on entering explore (`GameModeExplore::AutoLevelUpParty` 0x0070D760, core `auto_level_up_party`):
+/// each member it found is sent `AutoLevelUpMessage`, whose handler (`GUICharGenBase` 0x007FCF60) raises the chargen event 56 on
+/// the module for the creature, as the level-up screen's own auto level-up does.
+pub fn auto_level_party(
+    mut world: ResMut<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut cache: ResMut<ScriptCache>,
+) {
+    if world.0.interface.auto_level_requests.is_empty() {
+        return;
+    }
+    for creature in std::mem::take(&mut world.0.interface.auto_level_requests) {
+        match chargen_event_on(
+            &mut world,
+            &install.0,
+            &mut cache,
+            talks.as_deref(),
+            creature,
+            CHARGEN_AUTOLEVEL,
+            Vec::new(),
+            Vec::new(),
+        ) {
+            Ok(_) => info!("auto level-up on entering explore: {creature}"),
+            Err(e) => warn!("auto level-up of {creature}: {e}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod chargen_tests {
     use super::*;

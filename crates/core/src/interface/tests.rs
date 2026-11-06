@@ -1520,3 +1520,40 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     run(&mut w, vec![Op::Action { command: 802, args: 0 }, Op::Retn]);
     assert!(w.interface.atmosphere.is_empty());
 }
+
+/// RequestTarget (860, 0x00664840) pops its arguments in the exe's order and asks for the script aim, in explore alone.
+#[test]
+fn request_target_asks_for_the_script_aim_in_explore_only() {
+    let mut world = World::default();
+    let area = world.module();
+    let receiver = world.add(ObjectType::Placeable, "r", "r", area, [0.0; 3]);
+    let ops = || {
+        vec![
+            // Popped last first: the string, the object, the event, the two floats, the mask.
+            s("tag"),
+            Op::Const(Value::Object(receiver)),
+            int(1001),
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Float(6.0)),
+            int(4),
+            Op::Action { command: 860, args: 6 },
+            Op::Retn,
+        ]
+    };
+    world.interface.game_mode = GameMode::Explore;
+    run(&mut world, ops());
+    let asked = world.interface.target_request.take().expect("a request");
+    assert_eq!(
+        (
+            asked.target_type,
+            asked.size,
+            asked.event,
+            asked.receiver,
+            asked.text.as_str()
+        ),
+        (4, 6.0, 1001, receiver, "tag")
+    );
+    world.interface.game_mode = GameMode::Dialog;
+    run(&mut world, ops());
+    assert!(world.interface.target_request.is_none());
+}

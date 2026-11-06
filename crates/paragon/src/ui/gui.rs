@@ -4694,6 +4694,7 @@ fn actions(
     mut stage: ResMut<crate::ui::stage::Stage>,
     time: Res<Time>,
     mut job: ResMut<crate::ui::saves::SaveJob>,
+    mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut logged: Local<std::collections::HashSet<String>>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
@@ -4742,6 +4743,46 @@ fn actions(
                 item,
                 conjuring,
             );
+            // `GameModeGUI::PerformAbility` (0x00718110): in the GUI mode the order goes to the base mode, and where that then
+            // aims (`IsInTargetingMode`, the slot it is asked by, 0x64: INFERRED), the screen's selected character is selected
+            // and the screens are hidden, back to the world to pick the target.
+            if world.0.interface.game_mode == paragon_core::GameMode::Gui && targeting.aiming() {
+                if let Some(selected) = tree.0.lock().unwrap().selected_char {
+                    paragon_core::select(&mut world.0, selected, false);
+                }
+                messages.0.lock().unwrap().push("GUI.HideFullScreenGUI".into());
+            }
+        } else if let Some(args) = message.strip_prefix("GameModeController.PerformUseObject ") {
+            // `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` as sent (the loot panel's Close
+            // sends action 2), the core's `perform_use_object`.
+            let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
+            if let (Some(user), Some(object), Some(action)) = (word(0), word(1), word(2)) {
+                let (user, object) = (user as u32, object as u32);
+                if world.0.get(user).is_some() && world.0.get(object).is_some() {
+                    paragon_core::perform_use_object(&mut world.0, user, object, action as i32);
+                }
+            }
+        } else if let Some(id) = message
+            .strip_prefix("GameModeController.PerformAbilityOnPlayer ")
+            .and_then(|a| a.split_whitespace().next())
+            .and_then(|a| a.parse::<i64>().ok())
+        {
+            // `PerformAbilityOnPlayerMessage` (0x00711940): the aim picks the party member (a portrait's click).
+            crate::input::aim::perform_on_object(
+                &mut world,
+                &install.0,
+                &mut cache,
+                Some(&talks),
+                &mut targeting,
+                id as u32,
+            );
+        } else if let Some(id) = message
+            .strip_prefix("GameModeController.CenterOnObject ")
+            .and_then(|a| a.split_whitespace().next())
+            .and_then(|a| a.parse::<i64>().ok())
+        {
+            // `CenterOnObjectMessage` (0x0070C140): the object selected, the camera snapped to the controlled creature.
+            crate::ui::hud::center_on_object(&mut world.0, id as u32, &mut camera);
         } else if message.trim() == "GameModeController.SkipDialogMessage" {
             // The slideshow's click, Enter or Space (Slideshow.as's listener): the line skipped, as Space skips one
             // (inferred: the handler is not read).

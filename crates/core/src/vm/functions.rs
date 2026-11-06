@@ -247,6 +247,29 @@ impl Host for Functions<'_> {
             m.push(Value::Int(self.world.package_loaded(&name).into()));
             return Ok(());
         }
+        // COMMAND_REQUESTTARGET (`ScriptCommand::REQUESTTARGET` 0x00664840; its only caller is vgk400ar_siege_ext_a, twice): pops an int
+        // (the target-type mask), two floats (the first the aim's radius; the second unused by `BeginScriptTargeting`), an int
+        // (the event number), an object (the event's recipient) and, with more than four arguments, a string. In the explore
+        // (0) or combat (1) mode alone (0x00664933; not the conversation mode) it begins the script aim
+        // (`GameModeExplore::BeginScriptTargeting` 0x0070BB70) with OBJECT_SELF as the caller; the host begins it from the
+        // request. The command pushes nothing.
+        if command == 860 {
+            let target_type = m.pop_int()?;
+            let radius = m.pop_float()?;
+            let _unused = m.pop_float()?;
+            let event = m.pop_int()?;
+            let receiver = m.pop_object()?;
+            let text = if args > 4 {
+                m.pop_string()?.to_string()
+            } else {
+                String::new()
+            };
+            let caller = m.caller;
+            self.world
+                .interface
+                .request_target(caller, target_type, radius, event, receiver, text);
+            return Ok(());
+        }
         let wanted = arity_of(command).ok_or_else(|| format!("script function {command} is not here yet"))?;
         // More than script.ldf declares only where the exe's handler pops more by the call's count (the
         // shipped scripts were compiled with such parameters: CommandFly's second int, 82 calls).
