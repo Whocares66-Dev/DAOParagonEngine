@@ -8701,6 +8701,7 @@ dl_sv_area AreaView(Arena &a, const sv::Area &area)
     a.Set(o.stores, o.store_count, std::move(stores));
     o.sound_count = static_cast<uint32_t>(area.sounds.size());
     a.Set(o.explored, o.explored_size, std::vector<std::uint8_t>(area.map.bits));
+    o.min_creature_importance = area.minCreatureImportance;
     return o;
 }
 

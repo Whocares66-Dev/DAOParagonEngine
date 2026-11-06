@@ -4978,6 +4978,9 @@ pub struct AreaObject {
     pub at: [f32; 3],
     pub turn: [f32; 4],
     pub active: bool,
+    /// Its Importance (0, or 1 for a creature only the harder difficulties add: CCArea::ReadCreatureList 0x00683820); 0 where
+    /// the instance has none.
+    pub importance: i32,
     pub vars: Vec<(String, i64)>,
     /// The floats of its own VarTable (type 2).
     pub floats: Vec<(String, f32)>,
@@ -5166,6 +5169,7 @@ impl Area {
                             at: o.at,
                             turn: o.turn,
                             active: o.active != 0,
+                            importance: o.importance,
                             vars,
                             floats,
                             texts,

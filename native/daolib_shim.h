@@ -1736,6 +1736,7 @@ extern "C"
         const uint8_t *explored; // SavegameAreaMap: bit y * W + x, least significant first
         uint32_t explored_size;
         const dl_sv_store *stores; // store_count of them
+        int32_t min_creature_importance; // AreaMinImportance (16020): the area's filter when it was saved
     } dl_sv_area;
 
     typedef struct dl_sv_quest

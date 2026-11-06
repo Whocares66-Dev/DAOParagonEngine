@@ -1047,7 +1047,12 @@ fn template_name(saved: &str) -> &str {
 /// The area the save was made in, read from the install and made the area the save left: the
 /// creatures and placeables as saved (a creature the scripts made is there, one destroyed is
 /// not), the triggers and waypoints of the file with what the save kept of each.
-pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
+///
+/// The creatures are chosen as `CCArea::ReadCreatureList` (0x00683820) does, by core's `CreatureSelection` of the save's
+/// AreaMinImportance (16020) and the game's `difficulty`: the save's creatures it keeps, and the file's creatures it adds
+/// (those of importance 1 a save made at 0 lacks, when the difficulty now adds them).
+pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, difficulty: i32) {
+    let sel = paragon_core::area_index::CreatureSelection::of(difficulty, Some(saved.min_creature_importance));
     area.saved_id = Some(saved.id);
     // The rooms it had seen (SavegameAreaRoomsViewed), for rooms.rs when the level is read.
     crate::world::rooms::set_pending(&area.layout, &saved.rooms_viewed);
@@ -1056,9 +1061,16 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
     let tags_of = |placed: &[Placed], template: &str| -> Option<String> {
         placed.iter().find(|p| p.template == template).map(|p| p.tag.clone())
     };
-    let creatures: Vec<Placed> = saved
+    let from_file: Vec<Placed> = area
         .creatures
         .iter()
+        .filter(|c| sel.makes_from_file(c.importance))
+        .cloned()
+        .collect();
+    let mut creatures: Vec<Placed> = saved
+        .creatures
+        .iter()
+        .filter(|c| sel.keeps_saved(Some(c.importance)))
         .map(|c| Placed {
             tag: if c.tag.is_empty() {
                 tags_of(&area.creatures, template_name(&c.template)).unwrap_or_else(|| c.template.clone())
@@ -1072,6 +1084,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             vars: Vec::new(),
             floats: Vec::new(),
             texts: Vec::new(),
+            importance: Some(c.importance),
             weapons_drawn: false,
             state: 0,
             rooms: (-1, -1),
@@ -1096,6 +1109,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             vars: Vec::new(),
             floats: Vec::new(),
             texts: Vec::new(),
+            importance: None,
             weapons_drawn: false,
             state: p.state.max(0),
             // The area file's placeable of the template nearest it (a save keeps no RoomIDs).
@@ -1113,6 +1127,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
         })
         .collect();
+    creatures.extend(from_file);
     area.creatures = creatures;
     area.placeables = placeables;
     // The stores as saved (the area's load takes the save's list, 0x0067AC00), each built from its template and then
@@ -1141,6 +1156,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
                     vars: Vec::new(),
                     floats: Vec::new(),
                     texts: Vec::new(),
+                    importance: None,
                     weapons_drawn: false,
                     state: 0,
                     rooms: (-1, -1),
@@ -1210,8 +1226,15 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     let install = world.resource::<Install>().0.clone();
     let game = world.resource::<GameDir>().0.clone();
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
+    let difficulty = world
+        .resource::<crate::scripting::ScriptWorld>()
+        .0
+        .interface
+        .game_difficulty;
     if let Some(saved) = save.area(&area.tag) {
-        overlay_area(&mut area, &saved);
+        overlay_area(&mut area, &saved, difficulty);
+    } else {
+        area.select_creatures(difficulty);
     }
     // The conversation under way and its line's cut let go, with the world they belong to.
     world.resource_scope(|world, mut dialogue: Mut<crate::conversation::dialogue::Dialogue>| {

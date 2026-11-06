@@ -375,6 +375,7 @@ mod sys {
         pub explored: *const u8,
         pub explored_size: u32,
         pub stores: *const dl_sv_store,
+        pub min_creature_importance: i32,
     }
 
     #[repr(C)]
@@ -1187,6 +1188,10 @@ pub struct SavedArea {
     /// and column x of the 6 m cells over the area's map rectangle (exe 0x007C9620, 0x007C9580).
     #[serde(default)]
     pub explored: Vec<u8>,
+    /// SavegameAreaMinImportance (AreaMinImportance, 16020): the creature filter the area was saved with (CCArea +0x23C), read by
+    /// the creature loader (0x00683820). None for a save of Paragon's from before this was kept: it keeps every creature it holds.
+    #[serde(default)]
+    pub min_creature_importance: Option<i32>,
 }
 
 /// The plot manager's flags of one plot: its GUID and the four words of 32 flags.
@@ -1703,6 +1708,7 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
         aoe_objects: Vec::new(),
         stores: list(a.stores, a.store_count).iter().map(store).collect(),
         sounds: a.sound_count as usize,
+        min_creature_importance: Some(a.min_creature_importance),
         explored: list(a.explored, a.explored_size).to_vec(),
     }
 }

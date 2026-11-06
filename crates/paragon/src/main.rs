@@ -235,8 +235,12 @@ fn main() -> AppExit {
     // An area (`<name>.are`) is shown on its level, with what it places; any other name is a level.
     let (level, area) = match world::area::Area::read(&index, &level) {
         Ok(mut area) => {
+            // The creatures the difficulty chooses (GameOptions.DifficultyLevel, ClientOptions +0x4F0).
+            let difficulty = ui::options::load().difficulty();
             if let Some(saved) = loaded.as_ref().and_then(|l| l.save.area(&area.tag)) {
-                save::savegame::overlay_area(&mut area, &saved);
+                save::savegame::overlay_area(&mut area, &saved, difficulty);
+            } else {
+                area.select_creatures(difficulty);
             }
             info!(
                 "area {}: level {}, {} creatures, {} placeables, {} waypoints",

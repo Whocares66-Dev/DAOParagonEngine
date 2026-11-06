@@ -15,6 +15,9 @@ use daolib_sys::{
 #[derive(Clone, Debug)]
 pub struct Placed {
     pub template: String,
+    /// Its Importance (a creature's: 1 is one the harder difficulties add, `paragon_core::area_index::CreatureSelection`); none for an
+    /// object restored from a save without one, and for the other kinds.
+    pub importance: Option<i32>,
     /// Its own tag (the template's name where it has none).
     pub tag: String,
     pub at: Vec3,
@@ -132,6 +135,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             vars: o.vars.clone(),
             floats: o.floats.clone(),
             texts: o.texts.clone(),
+            importance: Some(o.importance),
             weapons_drawn: o.weapons_drawn,
             state: o.state,
             rooms: o.rooms,
@@ -143,6 +147,14 @@ impl From<&daolib_sys::AreaObject> for Placed {
 }
 
 impl Area {
+    /// A new area's creatures as the difficulty chooses them (`CCArea::ReadCreatureList` 0x00683820, core's
+    /// `CreatureSelection`): one of Importance 1 is made only at difficulty 2 or more. `difficulty` is the game's
+    /// (`GameOptions.DifficultyLevel`, the interface's `game_difficulty`).
+    pub fn select_creatures(&mut self, difficulty: i32) {
+        let sel = paragon_core::area_index::CreatureSelection::of(difficulty, None);
+        self.creatures.retain(|c| sel.makes_from_file(c.importance));
+    }
+
     /// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
     /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID.
     pub fn declared_locals(&self) -> paragon_core::Locals {
@@ -452,6 +464,41 @@ pub fn placeable_model(install: &Index, template: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn creature(template: &str, importance: i32) -> Placed {
+        Placed {
+            importance: Some(importance),
+            template: template.into(),
+            tag: template.into(),
+            at: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            active: true,
+            vars: Vec::new(),
+            floats: Vec::new(),
+            texts: Vec::new(),
+            weapons_drawn: false,
+            state: 0,
+            rooms: (-1, -1),
+            map_note: None,
+            fields: Default::default(),
+            saved: None,
+        }
+    }
+
+    /// A creature of Importance 1 is made only at difficulty 2 or more (CCArea::ReadCreatureList 0x00683820).
+    #[test]
+    fn the_difficulty_chooses_the_creatures() {
+        let area = |difficulty| {
+            let mut a = Area {
+                creatures: vec![creature("always", 0), creature("hard_only", 1)],
+                ..Area::default()
+            };
+            a.select_creatures(difficulty);
+            a.creatures.into_iter().map(|c| c.template).collect::<Vec<_>>()
+        };
+        assert_eq!(area(1), ["always"]);
+        assert_eq!(area(2), ["always", "hard_only"]);
+    }
 
     #[test]
     fn the_towers_first_level() {
