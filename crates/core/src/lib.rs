@@ -26,6 +26,7 @@ mod combat;
 mod commands;
 pub mod crafting;
 mod creature_update;
+pub mod drive;
 mod effects;
 pub mod end_shared;
 pub mod geodesic;

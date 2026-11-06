@@ -29,7 +29,14 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
         EQUIP_ITEM | UNEQUIP_ITEM => true,
         MOVE_TO_OBJECT => !creature || c.objects.first().is_none_or(|&t| world.get(t).is_none()),
         // ExecuteEffect's start (0x00742B70) adds sub-action 51 only through the object's creature cast (its slot 0x10).
-        MOVE_TO_LOCATION | MOVE_TO_POINTS | FLY | SHEATHING | SWITCH_WEAPON_SETS | EXECUTE_EFFECT => !creature,
+        // The drive's start (`Commands::DriveStart` 0x00745870) adds sub-action 16 only through the object's creature cast.
+        MOVE_TO_LOCATION
+        | MOVE_TO_POINTS
+        | FLY
+        | SHEATHING
+        | SWITCH_WEAPON_SETS
+        | EXECUTE_EFFECT
+        | crate::drive::DRIVE => !creature,
         _ => false,
     }
 }

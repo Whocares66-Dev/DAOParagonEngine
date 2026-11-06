@@ -768,6 +768,11 @@ pub(crate) fn carry_out(
         let Some(mut command) = next else {
             continue;
         };
+        // The keys' drive (command 0x21, `Commands::DriveStart` 0x00745870) is carried out by movement/steer.rs each frame
+        // (`CSSubActionHandler::Drive` 0x007A8C20, paragon_core::drive), not begun here.
+        if command.kind == paragon_core::drive::DRIVE {
+            continue;
+        }
         let mut resumed_animation = None;
         if let Some(subs) = resumed {
             match resume_of(&command, &subs) {

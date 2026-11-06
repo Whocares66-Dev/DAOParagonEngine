@@ -117,17 +117,16 @@ pub fn camera_latch(latch: &mut bool, turning: bool, past: bool, moving: bool) -
 /// (input 11) has moved this frame, or while A or D is down; once neither holds, it is cleared, and past 90 degrees the
 /// creature turns if it stands with no command. While it is moving (+0xB20 not 0) the latch stays, to ask again.
 /// The drive (`ApplySteering` 0x007636A0 to `CCCreature::SteerDrive` 0x006ADCF0, which queues or refreshes the drive command,
-/// sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: each frame it gives the controller the desired direction and
-/// facing and `SetMoving(run)`, and ends when the controller is idle again) is stood in for here by the one-metre waypoint
-/// ahead every frame; the keys let go is `StopMoving` ([`stop_drive`]). Inferred (#169): that stand-in, which stops at a cell
-/// that cannot be walked, where the keys' and the mouse's feel at walls may differ from vanilla's.
+/// 0x21, `QueueDriveCommand` 0x006A21C0; its sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: each frame it gives the
+/// controller the desired direction and facing and `SetMoving(run)`, and ends when the controller is idle again) is core's
+/// `drive` module, called from here: the command queued or refreshed in place, the sub-action stepped each frame, the
+/// controller given its direction ([`give`]) as `StepPosition` takes it. The keys let go is `StopMoving` ([`stop_drive`]).
 /// The keys let go: `PlayerSteering::Update` (0x00764150), its steering gone to nothing while the creature is driven (+0xB24),
 /// calls `StopMoving` (0x00763810), which asks the movement controller for state 3 (`SetState(3)` when it is neither 0 nor
 /// 3): the controller's own stop, with the stop clip a run names and the pause to follow, the drive's sub-action (0x007A8C20)
 /// ending when the controller is idle again. Here that is [`Walker::stop`], the one place that drops a walk and asks for the
-/// stop, so the controller never keeps a state with no path. A way ahead that cannot be walked ends the drive the same
-/// way: INFERRED (#169), the exe's drive pushes on against the wall by its capsule (`SetDesiredDirection`, `HandleCreaturesInTheWay`)
-/// where this one's one-metre waypoint stands in for it.
+/// stop, so the controller never keeps a state with no path. A way ahead that cannot be walked is met by the capsule
+/// controller as any step is (`StepPosition`), the drive going on against it as the exe's does.
 fn stop_drive(walker: &mut crate::world::level::Walker) {
     walker.stop(true);
 }
@@ -178,6 +177,8 @@ pub(crate) fn drive_leader(
     mut turning_camera: Local<bool>,
     // The camera's yaw as the steering last took it (+0x30).
     mut steering_yaw: Local<f32>,
+    // The heading and yaw the drive was last asked for (the steering's changed flag, +0x25).
+    mut given: Local<Option<(f32, f32)>>,
     // Whether the game was paused when the steering last ran (`GameModeExplore::OnPausedChanged`, 0x0070B96F).
     mut was_paused: Local<bool>,
 ) {
@@ -226,7 +227,6 @@ pub(crate) fn drive_leader(
     let length = wanted.length();
     let unit = if length > 1e-6 { wanted / length } else { Vec2::ZERO };
     let direction = ease(*was, unit, time.delta_secs());
-    let began = direction != Vec2::ZERO && *was == Vec2::ZERO;
     *was = direction;
     let way = right * direction.x + forward * direction.y;
     // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
@@ -258,57 +258,82 @@ pub(crate) fn drive_leader(
             None => walker.turning = Some(camera.to_radians()),
         }
     }
-    if let Some(object) = object {
-        if world.0.creature_dead(object.0) {
-            return;
-        }
-        if began {
-            world.0.clear_all_commands(object.0);
-            // #34: the steering plans the follow at once (0x0062EB90), and a heading turned past
-            // 90 degrees from the creature's facing swaps the formation's sides (0x0062EB50).
-            paragon_core::replan(&mut world.0);
-            let facing = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
-            if way != Vec2::ZERO && facing.dot(way) < 0.0 {
-                paragon_core::flip_sides(&mut world.0);
-            }
-        }
+    if let Some(object) = object
+        && world.0.creature_dead(object.0)
+    {
+        return;
     }
     if way == Vec2::ZERO {
         if ends_drive(direction, walker.driven) {
             stop_drive(&mut walker);
         }
-        return;
+    } else {
+        // `ApplySteering` (0x007636A0): the heading is the steering's direction turned by the camera's yaw, the facing the
+        // heading (S is a way 180 degrees from the camera's, never a backward walk), and the drive is asked for again only when
+        // the steering changed or the creature is not driven (+0xB24); else the drive goes on as it was given. The gait is a
+        // length above 0.95 (the run flag), taken with the drive: it is not asked for again when only the length changes.
+        let yaw = to_angle(crate::camera::flat_forward(*steering_yaw));
+        let heading = wrap(to_angle(direction) + yaw);
+        let steer = paragon_core::drive::Steer {
+            heading,
+            facing: heading,
+            yaw,
+            run: runs(length),
+        };
+        if !walker.driven || *given != Some((heading, yaw)) {
+            *given = Some((heading, yaw));
+            match object {
+                Some(object) => {
+                    // `SteerDrive` (0x006ADCF0) refreshes the drive under way or queues one: core's `drive`. A queued drive
+                    // is begun at once when the creature has nothing under way, as the commands' step would.
+                    paragon_core::drive::steer_drive(&mut world.0, object.0, walker.facing.to_degrees(), steer);
+                    if world.0.get(object.0).is_some_and(|o| o.current.is_none()) {
+                        world.0.start_next(object.0);
+                    }
+                }
+                // No script object (a level shown alone): the controller is given the drive directly.
+                None => give(
+                    &mut walker,
+                    &paragon_core::drive::Apply {
+                        direction: paragon_core::drive::from_angle(heading),
+                        facing: paragon_core::drive::from_angle(heading),
+                        run: steer.run,
+                    },
+                ),
+            }
+        }
     }
-    // The gait: a length above 0.95 runs, else walks (0x007636A0); the walker's cycle and speed follow it (walk.rs).
-    walker.running = runs(length);
-    // `ApplySteering` (0x007636A0) asks for the drive again only when the steering changed or the creature is not driven (+0xB24);
-    // else the drive goes on as it was given, and `Drive` (0x007A8C20) gives the controller `SetDesiredDirection` (0x007A23C0)
-    // and sets +0xB24 (0x007A8E77). The path of the click or the script the keys cut is dropped (`StopMovement`, 0x006A9430).
-    let direction = way.normalize();
+    let Some(object) = object else { return };
+    // `CSSubActionHandler::Drive` (0x007A8C20), each frame the creature's current command is a drive.
+    let data = install
+        .as_deref()
+        .map(|install| crate::scripting::install_data::InstallData::new(&install.0, None));
+    let in_combat = |w: &paragon_core::World, o: u32| crate::scripting::attack::fighting(w, o);
+    let mut f = paragon_core::Functions::new(&mut world.0);
+    if let Some(data) = data.as_ref() {
+        f.data = Some(data);
+    }
+    let Some(step) = paragon_core::drive::step(&mut f, object.0, mover_of(&walker)) else {
+        return;
+    };
+    if let Some(apply) = &step.apply {
+        give(&mut walker, apply);
+    }
     // `Drive` (0x007A8C20, 0x007A8F3A) asks 0x007A3810 about the creatures in the way of its direction each frame: a party
     // member there is pushed aside (a move to a safe spot beside the line), as for a move's walk (`in_way::judge`).
-    if let (Some(object), Some(install)) = (object, install.as_deref()) {
-        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        let in_combat = |w: &paragon_core::World, o: u32| crate::scripting::attack::fighting(w, o);
-        let mut f = paragon_core::Functions::new(&mut world.0);
-        f.data = Some(&data);
-        // `Drive` (0x007A8C20, after its `SetWeaponState` at 0x007A8E06) switches off the modes whose AutoCancel has bit 0, each
-        // time the drive is asked for (a changed steering, or a creature not yet driven).
-        if !walker.driven || walker.desired != Some(direction) {
-            f.cancel_auto_modals(object.0);
-        }
-        paragon_core::in_way::drive(
-            &mut f,
-            object.0,
-            at.translation.to_array(),
-            [direction.x, direction.y, 0.0],
-            &in_combat,
-            &|w, a, b| ground.as_deref().is_none_or(|g| g.views(w, a, b)),
-        );
-        // `Drive` (0x007A8EF9) then asks whether the creature takes its attack target as its move target: the point a tenth
-        // of a metre ahead along its facing, the facing checked (`IsWithinCombatApproachRange` 0x006A8380); else it clears
-        // it. Only a creature with the strafe clips takes one.
-        let ahead = at.translation + direction.extend(0.0) * paragon_core::strafe::DRIVE_AHEAD;
+    paragon_core::in_way::drive(
+        &mut f,
+        object.0,
+        at.translation.to_array(),
+        [step.direction[0], step.direction[1], 0.0],
+        &in_combat,
+        &|w, a, b| ground.as_deref().is_none_or(|g| g.views(w, a, b)),
+    );
+    // `Drive` (0x007A8EF9), where it gave the direction, asks whether the creature takes its attack target as its move target:
+    // the point a tenth of a metre ahead along its facing, the facing checked (`IsWithinCombatApproachRange` 0x006A8380); else
+    // it clears it. Only a creature with the strafe clips takes one.
+    if let Some(apply) = &step.apply {
+        let ahead = at.translation + Vec2::from(apply.facing).extend(0.0) * paragon_core::strafe::DRIVE_AHEAD;
         walker.move_target = walker.strafe.and_then(|_| {
             paragon_core::strafe::within_approach_range(
                 &f,
@@ -319,11 +344,37 @@ pub(crate) fn drive_leader(
             )
         });
     }
+    if step.ended {
+        walker.move_target = None;
+    }
+}
+
+/// What the drive gives the movement controller (`SetDesiredDirection` 0x007A23C0, `SetMoving` 0x007A8E7E, +0xB24 set at
+/// 0x007A8E77): its direction, the gait, and the creature driven. The path of a click or a script the keys cut is dropped
+/// (`StopMovement`, 0x006A9430). The desired facing (`SetDesiredFacing` 0x00A638B0) is the walk's own turn toward its way
+/// (walk.rs): INFERRED (#169), a standing creature's turn to the heading before it sets off is not the controller's.
+fn give(walker: &mut crate::world::level::Walker, apply: &paragon_core::drive::Apply) {
+    let direction = Vec2::from(apply.direction);
+    walker.running = apply.run;
     if !walker.driven || walker.desired != Some(direction) {
         walker.path.clear();
         walker.next = 0;
-        walker.desired = Some(direction);
-        walker.driven = true;
+    }
+    walker.desired = Some(direction);
+    walker.driven = true;
+}
+
+/// The controller's state as the drive reads it (the creature's +0xB20): a drive given and not yet stepped (the walk system
+/// takes the controller to its first state next) counts as moving, as `SetMoving` makes it at once.
+fn mover_of(walker: &crate::world::level::Walker) -> paragon_core::drive::Mover {
+    use crate::movement::transition::Motion;
+    use paragon_core::drive::Mover;
+    match walker.motion {
+        Motion::Idle if walker.is_walking() => Mover::Moving,
+        Motion::Idle => Mover::Idle,
+        Motion::Moving => Mover::Moving,
+        Motion::Stopping => Mover::Stopping,
+        Motion::Turning => Mover::Turning,
     }
 }
 

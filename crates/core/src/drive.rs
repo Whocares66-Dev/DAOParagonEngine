@@ -1,0 +1,263 @@
+//! The keys' drive, as the exe runs it: the command the steering queues or refreshes, and the sub-action that gives the movement
+//! controller its direction each frame.
+//!
+//! Read in DAOrigins.exe (GOG); the address library's names (CSSubActionHandler::Drive ID 19880, Commands::DriveStart 17709):
+//! - `PlayerSteering::ApplySteering` 0x007636A0 ends in `CCCreature::SteerDrive` 0x006ADCF0 (heading, facing, yaw, run), where
+//!   the steering changed or the creature is not driven (the host's side: paragon's movement/steer.rs). SteerDrive flips the
+//!   formation's side when the creature's facing is more than 90 degrees from the heading (`FlipFormationSide`), then either
+//!   refreshes the drive already under way in place (the current command is of type 0x21 and holds a drive sub-action: its
+//!   floats 0 to 2 are set, its flag 1 the run, its flag 2 "refreshed") or queues a new drive command,
+//!   `CCCreature::QueueDriveCommand` 0x006A21C0.
+//! - `QueueDriveCommand` makes command 0x21 (commands.gda row 33, "Drive": AddBehavior and AddBehaviorSelf both 2, a hard clear)
+//!   with the creature's position as vector 0, floats (heading, facing, yaw), flag 0 clear ("set up") and flag 1 the run (the
+//!   decompile names it `playerIssued`; `Drive` reads it into `SetMoving`), the record's +0x10 set (a player's command: the
+//!   engine raises PLAYER_COMMAND_ADDED, `FLAG_PLAYER` here), and `QueueCommand` 0x0073CD10 at the back, override -1.
+//! - Its start is `Commands::DriveStart` 0x00745870: for a creature, sub-action 16 with a copy of the command's data (and the
+//!   weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250: integer 2, not ported: [`step`]'s note). The host keeps no list of
+//!   sub-actions, so the command's own data stands for its sub-action's (`CommandData::floats` and `flags`).
+//! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`].
+
+use crate::commands::{CommandData, FLAG_PLAYER, FLAG_RUN, SUCCESSFUL};
+use crate::vm::functions::Functions;
+use crate::world::World;
+
+/// script.ldf's COMMAND_TYPE for the drive, commands.gda's row 33 (0x21).
+pub const DRIVE: i32 = 33;
+
+/// commands.gda row 33's AddBehavior and AddBehaviorSelf: a hard clear before the drive is queued.
+pub const ADD_BEHAVIOUR: i32 = 2;
+
+/// The data's float indices (`CDataArrays::SetFloat` 0 to 2 of `QueueDriveCommand`; the third, the yaw, `Drive` never reads).
+const HEADING: usize = 0;
+const FACING: usize = 1;
+/// The data's flag 0: the sub-action's set-up has run (`Drive` sets it at 0x007A8DC2's block).
+const FLAG_STARTED: usize = 0;
+/// The data's flag 2: a refresh the sub-action has yet to take (`SteerDrive` sets it, `Drive` clears it).
+const FLAG_REFRESHED: usize = 2;
+
+/// What the steering gives `SteerDrive`: angles in the engine's degrees (0 along +y, counter-clockwise).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Steer {
+    pub heading: f32,
+    pub facing: f32,
+    pub yaw: f32,
+    pub run: bool,
+}
+
+/// The movement controller's state as the drive reads it (the creature's +0xB20): 0 idle, 1 or 2 moving, 3 stopping, 4 a
+/// standing turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mover {
+    Idle,
+    Moving,
+    Stopping,
+    Turning,
+}
+
+/// A frame's wrap of an angle into -180 to 180 (`Angle::Wrap`).
+fn wrap(angle: f32) -> f32 {
+    let a = angle.rem_euclid(360.0);
+    if a > 180.0 { a - 360.0 } else { a }
+}
+
+/// The unit direction of an engine angle (`Vector3::FromAngle`): (-sin, cos).
+pub fn from_angle(degrees: f32) -> [f32; 2] {
+    let a = degrees.to_radians();
+    [-a.sin(), a.cos()]
+}
+
+/// `CCCreature::SteerDrive` (0x006ADCF0). `creature_facing` is the creature's own, in engine degrees (its orientation +0x130).
+/// The party's formation changes its side when that is more than 90 degrees from the heading (`CCParty::FlipFormationSide`,
+/// rate-limited as [`crate::party::follow::flip_sides`] is); then the drive under way is refreshed in place, or a new one is
+/// queued at the back with the table's hard clear. A drive that has finished and waits to be ended holds no sub-action, so
+/// the steering of that frame is lost, as the exe's is.
+pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: Steer) {
+    if (wrap(creature_facing) - steer.heading).abs() > 90.0 {
+        crate::party::follow::flip_sides(world);
+    }
+    let finished = world.finished(object);
+    let Some(o) = world.get_mut(object) else { return };
+    if let Some(c) = o.current.as_mut().filter(|c| c.kind == DRIVE) {
+        if !finished {
+            c.floats = vec![steer.heading, steer.facing, steer.yaw];
+            c.set_flag(FLAG_RUN, steer.run);
+            c.set_flag(FLAG_REFRESHED, true);
+        }
+        return;
+    }
+    let mut command = CommandData {
+        kind: DRIVE,
+        floats: vec![steer.heading, steer.facing, steer.yaw],
+        ..CommandData::default()
+    };
+    command.set_flag(FLAG_STARTED, false);
+    command.set_flag(FLAG_RUN, steer.run);
+    command.set_flag(FLAG_PLAYER, true);
+    crate::commands::queue::queue_command_back(world, object, command, ADD_BEHAVIOUR);
+}
+
+/// What a frame's drive asks of the host.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    /// The direction of the heading (`FromAngle`), which the creatures in its way are asked about every frame (0x007A8F3A).
+    pub direction: [f32; 2],
+    /// The controller's desired direction and facing and whether it runs, to be given it (`SetDesiredDirection` 0x007A23C0,
+    /// `SetDesiredFacing`, `SetMoving`): where the drive sets them, as it does the frame it is refreshed or first run and
+    /// while the controller moves; the controlled creature's alone where the party has it. With them the creature is driven
+    /// (+0xB24) and takes its move target (0x007A8EF9: the host's strafe rule).
+    pub apply: Option<Apply>,
+    /// The drive ended this frame: the controller was idle (the command completes with success).
+    pub ended: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Apply {
+    pub direction: [f32; 2],
+    pub facing: [f32; 2],
+    pub run: bool,
+}
+
+/// `CSSubActionHandler::Drive` (0x007A8C20), for the creature whose current command is a drive under way; none otherwise.
+/// - A creature whose effects disable movement (`MoveBlockedByHoldPosition` 0x007A2AE0: `GetEffectsFlags` & 1; its hold-position
+///   branch is for commands that are not the player's, which the drive is) fails the command with -8.
+/// - The direction is given on a refresh (flag 2, cleared here), the first run (flag 0 clear: it is set, the modes whose
+///   AutoCancel has bit 0 are switched off, the party asked to replan) and each frame the controller is moving (state 1 or 2),
+///   where the creature is not in a party or is its controlled one.
+/// - The command ends with success when the controller is idle (state 0) and was not just set moving, the party asked to replan again (0x007A8FBC).
+///
+/// Not ported (INFERRED, #169): `SetWeaponState` (0x007A8E06, with `GetMovementMode`'s integer 2), `MovementPath::LiftObstacle`
+/// and `PlaceObstacle` (the walk grid's own stamps are the host's), the vector 0 write of the position (never read).
+pub fn step(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
+    let live = f.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
+    if crate::effects::effects_flags(f.world, f.data, object) & 1 != 0 {
+        f.world.complete(object, crate::combat::ability::DISABLED);
+        return None;
+    }
+    let started = live.flag(FLAG_STARTED);
+    let refreshed = live.flag(FLAG_REFRESHED);
+    let mut apply = refreshed || !started || matches!(mover, Mover::Moving);
+    if crate::party::in_party(f.world, object) {
+        apply &= crate::party::controlled(f.world) == object;
+    }
+    if let Some(c) = f.world.get_mut(object).and_then(|o| o.current.as_mut()) {
+        c.set_flag(FLAG_REFRESHED, false);
+        c.set_flag(FLAG_STARTED, true);
+    }
+    let in_party = crate::party::in_party(f.world, object);
+    if !started {
+        f.cancel_auto_modals(object);
+        if in_party {
+            crate::party::follow::replan(f.world);
+        }
+    }
+    let heading = live.floats.get(HEADING).copied().unwrap_or(0.0);
+    let facing = live.floats.get(FACING).copied().unwrap_or(heading);
+    let direction = from_angle(heading);
+    let apply = apply.then(|| Apply {
+        direction,
+        facing: from_angle(facing),
+        run: live.flag(FLAG_RUN),
+    });
+    // `SetMoving` (0x007A8E7E) has made the controller move in the same call where the direction was given.
+    let ended = mover == Mover::Idle && apply.is_none();
+    if ended {
+        if in_party {
+            crate::party::follow::replan(f.world);
+        }
+        f.world.complete(object, SUCCESSFUL);
+    }
+    Some(Step {
+        direction,
+        apply,
+        ended,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{ObjectType, World};
+
+    fn creature(world: &mut World) -> u32 {
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        world.add(ObjectType::Creature, "c", "c", area, [1.0, 2.0, 0.0])
+    }
+
+    fn steer(heading: f32, run: bool) -> Steer {
+        Steer {
+            heading,
+            facing: heading,
+            yaw: 0.0,
+            run,
+        }
+    }
+
+    fn started(world: &mut World, object: u32) {
+        let _ = world.start_next(object);
+    }
+
+    #[test]
+    fn a_drive_asked_again_refreshes_in_place_and_does_not_stack() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        steer_drive(&mut world, a, 0.0, steer(10.0, false));
+        steer_drive(&mut world, a, 0.0, steer(20.0, true));
+        // Still queued, not current: the second hard-cleared the first and took its place.
+        assert_eq!(world.get(a).unwrap().commands.len(), 1);
+        assert!(
+            world.get(a).unwrap().commands[0].flag(FLAG_PLAYER),
+            "a player's command"
+        );
+        started(&mut world, a);
+        steer_drive(&mut world, a, 0.0, steer(30.0, false));
+        steer_drive(&mut world, a, 0.0, steer(40.0, true));
+        let o = world.get(a).unwrap();
+        assert!(o.commands.is_empty(), "the refresh queued nothing");
+        let c = o.current.as_ref().unwrap();
+        assert_eq!(c.kind, DRIVE);
+        assert_eq!(c.floats[0], 40.0);
+        assert!(c.flag(FLAG_RUN) && c.flag(FLAG_REFRESHED));
+    }
+
+    #[test]
+    fn a_drive_gives_the_controller_its_heading_and_ends_when_it_is_idle() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        steer_drive(&mut world, a, 0.0, steer(90.0, true));
+        started(&mut world, a);
+        let mut f = Functions::new(&mut world);
+        // First run: the direction given though the controller is still idle (SetMoving is what makes it move), so no end.
+        let first = step(&mut f, a, Mover::Idle).unwrap();
+        let apply = first.apply.expect("the first run gives the direction");
+        assert!(
+            (apply.direction[0] + 1.0).abs() < 1e-5 && apply.direction[1].abs() < 1e-5,
+            "{apply:?}"
+        );
+        assert!(apply.run && !first.ended);
+        // Moving: given again each frame; stopping: left alone.
+        assert!(step(&mut f, a, Mover::Moving).unwrap().apply.is_some());
+        assert!(step(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
+        // A refresh is taken even while stopping, once.
+        let w: &mut World = f.world;
+        steer_drive(w, a, 90.0, steer(0.0, false));
+        let mut f = Functions::new(&mut world);
+        let refreshed = step(&mut f, a, Mover::Stopping).unwrap();
+        assert!((refreshed.apply.unwrap().direction[1] - 1.0).abs() < 1e-5);
+        assert!(step(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
+        // Idle ends it with success.
+        let last = step(&mut f, a, Mover::Idle).unwrap();
+        assert!(last.ended);
+        assert!(world.finished(a));
+    }
+
+    #[test]
+    fn a_turn_past_ninety_degrees_flips_the_formation_side() {
+        let mut world = World::default();
+        let a = creature(&mut world);
+        world.party_state.follow.since_flip = 10.0;
+        steer_drive(&mut world, a, 0.0, steer(60.0, false));
+        assert!(!world.party_state.follow.swapped);
+        steer_drive(&mut world, a, 0.0, steer(120.0, false));
+        assert!(world.party_state.follow.swapped);
+    }
+}
