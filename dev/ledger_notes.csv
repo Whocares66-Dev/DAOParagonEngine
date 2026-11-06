@@ -86,13 +86,216 @@ gog,decision,note
 0x00465ce0,not-needed,"camera object plumbing, submission queue and unread fields (+0x138 never written in the shipped game, +0x13C is the sky time read by sky.rs): Bevy's camera components replace the class"
 0x00465d00,not-needed,"camera object plumbing, submission queue and unread fields (+0x138 never written in the shipped game, +0x13C is the sky time read by sky.rs): Bevy's camera components replace the class"
 0x00465da0,not-needed,"camera object plumbing, submission queue and unread fields (+0x138 never written in the shipped game, +0x13C is the sky time read by sky.rs): Bevy's camera components replace the class"
+0x0046c720,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046c740,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046c7f0,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046c870,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046c900,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046c970,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046cb00,replaced,"core's sub::Matches/Classify over the file's groups, used by daolib_sys::Materials::draw_group (render/material.rs order_bias)"
+0x0046cbb0,replaced,render/draw_order.rs (DrawStage: the 3dGUI and character groups after the world) and material.rs order_bias (the transparent groups' order); Bevy's phases submit
+0x0046cc80,replaced,"core's sub::Matches/Classify over the file's groups, used by daolib_sys::Materials::draw_group (render/material.rs order_bias)"
+0x0046cd10,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046cd50,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046cdd0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0046ce50,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046ce60,replaced,"the program is read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials); Fallback is MakeDefault"
+0x0046ce90,replaced,"the program is read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials); Fallback is MakeDefault"
+0x0046cfd0,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046cff0,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
+0x0046d0a0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0046d140,replaced,"the program is read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials); Fallback is MakeDefault"
 0x0046e740,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0046f250,not-needed,the `force material` operation: the shipped dadefaultsub.sub.xml has no such line (only `force semantic PSSM` for the shadow groups)
+0x0046f360,not-needed,the `force material` operation: the shipped dadefaultsub.sub.xml has no such line (only `force semantic PSSM` for the shadow groups)
+0x0046f390,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0046f400,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x0046f5d0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0046f6d0,replaced,"the shader a semantic's technique names: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) and the shader family ported in render/material.rs (StaticVariant, which pixel shader)"
+0x004724b0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x004725f0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472670,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472800,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472850,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472870,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x004728d0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472900,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472a00,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00472a60,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472a80,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472ad0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00472af0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472bc0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472e00,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00472f60,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473110,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473210,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473360,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473420,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473570,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x004735c0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x004736d0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473730,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x004738d0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x004739f0,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473b50,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473c80,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
+0x00473f60,replaced,"the .sub.xml line parser: read by DAOLib core SubmissionProgram.cpp (sub::Read/ReadOrFallback, read through the shim into daolib_sys::Materials), which cites each handler's address"
 0x004e13d0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x004f2510,replaced,"the instance's draw categories (class mask): core sub::CategoryMask over the definition's classes, in daolib_sys::Materials::draw_group"
+0x004f25c0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f25d0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f25e0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f2600,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f2710,replaced,a handle to a material object by id; Paragon keeps the .mao by name in DAOLib core MaterialObject.cpp (mao::Read) and a Bevy asset handle per material
+0x004f2720,replaced,a handle to a material object by id; Paragon keeps the .mao by name in DAOLib core MaterialObject.cpp (mao::Read) and a Bevy asset handle per material
+0x004f2730,replaced,a handle to a material object by id; Paragon keeps the .mao by name in DAOLib core MaterialObject.cpp (mao::Read) and a Bevy asset handle per material
+0x004f2790,replaced,a handle to a material object by id; Paragon keeps the .mao by name in DAOLib core MaterialObject.cpp (mao::Read) and a Bevy asset handle per material
+0x004f27b0,replaced,a handle to a material object by id; Paragon keeps the .mao by name in DAOLib core MaterialObject.cpp (mao::Read) and a Bevy asset handle per material
+0x004f27d0,replaced,a handle to a material object by id; Paragon keeps the .mao by name in DAOLib core MaterialObject.cpp (mao::Read) and a Bevy asset handle per material
+0x004f2800,replaced,a handle to a material object by id; Paragon keeps the .mao by name in DAOLib core MaterialObject.cpp (mao::Read) and a Bevy asset handle per material
+0x004f2810,replaced,"per-instance semantic override (a tint or fade by code): each Bevy material's own fields (render/material.rs, material_fade.rs)"
+0x004f2830,replaced,"per-instance semantic override (a tint or fade by code): each Bevy material's own fields (render/material.rs, material_fade.rs)"
+0x004f28e0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f2940,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f2950,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f2960,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f2990,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f29b0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f2a50,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f2ac0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f2ae0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f2b40,replaced,core sub::Matches (DirectiveKind SemanticName / IncludesSemantic)
+0x004f2c50,not-needed,memory accounting and resource walking for the engine's own caches
+0x004f2d80,not-needed,memory accounting and resource walking for the engine's own caches
+0x004f2fd0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f3050,replaced,resolving an instance's parameter values for a pass: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table); the draw's constants are Bevy bind groups
+0x004f3340,replaced,resolving an instance's parameter values for a pass: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table); the draw's constants are Bevy bind groups
+0x004f3500,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
+0x004f3780,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
+0x004f3c80,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f3d00,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f3d30,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f3d40,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f3dc0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f3e40,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f3ec0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f3f40,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f3fe0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f40b0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f4150,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f41d0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f4250,replaced,resolving an instance's parameter values for a pass: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table); the draw's constants are Bevy bind groups
+0x004f4670,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f4760,replaced,"the per-mesh lightmap place and atlas: render/material.rs DaoStaticParams lightmap_offset_scale, filled by world/level.rs"
+0x004f4780,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f4a60,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f4c20,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
+0x004f4cc0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f4f70,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
+0x004f5080,not-needed,instance construction; Bevy assets
+0x004f5220,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f5700,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f5ce0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f5dc0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f5e30,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f64c0,replaced,"the per-mesh lightmap place and atlas: render/material.rs DaoStaticParams lightmap_offset_scale, filled by world/level.rs"
 0x004f6a70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x004f6a90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x004f7020,not-needed,memory accounting and resource walking for the engine's own caches
+0x004f7230,replaced,"the by-name registry of material objects: the install's .mao read on demand by DAOLib core MaterialObject.cpp (mao::Read), one Bevy material asset per use (render/material.rs)"
+0x004f7680,not-needed,registry lifetime; Bevy assets
+0x004f76b0,not-needed,registry lifetime; Bevy assets
+0x004f7730,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f77a0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x004f77c0,replaced,"the by-name registry of material objects: the install's .mao read on demand by DAOLib core MaterialObject.cpp (mao::Read), one Bevy material asset per use (render/material.rs)"
+0x004f7830,replaced,"the by-name registry of material objects: the install's .mao read on demand by DAOLib core MaterialObject.cpp (mao::Read), one Bevy material asset per use (render/material.rs)"
+0x004f79e0,replaced,an instance of a material object over a mesh: render/material.rs builds the Bevy material of the mesh from the .mao and its definition
+0x004fa8c0,replaced,"binding a material to a draw: the mesh entity's material handle (render/material.rs, state.rs)"
+0x004fe900,replaced,"reads of the object's definition and textures: DAOLib core MaterialObject.cpp (mao::Read) and DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter), validity as core's Parameter::Valid (0x005040F0 pass check)"
+0x004fe910,replaced,"reads of the object's definition and textures: DAOLib core MaterialObject.cpp (mao::Read) and DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter), validity as core's Parameter::Valid (0x005040F0 pass check)"
+0x004fe920,replaced,"reads of the object's definition and textures: DAOLib core MaterialObject.cpp (mao::Read) and DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter), validity as core's Parameter::Valid (0x005040F0 pass check)"
+0x004fe930,replaced,"the object's override flag (0x004FE930, cited by core MaterialObject.cpp)"
+0x004fe940,replaced,"the definition and default semantic chosen by the .mao: DAOLib core MaterialObject.cpp (mao::Read), technique picked as SelectTechnique 0x005073C0 (core MaterialDefinition.cpp)"
+0x004fefd0,not-needed,memory accounting and resource walking for the engine's own caches
+0x004ff220,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
+0x004ff250,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
+0x004ff2c0,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
+0x004ff330,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
+0x004ff370,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
+0x004ff3b0,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
+0x004ff430,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
+0x004ff470,not-needed,memory accounting and resource walking for the engine's own caches
+0x004ff7a0,replaced,the object's value for a pass parameter: render/material.rs pass_values
+0x00500fd0,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
+0x00501010,replaced,"the object's surface sound map (0x00507AB6, MATERIALS.md): core reads SoundType; Paragon's footstep sound (audio/creature_sound.rs) takes the surface its own way [INFERRED: use of the map is unread]"
+0x00501050,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
+0x00501540,replaced,"the definition and default semantic chosen by the .mao: DAOLib core MaterialObject.cpp (mao::Read), technique picked as SelectTechnique 0x005073C0 (core MaterialDefinition.cpp)"
+0x005015d0,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
+0x00501a50,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
+0x00502220,replaced,making and loading a material object from its .mao: DAOLib core MaterialObject.cpp (mao::Read)
+0x00502420,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00502430,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00502740,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00502770,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
+0x00502840,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
+0x00502cd0,replaced,making and loading a material object from its .mao: DAOLib core MaterialObject.cpp (mao::Read)
+0x00503950,replaced,"the pass's render state (.sta): core's state reading into render/state.rs (Draw, apply) as the pipeline key"
+0x00503960,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00503980,replaced,"the pass's shaders: the game's shaders ported to WGSL/WESL per family (render/shaders/, material.rs), named by core Pass::vertexShader/pixelShader"
+0x00503990,replaced,"the pass's shaders: the game's shaders ported to WGSL/WESL per family (render/shaders/, material.rs), named by core Pass::vertexShader/pixelShader"
+0x005039a0,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x005039b0,not-needed,memory accounting and per-frame statistics of the engine
+0x005039c0,not-needed,the sort comparator of a pass's parameter records
+0x00503b50,replaced,"the pass's render state (.sta): core's state reading into render/state.rs (Draw, apply) as the pipeline key"
+0x00503b70,replaced,"the pass's shaders: the game's shaders ported to WGSL/WESL per family (render/shaders/, material.rs), named by core Pass::vertexShader/pixelShader"
+0x00503bb0,replaced,"the pass's shaders: the game's shaders ported to WGSL/WESL per family (render/shaders/, material.rs), named by core Pass::vertexShader/pixelShader"
+0x00503bc0,replaced,"the pass's shaders: the game's shaders ported to WGSL/WESL per family (render/shaders/, material.rs), named by core Pass::vertexShader/pixelShader"
+0x00503d40,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00503d80,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x005040f0,replaced,"the pass's validity (a Parameter with no name or a Float outside Min..Max is invalid), cited at 0x005040F0 in core MaterialDefinition.cpp"
+0x00504230,not-needed,memory accounting and resource walking for the engine's own caches
+0x00504660,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x005049b0,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00504c40,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00504d80,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00504da0,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00504ef0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00505150,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00505c10,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
 0x00505d40,replaced,"render/frame.rs: set_area, set_dialogue, set_cut_effects and the blur's state add and remove instances in the game's lists; the effect's file is loaded once by name"
+0x00505ed0,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00505f20,replaced,"making and drawing a pass: core Definition Pass and Bevy's material pipeline (render/material.rs, render_path.rs)"
+0x005060b0,replaced,"the pass's render state (.sta): core's state reading into render/state.rs (Draw, apply) as the pipeline key"
+0x005060c0,replaced,"the pass's render state (.sta): core's state reading into render/state.rs (Draw, apply) as the pipeline key"
+0x00506110,replaced,"the pass's shaders: the game's shaders ported to WGSL/WESL per family (render/shaders/, material.rs), named by core Pass::vertexShader/pixelShader"
+0x00506200,replaced,"the pass's shaders: the game's shaders ported to WGSL/WESL per family (render/shaders/, material.rs), named by core Pass::vertexShader/pixelShader"
+0x005062f0,replaced,"the pass's render state (.sta): core's state reading into render/state.rs (Draw, apply) as the pipeline key"
+0x005063b0,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00506520,replaced,"making and drawing a pass: core Definition Pass and Bevy's material pipeline (render/material.rs, render_path.rs)"
+0x00506550,replaced,"making and drawing a pass: core Definition Pass and Bevy's material pipeline (render/material.rs, render_path.rs)"
 0x00506e30,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00507700,replaced,the .mao reader: DAOLib core MaterialObject.cpp (mao::Read)
+0x005077f0,replaced,the .mao reader: DAOLib core MaterialObject.cpp (mao::Read)
+0x00507c30,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00507cc0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00507e00,replaced,the .mao reader: DAOLib core MaterialObject.cpp (mao::Read)
+0x00507fe0,replaced,the .mao reader: DAOLib core MaterialObject.cpp (mao::Read)
+0x00508110,replaced,the .mao reader: DAOLib core MaterialObject.cpp (mao::Read)
+0x00508220,replaced,the .mao reader: DAOLib core MaterialObject.cpp (mao::Read)
+0x00509090,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x005093a0,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x00509610,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050af10,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050b0c0,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050b2c0,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050bd10,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050bd20,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050be00,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050bee0,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050c3f0,replaced,"building a pass from the .mat's text: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) (Pass, its parameters, sets, streams, effect stages)"
+0x0050c510,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0050c610,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x0050fa70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0050fc90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005272f0,replaced,"light quality is read once from the options (render/shadow.rs graphics_detail, figure_light.rs); no runtime re-apply over scene managers"
@@ -612,6 +815,12 @@ gog,decision,note
 0x00587440,replaced,"A vertex stream's declaration (type, usage, index format, primitive type) is read from the .msh by DAOLib core's dao::core::model::MeshOf (Model.h Element and Chunk), not from the toolset's XML."
 0x00587610,not-needed,"State and compaction of the XML mesh builder (full-precision flags, compact vertex format choice for Direct3D, accessors, construction): the XML mesh path is the toolset's, the game files carry .msh."
 0x00587630,not-needed,"State and compaction of the XML mesh builder (full-precision flags, compact vertex format choice for Direct3D, accessors, construction): the XML mesh path is the toolset's, the game files carry .msh."
+0x00587c30,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
+0x00587cd0,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
+0x00587cf0,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
+0x00587e30,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00587e90,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x005882d0,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
 0x005b06d0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b06e0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b06f0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
@@ -639,7 +848,102 @@ gog,decision,note
 0x00747b70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0079b310,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x007b1730,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x00844ed0,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
+0x00844f10,not-needed,"the singleton's lifetime, device-texture release and memory accounting"
+0x00844f30,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
+0x00844f40,not-needed,"the singleton's lifetime, device-texture release and memory accounting"
+0x00844f60,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
 0x00844f90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00844fe0,not-needed,"the singleton's lifetime, device-texture release and memory accounting"
+0x00845020,not-needed,"the singleton's lifetime, device-texture release and memory accounting"
+0x008450a0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x00845190,not-needed,a debug view that colours the mip levels
+0x008453f0,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x008455e0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x00845600,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x008456d0,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x00845820,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x00845910,not-needed,the D3DX fallback loader for formats the engine's own DDS and TGA readers do not take
+0x00845be0,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x00845c30,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00845ce0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00845d00,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x00845d40,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x008465e0,replaced,"a slot's default texture (Default_black, Default_FlatNM, Default_SpecularMask): render/material.rs DefaultTextures"
+0x00846680,not-needed,memory accounting and resource walking for the engine's own caches
+0x00846990,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x00846b90,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x00846e50,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x008470b0,not-needed,"the singleton's lifetime, device-texture release and memory accounting"
+0x008472c0,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x00847330,replaced,an offscreen texture: Bevy render-target Images (render/ and ui/ create theirs)
+0x008474f0,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x008475b0,replaced,"the texture manager's name map, shared handles and loads: Bevy's asset server (one Image per path) with the picture read by core's dds:: (render/material.rs, convert)"
+0x00847670,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x00847770,replaced,preloading a texture by name: the area load reads and uploads its pictures ahead on its own threads (world/level.rs)
+0x008477b0,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x008477f0,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00847830,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00847870,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x008478f0,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00847be0,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00847c80,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x008481f0,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00848410,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x008490a0,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00849780,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00849820,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00849960,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00849980,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00849b90,not-needed,the Direct3D device-texture recycle pool; the GPU memory is wgpu's
+0x00849c80,not-needed,the load task allocator of the threaded loader
+0x00849da0,not-needed,the load task allocator of the threaded loader
+0x00849df0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0084a4d0,not-needed,the load task allocator of the threaded loader
+0x0084a580,not-needed,the load task allocator of the threaded loader
+0x0084a740,not-needed,the load task allocator of the threaded loader
+0x0084a840,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
+0x0084a8c0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0084a930,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
+0x0084aa40,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0084aa60,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
+0x0084aac0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0084abb0,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
+0x0084ac60,not-needed,the load task allocator of the threaded loader
+0x0084acc0,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
+0x0084ae70,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084ae90,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084aeb0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084aed0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084aef0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084af10,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084af60,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084afa0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084afe0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b020,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b040,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b070,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b0c0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b0e0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b1b0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b1d0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b280,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b450,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b630,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b7c0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084b800,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084bb30,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084bd50,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084bf60,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084bfa0,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084c010,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x0084c0f0,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x0084c220,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x0084c430,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x0084c460,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x0084c490,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
+0x0084c4c0,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x0084c590,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
 0x00867e30,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x00868210,not-needed,"fills the tables that translate the engine's state indices into D3D enum values; wgpu has its own pipeline state"
 0x00868d50,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
