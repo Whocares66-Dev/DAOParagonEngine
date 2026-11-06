@@ -215,6 +215,10 @@ impl Functions<'_> {
                 // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only clears
                 // its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib dev/PARTY.md), so it stays
                 // active with its commands.
+                if !active && !crate::party::in_party(self.world, o) {
+                    // `CCObject::SetActive` (0x00698E3A): RemoveSyncEffects.
+                    self.remove_sync_effects(o);
+                }
                 self.world.set_active(o, active);
             }
             808 => {
@@ -402,6 +406,8 @@ impl Functions<'_> {
                     match found {
                         Some(Some(spot)) => {
                             p = spot;
+                            // RemoveSyncEffects (0x00655643, 0x007A0DC0) first.
+                            self.remove_sync_effects(o);
                             // The safe branch resets the root motion (0x00655671, after RemoveSyncEffects and
                             // SyncAlign::SetRate(0)); the unsafe branch and every other SetPosition do not.
                             self.world.root_motion_resets.push(o);

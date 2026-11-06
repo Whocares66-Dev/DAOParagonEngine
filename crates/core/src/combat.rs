@@ -521,7 +521,8 @@ impl Functions<'_> {
         }
     }
 
-    /// The effects holder's slot 0x54 (SEffectsHolder::vfunction22): every effect of duration type DEATH (matcher 0x00695400,
+    /// The effects holder's slot 0x54 (`SEffectsHolder::RemoveDeathEffects` 0x007A0D30, through `RemoveMatchingEffects` with the
+    /// protection off): every effect of duration type DEATH (matcher 0x00695400,
     /// 6) removed, each with its REMOVE_EFFECT (read in Ghidra, 2026-10-19). Without it a resurrected creature stayed `IsDying`
     /// and its COMMAND_COMPLETE was discarded.
     fn remove_death_effects(&mut self, o: u32) {

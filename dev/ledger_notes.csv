@@ -2190,12 +2190,17 @@ gog,decision,note
 0x00652550,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
 0x0067a110,not-needed,AreaEntry::~AreaEntry: object construction or destruction plumbing; Rust values own their fields
+0x0067a3b0,not-needed,"EffectsHolder destructor: memory"
 0x0067a560,replaced,"CResGFF::~CResGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x0067a850,not-needed,"Container12::Container12: Container, registry or hash helper; Rust's std collections replace it."
 0x00680000,replaced,"StringMap<?>::FindOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00688cb0,not-needed,CCArea::CCArea: object construction or destruction plumbing; Rust values own their fields
+0x006898d0,not-needed,"SEffectsHolder::GetObjectType reads the object's type byte through the mixin; World has one object type"
 0x006898e0,not-needed,"Stub::GetDword_0x334: Entry point, folded stub or thunk."
 0x00689a90,not-needed,"Stub::GetDword_0x590: Entry point, folded stub or thunk."
+0x00689aa0,not-needed,"SEffectsHolder::CreateVisual answers -1 (none); the base holder has no visual"
+0x00689ab0,not-needed,"EffectsHolder scalar deleting destructor: memory"
+0x00689b20,not-needed,"SEffectsHolder::RunEventScript forwards to the area's RunAreaEventScript; the scripts run through Functions::run_on_object"
 0x0068a7e0,not-needed,CCArea::~CCArea: object construction or destruction plumbing; Rust values own their fields
 0x0068bf70,not-needed,CCArea scalar deleting destructor: object construction or destruction plumbing; Rust values own their fields
 0x0068cae0,not-needed,"Stub::GetString_0x0: Entry point, folded stub or thunk."
@@ -2208,6 +2213,9 @@ gog,decision,note
 0x006945a0,not-needed,GameMode::Leave: adds the mode time to telemetry and clears the GameMode token; no rule
 0x006969d0,replaced,"Gff4::Block::ReadQuaternion: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00699560,replaced,"ECBase::ECDynArray<unk_ptr>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00699f20,not-needed,"SEffectsHolder::CallAttributeVfunction15 is a tail jump into the attribute table's slot; no data of its own"
+0x00699f30,replaced,"SEffectsHolder::PlayAnimation forwards to the object's play-animation slot; Paragon's animation commands in crates/paragon/src/creature/anim.rs"
+0x00699f60,replaced,"SEffectsHolder::SetFadeScale stores the object's fade scale; the decay fade in crates/core/src/combat/decay.rs"
 0x0069bd60,replaced,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0069bde0,replaced,"Gff4::BlockRef::GetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069be50,replaced,"Gff4::BlockRef::SetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -2439,12 +2447,24 @@ gog,decision,note
 0x0079edc0,replaced,render/vfx/start.rs: spawn_effect with a LocationAnchor
 0x0079ee20,replaced,"render/vfx/playing.rs: the step system, the game's clock or the real one by PauseAnimate"
 0x0079ef50,replaced,render/vfx/start.rs: an effect is started from its row for each owner; no copy of a live one (unverified where the exe copies)
+0x0079f1e0,not-needed,"EffectsHolder::AddEffectListField defines the save template's field; daolib-sys writes SavegameEffectList through DAOLib's writer"
+0x0079f1f0,not-needed,"EffectsHolder::HasEffectListField tests the save struct for 16623; the reader is DAOLib's"
+0x0079f200,replaced,"SEffectsHolder::WriteToSave forwards to the list's writer; saved_effects in crates/core/src/effects/holder.rs, written by crates/paragon/src/save/capture.rs"
+0x0079f240,replaced,"EffectsHolder::GetTopEffectAnimation: top_animation_effect in crates/core/src/effects/animation.rs"
+0x0079f270,replaced,"EffectsHolder::GetTopEffectAnimationPriority: top_animation_effect with animation_priority in crates/core/src/effects/animation.rs"
 0x0079f330,replaced,The host's visual start and its fit of a visual's length to its effect (visual_fitted; render/vfx) stand for the unstarted test.
 0x0079f3b0,replaced,A held visual is started by the host when the effect's visual is drawn (render/vfx); no callback walks the list.
 0x0079f480,not-needed,The singleton accessor of the effects manager: the manager's rules are methods on Functions (effects/manager.rs).
+0x0079f6c0,replaced,"SEffectsHolder::HasEffectOfType: has_effect_of_type in crates/core/src/effects/holder.rs, used by animate_effect"
+0x0079fd00,replaced,"SEffectsHolder::StartHeldVisualEffect restarts a held effect's visual by id; the host draws held visuals from the effect list (EffectData::visual_row, crates/paragon/src/render/vfx/start.rs)"
 0x007a0200,replaced,A visual's stop is the host's (render/vfx/playing.rs); the core marks visual_stopped and drops the effect.
 0x007a0210,replaced,A visual's stop with the effect kept is the host's (render/vfx/playing.rs); the core's Callback::RemoveKeep runs the handlers only.
 0x007a05f0,replaced,A paralysis' remove handler stops its visual: the host's (render/vfx/playing.rs) once the effect leaves the list.
+0x007a0750,replaced,"SEffectsHolder::StopAllEffectVisuals: the host draws only valid effects' visuals from the list (EffectData::visual_row), so an invalid effect's visual stops by itself (crates/paragon/src/render/vfx.rs)"
+0x007a07f0,replaced,"SEffectsHolder::StopEffectVisualsMatching: same as StopAllEffectVisuals, by a filter; EffectData::visual_stopped and the list (crates/core/src/effects.rs)"
+0x007a0d30,replaced,"SEffectsHolder::RemoveDeathEffects: remove_death_effects in crates/core/src/combat.rs"
+0x007a0dc0,replaced,"EffectsHolder::RemoveSyncEffects: Functions::remove_sync_effects in crates/core/src/effects/holder.rs, called where the exe calls it"
+0x007a1800,replaced,"SEffectsHolder::UpdateEffects calls EffectsManager::Update: expire_effects in crates/core/src/effects.rs, each frame"
 0x007af0a0,replaced,"ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007b1730,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x007b1740,replaced,"CharGen::PreloadRims: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
@@ -2475,6 +2495,16 @@ gog,decision,note
 0x007d7100,not-needed,"CutscenePlayer::BindRecord::operator=: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007d7ac0,replaced,"ECBase::ECDynArray<Resources>::SwapRemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007d7b80,not-needed,"Elem16::Elem16: Container, registry or hash helper; Rust's std collections replace it."
+0x007e45e0,not-needed,"CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers"
+0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
+0x007e4780,not-needed,"CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule"
+0x007e5770,not-needed,"CCAreaOfEffectObject destructor: memory and the state buffers"
+0x007e58e0,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 112): memory"
+0x007e58f0,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 52): memory"
+0x007e5900,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 24): memory"
+0x007e5910,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 56): memory"
+0x007e5920,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 32): memory"
+0x007e5930,not-needed,"CCAreaOfEffectObject scalar deleting destructor: memory"
 0x007e9840,not-needed,"Stub::FreeBuffer_0xC: Entry point, folded stub or thunk."
 0x007e9860,replaced,render/vfx/playing.rs: the VisualEffect component's fields and spawn_visual
 0x007e9910,replaced,"render/vfx/playing.rs: the phase machine's start (phase, time and weight reset in spawn_visual and next_phase)"
@@ -3236,6 +3266,10 @@ gog,decision,note
 0x00a616b0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61770,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61b10,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a64630,not-needed,"EffectsHolder::HasEffectListField (second copy): the reader is DAOLib's"
+0x00a64ce0,not-needed,"EffectsHolder::AddEffectListField (second copy): the save template is DAOLib's"
+0x00a64d10,replaced,"EffectsHolder::CollectMatchingEffects: the GetEffects script commands' filters in crates/core/src/effects/functions.rs"
+0x00a64e20,replaced,"EffectsHolder::WriteToSave: saved_effects in crates/core/src/effects/holder.rs (the slot count and the instant skip), written by crates/paragon/src/save/capture.rs"
 0x00a65130,not-needed,CGameEffect's copy constructor: EffectData is Clone.
 0x00a651f0,not-needed,CGameEffect's destructor: EffectData is dropped by Rust.
 0x00a65250,replaced,SetCreator stores the effect's creator word: the field EffectData::creator, written by SetEffectCreator (effects/functions.rs).

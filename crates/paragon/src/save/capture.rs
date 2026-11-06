@@ -101,8 +101,9 @@ fn vars_declared_out(world: &World, id: u32, locals: &Locals) -> Vec<Var> {
 }
 
 fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
-    effects
-        .iter()
+    // The holder's writer 0x00A64E20 (`SEffectsHolder::WriteToSave` 0x0079F200) lists the effects as vanilla does.
+    paragon_core::saved_effects(effects)
+        .into_iter()
         .map(|e| SavedEffect {
             id: e.id,
             kind: e.kind,
