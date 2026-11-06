@@ -18,6 +18,7 @@ pub(crate) mod controls;
 pub(crate) mod cursor;
 pub(crate) mod modes;
 pub(crate) mod tables;
+pub(crate) mod target_cycle;
 pub(crate) mod word;
 
 pub use bindings::{ActionKeys, Inputs, KeyMessage};
@@ -45,6 +46,11 @@ impl Plugin for InputPlugin {
             .init_resource::<bindings::Registered>()
             .init_resource::<Inputs>()
             .add_message::<KeyMessage>()
+            .init_resource::<target_cycle::SelectedTarget>()
+            .add_systems(
+                Update,
+                target_cycle::cycle.run_if(resource_exists::<crate::world::level::Install>),
+            )
             .configure_sets(
                 PreUpdate,
                 (InputSet::Contexts, InputSet::Read)

@@ -12,6 +12,7 @@ pub(crate) mod abilities;
 pub(crate) mod ambient;
 pub(crate) mod approach;
 pub(crate) mod attack;
+pub(crate) mod body_overlay;
 pub(crate) mod chargen;
 pub(crate) mod commands;
 pub(crate) mod death;
@@ -400,6 +401,7 @@ impl Plugin for ScriptPlugin {
                     idle_twitch,
                     move_weapons,
                     additive_animations,
+                    (body_overlay::attach, body_overlay::overlay).chain(),
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     fade_corpses,
                     tutorial_pause,
