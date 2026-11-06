@@ -142,7 +142,7 @@ pub fn ends_drive(direction: Vec2, driven: bool) -> bool {
     direction == Vec2::ZERO && driven
 }
 
-/// `PlayerSteering::StopIfNoInput` (0x00763C90, from `GameModeExplore::OnPausedChanged` 0x0070B96F when the game goes on): a
+/// `PlayerSteering::StopIfNoInput` (0x00763C90, from `GameModeExplore::OnPausedChanged` 0x0070B950, call at 0x0070B96F when the game goes on): a
 /// creature that is driven (+0xB24 is 1) with the steering's kept direction zero is stopped. The direction is the one the
 /// last update kept, not the keys now: during a pause none ran.
 pub fn stop_if_no_input(walker: &mut crate::world::level::Walker, kept: Vec2) {

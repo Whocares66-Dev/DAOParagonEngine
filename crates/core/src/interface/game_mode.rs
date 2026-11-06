@@ -39,6 +39,22 @@ pub enum GameMode {
     PartyPicker = 12,
 }
 
+/// The answers a mode's vftable gives the controller and the world (the exe's mode table).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeSlots {
+    /// Slot 9 (+0x24): the take calls the mode's `AcceptData` (slot 5) with the request's data (inferred from which modes
+    /// have data: a conversation, a cutscene, a load, the start menu).
+    pub takes_data: bool,
+    /// Slot 10 (+0x28): a base mode.
+    pub base: bool,
+    /// Slot 18 (+0x48): the world pass runs.
+    pub world: bool,
+    /// Slot 19 (+0x4C): perception runs.
+    pub perceives: bool,
+    /// Slot 21 (+0x54): ambient barks run.
+    pub barks: bool,
+}
+
 impl GameMode {
     /// Every mode, in script.ldf's order.
     const ALL: [GameMode; 14] = [
@@ -58,13 +74,52 @@ impl GameMode {
         GameMode::PartyPicker,
     ];
 
+    /// What the mode's vftable answers to the controller (the mode table, slots 9 to 21; read from the exe 2026-11-05,
+    /// each row checked against the stubs 0x004137C0 true and 0x005C5E80 false). See [`ModeSlots`].
+    pub const fn slots(self) -> ModeSlots {
+        // takes_data, base, world, perceives, barks
+        let (takes_data, base, world, perceives, barks) = match self {
+            Self::Invalid => (false, false, false, false, false),
+            Self::Explore | Self::Combat => (false, true, true, true, true),
+            Self::Dead | Self::FlyCam => (false, true, true, false, false),
+            Self::Gui => (false, false, true, false, false),
+            Self::Dialog => (true, false, true, false, false),
+            Self::Cutscene => (true, false, false, false, false),
+            Self::Fixed => (false, true, false, false, false),
+            Self::Pregame => (true, false, true, false, false),
+            Self::Loading => (true, false, false, false, false),
+            Self::Movie | Self::CharGen | Self::PartyPicker => (false, false, false, false, false),
+        };
+        ModeSlots {
+            takes_data,
+            base,
+            world,
+            perceives,
+            barks,
+        }
+    }
+
     /// A base mode: Explore, Combat, Dead, FlyCam or Fixed (slot 10 of the mode's vftable answers true), whose request the
     /// controller files in its base slot (+0x8C) rather than on its stack (DAOLib dev/TURN_BASED.md); the others are stacked.
     pub fn is_base(self) -> bool {
-        matches!(
-            self,
-            Self::Explore | Self::Combat | Self::Dead | Self::FlyCam | Self::Fixed
-        )
+        self.slots().base
+    }
+
+    /// Whether the controller's update runs the world pass (`ClientAIMaster::Update` and the objects' update,
+    /// `GameModeController::Update` 0x00641F90 asks slot 18, +0x48): explore, combat, a conversation, the screens, dead, the
+    /// start menu, fly-cam; not a cutscene, a load, a movie, character creation, the party picker or the fixed camera.
+    pub fn runs_world(self) -> bool {
+        self.slots().world
+    }
+
+    /// Whether perception runs (slot 19, +0x4C; `CCCreature::Update`'s perception, 0x006B89B0): explore and combat.
+    pub fn perceives(self) -> bool {
+        self.slots().perceives
+    }
+
+    /// Whether ambient barks run (slot 21, +0x54): the same two.
+    pub fn ambient_barks(self) -> bool {
+        self.slots().barks
     }
 
     /// Explore or combat: the modes the game itself runs in (perception, the party's follow, the aim, the cursor, the
@@ -94,6 +149,114 @@ impl From<GameMode> for i32 {
     }
 }
 
+/// `GameModeFixed::GetCameraPose` (0x0076D350): the fixed camera's place, 6 m up the z axis, and its turn as degrees
+/// (yaw, pitch, roll) for `Quaternion::FromYawPitchRoll`: 0, 30, 0.
+pub const fn fixed_camera_pose() -> ([f32; 3], [f32; 3]) {
+    ([0.0, 0.0, 6.0], [0.0, 30.0, 0.0])
+}
+
+/// The fly camera's keys (`GameModeFlyCam::Update` 0x0076DDF0; the input numbers are the game's).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FlyCam {
+    /// Input 0x22 held: the fast speed.
+    pub fast: bool,
+    /// Input 0x23 held: the slow speed (wins over fast, being tested after it).
+    pub slow: bool,
+    /// Input 0x1E held: left.
+    pub left: bool,
+    /// Input 0x1F held: right.
+    pub right: bool,
+    /// Input 0x20 held: forward.
+    pub forward: bool,
+    /// Input 0x21 held: back.
+    pub back: bool,
+}
+
+impl FlyCam {
+    /// The speed scale: 1, 22 with the fast key, 0.03 with the slow one (0x0076DDF0, 0x0076D620).
+    pub fn scale(&self) -> f32 {
+        if self.slow {
+            0.03
+        } else if self.fast {
+            22.0
+        } else {
+            1.0
+        }
+    }
+
+    /// The keys' step in the camera's own frame (x right, y forward, z 0), 15 m/s times the scale, which the update turns by the
+    /// rig's orientation and adds to its position; `None` with no step key held (the update then moves nothing).
+    pub fn key_step(&self, dt: f32) -> Option<[f32; 3]> {
+        let d = dt * 15.0 * self.scale();
+        let axis = |plus: bool, minus: bool| (if plus { d } else { 0.0 }) - (if minus { d } else { 0.0 });
+        let step = [axis(self.right, self.left), axis(self.forward, self.back), 0.0];
+        (step != [0.0; 3]).then_some(step)
+    }
+
+    /// The look angles after a mouse move of (`dx`, `dy`) counts (`UpdateMouseLook` 0x0076D620): each count is half a degree,
+    /// the yaw falls with dx, and the pitch is held within -90 and 90.
+    pub fn look(yaw: f32, pitch: f32, dx: i32, dy: i32) -> (f32, f32) {
+        (yaw - dx as f32 * 0.5, (pitch - dy as f32 * 0.5).clamp(-90.0, 90.0))
+    }
+}
+
+/// What a movie mode does with its queue (`GameModeMovie::Update` 0x006DC200, `Finish` 0x006DC040, `QueueMovie` 0x006DC660):
+/// the host plays the movie in [`Self::current`] and reports each frame whether its player is still going.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MovieMode {
+    /// The mode is playing (+0x0 of its data): cleared by `Finish` once the queue is empty.
+    pub active: bool,
+    /// The movies waiting, in order.
+    pub queue: std::collections::VecDeque<String>,
+    /// The movie playing.
+    pub current: Option<String>,
+    /// `Finish` goes back to the start menu once the queue is empty, once (+0x14).
+    pub return_to_start_menu: bool,
+}
+
+/// What the movie mode asks of the host in a frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MovieStep {
+    /// Nothing: the movie plays on.
+    None,
+    /// Start this movie (the queue's front).
+    Start(String),
+    /// Stop the player; the queue was empty, so the movie ducking sound (`audio_categories/ducking/OnMovie`) stops and the mode
+    /// is finished (`active` false); `to_start_menu` says the one-time return to the start menu.
+    Finish { to_start_menu: bool },
+}
+
+impl MovieMode {
+    /// A movie queued behind the one playing.
+    pub fn queue_movie(&mut self, name: String) {
+        self.queue.push_back(name);
+    }
+
+    /// One frame: `player_playing` is whether the host's player exists and still plays. While it does nothing changes; when it
+    /// is done the next queued movie starts, and with none the mode finishes (as it does at once with no player, or when not
+    /// active, where the update calls `Finish` all the same).
+    pub fn update(&mut self, player_exists: bool, player_playing: bool) -> MovieStep {
+        if self.active && player_exists {
+            if player_playing {
+                return MovieStep::None;
+            }
+            if let Some(next) = self.queue.pop_front() {
+                self.current = Some(next.clone());
+                return MovieStep::Start(next);
+            }
+        }
+        // Finish (0x006DC040): the player stopped; with the queue empty the mode ends.
+        self.current = None;
+        if !self.queue.is_empty() {
+            return MovieStep::None;
+        }
+        self.active = false;
+        MovieStep::Finish {
+            to_start_menu: std::mem::take(&mut self.return_to_start_menu),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::GameMode;
@@ -108,5 +271,87 @@ mod tests {
         assert_eq!(GameMode::try_from(13), Err(13));
         assert_eq!(GameMode::try_from(-2), Err(-2));
         assert_eq!(GameMode::default(), GameMode::Explore);
+    }
+
+    #[test]
+    fn the_modes_slots_are_the_exes() {
+        let world: Vec<_> = GameMode::ALL.into_iter().filter(|m| m.runs_world()).collect();
+        assert_eq!(
+            world,
+            [
+                GameMode::Explore,
+                GameMode::Combat,
+                GameMode::Dead,
+                GameMode::Gui,
+                GameMode::Dialog,
+                GameMode::FlyCam,
+                GameMode::Pregame
+            ]
+        );
+        assert!(!GameMode::Cutscene.runs_world() && !GameMode::Loading.runs_world());
+        let perceiving: Vec<_> = GameMode::ALL.into_iter().filter(|m| m.perceives()).collect();
+        assert_eq!(perceiving, [GameMode::Explore, GameMode::Combat]);
+        let base: Vec<_> = GameMode::ALL.into_iter().filter(|m| m.is_base()).collect();
+        assert_eq!(
+            base,
+            [
+                GameMode::Explore,
+                GameMode::Combat,
+                GameMode::Dead,
+                GameMode::FlyCam,
+                GameMode::Fixed
+            ]
+        );
+        assert!(GameMode::Dialog.slots().takes_data && !GameMode::Explore.slots().takes_data);
+    }
+
+    #[test]
+    fn the_fly_cam_steps_by_its_keys() {
+        use super::FlyCam;
+        let none = FlyCam::default();
+        assert_eq!(none.key_step(0.1), None);
+        let fwd = FlyCam { forward: true, ..none };
+        assert_eq!(fwd.key_step(0.1), Some([0.0, 1.5, 0.0]));
+        let both = FlyCam {
+            forward: true,
+            back: true,
+            ..none
+        };
+        assert_eq!(both.key_step(0.1), None);
+        // The slow key is tested after the fast one and wins.
+        assert_eq!(
+            FlyCam {
+                fast: true,
+                slow: true,
+                ..none
+            }
+            .scale(),
+            0.03
+        );
+        assert_eq!(FlyCam { fast: true, ..none }.scale(), 22.0);
+        assert_eq!(FlyCam::look(10.0, 80.0, 4, -40), (8.0, 90.0));
+    }
+
+    #[test]
+    fn the_movie_mode_plays_its_queue_then_finishes_once() {
+        use super::{MovieMode, MovieStep};
+        let mut m = MovieMode {
+            active: true,
+            return_to_start_menu: true,
+            ..Default::default()
+        };
+        m.queue_movie("b".into());
+        // The player has ended: the next movie starts.
+        assert_eq!(m.update(true, false), MovieStep::Start("b".into()));
+        assert_eq!(m.update(true, true), MovieStep::None);
+        assert_eq!(m.update(true, false), MovieStep::Finish { to_start_menu: true });
+        assert!(!m.active);
+        // The return is made once.
+        assert_eq!(m.update(false, false), MovieStep::Finish { to_start_menu: false });
+    }
+
+    #[test]
+    fn the_fixed_camera_is_six_metres_up() {
+        assert_eq!(super::fixed_camera_pose(), ([0.0, 0.0, 6.0], [0.0, 30.0, 0.0]));
     }
 }

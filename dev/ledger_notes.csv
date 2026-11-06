@@ -1258,15 +1258,141 @@ gog,decision,note
 0x00616fa0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00616fc0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00616fe0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00640b50,not-needed,destructor: Rust drops the mode
+0x00640c20,not-needed,the engine class registry: Rust types need none
+0x00640c30,not-needed,scalar deleting destructor: Rust drops the mode
+0x00640c40,not-needed,scalar deleting destructor: Rust drops the mode
+0x00640c50,not-needed,scalar deleting destructor: Rust drops the mode
+0x00640e40,not-needed,scalar deleting destructor: Rust drops the mode
+0x00641050,not-needed,copy constructor: Clone derives
+0x00641370,not-needed,constructor: the mode is a plain struct or Bevy state
+0x00641780,not-needed,virtual clone of the mode object: Rust Clone
+0x00642b80,not-needed,the engine class registry: Rust types need none
+0x0064cd20,replaced,GameModePregame::Update: the start menu is ui/; its once-only flag waits for the core rim files, which Paragon reads at start
+0x0064d1b0,not-needed,destructor: Rust drops the mode
+0x0064d260,not-needed,copy constructor: Clone derives
+0x0064d2e0,not-needed,the engine class registry: Rust types need none
+0x0064d2f0,not-needed,scalar deleting destructor: Rust drops the mode
+0x0064d310,not-needed,scalar deleting destructor: Rust drops the mode
+0x0064d320,not-needed,scalar deleting destructor: Rust drops the mode
+0x0064d330,not-needed,scalar deleting destructor: Rust drops the mode
+0x0064d340,not-needed,scalar deleting destructor: Rust drops the mode
+0x0064d350,not-needed,scalar deleting destructor: Rust drops the mode
+0x0064d360,not-needed,scalar deleting destructor: Rust drops the mode
+0x0064d370,not-needed,the engine class registry: Rust types need none
+0x0064d3a0,not-needed,virtual clone of the mode object: Rust Clone
+0x0064d410,not-needed,the engine class registry: Rust types need none
+0x0064d430,not-needed,scalar deleting destructor: Rust drops the mode
+0x0064d450,not-needed,copy constructor: Clone derives
+0x0064d520,not-needed,constructor: the mode is a plain struct or Bevy state
+0x0064d730,not-needed,virtual clone of the mode object: Rust Clone
+0x0064db50,not-needed,the engine class registry: Rust types need none
+0x00694210,not-needed,constructor: the mode is a plain struct or Bevy state
+0x00694280,not-needed,destructor: Rust drops the mode
+0x006942c0,replaced,GameMode::UpdateCamera updates the camera rig alone: camera/ updates its rig each frame in every mode
+0x00694340,not-needed,ResetTimeInModes: per-mode wall-time telemetry
+0x006945a0,not-needed,GameMode::Leave: adds the mode time to telemetry and clears the GameMode token; no rule
 0x0069f620,replaced,SetWeightRequest: the weight a slot asks of a clip is creature/clipset.rs's share_weight and override_weight into the graph
 0x006a1180,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x006a1470,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x006c5100,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x006c57c0,not-needed,constructor: the mode is a plain struct or Bevy state
+0x006c58f0,not-needed,scalar deleting destructor: Rust drops the mode
+0x006c5900,not-needed,scalar deleting destructor: Rust drops the mode
+0x006c5910,not-needed,scalar deleting destructor: Rust drops the mode
+0x006c5920,not-needed,the engine class registry: Rust types need none
+0x006c6190,not-needed,the engine class registry: Rust types need none
+0x006c61e0,not-needed,copy constructor: Clone derives
+0x006c6330,not-needed,destructor: Rust drops the mode
+0x006c6d00,not-needed,virtual clone of the mode object: Rust Clone
+0x006c6d70,not-needed,scalar deleting destructor: Rust drops the mode
 0x006c9e40,not-needed,AimInfo destructor (memory)
 0x006c9ef0,replaced,StartPartClips: creature/lookat.rs binds the look clips to the creature's graph when its tree set changes
 0x006ca690,replaced,"The LookAt constructors: a creature's Parts, Glance and Aim components"
 0x006ca800,replaced,"The LookAt constructors: a creature's Parts, Glance and Aim components"
+0x006dc320,not-needed,destructor: Rust drops the mode
+0x006dc3b0,not-needed,scalar deleting destructor: Rust drops the mode
+0x006dc3c0,not-needed,scalar deleting destructor: Rust drops the mode
+0x006dc3d0,not-needed,scalar deleting destructor: Rust drops the mode
+0x006dc3e0,not-needed,the engine class registry: Rust types need none
+0x006dc410,not-needed,the engine class registry: Rust types need none
+0x006dc460,not-needed,scalar deleting destructor: Rust drops the mode
+0x006dc480,not-needed,copy constructor: Clone derives
+0x006dc530,not-needed,virtual clone of the mode object: Rust Clone
+0x006dc5a0,not-needed,constructor: the mode is a plain struct or Bevy state
+0x0070b280,not-needed,destructor: Rust drops the mode
+0x0070b480,not-needed,scalar deleting destructor: Rust drops the mode
+0x0070b490,not-needed,scalar deleting destructor: Rust drops the mode
+0x0070b4a0,not-needed,scalar deleting destructor: Rust drops the mode
+0x0070b4b0,not-needed,the engine class registry: Rust types need none
+0x0070b950,replaced,movement/steer.rs stop_if_no_input on unpause (steer.rs cites it)
+0x0070c5a0,not-needed,copy constructor: Clone derives
+0x0070c750,not-needed,scalar deleting destructor: Rust drops the mode
+0x0070e7b0,not-needed,virtual clone of the mode object: Rust Clone
+0x007138d0,not-needed,the engine class registry: Rust types need none
+0x00713920,not-needed,constructor: the mode is a plain struct or Bevy state
+0x007185f0,not-needed,destructor: Rust drops the mode
+0x007186d0,not-needed,scalar deleting destructor: Rust drops the mode
+0x007186e0,not-needed,scalar deleting destructor: Rust drops the mode
+0x007186f0,not-needed,scalar deleting destructor: Rust drops the mode
+0x00718700,not-needed,the engine class registry: Rust types need none
+0x00718760,not-needed,copy constructor: Clone derives
+0x00718dc0,not-needed,virtual clone of the mode object: Rust Clone
+0x00718e30,not-needed,scalar deleting destructor: Rust drops the mode
+0x00718eb0,not-needed,the engine class registry: Rust types need none
+0x00719080,not-needed,constructor: the mode is a plain struct or Bevy state
+0x00719270,not-needed,destructor: Rust drops the mode
+0x007192e0,not-needed,scalar deleting destructor: Rust drops the mode
+0x007192f0,not-needed,scalar deleting destructor: Rust drops the mode
+0x00719300,not-needed,scalar deleting destructor: Rust drops the mode
+0x00719310,not-needed,the engine class registry: Rust types need none
+0x00719340,not-needed,copy constructor: Clone derives
+0x007193a0,not-needed,scalar deleting destructor: Rust drops the mode
+0x007194d0,not-needed,virtual clone of the mode object: Rust Clone
+0x00719940,not-needed,the engine class registry: Rust types need none
 0x00747b70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0076a980,not-needed,destructor: Rust drops the mode
+0x0076aac0,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076aad0,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076aae0,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076aaf0,not-needed,the engine class registry: Rust types need none
+0x0076ab20,not-needed,the engine class registry: Rust types need none
+0x0076ae40,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076b8a0,not-needed,copy constructor: Clone derives
+0x0076bab0,not-needed,constructor: the mode is a plain struct or Bevy state
+0x0076c6b0,not-needed,virtual clone of the mode object: Rust Clone
+0x0076d1d0,not-needed,destructor: Rust drops the mode
+0x0076d300,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076d310,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076d320,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076d330,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076d400,not-needed,destructor: Rust drops the mode
+0x0076d420,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076d430,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076d440,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076d450,not-needed,the engine class registry: Rust types need none
+0x0076d480,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076dd20,not-needed,virtual clone of the mode object: Rust Clone
+0x0076dda0,not-needed,the engine class registry: Rust types need none
+0x0076e000,replaced,GameModeDead::Update is GameMode::Update and the GUI request: the world runs (interface/game_mode.rs ModeSlots), the screen is ui/
+0x0076e020,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076e030,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076e040,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076e050,not-needed,the engine class registry: Rust types need none
+0x0076e080,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076e0a0,not-needed,constructor: the mode is a plain struct or Bevy state
+0x0076e380,not-needed,virtual clone of the mode object: Rust Clone
+0x0076e560,not-needed,the engine class registry: Rust types need none
+0x0076e6c0,replaced,GameModeCombat::Update is GameModeExplore::Update: one explore update serves both (camera/, movement/)
+0x0076e6d0,not-needed,destructor: Rust drops the mode
+0x0076e7c0,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076e7d0,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076e7e0,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076e7f0,not-needed,the engine class registry: Rust types need none
+0x0076e830,not-needed,the engine class registry: Rust types need none
+0x0076e880,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076e8a0,not-needed,virtual clone of the mode object: Rust Clone
+0x0076e920,not-needed,constructor: the mode is a plain struct or Bevy state
 0x0079b310,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x007b1730,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x007c17c0,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
