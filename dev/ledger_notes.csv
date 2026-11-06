@@ -365,13 +365,28 @@ gog,decision,note
 0x0052b490,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052bba0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052cfd0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x0052dd20,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
+0x0052e0d0,not-needed,destructor: Rust ownership
+0x0052e150,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
+0x0052e160,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
+0x0052e1d0,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
+0x0052e490,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
 0x0052e520,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x0052e5a0,replaced,"the tree wind is the DLL's CSpeedWind baked into a table (render/trees.rs, DAOLib dev/TREES.md section 5); the per-frame camera hand-over at most every 1 ms is not needed with a baked table"
+0x0052e630,not-needed,"constructor, copy or assignment: plumbing"
+0x005313a0,not-needed,destructor: Rust ownership
+0x005313c0,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
+0x00531b80,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x00531f10,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00531fa0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x005320b0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x005320d0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
+0x005324e0,replaced,"the tree wind is the DLL's CSpeedWind baked into a table (render/trees.rs, DAOLib dev/TREES.md section 5); the per-frame camera hand-over at most every 1 ms is not needed with a baked table"
+0x00532830,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
+0x005329c0,replaced,"the tree wind is the DLL's CSpeedWind baked into a table (render/trees.rs, DAOLib dev/TREES.md section 5); the per-frame camera hand-over at most every 1 ms is not needed with a baked table"
 0x00532a50,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00532c70,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x00532e60,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x00532ef0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00533030,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00533040,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -381,13 +396,29 @@ gog,decision,note
 0x00533140,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00533340,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00533360,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x00533da0,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x00534c60,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x00534c80,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
+0x005352a0,not-needed,destructor: Rust ownership
+0x00535440,not-needed,"constructor, copy or assignment: plumbing"
+0x005354d0,not-needed,destructor: Rust ownership
+0x005355b0,not-needed,"constructor, copy or assignment: plumbing"
+0x00535850,not-needed,destructor: Rust ownership
 0x00535bb0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00536390,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00536430,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x005364a0,not-needed,"constructor, copy or assignment: plumbing"
+0x00536500,not-needed,destructor: Rust ownership
+0x005365c0,not-needed,"constructor, copy or assignment: plumbing"
+0x005369a0,not-needed,destructor: Rust ownership
+0x00536d30,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
+0x00536e60,not-needed,destructor: Rust ownership
+0x00536e80,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x005370a0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x005370d0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x00537130,not-needed,destructor: Rust ownership
+0x00537150,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
+0x00537400,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x00537710,replaced,Bevy's Camera viewport and window resize; pixel-aspect factor is camera/projection.rs's PixelAspect (the only part of ApplyViewport the picture shows)
 0x00537760,replaced,camera/projection.rs: the projection takes the vertical field of view as an argument (PARAGON_FOV overrides the game's 60); Bevy PerspectiveProjection
 0x005377a0,replaced,"Bevy's Transform and GlobalTransform are the view matrix, its inverse and the camera's axes (z up under the level root)"
@@ -460,6 +491,19 @@ gog,decision,note
 0x0053acd0,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
 0x0053ad40,replaced,Umbra occlusion culling: Bevy's frustum visibility (creature/pose_gate.rs notes the frustum-only choice)
 0x0053ae30,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0053af50,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0053b750,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0053c380,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0053c3d0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x0053c3e0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0053c400,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0053c410,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0053c450,not-needed,destructor: Rust ownership
+0x0053c4d0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0053c5b0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0053c6f0,not-needed,destructor: Rust ownership
+0x0053c710,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0053c770,not-needed,"constructor, copy or assignment: plumbing"
 0x0053cbb0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0053cbc0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0053cbd0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
@@ -468,7 +512,17 @@ gog,decision,note
 0x0053cc00,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0053cc20,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0053d9a0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0053dab0,not-needed,"constructor, copy or assignment: plumbing"
 0x0053dca0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0053e310,not-needed,"constructor, copy or assignment: plumbing"
+0x0053e340,not-needed,"threaded task whose Execute calls one virtual update with (0, -1.0): the emitter's update runs in Paragon's schedule (render/vfx/emitter/step.rs)"
+0x0053e370,not-needed,destructor: Rust ownership
+0x0053f150,not-needed,the engine's dynamic array: Vec
+0x0053f220,not-needed,the engine's dynamic array: Vec
+0x0053f250,not-needed,the engine's dynamic array: Vec
+0x0053f3d0,not-needed,the engine's dynamic array: Vec
+0x0053f400,not-needed,the engine's dynamic array: Vec
+0x00541ae0,not-needed,"constructor, copy or assignment: plumbing"
 0x005422d0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x00542660,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x00542680,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
@@ -491,19 +545,34 @@ gog,decision,note
 0x00542980,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x005429e0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x00542aa0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00542cc0,not-needed,destructor: Rust ownership
+0x00542ce0,not-needed,"constructor, copy or assignment: plumbing"
+0x00542d40,not-needed,destructor: Rust ownership
+0x00542db0,not-needed,destructor: Rust ownership
+0x00542dd0,not-needed,"constructor, copy or assignment: plumbing"
+0x00542ea0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00542ed0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00542ef0,not-needed,destructor: Rust ownership
+0x00542f20,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00542f40,not-needed,destructor: Rust ownership
+0x00542f70,not-needed,"constructor, copy or assignment: plumbing"
 0x00542fc0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00542fe0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00543400,not-needed,destructor: Rust ownership
 0x00543410,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x00543440,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00543470,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x00543590,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x005435d0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x00543660,replaced,emitter nodes: the effect player (render/vfx/)
+0x00543750,not-needed,"constructor, copy or assignment: plumbing"
+0x005438e0,not-needed,destructor: Rust ownership
 0x00543910,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
 0x00543ad0,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
 0x00543b40,replaced,Umbra occlusion culling: Bevy's frustum visibility (creature/pose_gate.rs notes the frustum-only choice)
 0x00543cc0,replaced,emitter nodes: the effect player (render/vfx/)
 0x00543d70,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x00543d90,not-needed,memory accounting
 0x00543dc0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x00543de0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x00543df0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
@@ -519,6 +588,7 @@ gog,decision,note
 0x00545d90,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x00545e30,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x00545fd0,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
+0x00546050,not-needed,destructor: Rust ownership
 0x00546070,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
 0x00546210,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x00546280,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
@@ -570,6 +640,7 @@ gog,decision,note
 0x0054a280,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0054a2b0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0054a2e0,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
+0x0054a3e0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
 0x0054b4a0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0054b600,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0054b6c0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
@@ -643,14 +714,51 @@ gog,decision,note
 0x0054f970,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x0054f990,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
 0x0054fe20,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
+0x0054fee0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x0054ffa0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x0054ffd0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x0054fff0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x00550010,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
 0x00550040,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x00550090,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x005502b0,not-needed,"constructor, copy or assignment: plumbing"
+0x005502c0,not-needed,"constructor, copy or assignment: plumbing"
+0x00550500,not-needed,destructor: Rust ownership
+0x00550530,not-needed,destructor: Rust ownership
+0x00550560,not-needed,the engine's dynamic array: Vec
+0x00550650,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x00551fc0,not-needed,the engine's dynamic array: Vec
+0x00552150,not-needed,the engine's dynamic array: Vec
+0x00552180,not-needed,the engine's dynamic array: Vec
+0x005527b0,not-needed,the engine's dynamic array: Vec
+0x005527e0,not-needed,the engine's dynamic array: Vec
 0x00554620,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00554d80,replaced,the drag box: SetCorners 0x00554E80 turns pixel corners to NDC for a line loop in the colour given at construction (gold); Paragon draws a UI node with a gold border (input/controls.rs DragBox)
+0x00554da0,replaced,the drag box: SetCorners 0x00554E80 turns pixel corners to NDC for a line loop in the colour given at construction (gold); Paragon draws a UI node with a gold border (input/controls.rs DragBox)
+0x00554e10,not-needed,destructor: Rust ownership
+0x00554e80,replaced,the drag box: SetCorners 0x00554E80 turns pixel corners to NDC for a line loop in the colour given at construction (gold); Paragon draws a UI node with a gold border (input/controls.rs DragBox)
+0x00554fe0,not-needed,destructor: Rust ownership
+0x00555000,replaced,the drag box: SetCorners 0x00554E80 turns pixel corners to NDC for a line loop in the colour given at construction (gold); Paragon draws a UI node with a gold border (input/controls.rs DragBox)
+0x005551b0,not-needed,"constructor, copy or assignment: plumbing"
 0x00555280,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005552b0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005552c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00555590,not-needed,destructor: Rust ownership
+0x00555660,not-needed,destructor: Rust ownership
+0x005556f0,not-needed,"constructor, copy or assignment: plumbing"
+0x005557c0,not-needed,destructor: Rust ownership
 0x005557f0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00555800,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x005568c0,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00556a40,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00556c50,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00556d50,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00557590,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00557b50,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x005590e0,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00559260,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00559620,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00559be0,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00559d60,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00559d70,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00559d80,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
@@ -662,9 +770,13 @@ gog,decision,note
 0x00559f50,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00559f80,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00559fa0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x0055a020,not-needed,destructor: Rust ownership
+0x0055a030,not-needed,destructor: Rust ownership
 0x0055a360,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055a370,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055a390,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055a3b0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x0055a400,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055a450,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0055a6d0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0055a7c0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
@@ -687,7 +799,24 @@ gog,decision,note
 0x0055b480,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0055b520,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x0055b860,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
+0x0055ba50,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x0055bb30,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x0055cac0,not-needed,destructor: Rust ownership
+0x0055cb60,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x0055cba0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055cbd0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0055cbf0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0055cc30,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0055cc40,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0055d090,not-needed,"constructor, copy or assignment: plumbing"
+0x0055d280,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0055d2d0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0055d3a0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0055d3c0,not-needed,destructor: Rust ownership
+0x0055d430,not-needed,destructor: Rust ownership
+0x0055d450,not-needed,"constructor, copy or assignment: plumbing"
+0x0055d520,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
+0x0055d5e0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
 0x0055d760,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
 0x0055dae0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0055db10,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
@@ -725,32 +854,113 @@ gog,decision,note
 0x0055f060,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0055f080,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055f140,replaced,emitter nodes: the effect player (render/vfx/)
+0x0055f340,not-needed,"constructor, destructor or constant: plumbing"
 0x00560070,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00560490,replaced,a mesh spawn volume's triangle by index: render/vfx/emitter/birth.rs sample_volume
+0x00561960,not-needed,destructor: Rust ownership
+0x00562250,not-needed,"constructor, copy or assignment: plumbing"
+0x00562280,not-needed,destructor: Rust ownership
+0x00562310,not-needed,"constructor, copy or assignment: plumbing"
+0x00562440,not-needed,destructor: Rust ownership
+0x005624d0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x00562640,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x00562680,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x00562690,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x005626a0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x005626b0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x005626c0,not-needed,destructor: Rust ownership
+0x005626e0,not-needed,destructor: Rust ownership
+0x00562aa0,not-needed,destructor: Rust ownership
+0x00562db0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
+0x00562de0,not-needed,destructor: Rust ownership
+0x00562e10,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
+0x00562e50,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
+0x00562fe0,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
+0x00563270,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
+0x005633c0,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
 0x00563790,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x00564950,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00565f70,not-needed,memory accounting
+0x00566410,not-needed,grows the object's bounds (min and max of the blueprint's bounds divided by w) for culling: Bevy computes Aabbs
+0x00567e90,not-needed,destructor: Rust ownership
+0x00567f70,not-needed,destructor: Rust ownership
 0x00568270,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x005683c0,not-needed,destructor: Rust ownership
+0x00568a30,not-needed,"constructor, copy or assignment: plumbing"
+0x00568bb0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568c00,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568c20,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568c30,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568c40,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568c70,not-needed,memory accounting
+0x00568cb0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568cf0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568d10,not-needed,memory accounting
+0x00568d90,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568db0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568ef0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00569090,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
+0x005690b0,not-needed,memory accounting
+0x00569110,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
 0x00569390,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005693a0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005694b0,not-needed,"constructor, copy or assignment: plumbing"
+0x00569500,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
+0x005695d0,not-needed,"constructor, copy or assignment: plumbing"
+0x00569680,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
+0x00569cd0,not-needed,memory accounting
+0x0056b040,not-needed,"constructor, copy or assignment: plumbing"
+0x0056b400,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
+0x0056c6f0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0056eb00,not-needed,"constructor, copy or assignment: plumbing"
+0x0056ec40,not-needed,destructor: Rust ownership
+0x0056f170,not-needed,destructor: Rust ownership
+0x005701a0,replaced,"a head preset's material values and morph targets are applied by core's HeadPreset.cpp (ComposeHead) and arrive as Morph::parameters and meshes (daolib-sys Morph; creature/character.rs, model_parts.rs)"
+0x00570b30,replaced,"a head preset's material values and morph targets are applied by core's HeadPreset.cpp (ComposeHead) and arrive as Morph::parameters and meshes (daolib-sys Morph; creature/character.rs, model_parts.rs)"
 0x00571500,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00571510,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00571b30,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
 0x005724a0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00572500,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00572510,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00572530,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00572590,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x005725b0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x00572a60,not-needed,"constructor, copy or assignment: plumbing"
+0x00572ad0,not-needed,"constructor, copy or assignment: plumbing"
+0x00572c40,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
+0x00572dc0,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
+0x00572e90,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
+0x00572f50,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
 0x00573010,not-needed,"Direct3D device-resource plumbing (unit meshes, device release): Bevy owns its GPU resources."
 0x00573060,not-needed,"Direct3D device-resource plumbing (unit meshes, device release): Bevy owns its GPU resources."
+0x00573220,not-needed,the engine's dynamic array: Vec
+0x00573300,not-needed,destructor: Rust ownership
 0x005733c0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
+0x005735f0,not-needed,the engine's dynamic array: Vec
 0x00573880,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x005738f0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00573a00,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x00573f20,not-needed,the engine's dynamic array: Vec
 0x00575110,not-needed,"Direct3D device-resource plumbing (unit meshes, device release): Bevy owns its GPU resources."
 0x00575170,replaced,Morphs are read by DAOLib core's dao::core::morph (Morph.h) and applied by Paragon's face and morph code (creature/).
 0x00575250,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x005752d0,not-needed,"Direct3D device-resource plumbing (unit meshes, device release): Bevy owns its GPU resources."
+0x00576060,not-needed,destructor: Rust ownership
+0x00576ae0,not-needed,destructor: Rust ownership
+0x00576b40,not-needed,destructor: Rust ownership
+0x00576b60,not-needed,destructor: Rust ownership
+0x00576be0,not-needed,destructor: Rust ownership
+0x00576e90,not-needed,"constructor, copy or assignment: plumbing"
+0x00576f40,not-needed,"constructor, copy or assignment: plumbing"
+0x00576fa0,not-needed,"constructor, copy or assignment: plumbing"
+0x00577070,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
 0x005771b0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
+0x005774a0,not-needed,"constructor, copy or assignment: plumbing"
+0x00577520,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
 0x00577b70,not-needed,Exports a loaded mesh or morph back to XML: toolset and debug only.
+0x00578200,not-needed,"constructor, copy or assignment: plumbing"
+0x00578260,not-needed,"constructor, copy or assignment: plumbing"
 0x00578340,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x005784a0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x005785b0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
@@ -760,6 +970,10 @@ gog,decision,note
 0x00578b90,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00579300,not-needed,Exports a loaded mesh or morph back to XML: toolset and debug only.
 0x00579360,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005794f0,not-needed,"constructor, copy or assignment: plumbing"
+0x005795f0,not-needed,destructor: Rust ownership
+0x00579680,not-needed,destructor: Rust ownership
+0x005796a0,not-needed,"constructor, copy or assignment: plumbing"
 0x00579710,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x005797c0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00579960,replaced,A mesh is read by DAOLib core's dao::core::model::MeshOf (Model.h) and made a Bevy Mesh in render/ (model loading in creature/ and world/).
@@ -768,7 +982,9 @@ gog,decision,note
 0x00579d20,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x0057a0a0,not-needed,Exports a loaded mesh or morph back to XML: toolset and debug only.
 0x0057a180,not-needed,Exports a loaded mesh or morph back to XML: toolset and debug only.
+0x0057a510,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x0057a530,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x0057a550,not-needed,destructor: Rust ownership
 0x0057a6f0,replaced,"An object blueprint (a model's node tree and materials) is core's model::HierarchyOf plus the .mao reader, built into Bevy entities in render/."
 0x0057abc0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x0057ad10,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
@@ -783,9 +999,74 @@ gog,decision,note
 0x0057bdb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdd0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057cb20,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
+0x0057cbe0,not-needed,"constructor, copy or assignment: plumbing"
+0x0057e4e0,not-needed,destructor: Rust ownership
+0x0057e570,not-needed,destructor: Rust ownership
+0x0057e590,not-needed,stores a chunk's bounding sphere and box for culling: Bevy computes each mesh's Aabb
+0x0057e600,not-needed,memory accounting
+0x0057eeb0,not-needed,destructor: Rust ownership
+0x0057eec0,not-needed,destructor: Rust ownership
+0x0057eee0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0057f280,not-needed,"constructor, copy or assignment: plumbing"
+0x0057f2a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0057f410,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057f4c0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057f610,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x0057f620,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057f630,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0057f640,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057f650,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057f6a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0057f6d0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0057f750,not-needed,destructor: Rust ownership
+0x0057f760,not-needed,destructor: Rust ownership
+0x0057f780,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057f7f0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057f910,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057fa10,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057fab0,not-needed,destructor: Rust ownership
+0x0057fbd0,not-needed,destructor: Rust ownership
+0x0057fbe0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057fe60,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0057ff30,not-needed,destructor: Rust ownership
+0x00580020,not-needed,destructor: Rust ownership
+0x00580040,not-needed,destructor: Rust ownership
+0x005800f0,not-needed,"constructor, copy or assignment: plumbing"
+0x00580240,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00580250,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005802c0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00580b30,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00580be0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00580d60,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00580fb0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005810f0,not-needed,"constructor, copy or assignment: plumbing"
+0x00581180,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00581200,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005812b0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00581550,not-needed,destructor: Rust ownership
+0x005815e0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00581640,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00581a00,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00581be0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00582cb0,not-needed,destructor: Rust ownership
+0x00582cd0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005831f0,not-needed,"constructor, copy or assignment: plumbing"
+0x00583300,not-needed,"constructor, copy or assignment: plumbing"
+0x00583310,not-needed,destructor: Rust ownership
+0x00583500,not-needed,the engine's dynamic array: Vec
+0x00583c80,not-needed,the engine's dynamic array: Vec
+0x00583cb0,not-needed,the engine's dynamic array: Vec
+0x00586400,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
 0x00586420,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00586440,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
+0x00586460,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
+0x00586470,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
+0x00586480,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
+0x00586570,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
+0x00586590,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
+0x005865b0,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
+0x005867c0,not-needed,"constructor, copy or assignment: plumbing"
+0x00586850,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
 0x00586b20,replaced,"A vertex stream's declaration (type, usage, index format, primitive type) is read from the .msh by DAOLib core's dao::core::model::MeshOf (Model.h Element and Chunk), not from the toolset's XML."
 0x00586b50,replaced,"A vertex stream's declaration (type, usage, index format, primitive type) is read from the .msh by DAOLib core's dao::core::model::MeshOf (Model.h Element and Chunk), not from the toolset's XML."
 0x00586d20,replaced,"A vertex stream's declaration (type, usage, index format, primitive type) is read from the .msh by DAOLib core's dao::core::model::MeshOf (Model.h Element and Chunk), not from the toolset's XML."
@@ -815,12 +1096,107 @@ gog,decision,note
 0x00587440,replaced,"A vertex stream's declaration (type, usage, index format, primitive type) is read from the .msh by DAOLib core's dao::core::model::MeshOf (Model.h Element and Chunk), not from the toolset's XML."
 0x00587610,not-needed,"State and compaction of the XML mesh builder (full-precision flags, compact vertex format choice for Direct3D, accessors, construction): the XML mesh path is the toolset's, the game files carry .msh."
 0x00587630,not-needed,"State and compaction of the XML mesh builder (full-precision flags, compact vertex format choice for Direct3D, accessors, construction): the XML mesh path is the toolset's, the game files carry .msh."
+0x00587bd0,not-needed,"constructor, copy or assignment: plumbing"
+0x00587c00,not-needed,destructor: Rust ownership
+0x00587c20,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x00587c30,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
 0x00587cd0,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
 0x00587cf0,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
+0x00587d50,not-needed,"constructor, copy or assignment: plumbing"
+0x00587db0,not-needed,destructor: Rust ownership
+0x00587e10,not-needed,destructor: Rust ownership
 0x00587e30,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x00587e90,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00587eb0,not-needed,destructor: Rust ownership
+0x00587f90,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005882d0,not-needed,"the XML form of a model's MaterialObjectParameters (a child of MorphNodeXMLBuilder 0x00589300, the toolset's text model); shipped models are GFF4 .mmh, read by core Model.cpp [INFERRED: no shipped model is text]"
+0x00588410,not-needed,destructor: Rust ownership
+0x00588490,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005885b0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005888a0,not-needed,"constructor, copy or assignment: plumbing"
+0x00588940,not-needed,destructor: Rust ownership
+0x00588960,not-needed,"constructor, copy or assignment: plumbing"
+0x005889f0,not-needed,destructor: Rust ownership
+0x00588a60,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005890f0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005892c0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00589420,not-needed,destructor: Rust ownership
+0x00589440,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005895d0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005899a0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00589ad0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00589b20,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00589b70,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00589c70,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00589c90,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0058b9a0,not-needed,destructor: Rust ownership
+0x0058bd60,not-needed,"constructor, copy or assignment: plumbing"
+0x0058bf00,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058c1a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058c1c0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058c230,not-needed,"constructor, copy or assignment: plumbing"
+0x0058c320,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058c590,not-needed,"constructor, copy or assignment: plumbing"
+0x0058c5a0,not-needed,destructor: Rust ownership
+0x0058d0a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058e3a0,not-needed,"constructor, copy or assignment: plumbing"
+0x0058e420,not-needed,destructor: Rust ownership
+0x0058f8e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058fac0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058ff50,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00590740,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00590c80,not-needed,"constructor, copy or assignment: plumbing"
+0x00590cf0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00591070,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00591460,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005918a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005927b0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00594d40,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00595610,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00595a90,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00595e90,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596830,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005968b0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596980,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00596aa0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00596ac0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00596b00,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00596b80,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00597000,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00597530,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059d560,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0059d8f0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0059dbb0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0059dcd0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059dd60,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059de20,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059e5f0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059eec0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059f100,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059fa80,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059fb00,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059fd70,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a1960,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a20c0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a2190,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a2360,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a24b0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a2580,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a2740,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a2830,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a28b0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a4070,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a60d0,not-needed,"constructor, copy or assignment: plumbing"
+0x005a78e0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a78f0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005ab820,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005ab880,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005ac3d0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005aedc0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005af560,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005af600,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005b00d0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005b01f0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x005b06d0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b06e0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b06f0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
@@ -834,11 +1210,24 @@ gog,decision,note
 0x005b1ec0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x005b1ef0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x005b1f20,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005b1fd0,not-needed,destructor: Rust ownership
+0x005b1fe0,not-needed,destructor: Rust ownership
+0x005b2050,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x005b2090,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x005b20d0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x005b2100,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x005b2130,not-needed,"terrain node's bounding sphere and Umbra object-to-cell matrix (scale by the sphere's radius): Umbra occlusion culling, which Bevy's frustum culling replaces"
 0x005b2260,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x005b2430,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b2450,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005b2480,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b2490,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005b24a0,replaced,"terrain's mask textures (three, V, A and A2, of the given size, bound to the material's parameters) are Bevy images on DaoTerrain (render/material.rs)"
+0x005b2690,replaced,"terrain's mask textures (three, V, A and A2, of the given size, bound to the material's parameters) are Bevy images on DaoTerrain (render/material.rs)"
+0x005b2860,replaced,"builds the terrain's device mesh from vertex and index data (16-bit indices up to 65535 vertices, else 32-bit): a Bevy Mesh with its own index format (render/level terrain meshes)"
+0x005b2cc0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x005b2e40,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x005b3980,not-needed,destructor: Rust ownership
 0x00616f80,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00616f90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00616fa0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -988,6 +1377,7 @@ gog,decision,note
 0x0087ae70,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
 0x0087b280,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
 0x00a21f90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x00a55c80,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a55cb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00a55cc0,replaced,"The wind's simulation is baked once into a table by tools/spt_bake --wind (the DLL's CSpeedWind, advanced at 30 Hz) and sampled by time in dao_tree.wesl (render/trees.rs wind_table); see the INFERRED note on whether the exe's own copy equals the DLL's."
@@ -1025,4 +1415,8 @@ gog,decision,note
 0x00a575f0,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a57610,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a57680,replaced,"The area's .wnd is read by core's wind::WindOf (daolib_sys wind_read) and handed to the baker, tools/spt_bake --wind; render/trees.rs wind_table."
+0x00a59e50,not-needed,"constructor, copy or assignment: plumbing"
+0x00a59fb0,not-needed,the engine's dynamic array: Vec
+0x00a5a140,not-needed,"constructor, copy or assignment: plumbing"
+0x00a5a860,not-needed,the engine's dynamic array: Vec
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
