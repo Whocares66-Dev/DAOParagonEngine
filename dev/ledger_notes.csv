@@ -364,19 +364,23 @@ gog,decision,note
 0x0052afe0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052b490,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052bba0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
+0x0052cf60,replaced,"Paragon's trunk bodies are the level's own static physics (movement/ground.rs Ground::read, add_level): the .opf or .arl carries each tree's trunk capsule with the engine's groups mask 0x01001020 (counted: 158 in oth000d, 584 in ost000c), freed with the Ground; no per-instance release"
 0x0052cfd0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x0052dd20,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x0052e0d0,not-needed,destructor: Rust ownership
 0x0052e150,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
 0x0052e160,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
 0x0052e1d0,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
+0x0052e350,replaced,DetachFromPhysicsScene only calls ReleasePhysics: the Ground's scene is dropped with the area (movement/ground.rs)
 0x0052e490,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
 0x0052e520,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x0052e5a0,replaced,"the tree wind is the DLL's CSpeedWind baked into a table (render/trees.rs, DAOLib dev/TREES.md section 5); the per-frame camera hand-over at most every 1 ms is not needed with a baked table"
 0x0052e630,not-needed,"constructor, copy or assignment: plumbing"
 0x005313a0,not-needed,destructor: Rust ownership
 0x005313c0,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
+0x005313e0,replaced,"The actor CreatePhysicsActor builds (sphere, capsule or box per .spt collision object, scaled by the instance scale, mask 0x1001020 at 0x0053167B, static body group 5) is what the level's static physics already holds as one capsule per instance (DAOLib dev/TREES.md section 2); core reads it, the walk mask 0x2011134 and the sight mask 0x24 meet it. INFERRED: that every tree with collision objects is in the static physics (checked by counts in five outdoor levels)"
 0x00531b80,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
+0x00531e90,replaced,AttachToPhysicsScene (called at 0x005CC005 per placed tree) hands the instance a body and runs CreatePhysicsActor: Paragon has the same shapes in the scene from Ground::read before the level's trees are placed
 0x00531f10,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00531fa0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x005320b0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
@@ -759,6 +763,8 @@ gog,decision,note
 0x005557c0,not-needed,destructor: Rust ownership
 0x005557f0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00555800,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x00555890,not-needed,"SetPrimitiveColor stores the debug primitive colour global (g_primitiveColor); its only caller is Object::ShowBoundsBox 0x00545830, a debug display"
+0x00556050,not-needed,SetPrimitiveMaterialFlags picks the wireframe or no-depth material of the debug primitives; its only caller is Object::ShowBoundsBox 0x00545830
 0x005568c0,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00556a40,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00556c50,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
@@ -773,6 +779,7 @@ gog,decision,note
 0x00559d70,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00559d80,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x00559dd0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x00559e10,not-needed,"IObjectNodeMesh::SetColor writes the mesh node's material parameter 'color' (the debug primitives' material); no direct caller, reached by slot from the primitive code. INFERRED: no gameplay caller (the gameplay tint is mml_vTintColor, render/glow.rs)"
 0x00559ea0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x00559eb0,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
 0x00559ef0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
@@ -792,6 +799,7 @@ gog,decision,note
 0x0055a7c0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x0055a900,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
 0x0055aa50,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x0055abd0,not-needed,"SetVertexPositions writes xyz floats into the node's locked vertex buffer at its stride (Direct3D 9 dynamic vertex buffer); no direct caller, only in the two mesh-node vtables. INFERRED: no gameplay caller"
 0x0055ad80,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0055afa0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055b180,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
@@ -808,6 +816,7 @@ gog,decision,note
 0x0055b470,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0055b480,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0055b520,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0055b680,not-needed,"RebuildRenderMesh recreates the node's D3D vertex and index buffers for new counts; no direct caller, only in the two mesh-node vtables (Direct3D 9 plumbing)"
 0x0055b860,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
 0x0055ba50,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055bb30,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
@@ -884,18 +893,21 @@ gog,decision,note
 0x00562db0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
 0x00562de0,not-needed,destructor: Rust ownership
 0x00562e10,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
-0x00562e50,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
+0x00562e50,replaced,"HasSameNodeCounts refuses only where an id is in both maps with different counts (an id missing from either is skipped); the copies' counts are the owner's by construction (start.rs copy_counts), so it cannot fail"
 0x00562fe0,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
-0x00563270,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
-0x005633c0,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
+0x00563270,replaced,"CrustHookMap::DetachObject releases each hook node's attach dependency and clears the attached object: the effect's entities are children of the owner's hook entities and despawn with the effect (start.rs, effects.rs stop)"
+0x005633c0,replaced,CrustHookMap::Tidy detaches then frees the map's vectors and tree: the owner's hook list is a Vec of entities dropped with the model
 0x00563790,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x00564950,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00565f10,not-needed,"ObjectBlueprint::GetMesh is a bounds-checked indexer of the blueprint's mesh list (8-byte entries), falling back to the first or a default"
 0x00565f70,not-needed,memory accounting
 0x00566410,not-needed,grows the object's bounds (min and max of the blueprint's bounds divided by w) for culling: Bevy computes Aabbs
 0x00567e90,not-needed,destructor: Rust ownership
 0x00567f70,not-needed,destructor: Rust ownership
+0x00567f80,replaced,"InstantiateAsCrust makes the Object for a crust effect's model (flag +0x278 set, the crust target's hook map attached): Paragon spawns the model's nodes as entities under the owner, one copy per owner hook (render/vfx/start.rs spawn_effect, copy_counts)"
 0x00568270,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005683c0,not-needed,destructor: Rust ownership
+0x00568590,replaced,"Instantiate builds an Object from a blueprint (name uniquing, bounds, remote material, light state, export values): Paragon builds Bevy entities from the model data (world/level.rs, creature/model_parts.rs); bounds and lights are Bevy's and the lighting paths'"
 0x00568a30,not-needed,"constructor, copy or assignment: plumbing"
 0x00568bb0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
 0x00568c00,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
@@ -929,7 +941,9 @@ gog,decision,note
 0x00570b30,replaced,"a head preset's material values and morph targets are applied by core's HeadPreset.cpp (ComposeHead) and arrive as Morph::parameters and meshes (daolib-sys Morph; creature/character.rs, model_parts.rs)"
 0x00571500,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00571510,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00571540,replaced,"ExportValue::GetValuePointer returns the value slot of an export of kinds 0 to 3 (float, vector, colour, matrix): exports are Paragon's component values written directly (render/glow.rs, the effects' parameters)"
 0x00571b30,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
+0x00571e20,replaced,"AddExportBinding appends a copy record {kind, source, destination} that Object::UpdateBoundsBoxAndExports copies each frame: Paragon writes the animated value to the material or transform itself, with no copy list. INFERRED: that every export Paragon needs is written by its owner system"
 0x005724a0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00572500,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00572510,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
@@ -968,6 +982,7 @@ gog,decision,note
 0x005771b0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x005774a0,not-needed,"constructor, copy or assignment: plumbing"
 0x00577520,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
+0x005775c0,not-needed,TriangulatePolygon is an ear-clipping triangulator whose only caller is GraphicsStructuresManager::CreatePolygonObject 0x005785b0 (manager vtable slot only; it makes a polygon primitive and a trigger sub-object). INFERRED: a display and picking helper; Paragon tests a trigger polygon by core's containment
 0x00577b70,not-needed,Exports a loaded mesh or morph back to XML: toolset and debug only.
 0x00578200,not-needed,"constructor, copy or assignment: plumbing"
 0x00578260,not-needed,"constructor, copy or assignment: plumbing"

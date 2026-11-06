@@ -164,8 +164,9 @@ fn hooks_of(owner_hooks: &[(u8, Entity)], id: u8) -> impl Iterator<Item = Entity
 /// By item, how many copies of it the effect makes: a crust hook's subtree is made once per hook of its id on the owner
 /// (`ObjectNodeCrustBlueprint::Instantiate` 0x005B3080: one copy per `CrustHookMap::GetNodeCount`, 0x00562E10), so none
 /// where the owner has no hook of the id; any other node, one. A copy pairs with the owner's hook of its own index
-/// (`CrustHookMap::AttachObject` 0x00562FE0: the parent's node i with the child's node i, refused unless every id's counts
-/// are equal, which the copies' counts give by construction).
+/// (`CrustHookMap::AttachObject` 0x00562FE0: the parent's node i with the child's node i, refused by `HasSameNodeCounts`
+/// 0x00562E50 where an id both maps hold has different counts, which the copies' counts rule out by construction;
+/// `DetachObject` 0x00563270 and `Tidy` 0x005633C0 are the entities' despawn).
 fn copy_counts(items: &[daolib_sys::EffectItem], crust: bool, hooks: impl Fn(u8) -> usize) -> Vec<usize> {
     items
         .iter()
