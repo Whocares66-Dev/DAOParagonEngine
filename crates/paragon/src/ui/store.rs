@@ -119,6 +119,7 @@ pub(crate) fn message(
             tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0) as i32;
         }
         // The item split's box (the store's how-many, a stack's split): written under GUIPopupLayer by the movie that asked.
+        // `HandleMessage_ShowItemSplitDialogMessage` 0x0060B960: the popup layer up, then `PopupLayer.ShowItemSplitDialogFromGame`.
         "GUI.ShowItemSplitDialog" => {
             let mut t = tree.0.lock().unwrap();
             t.popup = true;

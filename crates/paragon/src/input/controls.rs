@@ -995,7 +995,8 @@ fn talk_order(world: &mut paragon_core::World, target: u32) {
 /// with Shift those already selected are kept, even off the screen. At the release a list that is not empty replaces
 /// the selection and control goes to its first member in the party's order; an empty one keeps the selection (a box
 /// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
-/// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle. The list is the core's `rebuild_drag_selection`
+/// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle (the GUI system keeps it at +0xDC, made by its constructor 0x00524240
+/// with the arguments 255, 204, 0, 255 and given out by `GUISystem::GetSelectionBox` 0x00524650). The list is the core's `rebuild_drag_selection`
 /// (`RebuildDragSelection` 0x007121E0); the press arms the drag as `BeginDragSelect` (0x0070BDB0) does (the dragging flag
 /// and the moved flag cleared, the box's corners both at the press). Inferred (#169): the colour's channel order; the gate at slot
 /// 0x40 of [[app+0x114]+0x60] not ported.

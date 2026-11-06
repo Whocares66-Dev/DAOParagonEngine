@@ -612,6 +612,7 @@ impl Tree {
                     _ => None,
                 }
             }
+            // `GUIMain::GUIMain` 0x00733320: the scene's one attribute, MinimapDistance, a float whose default is 36.0 (0x00B1A72C).
             "GUIMain" if rest == ["MinimapDistance"] => Some("36".into()),
             "Player" => match rest {
                 ["MapZoom"] => Some("1".into()),

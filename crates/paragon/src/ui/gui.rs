@@ -1786,7 +1786,8 @@ impl Hook {
 impl Host for Hook {
     fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
         match name {
-            // "<id> <fallback>": the talk table's string (GuiFSCommand::GetTlkString).
+            // "<id> <fallback>": the talk table's string (GuiFSCommand::GetTlkString 0x0051EAE0: the id up to the first space,
+            // the rest the fallback an unresolved id answers).
             "GetTlkString" => {
                 let id: u32 = args.split_whitespace().next()?.parse().ok()?;
                 let fallback = args.split_once(' ').map_or("", |(_, f)| f);
@@ -1799,12 +1800,17 @@ impl Host for Hook {
                 };
                 Some(ExternalValue::String(text).into())
             }
-            // "<table>": how many rows the table has (the table is its m2da number).
+            // "<table>": how many rows the table has (the table is its m2da number; `GuiFSCommand::GetNum2DARows` 0x0051C4B0,
+            // `GetNumM2DARows` shares its code).
             "GetNum2DARows" | "GetNumM2DARows" => {
                 let table: i32 = args.trim().parse().ok()?;
                 Some(ExternalValue::Number(self.install.worksheet_rows(table).ok()?.len() as f64).into())
             }
-            // "<table> <row> <column name>", and the by-index forms "<table> <row index> <column index or name>".
+            // "<table> <row> <column name>", and the by-index forms "<table> <row index> <column index or name>"
+            // (`Get2DAValueByColumnName` 0x00521320, `ByIndex` 0x005215D0, `ByRowIndexColumnHash` 0x00520F80,
+            // `ByRowIndexColumnName` 0x00521120, `GetM2DAValueByIndex` 0x00520870, each through `Gui_Get2DACellAsString` 0x0051C580).
+            // PARTIAL: the exe writes a float cell as `%f` (six decimals) and an int cell in decimal by the column's type; the
+            // worksheet's Cell carries no int/float tag, so a float whole number is written as an int and 1.5 as "1.5".
             "Get2DAValueByColumnName"
             | "Get2DAValueByIndex"
             | "Get2DAValueByRowIndexColumnHash"
@@ -1850,7 +1856,8 @@ impl Host for Hook {
                     .into(),
                 )
             }
-            // "<table> <row> <column hash>": a cell of the table (a worksheet), its text; the numbers as the game writes them.
+            // "<table> <row> <column hash>": a cell of the table (a worksheet), its text; the numbers as the game writes them
+            // (`Get2DAValue` 0x00520D30, `GetM2DAValue` 0x00520AD0; PARTIAL as above for a float cell).
             "Get2DAValue" | "GetM2DAValue" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
                 let [table, row, column] = n.as_slice() else {
@@ -1871,7 +1878,7 @@ impl Host for Hook {
                     .into(),
                 )
             }
-            // The markup the designers wrote (`<header>`, `<b>`...) turned into what a text field takes: left as it is,
+            // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0) turned into what a text field takes: left as it is,
             // the text fields' own HTML takes it.
             "ReplaceDesignerTags" => {
                 let text = self
@@ -1893,6 +1900,7 @@ impl Host for Hook {
             }
             // "<item> <stat>": itemstats at the item's base item for the stat's column (itemstatdefines' Label), times
             // materialrules at the material's row, 1 where there is none (items.rs's stat_of, the engine's GetItemStat).
+            // `GuiFSCommand::GetItemStat` 0x007152F0 (`ForScript_GetItemStat`; no item, no answer).
             "GetItemStat" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
                 let [item, stat] = n.as_slice() else { return None };
@@ -1969,8 +1977,9 @@ impl Host for Hook {
                 Some(ExternalValue::String(answer.unwrap_or_default()).into())
             }
             // "<ability>": whether abi_base has the row (the crafting screen hides its runes' tab without Awakening's
-            // RUNECRAFTING, 410000). Inferred: the engine's handler is not read; a row of the merged table is taken as
-            // the ability existing.
+            // RUNECRAFTING, 410000). `GuiExternal::AbilityExists` 0x0051D130 answers the number 1 or 0 by whether
+            // `GuiAbilityRecords::Find` (0x0062C730) holds the ability. Inferred: that its records are abi_base's rows (a bool
+            // here, 0 == false in the movie's comparison).
             "AbilityExists" => Some(
                 ExternalValue::Bool(
                     args.trim()
@@ -1979,6 +1988,7 @@ impl Host for Hook {
                 )
                 .into(),
             ),
+            // `GuiFSCommand::HasAbility` 0x00715CA0 (`CCCreatureStats::HasAbility`; no such creature, no answer).
             "HasAbility" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
                 let [creature, ability] = n.as_slice() else { return None };
@@ -2037,12 +2047,16 @@ impl Host for Hook {
                 Some(Reply(list(a), b.map(list)))
             }
             // "<id>": an object's name (the per-follower targets' and conditions').
+            // `GuiFSCommand::GetObjectNameByID` 0x007160B0: the object's name, "" with none.
             "GetObjectNameByID" => {
                 let id = args.trim().parse::<f64>().map_or(-1, |v| v as i64);
                 let name = crate::ui::tactics::name_of(&self.tree.lock().unwrap().pool, id);
                 Some(ExternalValue::String(name).into())
             }
+            // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().unwrap().count(args.trim()) as f64).into()),
+            // `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the rest the
+            // value, set on the attribute (nothing for a path the tree lacks).
             "SetValue" | "SetValueUnicode" => {
                 if let Some((path, value)) = args.split_once(' ') {
                     debug!("gui {}: {name} {path} = {value}", self.movie);
@@ -2136,7 +2150,7 @@ impl Host for Hook {
                 }
                 None
             }
-            // "<row of sound_gui> <column>": the interface's sound (gamesound.rs plays it).
+            // "<row of sound_gui> <column>": the interface's sound (`GuiFSCommand::PlayGUISound` 0x0051BB60; gamesound.rs plays it).
             "PlayGUISound" => {
                 if let Some((row, column)) = args.trim().split_once(' ')
                     && let Ok(row) = row.trim().parse::<i32>()
@@ -2169,7 +2183,29 @@ impl Host for Hook {
                     .insert(self.movie.clone(), args.to_owned());
                 None
             }
-            // The rest: nothing yet.
+            // The load screens' `FinishIntro` and `FinishOutro` (LoadScreen.as): `GuiFSCommand::StopMovie` 0x0051CBF0 posts a
+            // StopMovieMessage for the movie named, this movie's own when the name is empty, and the manager's handler
+            // (0x00511A50 -> 0x00511940) lets go of the buttons and runs `_root.FinishSceneFromGame`, whose `EndMovie` ends the
+            // scene and clears the movie's intervals (SceneManager.as). The post is delivered in the GUI update, after the
+            // movies' step: the call waits in `invokes` for the movie's next turn.
+            "StopMovie" => {
+                let movie = match args.trim() {
+                    "" => self.movie.clone(),
+                    name => name
+                        .trim_end_matches(".swf")
+                        .trim_end_matches(".gfx")
+                        .to_ascii_lowercase(),
+                };
+                self.tree
+                    .lock()
+                    .unwrap()
+                    .invokes
+                    .push(Invoke::new(&movie, "_root", "FinishSceneFromGame"));
+                None
+            }
+            // Nothing the shipped movies need: `SetTimeScale` 0x0051BEE0 (a movie's playback speed; no movie calls it),
+            // `AdvanceFrame` 0x0051CCC0 (the inventory's one extra step of a movie the engine has just made: Ruffle's player
+            // is ticked each frame), `Warning` 0x0051B3A0 (the exe's own is empty) and `MoveToFront` (registered by no one).
             "MoveToFront" | "AdvanceFrame" | "SetTimeScale" | "Warning" => None,
             _ => {
                 self.log(format!("fscommand {name} {args}"));
@@ -2184,7 +2220,7 @@ impl Host for Hook {
             _ => "",
         };
         match name {
-            // The typed route (`ExternalCommands.SendMessageValues`, GuiExternal::SendMessage 0x0051C83B), as the text the
+            // The typed route (`ExternalCommands.SendMessageValues`, GuiExternal::SendMessage 0x0051C800, 0x0051C83B), as the text the
             // handlers take (messages.rs). No shipped movie calls it.
             "SendMessage" => {
                 if let Some(message) = crate::ui::messages::from_values(args) {
@@ -2203,15 +2239,14 @@ impl Host for Hook {
                             drop(tree);
                             self.log(format!("{name} {path}: nothing"));
                         }
-                        if name == "GetNumber" {
-                            ExternalValue::Number(0.0)
-                        } else {
-                            ExternalValue::Null
-                        }
+                        // All three answer a null (GFx type 1) for a path the tree lacks: `GuiExternal::GetValue` 0x0051EC60 and
+                        // `GetNumber` 0x0051CFD0 (`GetString` 0x0051EE00 is GetValue's jump).
+                        ExternalValue::Null
                     }
                 }
             }
-            // The characters the front movie's text field refuses (the popups' name entry).
+            // The characters the front movie's text field refuses (the popups' name entry): `GuiExternal::FilterKeyboardInput`
+            // 0x0051C760, one string argument, to `ScaleformManager::SetKeyboardFilter`.
             "FilterKeyboardInput" => {
                 self.tree.lock().unwrap().illegal = path.to_owned();
                 ExternalValue::Undefined
@@ -2249,7 +2284,7 @@ impl Host for Hook {
                     ExternalValue::Bool(crate::ui::requirements::ignores(item))
                 })
             }
-            // The module's name (GuiExternal::GetCurrentModuleName, registered by GuiCommands 0x005228E0): module +0x230 as a
+            // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, registered by GuiCommands 0x005228E0): module +0x230 as a
             // string, null with no module. Character creation's first page shows its backgrounds box only in the campaign's
             // module (CharGen.as MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
             "GetCurrentModuleName" => {
@@ -2260,7 +2295,7 @@ impl Host for Hook {
                     ExternalValue::String(tree.module_name.clone())
                 }
             }
-            // The level-up's ability of a list member (a token path): [ID, UseType, Icon, GUIType, PrereqAbilityID,
+            // The level-up's ability of a list member (a token path; `GuiExternal::GetAbilityAttributes` 0x00714570): [ID, UseType, Icon, GUIType, PrereqAbilityID,
             // DisplayState], which the bridge puts in `_root.ReturnedAbilityAttributes` as the engine does.
             "GetAbilityAttributes" => {
                 let tree = self.tree.lock().unwrap();
@@ -2753,6 +2788,12 @@ fn drive(
             // `GUISystem.RunningInGame` and begins), then the layouts, against the stage's size.
             // The movie's own name (the engine's record name, which a message box's callbacks name the movie by).
             gui.set_variable("_root.Filename", ExternalValue::String(movie.name.clone()));
+            // `GUIScene::OnShow` (0x00A55820) plays the interface sound row 2, "Click" (the book opening), for a scene whose `b`
+            // has bit 2 and a movie: the character record, the journal, the map and the store (b = 10), not the abilities'
+            // scenes (no movie of their own) (DAOLib dev/GUI.md "The scenes").
+            if matches!(movie.name.as_str(), "characterrecord" | "journal" | "map" | "store") {
+                sounds.push(2, "Click");
+            }
             gui.invoke("_root", "StartSceneFromGame", &[]);
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
         }
@@ -3673,7 +3714,8 @@ fn screen_message(
             }
         }
         // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer): the popup movie is told to
-        // show it, and takes the pointer and the keys until a button is pressed.
+        // show it, and takes the pointer and the keys until a button is pressed (`HandleMessage_ShowDialogBoxMessage` 0x0060BB60:
+        // the popup layer made sure of, then `PopupLayer.ShowDialogBoxFromGame` if its movie is found).
         "ShowDialogBox" => {
             let mut tree = tree.0.lock().unwrap();
             tree.popup = true;

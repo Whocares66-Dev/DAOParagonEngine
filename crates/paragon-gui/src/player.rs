@@ -712,6 +712,16 @@ impl Gui {
     /// `TokenManager.PerformBatchTokenReplacements()` is invoked. `value` is the data tree: a path's text, none for a
     /// path that is not there (the movie then gets an empty string). `dt` is the frame's seconds, which an observer with a
     /// delay waits out. Returns how many values were delivered.
+    ///
+    /// The movie's side of the engine's: `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0 and `ProcessRemoveTokenObserverBatch`
+    /// 0x0051AC10 read `TokenManager.AddTokenObserverBatchData` and `RemoveTokenObserverBatchData` (triples of id, path, delay;
+    /// ids); `AddTokenObserverWithID` 0x0051A4A0 makes or updates the observer under the id (`HasTokenObserverWithID` 0x005191E0),
+    /// `RemoveTokenObserver` 0x0051AB70 and `RemoveTokenObserverByID` 0x0051ABC0 drop one, `QueueTokenValue` 0x00519AA0 keeps
+    /// the pending ids and values (a later value of a pending id overwrites it), and `DeliverTokens` 0x00519B00 sets
+    /// `TokenManager.BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues` and invokes
+    /// `TokenManager.PerformBatchTokenReplacements`. `GuiMovie::Reset` 0x0051A2F0 drops them all (`DeleteTokenObserversByID`
+    /// 0x00519230); here a closed screen's player, with its observers, is dropped. `HasTokenObserver` 0x00519340 is the label
+    /// lookup `legacy` makes.
     pub fn pump_tokens(&mut self, dt: f32, value: &mut dyn FnMut(&str) -> Option<String>) -> usize {
         let numbers = |v: Value| match v {
             Value::List(items) => items,
