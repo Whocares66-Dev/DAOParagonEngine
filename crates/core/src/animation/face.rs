@@ -85,24 +85,56 @@ pub fn bone_takes(bone_level: i32, player_level: i32) -> bool {
     player_level <= bone_level
 }
 
-/// The levels `BindBone` (0x0084EA30) gives a skeleton's bones: 0 for the whole tree, 1 for the subtree under `subtree` (a
-/// bone's index; None binds none at 1). `parents` gives each bone's parent index. Which node roots the subtree is read
-/// from the object's +0xEC string, which is INFERRED (#169): the caller names it.
-pub fn bind_levels(parents: &[Option<usize>], subtree: Option<usize>) -> Vec<i32> {
-    (0..parents.len())
-        .map(|mut bone| {
-            let Some(root) = subtree else { return 0 };
-            loop {
-                if bone == root {
-                    return 1;
-                }
-                match parents[bone] {
-                    Some(p) => bone = p,
-                    None => return 0,
-                }
+/// The nodes whose subtrees `Object::SetFacialAnimationPlayer` (0x0054BCC0) binds, by level, as the object's vtable slots
+/// 60, 59 and 61 name them (`g_neckNodeName`, `g_headBaseNodeName`, `g_mouthBaseNodeName`: constants, L"Neck", L"headBase",
+/// L"mouthBase"; read by lib-agent-2, DAOLib 69d990e, ANIMATION.md "The face's level").
+pub const BIND_ROOTS: [&str; 3] = ["Neck", "headBase", "mouthBase"];
+
+/// The levels the three bind passes of `SetFacialAnimationPlayer` give a skeleton's nodes (`BindBone` 0x0084EA30 binds one
+/// node, writing its level at +0x54): level 0 the descendants of the node named `Neck` (not the node itself), level 1
+/// `headBase` and its descendants, level 2 `mouthBase` and its descendants, each pass after the last so a node under two
+/// takes the later level. A node under none is not bound (None) and no face moves it. `names` and `parents` (a node's
+/// parent's index) describe the nodes; names compare without case. A missing `Neck` fails the bind (0x0054BD7A): None
+/// for the whole; a missing `headBase` or `mouthBase` skips only its pass.
+pub fn bind_levels<S: AsRef<str>>(names: &[S], parents: &[Option<usize>]) -> Option<Vec<Option<i32>>> {
+    let find = |wanted: &str| names.iter().position(|n| n.as_ref().eq_ignore_ascii_case(wanted));
+    let under = |root: usize, mut node: usize| {
+        // The node's ancestors, a cycle in `parents` stopping at its length.
+        for _ in 0..=parents.len() {
+            match parents[node] {
+                Some(p) if p == root => return true,
+                Some(p) => node = p,
+                None => return false,
             }
-        })
-        .collect()
+        }
+        false
+    };
+    let mut levels = vec![None; names.len()];
+    let neck = find(BIND_ROOTS[0])?;
+    for (level, root) in [(0, Some(neck)), (1, find(BIND_ROOTS[1])), (2, find(BIND_ROOTS[2]))] {
+        let Some(root) = root else { continue };
+        for (node, slot) in levels.iter_mut().enumerate() {
+            // Level 0 binds the descendants alone; the others their root too.
+            if under(root, node) || (level > 0 && node == root) {
+                *slot = Some(level);
+            }
+        }
+    }
+    Some(levels)
+}
+
+/// The fade's start after a frame (`+0x68`, `FacialAnimationPlayer::Update` 0x00850FB0): `ApplyPose`'s tail (0x008507A0)
+/// sets it to the frame's time when its last argument is true, and `Update` passes `tick == 2`
+/// ([`Tick::Finished`], `cmp edi, 2; sete` at 0x0085119B), so a face that runs its length eases to rest over [`FADE`] as a
+/// stopped one does. (The later frames take the fade-only branch, 0x008510A1, which needs the FaceFX instance's byte
+/// +0xD clear: it is zeroed by the constructor and never written.) `since` is the start so far (None: -1.0).
+pub fn fade_started(since: Option<f32>, tick: Tick, now: f32) -> Option<f32> {
+    since.or((tick == Tick::Finished).then_some(now))
+}
+
+/// A face's weight: 1 while playing (no fade begun), else the fade's ([`fade_weight`]).
+pub fn face_weight(now: f32, since: Option<f32>) -> f32 {
+    since.map_or(1.0, |s| fade_weight(now, s))
 }
 
 /// The face's name of a voice clip: its sample's, `36667_m` of `bhm100_jowan/36667_m.wav`.
@@ -159,16 +191,60 @@ mod tests {
         assert_eq!(voice_start_after(0.1), 0.0);
     }
 
-    /// A face at level 1 moves only the bound subtree; at level 0 every bone (BindBone 0x0084EA30, ApplyPose).
+    /// The three passes: Neck's descendants at 0, headBase and below at 1, mouthBase and below at 2; a bone outside them is not
+    /// bound; a face at level 1 moves only headBase's and mouthBase's (BindBone 0x0084EA30, ApplyPose 0x0084F550).
     #[test]
-    fn a_higher_level_face_moves_only_the_subtree() {
-        // 0 root, 1 spine, 2 head under it, 3 jaw under head, 4 arm under spine.
-        let parents = [None, Some(0), Some(1), Some(2), Some(1)];
-        let levels = bind_levels(&parents, Some(2));
-        assert_eq!(levels, [0, 0, 1, 1, 0]);
-        assert!(levels.iter().all(|&l| bone_takes(l, 0)));
-        let moved: Vec<bool> = levels.iter().map(|&l| bone_takes(l, 1)).collect();
-        assert_eq!(moved, [false, false, true, true, false]);
-        assert_eq!(bind_levels(&parents, None), [0; 5]);
+    fn the_three_bind_passes_give_the_levels() {
+        // 0 root, 1 spine, 2 neck, 3 headBase, 4 jaw under it, 5 mouthBase under it, 6 lip, 7 arm, 8 neckTwist under neck.
+        let names = [
+            "root",
+            "spine",
+            "NECK",
+            "headbase",
+            "jaw",
+            "mouthBase",
+            "lip",
+            "arm",
+            "twist",
+        ];
+        let parents = [
+            None,
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(3),
+            Some(5),
+            Some(1),
+            Some(2),
+        ];
+        let levels = bind_levels(&names, &parents).expect("neck");
+        assert_eq!(
+            levels,
+            [None, None, None, Some(1), Some(1), Some(2), Some(2), None, Some(0)]
+        );
+        let takes = |level| -> Vec<bool> { levels.iter().map(|l| l.is_some_and(|l| bone_takes(l, level))).collect() };
+        assert_eq!(takes(0), [false, false, false, true, true, true, true, false, true]);
+        assert_eq!(takes(1), [false, false, false, true, true, true, true, false, false]);
+        assert_eq!(takes(2), [false, false, false, false, false, true, true, false, false]);
+    }
+
+    /// No Neck fails the bind; no headBase or mouthBase skips its pass.
+    #[test]
+    fn a_missing_node_fails_or_skips_its_pass() {
+        assert_eq!(bind_levels(&["a", "b"], &[None, Some(0)]), None);
+        let levels = bind_levels(&["neck", "x"], &[None, Some(0)]).expect("neck");
+        assert_eq!(levels, [None, Some(0)]);
+    }
+
+    /// A face that runs its length starts the fade as a stopped one does, once, and a running one has none.
+    #[test]
+    fn a_finished_face_eases_to_rest_too() {
+        assert_eq!(fade_started(None, Tick::Running, 5.0), None);
+        assert_eq!(fade_started(None, Tick::Finished, 5.0), Some(5.0));
+        assert_eq!(fade_started(Some(5.0), Tick::Finished, 6.0), Some(5.0));
+        assert_eq!(face_weight(9.0, None), 1.0);
+        assert_eq!(face_weight(6.0, Some(5.0)), 0.5);
+        assert_eq!(face_weight(8.0, Some(5.0)), 0.0);
     }
 }

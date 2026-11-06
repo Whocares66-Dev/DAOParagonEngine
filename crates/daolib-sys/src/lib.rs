@@ -263,6 +263,7 @@ pub mod ffi {
         pub start_offset: f32,
         pub text: u32,
         pub vo_bank: *const c_char,
+        pub fa_head_move: u8,
         pub sound: *const c_char,
         pub actor: i32,
         pub node: i32,
@@ -4001,6 +4002,8 @@ pub struct CutsceneAction {
     /// A spoken line's string reference (0xFFFFFFFF for none).
     pub text: u32,
     pub vo_bank: String,
+    /// AnimateFace's CutsceneActionSpeakLineFaHeadMove: the face player's level (0 or 1).
+    pub fa_head_move: bool,
     pub sound: String,
     /// Another actor's id: the active camera's, a look's, a link's; -1 for none.
     pub actor: i32,
@@ -4318,6 +4321,7 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
         start_offset: g.start_offset,
         text: g.text,
         vo_bank: text(g.vo_bank),
+        fa_head_move: g.fa_head_move != 0,
         sound: text(g.sound),
         actor: g.actor,
         node: g.node,

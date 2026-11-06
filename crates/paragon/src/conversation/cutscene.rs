@@ -98,7 +98,8 @@ const ORIENTATION: u8 = ActionKind::Rotate as u8;
 const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
 /// ActionAnimateFace (vtable 0xB232E0, constructor 0x007DD1B0, update 0x007CE9A0): the face animation of a line on the
 /// actor, "<Text strref>_m" (0x007DD298-0x007DD2BE), begun once at its start and run to its own end: its stop is set to
-/// 1e10 (0x007DD35F). Its head move (field 5564, CutsceneActionSpeakLineFaHeadMove) is not done.
+/// 1e10 (0x007DD35F). Its head move (field 5564, CutsceneActionSpeakLineFaHeadMove) is the face player's level, 0 or 1
+/// (0x007CEA24..0x007CEA38; DAOLib 69d990e): the face never loops and seeks with the cut.
 const ANIMATE_FACE: u8 = ActionKind::AnimateFace as u8;
 const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
 const JUMP_TO_CAMERA: u8 = ActionKind::JumpToCamera as u8;
@@ -215,6 +216,8 @@ pub struct Playing {
     cut: Cutscene,
     fps: f32,
     acc: f32,
+    /// The clock was seeked since the last frame (`SeekToNextSkipMarker`): the faces seek with it.
+    seeked: bool,
     updates: u32,
     /// The time shown, on the cut's frames.
     pub t: f32,
@@ -973,6 +976,7 @@ impl Playing {
             cut,
             fps,
             acc: 0.0,
+            seeked: false,
             updates: 0,
             t: 0.0,
             ended: false,
@@ -1213,6 +1217,7 @@ impl Playing {
         match self.markers.iter().copied().find(|m| *m > self.t + NEAR) {
             Some(m) => {
                 self.acc = m;
+                self.seeked = true;
                 self.t = frame_time(m, self.fps);
                 self.run_to(self.t);
                 true
@@ -2529,7 +2534,8 @@ fn advance(
         playing.voice_ended = playing.voiced;
     }
     // The face actions begun since the last frame, each once (its Update's +0x60), by actor: the latest of each.
-    let mut faces_begun: Vec<(usize, usize, u32, f32)> = Vec::new();
+    let seeked = std::mem::take(&mut playing.seeked);
+    let mut faces_begun: Vec<(usize, usize, u32, f32, bool)> = Vec::new();
     for (i, actor) in playing.cut.actors.iter().enumerate() {
         for (n, x) in actor.actions.iter().enumerate() {
             if x.kind_type == ANIMATE_FACE
@@ -2539,7 +2545,7 @@ fn advance(
             {
                 faces_begun.retain(|b| b.0 != i || b.3 > x.start);
                 if !faces_begun.iter().any(|b| b.0 == i) {
-                    faces_begun.push((i, n, x.text, x.start));
+                    faces_begun.push((i, n, x.text, x.start, x.fa_head_move));
                 }
             }
         }
@@ -2584,11 +2590,31 @@ fn advance(
             at.rotation = q;
         }
         // A line's face the cut begins (ActionAnimateFace), in place of whatever face it had.
-        if let Some(&(.., text, start)) = faces_begun.iter().find(|b| b.0 == i) {
+        if let Some(&(.., text, start, head_move)) = faces_begun.iter().find(|b| b.0 == i) {
             let began = time.elapsed_secs() - (playing.t - start);
-            if let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"), began) {
+            if let Some(face) =
+                crate::creature::face::named(&install.0, &format!("{text}_m"), began, i32::from(head_move))
+            {
                 commands.entity(entity).try_insert(face);
             }
+        }
+        // A seek moves a cut's face to the cut's time (`SeekAnimation` 0x00850BB0, the action's update while seeking).
+        if seeked
+            && let Some(start) = playing.cut.actors[i]
+                .actions
+                .iter()
+                .filter(|x| x.kind_type == ANIMATE_FACE && x.text != u32::MAX && x.start - NEAR <= playing.t)
+                .map(|x| x.start)
+                .reduce(f32::max)
+        {
+            let (now, to) = (time.elapsed_secs(), (playing.t - start).max(0.0));
+            commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+                if let Some(mut face) = e.get_mut::<crate::creature::face::FacePlay>()
+                    && face.is_cut()
+                {
+                    face.seek(now, to);
+                }
+            });
         }
         let Some(mut player) = player else { continue };
         if acted.clips.is_empty() && acted.pose.is_none() {

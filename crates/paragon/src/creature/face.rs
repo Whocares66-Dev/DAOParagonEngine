@@ -11,11 +11,18 @@
 //! `Update` 0x00850FB0 passes the sound's position, or -1 until FMOD has one) and on the voice's position from then.
 //! INFERRED (#169), as DAOLib dev/ANIMATION.md has it: that a position replaces FaceFX's clock.
 //!
-//! The end (#353; StopAnimation 0x0084EC40, the player's Update 0x00850FB0): a face that has run its length holds its
-//! last pose; stopping its voice (StopVO 0x00A5D360: the next line's, or the conversation's end) snapshots that pose
-//! ([`FaceFade`]) and eases it to rest linearly over 2 s, w = 1 - 0.5 d (0x00B2B56C = 2.0, 0x00AE70F8 = 0.5).
+//! The end (#353; StopAnimation 0x0084EC40, the player's Update 0x00850FB0; DAOLib 69d990e, ANIMATION.md "The face"): the
+//! fade's start (+0x68) is written by a stop (the last frame's time) and by `ApplyPose`'s tail when the face ran its length
+//! (0x008507A0), so a face that ends on its own and one that is stopped both ease their last pose to rest linearly over 2 s,
+//! w = 1 - 0.5 d (0x00B2B56C = 2.0, 0x00AE70F8 = 0.5; [`FacePlay::fade`], [`FaceFade`]). StopVO (0x00A5D360: the next
+//! line's, or the conversation's end) snapshots the pose and fades it from the stop; one already fading keeps its start.
 //! INFERRED (#169): a skipped line's StopVO resets the face at once (its resetFace, the skip's +0x2C9) where Paragon
-//! fades it; a new face on the same creature ends the fade.
+//! fades it; a new face on the same creature ends the fade; a stop of a face already fading goes on from its start.
+//!
+//! The bind levels (`Object::SetFacialAnimationPlayer` 0x0054BCC0): the descendants of `Neck` at level 0, `headBase` and
+//! below at 1, `mouthBase` and below at 2 ([`bind_levels`]); a face plays at its player's level and moves the bones bound
+//! at or above it: a line's (PlayVO) at 0, a cut's at its `FaHeadMove` byte, never looping (`ActionAnimateFace::Update`
+//! 0x007CE9A0, `PlayAnimation(.., level, loop 0)`), and seeking with the cut (`SeekAnimation` 0x00850BB0).
 //!
 //! The output is bones: the node composes rotation = FaceFX x animated and translation = animated + FaceFX
 //! (ObjectNode 0x0055E9D0), so it is written after the body's pose and the look-at (lookat.rs), not blended with them.
@@ -32,8 +39,8 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::{Face, FaceActor, FaceSet, Gff4, Index};
 use paragon_core::animation::face::{
-    Tick, bind_levels, bone_takes, clock_position, face_time, fade_done, fade_weight, line_of, step, tick_of,
-    voice_start_after,
+    Tick, bind_levels, bone_takes, clock_position, face_time, face_weight, fade_done, fade_started, line_of, step,
+    tick_of, voice_start_after,
 };
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -71,9 +78,9 @@ struct Applied {
 pub struct FaceRig {
     actor: Arc<FaceActor>,
     bones: Vec<Option<Entity>>,
-    /// Each bone's bind level (`BindBone` 0x0084EA30): all 0, the whole tree, until the level-1 subtree's root is read
-    /// (INFERRED #169: the object's +0xEC string names it).
-    levels: Vec<i32>,
+    /// Each actor bone's bind level (`BindBone` 0x0084EA30 by `SetFacialAnimationPlayer`'s three passes); None for a bone
+    /// no pass reaches.
+    levels: Vec<Option<i32>>,
     applied: HashMap<Entity, Applied>,
 }
 
@@ -96,8 +103,11 @@ pub struct FacePlay {
     /// When it began on the frame clock, for a face with no sound to follow.
     started: f32,
     end: f32,
-    /// The player's bone level (+0x80): `PlayVO` plays at 0, every bone; a cut's face at its `FaHeadMove` byte.
+    /// The player's bone level (+0x80): `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte.
     level: i32,
+    /// When its fade to rest began on the frame clock (+0x68): when it ran its length (`ApplyPose`'s tail, 0x008507A0), if
+    /// not stopped before.
+    fade: Option<f32>,
     /// `PlayAnimation`'s loop argument (+0x7C): `PlayVO` passes 0, so a voice's face never loops.
     looping: bool,
     face: Option<Face>,
@@ -109,6 +119,13 @@ impl FacePlay {
     /// Whether a cut's action plays it, not a voice.
     pub fn is_cut(&self) -> bool {
         self.slot.is_none()
+    }
+
+    /// `SeekAnimation` (0x00850BB0): the face moved to `to` seconds into the animation at frame time `now`, as a cut
+    /// seeks. A face that had finished plays again from there.
+    pub fn seek(&mut self, now: f32, to: f32) {
+        self.started = now - to;
+        self.fade = None;
     }
 
     /// The face's emotion weights now (mml_fEmotionsMapWeight's slots).
@@ -150,7 +167,12 @@ fn blueprint(install: &Index, model: &str) -> Option<String> {
 
 /// The face rig of a creature drawn with these models and bones (by name in lower case), where one of its head's models
 /// names an actor.
-pub fn rig(install: &Index, models: &[String], bones: &HashMap<String, Entity>) -> Option<FaceRig> {
+pub fn rig(
+    install: &Index,
+    models: &[String],
+    bones: &HashMap<String, Entity>,
+    parent_of: &HashMap<String, String>,
+) -> Option<FaceRig> {
     let name = models
         .iter()
         .filter(|m| {
@@ -172,7 +194,26 @@ pub fn rig(install: &Index, models: &[String], bones: &HashMap<String, Entity>) 
         found.iter().flatten().count(),
         found.len()
     );
-    let levels = bind_levels(&vec![None; found.len()], None);
+    // The skeleton's nodes (lower case) and their parents, for the three bind passes.
+    let names: Vec<&String> = bones.keys().collect();
+    let index: HashMap<&String, usize> = names.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+    let parents: Vec<Option<usize>> = names
+        .iter()
+        .map(|n| parent_of.get(*n).and_then(|p| index.get(p).copied()))
+        .collect();
+    let Some(node_levels) = bind_levels(&names, &parents) else {
+        debug!("face {name}: no Neck node, the face player is not bound");
+        return None;
+    };
+    let levels = actor
+        .bone_names()
+        .iter()
+        .map(|b| {
+            let b = b.to_ascii_lowercase();
+            let node = index.get(&b.strip_prefix("default_").unwrap_or(&b).to_owned())?;
+            node_levels[*node]
+        })
+        .collect();
     Some(FaceRig {
         actor,
         bones: found,
@@ -204,9 +245,10 @@ pub fn voice_lead_in(install: &Index, voice: &str) -> Option<f32> {
     Some(voice_start_after(set.anim_start(anim)))
 }
 
-/// A face animation by the name of its `.fxe`, begun at `started` on the frame clock: a cut's ActionAnimateFace (its
-/// name is the line's, cutscene.rs's ANIMATE_FACE); with no such `.fxe` nothing plays.
-pub fn named(install: &Index, name: &str, started: f32) -> Option<FacePlay> {
+/// A face animation by the name of its `.fxe`, begun at `started` on the frame clock, at the player's `level`: a cut's
+/// ActionAnimateFace (its name is the line's, cutscene.rs's ANIMATE_FACE; its level the `FaHeadMove` byte, 0 or 1; it
+/// never loops); with no such `.fxe` nothing plays.
+pub fn named(install: &Index, name: &str, started: f32, level: i32) -> Option<FacePlay> {
     let name = name.strip_suffix(".fxe").unwrap_or(name);
     let set = set_of(install, name)?;
     let anim = set.find(name).or((set.anim_count() > 0).then_some(0))?;
@@ -216,7 +258,8 @@ pub fn named(install: &Index, name: &str, started: f32) -> Option<FacePlay> {
         anim,
         slot: None,
         started,
-        level: 0,
+        level,
+        fade: None,
         looping: false,
         face: None,
         at: 0.0,
@@ -242,7 +285,8 @@ fn begin(
         if let Some(face) = p.face.clone() {
             entity.insert(FaceFade {
                 face,
-                since: now,
+                // One already fading goes on from its start, not back to full weight.
+                since: p.fade.unwrap_or(now),
                 level: p.level,
             });
         }
@@ -283,6 +327,7 @@ fn begin(
             slot: Some(s.slot),
             started: time.elapsed_secs(),
             level: 0,
+            fade: None,
             looping: false,
             face: None,
             at: 0.0,
@@ -318,6 +363,10 @@ fn clock(
         let tick = tick_of(true, heard.unwrap_or(now - play.started), play.end);
         if tick == Tick::Finished && step(tick, true, play.looping, false).restart {
             play.started = now;
+            play.fade = None;
+        } else {
+            // A face that ran its length begins its fade (ApplyPose's tail, 0x008507A0, with tick == 2).
+            play.fade = fade_started(play.fade, tick, now);
         }
         play.face = rig.actor.evaluate(&play.set, play.anim, t);
     }
@@ -353,16 +402,20 @@ fn apply(
 ) {
     for (of, mut rig) in &mut rigs {
         // A face playing at full weight, else a stopped one's snapshot at w = 1 - 0.5 d.
-        let playing = plays.get(of.0).ok().and_then(|p| p.face.as_ref().map(|f| (f, p.level)));
+        let now = time.elapsed_secs();
+        let playing = plays
+            .get(of.0)
+            .ok()
+            .and_then(|p| p.face.as_ref().map(|f| (f, p.level, face_weight(now, p.fade))));
         let (face, weight, level) = match (playing, fades.get(of.0)) {
-            (Some((face, level)), _) => (face, 1.0, level),
-            (None, Ok(fade)) => (&fade.face, fade_weight(time.elapsed_secs(), fade.since), fade.level),
+            (Some((face, level, weight)), _) => (face, weight, level),
+            (None, Ok(fade)) => (&fade.face, face_weight(now, Some(fade.since)), fade.level),
             _ => continue,
         };
         let mut applied = Vec::new();
         for ((bone, f), &bound) in rig.bones.iter().zip(&face.bones).zip(&rig.levels) {
             let Some(bone) = *bone else { continue };
-            if !bone_takes(bound, level) {
+            if !bound.is_some_and(|bound| bone_takes(bound, level)) || weight <= 0.0 {
                 continue;
             }
             let Ok(mut t) = bones.get_mut(bone) else { continue };

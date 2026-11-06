@@ -4245,6 +4245,9 @@ struct Assembly {
     morph_skin: Option<[Vec4; 10]>,
     /// The skeleton's nodes' rest places in the model, by name in lower case.
     rest: HashMap<String, Mat4>,
+    /// Each model node's parent's name, both in lower case: the tree the face player's three bind passes walk
+    /// (creature/face.rs).
+    parent_of: HashMap<String, String>,
     /// Whether the model being spawned is one of the head's parts, whose bones' rest (with the
     /// morph's offsets) the skeleton's copies of them take: in the game a face bone rests at the
     /// head model's place, not the body's (lib-agent-2, read in play, issue #3; the body's copies
@@ -4330,6 +4333,12 @@ fn spawn_model_tree(
             scale: Vec3::splat(node.scale),
         };
         let key = node.name.to_ascii_lowercase();
+        if let Some(p) = node.parent {
+            assembly
+                .parent_of
+                .entry(key.clone())
+                .or_insert_with(|| nodes[p].name.to_ascii_lowercase());
+        }
         // The skin is bound to the bones' rest with the morph's offsets (the engine's rest, which
         // its skinning inverts), so an offset moves the pivot a clip turns a bone about, not the
         // vertices at rest: the morph's vertices are already where the face is.
@@ -6559,7 +6568,7 @@ fn spawn_creature(
     let face = {
         let mut all = assembly.bones.clone();
         all.extend(assembly.face_bones.iter().map(|(k, v)| (k.clone(), *v)));
-        crate::creature::face::rig(loader.install, &models, &all)
+        crate::creature::face::rig(loader.install, &models, &all, &assembly.parent_of)
     };
     Creature {
         figure: body_node,
