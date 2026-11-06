@@ -79,6 +79,19 @@ pub fn slope_factor(normal: [f32; 3], facing: [f32; 3]) -> f32 {
     if d > 0.0 { (1.0 - d).max(0.0) } else { 1.0 }
 }
 
+/// Whether two physics actors may collide (`Physics::PhysicsActorPairFiltering::onActorPairs`, 0x00821A40, the game's
+/// `NxUserActorPairFiltering`): `group_a` and `group_b` are the actors' group ids (vtable +0x58). A pair collides when one is
+/// in the table {4, 1, 6} (0x00B270E8: 4 the creatures' controllers, COLLISION.md; 1 and 6 not identified, INFERRED) and
+/// neither is in group 3; every other pair gets the filtered byte set. Controller against controller is not this test
+/// but the interaction count's ([`obstacles`], `Controller::move` of nxcharacter.dll), so Paragon's creature-versus-creature
+/// bump does not call it: in PhysX 5 (the engine Paragon's controller scene runs on, `PxControllerManager`) the rule would be
+/// the simulation filter shader's `PxFilterFlag::eSUPPRESS` on a pair, and Paragon's scene simulates nothing (no dynamic
+/// actors), so there is no pair to filter.
+pub fn actors_collide(group_a: i16, group_b: i16) -> bool {
+    const TABLE: [i16; 3] = [4, 1, 6];
+    TABLE.iter().any(|&g| group_a == g || group_b == g) && group_a != 3 && group_b != 3
+}
+
 /// What the move update's search block (`if (bVar9)`, 0x007A9250) does on an update that searches: `first_call` is the block's
 /// first call (a search under way asks again with flag 4 and flag 3 cleared, so it only cancels the path), `chosen` flag 3
 /// (the goal chosen this update), `repath` state 2. With either of the last two the block stops the walker and files the
@@ -221,6 +234,21 @@ mod tests {
         assert!((slope_factor(slope, [0.0, 1.0, 0.0]) - (1.0 - 0.65 * 0.5)).abs() < 1e-5);
         assert_eq!(slope_factor(slope, [0.0, -1.0, 0.0]), 1.0);
         assert_eq!(slope_factor(slope, [1.0, 0.0, 0.0]), 1.0);
+        // Straight into a wall's face: the most it cuts is 0.65 (0x00B596D8), so never to 0 with a unit facing.
+        assert!((slope_factor([0.0, -1.0, 0.0], [0.0, 1.0, 0.0]) - 0.35).abs() < 1e-6);
+    }
+
+    /// 0x00821A40: one of {4, 1, 6} and neither 3.
+    #[test]
+    fn a_pair_of_actors_collides_by_the_group_table() {
+        assert!(actors_collide(4, 4));
+        assert!(actors_collide(4, 5));
+        assert!(actors_collide(5, 1));
+        assert!(actors_collide(6, 0));
+        assert!(!actors_collide(5, 5));
+        assert!(!actors_collide(0, 2));
+        assert!(!actors_collide(4, 3));
+        assert!(!actors_collide(3, 1));
     }
 
     /// A drive steps along its desired direction by the speed times the frame, with no waypoint to reach or stop at (a one-metre

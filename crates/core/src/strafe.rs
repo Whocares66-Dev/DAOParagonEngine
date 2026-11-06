@@ -203,6 +203,22 @@ mod tests {
         assert!(!strafe(0.5, 1.0).right && !strafe(179.5, 1.0).right);
     }
 
+    /// 0x00A6A0B0: 89 to 91 degrees is a pure strafe (s 0), the backward weight is (angle - 90) / 90 up to 179 and held at 1
+    /// above it, and the sides are read only between 1 and 179 degrees.
+    #[test]
+    fn the_dead_zone_and_the_backward_weight_saturate_as_the_exe_has_them() {
+        for angle in [89.0, 90.0, 91.0] {
+            assert_eq!(strafe(angle, 1.0).s, 0.0);
+        }
+        assert!((strafe(179.0, 1.0).s - 89.0 / 90.0).abs() < 1e-6);
+        assert!(strafe(178.9, 1.0).right && !strafe(179.0, 1.0).right);
+        for angle in [179.01, 180.0] {
+            let st = strafe(angle, 1.0);
+            assert!(st.backward && st.s == 1.0 && !st.left && !st.right);
+        }
+        assert!((strafe(88.0, 1.0).s - 2.0 / 90.0).abs() < 1e-6);
+    }
+
     #[test]
     fn an_unsided_forward_slant_takes_the_left_leaf_as_the_exe_does() {
         // Straight on (angle under 1 degree: s 1, no side): nothing left to give the side leaf.
