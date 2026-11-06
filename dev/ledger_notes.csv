@@ -7107,7 +7107,11 @@ gog,decision,note
 0x006535c0,not-needed,Script debugger transport; Paragon has none.
 0x006535f0,not-needed,Script debugger transport; Paragon has none.
 0x00653700,not-needed,"ScriptCommand::TakeScreenshot: the AutoScreenshots file output is the host's (a message to the game mode controller), with no game state."
+0x00653c90,not-needed,"ScriptCommand::ASSIGNFUNCTION: NWN-style function-pointer command, in no script.ldf and called by none of the 2766 shipped .ncs (checked by their ACTION ids)"
+0x00653d20,not-needed,"ScriptCommand::DELAYFUNCTION: NWN-style delayed function command, in no script.ldf and called by none of the 2766 shipped .ncs"
 0x00654d10,not-needed,ScriptCommand::DEBUG_SpawnDebugger: sets the VM debugger request only for a toolset run.
+0x00654e40,not-needed,ScriptCommand::ADDITEMSUBITEM: Rune-adding command outside script.ldf; no shipped .ncs calls it (Paragon's rune slots are set by the item functions)
+0x00654f30,not-needed,ScriptCommand::REMOVEITEMSUBITEM: Rune-removing command outside script.ldf; no shipped .ncs calls it
 0x00655d90,not-needed,DisplayFloatyMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00655e00,not-needed,DisplayFloatyMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x00655e70,not-needed,DisplayFloatyMessage::`scalar deleting destructor': destructor plumbing; Rust drops it.
@@ -7115,6 +7119,7 @@ gog,decision,note
 0x00658eb0,not-needed,"TakeScreenshotMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00659010,not-needed,"TakeScreenshotMessage::`scalar deleting destructor': Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x0065c7d0,replaced,IsObjectInArea: APPLYEFFECTATLOCATION's area check: effects/functions.rs compares the object's area with the location's.
+0x0065e610,not-needed,ScriptCommand::GETPARTYSIZE: Pops an object and answers the party's size; no shipped .ncs calls command 398 (scripts use GetPartyList)
 0x00660be0,not-needed,ScriptCommand::SaveGamePostCampaign: the handler pops nothing and writes nothing observed.
 0x006658b0,not-needed,ScriptCommand::ShowAllCodexEntries: a debug command no shipped script calls.
 0x00666cb0,not-needed,ScriptCommand::OpenJournalPRCTab: opens the DLC store tab; there is no store and no shipped script calls it.
@@ -7127,6 +7132,8 @@ gog,decision,note
 0x0066df50,replaced,ScriptCommand::VectorBackOrDefault: a std::vector accessor template; Rust slices replace it.
 0x0066dfb0,replaced,Engine structures are Rust values in vm/value.rs (Engine); Drop frees them.
 0x0066e3a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x006703c0,not-needed,"ScriptCommand::COMMANDDOFUNCTION: NWN-style DoFunction command, in no script.ldf and called by none of the shipped .ncs"
+0x006704d0,not-needed,"ScriptCommand::COMMANDDOEVENT: NWN-style DoEvent command, in no script.ldf and called by none of the shipped .ncs"
 0x006705f0,not-needed,Appends to the server VM's debug text field; not game behaviour.
 0x00670940,not-needed,Debug text output (a debug text field on the server VM; the client AI master's comma text on the client); not game behaviour.
 0x006744e0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
@@ -14378,10 +14385,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00653c90,not-needed,"ScriptCommand::ASSIGNFUNCTION: NWN-style function-pointer command, in no script.ldf and called by none of the 2766 shipped .ncs (checked by their ACTION ids)"
-0x00653d20,not-needed,"ScriptCommand::DELAYFUNCTION: NWN-style delayed function command, in no script.ldf and called by none of the 2766 shipped .ncs"
-0x00654e40,not-needed,"ScriptCommand::ADDITEMSUBITEM: Rune-adding command outside script.ldf; no shipped .ncs calls it (Paragon's rune slots are set by the item functions)"
-0x00654f30,not-needed,"ScriptCommand::REMOVEITEMSUBITEM: Rune-removing command outside script.ldf; no shipped .ncs calls it"
-0x0065e610,not-needed,"ScriptCommand::GETPARTYSIZE: Pops an object and answers the party's size; no shipped .ncs calls command 398 (scripts use GetPartyList)"
-0x006703c0,not-needed,"ScriptCommand::COMMANDDOFUNCTION: NWN-style DoFunction command, in no script.ldf and called by none of the shipped .ncs"
-0x006704d0,not-needed,"ScriptCommand::COMMANDDOEVENT: NWN-style DoEvent command, in no script.ldf and called by none of the shipped .ncs"
