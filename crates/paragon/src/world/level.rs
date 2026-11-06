@@ -6336,9 +6336,16 @@ fn spawn_creature(
     //
     // The appearance's ModelScaleX/Y/Z (apr_base) scale it, as the exe scales the model's root node once its head is built
     // (CAppearance::ApplyModelScale 0x006A13C0 -> Object::SetRootNodeScale 0x00542FE0): the hook nodes, weapons and effects
-    // hang under it and take the scale; the walk capsule is not in it. SetupHeadParts calls it for model kinds 1, 2 and 4 only
-    // (0x006BFCD0); what kind 3 is is unread, so every appearance with a row takes it (inferred, #169).
+    // hang under it and take the scale; the walk capsule is not in it. SetupHeadParts calls it only for the model kinds s, w,
+    // h and p (0x006BFCD0, `takes_model_scale`).
     let model_scale = appearance
+        .filter(|&row| {
+            install
+                .worksheet_cell(2, row, "ModelType")
+                .ok()
+                .and_then(|c| c.text().map(paragon_core::animation::character::takes_model_scale))
+                .unwrap_or(false)
+        })
         .and_then(|row| {
             paragon_core::animation::character::model_scale(|column| {
                 install

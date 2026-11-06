@@ -50,6 +50,16 @@ pub fn model_scale(cell: impl Fn(&str) -> Option<f32>) -> Option<[f32; 3]> {
     Some([cell("ModelScaleX")?, cell("ModelScaleY")?, cell("ModelScaleZ")?])
 }
 
+/// Whether a model of apr_base's `ModelType` gets [`model_scale`]: SetupHeadParts (0x006BFCD0) switches on GetModelKind - 1
+/// (its table at 0x006C0498) and only kinds 1, 2, 4 and 8, the types s, w, h and p, reach the tail that calls
+/// ApplyModelScale; every other kind returns at 0x006BFF31 with no scale (DAOLib dev/CHARACTERS.md).
+pub fn takes_model_scale(model_type: &str) -> bool {
+    matches!(
+        model_type.chars().next().map(|c| c.to_ascii_lowercase()),
+        Some('s' | 'w' | 'h' | 'p')
+    )
+}
+
 /// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another.
 pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     let race = match race {
@@ -92,6 +102,16 @@ mod tests {
     }
 
     /// The preset is the race's letter and the gender's, empty before a race is chosen.
+    #[test]
+    fn only_the_kinds_that_reach_the_head_setups_tail_are_scaled() {
+        for t in ["s", "W", "h", "p"] {
+            assert!(takes_model_scale(t), "{t}");
+        }
+        for t in ["", "c", "x"] {
+            assert!(!takes_model_scale(t), "{t}");
+        }
+    }
+
     #[test]
     fn a_model_scale_is_all_three_columns_or_none() {
         let row = |missing: &'static str| {
