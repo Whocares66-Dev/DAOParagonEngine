@@ -11371,3 +11371,417 @@ gog,decision,note
 0x00ad9390,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetLocalHostAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00510850,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510930,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510980,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005109b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f60,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00510f80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511030,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00511050,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00511070,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005110b0,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x005110f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005113a0,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00511730,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005117c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005117e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005118c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511a50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511a70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511ca0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00511d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005122a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512310,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x005125e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005126f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512840,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005128d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512960,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512970,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512980,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512990,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005129f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512e20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512eb0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512f40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00512fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00513060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005130f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00513180,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00513210,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005132a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005146e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00514af0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00514b10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00514c70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00514c90,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00515150,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005151c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005151f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00515290,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00515320,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00515fe0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005166c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00516a20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517390,replaced,"Scaleform GFx loader hook (file opener, image creator, fscommand, external interface): Ruffle host in crates/paragon-gui reads the install's files."
+0x00517790,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517bf0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517c20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517c50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00517ed0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00518060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00518190,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005182c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005182d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00518340,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00519dc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00519e00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00519fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x0051ada0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522f50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522fc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522fd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522fe0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00522ff0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523030,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523060,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523080,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005230f0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523100,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523120,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523140,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523150,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523220,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523460,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005234e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523570,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523580,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523630,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523690,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523710,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005237a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00523830,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524a80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524b10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524b80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524ba0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00524bc0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x005265e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00526620,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00526640,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00526650,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00526de0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00607840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006078a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00607900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006099b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609a40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609ab0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609ae0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609b50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609b70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609be0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609c10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609c80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00609ca0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00619340,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006193b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006193d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00619410,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00619430,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006194e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ac20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ad40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ae50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061afd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b050,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b0e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b170,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b2b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b4e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b590,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b760,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b830,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b8b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b930,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061b9b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ba30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bab0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bb30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bbb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bc30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bcb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061bf10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c090,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c2c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c4c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c4f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c520,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c680,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c760,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c950,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c960,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c970,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061c980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061cbe0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ce40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061ceb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061d540,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061d650,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061d6b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061d750,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e3f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e470,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e4f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e570,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e590,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0061e950,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620910,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620940,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00620980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006209a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006209b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00621da0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622010,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006220a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006221d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622250,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006222d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622350,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00622a00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623060,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623190,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006231a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006231b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006231c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623220,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623240,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623310,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006233b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623780,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623880,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006239c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623a40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623ac0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623b40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623bc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623fb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623fc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623fd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00623fe0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624120,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624140,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006243a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006243b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006243c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006243d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006244f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624510,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006246f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624870,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006248f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624cd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624e00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624f70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624f80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624f90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00624fa0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625100,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625270,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625390,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006256e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625720,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006257a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625810,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00625830,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006264d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00626850,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00626890,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006268b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00626d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627270,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006272f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627370,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x006273a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627c70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00627d00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707460,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707480,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007074a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007075e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007079f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a00,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707a90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707b80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707c20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00707c90,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00720790,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00720cd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00720f50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007210e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007213b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721460,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007214e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721560,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007215e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721610,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007216d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007216e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007216f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721700,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721730,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721810,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721b10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721bc0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00721c30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007220f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007223c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072b750,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bcd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bf50,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bf60,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bf70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bf80,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072bfb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c070,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c0f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c180,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c1f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c2d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c4b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c4c0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c4d0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c4e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c560,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072c890,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb10,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cb70,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cc30,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072ccb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cd40,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cdb0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072cdd0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d110,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d120,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d130,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d140,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d1f0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d440,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d610,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d620,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d630,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d640,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d670,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d730,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d7b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d970,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x0072d9e0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x007b2df0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
+0x00a1fa00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fa50,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fa90,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fba0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fbd0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fc00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fc20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fd20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1fd70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1ff10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a1ff80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20020,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20200,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a202b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20340,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20380,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a203c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a204b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a204c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a204d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20550,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a205b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20680,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20770,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a207a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a207d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a208e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a209a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20d40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20d70,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20e80,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a20f10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a215e0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21630,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a216a0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a216c0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a217d0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21800,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21850,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21860,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21d20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a21f00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27950,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27a20,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27b60,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27c00,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27c40,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27cb0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a27d10,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a28190,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a28240,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a283b0,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00a28420,replaced,Scaleform GFx host and renderer: the movies are played by Ruffle on Bevy's wgpu device (crates/paragon-gui).
+0x00ad56e0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad64e0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad64f0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6500,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6510,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6520,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6530,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6540,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6550,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6560,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6570,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6580,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6590,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65a0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65b0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65c0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65d0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65e0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65f0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6600,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6610,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6620,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6630,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6640,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6650,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6660,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6670,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6680,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6760,not-needed,Static destructor of a message's name string: Rust statics need none.
