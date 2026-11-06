@@ -1805,6 +1805,7 @@ gog,decision,note
 0x004d4a40,replaced,"Vector3::ToSpherical: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 0x004d4bf0,replaced,"Vector3::AngleBetweenUnitDegrees: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 0x004d4c90,replaced,"Vector3::AngleBetween: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
+0x004d4d40,not-needed,"Vector3::operator<<: writes a vector to a stream, debug text."
 0x004d4dd0,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004d4df0,replaced,"Math::VectorUA4f::Set: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 0x004d4e10,replaced,"Math::Vector4f::DivideByW: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
@@ -2106,6 +2107,7 @@ gog,decision,note
 0x004eac60,replaced,Messages::InputStringDataStream::InputStringDataStream: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x004eacc0,replaced,Messages::InputStringDataStream::ReadLine: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x004ead30,replaced,"Math::HomogeneousLength: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
+0x004eadb0,not-needed,"Vector3::LengthSquared2D: x*x + y*y, inlined as Vec2::length_squared."
 0x004eadf0,replaced,"Math::Vector4f::DistanceSquaredXY: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004eae80,replaced,Geometry::ComputeOutcode: Trigger and shape segment tests: triggers' volumes are read by core's area data and tested in the script world (world/); shape queries are the physics' (glam math).
 0x004eb010,replaced,Geometry::PointWithinRadius2D: Trigger and shape segment tests: triggers' volumes are read by core's area data and tested in the script world (world/); shape queries are the physics' (glam math).
@@ -3783,6 +3785,7 @@ gog,decision,note
 0x0054f6e0,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
 0x0054f6f0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0054f720,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0054f750,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0054f760,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
 0x0054f770,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0054f780,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
@@ -5124,6 +5127,7 @@ gog,decision,note
 0x005b6af0,not-needed,"SoundEventInstance::ApplyMaxDistanceScale: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6b30,not-needed,"SoundEventInstance::GetCategoryName: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6b60,replaced,SoundManager::GetProjectEventNames: audio/soundbank.rs reads the .fev projects and event names through DAOLib; sound tables' cells are read by the host from the install.
+0x005b6ba0,replaced,"CRules::GetStringByRowId: Data::m2da_string (a missing table or a negative row answers none, as here)."
 0x005b6be0,replaced,"MusicController::MusicController: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
 0x005b6cb0,replaced,"MusicController::Initialize: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
 0x005b6cd0,replaced,"MusicController::SetIntensity: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
@@ -6242,6 +6246,8 @@ gog,decision,note
 0x00616aa0,not-needed,Stub::CopyConstruct_Int_WString_WString: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00616b10,not-needed,LoadGameMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00616b80,not-needed,LoadGameMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00616bf0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
+0x00616c20,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x00616c40,replaced,"ECBase::ECDynArray<unsigned int>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00616d90,replaced,"ECBase::ECDynArray<std::wstring>::RemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00616e50,replaced,"Core::ListQueue<std::wstring>::PopFront: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
@@ -6643,6 +6649,7 @@ gog,decision,note
 0x0062a1a0,replaced,"Gff4::Block::ReadByte: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0062a1b0,replaced,ReadItemDisplay: DAOLib reads the .uti.
 0x0062a260,replaced,"Gff4::BlockRef::GetWideStringPointer: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0062af50,replaced,PartyData::DetachInstanceCooldown: the item abilities' cooldown link kept in party/item_abilities.rs.
 0x0062af90,replaced,CreatureAbilities::FindInstance: The creature's ability instance lists by type: party/item_abilities.rs and combat/modal.rs find an instance by ability and item tag.
 0x0062b020,replaced,"CreatureAbilities::DeleteAndClearMap<int,QuickslotEntry *>: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x0062b0c0,replaced,"ECBase::ECDynArray<std::pair<unsigned int,unsigned int>>::Contains: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -6675,6 +6682,7 @@ gog,decision,note
 0x0062cdd0,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062cdf0,not-needed,AbilityTreeNode::FreeChildren: frees child nodes; Rust ownership does.
 0x0062cf10,not-needed,Destroyer::AddAbilityInstance: Deferred-delete queue for ability instances; Rust ownership drops them.
+0x0062cf60,replaced,PartyData::RemoveAbility: party/item_abilities.rs removes an item instance with its quickslots.
 0x0062d060,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0062d0e0,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x0062d160,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Resize: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
@@ -6685,8 +6693,8 @@ gog,decision,note
 0x0062d380,not-needed,C++ destructor: Rust drops the value. (CreatureAbilities::~CreatureAbilities)
 0x0062e250,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062e3d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
-0x0062e460,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyData::PartyData)
-0x0062ea80,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyMemberRecord::PartyMemberRecord)
+0x0062e460,not-needed,PartyData::PartyData: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x0062ea80,not-needed,PartyMemberRecord::PartyMemberRecord: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0062eab0,not-needed,FocusCameraOnObject::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0062eaf0,not-needed,FocusCameraOnObject::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0062ec80,replaced,The party's inventory accessors: the world's inventory.
@@ -6696,17 +6704,21 @@ gog,decision,note
 0x0062ecc0,replaced,The party's name strings: PartyNames (party/names.rs).
 0x0062ed60,replaced,"TlkString::ReadFromStruct: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0062ee50,not-needed,"Stub::CopyPointeeVfunc6Struct24: Entry point, folded stub or thunk."
+0x0062eeb0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0062eee0,not-needed,HideAlertMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0062ef10,not-needed,HideAlertMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0062ef30,not-needed,HideUberAlertMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0062ef60,not-needed,HideUberAlertMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0062ef80,not-needed,CCParty::StaticClassInfo: class registration and run-time class info; Rust types.
 0x0062efe0,not-needed,HideAlertMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x0062f060,not-needed,HideUberAlertMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x0062f0c0,replaced,Gff4::Field::StoreFloat: raw GFF4 or string-blob accessor (read in full above: a one-line store or lookup); DAOLib core reads the formats.
 0x0062f0e0,replaced,Data::StructAccessor::ReadFieldNameSet: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x0062f110,not-needed,FocusCameraOnObject::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0062f180,not-needed,FocusCameraOnObject::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0062f260,replaced,"CCParty::SetControlled: control is the selection's first (party::set_selection, party::controlled); the camera's focus follows control (camera/explore.rs, FocusCameraOnObject 0x00637220)."
 0x0062f320,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x0062f390,replaced,CCParty::GetHero: World::hero().
 0x0062f3a0,not-needed,HideAlertMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0062f410,not-needed,HideAlertMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0062f480,not-needed,HideUberAlertMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -6728,13 +6740,17 @@ gog,decision,note
 0x00630040,replaced,The GUI side: the app's interface tree.
 0x006300b0,replaced,The GUI side: the app's interface tree.
 0x006303c0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
-0x00630580,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyMemberApproval::PartyMemberApproval)
-0x00630760,not-needed,C++ scalar deleting destructor: Rust drops the value. (PartyMemberApproval::`scalar deleting destructor')
-0x00630770,not-needed,C++ scalar deleting destructor: Rust drops the value. (PartyMemberApproval::`scalar deleting destructor')
-0x00630780,not-needed,C++ scalar deleting destructor: Rust drops the value. (PartyMemberApproval::`scalar deleting destructor')
-0x00630790,not-needed,C++ destructor: Rust drops the value. (PartyMemberApproval::~PartyMemberApproval)
+0x00630580,not-needed,PartyMemberApproval::PartyMemberApproval: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x00630760,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00630770,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00630780,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00630790,not-needed,PartyMemberApproval::~PartyMemberApproval: destructor; Rust's Drop.
 0x00630810,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
 0x00630880,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
+0x00630920,not-needed,CCParty::RegisterHandler_ToggleHoldPartyMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x006309a0,not-needed,CCParty::RegisterHandler_HideAlertMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x00630a00,not-needed,CCParty::RegisterHandler_HideUberAlertMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x00630a60,not-needed,CCParty::RegisterHandler_ToggleRunWalkMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x00630ae0,replaced,"Gff4::Block::ReadFloatAt: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00630b80,not-needed,"PartyPickerEntry (CCParty) constructor: field initialisation; Paragon keeps the entry's state in core screens (picker_offered, PickerView)."
 0x00630e70,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -6743,10 +6759,12 @@ gog,decision,note
 0x00630ea0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00630f40,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x006310c0,replaced,The party's tokens: the app's.
-0x006315a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (PartyMemberApproval::`scalar deleting destructor')
+0x006315a0,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006315c0,replaced,"Gff4::BlockRef::GetFloat: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00631710,replaced,The GUI side: the app's interface tree.
 0x006317a0,replaced,The GUI side: the app's interface tree.
+0x00631850,replaced,CCParty::IndexOfActiveMember: the position in PartyData::joined (party::members_in_order).
+0x00631890,replaced,"hash_map<uint,FollowerInfo>::count: the follower map's membership test, party::in_pool."
 0x00631910,not-needed,"SmartData::Attribute<ECBase::ECDynArray<unsigned int>,ObjectIDArrayMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00631980,not-needed,"SmartData::Attribute<ECBase::ECDynArray<unsigned int>,ObjectIDArrayMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00631990,replaced,ObjectIDArrayMemberLookup::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -6778,6 +6796,7 @@ gog,decision,note
 0x00632600,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyPickerEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00632620,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyMemberApproval*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00632af0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::erase: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00632bb0,replaced,"CCParty::GetFollowerFormationPositionForControlled: party::follow::would_be_location(world, o, party::controlled(world))."
 0x00633450,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006334c0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006334d0,replaced,"SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::operator==: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
@@ -6792,6 +6811,7 @@ gog,decision,note
 0x00633df0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00634260,replaced,The selection kept twice in the exe (ids and creatures): one list of ids (party/selection.rs).
 0x00634db0,replaced,"ECBase::ECDynArray<unsigned int>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00634ea0,not-needed,"stdext::hash_map<unsigned int,FollowerInfo>::hash_map: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object)."
 0x00634f20,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00635000,not-needed,"SmartData::Attribute<ECBase::ECDynArray<unsigned int>,ObjectIDArrayMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00635080,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6813,17 +6833,26 @@ gog,decision,note
 0x00637d50,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x00639530,replaced,"Messages::RegisterText<HideAlertMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006395f0,replaced,"Messages::RegisterText<HideUberAlertMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006396b0,not-needed,CCParty::RegisterHandler_SelectNextCharacterMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x00639730,not-needed,CCParty::RegisterHandler_SelectPreviousCharacterMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x006397b0,not-needed,CCParty::RegisterHandler_ToggleFullPartySelectMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x00639830,not-needed,CCParty::RegisterHandler_ApplyPartyPickerChangesMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x006398b0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x00639d30,not-needed,CCParty::GetClassInfo: class registration and run-time class info; Rust types.
+0x00639d40,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x00639d50,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x00639d60,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x00639d70,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x00639d80,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x00639d90,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x00639da0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x00639f80,not-needed,CCParty::OnSelectionChanged: a this-adjusting thunk to the party's own OnSelectionChanged; the observers are Bevy systems reading the selection.
 0x0063a240,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063a2b0,not-needed,Registration with the engine's object system: the world's ids.
+0x0063a330,not-needed,CCParty::RegisterHandler_SelectPartyMemberIndexMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x0063a3b0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063b830,not-needed,Registration with the engine's object system: the world's ids.
+0x0063ba30,not-needed,CCParty::RegisterClass: class registration and run-time class info; Rust types.
 0x0063ba50,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063bf40,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063bf60,replaced,"Math::Lerp: Math and vector helpers (Lerp, InverseLerp, NotEquals3, VectorIndexOf): Rust's own and glam's."
@@ -6982,6 +7011,7 @@ gog,decision,note
 0x0064daa0,not-needed,"GameModePregame::RegisterHandler_RefreshCreditEntriesMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0064db30,not-needed,GameModePregame::RegisterMessageHandlers: Registers RefreshCreditEntries and ShowCredits; ui/ handles them.
 0x0064db50,not-needed,the engine class registry: Rust types need none
+0x0064dba0,replaced,Journal::SetStoryPlot: the store of SetStoryPlot's resref (functions.rs command 750): Interface::story_plot.
 0x0064dc30,not-needed,AutoLevelUpMessage::AutoLevelUpMessage: message constructor (stores arguments into fields); plumbing.
 0x0064dc50,not-needed,AutoLevelUpMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064dc90,not-needed,AutoLevelUpMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -7039,6 +7069,7 @@ gog,decision,note
 0x006744e0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x006749a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00674a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x006796e0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0067a050,replaced,"CCArea::UpdateTimerAndEffects: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067a080,replaced,CCArea::ApplyReverbPreset: audio/ambience.rs reverb_preset_at gives the region's preset to the mixer; the engine's SoundManager call is the host's
 0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
@@ -7146,7 +7177,7 @@ gog,decision,note
 0x00689aa0,not-needed,SEffectsHolder::CreateVisual answers -1 (none); the base holder has no visual
 0x00689ab0,not-needed,EffectsHolder scalar deleting destructor: memory
 0x00689ad0,not-needed,"SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x00689b00,not-needed,C++ scalar deleting destructor: Rust drops the value. (CGameObject::`scalar deleting destructor')
+0x00689b00,not-needed,CGameObject::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x00689b20,not-needed,SEffectsHolder::RunEventScript forwards to the area's RunAreaEventScript; the scripts run through Functions::run_on_object
 0x00689bf0,not-needed,CCArea::InitMessageReceiver: message receiver set-up
 0x0068a5b0,not-needed,"NamedHashMap::NamedHashMap_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -7230,12 +7261,13 @@ gog,decision,note
 0x00692d90,not-needed,"GameModeCutscene::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00692da0,not-needed,"GameModeCutscene::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00692df0,replaced,"Messages::MessageReceiver::CallInitMessageReceiver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
-0x00693390,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Tutorial::Tutorial)
-0x00693560,not-needed,C++ scalar deleting destructor: Rust drops the value. (Tutorial::`scalar deleting destructor')
-0x00693570,not-needed,C++ scalar deleting destructor: Rust drops the value. (Tutorial::`scalar deleting destructor')
-0x00693580,not-needed,C++ scalar deleting destructor: Rust drops the value. (Tutorial::`scalar deleting destructor')
-0x00693590,not-needed,C++ destructor: Rust drops the value. (Tutorial::~Tutorial)
-0x00693610,not-needed,C++ scalar deleting destructor: Rust drops the value. (Tutorial::`scalar deleting destructor')
+0x00692e00,not-needed,TutorialControl::StaticClassInfo: class registration and run-time class info; Rust types.
+0x00693390,not-needed,Tutorial::Tutorial: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x00693560,not-needed,Tutorial::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00693570,not-needed,Tutorial::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00693580,not-needed,Tutorial::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00693590,not-needed,Tutorial::~Tutorial: destructor; Rust's Drop.
+0x00693610,not-needed,Tutorial::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x00693720,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Tutorial*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00693790,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Tutorial*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006937a0,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<Tutorial*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -7243,14 +7275,19 @@ gog,decision,note
 0x00693840,replaced,"SmartData::Attribute<ECBase::ECDynArray<Tutorial*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x00693870,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<Tutorial*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x006938b0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Tutorial*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x006938d0,not-needed,TutorialControl::RegisterHandler_ConsumeTutorialMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x00693950,not-needed,TutorialControl::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
 0x00693960,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Tutorial*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x00693c30,not-needed,C++ scalar deleting destructor: Rust drops the value. (TutorialControl::`scalar deleting destructor')
-0x00693c40,not-needed,C++ scalar deleting destructor: Rust drops the value. (TutorialControl::`scalar deleting destructor')
-0x00693c50,not-needed,C++ scalar deleting destructor: Rust drops the value. (TutorialControl::`scalar deleting destructor')
+0x00693c30,not-needed,TutorialControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00693c40,not-needed,TutorialControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00693c50,not-needed,TutorialControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00693c60,not-needed,TutorialControl::GetClassInfo: class registration and run-time class info; Rust types.
+0x00693c70,not-needed,TutorialControl::RegisterClass: class registration and run-time class info; Rust types.
 0x00693c90,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Tutorial*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x00693d10,not-needed,C++ copy constructor: Rust Clone. (TutorialControl::TutorialControl_copy)
-0x00693de0,not-needed,C++ destructor: Rust drops the value. (TutorialControl::~TutorialControl)
-0x006941f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (TutorialControl::`scalar deleting destructor')
+0x00693d10,not-needed,TutorialControl::TutorialControl_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
+0x00693de0,not-needed,TutorialControl::~TutorialControl: destructor; Rust's Drop.
+0x00694180,not-needed,TutorialControl::Clone: copy construction or clone of an engine object; Rust derives Clone where it is needed.
+0x006941f0,not-needed,TutorialControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x00694210,not-needed,constructor: the mode is a plain struct or Bevy state
 0x00694280,not-needed,destructor: Rust drops the mode
 0x006942a0,not-needed,GameMode::AcceptData: Frees the data and accepts: Rust requests own their data.
@@ -7325,6 +7362,7 @@ gog,decision,note
 0x00699f20,not-needed,SEffectsHolder::CallAttributeVfunction15 is a tail jump into the attribute table's slot; no data of its own
 0x00699f30,replaced,SEffectsHolder::PlayAnimation forwards to the object's play-animation slot; Paragon's animation commands in crates/paragon/src/creature/anim.rs
 0x00699f60,replaced,SEffectsHolder::SetFadeScale stores the object's fade scale; the decay fade in crates/core/src/combat/decay.rs
+0x00699f70,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0069a000,not-needed,`CCObject::GetAnimation`: returns the animation set pointer: the host's.
 0x0069a010,not-needed,`CCObject::EndManualPlacement`: clears the toolset's manual placement byte (+0x420).
 0x0069a030,not-needed,`CCObject::GetHeight`: returns 0.0 for every kind but creatures.
@@ -7372,6 +7410,7 @@ gog,decision,note
 0x0069e3e0,not-needed,SwitchWeaponSetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e420,not-needed,SwitchWeaponSetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e550,replaced,"SetLightSubsetIndex stores the index if the visual accepts it, on each position change; figure_light.rs queries the grid each frame (no cache)."
+0x0069e680,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0069e720,replaced,"CCCreature::EventStringHasPlayHit: a string find for ""|PlayHit"" on a clip event; the app's audio reads its events (audio/creature_sound.rs)"
 0x0069e7b0,replaced,CCCreature::GetHandWeaponSoundMaterial: the hand weapon's sound material: audio/creature_sound.rs materials() reads the same tables
 0x0069e7f0,replaced,CCCreature::BuildMovementSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
@@ -7398,10 +7437,12 @@ gog,decision,note
 0x0069f5c0,not-needed,SoundPlayParams::SoundPlayParams: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x0069f5e0,replaced,an emitter's position and its dirty flag: the sound's world position is the entity's Transform under Bevy's spatial audio (audio/creature_sound.rs)
 0x0069f620,replaced,SetWeightRequest: the weight a slot asks of a clip is creature/clipset.rs's share_weight and override_weight into the graph
+0x0069f650,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0069f670,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CommandParameterBlock::CommandParameterBlock)
 0x0069f740,not-needed,"Math::CollisionOutputParameter::~CollisionOutputParameter: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x0069f750,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (MoveUpdateFrame::MoveUpdateFrame)
 0x0069f780,not-needed,"StringHandlePair::~StringHandlePair: Container, registry or hash helper; Rust's std collections replace it."
+0x0069f7e0,not-needed,StringPairEntry::operator=: a struct copy.
 0x0069f8d0,replaced,ClampedUnitFloat::SetValue: A progress value clamped to 0..1: cast.rs holds the cast progress as an f32 clamped where the exe sets it.
 0x0069f930,not-needed,CCCreature::StaticClassInfo: class info registration (reflection)
 0x0069f9f0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
@@ -7729,6 +7770,8 @@ gog,decision,note
 0x006eada0,not-needed,SetActiveQuestMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x006eae00,not-needed,SetActiveQuestMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x006eae70,not-needed,SetActiveQuestMessage::SetActiveQuestMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x006eaee0,not-needed,Journal::StaticClassInfo: class registration and run-time class info; Rust types.
+0x006eaf40,replaced,"Journal::SetStoryText: Interface::story_text, set by Functions::story_text from SetPlotFlag (world/plots.rs)."
 0x006eafe0,not-needed,"SmartData::Attribute<unsigned short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006eb020,not-needed,"SmartData::Attribute<unsigned short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006eb030,not-needed,"SmartData::Attribute<unsigned short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7748,28 +7791,34 @@ gog,decision,note
 0x006eb320,not-needed,SetActiveQuestMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x006eb390,not-needed,"SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006eb450,not-needed,SetActiveQuestMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x006eb4c0,replaced,"Journal::GetActivePlotName: the marked quest (Journal::marked, set_active_plot) and its entry's name."
+0x006eb520,replaced,"Journal::GetPlotGiverId: the plot givers are the objects flagged plot_giver (SetPlotGiver, objects/functions.rs), listed by interface/panels/map.rs."
+0x006eb570,replaced,"Journal::GetPlotDestinationObjectId: the destinations are Interface::plot_destinations by tag, resolved to objects by the map panel."
+0x006eb5c0,replaced,PlotGroup::AssignIdIfUnset: group ids are not kept; groups are named by resref.
 0x006eb600,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006eb690,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006eb6a0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006eb6b0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
-0x006ebd60,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (JournalEntry::JournalEntry)
-0x006ec2f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (JournalEntry::`scalar deleting destructor'`adjustor{28}')
-0x006ec300,not-needed,C++ scalar deleting destructor: Rust drops the value. (JournalEntry::`scalar deleting destructor'`adjustor{32}')
-0x006ec310,not-needed,C++ scalar deleting destructor: Rust drops the value. (JournalEntry::`scalar deleting destructor'`adjustor{8}')
-0x006ec320,not-needed,C++ destructor: Rust drops the value. (JournalEntry::~JournalEntry)
-0x006ec400,not-needed,C++ scalar deleting destructor: Rust drops the value. (JournalEntry::`scalar deleting destructor')
-0x006ec420,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotGroup::PlotGroup)
-0x006ec6e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotGroup::`scalar deleting destructor'`adjustor{8}')
-0x006ec6f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotGroup::`scalar deleting destructor'`adjustor{28}')
-0x006ec700,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotGroup::`scalar deleting destructor'`adjustor{32}')
-0x006ec710,not-needed,C++ destructor: Rust drops the value. (PlotGroup::~PlotGroup)
-0x006ec7b0,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotGroup::`scalar deleting destructor')
-0x006ec9b0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotTip::PlotTip)
-0x006ecb70,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotTip::`scalar deleting destructor'`adjustor{28}')
-0x006ecb80,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotTip::`scalar deleting destructor'`adjustor{32}')
-0x006ecb90,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotTip::`scalar deleting destructor'`adjustor{8}')
-0x006ecba0,not-needed,C++ destructor: Rust drops the value. (PlotTip::~PlotTip)
-0x006ecc20,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotTip::`scalar deleting destructor')
+0x006ebb30,replaced,Journal::GetPlotGiverCount: the length of the map panel's plot-giver list.
+0x006ebb50,replaced,Journal::GetPlotDestinationCount: the length of the map panel's destination list.
+0x006ebd60,not-needed,JournalEntry::JournalEntry: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x006ec2f0,not-needed,JournalEntry::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ec300,not-needed,JournalEntry::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ec310,not-needed,JournalEntry::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ec320,not-needed,JournalEntry::~JournalEntry: destructor; Rust's Drop.
+0x006ec400,not-needed,JournalEntry::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ec420,not-needed,PlotGroup::PlotGroup: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x006ec6e0,not-needed,PlotGroup::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ec6f0,not-needed,PlotGroup::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ec700,not-needed,PlotGroup::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ec710,not-needed,PlotGroup::~PlotGroup: destructor; Rust's Drop.
+0x006ec7b0,not-needed,PlotGroup::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ec9b0,not-needed,PlotTip::PlotTip: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x006ecb70,not-needed,PlotTip::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ecb80,not-needed,PlotTip::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ecb90,not-needed,PlotTip::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006ecba0,not-needed,PlotTip::~PlotTip: destructor; Rust's Drop.
+0x006ecc20,not-needed,PlotTip::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006ecc40,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ChanterEntry::ChanterEntry)
 0x006ecef0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterEntry::`scalar deleting destructor'`adjustor{28}')
 0x006ecf00,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterEntry::`scalar deleting destructor'`adjustor{32}')
@@ -7779,7 +7828,9 @@ gog,decision,note
 0x006ecfe0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x006ed1a0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006ed1c0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x006ed380,not-needed,Journal::RegisterHandler_AcceptChantersQuestMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x006ed4b0,replaced,"SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::operator=: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x006ee550,not-needed,Journal::RegisterHandler_MarkAllCodexAsReadMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x006eeb10,not-needed,"Vector_RemoveValue: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x006eeb80,not-needed,"SmartData::Attribute<ECBase::ECDynArray<JournalEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006eebf0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<JournalEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7811,6 +7862,7 @@ gog,decision,note
 0x006ef250,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PlotGroup*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006ef270,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CodexGroup*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006ef290,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ConversationRecord*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x006ef340,not-needed,Journal::RegisterHandler_MarkCodexAsReadMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x006ef6f0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ChanterEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006ef760,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ChanterEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006ef770,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<ChanterEntry*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -7846,6 +7898,7 @@ gog,decision,note
 0x006eff00,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ConversationLine*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006eff20,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCObject*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006eff40,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PlotTip*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x006f0680,not-needed,"Journal::MapTryFind<ECString,ECDynArray>: a hash-map lookup, std HashMap."
 0x006f0bd0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f0c40,replaced,"SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::operator==: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006f0c60,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7863,6 +7916,7 @@ gog,decision,note
 0x006f11f0,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006f1250,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006f12c0,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::resize: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x006f13b0,replaced,Journal::FindGroup: Journal::groups searched case-insensitively (plots.rs journal_flag's top test).
 0x006f15e0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ChanterEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f1660,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006f16c0,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -7877,16 +7931,16 @@ gog,decision,note
 0x006f1a90,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PlotTip*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f1b10,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ConversationRecord*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f1b90,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x006f2b50,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexEntry::`scalar deleting destructor'`adjustor{28}')
-0x006f2b60,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexEntry::`scalar deleting destructor'`adjustor{32}')
-0x006f2b70,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexEntry::`scalar deleting destructor'`adjustor{8}')
-0x006f2b80,not-needed,C++ destructor: Rust drops the value. (CodexEntry::~CodexEntry)
-0x006f2c30,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexEntry::`scalar deleting destructor')
-0x006f2d20,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CodexGroup::CodexGroup)
-0x006f2f80,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexGroup::`scalar deleting destructor'`adjustor{28}')
-0x006f2f90,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexGroup::`scalar deleting destructor'`adjustor{32}')
-0x006f2fa0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexGroup::`scalar deleting destructor'`adjustor{8}')
-0x006f2fb0,not-needed,C++ destructor: Rust drops the value. (CodexGroup::~CodexGroup)
+0x006f2b50,not-needed,CodexEntry::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f2b60,not-needed,CodexEntry::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f2b70,not-needed,CodexEntry::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f2b80,not-needed,CodexEntry::~CodexEntry: destructor; Rust's Drop.
+0x006f2c30,not-needed,CodexEntry::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f2d20,not-needed,CodexGroup::CodexGroup: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x006f2f80,not-needed,CodexGroup::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f2f90,not-needed,CodexGroup::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f2fa0,not-needed,CodexGroup::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f2fb0,not-needed,CodexGroup::~CodexGroup: destructor; Rust's Drop.
 0x006f3070,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ChanterBoard::ChanterBoard)
 0x006f32a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterBoard::`scalar deleting destructor'`adjustor{8}')
 0x006f32b0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterBoard::`scalar deleting destructor'`adjustor{28}')
@@ -7900,19 +7954,28 @@ gog,decision,note
 0x006f3650,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006f39d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006f4150,replaced,Journal::AddCodexEntry: Codex::add_entry (world/codex.rs).
-0x006f4b20,not-needed,C++ scalar deleting destructor: Rust drops the value. (CodexGroup::`scalar deleting destructor')
+0x006f4640,replaced,Journal::AddPlotGiver: the plot_giver flag SetPlotGiver sets on the object; the givers list is rebuilt from the flags.
+0x006f4680,replaced,Journal::RemovePlotGiver: the same flag cleared.
+0x006f4b20,not-needed,CodexGroup::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006f4b40,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006f4cd0,replaced,"Messages::RegisterText<SetActiveQuestMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006f4d90,replaced,"Convert::StringToUint16: String helper; Rust's str/String, parse and format replace it."
 0x006f4e40,replaced,"Convert::Uint16ToString: String helper; Rust's str/String, parse and format replace it."
+0x006f4f30,not-needed,Journal::RegisterHandler_ClearChanterBoardMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x006f4fb0,replaced,"Journal::HandleMessage_SetActiveQuestMessage: Journal::set_active_plot (world/plots.rs), called by the GUI's message."
 0x006f5c20,replaced,"SmartData::Attribute<unsigned short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006f5c60,replaced,"SmartData::Attribute<unsigned short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetTextInto: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006f5c90,replaced,"SmartData::Attribute<unsigned short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
-0x006f6210,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotDestinationMap::PlotDestinationMap)
-0x006f62c0,not-needed,C++ destructor: Rust drops the value. (PlotDestinationMap::~PlotDestinationMap)
-0x006f6b00,not-needed,C++ scalar deleting destructor: Rust drops the value. (Journal::`scalar deleting destructor'`adjustor{28}')
-0x006f6b10,not-needed,C++ scalar deleting destructor: Rust drops the value. (Journal::`scalar deleting destructor'`adjustor{32}')
-0x006f6b20,not-needed,C++ scalar deleting destructor: Rust drops the value. (Journal::`scalar deleting destructor'`adjustor{8}')
+0x006f5d20,not-needed,Journal::RegisterHandler_SetActiveQuestMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x006f6050,not-needed,Journal::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
+0x006f6090,replaced,"PlotDestinationMap::Insert: Interface::plot_destinations, a list of (tag, plot GUIDs) pushed in plots.rs set_plot_flag."
+0x006f6110,not-needed,Journal::RegisterClass: class registration and run-time class info; Rust types.
+0x006f6210,not-needed,PlotDestinationMap::PlotDestinationMap: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x006f62c0,not-needed,PlotDestinationMap::~PlotDestinationMap: destructor; Rust's Drop.
+0x006f6b00,not-needed,Journal::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f6b10,not-needed,Journal::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f6b20,not-needed,Journal::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f6b30,not-needed,Journal::GetClassInfo: class registration and run-time class info; Rust types.
 0x006f6b40,not-needed,"SmartData::Attribute<JournalEntry*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f6b70,not-needed,"SmartData::Attribute<ChanterBoard*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f6ba0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<JournalEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7921,10 +7984,11 @@ gog,decision,note
 0x006f6d20,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCObject*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f6da0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PlotTip*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f6e20,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ConversationRecord*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x006f7070,not-needed,C++ destructor: Rust drops the value. (Journal::~Journal)
-0x006f82b0,not-needed,C++ copy constructor: Rust Clone. (PlotDestinationMap::PlotDestinationMap_copy)
-0x006f8320,not-needed,C++ copy constructor: Rust Clone. (Journal::Journal_copy)
-0x006f8510,not-needed,C++ scalar deleting destructor: Rust drops the value. (Journal::`scalar deleting destructor')
+0x006f7070,not-needed,Journal::~Journal: destructor; Rust's Drop.
+0x006f82b0,not-needed,PlotDestinationMap::PlotDestinationMap_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
+0x006f8320,not-needed,Journal::Journal_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
+0x006f8510,not-needed,Journal::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006f8530,not-needed,Journal::Clone: copy construction or clone of an engine object; Rust derives Clone where it is needed.
 0x006f87a0,not-needed,"DebugOptions::GetSliderRange: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
 0x006f8960,not-needed,"DebugOptions::SliderRangeMap::Insert: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
 0x006f89f0,not-needed,"DebugOptions::SliderRangeMap::SliderRangeMap: the debug options (GUIDebugOptions screen, DebugOptions sliders); developer only."
@@ -7938,13 +8002,17 @@ gog,decision,note
 0x006fa910,replaced,"CSAreaList::FindArea: World::by_tag and the area list lookup (world.rs, list_named)"
 0x006faaf0,not-needed,CSAreaList::FindAreaIndexById: index of an area in the list's entry vector
 0x006fc3a0,not-needed,"CSAreaList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006fc3c0,not-needed,ArmyControl::StaticClassInfo: class registration and run-time class info; Rust types.
 0x006fc420,replaced,"ECBase::ECDynArray<ArmyInfo*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x006fc580,not-needed,C++ destructor: Rust drops the value. (ArmyInfo::~ArmyInfo)
-0x006fc650,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyInfo::`scalar deleting destructor'`adjustor{28}')
-0x006fc660,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyInfo::`scalar deleting destructor'`adjustor{32}')
-0x006fc670,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyInfo::`scalar deleting destructor'`adjustor{8}')
-0x006fcbd0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ArmyInfo::ArmyInfo)
-0x006fcf10,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyInfo::`scalar deleting destructor')
+0x006fc580,not-needed,ArmyInfo::~ArmyInfo: destructor; Rust's Drop.
+0x006fc650,not-needed,ArmyInfo::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006fc660,not-needed,ArmyInfo::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006fc670,not-needed,ArmyInfo::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006fc730,not-needed,ArmyControl::RegisterHandler_UsePlotActionMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x006fcad0,replaced,"ArmyControl::FindArmyInfoById: the plot actions are keyed by action id in PlotActions (world/objects/plot_actions.rs: states, counts, cooldowns, updated)."
+0x006fcbd0,not-needed,ArmyInfo::ArmyInfo: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x006fcf10,not-needed,ArmyInfo::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006fcf30,not-needed,ArmyControl::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
 0x006fd350,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ArmyInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006fd3c0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ArmyInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006fd3d0,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<ArmyInfo*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -7953,15 +8021,18 @@ gog,decision,note
 0x006fd4b0,replaced,"SmartData::Attribute<ECBase::ECDynArray<ArmyInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x006fd4e0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ArmyInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006fd500,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ArmyInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x006fd580,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ArmyControl::ArmyControl)
-0x006fd880,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyControl::`scalar deleting destructor'`adjustor{28}')
-0x006fd890,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyControl::`scalar deleting destructor'`adjustor{32}')
-0x006fd8a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyControl::`scalar deleting destructor'`adjustor{8}')
+0x006fd580,not-needed,ArmyControl::ArmyControl: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x006fd880,not-needed,ArmyControl::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006fd890,not-needed,ArmyControl::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006fd8a0,not-needed,ArmyControl::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x006fd8b0,not-needed,ArmyControl::GetClassInfo: class registration and run-time class info; Rust types.
+0x006fd8c0,not-needed,ArmyControl::RegisterClass: class registration and run-time class info; Rust types.
 0x006fd8e0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ArmyInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x006fd960,not-needed,C++ copy constructor: Rust Clone. (ArmyControl::ArmyControl_copy)
+0x006fd960,not-needed,ArmyControl::ArmyControl_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
 0x006fdee0,replaced,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
-0x006fdfd0,not-needed,C++ destructor: Rust drops the value. (ArmyControl::~ArmyControl)
-0x006fe1e0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ArmyControl::`scalar deleting destructor')
+0x006fdf60,not-needed,ArmyControl::Clone: copy construction or clone of an engine object; Rust derives Clone where it is needed.
+0x006fdfd0,not-needed,ArmyControl::~ArmyControl: destructor; Rust's Drop.
+0x006fe1e0,not-needed,ArmyControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006fe200,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x006fe290,replaced,record or file field storage: DAOLib's reader and the journal in the core hold it
 0x006fe370,replaced,"stdext::hash_map<unsigned int,?>::lower_bound: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -8033,6 +8104,7 @@ gog,decision,note
 0x007028a0,replaced,"Gff4::File::NewUInt32Value: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00703410,replaced,"ECBase::ECDynArray<ScriptVariable>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00703480,not-needed,"ScriptVariableTable::~ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x00703a00,replaced,ScriptVarTable::CreateVariable: typed local maps on the object made on first set.
 0x00703d80,not-needed,"ScriptVariableTable::ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007048d0,replaced,"ScriptVariableTable::DefineSaveStruct: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00704ba0,replaced,"ScriptVariableTable::WriteToSaveFixedList: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
@@ -9129,6 +9201,7 @@ gog,decision,note
 0x007425a0,replaced,"Commands::DefaultStart answers whether the object exists and adds no sub-action: a start that adds none ends the command with success (World::start_next, `starts_empty`)."
 0x00742ce0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCommandController::CCommandController)
 0x00742cf0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCommandController::`scalar deleting destructor')
+0x00745230,not-needed,"Core::ListRemoveValue<unsigned int>: std::list::remove, Vec::retain."
 0x00745a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00745ae0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CurrentActionQueue::CurrentActionQueue)
 0x00745ba0,not-needed,C++ destructor: Rust drops the value. (CommandPool::~CommandPool)
@@ -9141,6 +9214,8 @@ gog,decision,note
 0x00747b40,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 0x00747b50,replaced,"SetGender stores 1 to 3 and any other value as 1. The gender is the creature's ""gender"" state (world/creature.rs, 0x0065A470) and DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) takes it as the template gives it; the clamp to 1 is not in the core (reported to lib-agent: out-of-range gender)."
 0x00747b70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00747b80,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
+0x00747b90,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x00747ba0,replaced,"SetMorphName cuts the head morph's name at its first ""."" (DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) names the morph from the template's HeadMorph)."
 0x00747cf0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 0x00747d30,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
@@ -9196,9 +9271,15 @@ gog,decision,note
 0x0074ab40,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
 0x0074b010,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
 0x0074b7e0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x0074bb70,replaced,CCPlaceable::OnPositionChanged: CCObject::OnPositionChanged plus UpdateRoom; a placeable's room is found from its place where asked (world/rooms.rs).
+0x0074bb90,not-needed,CCPlaceable::ReleaseAnimationState: releases the animation holder's state and clears +0x6D4; Bevy's animation players are dropped with the entity.
 0x0074be60,not-needed,InventoryClosedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0074bea0,not-needed,CCPlaceable::StaticClassInfo: class registration and run-time class info; Rust types.
 0x0074bf00,replaced,"ECBase::ECStaticArray<Math::Vector4f>::ECStaticArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0074bf90,replaced,"ECBase::ECStaticArray<Math::Vector4f>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0074bfb0,replaced,CCPlaceable::LoadTemplate: the .utp read by DAOLib and applied by world/area.rs when the placeable is made.
+0x0074cc30,replaced,"CCPlaceable::GetBodyBagPersonalSpace: the creature's PerSpace by the appearance the bag kept, in paragon_core::doors::body_bag_radius (used by world/doors.rs use_spot)."
+0x0074cfa0,replaced,CCPlaceable::FindItemByTag: Backpack::FindByTag over the placeable's inventory; items by tag are found by the script functions' item arms (items/).
 0x0074d3b0,not-needed,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0074d3e0,not-needed,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0074d3f0,replaced,SmartData::IndexedPointerMemberLookup<ItemRepository>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -9207,20 +9288,34 @@ gog,decision,note
 0x0074d510,replaced,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0074d530,replaced,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0074d560,not-needed,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x00750ce0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCPlaceable::CCPlaceable)
+0x0074e990,not-needed,CCPlaceable::RegisterHandler_DisplayFloatyMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x0074ea10,not-needed,CCPlaceable::RegisterHandler_InventoryClosedMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x0074fbc0,replaced,"CCPlaceable::SnapToCurrentState: SetPlaceableState(state, instant): the first look of a drawn placeable shows its state's idle at once (world/doors.rs placeable_looks)."
+0x0074fdb0,not-needed,CCPlaceable::RegisterHandler_AcquireItemMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
+0x007500e0,replaced,CCPlaceable::LoadWalkPatches: the .pwk of <model>_<n> read by DAOLib and stamped by world/doors.rs patches_of.
+0x00750ae0,not-needed,CCPlaceable::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
+0x00750ce0,replaced,"CCPlaceable::CCPlaceable: the defaults are placeables::init_fields (InitFields 0x0074EA90, listed there against the constructor, read 2026-11-06); the rest is not read by Paragon."
+0x00750eb0,not-needed,CCPlaceable::GetClassInfo: class registration and run-time class info; Rust types.
+0x00750ef0,not-needed,CCPlaceable::GetLocString_0x590: field accessor.
+0x00750f00,not-needed,CCPlaceable::SetLocString_0x590: field accessor.
 0x00750fb0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ItemPossessor::`scalar deleting destructor')
-0x00751070,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{112}')
-0x00751080,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{52}')
-0x00751090,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{24}')
-0x007510a0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{56}')
-0x007510b0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{32}')
-0x007510c0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCPlaceable::`scalar deleting destructor'`adjustor{1088}')
+0x00751070,not-needed,CCPlaceable::scalar deleting destructor'adjustor{112}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00751080,not-needed,CCPlaceable::scalar deleting destructor'adjustor{52}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00751090,not-needed,CCPlaceable::scalar deleting destructor'adjustor{24}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x007510a0,not-needed,CCPlaceable::scalar deleting destructor'adjustor{56}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x007510b0,not-needed,CCPlaceable::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x007510c0,not-needed,CCPlaceable::scalar deleting destructor'adjustor{1088}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x007510d0,not-needed,"SmartData::Attribute::Get`adjustor{568}': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007510e0,not-needed,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::ExternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00751110,not-needed,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x00751160,not-needed,C++ destructor: Rust drops the value. (CCPlaceable::~CCPlaceable)
+0x00751140,not-needed,CCPlaceable::RegisterClass: class registration and run-time class info; Rust types.
+0x00751160,not-needed,CCPlaceable::~CCPlaceable: destructor; Rust's Drop.
 0x007515d0,not-needed,`CCObject::CCObject_copy`: a copy constructor (the renderer's clones).
-0x00752110,not-needed,C++ copy constructor: Rust Clone. (CCPlaceable::CCPlaceable_copy)
+0x00751fb0,replaced,CCPlaceable::OnModelReady: the placeable's model drawn at its place (world/level.rs draw_placeable) with its state's idle (doors.rs); top height as GetModelTopHeight (objects/placeables.rs).
+0x007520e0,not-needed,CCPlaceable::OnModelReadyCallback: looks the placeable up by id and calls OnModelReady; the model load is Bevy's asset task.
+0x00752110,not-needed,CCPlaceable::CCPlaceable_copy: copy constructor for the clone; objects are not cloned.
+0x00752850,not-needed,CCPlaceable::CloneObject: copy constructor allocation; objects are not cloned.
+0x007528c0,not-needed,CCPlaceable::Clone: copy construction or clone of an engine object; Rust derives Clone where it is needed.
 0x00752b10,replaced,CCItem::SetBaseItem: Sets the base item row and refreshes the object; Paragon's ItemData.base_item is set once when the item is made from its template (items/inventory.rs make_item).
 0x00752b80,not-needed,`CCObject::ReleaseAnimation`: releases the animation set: the host's.
 0x00752bd0,replaced,"CCItem::SetUnique: Setter of the Unique attribute (+0x610), called by the template load; ItemData.unique (items.rs, ItemData::of)."
@@ -9271,17 +9366,32 @@ gog,decision,note
 0x0075b920,not-needed,C++ scalar deleting destructor: Rust drops the value. (Ability::`scalar deleting destructor')
 0x0075b940,not-needed,"AbilityGUIInfo::AbilityGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0075bbf0,not-needed,"AbilityGUIInfo::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x0075bc10,replaced,"Journal::GetStoryPlotResRef: Interface::story_plot, compared by Functions::story_text (world/plots.rs)."
 0x0075bd30,replaced,"LocalisedString::ReadGFF4: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0075be70,replaced,"LocalisedString::ReadGFF4: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0075c160,replaced,"Gff4::StructReader::GetLocalisedString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0075c1b0,replaced,"Plots::GetPlotStruct: PlotData, read whole by DAOLib's plot reader through the host (Data::plot)."
 0x0075c250,replaced,Plot field getters: PlotData over the host's reading of the .plo.
+0x0075c330,replaced,Plots::GetFlagAssistStruct: PlotFlagData::assists.
+0x0075c390,replaced,Plots::GetPlotGuid: PlotData::guid.
+0x0075c3e0,replaced,Plots::GetPlotTemplateResRef: PlotData::resref.
 0x0075c430,replaced,Plot field getters: PlotData over the host's reading of the .plo.
+0x0075c4c0,replaced,Plots::GetPlotScript: PlotData::script.
+0x0075c560,replaced,Plots::GetPlotPriority: PlotData::priority.
+0x0075c5b0,replaced,Plots::GetPlotAllowPausing: PlotData::allow_pausing.
+0x0075c600,replaced,Plots::GetFlagName: PlotFlagData::name.
+0x0075c660,replaced,Plots::GetFlagReward: PlotFlagData::reward.
+0x0075c6c0,replaced,"Plots::GetFlagAreaLocationTag: PlotFlagData::assists (the area's location tags are the assist tags, plots.rs)."
+0x0075c830,replaced,"Plots::GetFlagOfferID: the job offer a flag opens; the chanter board's offers are read from jobboardplots (chanters.rs), not by flag."
+0x0075c920,replaced,Plots::GetFlagAssistCount: PlotFlagData::assists.len().
 0x0075c980,replaced,Plot field getters: PlotData over the host's reading of the .plo.
+0x0075ca20,replaced,"Plots::GetFlagAssistAdvancesPlot: the assist's advances flag, PlotFlagData::assists."
 0x0075ca80,replaced,Plot field getters: PlotData over the host's reading of the .plo.
 0x0075d700,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x0075dac0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotManager::PlotManager)
-0x0075e9f0,not-needed,C++ destructor: Rust drops the value. (PlotManager::~PlotManager)
-0x007607f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PartyFollow::PartyFollow)
+0x0075dac0,not-needed,PlotManager::PlotManager: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x0075e9f0,not-needed,PlotManager::~PlotManager: destructor; Rust's Drop.
+0x0075f520,replaced,"PlotManager::GetFlagJournalText: PlotFlagData::journal of the plot's flag (the host's plot reader), looked up in plots.rs."
+0x007607f0,not-needed,PartyFollow::PartyFollow: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x00761170,not-needed,"ItemLocation::ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00761190,not-needed,"ItemLocation::~ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007611e0,replaced,ItemLocation::CanRemoveChecked: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.
@@ -10319,6 +10429,7 @@ gog,decision,note
 0x00795af0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertyDerived::`scalar deleting destructor'`adjustor{60}')
 0x00795b00,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertySimple::`scalar deleting destructor'`adjustor{60}')
 0x00795b10,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertySimple::`scalar deleting destructor')
+0x00795b40,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x00795b70,not-needed,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertyDerived::`scalar deleting destructor')
 0x00796940,replaced,"ECBase::ECDynArray<CreatureProperty *>::DeleteAllVirtual: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00796a50,not-needed,C++ destructor: Rust drops the value. (CreatureProperties::~CreatureProperties)
@@ -10416,6 +10527,7 @@ gog,decision,note
 0x0079c140,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
 0x0079c1b0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
 0x0079c1f0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079c2d0,not-needed,"Math::Clamp(value, maximum, minimum): f32::clamp (the exe lets the minimum win on a reversed pair; no caller passes one)."
 0x0079c330,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CreatureProperty::CreatureProperty)
 0x0079c560,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (DerivedFunctionality::DerivedFunctionality)
 0x0079c580,not-needed,C++ copy constructor: Rust Clone. (DerivedFunctionality::DerivedFunctionality_copy)
@@ -11083,10 +11195,10 @@ gog,decision,note
 0x007fd7b0,replaced,"Messages::RegisterText<LoadSeededCharactersMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007fd870,replaced,"Messages::RegisterText<UpdatePaperDollFromSeededCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x00802220,replaced,"WStringVector_DefaultConstruct: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
-0x0080d030,not-needed,C++ destructor: Rust drops the value. (PlotItems::~PlotItems)
-0x0080d070,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotItems::`scalar deleting destructor'`adjustor{72}')
-0x0080d080,not-needed,C++ scalar deleting destructor: Rust drops the value. (PlotItems::`scalar deleting destructor')
-0x0080d0a0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (PlotItems::PlotItems)
+0x0080d030,not-needed,PlotItems::~PlotItems: destructor; Rust's Drop.
+0x0080d070,not-needed,PlotItems::scalar deleting destructor'adjustor{72}': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x0080d080,not-needed,PlotItems::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x0080d0a0,not-needed,PlotItems::PlotItems: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0080d1b0,not-needed,C++ destructor: Rust drops the value. (Backpack::~Backpack)
 0x0080d1f0,not-needed,C++ scalar deleting destructor: Rust drops the value. (Backpack::`scalar deleting destructor'`adjustor{72}')
 0x0080d200,not-needed,C++ scalar deleting destructor: Rust drops the value. (Backpack::`scalar deleting destructor')
@@ -12849,11 +12961,15 @@ gog,decision,note
 0x00a29ee0,replaced,"ResRef::ToString: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a29f30,replaced,"ResRef::GetBuffer: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a29f40,replaced,"ResRef::ToCString: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
+0x00a29f70,not-needed,CResRef::GetLength: Rust strings carry their length.
+0x00a29f90,not-needed,CResRef::IsNotEqualNoCase: eq_ignore_ascii_case on strings.
 0x00a29fe0,replaced,CResRef::Equals: A resource name is a lower-cased Rust string; DAOLib resolves it.
 0x00a2a090,replaced,CResRef::CopyLowered: A resource name is a lower-cased Rust string; DAOLib resolves it.
 0x00a2a0d0,replaced,CResRef::SetFromCString: A resource name is a lower-cased Rust string; DAOLib resolves it.
 0x00a2a140,replaced,CResRef::SetFromWideCString: A resource name is a lower-cased Rust string; DAOLib resolves it.
 0x00a2a1c0,replaced,CResRef::FromCString: A resource name is a lower-cased Rust string; DAOLib resolves it.
+0x00a2a1e0,not-needed,CResRef::FromWideCString: Rust strings.
+0x00a2a200,not-needed,CResRef::IsNotEqual: string inequality.
 0x00a2a220,replaced,CResRef::SetFromWString: A resource name is a lower-cased Rust string; DAOLib resolves it.
 0x00a2a2d0,replaced,CResRef::EqualsWString: A resource name is a lower-cased Rust string; DAOLib resolves it.
 0x00a2a3d0,replaced,"CResRef::NotEqualsWString: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
@@ -12877,10 +12993,18 @@ gog,decision,note
 0x00a2c510,not-needed,Math::BoxVolume: volume helpers for the physics/budget estimates; not used by anything Paragon draws
 0x00a2c530,not-needed,Math::CapsuleVolume: volume helpers for the physics/budget estimates; not used by anything Paragon draws
 0x00a2c5a0,not-needed,"SoundOcclusionCache::SoundOcclusionCache: Container, registry or hash helper; Rust's std collections replace it."
-0x00a2cb70,not-needed,C++ destructor: Rust drops the value. (CRules::~CRules)
-0x00a2cda0,not-needed,C++ destructor: Rust drops the value. (PooledList::~PooledList)
-0x00a2cdc0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CRules::CRules)
-0x00a2ce50,not-needed,C++ scalar deleting destructor: Rust drops the value. (CRules::`scalar deleting destructor')
+0x00a2cb60,not-needed,CRules::PurgeUnused: frees unused placeable state tables from the cache; the host's tables are kept by Arc.
+0x00a2cb70,not-needed,CRules::~CRules: destructor; Rust's Drop.
+0x00a2cbc0,not-needed,CRules::Load: creates the GdaStore and loads the environment tables; the install's tables are read on demand by InstallData.
+0x00a2cc40,replaced,CRules::GetString: Data::m2da_string; no table answers none.
+0x00a2cc80,replaced,CRules::GetFloat: Data::m2da_float; no table answers none.
+0x00a2ccc0,replaced,CRules::GetInt: Data::m2da_int; no table answers none.
+0x00a2cd00,replaced,"CRules::GetBool: Data::m2da_int read as non-zero (core commands/queue.rs respects_hold_position, 0x007420F0, is one); no table is false."
+0x00a2cd40,replaced,CRules::FindRow: Data::m2da_row_id; no table answers none.
+0x00a2cda0,not-needed,PooledList::~PooledList: destructor; Rust's Drop.
+0x00a2cdc0,not-needed,CRules::CRules: constructor.
+0x00a2ce50,not-needed,CRules::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
+0x00a2ce70,not-needed,CRules::Load (second copy): the same.
 0x00a2da80,replaced,"ECBase::ECDynArray<char>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00a2dab0,replaced,"ECBase::ECDynArray<std::wstring*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00a2dae0,replaced,"ECBase::ECDynArray<std::wstring*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
@@ -13103,7 +13227,9 @@ gog,decision,note
 0x00a3bb90,not-needed,"AIEventList::StepForward: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00a3bba0,not-needed,"AIEventList::RemoveNode: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00a3bbb0,not-needed,"PlaceableStateTable::PlaceableStateTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
-0x00a3bf90,not-needed,C++ destructor: Rust drops the value. (PlaceableStateTableCache::~PlaceableStateTableCache)
+0x00a3be40,replaced,PlaceableStateTableCache::Acquire: the state tables are read by name on demand (InstallData::placeable_state) and cached by the install index.
+0x00a3bf20,not-needed,PlaceableStateTableCache::PurgeUnused: frees tables with no users; the host's tables are Arc-owned.
+0x00a3bf90,not-needed,PlaceableStateTableCache::~PlaceableStateTableCache: destructor; Rust's Drop.
 0x00a3c9e0,replaced,PhysX 5: PxGeometryQuery::computeGeomBounds / PxShape::getGeometry (point sampling is the game's own maths); render/vfx/emitter/birth.rs shape sampling; Collision::prop_nodes for the shapes
 0x00a3ca10,replaced,PhysX 5: PxGeometryQuery::computeGeomBounds / PxShape::getGeometry (point sampling is the game's own maths); render/vfx/emitter/birth.rs shape sampling; Collision::prop_nodes for the shapes
 0x00a3caf0,replaced,PhysX 5: PxGeometryQuery::computeGeomBounds / PxShape::getGeometry (point sampling is the game's own maths); render/vfx/emitter/birth.rs shape sampling; Collision::prop_nodes for the shapes
@@ -13250,8 +13376,14 @@ gog,decision,note
 0x00a575f0,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a57610,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a57680,replaced,"the area's .wnd is read by core (daolib_sys wind_read for the baker's nine numbers, wind_cloth_read for the cloth's block); the exe's LoadWnd also fills its own CSpeedTreeWind, whose consumer here is only the cloth's first sample (render/cloth.rs, SampleWorldWind 0x005865F0, read once: the interval is 10000 s)"
-0x00a58230,not-needed,C++ destructor: Rust drops the value. (CGameObject::~CGameObject)
-0x00a58240,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CGameObject::CGameObject)
+0x00a57f70,not-needed,CGameObject::GetDebugString: debug text only.
+0x00a580e0,replaced,CGameObjectArray::AddObject: WorldDatabase::AddObject is World::add; ids are the world's own.
+0x00a58120,replaced,CGameObjectArray::RemoveObject: WorldDatabase::FindObject and release; the world's object table owns objects.
+0x00a58190,replaced,CGameObjectArray::GetGameObject: World::get.
+0x00a581f0,replaced,CGameObject::IsOfTypeMask: bit (type - 1) of a mask over the object type; Paragon matches on ObjectType.
+0x00a58210,replaced,CGameObjectArray::RemoveObject (by id): the world's object table (World::remove).
+0x00a58230,not-needed,CGameObject::~CGameObject: destructor; Rust's Drop.
+0x00a58240,not-needed,CGameObject::CGameObject: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x00a58300,replaced,"Stub::GetAddress_0x48: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a58330,not-needed,"RimLoadedMessage::RimLoadedMessage_FromName: message object construction, copy or destruction; Rust ownership replaces it."
 0x00a58390,not-needed,"RimUnloadedMessage::RimUnloadedMessage_FromName: message object construction, copy or destruction; Rust ownership replaces it."
@@ -13504,6 +13636,8 @@ gog,decision,note
 0x00a6de80,not-needed,LeanController::LeanController: constructor of engine plumbing with no behaviour of its own (fields start empty or zero) (creature/lean.rs Lean::default is the same zero state)
 0x00a6dec0,not-needed,"LeanController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x00ace470,not-needed,"`dynamic initializer for 'g_plasmaGlobalCrit'': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
+0x00ad2180,not-needed,dynamic initializer for 'g_appearanceCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.
+0x00ad3370,not-needed,dynamic initializer for 'g_projectileCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.
 0x00ad3400,not-needed,`dynamic initializer for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad5260,not-needed,`dynamic atexit destructor for 'Eclipse::PlatformWin32::GetExecutableVersion::s_version'': Static destructor at exit: Rust statics.
 0x00ad5390,not-needed,"`dynamic atexit destructor for 'g_plasmaGlobalCrit'': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
@@ -13616,7 +13750,7 @@ gog,decision,note
 0x00ad7990,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::AppearanceSliderGroup*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad79b0,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<PlotItems>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad79c0,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<Backpack>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
-0x00ad7a20,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'g_appearanceCache'')
+0x00ad7a20,not-needed,dynamic atexit destructor for 'g_appearanceCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.
 0x00ad7a30,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ItemRepository>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad7ce0,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedMemberLookup<ECBase::ECDynArray<SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad8600,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<PartyTacticEntry*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -13626,7 +13760,7 @@ gog,decision,note
 0x00ad8770,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<MapTravelPoint*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad8780,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<MapLocation*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad87e0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CProjectile::SetWeaponTrailsActive::s_trailObjects'')
-0x00ad87f0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'g_projectileCache'')
+0x00ad87f0,not-needed,dynamic atexit destructor for 'g_projectileCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.
 0x00ad8800,not-needed,`dynamic atexit destructor for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8950,not-needed,AnimationManager_FindTree_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8960,not-needed,AnimationManager_FindAnimation_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
@@ -13649,234 +13783,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x004d4d40,not-needed,"Vector3::operator<<: writes a vector to a stream, debug text."
-0x004eadb0,not-needed,"Vector3::LengthSquared2D: x*x + y*y, inlined as Vec2::length_squared."
-0x0054f750,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x005b6ba0,replaced,"CRules::GetStringByRowId: Data::m2da_string (a missing table or a negative row answers none, as here)."
-0x00616bf0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x00616c20,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x0062af50,replaced,PartyData::DetachInstanceCooldown: the item abilities' cooldown link kept in party/item_abilities.rs.
-0x0062cf60,replaced,PartyData::RemoveAbility: party/item_abilities.rs removes an item instance with its quickslots.
-0x0062e460,not-needed,PartyData::PartyData: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x0062ea80,not-needed,PartyMemberRecord::PartyMemberRecord: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x0062eeb0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x0062ef80,not-needed,CCParty::StaticClassInfo: class registration and run-time class info; Rust types.
-0x0062f260,replaced,"CCParty::SetControlled: control is the selection's first (party::set_selection, party::controlled); the camera's focus follows control (camera/explore.rs, FocusCameraOnObject 0x00637220)."
-0x0062f390,replaced,CCParty::GetHero: World::hero().
-0x00630580,not-needed,PartyMemberApproval::PartyMemberApproval: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x00630760,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00630770,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00630780,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00630790,not-needed,PartyMemberApproval::~PartyMemberApproval: destructor; Rust's Drop.
-0x00630920,not-needed,CCParty::RegisterHandler_ToggleHoldPartyMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006309a0,not-needed,CCParty::RegisterHandler_HideAlertMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x00630a00,not-needed,CCParty::RegisterHandler_HideUberAlertMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x00630a60,not-needed,CCParty::RegisterHandler_ToggleRunWalkMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006315a0,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00631850,replaced,CCParty::IndexOfActiveMember: the position in PartyData::joined (party::members_in_order).
-0x00631890,replaced,"hash_map<uint,FollowerInfo>::count: the follower map's membership test, party::in_pool."
-0x00632bb0,replaced,"CCParty::GetFollowerFormationPositionForControlled: party::follow::would_be_location(world, o, party::controlled(world))."
-0x00634ea0,not-needed,"stdext::hash_map<unsigned int,FollowerInfo>::hash_map: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object)."
-0x006396b0,not-needed,CCParty::RegisterHandler_SelectNextCharacterMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x00639730,not-needed,CCParty::RegisterHandler_SelectPreviousCharacterMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006397b0,not-needed,CCParty::RegisterHandler_ToggleFullPartySelectMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x00639830,not-needed,CCParty::RegisterHandler_ApplyPartyPickerChangesMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x00639d30,not-needed,CCParty::GetClassInfo: class registration and run-time class info; Rust types.
-0x00639d40,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x00639f80,not-needed,CCParty::OnSelectionChanged: a this-adjusting thunk to the party's own OnSelectionChanged; the observers are Bevy systems reading the selection.
-0x0063a330,not-needed,CCParty::RegisterHandler_SelectPartyMemberIndexMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x0063ba30,not-needed,CCParty::RegisterClass: class registration and run-time class info; Rust types.
-0x0064dba0,replaced,Journal::SetStoryPlot: the store of SetStoryPlot's resref (functions.rs command 750): Interface::story_plot.
-0x006796e0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x00689b00,not-needed,CGameObject::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00692e00,not-needed,TutorialControl::StaticClassInfo: class registration and run-time class info; Rust types.
-0x00693390,not-needed,Tutorial::Tutorial: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x00693560,not-needed,Tutorial::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00693570,not-needed,Tutorial::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00693580,not-needed,Tutorial::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00693590,not-needed,Tutorial::~Tutorial: destructor; Rust's Drop.
-0x00693610,not-needed,Tutorial::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006938d0,not-needed,TutorialControl::RegisterHandler_ConsumeTutorialMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x00693950,not-needed,TutorialControl::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
-0x00693c30,not-needed,TutorialControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00693c40,not-needed,TutorialControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00693c50,not-needed,TutorialControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00693c60,not-needed,TutorialControl::GetClassInfo: class registration and run-time class info; Rust types.
-0x00693c70,not-needed,TutorialControl::RegisterClass: class registration and run-time class info; Rust types.
-0x00693d10,not-needed,TutorialControl::TutorialControl_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
-0x00693de0,not-needed,TutorialControl::~TutorialControl: destructor; Rust's Drop.
-0x00694180,not-needed,TutorialControl::Clone: copy construction or clone of an engine object; Rust derives Clone where it is needed.
-0x006941f0,not-needed,TutorialControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00699f70,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x0069e680,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x0069f650,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x0069f7e0,not-needed,StringPairEntry::operator=: a struct copy.
-0x006eaee0,not-needed,Journal::StaticClassInfo: class registration and run-time class info; Rust types.
-0x006eaf40,replaced,"Journal::SetStoryText: Interface::story_text, set by Functions::story_text from SetPlotFlag (world/plots.rs)."
-0x006eb4c0,replaced,"Journal::GetActivePlotName: the marked quest (Journal::marked, set_active_plot) and its entry's name."
-0x006eb520,replaced,"Journal::GetPlotGiverId: the plot givers are the objects flagged plot_giver (SetPlotGiver, objects/functions.rs), listed by interface/panels/map.rs."
-0x006eb570,replaced,"Journal::GetPlotDestinationObjectId: the destinations are Interface::plot_destinations by tag, resolved to objects by the map panel."
-0x006eb5c0,replaced,PlotGroup::AssignIdIfUnset: group ids are not kept; groups are named by resref.
-0x006ebb30,replaced,Journal::GetPlotGiverCount: the length of the map panel's plot-giver list.
-0x006ebb50,replaced,Journal::GetPlotDestinationCount: the length of the map panel's destination list.
-0x006ebd60,not-needed,JournalEntry::JournalEntry: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x006ec2f0,not-needed,JournalEntry::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ec300,not-needed,JournalEntry::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ec310,not-needed,JournalEntry::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ec320,not-needed,JournalEntry::~JournalEntry: destructor; Rust's Drop.
-0x006ec400,not-needed,JournalEntry::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ec420,not-needed,PlotGroup::PlotGroup: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x006ec6e0,not-needed,PlotGroup::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ec6f0,not-needed,PlotGroup::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ec700,not-needed,PlotGroup::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ec710,not-needed,PlotGroup::~PlotGroup: destructor; Rust's Drop.
-0x006ec7b0,not-needed,PlotGroup::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ec9b0,not-needed,PlotTip::PlotTip: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x006ecb70,not-needed,PlotTip::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ecb80,not-needed,PlotTip::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ecb90,not-needed,PlotTip::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ecba0,not-needed,PlotTip::~PlotTip: destructor; Rust's Drop.
-0x006ecc20,not-needed,PlotTip::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006ed380,not-needed,Journal::RegisterHandler_AcceptChantersQuestMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006ee550,not-needed,Journal::RegisterHandler_MarkAllCodexAsReadMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006ef340,not-needed,Journal::RegisterHandler_MarkCodexAsReadMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006f0680,not-needed,"Journal::MapTryFind<ECString,ECDynArray>: a hash-map lookup, std HashMap."
-0x006f13b0,replaced,Journal::FindGroup: Journal::groups searched case-insensitively (plots.rs journal_flag's top test).
-0x006f2b50,not-needed,CodexEntry::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f2b60,not-needed,CodexEntry::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f2b70,not-needed,CodexEntry::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f2b80,not-needed,CodexEntry::~CodexEntry: destructor; Rust's Drop.
-0x006f2c30,not-needed,CodexEntry::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f2d20,not-needed,CodexGroup::CodexGroup: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x006f2f80,not-needed,CodexGroup::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f2f90,not-needed,CodexGroup::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f2fa0,not-needed,CodexGroup::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f2fb0,not-needed,CodexGroup::~CodexGroup: destructor; Rust's Drop.
-0x006f4640,replaced,Journal::AddPlotGiver: the plot_giver flag SetPlotGiver sets on the object; the givers list is rebuilt from the flags.
-0x006f4680,replaced,Journal::RemovePlotGiver: the same flag cleared.
-0x006f4b20,not-needed,CodexGroup::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f4f30,not-needed,Journal::RegisterHandler_ClearChanterBoardMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006f4fb0,replaced,"Journal::HandleMessage_SetActiveQuestMessage: Journal::set_active_plot (world/plots.rs), called by the GUI's message."
-0x006f5d20,not-needed,Journal::RegisterHandler_SetActiveQuestMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006f6050,not-needed,Journal::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
-0x006f6090,replaced,"PlotDestinationMap::Insert: Interface::plot_destinations, a list of (tag, plot GUIDs) pushed in plots.rs set_plot_flag."
-0x006f6110,not-needed,Journal::RegisterClass: class registration and run-time class info; Rust types.
-0x006f6210,not-needed,PlotDestinationMap::PlotDestinationMap: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x006f62c0,not-needed,PlotDestinationMap::~PlotDestinationMap: destructor; Rust's Drop.
-0x006f6b00,not-needed,Journal::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f6b10,not-needed,Journal::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f6b20,not-needed,Journal::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f6b30,not-needed,Journal::GetClassInfo: class registration and run-time class info; Rust types.
-0x006f7070,not-needed,Journal::~Journal: destructor; Rust's Drop.
-0x006f82b0,not-needed,PlotDestinationMap::PlotDestinationMap_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
-0x006f8320,not-needed,Journal::Journal_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
-0x006f8510,not-needed,Journal::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006f8530,not-needed,Journal::Clone: copy construction or clone of an engine object; Rust derives Clone where it is needed.
-0x006fc3c0,not-needed,ArmyControl::StaticClassInfo: class registration and run-time class info; Rust types.
-0x006fc580,not-needed,ArmyInfo::~ArmyInfo: destructor; Rust's Drop.
-0x006fc650,not-needed,ArmyInfo::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006fc660,not-needed,ArmyInfo::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006fc670,not-needed,ArmyInfo::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006fc730,not-needed,ArmyControl::RegisterHandler_UsePlotActionMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x006fcad0,replaced,"ArmyControl::FindArmyInfoById: the plot actions are keyed by action id in PlotActions (world/objects/plot_actions.rs: states, counts, cooldowns, updated)."
-0x006fcbd0,not-needed,ArmyInfo::ArmyInfo: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x006fcf10,not-needed,ArmyInfo::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006fcf30,not-needed,ArmyControl::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
-0x006fd580,not-needed,ArmyControl::ArmyControl: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x006fd880,not-needed,ArmyControl::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006fd890,not-needed,ArmyControl::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006fd8a0,not-needed,ArmyControl::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006fd8b0,not-needed,ArmyControl::GetClassInfo: class registration and run-time class info; Rust types.
-0x006fd8c0,not-needed,ArmyControl::RegisterClass: class registration and run-time class info; Rust types.
-0x006fd960,not-needed,ArmyControl::ArmyControl_copy: copy construction or clone of an engine object; Rust derives Clone where it is needed.
-0x006fdf60,not-needed,ArmyControl::Clone: copy construction or clone of an engine object; Rust derives Clone where it is needed.
-0x006fdfd0,not-needed,ArmyControl::~ArmyControl: destructor; Rust's Drop.
-0x006fe1e0,not-needed,ArmyControl::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00703a00,replaced,ScriptVarTable::CreateVariable: typed local maps on the object made on first set.
-0x00745230,not-needed,"Core::ListRemoveValue<unsigned int>: std::list::remove, Vec::retain."
-0x00747b80,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x00747b90,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x0074bb70,replaced,CCPlaceable::OnPositionChanged: CCObject::OnPositionChanged plus UpdateRoom; a placeable's room is found from its place where asked (world/rooms.rs).
-0x0074bb90,not-needed,CCPlaceable::ReleaseAnimationState: releases the animation holder's state and clears +0x6D4; Bevy's animation players are dropped with the entity.
-0x0074bea0,not-needed,CCPlaceable::StaticClassInfo: class registration and run-time class info; Rust types.
-0x0074bfb0,replaced,CCPlaceable::LoadTemplate: the .utp read by DAOLib and applied by world/area.rs when the placeable is made.
-0x0074cc30,replaced,"CCPlaceable::GetBodyBagPersonalSpace: the creature's PerSpace by the appearance the bag kept, in paragon_core::doors::body_bag_radius (used by world/doors.rs use_spot)."
-0x0074cfa0,replaced,CCPlaceable::FindItemByTag: Backpack::FindByTag over the placeable's inventory; items by tag are found by the script functions' item arms (items/).
-0x0074e990,not-needed,CCPlaceable::RegisterHandler_DisplayFloatyMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x0074ea10,not-needed,CCPlaceable::RegisterHandler_InventoryClosedMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x0074fbc0,replaced,"CCPlaceable::SnapToCurrentState: SetPlaceableState(state, instant): the first look of a drawn placeable shows its state's idle at once (world/doors.rs placeable_looks)."
-0x0074fdb0,not-needed,CCPlaceable::RegisterHandler_AcquireItemMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-0x007500e0,replaced,CCPlaceable::LoadWalkPatches: the .pwk of <model>_<n> read by DAOLib and stamped by world/doors.rs patches_of.
-0x00750ae0,not-needed,CCPlaceable::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
-0x00750ce0,replaced,"CCPlaceable::CCPlaceable: the defaults are placeables::init_fields (InitFields 0x0074EA90, listed there against the constructor, read 2026-11-06); the rest is not read by Paragon."
-0x00750eb0,not-needed,CCPlaceable::GetClassInfo: class registration and run-time class info; Rust types.
-0x00750ef0,not-needed,CCPlaceable::GetLocString_0x590: field accessor.
-0x00750f00,not-needed,CCPlaceable::SetLocString_0x590: field accessor.
-0x00751070,not-needed,CCPlaceable::scalar deleting destructor'adjustor{112}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00751080,not-needed,CCPlaceable::scalar deleting destructor'adjustor{52}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00751090,not-needed,CCPlaceable::scalar deleting destructor'adjustor{24}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x007510a0,not-needed,CCPlaceable::scalar deleting destructor'adjustor{56}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x007510b0,not-needed,CCPlaceable::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x007510c0,not-needed,CCPlaceable::scalar deleting destructor'adjustor{1088}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00751140,not-needed,CCPlaceable::RegisterClass: class registration and run-time class info; Rust types.
-0x00751160,not-needed,CCPlaceable::~CCPlaceable: destructor; Rust's Drop.
-0x00751fb0,replaced,CCPlaceable::OnModelReady: the placeable's model drawn at its place (world/level.rs draw_placeable) with its state's idle (doors.rs); top height as GetModelTopHeight (objects/placeables.rs).
-0x007520e0,not-needed,CCPlaceable::OnModelReadyCallback: looks the placeable up by id and calls OnModelReady; the model load is Bevy's asset task.
-0x00752110,not-needed,CCPlaceable::CCPlaceable_copy: copy constructor for the clone; objects are not cloned.
-0x00752850,not-needed,CCPlaceable::CloneObject: copy constructor allocation; objects are not cloned.
-0x007528c0,not-needed,CCPlaceable::Clone: copy construction or clone of an engine object; Rust derives Clone where it is needed.
-0x0075bc10,replaced,"Journal::GetStoryPlotResRef: Interface::story_plot, compared by Functions::story_text (world/plots.rs)."
-0x0075c1b0,replaced,"Plots::GetPlotStruct: PlotData, read whole by DAOLib's plot reader through the host (Data::plot)."
-0x0075c330,replaced,Plots::GetFlagAssistStruct: PlotFlagData::assists.
-0x0075c390,replaced,Plots::GetPlotGuid: PlotData::guid.
-0x0075c3e0,replaced,Plots::GetPlotTemplateResRef: PlotData::resref.
-0x0075c4c0,replaced,Plots::GetPlotScript: PlotData::script.
-0x0075c560,replaced,Plots::GetPlotPriority: PlotData::priority.
-0x0075c5b0,replaced,Plots::GetPlotAllowPausing: PlotData::allow_pausing.
-0x0075c600,replaced,Plots::GetFlagName: PlotFlagData::name.
-0x0075c660,replaced,Plots::GetFlagReward: PlotFlagData::reward.
-0x0075c6c0,replaced,"Plots::GetFlagAreaLocationTag: PlotFlagData::assists (the area's location tags are the assist tags, plots.rs)."
-0x0075c830,replaced,"Plots::GetFlagOfferID: the job offer a flag opens; the chanter board's offers are read from jobboardplots (chanters.rs), not by flag."
-0x0075c920,replaced,Plots::GetFlagAssistCount: PlotFlagData::assists.len().
-0x0075ca20,replaced,"Plots::GetFlagAssistAdvancesPlot: the assist's advances flag, PlotFlagData::assists."
-0x0075dac0,not-needed,PlotManager::PlotManager: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x0075e9f0,not-needed,PlotManager::~PlotManager: destructor; Rust's Drop.
-0x0075f520,replaced,"PlotManager::GetFlagJournalText: PlotFlagData::journal of the plot's flag (the host's plot reader), looked up in plots.rs."
-0x007607f0,not-needed,PartyFollow::PartyFollow: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x00795b40,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-0x0079c2d0,not-needed,"Math::Clamp(value, maximum, minimum): f32::clamp (the exe lets the minimum win on a reversed pair; no caller passes one)."
-0x0080d030,not-needed,PlotItems::~PlotItems: destructor; Rust's Drop.
-0x0080d070,not-needed,PlotItems::scalar deleting destructor'adjustor{72}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x0080d080,not-needed,PlotItems::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x0080d0a0,not-needed,PlotItems::PlotItems: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x00a29f70,not-needed,CResRef::GetLength: Rust strings carry their length.
-0x00a29f90,not-needed,CResRef::IsNotEqualNoCase: eq_ignore_ascii_case on strings.
-0x00a2a1e0,not-needed,CResRef::FromWideCString: Rust strings.
-0x00a2a200,not-needed,CResRef::IsNotEqual: string inequality.
-0x00a2cb60,not-needed,CRules::PurgeUnused: frees unused placeable state tables from the cache; the host's tables are kept by Arc.
-0x00a2cb70,not-needed,CRules::~CRules: destructor; Rust's Drop.
-0x00a2cbc0,not-needed,CRules::Load: creates the GdaStore and loads the environment tables; the install's tables are read on demand by InstallData.
-0x00a2cc40,replaced,CRules::GetString: Data::m2da_string; no table answers none.
-0x00a2cc80,replaced,CRules::GetFloat: Data::m2da_float; no table answers none.
-0x00a2ccc0,replaced,CRules::GetInt: Data::m2da_int; no table answers none.
-0x00a2cd00,replaced,"CRules::GetBool: Data::m2da_int read as non-zero (core commands/queue.rs respects_hold_position, 0x007420F0, is one); no table is false."
-0x00a2cd40,replaced,CRules::FindRow: Data::m2da_row_id; no table answers none.
-0x00a2cda0,not-needed,PooledList::~PooledList: destructor; Rust's Drop.
-0x00a2cdc0,not-needed,CRules::CRules: constructor.
-0x00a2ce50,not-needed,CRules::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x00a2ce70,not-needed,CRules::Load (second copy): the same.
-0x00a3be40,replaced,PlaceableStateTableCache::Acquire: the state tables are read by name on demand (InstallData::placeable_state) and cached by the install index.
-0x00a3bf20,not-needed,PlaceableStateTableCache::PurgeUnused: frees tables with no users; the host's tables are Arc-owned.
-0x00a3bf90,not-needed,PlaceableStateTableCache::~PlaceableStateTableCache: destructor; Rust's Drop.
-0x00a57f70,not-needed,CGameObject::GetDebugString: debug text only.
-0x00a580e0,replaced,CGameObjectArray::AddObject: WorldDatabase::AddObject is World::add; ids are the world's own.
-0x00a58120,replaced,CGameObjectArray::RemoveObject: WorldDatabase::FindObject and release; the world's object table owns objects.
-0x00a58190,replaced,CGameObjectArray::GetGameObject: World::get.
-0x00a581f0,replaced,CGameObject::IsOfTypeMask: bit (type - 1) of a mask over the object type; Paragon matches on ObjectType.
-0x00a58210,replaced,CGameObjectArray::RemoveObject (by id): the world's object table (World::remove).
-0x00a58230,not-needed,CGameObject::~CGameObject: destructor; Rust's Drop.
-0x00a58240,not-needed,CGameObject::CGameObject: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
-0x00ad2180,not-needed,dynamic initializer for 'g_appearanceCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.
-0x00ad3370,not-needed,dynamic initializer for 'g_projectileCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.
-0x00ad7a20,not-needed,dynamic atexit destructor for 'g_appearanceCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.
-0x00ad87f0,not-needed,dynamic atexit destructor for 'g_projectileCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.

@@ -702,4 +702,3 @@ fn queue_new_command(world: &mut World, object: u32, mut command: CommandData, b
         None => false,
     }
 }
-

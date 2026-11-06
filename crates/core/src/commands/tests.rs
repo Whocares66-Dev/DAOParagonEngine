@@ -1065,7 +1065,7 @@ fn hold_positions_holds_back_the_ai_moves_of_a_party_member_only() {
     w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, false);
     w.party_state.hold = false;
     assert!(!blocked(&w), "hold off");
-    }
+}
 
 /// Hold position (the party's HoldPositions) keeps a party member's own moves from going on, as the exe's move update
 /// answers -8 for them (`FilterMoveResult` 0x007A3190, `MoveBlockedByHoldPosition` 0x007A2AE0): the player's order and a
