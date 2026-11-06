@@ -7,8 +7,14 @@
 //! - The camera has two presets (UpdateCamera, 0x007B38A0): 0, the whole body, for every page but the appearance one, and 1,
 //!   the head, for that page (`Paperdoll.SetCameraPreset`). Vertical field of view 45 degrees, looking along -y and 10 degrees
 //!   down. Preset 0 is 2.52 m from the figure's middle (1.9 m high) and 0.7 m to the right of it, so the figure stands left of
-//!   the middle (the panel is on the right); preset 1 is the head bone's place and (-0.19, +0.640, +0.063). Switching blends
-//!   linearly over 4 (seconds, inferred). The first is set at once.
+//!   the middle (the panel is on the right); preset 1 is the head bone's place and (-0.19, +0.640, +0.063). The first is set
+//!   at once; a switch is the paperdoll's own blend, not the rig's eased one (`PaperdollCamera`): UpdateCamera gives the rig
+//!   its place and orientation with 0 seconds, and `Update` (0x007B4BB0) moves the current place to the target each frame
+//!   by `Vector3::Lerp` and `Quaternion::Slerp` at the fraction elapsed / (`cameraBlendExtraSeconds` + 4.0), the extra being
+//!   0 (0x00C38AEC, read twice, never written), into 0x170/0x1A0, which it hands to `CameraRig::SetPosition` and
+//!   `SetOrientation` (0 seconds each, `paragon_core::camera_rig::Rig`). The lerp is from the current place, not the start,
+//!   so the camera speeds up (its own curve, kept), and past 4 s it snaps to the target. In the head preset the drag's second
+//!   number pitches the camera about the head (0x007B2430).
 //! - The figure is a creature of its own (tag "paperdoll"), made as the hero's looks stand (race, gender, class and
 //!   background rebuild it whole: the scripts' events change the hero, `character::hero_look` reads it), at the waypoint
 //!   `char_chargen`. Its turn at first is `Quaternion::FromYawPitchRoll` (0x004EE200: about +z, then +x, then +y, each
@@ -45,8 +51,11 @@ const SHIFT: f32 = 0.7;
 const HEAD_BACK: f32 = 0.65;
 const HEAD_RIGHT: f32 = 0.19;
 const HEAD_UP: f32 = -0.05;
-/// A switch of preset blends over this many seconds.
+/// A switch of preset blends over `cameraBlendExtraSeconds` (0x00C38AEC: 0, never written) + 4.0 seconds (0x007B4BB0).
 const BLEND: f32 = 4.0;
+/// The camera's pitch limits in the drag, degrees (0x007B2430).
+const PITCH_MIN: f32 = -60.0;
+const PITCH_MAX: f32 = 10.0;
 /// The turn buttons' speed, degrees a second, and a drag's degrees per pixel of the movie.
 const TURN_SPEED: f32 = 25.0;
 const DRAG: f32 = 0.8;
@@ -61,17 +70,159 @@ pub fn first_turn(waypoint: Quat) -> Quat {
     Quat::from_euler(EulerRot::ZXY, yaw, pitch, roll)
 }
 
+/// The camera's orientation for a pitch (degrees): yaw 180 about z, then the pitch about x (`yawDegrees` 0xC0FD84,
+/// `pitchDegrees` 0xC0FD80; `Quaternion::FromYawPitchRoll` 0x004EE200). It looks along (0, -cos, sin) in the game's frame.
+fn camera_orientation(pitch: f32) -> Quat {
+    Quat::from_rotation_z(180f32.to_radians()) * Quat::from_rotation_x(pitch.to_radians())
+}
+
+/// What `UpdateCamera` (0x007B38A0) works out for a preset: the place and the orientation the camera is going to
+/// (this+0x180, 0x1B0), and the point it turns about in the drag (this+0x190: the head's place in preset 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Target {
+    place: Vec3,
+    orientation: Quat,
+    pivot: Vec3,
+}
+
+/// The targets of a preset (`UpdateCamera`): preset 0 is the figure's middle (half `HEIGHT` up) drawn back by the distance that
+/// fits the height (`FIT` over the fit, from the field of view) and shifted `SHIFT` to the right; preset 1 is the head's
+/// place, `HEAD_UP` up, `HEAD_BACK` back and `HEAD_RIGHT` to the right. The pitch is `PITCH` at each call.
+fn target_of(mark: Vec3, preset: u8, head: Option<Vec3>) -> Target {
+    let orientation = camera_orientation(PITCH);
+    let forward = orientation * Vec3::Y;
+    let right = orientation * Vec3::X;
+    if preset == 0 {
+        let middle = mark + Vec3::Z * (HEIGHT / 2.0);
+        let distance = FIT * (HEIGHT / 2.0) / (FOV.to_radians() / 2.0).tan();
+        Target {
+            place: middle - forward * distance + right * SHIFT,
+            orientation,
+            pivot: middle,
+        }
+    } else {
+        let head = head.unwrap_or(mark + Vec3::Z * 1.6);
+        Target {
+            place: head + Vec3::Z * HEAD_UP - forward * HEAD_BACK + right * HEAD_RIGHT,
+            orientation,
+            pivot: head,
+        }
+    }
+}
+
+/// The paperdoll's camera: the rig (`CameraRig`, DAOLib core's `camera_rig`) given the place and orientation the paperdoll
+/// computes, and the paperdoll's own blend of them (GUIPaperdoll's fields +0x170/+0x1A0 current, +0x180/+0x1B0 target,
+/// +0x1C0 blending, +0x1C8 seconds, +0x164 pitch).
+#[derive(Clone, Debug, Default)]
+struct PaperdollCamera {
+    rig: paragon_core::camera_rig::Rig,
+    /// The current place and orientation (what the paperdoll hands to the rig), once the first `UpdateCamera` has run.
+    current: Option<(Vec3, Quat)>,
+    target: Option<Target>,
+    /// The seconds of the blend under way (None: not blending).
+    blending: Option<f32>,
+    /// The camera's pitch (degrees), `PITCH` at each `UpdateCamera`.
+    pitch: f32,
+}
+
+impl PaperdollCamera {
+    /// The rig is given a place and an orientation at once, as the paperdoll does (`SetPosition`, `SetOrientation` with 0 seconds).
+    fn put(&mut self, place: Vec3, orientation: Quat) {
+        self.rig.set_position([place.x, place.y, place.z, 0.0], 0.0, 0);
+        let q = orientation;
+        self.rig.set_orientation(
+            paragon_core::animation::quat::Quat::from_xyzw(q.x, q.y, q.z, q.w),
+            0.0,
+            true,
+        );
+    }
+
+    /// The place the rig holds, and the direction it looks along, in the game's frame.
+    fn view(&self) -> (Vec3, Vec3) {
+        let (p, q) = (self.rig.place, self.rig.orientation);
+        let forward = Quat::from_xyzw(q.x, q.y, q.z, q.w) * Vec3::Y;
+        (Vec3::new(p[0], p[1], p[2]), forward)
+    }
+
+    /// `UpdateCamera`'s end in the paperdoll's mode 1 (0x007B38A0): the field of view at once; the first call puts the camera
+    /// at its target, a later one begins the blend to it (the current place stays); the pitch is back at `PITCH`.
+    fn retarget(&mut self, target: Target) {
+        self.pitch = PITCH;
+        self.rig.set_fov(FOV, 0.0, 0);
+        self.target = Some(target);
+        if self.current.is_none() {
+            self.current = Some((target.place, target.orientation));
+            self.blending = None;
+            self.put(target.place, target.orientation);
+        } else {
+            self.blending = Some(0.0);
+        }
+    }
+
+    /// The first call's state again, as the creation screen opens.
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The blend's step (`Update`, 0x007B4BB0): nothing when the current place is within 1e-3 m of the target; else the seconds
+    /// gain `dt`, and up to `BLEND` the current place and orientation go to the fraction elapsed / `BLEND` of the way to the
+    /// target from where they are; past it they are the target and the blend ends.
+    fn update(&mut self, dt: f32) {
+        let (Some(target), Some(elapsed), Some((place, orientation))) = (self.target, self.blending, self.current)
+        else {
+            return;
+        };
+        if place.distance_squared(target.place) < 1e-6 {
+            return;
+        }
+        let elapsed = elapsed + dt;
+        let next = if elapsed <= BLEND {
+            let fraction = elapsed / BLEND;
+            self.blending = Some(elapsed);
+            (
+                place.lerp(target.place, fraction),
+                orientation.slerp(target.orientation, fraction),
+            )
+        } else {
+            self.blending = None;
+            (target.place, target.orientation)
+        };
+        self.current = Some(next);
+        self.put(next.0, next.1);
+    }
+
+    /// The drag's pitch (`HandleMessage_RotatePaperdollCamera`, 0x007B2430): a blend under way ends and the rig is given the
+    /// target; in the head preset (and only there) the pitch changes by `delta` degrees held between `PITCH_MIN` and
+    /// `PITCH_MAX`, and the current orientation turns by it about its own right, the current place about the head, and the
+    /// rig is given those.
+    fn rotate(&mut self, preset: u8, delta: f32) {
+        if self.blending.take().is_some() {
+            if let Some(target) = self.target {
+                self.put(target.place, target.orientation);
+            }
+        }
+        let (Some((place, orientation)), 1) = (self.current, preset) else {
+            return;
+        };
+        let delta = delta.clamp(PITCH_MIN - self.pitch, PITCH_MAX - self.pitch);
+        self.pitch += delta;
+        let turn = Quat::from_axis_angle((orientation * Vec3::X).normalize(), delta.to_radians());
+        let pivot = self.target.map_or(place, |t| t.pivot);
+        let next = (pivot + turn * (place - pivot), turn * orientation);
+        self.current = Some(next);
+        self.put(next.0, next.1);
+    }
+}
+
 /// The stage's state: the camera's preset and its blend, the figure's turn, its twitch.
 #[derive(Resource)]
 pub struct Stage {
     /// 0 the whole body, 1 the head (`Paperdoll.CameraMode`).
     pub preset: u8,
-    /// Where the camera is now (the game's frame), once it is placed.
-    placed: Option<Vec3>,
-    /// The blend under way: where it began and the seconds gone.
-    blend: Option<(Vec3, f32)>,
-    /// The preset the camera has been going to.
-    heading: u8,
+    /// The camera over the stage.
+    camera: PaperdollCamera,
+    /// `UpdateCamera` is due: a `Paperdoll.SetCameraPreset` came, or the screen has just opened.
+    recamera: bool,
     /// The figure's turn about the vertical by the buttons and the drag, degrees, after its first turn.
     pub yaw: f32,
     mark: Vec3,
@@ -90,9 +241,8 @@ impl Default for Stage {
     fn default() -> Self {
         Self {
             preset: 0,
-            placed: None,
-            blend: None,
-            heading: 0,
+            camera: PaperdollCamera::default(),
+            recamera: true,
             yaw: 0.0,
             mark: MARK,
             first: first_turn(MARK_TURN),
@@ -126,11 +276,19 @@ impl Stage {
         let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
         let numbers: Vec<f32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
         match name {
-            "SetCameraPreset" => self.preset = numbers.first().map_or(0.0, |n| *n) as u8,
+            "SetCameraPreset" => {
+                self.preset = numbers.first().map_or(0.0, |n| *n) as u8;
+                self.recamera = true;
+            }
             "RotatePaperdollLeft" => self.yaw -= TURN_SPEED * dt,
             "RotatePaperdollRight" => self.yaw += TURN_SPEED * dt,
             // The movie sends the mouse's change times -0.8; the engine turns by its negation about the vertical.
-            "RotatePaperdollCamera" => self.yaw += -numbers.first().copied().unwrap_or(0.0) * (DRAG / 0.8),
+            // Its second number is the camera's pitch in degrees (inferred: its sign, and that the movie sends one).
+            "RotatePaperdollCamera" => {
+                self.yaw += -numbers.first().copied().unwrap_or(0.0) * (DRAG / 0.8);
+                let pitch = numbers.get(1).copied().unwrap_or(0.0);
+                self.camera.rotate(self.preset, pitch);
+            }
             // The figure's portrait is made when the figure is (gui_portrait.rs); nothing to do.
             "UpdatePortrait" => {}
             _ => return false,
@@ -184,10 +342,9 @@ fn keep_figure(
     let open = open(&tree);
     if open && !stage.was_open {
         // Creation opens: the camera placed at once, the figure at its mark as the waypoint has it.
-        stage.placed = None;
-        stage.blend = None;
+        stage.camera.reset();
+        stage.recamera = true;
         stage.preset = 0;
-        stage.heading = 0;
         let waypoint = shown
             .0
             .as_ref()
@@ -332,7 +489,8 @@ fn tell_tree(
     tree.paperdoll.tint = *tint.get_or_insert_with(|| crate::ui::portrait::tint_of(&install.0, "paperdoll"));
 }
 
-/// The camera over the stage: the preset's place, blended from where it was when the preset changed.
+/// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the rig's
+/// place to the game camera.
 #[allow(clippy::too_many_arguments)]
 fn camera(
     time: Res<Time>,
@@ -347,62 +505,31 @@ fn camera(
     if !open(&tree) {
         return;
     }
-    let pitch = PITCH.to_radians();
-    // The camera looks along (0, -cos, -sin) in the game's frame (yaw 180, pitch -10), its right is -x.
-    let forward = Vec3::new(0.0, -pitch.cos(), pitch.sin());
-    let right = Vec3::NEG_X;
-    let mark = stage.mark;
-    let place = |preset: u8, head: Option<Vec3>| -> Vec3 {
-        if preset == 0 {
-            let fov = FOV.to_radians();
-            let distance = FIT * (HEIGHT / 2.0) / (fov / 2.0).tan();
-            Vec3::new(mark.x, mark.y, mark.z + HEIGHT / 2.0) - forward * distance + right * SHIFT
-        } else {
-            let head = head.unwrap_or(mark + Vec3::Z * 1.6);
-            head + Vec3::Z * HEAD_UP - forward * HEAD_BACK + right * HEAD_RIGHT
-        }
-    };
-    // The head bone's place in the game's frame (Bevy's (x, y, z) is the game's (x, z, -y)).
-    let head = figures.iter().find_map(|figure| {
-        children.iter_descendants(figure).find_map(|d| {
-            named
-                .get(d)
-                .ok()
-                .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("head"))
-                .map(|(_, t)| {
-                    let b = t.translation();
-                    Vec3::new(b.x, -b.z, b.y)
-                })
-        })
-    });
-    let wanted = place(stage.preset, head);
-    let now = match (stage.placed, stage.blend) {
-        (None, _) => wanted,
-        _ if stage.heading != stage.preset => {
-            // A new preset: the blend from where the camera is.
-            let from = stage.placed.unwrap_or(wanted);
-            stage.blend = Some((from, 0.0));
-            stage.heading = stage.preset;
-            from
-        }
-        (Some(_), Some((from, t))) => {
-            let t = t + time.delta_secs() / BLEND;
-            if t >= 1.0 || (from - wanted).length() < 1e-6 {
-                stage.blend = None;
-                wanted
-            } else {
-                stage.blend = Some((from, t));
-                from.lerp(wanted, t)
-            }
-        }
-        (Some(_), None) => wanted,
-    };
-    stage.placed = Some(now);
+    if stage.recamera {
+        stage.recamera = false;
+        // The head bone's place in the game's frame (Bevy's (x, y, z) is the game's (x, z, -y)).
+        let head = figures.iter().find_map(|figure| {
+            children.iter_descendants(figure).find_map(|d| {
+                named
+                    .get(d)
+                    .ok()
+                    .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("head"))
+                    .map(|(_, t)| {
+                        let b = t.translation();
+                        Vec3::new(b.x, -b.z, b.y)
+                    })
+            })
+        });
+        let target = target_of(stage.mark, stage.preset, head);
+        stage.camera.retarget(target);
+    }
+    stage.camera.update(time.delta_secs());
     if *rig == crate::camera::CameraRig::Creation {
+        let (place, forward) = stage.camera.view();
         pose.set(
-            Transform::from_translation(crate::coords::to_bevy(now))
+            Transform::from_translation(crate::coords::to_bevy(place))
                 .looking_to(crate::coords::to_bevy(forward), Vec3::Y),
-            FOV.to_radians(),
+            stage.camera.rig.fov.to_radians(),
         );
     }
 }
@@ -418,5 +545,85 @@ mod tests {
         let (yaw, _, _) = turn.to_euler(EulerRot::ZXY);
         assert!((yaw.to_degrees() + 0.5).abs() < 1e-3);
         assert!((turn * Vec3::Y).angle_between(Vec3::Y).to_degrees() < 1.1);
+    }
+
+    fn mark() -> Vec3 {
+        Vec3::new(1.0, 2.0, 0.5)
+    }
+
+    #[test]
+    fn the_body_preset_fits_the_figure_and_stands_it_left_of_the_middle() {
+        // UpdateCamera 0x007B38A0: 1.1 x half the height over tan(half the field of view), 0.7 to the right.
+        let t = target_of(mark(), 0, None);
+        let forward = t.orientation * Vec3::Y;
+        assert!((forward - Vec3::new(0.0, -PITCH.to_radians().cos(), PITCH.to_radians().sin())).length() < 1e-5);
+        let right = t.orientation * Vec3::X;
+        assert!((right - Vec3::NEG_X).length() < 1e-5);
+        let middle = mark() + Vec3::Z * 0.95;
+        let back = (middle + right * SHIFT - t.place).dot(forward);
+        assert!((back - 2.52).abs() < 0.01, "{back}");
+        assert_eq!(t.pivot, middle);
+    }
+
+    #[test]
+    fn the_head_preset_is_at_the_head_by_the_read_offsets() {
+        let head = Vec3::new(1.0, 2.0, 2.4);
+        let t = target_of(mark(), 1, Some(head));
+        let forward = t.orientation * Vec3::Y;
+        let right = t.orientation * Vec3::X;
+        let expect = head + Vec3::Z * -0.05 - forward * 0.65 + right * 0.19;
+        assert!((t.place - expect).length() < 1e-6);
+        assert_eq!(t.pivot, head);
+    }
+
+    #[test]
+    fn the_first_camera_is_put_at_once_and_a_later_one_blends_from_the_current_place() {
+        let mut cam = PaperdollCamera::default();
+        let body = target_of(mark(), 0, None);
+        cam.retarget(body);
+        assert_eq!(cam.view().0, body.place);
+        assert!((cam.rig.fov - FOV).abs() < 1e-6);
+        let head = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4)));
+        cam.retarget(head);
+        assert_eq!(cam.view().0, body.place, "a new preset leaves the camera where it is");
+        // Update 0x007B4BB0: the first step's fraction is dt / 4, from the current place.
+        cam.update(1.0);
+        let expect = body.place.lerp(head.place, 0.25);
+        assert!((cam.view().0 - expect).length() < 1e-5);
+        // The next step lerps from there at 2 / 4: faster than a lerp from the start would be.
+        cam.update(1.0);
+        let expect = expect.lerp(head.place, 0.5);
+        assert!((cam.view().0 - expect).length() < 1e-5);
+        // Past 4 seconds it is the target and the blend is over.
+        cam.update(2.5);
+        assert_eq!(cam.view().0, head.place);
+        assert!(cam.blending.is_none());
+    }
+
+    #[test]
+    fn a_drag_ends_a_blend_and_pitches_the_head_view_within_its_limits() {
+        let mut cam = PaperdollCamera::default();
+        cam.retarget(target_of(mark(), 0, None));
+        let head = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4)));
+        cam.retarget(head);
+        cam.update(1.0);
+        // In the body preset a drag only ends the blend.
+        let mut body = cam.clone();
+        body.rotate(0, 5.0);
+        assert!(body.blending.is_none());
+        assert_eq!(body.view().0, head.place);
+        cam.update(5.0);
+        // In the head preset the pitch is clamped to -60..10 from -10: 20 degrees up asks 10, 60 down asks -50.
+        cam.rotate(1, 20.0);
+        assert!((cam.pitch - 10.0).abs() < 1e-4);
+        cam.rotate(1, -100.0);
+        assert!((cam.pitch + 60.0).abs() < 1e-4);
+        // The camera turned about the head: its distance from it is as it was, and it looks 50 degrees further down.
+        let (place, forward) = cam.view();
+        assert!(((place - head.pivot).length() - (head.place - head.pivot).length()).abs() < 1e-3);
+        assert!((forward.z - (-60f32).to_radians().sin()).abs() < 1e-3, "{forward}");
+        // An UpdateCamera sets the pitch back.
+        cam.retarget(head);
+        assert_eq!(cam.pitch, PITCH);
     }
 }
