@@ -904,8 +904,10 @@ mod tests {
     /// The offset is in degrees and aims only with no target.
     #[test]
     fn the_look_at_offset_is_in_degrees_and_rests_without_a_target() {
-        let mut aim = Aim::default();
-        aim.mode = Mode::Automatic;
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
         aim.set_look_at_offset(30.0, 10.0);
         let (yaw, pitch, _) = aim.recompute().to_euler_zxy();
         assert!((yaw - 30f32.to_radians()).abs() < 1e-4 && (pitch - 10f32.to_radians()).abs() < 1e-4);
