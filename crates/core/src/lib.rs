@@ -126,6 +126,10 @@ pub use interface::levelup::{
     points as level_up_points,
 };
 pub use interface::panels;
+// The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.
+pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
+// CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
+// calls them.
 pub use interface::quickbar::{QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, set_quickslot};
 pub use interface::sound::SoundRequest;
 pub use interface::views;
@@ -177,6 +181,7 @@ pub use vm::list_scripts::list_scripts_of;
 pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::area as area_rules;
+pub use world::area_index;
 pub use world::creature::{
     DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, restore_immortal, set_immortal, set_sound_set, sound_set, state_key,
 };

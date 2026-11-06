@@ -22,7 +22,7 @@ pub(crate) mod worldmap;
 #[cfg(test)]
 mod tests;
 
-pub use game_mode::{FlyCam, GameMode, ModeSlots, MovieMode, fixed_camera_pose};
+pub use game_mode::{FlyCam, GameMode, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 use quickbar::Quickbar;
 use sound::SoundRequest;
 use std::collections::{HashMap, HashSet};

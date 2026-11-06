@@ -54,7 +54,7 @@ impl GeodesicSphere {
         let mut faces = FACES.to_vec();
         for _ in 0..levels {
             let mut cut = Vec::with_capacity(faces.len() * 4);
-            for t in faces.chunks_exact(3) {
+            for t in faces.as_chunks::<3>().0 {
                 sphere.subdivide(t[0], t[1], t[2], &mut cut);
             }
             faces = cut;
