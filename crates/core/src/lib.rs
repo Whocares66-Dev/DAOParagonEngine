@@ -15,6 +15,7 @@
 
 mod angle;
 pub use angle::wrap_degrees;
+pub mod ai_slice;
 pub mod approach;
 pub mod carry_out;
 pub mod cast;

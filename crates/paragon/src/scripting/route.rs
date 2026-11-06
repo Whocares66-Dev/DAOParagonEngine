@@ -273,11 +273,10 @@ pub(super) fn step_search(
             search.goal.truncate(),
         )
     });
-    let retarget = matches!(search.then, Then::Move { retarget: true, .. } | Then::Regoal);
     if !answer.due(search.calls) {
-        if !retarget {
-            body.walker.stop(true);
-        }
+        // The answer 4 returns 0 with the movement state as it was (0x007A9130 at the answer's branch; DAOLib
+        // dev/PATHFINDING.md): nothing stops the walker. A search's creature stands because its walk was dropped when the
+        // command began (DropWalk), not because each call stops it.
         body.performer.searching = Some(search);
         return;
     }

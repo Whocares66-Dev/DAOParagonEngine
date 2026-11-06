@@ -175,8 +175,18 @@ pub(crate) fn carry_out(
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
     mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
+    mut slice: Local<paragon_core::ai_slice::AiSlice>,
 ) {
     let now = creature_clock(&world);
+    // The creatures the world's pass updates this frame (World_Update 0x0064B010's time slice): a walk's path search
+    // takes one call of RequestPath per update of its creature.
+    let updating: std::collections::HashSet<u32> = {
+        let lists = paragon_core::ai_slice::level_lists(&world.0);
+        slice
+            .pass(&lists, |o| paragon_core::ai_slice::update_cost(&world.0, o), false)
+            .into_iter()
+            .collect()
+    };
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
@@ -333,6 +343,10 @@ pub(crate) fn carry_out(
         // ([`step_search`]). A door opened meanwhile (the use before it, whose USE the door's script answers at the next
         // update's event pass) is open to it (#259, #263).
         if performer.searching.is_some() {
+            // Not this frame's update of the creature: no call of RequestPath, the search waits as it stands.
+            if !updating.contains(&object.0) {
+                continue;
+            }
             let mut body = Body {
                 performer: &mut performer,
                 player: &mut player,
@@ -354,6 +368,9 @@ pub(crate) fn carry_out(
         }
         // A path the search is still making longer takes its next call's (the move update's RequestPath, once an update).
         if performer.growing.is_some() {
+            if !updating.contains(&object.0) {
+                continue;
+            }
             let mut body = Body {
                 performer: &mut performer,
                 player: &mut player,
