@@ -111,6 +111,10 @@ fn normalize_or(a: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
 fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     add(a, scale(sub(b, a), t))
 }
+/// The eases' sine curve at `s` in [0, 1] (`SineEaseVector` 0x0076EE60, `SineFade` 0x005CC4D0): (1 + sin(pi s - pi/2)) / 2.
+fn sine_ease(s: f32) -> f32 {
+    (1.0 + (PI * s - FRAC_PI_2).sin()) * 0.5
+}
 fn len2(a: [f32; 2]) -> f32 {
     a[0].hypot(a[1])
 }
@@ -293,6 +297,12 @@ pub struct Camera {
     /// The ease's place as last stepped (the controller's +0x160): where a new ease begins while one runs
     /// (`BeginFocusEase` 0x007707D0).
     pub eased_at: Option<[f32; 3]>,
+    /// The ease's height ramp (the controller's `FloatRamp` +0x190, begun with the ease by `BeginFocusEase` 0x007707D0): from
+    /// which height, how far through and how long; while it runs the pivot's height is its value, not [`Camera::height`]
+    /// (`GetPivotOffset` 0x0076F640).
+    pub height_ramp: Option<(f32, f32, f32)>,
+    /// The ramp's value as last stepped (+0x19C): where a new ramp begins while an ease runs.
+    pub ramped: f32,
     /// #151: the pull-in, metres from the orbit's place toward the pivot (+0x34), the release's speed (+0x38), and where the
     /// camera was last placed (+0x70).
     pub pull: f32,
@@ -328,6 +338,8 @@ impl Default for Camera {
             grab: None,
             easing: None,
             eased_at: None,
+            height_ramp: None,
+            ramped: 0.0,
             pull: 0.0,
             release: 0.0,
             placed: None,
@@ -466,6 +478,9 @@ impl Camera {
     /// behind the new creature, the old creature having been at `from` and the new at `live`. In the tactical view the pan
     /// becomes the focus less the new creature's place, so the view stays where it was; in the close view, within 15 m the
     /// pivot eases from the old creature over max(0.3, 0.6 (1 - d / 15)) s (`BeginFocusEase` 0x007707D0), beyond it cuts.
+    /// The pivot's height ramps with it over the same time (`FloatRamp::Begin` 0x0045E0C0 at +0x190): from the camera's
+    /// height (+0x2C), or with an ease running from the ramp's value (+0x19C), toward the camera's height as it eases.
+    /// With an ease running and the new creature beyond 15 m, the ease and its ramp stop; with none, nothing starts.
     pub fn target_switched(&mut self, from: [f32; 3], live: [f32; 3]) {
         if self.tactical()
             && let Some(focus) = self.focus
@@ -473,18 +488,43 @@ impl Camera {
             let off = sub(focus, live);
             self.pan = [off[0], off[1]];
             self.easing = None;
+            self.height_ramp = None;
         } else {
+            let running = self.easing.is_some();
             // With an ease running it starts from the eased place (+0x160), not the old creature (0x007707D0).
-            let from = self.eased_at.filter(|_| self.easing.is_some()).unwrap_or(from);
+            let from = self.eased_at.filter(|_| running).unwrap_or(from);
             let d = length(sub(from, live));
-            self.easing = (d < 15.0).then(|| (from, 0.0, (0.6 * (1.0 - d / 15.0)).max(0.3)));
+            if d <= 15.0 {
+                let length = (0.6 * (1.0 - d / 15.0)).max(0.3);
+                self.easing = Some((from, 0.0, length));
+                let start = if running { self.ramped } else { self.height };
+                self.height_ramp = Some((start, 0.0, length));
+                self.ramped = start;
+            } else {
+                self.easing = None;
+                self.height_ramp = None;
+            }
         }
     }
 
-    /// `SnapToTarget` (0x0076FCE0): the focus at the creature at once, the pan zeroed (0x0076EC00).
+    /// `SnapToTarget` (0x0076FCE0): the focus at the creature at once, the pan zeroed (0x0076EC00). A running ease and its
+    /// height ramp go on: the snap doesn't touch them.
     pub fn target_snapped(&mut self) {
-        self.easing = None;
         self.clear_pan();
+    }
+
+    /// The ramp's step (`StepFocusEase` 0x0076FB60): its end set to the camera's height as it is now (+0x2C into +0x194),
+    /// then advanced by `SineFade::Advance` 0x005CC4D0 on the ease's sine curve. Gives the pivot's height: the ramp's value
+    /// while it runs, else the camera's (`GetPivotOffset` 0x0076F640).
+    pub fn step_height_ramp(&mut self, dt: f32) -> f32 {
+        let Some((from, done, length)) = self.height_ramp else {
+            return self.height;
+        };
+        let done = (done + dt).min(length);
+        let s = done / length;
+        self.ramped = from + (self.height - from) * sine_ease(s);
+        self.height_ramp = (s < 1.0).then_some((from, done, length));
+        self.ramped
     }
 
     /// Reset behind the creature when it is new (an area entered): the yaw behind its `facing` (radians about z), the pitch
@@ -498,8 +538,10 @@ impl Camera {
         self.target_was = None;
         self.focus = None;
         self.height = tall;
-        // The ease of a switch of control before it is let go too.
+        // The ease of a switch of control before it is let go too, and its height ramp with it (inferred, #169: the reset's
+        // own clear of +0x188 and +0x1AC was not read).
         self.easing = None;
+        self.height_ramp = None;
         // The pull-in cleared (0x006C2350).
         self.pull = 0.0;
         self.release = 0.0;
@@ -524,9 +566,8 @@ impl Camera {
         let eased = self.easing.map(|(from, done, length)| {
             let done = done + dt;
             let s = (done / length).min(1.0);
-            let curve = (1.0 + (PI * s - FRAC_PI_2).sin()) * 0.5;
             self.easing = (s < 1.0).then_some((from, done, length));
-            lerp3(from, live, curve)
+            lerp3(from, live, sine_ease(s))
         });
         self.eased_at = eased;
         eased.filter(|_| self.easing.is_some())
@@ -922,6 +963,47 @@ impl RoofFade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A switch of control in the close view between creatures of different heights (`BeginFocusEase` 0x007707D0): the
+    /// pivot's height goes from the old height to the camera's on the ease's sine curve and over the ease's time, not at the
+    /// camera's own 0.15 s ease; a second switch during the ease starts from where the ramp is; a snap leaves both running.
+    #[test]
+    fn a_switch_ramps_the_pivot_height_with_the_ease() {
+        let mut cam = Camera {
+            height: 1.3,
+            ..Camera::default()
+        };
+        // A dwarf at 1.3 m to a human 6 m away at 1.8 m: an ease of 0.6 (1 - 6/15) = 0.36 s.
+        cam.target_switched([0.0, 0.0, 0.0], [6.0, 0.0, 0.0]);
+        let (_, _, length) = cam.easing.unwrap();
+        assert!((length - 0.36).abs() < 1e-5);
+        cam.height = 1.8;
+        let half = cam.step_height_ramp(length / 2.0);
+        assert!((half - 1.55).abs() < 1e-4, "half way on the sine curve: {half}");
+        // A second switch half way starts from the ramp's value, not the camera's height.
+        cam.step_ease([6.0, 0.0, 0.0], length / 2.0);
+        cam.target_switched([6.0, 0.0, 0.0], [8.0, 0.0, 0.0]);
+        assert_eq!(cam.height_ramp.map(|r| r.0), Some(half));
+        // A snap neither stops the ease nor the ramp.
+        cam.target_snapped();
+        assert!(cam.easing.is_some() && cam.height_ramp.is_some());
+        // At its end the pivot is the camera's height and the ramp is done.
+        let end = cam.step_height_ramp(1.0);
+        assert_eq!((end, cam.height_ramp), (1.8, None));
+        assert_eq!(cam.step_height_ramp(0.1), 1.8);
+    }
+
+    /// Beyond 15 m a switch during an ease stops the ease and its ramp; with no ease running nothing starts.
+    #[test]
+    fn a_far_switch_cuts() {
+        let mut cam = Camera::default();
+        cam.target_switched([0.0; 3], [20.0, 0.0, 0.0]);
+        assert!(cam.easing.is_none() && cam.height_ramp.is_none());
+        cam.target_switched([0.0; 3], [5.0, 0.0, 0.0]);
+        cam.step_ease([5.0, 0.0, 0.0], 0.05);
+        cam.target_switched([5.0, 0.0, 0.0], [40.0, 0.0, 0.0]);
+        assert!(cam.easing.is_none() && cam.height_ramp.is_none());
+    }
 
     /// `UpdateViewSwitch` (0x0076FBF0): the setting below 0.5 waits for the eased zoom; a notch back up before then keeps the
     /// close view; under 0.5 it snaps to -1 once, and the pitch is kept; coming in, it never stops under 0.5.

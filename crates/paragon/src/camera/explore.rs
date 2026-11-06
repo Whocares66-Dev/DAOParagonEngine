@@ -302,9 +302,11 @@ pub(crate) fn place(
     }
     let dt = time.delta_secs();
     game.ease_height(tall, dt);
+    // The pivot's height: the switch's ramp while it runs, else the camera's (`GetPivotOffset` 0x0076F640).
+    let pivot_height = game.step_height_ramp(dt);
     let t = game.toward_tactical();
     let s = game.scene();
-    let height = game.height + (TACTICAL_HEIGHT - game.height) * t;
+    let height = pivot_height + (TACTICAL_HEIGHT - pivot_height) * t;
     let radius = s * CLOSE_RADIUS + (1.0 - s) * FAR_RADIUS;
     let pitch = game.pitch;
     let fov = (FOV_CLOSE + (FOV_TACTICAL - FOV_CLOSE) * t).to_radians();
