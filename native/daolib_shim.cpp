@@ -213,9 +213,6 @@ struct dl_cutscene
     {
         std::string kind, animation, voBank, sound, tag, lookAt, effect, movie;
         std::vector<std::string> parameters; // AFBE: each parameter's name
-        // ActionAnimateFace's CutsceneActionSpeakLineFaHeadMove (5564), the player's level for its face: read here from
-        // the file until core has the field (a cut held inside a conversation's line keeps none).
-        bool faHeadMove = false;
     };
     struct ActorText
     {
@@ -226,7 +223,7 @@ struct dl_cutscene
 };
 
 // A cutscene as a handle, its text made UTF-8 once.
-static dl_cutscene *CutsceneHandle(core::cutscene::Cutscene cutscene, const core::gff4::File *file = nullptr)
+static dl_cutscene *CutsceneHandle(core::cutscene::Cutscene cutscene)
 {
     auto out = std::make_unique<dl_cutscene>();
     out->cutscene = std::move(cutscene);
@@ -248,20 +245,6 @@ static dl_cutscene *CutsceneHandle(core::cutscene::Cutscene cutscene, const core
                 text.actions.back().parameters.push_back(Utf8(p.name));
         }
         out->actors.push_back(std::move(text));
-    }
-    if (file != nullptr)
-    {
-        constexpr std::uint32_t kActors = 5200, kActorActions = 5206, kFaHeadMove = 5564;
-        if (const auto root = file->Root())
-        {
-            const auto actors = root->Structs(kActors);
-            for (std::size_t a = 0; a < actors.size() && a < out->actors.size(); ++a)
-            {
-                const auto actions = actors[a].Structs(kActorActions);
-                for (std::size_t n = 0; n < actions.size() && n < out->actors[a].actions.size(); ++n)
-                    out->actors[a].actions[n].faHeadMove = actions[n].Get<std::uint8_t>(kFaHeadMove).value_or(0) != 0;
-            }
-        }
     }
     return out.release();
 }
@@ -4958,7 +4941,7 @@ extern "C"
                 Fail("not a cutscene");
                 return nullptr;
             }
-            return CutsceneHandle(std::move(*cutscene), &*parsed.file);
+            return CutsceneHandle(std::move(*cutscene));
         });
     }
 
@@ -5069,7 +5052,7 @@ extern "C"
         out->start_offset = a->startOffset;
         out->text = a->text.strref;
         out->vo_bank = text.voBank.c_str();
-        out->fa_head_move = text.faHeadMove ? 1 : 0;
+        out->fa_head_move = a->faHeadMove ? 1 : 0;
         out->sound = text.sound.c_str();
         out->actor = a->actor;
         out->node = a->node;
