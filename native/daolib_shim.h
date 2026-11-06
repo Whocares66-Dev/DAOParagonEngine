@@ -557,6 +557,9 @@ extern "C"
     const char *dl_face_set_anim_name(const dl_face_set *set, uint32_t anim);
     // The latest key's time over the animation's curves, seconds.
     float dl_face_set_anim_end(const dl_face_set *set, uint32_t anim);
+    // The earliest key's time over the animation's curves, seconds; negative when the face begins before its line's
+    // voice (0 with no keys).
+    float dl_face_set_anim_start(const dl_face_set *set, uint32_t anim);
 
     dl_face_actor *dl_face_actor_parse(const uint8_t *data, size_t len);
     void dl_face_actor_free(dl_face_actor *actor);

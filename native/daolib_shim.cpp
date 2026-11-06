@@ -3471,6 +3471,23 @@ extern "C"
         return anim < set->anims.size() ? set->anims[anim]->EndTime() : 0.0f;
     }
 
+    float dl_face_set_anim_start(const dl_face_set *set, uint32_t anim)
+    {
+        if (anim >= set->anims.size())
+            return 0.0f;
+        bool any = false;
+        float start = 0.0f;
+        for (const auto &c : set->anims[anim]->curves)
+        {
+            if (!c.keys.empty() && (!any || c.keys.front().time < start))
+            {
+                start = c.keys.front().time;
+                any = true;
+            }
+        }
+        return start;
+    }
+
     dl_face_actor *dl_face_actor_parse(const uint8_t *data, size_t len)
     {
         return Guard([&]() -> dl_face_actor * {

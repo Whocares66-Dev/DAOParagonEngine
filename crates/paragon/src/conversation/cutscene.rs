@@ -2497,9 +2497,11 @@ fn advance(
                 "line cut {}: voice {} ({:.2} s) at {:.2} s",
                 playing.name, clip.name, clip.seconds, playing.t
             );
-            dialogue.cut_voice_until(&key.0, key.1, now + crate::audio::VOICE_START_UP + clip.seconds);
+            let after =
+                crate::creature::face::voice_lead_in(&install.0, &clip.name).unwrap_or(crate::audio::VOICE_START_UP);
+            dialogue.cut_voice_until(&key.0, key.1, now + after + clip.seconds);
             speak.write(crate::audio::Speak {
-                after: crate::audio::VOICE_START_UP,
+                after,
                 slot: crate::audio::VoiceSlot::Conversation,
                 clip,
                 speaker,

@@ -7,8 +7,9 @@
 //! graph, whose bone targets give each master bone its difference from the reference pose (a turn and a move). The
 //! clock is the voice's position, the frame clock without a sound. A line cut's face begins with its speak-line action (the
 //! probe of #361 has the face player playing from there), on the frame clock until its voice is heard
-//! `audio::VOICE_START_UP` later and on the voice's position from then. INFERRED (#169), as DAOLib dev/ANIMATION.md has it:
-//! that a position replaces FaceFX's clock, and that the frame clock runs until the voice is heard.
+//! (the face's first key's lead later: `voice_lead_in`, read in `FxActorInstance::Tick` 0x00A0BAF0, which the player's
+//! `Update` 0x00850FB0 passes the sound's position, or -1 until FMOD has one) and on the voice's position from then.
+//! INFERRED (#169), as DAOLib dev/ANIMATION.md has it: that a position replaces FaceFX's clock.
 //!
 //! The end (#353; StopAnimation 0x0084EC40, the player's Update 0x00850FB0): a face that has run its length holds its
 //! last pose; stopping its voice (StopVO 0x00A5D360: the next line's, or the conversation's end) snapshots that pose
@@ -32,6 +33,7 @@ use bevy::transform::TransformSystems;
 use daolib_sys::{Face, FaceActor, FaceSet, Gff4, Index};
 use paragon_core::animation::face::{
     Tick, bind_levels, bone_takes, clock_position, face_time, fade_done, fade_weight, line_of, step, tick_of,
+    voice_start_after,
 };
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -190,6 +192,16 @@ fn set_of(install: &Index, line: &str) -> Option<Arc<FaceSet>> {
             .ok()
             .map(Arc::new)
     })
+}
+
+/// How long after a line's face begins its voice is started: the face player starts the voice on the face's first tick
+/// past time 0, which is the lead of its first key (`voice_start_after`, `FxActorInstance::Tick` 0x00A0BAF0). None when
+/// the line has no `.fxe`.
+pub fn voice_lead_in(install: &Index, voice: &str) -> Option<f32> {
+    let name = line_of(voice);
+    let set = set_of(install, &name)?;
+    let anim = set.find(&name).or((set.anim_count() > 0).then_some(0))?;
+    Some(voice_start_after(set.anim_start(anim)))
 }
 
 /// A face animation by the name of its `.fxe`, begun at `started` on the frame clock: a cut's ActionAnimateFace (its

@@ -60,6 +60,18 @@ pub fn step(tick: Tick, playing: bool, looping: bool, has_voice: bool) -> Step {
     }
 }
 
+/// When the face's tick first says "not begun" and so starts the voice, in seconds on the frame clock after the face began
+/// (`FxActorInstance::Tick` 0x00A0BAF0 read 2026-11-06). The instance keeps a local time (+0x28), the frame clock since its
+/// first tick less a lead (+0x2C) that is the animation's start (+0x18, its earliest key) when that is negative, so the
+/// curves begin at that key and the local time reaches 0 after the lead. The tick reports 0 once, on the first tick whose
+/// local time is above 0 (it sets +0x30), and the player's `Update` 0x00850FB0 then calls `SoundEventInstance::Start` (a sound
+/// is attached). With no negative start the first tick after the first. The sound's position replaces the local time once
+/// FMOD reports one (`GetPlaybackPositionMs` 0x005B65C0, true only once the event's channels exist), so until the voice is
+/// heard the face runs on the frame clock; FMOD's own stream open follows the start and is the host's.
+pub fn voice_start_after(anim_start: f32) -> f32 {
+    (-anim_start).max(0.0)
+}
+
 /// The clock a face is ticked with: the voice's position when one is heard and the manager's ignore flag
 /// (`SetIgnoreVoicePosition` 0x0084D370, the byte at +0xC8 that `UpdatePlayers` 0x0084CAF0 hands each `Update`; only
 /// the `capturemovie` launch option sets it) is clear, else none and FaceFX's own clock.
@@ -137,6 +149,14 @@ mod tests {
         assert!(!step(Tick::Finished, true, false, true).restart);
         assert_eq!(clock_position(Some(1.0), false), Some(1.0));
         assert_eq!(clock_position(Some(1.0), true), None);
+    }
+
+    /// The voice is started when the face's own time passes 0: after the lead of a negative first key, never before.
+    #[test]
+    fn the_face_starts_the_voice_when_its_time_passes_zero() {
+        assert_eq!(voice_start_after(-0.28), 0.28);
+        assert_eq!(voice_start_after(0.0), 0.0);
+        assert_eq!(voice_start_after(0.1), 0.0);
     }
 
     /// A face at level 1 moves only the bound subtree; at level 0 every bone (BindBone 0x0084EA30, ApplyPose).

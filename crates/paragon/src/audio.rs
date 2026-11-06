@@ -291,8 +291,11 @@ pub enum VoiceSlot {
     Bark(Entity),
 }
 
-/// How long after a line cut's speak-line action starts its voice is heard. INFERRED (#169), a measured constant with no
-/// rule found behind it, probably FMOD opening the voice's stream: the start of ActionSpeakLine's update (0x007CF840) to
+/// How long after a line cut's speak-line action starts its voice is heard when the line has no face (`.fxe`): INFERRED
+/// (#169). With a face it is the lead of the face's first key (creature/face.rs `voice_lead_in`: the face player starts
+/// the voice on its first tick past time 0, `FxActorInstance::Tick` 0x00A0BAF0, `Update` 0x00850FB0; 126 lines of
+/// 36400..36700 lead by 0.255 to 0.302 s, median 0.272, plus a frame: this constant's measured 0.291 was that, not FMOD
+/// opening the stream). What a line with no face does is unread. The measurement: the start of ActionSpeakLine's update (0x007CF840) to
 /// SoundEventInstance::IsPlaying(1) (0x005B6560) going true was 288 to 322 ms, median 291, over 17 lines of Wynne's
 /// conversation in the running game (Lyna/Slot_10, the line probe on DAOLib 73729eb; #361). The voice then sounds its whole
 /// length, and LineFinished (0x0068CC60, from 0x007CFC69) comes within a frame or two of its end.

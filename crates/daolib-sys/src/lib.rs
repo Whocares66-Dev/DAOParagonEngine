@@ -1190,6 +1190,7 @@ pub mod ffi {
         pub fn dl_face_set_anim_count(set: *const FaceSet) -> u32;
         pub fn dl_face_set_anim_name(set: *const FaceSet, anim: u32) -> *const c_char;
         pub fn dl_face_set_anim_end(set: *const FaceSet, anim: u32) -> f32;
+        pub fn dl_face_set_anim_start(set: *const FaceSet, anim: u32) -> f32;
         pub fn dl_face_actor_parse(data: *const u8, len: usize) -> *mut FaceActor;
         pub fn dl_face_actor_free(actor: *mut FaceActor);
         pub fn dl_face_actor_bone_count(actor: *const FaceActor) -> u32;

@@ -12812,7 +12812,7 @@ gog,decision,note
 0x005c13a0,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::GetDebugText: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005c1770,replaced,Core::VectorAt<?>: Container helper; Vec and slices replace it.
 0x005c17a0,replaced,"EclipsePrivate::CContentRenderer_FMOD::GetReverbDebugText: FMOD's reverb instances, their DSP and debug text; core's ReverbGroups holds the rules and the host resolves presets."
-0x005c19a0,replaced,"EclipsePrivate::CContentRenderer_FMOD::Update: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
+0x005c19a0,replaced,"EclipsePrivate::CContentRenderer_FMOD::Update: read (take-audio): each reverb group takes its fade step (core audio::ReverbGroups::update, 0x005C09A0), then FMOD system update; Paragon has no FMOD system."
 0x005c1a40,replaced,"GetReverbChannelGroup: FMOD's reverb instances, their DSP and debug text; core's ReverbGroups holds the rules and the host resolves presets."
 0x005c1a70,replaced,"EclipsePrivate::CContentRenderer_FMOD::SetCategoryPaused: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005c1bc0,replaced,"EclipsePrivate::CContentRenderer_FMOD::Pause: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
@@ -12827,13 +12827,13 @@ gog,decision,note
 0x005c2290,replaced,"EclipsePrivate::CContentBank_FMOD::GetGroupProperty: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005c27a0,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::LoadTheme: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005c3130,replaced,"EclipsePrivate::CContentRenderer_FMOD::GetCategoryDebugText: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
-0x005c3390,replaced,"EclipsePrivate::CContent_FMOD::LoadEvent: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
+0x005c3390,replaced,"EclipsePrivate::CContent_FMOD::LoadEvent: read (take-audio): finds the event, raises a fade-out under 34 ms to 34 (property 0x25; mixer.rs MIN_FADE_OUT), reads the pitch and category; soundbank.rs finds the event."
 0x005c3530,replaced,"EclipsePrivate::CContent_FMOD::SetParameter: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005c35b0,replaced,"EclipsePrivate::CContent_FMOD::GetParameterIndex: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
 0x005c38f0,not-needed,"EclipsePrivate::CMusicThemeContent_FMOD::~CMusicThemeContent_FMOD: Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
 0x005c3a50,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::GetReturnToMainOnEnd: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005c3a60,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::GetCurrentTrackName: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
-0x005c3d10,replaced,"EclipsePrivate::CContent_FMOD::ApplyVolumeAndPitch: FMOD content-layer plumbing (events, banks, categories, 3-D, parameters, queries); Paragon's mixer and soundbank.rs replace it."
+0x005c3d10,replaced,"EclipsePrivate::CContent_FMOD::ApplyVolumeAndPitch: read (take-audio): the event volume is the category row (+0x20 x +0x24) times the instance volume, pitch a sum of offsets; mixer.rs composes options volume x duck x the voice gain."
 0x005c3e40,not-needed,"EclipsePrivate::CMusicThemeContent_FMOD::`scalar deleting destructor': Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
 0x005c3e60,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::UpdateVolumeAndPitch: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
 0x005c4060,replaced,"EclipsePrivate::CMusicThemeContent_FMOD::Restart: FMOD's music events driven for the theme; music.rs is the theme machine on Paragon's mixer (DAOLib dev/AUDIO.md, Music sections 1 to 5)."
@@ -12905,3 +12905,8 @@ gog,decision,note
 0x007c2ec0,not-needed,"CCSoundObject::`scalar deleting destructor': Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
 0x007c3110,replaced,"CCSoundObject::AddToArea: The area's sound objects are made and ended with the area shown (ambience.rs area_sounds), the sounds regions' with theirs."
 0x007c3170,not-needed,"CCSoundObject::SaveTemplate: Schema registration, data-class registry or toolset template save of an engine object; DAOLib reads the formats and Paragon saves its own."
+0x005bdf30,not-needed,Core::ClearMapOfOwnedVectors: container helper; a Rust map owns its vectors.
+0x005c3fc0,not-needed,Core::FreeMapOfWstringPointers: container helper; a Rust map frees its values.
+0x005bf9b0,not-needed,ReverbChannelGroup_Construct: sets a group to the 31-word default preset; core audio::ReverbGroups starts from its own defaults.
+0x005bfae0,not-needed,ReverbChannelGroup_Destruct: bypasses the DSP and frees the name; no FMOD DSP in Paragon.
+0x005be1c0,replaced,ReverbChannelGroup_GetName: a group name getter; core audio::ReverbGroups keeps the names.

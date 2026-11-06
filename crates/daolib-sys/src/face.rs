@@ -40,6 +40,11 @@ impl FaceSet {
         unsafe { ffi::dl_face_set_anim_end(self.0, anim) }
     }
 
+    /// The earliest key's time over an animation's curves, seconds: negative where the face begins before its voice.
+    pub fn anim_start(&self, anim: u32) -> f32 {
+        unsafe { ffi::dl_face_set_anim_start(self.0, anim) }
+    }
+
     /// The animation of that name without case, or the first when the set holds one.
     pub fn find(&self, name: &str) -> Option<u32> {
         (0..self.anim_count())

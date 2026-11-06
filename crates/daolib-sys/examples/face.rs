@@ -16,7 +16,12 @@ fn main() {
     let actor = FaceActor::parse(&index.read(&format!("{}.fxa", args[2])).unwrap()).unwrap();
     println!("bones: {:?}", actor.bone_names());
     for a in 0..set.anim_count() {
-        println!("anim {} ends {}", set.anim_name(a), set.anim_end(a));
+        println!(
+            "anim {} starts {} ends {}",
+            set.anim_name(a),
+            set.anim_start(a),
+            set.anim_end(a)
+        );
     }
     let head = Gff4::parse(&index.read(&format!("{}.mmh", args[3])).unwrap()).unwrap();
     println!("blueprint: {:?}", head.root().and_then(|r| r.string(6248)));
