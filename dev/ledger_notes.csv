@@ -14801,22 +14801,11 @@ gog,decision,note
 0x0047d4d0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_SendOnlineTelemetry sends only when signed in (the command is a no-op in interface/functions.rs)."
 0x0047f5f0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_UpdateOnlineStatistic sends only when online is on (the command pops its arguments, interface/functions.rs)."
 0x00480980,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_GetOnlineStatistic asks the service; the command answers 0.0 (interface/functions.rs)."
-0x005d4840,not-needed,"CVirtualMachineCmdImplementer's WAITUNTIL delay (500 ms, NCS.md opcode 0x2F): the opcode is in no shipped .ncs and Paragon's machine has none."
-0x005d4850,not-needed,"CVirtualMachineCmdImplementer vtable slot 14 answering 30000: no caller found in the VM's handlers (NCS.md lists only slots 11 to 13, 15 and 16 for WAITFOR, WAITUNTIL and STOREWAITUNTILTIMER); the client VM it belongs to is unused."
-0x005d4860,not-needed,Scalar deleting destructor of the VM's command implementer; Rust Drop.
 0x0062f9d0,not-needed,"ForScript_GETPARTYSIZE (command 398): no script.ldf declaration, so no compiled script can call it; it counts the party vector at +0x238."
-0x00669de0,not-needed,"Graphics cluster entry constructor (three arrays and a byte buffer, empty); engine memory plumbing."
-0x00669e60,not-needed,Graphics cluster entry destructor (frees three arrays); Rust Drop.
-0x006709d0,replaced,"An effect-filter matcher or its vector (a test function, a value, a flag; the vector's growth): Paragon filters held effects with closures in `remove_effects_where` (effects/functions.rs), so no matcher vector exists."
-0x00670a80,replaced,"An effect-filter matcher or its vector (a test function, a value, a flag; the vector's growth): Paragon filters held effects with closures in `remove_effects_where` (effects/functions.rs), so no matcher vector exists."
-0x00670b20,replaced,"An effect-filter matcher or its vector (a test function, a value, a flag; the vector's growth): Paragon filters held effects with closures in `remove_effects_where` (effects/functions.rs), so no matcher vector exists."
-0x00672e70,replaced,"An effect-filter matcher or its vector (a test function, a value, a flag; the vector's growth): Paragon filters held effects with closures in `remove_effects_where` (effects/functions.rs), so no matcher vector exists."
-0x006741e0,replaced,"An effect-filter matcher or its vector (a test function, a value, a flag; the vector's growth): Paragon filters held effects with closures in `remove_effects_where` (effects/functions.rs), so no matcher vector exists. MakeEffectFilter builds a one-matcher vector for RemoveEffect and RemoveAllItemVisualEffects."
 0x006d27d0,not-needed,Folded return-0 stub with no caller of Paragon's concern; nothing to port.
 0x006d27e0,not-needed,Folded return-0 stub with no caller of Paragon's concern; nothing to port. (Physics::UserDataEncoder's NXU_userNotify shares it).
 0x006d3970,not-needed,ClientAIMaster::AppendCommaText: the client VM's ReportMessage (0x006D84B0) builds a text with it; the client VM is unused (no shipped script runs on it).
 0x00760250,not-needed,ForScript_ShowAllCodexEntries: a debug command that sets every codex plot's flags; no shipped script calls it (interface/functions.rs's list says so).
-0x00763040,not-needed,Stdcall thunk of ForScript_RemoveItem that returns its out-move pointer; RemoveItem's rule is `remove_item` (items/).
 0x00a2fe90,replaced,"CVirtualMachineScript::Clear resets a script's run state (stack freed, resource released, state 13); a Paragon run is a fresh `Machine` over an immutable `Script` (vm/machine.rs)."
 0x00a2fef0,not-needed,CVirtualMachineScript destructor (Clear and a resource release); Rust Drop.
 0x00ad6de0,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
