@@ -1578,3 +1578,107 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
     run(&mut world, ops());
     assert!(world.interface.target_request.is_none());
 }
+
+/// An achievement unlocks when its count reaches the threshold the table gives, once, and its count stops there
+/// (`ForScript_IncrementAchievementCountByID` 0x0047EB30); an id the table has no row for does nothing.
+#[test]
+fn an_achievement_counter_unlocks_at_its_threshold_once() {
+    struct Table;
+    impl crate::world::game::Data for Table {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 268 && column == "UnlockedAt" && row == 7).then_some(5)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 268 && column == "AchievementID" && matches!(row, 7 | 8)).then(|| "ACH".to_owned())
+        }
+    }
+    let mut world = World::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = Some(&Table);
+    // (id, by) per call, the answer of each collected.
+    let mut answers = Vec::new();
+    for (id, by) in [(7, 3), (7, 3), (7, 3), (8, 1), (9, 1)] {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![int(by), int(id), Op::Action { command: 617, args: 2 }, Op::Retn],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut functions).unwrap();
+        answers.extend(machine.stack().iter().cloned());
+    }
+    assert_eq!(
+        answers,
+        [
+            Value::Int(0),
+            Value::Int(1),
+            Value::Int(0),
+            Value::Int(1),
+            Value::Int(0)
+        ]
+    );
+    assert!(world.interface.achievements.contains(&7));
+    assert_eq!(world.interface.achievement_counts[&7], 5);
+    assert!(!world.interface.achievement_counts.contains_key(&9));
+}
+
+/// A specialization unlocked raises a notification of its own kind with the class row's name and icon, an area unlocked one
+/// with the name and image as given (`ForScript_ShowSpecUnlockedNotification` 0x00628E10, `ForScript_ShowAreaUnlockedNotification`
+/// 0x00629360); neither is dropped as "nothing yet".
+#[test]
+fn unlock_notifications_reach_the_hosts_alerts() {
+    use crate::AlertRequest::UberNotification;
+    struct Classes;
+    impl crate::world::game::Data for Classes {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 3 && column == "NameStrRef" && row == 5).then_some(42)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 3 && column == "Icon" && row == 5).then(|| "ico_spec".to_owned())
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            (id == 42).then(|| "Templar".to_owned())
+        }
+    }
+    let mut world = World::default();
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = Some(&Classes);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            int(5),
+            Op::Action { command: 722, args: 1 },
+            int(99),
+            Op::Action { command: 722, args: 1 },
+            s("img"),
+            s("Orzammar"),
+            Op::Action { command: 723, args: 2 },
+            Op::Retn,
+        ],
+    ));
+    machine.run(&script, &mut functions).unwrap();
+    let kinds = |t: &str, i: &str| (t.to_owned(), i.to_owned());
+    let got: Vec<(i32, (String, String))> = world
+        .interface
+        .alert_requests
+        .iter()
+        .map(|r| match r {
+            UberNotification { kind, text, icon } => (*kind, kinds(text, icon)),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (11, kinds("Templar", "ico_spec")),
+            (11, kinds("", "")),
+            (10, kinds("Orzammar", "img")),
+        ]
+    );
+}

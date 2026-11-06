@@ -112,7 +112,9 @@ pub fn is_object_in_member_room(world: &World, data: &dyn Data, o: u32) -> bool 
 }
 
 /// The area the player's controlled creature is in (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320, creature
-/// +0x254), OBJECT_INVALID (-1) where none is controlled.
+/// +0x254), OBJECT_INVALID (-1) where none is controlled. `ScriptBackend::GetControlledArea` 0x0062FD10 (SetAtmosphere and its
+/// kin, the arrival area, the portraits) answers 0 for no party or no creature, where this is -1: neither names an area. `ScriptBackend::GetControlledArea` 0x0062FD10 (SetAtmosphere and its
+/// kin, the arrival area, the portraits) answers 0 for no party or no creature, where this is -1: neither names an area.
 pub fn controlled_area(world: &World) -> u32 {
     world.get(super::controlled(world)).map_or(OBJECT_INVALID, |c| c.area)
 }

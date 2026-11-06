@@ -336,7 +336,7 @@ impl Functions<'_> {
                 m.push(Value::Array(0x43, pool));
             }
             149 => {
-                // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters), an object as
+                // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters; `ForScript_FloatToString` 0x004C2B80), an object as
                 // its tag ("" for an id that is no object); any other type, a string too, is the text below.
                 let v = m.pop()?;
                 let s = match v {

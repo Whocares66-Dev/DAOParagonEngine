@@ -10,6 +10,11 @@ use crate::vm::value::{OBJECT_INVALID, Value};
 use crate::world::ObjectType;
 use std::sync::Arc;
 
+/// The achievements table (`achievements.gda`, table 268, 0x10C).
+const ACHIEVEMENTS: i32 = 268;
+/// The classes table (`classes.gda`, table 3).
+const CLASSES: i32 = 3;
+
 const NOTHING_YET: &[(u16, u8)] = &[
     // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a message to the game mode controller; the host writes the file (no game state).
     (599, 5), // TakeScreenshot: the achievement screenshots
@@ -58,10 +63,6 @@ const GUIS: &[(u16, u8, &str)] = &[
     (632, 1, "slideshow"),       // BeginSlideshow
     // LoadCutscene 0x0066D230 (the GUI table pops its six arguments; the cutscene itself is cutscene.rs and the host).
     (647, 6, "cutscene"), // LoadCutscene
-    // ShowSpecUnlockedNotification 0x00663B80 (ForScript_ShowSpecUnlockedNotification 0x00628E10): a type-11 notification (class row NameStrRef and Icon) on the party list; the host shows the named popup.
-    (722, 1, "specialization"), // ShowSpecUnlockedNotification
-    // ShowAreaUnlockedNotification 0x00663BD0 (ForScript_ShowAreaUnlockedNotification 0x00629360): a type-10 notification (area name, image) on the party list; the host shows it.
-    (723, 2, "area unlocked"), // ShowAreaUnlockedNotification
     // PlayCutscene 0x00651240: pops one object and does nothing else.
     (648, 1, "cutscene played"), // PlayCutscene
     // ShowGeneralScoreboardGUI 0x00663030 (scene 0x18), 0x006630D0 championship (0x19), 0x00663170 tournament (0x1A): GUI mode 3, paused, GUI_OPENED.
@@ -613,6 +614,38 @@ impl Functions<'_> {
             self.log.push(format!("gui: crafting {skill}"));
             return Ok(());
         }
+        if command == 722 {
+            // ShowSpecUnlockedNotification (0x00663B80 over `ForScript_ShowSpecUnlockedNotification` 0x00628E10): a type 11
+            // notification whose text is the Classes (3) row's NameStrRef and whose icon its Icon; a row the table lacks
+            // leaves both empty (the getter's failure skips the copy; no table, none).
+            let class = m.pop_int()?;
+            let data = self.data;
+            let text = data
+                .and_then(|d| d.m2da_int(CLASSES, "NameStrRef", class, ""))
+                .and_then(|r| data?.string(r))
+                .unwrap_or_default();
+            let icon = data
+                .and_then(|d| d.m2da_string(CLASSES, "Icon", class, ""))
+                .unwrap_or_default();
+            let kind = super::panels::approval::ALERT_SPEC_UNLOCKED;
+            self.world
+                .interface
+                .alert_requests
+                .push(crate::AlertRequest::UberNotification { kind, text, icon });
+            return Ok(());
+        }
+        if command == 723 {
+            // ShowAreaUnlockedNotification (0x00663BD0 over `ForScript_ShowAreaUnlockedNotification` 0x00629360): a type 10
+            // notification with the area name and the image as given (no lookup; the compiler fills an omitted image with "").
+            let text = m.pop_string()?.to_string();
+            let icon = m.pop_string()?.to_string();
+            let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
+            self.world
+                .interface
+                .alert_requests
+                .push(crate::AlertRequest::UberNotification { kind, text, icon });
+            return Ok(());
+        }
         if command == 779 {
             // ShowChantersGUI(nBoard): the board is built for the screen (chanters.rs).
             let board = m.pop_int()?;
@@ -883,12 +916,32 @@ impl Functions<'_> {
             }
             // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). INFERRED, debt: the records and their targets come from the online layer's own load, not read.
             617 => {
-                // The count is kept; the thresholds are the platform's and not read, so an
-                // increment never unlocks one.
+                // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
+                // the record (column 0xE43D219B; 1 where the cell is empty): on reaching it the count is held there and, if the
+                // record was not unlocked, it is (`UnlockAchievementByIndex` 0x0047DAC0) and the command answers TRUE; else FALSE.
+                // An id the table has no row for has no record: nothing happens (INFERRED: the exe's array runs to the largest
+                // id, so an id between rows has a default record whose target is not read). With no tables the count is only kept.
                 let id = m.pop_int()?;
                 let by = m.pop_int()?;
-                *ui.achievement_counts.entry(id).or_default() += by;
-                m.push(Value::Int(0));
+                let threshold = self.data.map(|d| {
+                    d.m2da_string(ACHIEVEMENTS, "AchievementID", id, "")
+                        .map(|_| d.m2da_int(ACHIEVEMENTS, "UnlockedAt", id, "").unwrap_or(1))
+                });
+                let unlocked = match threshold {
+                    Some(None) => false,
+                    threshold => {
+                        let count = ui.achievement_counts.entry(id).or_default();
+                        *count = count.saturating_add(by);
+                        match threshold.flatten() {
+                            Some(t) if *count >= t => {
+                                *count = t;
+                                ui.achievements.insert(id)
+                            }
+                            _ => false,
+                        }
+                    }
+                };
+                m.push(Value::Int(unlocked.into()));
             }
             // UnlockAchievement 0x00651BE0: handler (DAOLib dev/script_commands)
             638 => {
@@ -907,7 +960,9 @@ impl Functions<'_> {
             // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
             // GetTime 0x00653C50: handler (DAOLib dev/script_commands)
             705 => m.push(Value::Int(self.world.now as i32)),
-            // GetPlayTime: this playthrough's seconds, from the save's time played.
+            // GetPlayTime: this playthrough's seconds, from the save's time played. `ForScript_GetPlayTime` 0x0069D340 adds
+            // each call the whole seconds the frame clock has moved since the last call (a truncation per call), so its total can
+            // be up to a second behind this one, which truncates the sum.
             // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its last reading added to the running total). INFERRED, debt: the exe truncates the clock and adds the whole-second change, Paragon truncates the difference, which can be a second off.
             830 => m.push(Value::Int(self.world.play_time() as i32)),
             // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
@@ -1027,9 +1082,9 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         182 => 2, // SetSoundSet
         479 => 3, // PlaySoundSet
         179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
-        | 828 | 310 | 650 | 618 | 831 | 846 | 850 | 837 => 1,
+        | 828 | 310 | 650 | 618 | 831 | 846 | 850 | 837 | 722 => 1,
         185 | 809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 | 328
-        | 329 | 839 | 805 | 800 | 848 | 804 => 2,
+        | 329 | 839 | 805 | 800 | 848 | 804 | 723 => 2,
         770 | 753 | 651 | 654 | 696 | 843 | 803 => 3,
         748 | 792 | 793 => 4,
         749 => 2, // ShowFloatyIcon

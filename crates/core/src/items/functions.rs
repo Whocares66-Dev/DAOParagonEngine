@@ -287,7 +287,8 @@ impl Functions<'_> {
                 self.remove_item(item, n);
             }
             379 => {
-                // RemoveItemsByTag (0x006660C0, inventory.md; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, which `remove_item` does one by one; each location's loop is `ItemLocation::RemoveByTag`
+                // RemoveItemsByTag (0x006660C0, inventory.md; `ForScript_RemoveItemsByTag` 0x007621E0 drops the collected
+                // list: each item's slot +0x198 with 0, then the list is cleared; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, which `remove_item` does one by one; each location's loop is `ItemLocation::RemoveByTag`
                 // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
                 // met; -1 is all): the backpack's first; the
                 // equipment's only for an n given (not -1) the backpack did not fill. Each taken
@@ -472,7 +473,7 @@ impl Functions<'_> {
                     }
                 }
             }
-            // GetItemStat 0x00665670 (over ForScript_GetItemStat).
+            // GetItemStat 0x00665670 (over `ForScript_GetItemStat` 0x00753CE0, see `stat_of`).
             305 => {
                 let item = m.pop_object()?;
                 let stat = m.pop_int()?;

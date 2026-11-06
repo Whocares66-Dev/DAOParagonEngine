@@ -31,6 +31,9 @@ pub const ALERT_TACTICS_SLOT: i32 = 6;
 pub const ALERT_ABILITY: i32 = 7;
 pub const ALERT_OFFER: i32 = 9;
 pub const ALERT_CONNECTION_LOST: i32 = 12;
+/// 10 an area unlocked (`ShowAreaUnlockedNotification`), 11 a specialization unlocked (`ShowSpecUnlockedNotification`).
+pub const ALERT_AREA_UNLOCKED: i32 = 10;
+pub const ALERT_SPEC_UNLOCKED: i32 = 11;
 
 /// A follower's approval record (`Party.Approval.<n>`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -386,6 +389,18 @@ impl Alerts {
             custom_text: name.to_owned(),
             custom_icon: icon.to_owned(),
             ..AlertView::of(ALERT_ABILITY)
+        });
+        self.notify_uber();
+    }
+
+    /// A new alert of a type with a custom text and icon at the end of `UberAlerts` (+0x84), the uber list notified: the
+    /// unlocked specialization's (type 11, `ForScript_ShowSpecUnlockedNotification` 0x00628E10) and area's (type 10,
+    /// `ForScript_ShowAreaUnlockedNotification` 0x00629360), `CustomText` (+0x100) and `CustomIcon` (+0x128) set.
+    pub fn uber_notification(&mut self, kind: i32, text: &str, icon: &str) {
+        self.uber.push_back(AlertView {
+            custom_text: text.to_owned(),
+            custom_icon: icon.to_owned(),
+            ..AlertView::of(kind)
         });
         self.notify_uber();
     }

@@ -107,6 +107,10 @@ pub enum AlertRequest {
         name: i32,
         icon: String,
     },
+    /// `ShowSpecUnlockedNotification` (722, `ForScript_ShowSpecUnlockedNotification` 0x00628E10: kind 11, the class row's
+    /// name and icon) and `ShowAreaUnlockedNotification` (723, 0x00629360: kind 10, the area name and image as given): a
+    /// new alert at the end of `UberAlerts`, no mode test, the uber list notified.
+    UberNotification { kind: i32, text: String, icon: String },
 }
 
 /// What a script asked of the floaty layer, in order, for the host's layer (paragon's ui/floaty.rs) to take: the

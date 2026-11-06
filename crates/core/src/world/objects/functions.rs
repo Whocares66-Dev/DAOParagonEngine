@@ -144,7 +144,8 @@ impl Functions<'_> {
         }
         if let Some(&(_, _, key, default)) = FIELDS.iter().find(|f| f.0 != 0 && f.0 == command) {
             let o = m.pop_object()?;
-            // HasConversation (0x0065DB60, DAOLib dev/script_commands/dialog.md) and
+            // HasConversation (0x0065DB60 over `ForScript_HasConversation` 0x00A29F60: the resref's first byte, +0x21, non-zero;
+            // DAOLib dev/script_commands/dialog.md) and
             // GetNameStrref (0x00669370, objects.md) find the object with `GetObjectById`: an
             // object not there, an area, the module or the party answers 0 (the name's strref
             // too, not -1).

@@ -812,7 +812,7 @@ pub struct Watched {
     /// (party +0x184).
     pub members: Vec<([f32; 3], bool)>,
     /// `IsHostileTargetInCentre`'s creatures: of the members' attack targets (combat data +4), those active (+0x70's slot
-    /// 0x6C) and hostile to the controlled creature (`IsObjectHostile` 0x0064B900).
+    /// 0x6C) and hostile to the controlled creature (`IsObjectHostile` 0x0064B900, `ForScript_IsObjectHostile` 0x0064BB40).
     pub hostile_targets: Vec<[f32; 3]>,
 }
 

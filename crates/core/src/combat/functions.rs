@@ -168,7 +168,7 @@ impl Functions<'_> {
                 }
             }
             202 => {
-                // ClearThreatTable (0x00673030): emptied, no event.
+                // ClearThreatTable (0x00673030): emptied (`ThreatTable::Resize` 0x00670BA0 to 0), no event.
                 let o = m.pop_object()?;
                 if let Some(c) = self.creature_only_mut(o) {
                     c.threat.clear();
@@ -472,7 +472,7 @@ impl Functions<'_> {
             // creature in the party's pool has them (`has_tactics`); the rest answer the defaults.
             772 | 365 => {
                 // #34: GetNumTactics (0x0066D580) answers 0 while the party AI is off, or with no
-                // tactics. GetTacticPresetID (0x00651650) answers the preset SetTacticPresetID made
+                // tactics. GetTacticPresetID (0x00651650, `ForScript_GetTacticPresetID` 0x007ADAB0) answers the preset SetTacticPresetID made
                 // the creature's (PresetType 2), else 0, and 0 while Dirty (the screen's change of a
                 // row, `DirtyPreset`: a save may carry it).
                 let o = m.pop_object()?;

@@ -113,6 +113,9 @@ pub fn refresh(
         match r {
             paragon_core::AlertRequest::Money(amount) => tree.alerts.money(mode, amount),
             paragon_core::AlertRequest::TacticsSlots { creature, gained } => tree.alerts.tactics_slot(creature, gained),
+            paragon_core::AlertRequest::UberNotification { kind, text, icon } => {
+                tree.alerts.uber_notification(kind, &text, &icon);
+            }
             paragon_core::AlertRequest::UberAbility {
                 creature,
                 ability,

@@ -212,6 +212,8 @@ impl Functions<'_> {
                 mode,
             );
         }
+        // `PlotManager::HasFlag` 0x0075F640 (the call at 0x007601B2): the flag struct is found and its +0xC is non-zero.
+        // `PlotManager::HasFlag` 0x0075F640 (the call at 0x007601B2): the flag struct is found and its +0xC is non-zero.
         if data.flag(flag + 1).is_some() {
             self.set_plot_flag(plot, flag + 1, true, owner, call_script);
         }
