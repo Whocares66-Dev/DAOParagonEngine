@@ -47,6 +47,7 @@ pub(super) fn ambient_continue(
         if world.0.update_skipped(object.0) {
             continue;
         }
+        let _timed = world.0.slice.time(object.0);
         let dt = world.0.update_ms(object.0, dt);
         if paragon_core::ambient_clock_due(&mut clock.0, dt) {
             paragon_core::ambient_continue(&mut world.0, object.0, hero, party);

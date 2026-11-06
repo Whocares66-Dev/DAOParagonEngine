@@ -91,6 +91,7 @@ pub fn raise_update_events(world: &mut World, ms: f32) {
         if !updates(world, id) {
             continue;
         }
+        let _timed = world.slice.time(id);
         // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
         let ms = world.update_ms(id, ms);
         let free = updates_free(world, id);

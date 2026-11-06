@@ -609,6 +609,7 @@ fn update(
     {
         return;
     }
+    let _timed = world.slice.time(perceiver);
     let (area, at) = (me.area, me.position);
     let range = match me.creature.perception_range {
         r if r > 0.0 => r,

@@ -27,16 +27,25 @@
 //! 0x00B0F294, 0x00B0F28C, by the model holder's slot 0x64) has gathered. The host takes every creature as flagged (see
 //! `approach::fighting`), so it runs every frame.
 //!
-//! The exe measures real time; here the time an update costs is [`UPDATE_COST_US`], one figure for every creature.
-//! INFERRED: it is fitted, not read (vanilla's wolf ordered to MoveToObject mid-team-move had no path for 6 to 7 frames
-//! at about 21 frames a second with about nine wolves in level 1: dev #429), and is the one number to change if a
-//! measurement of the exe's updates says otherwise.
+//! The clock is real. `Clock::Microseconds` (0x004BFFF0) is `EngineServices::GetMicroseconds` (0x004BFF40):
+//! `QueryPerformanceCounter` scaled by 1,000,000 over the frequency, as 64-bit microseconds (0 if the call fails). Per level
+//! the pass reads it once at the level's start (t0), once before each creature it considers (taken only if it is the level's
+//! first, or the loading mode, or `now - t0 <= budget`, so the creature about to run is not counted), and once at the
+//! level's end, where `elapsed - budget(level)` (the level's full budget, not the reduced one), if not negative, is added
+//! to the overrun carried to the levels after it (0x0064B0F8-0x0064B12A). The budget of a level is its table entry less the
+//! carry, 0 when that is negative or zero. The creature's work between two reads is slots 0x15c and 0x64 of its vtable.
+//!
+//! Here the pass is written against an injected clock and an injected "run this creature" ([`AiSlice::pass`]), so the rule is
+//! the exe's and the tests keep their own time. What the app gives it is [`begin_frame`]'s virtual clock, which advances by
+//! what each creature's update was measured to cost the last time it ran: the update's work is spread over systems that run
+//! after the pass, so it cannot be timed inside it. Each of those systems times its own part of the creature's update with
+//! [`SliceState::time`] (a guard on `std::time::Instant`'s microseconds); the parts are summed per creature and become that
+//! creature's charge at the next frame's pass. This is the exe's measure one update late: the same work, the same clock.
+//! A creature whose update has not run yet costs 0, so the first frame updates everybody, as the exe's clock would in the
+//! few microseconds before the work starts to count.
 
 /// The budget of each level in microseconds, level 0 first (0x00B06AFC to 0x00B06B0C).
 pub const LEVEL_BUDGET_US: [i64; 5] = [128, 192, 480, 1200, 3000];
-
-/// What one creature's update costs, in microseconds. INFERRED (see the module).
-pub const UPDATE_COST_US: i64 = 50;
 
 /// The lists' cursors (`LevelList` +0x10), kept between frames.
 #[derive(Clone, Debug, Default)]
@@ -55,19 +64,27 @@ impl AiSlice {
         Some(list[c])
     }
 
-    /// One frame's pass (`World_Update`): the creatures that update, in the order they do. `lists` holds each level's
-    /// creatures (index = level); `cost` is the microseconds a creature's update takes (0 for one the update skips: not
-    /// active); `loading` is the loading game mode, where every creature updates once.
-    pub fn pass(&mut self, lists: &[Vec<u32>; 5], cost: impl Fn(u32) -> i64, loading: bool) -> Vec<u32> {
+    /// One frame's pass (`World_Update` 0x0064B010): the creatures it considers, in the order it does. `lists` holds each
+    /// level's creatures (index = level); `clock` is `Clock::Microseconds`; `run` does a creature's update (the exe skips one
+    /// whose active byte +0x2C5 is clear before it calls slot 0x15c: `run` is called for it all the same and the host skips
+    /// it, so its place in the round-robin is kept); `loading` is the loading game mode, where every creature updates once.
+    pub fn pass(
+        &mut self,
+        lists: &[Vec<u32>; 5],
+        clock: &mut dyn FnMut() -> i64,
+        run: &mut dyn FnMut(u32),
+        loading: bool,
+    ) -> Vec<u32> {
         let mut ran = Vec::new();
-        let mut overrun = 0_i64;
+        let mut carry = 0_i64;
         for level in (0..5).rev() {
             let list = &lists[level];
-            let budget = (LEVEL_BUDGET_US[level] - overrun).max(0);
-            let (mut elapsed, mut first_obj) = (0_i64, None);
+            let t0 = clock();
+            let budget = (LEVEL_BUDGET_US[level] - carry).max(0);
+            let mut first_obj = None;
             let mut first = true;
             loop {
-                if !(first || loading || elapsed <= budget) {
+                if !(first || loading || clock() - t0 <= budget) {
                     break;
                 }
                 let Some(o) = self.next(level, list) else { break };
@@ -77,33 +94,77 @@ impl AiSlice {
                     break;
                 }
                 ran.push(o);
-                elapsed += cost(o);
+                run(o);
                 first = false;
             }
             // The overrun is counted against the level's own budget, not the reduced one (0x0064B0F8).
-            overrun += (elapsed - LEVEL_BUDGET_US[level]).max(0);
+            carry += (clock() - t0 - LEVEL_BUDGET_US[level]).max(0);
         }
         ran
     }
 }
 
-/// What an update costs a creature with nothing to do: no command current or queued, not in combat. The update then runs
-/// its timers and returns through the cheap branches (the throttled perception, no threat, an empty command step).
-/// INFERRED, like [`UPDATE_COST_US`]: the exe's time is real, and an area holds dozens of idle creatures in the level-1
-/// list against the few that fight; at 50 us each they would fill the 192 us budget with four, and a pack wolf's path
-/// search was called once in 16 frames (paragon-agent-2's recording, #429). The rule that carries over is that an idle
-/// creature is an order of magnitude cheaper than a busy one; the figure is the one to change when the exe's updates
-/// are measured.
-pub const IDLE_UPDATE_COST_US: i64 = 4;
+/// Times parts of a creature's update with an injected clock (microseconds, monotonic) and sums them per creature.
+/// Cheap to clone: the guards [`SliceState::time`] gives hold it, so they borrow nothing of the world.
+#[derive(Clone)]
+struct Meter(std::sync::Arc<MeterInner>);
 
-/// A creature's update cost for the pass: nothing for an object whose active byte (+0x2C5) is clear (the pass steps over
-/// it), [`IDLE_UPDATE_COST_US`] for a creature with nothing to do, [`UPDATE_COST_US`] for a busy one.
-pub fn update_cost(world: &crate::world::World, id: u32) -> i64 {
-    let Some(o) = world.get(id).filter(|o| o.active) else {
-        return 0;
-    };
-    let busy = o.current.is_some() || !o.commands.is_empty() || o.state.get("combat_state").copied().unwrap_or(0) != 0;
-    if busy { UPDATE_COST_US } else { IDLE_UPDATE_COST_US }
+struct MeterInner {
+    clock: Box<dyn Fn() -> i64 + Send + Sync>,
+    spent: std::sync::Mutex<std::collections::HashMap<u32, i64>>,
+}
+
+/// `std::time::Instant` in microseconds since the first reading: a high-resolution monotonic clock, as
+/// `QueryPerformanceCounter` is.
+fn real_clock() -> i64 {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    i64::try_from(EPOCH.get_or_init(std::time::Instant::now).elapsed().as_micros()).unwrap_or(i64::MAX)
+}
+
+impl Meter {
+    fn new(clock: impl Fn() -> i64 + Send + Sync + 'static) -> Meter {
+        Meter(std::sync::Arc::new(MeterInner {
+            clock: Box::new(clock),
+            spent: Default::default(),
+        }))
+    }
+    fn take(&self) -> std::collections::HashMap<u32, i64> {
+        std::mem::take(&mut *self.0.spent.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+impl Default for Meter {
+    fn default() -> Meter {
+        Meter::new(real_clock)
+    }
+}
+
+impl std::fmt::Debug for Meter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Meter")
+    }
+}
+
+/// A part of a creature's update being timed: its microseconds are added to the creature's charge when it is dropped.
+#[must_use = "the time is taken when the guard is dropped"]
+pub struct Timed {
+    meter: Meter,
+    id: u32,
+    start: i64,
+}
+
+impl Drop for Timed {
+    fn drop(&mut self) {
+        let spent = ((self.meter.0.clock)() - self.start).max(0);
+        *self
+            .meter
+            .0
+            .spent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(self.id)
+            .or_insert(0) += spent;
+    }
 }
 
 /// What the world keeps of the time slice between frames: the AIMaster's level lists in the order the creatures joined them,
@@ -122,9 +183,28 @@ pub struct SliceState {
     pending_ms: std::collections::HashMap<u32, f32>,
     /// `ObjectTimer` +8 of the creatures updated this frame: the milliseconds since each one's last update.
     dt_ms: std::collections::HashMap<u32, f32>,
+    /// The parts of the creatures' updates, timed ([`SliceState::time`]) and summed per creature.
+    meter: Meter,
+    /// What each creature's last update was measured to cost, in microseconds: what the pass charges it.
+    cost_us: std::collections::HashMap<u32, i64>,
 }
 
 impl SliceState {
+    /// Times a part of the creature's update until the guard drops (see the module). Each system that does a part of
+    /// `CCCreature::Update` takes one per creature it updates, after its `update_skipped` test.
+    pub fn time(&self, id: u32) -> Timed {
+        Timed {
+            meter: self.meter.clone(),
+            id,
+            start: (self.meter.0.clock)(),
+        }
+    }
+
+    /// Gives the timing another clock (microseconds, monotonic): for tests.
+    pub fn set_clock(&mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) {
+        self.meter = Meter::new(clock);
+    }
+
     /// Whether the creature's update runs this frame (a pass has been made and chose it, or none has been made).
     pub fn due(&self, id: u32) -> bool {
         self.due.as_ref().is_none_or(|d| d.contains(&id))
@@ -189,6 +269,11 @@ fn sync_lists(world: &crate::world::World, state: &mut SliceState) {
 pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool) {
     let mut state = std::mem::take(&mut world.slice);
     state.dt_ms.clear();
+    // What last frame's updates cost, as the systems timed them: the charge of each creature that was due.
+    let spent = state.meter.take();
+    for id in state.due.iter().flatten() {
+        state.cost_us.insert(*id, spent.get(id).copied().unwrap_or(0));
+    }
     if world.world_held() || !world.interface.game_mode.runs_world() || world.paused() {
         state.due = Some(Default::default());
         world.slice = state;
@@ -196,7 +281,20 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
     }
     sync_lists(world, &mut state);
     let lists = state.lists.clone();
-    let ran = state.slice.pass(&lists, |o| update_cost(world, o), loading);
+    state.cost_us.retain(|id, _| lists.iter().flatten().any(|l| l == id));
+    // The pass's clock moves by each creature's charge as it is run.
+    let now = std::cell::Cell::new(0_i64);
+    let costs = &state.cost_us;
+    let ran = state.slice.pass(
+        &lists,
+        &mut || now.get(),
+        &mut |o| {
+            if world.get(o).is_some_and(|x| x.active) {
+                now.set(now.get() + costs.get(&o).copied().unwrap_or(0));
+            }
+        },
+        loading,
+    );
     let due: std::collections::HashSet<u32> = ran.into_iter().collect();
     let listed: std::collections::HashSet<u32> = lists.iter().flatten().copied().collect();
     state.pending_ms.retain(|id, _| listed.contains(id));
@@ -223,12 +321,27 @@ mod tests {
         l
     }
 
+    /// A fake clock: a creature's update costs `cost(o)` microseconds, advanced by `run`.
+    struct Fake {
+        now: std::cell::Cell<i64>,
+    }
+
+    fn pass(s: &mut AiSlice, l: &[Vec<u32>; 5], cost: impl Fn(u32) -> i64, loading: bool) -> Vec<u32> {
+        let f = Fake { now: 0.into() };
+        s.pass(
+            l,
+            &mut || f.now.get(),
+            &mut |o| f.now.set(f.now.get() + cost(o)),
+            loading,
+        )
+    }
+
     #[test]
     fn a_short_list_updates_every_frame() {
         let mut s = AiSlice::default();
         let l = lists(1, 3);
         for _ in 0..4 {
-            let mut ran = s.pass(&l, |_| UPDATE_COST_US, false);
+            let mut ran = pass(&mut s, &l, |_| 50, false);
             ran.sort_unstable();
             assert_eq!(ran, vec![1, 2, 3]);
         }
@@ -238,14 +351,14 @@ mod tests {
     fn a_long_list_is_served_round_robin_within_the_budget() {
         let mut s = AiSlice::default();
         let l = lists(1, 9);
-        // 192 us at 50 each: the first, then the next while the time spent is within 192: four a frame.
-        let counts: Vec<usize> = (0..9).map(|_| s.pass(&l, |_| UPDATE_COST_US, false).len()).collect();
+        // 192 us at 50 each: the clock reads 0, 50, 100, 150 (within) before the first four and 200 (over) before the fifth.
+        let counts: Vec<usize> = (0..9).map(|_| pass(&mut s, &l, |_| 50, false).len()).collect();
         assert!(counts.iter().all(|n| *n == 4), "{counts:?}");
-        // Every creature came round in 9 frames' 36 updates: each at least 3 times, none starved.
+        // Every creature came round in 9 frames' 36 updates: each 4 times, none starved.
         let mut seen = [0; 10];
         let mut s = AiSlice::default();
         for _ in 0..9 {
-            for o in s.pass(&l, |_| UPDATE_COST_US, false) {
+            for o in pass(&mut s, &l, |_| 50, false) {
                 seen[o as usize] += 1;
             }
         }
@@ -253,10 +366,25 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_is_read_before_the_creature_so_the_one_that_crosses_the_budget_still_runs() {
+        // Budget 192; each costs 100: the second is taken at 100 (within), the third at 200 (over): two run.
+        let mut s = AiSlice::default();
+        assert_eq!(pass(&mut s, &lists(1, 9), |_| 100, false).len(), 2);
+    }
+
+    #[test]
     fn the_first_creature_updates_whatever_the_cost() {
         let mut s = AiSlice::default();
         let l = lists(0, 5);
-        assert_eq!(s.pass(&l, |_| 100_000, false).len(), 1);
+        assert_eq!(pass(&mut s, &l, |_| 100_000, false).len(), 1);
+    }
+
+    #[test]
+    fn a_free_creature_takes_no_budget_so_a_whole_level_updates() {
+        let mut s = AiSlice::default();
+        let mut ran = pass(&mut s, &lists(1, 9), |_| 0, false);
+        ran.sort_unstable();
+        assert_eq!(ran, (1..=9).collect::<Vec<_>>());
     }
 
     #[test]
@@ -265,17 +393,76 @@ mod tests {
         let mut l = lists(1, 9);
         l[4] = vec![100];
         // Level 4 costs 3500: 500 over its 3000, so level 1's 192 is cut to 0 and only its first updates.
-        let ran = s.pass(&l, |o| if o == 100 { 3500 } else { UPDATE_COST_US }, false);
+        let ran = pass(&mut s, &l, |o| if o == 100 { 3500 } else { 50 }, false);
         assert_eq!(ran.iter().filter(|o| **o != 100).count(), 1);
+    }
+
+    #[test]
+    fn the_overrun_is_carried_whole_and_cuts_a_level_only_by_what_is_over() {
+        // Level 4 costs 3100: 100 over. Level 1's budget is 192 - 100 = 92: at 50 each the clock reads 0, 50, 100: two run.
+        let mut s = AiSlice::default();
+        let mut l = lists(1, 9);
+        l[4] = vec![100];
+        let ran = pass(&mut s, &l, |o| if o == 100 { 3100 } else { 50 }, false);
+        assert_eq!(ran.iter().filter(|o| **o != 100).count(), 2);
+        // Under its budget a level carries nothing: 2900 costs the next level its whole 192 (four at 50).
+        let mut s = AiSlice::default();
+        let ran = pass(&mut s, &l, |o| if o == 100 { 2900 } else { 50 }, false);
+        assert_eq!(ran.iter().filter(|o| **o != 100).count(), 4);
+    }
+
+    #[test]
+    fn the_overruns_of_several_levels_add_up() {
+        // Level 4 over by 100, level 3 (1200) over by 200: level 1's 192 is cut to 0 (negative budgets are 0).
+        let mut s = AiSlice::default();
+        let mut l = lists(1, 9);
+        l[4] = vec![100];
+        l[3] = vec![101];
+        let cost = |o: u32| match o {
+            100 => 3100,
+            101 => 1400,
+            _ => 50,
+        };
+        let ran = pass(&mut s, &l, cost, false);
+        assert_eq!(ran.iter().filter(|o| **o < 100).count(), 1);
     }
 
     #[test]
     fn loading_updates_each_once() {
         let mut s = AiSlice::default();
         let l = lists(1, 9);
-        let mut ran = s.pass(&l, |_| UPDATE_COST_US, true);
+        let mut ran = pass(&mut s, &l, |_| 50, true);
         ran.sort_unstable();
         assert_eq!(ran, (1..=9).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_cursor_keeps_its_place_between_frames() {
+        let mut s = AiSlice::default();
+        let l = lists(1, 9);
+        let first = pass(&mut s, &l, |_| 100, false);
+        let second = pass(&mut s, &l, |_| 100, false);
+        assert_eq!(first.len(), 2);
+        assert_eq!(second.len(), 2);
+        assert!(first.iter().all(|o| !second.contains(o)));
+    }
+
+    /// Gives the world a fake clock for the timing, which `spend` moves on.
+    fn fake_clock(w: &mut crate::world::World) -> std::sync::Arc<std::sync::atomic::AtomicI64> {
+        let t = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let c = t.clone();
+        w.slice.set_clock(move || c.load(std::sync::atomic::Ordering::Relaxed));
+        t
+    }
+
+    /// The part of each due creature's update that costs `us` microseconds, timed as the systems time theirs.
+    fn spend(w: &crate::world::World, ids: &[u32], clock: &std::sync::atomic::AtomicI64, us: i64) {
+        for id in ids {
+            if !w.update_skipped(*id) {
+                let _t = w.slice.time(*id);
+                clock.fetch_add(us, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
     }
 
     fn creatures(w: &mut crate::world::World, level: i32, n: usize) -> Vec<u32> {
@@ -292,8 +479,6 @@ mod tests {
                 let o = w.get_mut(id).unwrap();
                 o.active = true;
                 o.state.insert("ai_level", level);
-                // Busy (in combat): the cost is the full one.
-                o.state.insert("combat_state", 1);
                 id
             })
             .collect()
@@ -311,6 +496,7 @@ mod tests {
     fn a_creature_that_skipped_frames_is_given_them_all_at_its_turn() {
         // 0x006FA1D0: the ObjectTimer is the world time since the creature's last update; the first update only sets it.
         let mut w = crate::world::World::default();
+        let clock = fake_clock(&mut w);
         let ids = creatures(&mut w, 1, 9);
         let mut last: std::collections::HashMap<u32, usize> = Default::default();
         let mut skipped = 0;
@@ -328,12 +514,51 @@ mod tests {
                     Some(before) => assert_eq!(dt, 16.0 * (frame - before) as f32, "frame {frame}"),
                 }
             }
+            spend(&w, &ids, &clock, 50);
         }
         assert!(
             skipped > 0,
-            "nine creatures do not fit one frame's 192 us at 50 us each"
+            "nine creatures measured at 50 us do not fit one frame's 192 us"
         );
         assert!(last.len() == 9);
+    }
+
+    #[test]
+    fn the_first_frame_updates_everyone_and_the_next_charges_what_was_measured() {
+        let mut w = crate::world::World::default();
+        let clock = fake_clock(&mut w);
+        let ids = creatures(&mut w, 1, 9);
+        begin_frame(&mut w, 16.0, false);
+        // Nothing has been measured yet: all nine are due.
+        assert!(ids.iter().all(|i| !w.update_skipped(*i)));
+        spend(&w, &ids, &clock, 100);
+        begin_frame(&mut w, 16.0, false);
+        // Each now costs 100 us: the clock reads 0 and 100 (within 192) and 200 (over): two run.
+        assert_eq!(ids.iter().filter(|i| !w.update_skipped(**i)).count(), 2);
+    }
+
+    #[test]
+    fn a_creature_whose_parts_were_timed_in_several_systems_is_charged_their_sum() {
+        let mut w = crate::world::World::default();
+        let clock = fake_clock(&mut w);
+        let ids = creatures(&mut w, 1, 9);
+        begin_frame(&mut w, 16.0, false);
+        spend(&w, &ids, &clock, 30);
+        spend(&w, &ids, &clock, 30);
+        begin_frame(&mut w, 16.0, false);
+        // 60 us each: 0, 60, 120, 180 within 192, 240 over: four run.
+        assert_eq!(ids.iter().filter(|i| !w.update_skipped(**i)).count(), 4);
+    }
+
+    #[test]
+    fn a_creature_that_did_no_work_costs_nothing() {
+        let mut w = crate::world::World::default();
+        let clock = fake_clock(&mut w);
+        let ids = creatures(&mut w, 1, 9);
+        begin_frame(&mut w, 16.0, false);
+        spend(&w, &ids, &clock, 0);
+        begin_frame(&mut w, 16.0, false);
+        assert!(ids.iter().all(|i| !w.update_skipped(*i)));
     }
 
     #[test]
@@ -403,16 +628,12 @@ mod tests {
     }
 
     #[test]
-    fn idle_creatures_in_a_crowded_level_do_not_starve_a_busy_one() {
-        // Sixty idle creatures and one wolf with a command in level 1: the wolf is reached every other frame at worst.
+    fn cheap_creatures_do_not_starve_a_costly_one() {
+        // Sixty creatures measured at 2 us and a wolf at 40 in level 1: the wolf is reached every frame it fits.
         let mut w = crate::world::World::default();
-        let idle = creatures(&mut w, 1, 60);
-        for id in &idle {
-            w.get_mut(*id).unwrap().state.insert("combat_state", 0);
-        }
+        let clock = fake_clock(&mut w);
+        let cheap = creatures(&mut w, 1, 60);
         let wolf = creatures(&mut w, 1, 1)[0];
-        assert_eq!(update_cost(&w, wolf), UPDATE_COST_US);
-        assert_eq!(update_cost(&w, idle[0]), IDLE_UPDATE_COST_US);
         let mut gaps = Vec::new();
         let mut last = None;
         for frame in 0..60 {
@@ -423,6 +644,8 @@ mod tests {
                 }
                 last = Some(frame);
             }
+            spend(&w, &cheap, &clock, 2);
+            spend(&w, &[wolf], &clock, 40);
         }
         assert!(gaps.iter().all(|g| *g <= 2), "{gaps:?}");
     }

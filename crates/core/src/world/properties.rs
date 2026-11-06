@@ -713,6 +713,7 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         // The creature's own update time (`ObjectTimer` +8): the frames since its last update, all at its turn in the AIMaster's
         // time slice. A cooldown is kept as its end on the clock, so it ticks by the update's time and moves on by the rest.
         let own = world.update_secs(id, seconds);
+        let _timed = (!world.update_skipped(id)).then(|| world.slice.time(id));
         let Some(o) = world.get_mut(id) else { continue };
         let shift = if ticked { seconds - own } else { seconds };
         if shift != 0.0 {

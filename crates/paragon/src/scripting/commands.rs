@@ -211,6 +211,7 @@ pub(crate) fn carry_out(
         if world.0.update_skipped(object.0) {
             continue;
         }
+        let _timed = world.0.slice.time(object.0);
         let update_ms = world.0.update_ms(object.0, time.delta_secs() * 1000.0);
         // In a deathblow's Cast, or an effect's pose: nothing else is done until it ends.
         if performer.blow.is_some() || performer.pose.is_some() {

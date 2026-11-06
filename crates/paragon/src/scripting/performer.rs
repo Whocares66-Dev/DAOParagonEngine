@@ -1075,6 +1075,7 @@ pub(super) fn idle_twitch(
             combat_trees: performer.clips.combat_trees(),
             command_ended: ended.contains(&object.0),
         };
+        let _timed = (!world.0.update_skipped(object.0)).then(|| world.0.slice.time(object.0));
         paragon_core::idle_twitch::update(&mut world.0, object.0, &party, &frame, &mut performer.twitch_ms, &data);
     }
 }

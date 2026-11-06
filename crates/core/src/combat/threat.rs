@@ -31,6 +31,7 @@ pub fn decay_threat(f: &mut Functions<'_>, ms: f32) {
         if !crate::creature_update::updates_free(world, id) || world.creature_dead(id) {
             continue;
         }
+        let _timed = world.slice.time(id);
         let ms = world.update_ms(id, ms);
         let Some(o) = world.get(id) else { continue };
         if o.kind != ObjectType::Creature

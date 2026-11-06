@@ -1589,6 +1589,7 @@ pub(super) fn use_abilities(
         if abilities.world.0.update_skipped(object) {
             continue;
         }
+        let _timed = abilities.world.0.slice.time(object);
         let state = match casting {
             Some(c) => *c,
             None => {
