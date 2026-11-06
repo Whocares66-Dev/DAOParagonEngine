@@ -2400,6 +2400,9 @@ extern "C"
         float cone_inside;
         float cone_outside;
         float cone_volume;
+        // Which of the four above the struct holds (the others read 0, as the engine reads them): bit 0 MaxDistanceMult,
+        // 1 ConeInside, 2 ConeOutside, 3 ConeVolume.
+        int32_t present;
         int32_t priority;
         int32_t occludable;
     } dl_sound_object;

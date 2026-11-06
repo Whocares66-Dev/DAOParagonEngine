@@ -28,6 +28,7 @@ mod ffi {
         pub cone_inside: f32,
         pub cone_outside: f32,
         pub cone_volume: f32,
+        pub present: i32,
         pub priority: i32,
         pub occludable: i32,
     }
@@ -220,6 +221,9 @@ pub struct AreaSound {
     pub cone_inside: f32,
     pub cone_outside: f32,
     pub cone_volume: f32,
+    /// Which of the four fields above the struct holds (bit 0 `MaxDistanceMult`, 1 `ConeInside`, 2 `ConeOutside`,
+    /// 3 `ConeVolume`); the others are 0, as the engine reads them (0x007C21C0).
+    pub present: u8,
     pub priority: i32,
     pub occludable: bool,
 }
@@ -240,6 +244,7 @@ impl AreaSound {
             cone_inside: o.cone_inside,
             cone_outside: o.cone_outside,
             cone_volume: o.cone_volume,
+            present: o.present as u8,
             priority: o.priority,
             occludable: o.occludable != 0,
         }

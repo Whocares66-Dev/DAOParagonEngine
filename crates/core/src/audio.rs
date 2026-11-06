@@ -1,0 +1,817 @@
+//! The engine's sound rules that need no audio device (DAOLib dev/AUDIO.md, "Ambience", Q5 and Q7, and the listener's
+//! reverb of 2026-10-31): a sound object's flags, what its fields do to its FMOD event, the audio triggers' enter and
+//! leave, the listener's reverb stack, the renderer's three reverb groups with their fade, and which reverb an event
+//! sends to. The host plays; these say what to play and when.
+
+use crate::GameMode;
+
+// --- A sound object (CCSoundObject, 0x4B0 bytes) ---------------------------------------------------------------------
+
+/// What the host does after [`SoundObjectState::set_in_world`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InWorldOrder {
+    Nothing,
+    /// The event is made (vtable +0x1C0, `CreateEventInstance` 0x007C23D0).
+    MakeEvent,
+    /// `StopSoundObject`, then the instance is deleted at once (which likely cuts the fade-out).
+    StopAndDelete,
+}
+
+/// What the host does after [`SoundObjectState::set_active`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveOrder {
+    /// `ForScript_PlaySoundObject`.
+    Play,
+    /// `ForScript_StopSoundObject`.
+    Stop,
+}
+
+/// A sound object's flags: `Active` (+0x4A0, the template's and saved), playing (+0x4A1), in the world (+0x4A2), and
+/// whether it holds an event instance (+0x440).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoundObjectState {
+    pub active: bool,
+    pub playing: bool,
+    pub in_world: bool,
+    pub has_instance: bool,
+}
+
+impl SoundObjectState {
+    /// The vtable +0x140 setter (0x007C2090; the ledger calls it `SetActive`, it sets the +0x4A2 flag): the area's load
+    /// ends with it true for every sound object (0x0067C160), its teardown with it false. True makes the event if
+    /// there is none; false stops the object and deletes the instance.
+    pub fn set_in_world(&mut self, in_world: bool) -> InWorldOrder {
+        self.in_world = in_world;
+        if in_world {
+            if self.has_instance {
+                return InWorldOrder::Nothing;
+            }
+            return InWorldOrder::MakeEvent;
+        }
+        self.has_instance = false;
+        InWorldOrder::StopAndDelete
+    }
+
+    /// `CCSoundObject::SetActive` (0x007C2190): a changed value is kept and starts or stops the object; the same value
+    /// does nothing.
+    pub fn set_active(&mut self, active: bool) -> Option<ActiveOrder> {
+        if active == self.active {
+            return None;
+        }
+        self.active = active;
+        Some(if active { ActiveOrder::Play } else { ActiveOrder::Stop })
+    }
+
+    /// The tick (vtable +0x160, `AIUpdate` 0x007C2150): the object plays when it is active, not playing and in the
+    /// world, unless the game is loading. No range test: distance is FMOD's.
+    pub fn ai_update_plays(&self, mode: GameMode) -> bool {
+        self.active && !self.playing && self.in_world && mode != GameMode::Loading
+    }
+}
+
+/// An FMOD event's properties a sound object changes (`FMOD_EVENT_PROPERTY` indices 1, 3, 17 to 22, 36 and 37), as
+/// `CContent_FMOD::GetEventProperties` 0x005BE8E0 reads them and `SetEventProperties` 0x005BEC30 writes them back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EventProperties {
+    pub volume: f32,
+    pub pitch: f32,
+    pub fade_in_ms: i32,
+    pub fade_out_ms: i32,
+    pub min_distance: f32,
+    pub max_distance: f32,
+    pub cone_inside: f32,
+    pub cone_outside: f32,
+    pub cone_outside_volume: f32,
+    /// The event's mode has the custom rolloff bit (0x04000000).
+    pub custom_rolloff: bool,
+}
+
+/// A sound object's fields that reach its event (0x007C21C0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoundObjectFields {
+    pub volume_db: f32,
+    pub pitch: f32,
+    pub fade_in_ms: i32,
+    pub fade_out_ms: i32,
+    pub max_distance_mult: f32,
+    pub cone_inside: f32,
+    pub cone_outside: f32,
+    pub cone_volume_db: f32,
+}
+
+/// Decibels to the linear factor the engine applies to a property: 10^(db/20) for db at or below 0 (a positive value
+/// is ignored), a factor under 0.001 becoming 0 (0x00AFEBA8, 0x00AE7D48, 0x00AE7110, pow 0x008E8C50).
+fn decibel_factor(db: f32) -> Option<f32> {
+    if db > 0.0 {
+        return None;
+    }
+    let f = 10f32.powf(db / 20.0);
+    Some(if f < 0.001 { 0.0 } else { f })
+}
+
+impl EventProperties {
+    /// `CCSoundObject::CreateEventInstance` (0x007C23D0), step 5: only with `MaxDistanceMult` above 0 (a missing field
+    /// reads 0 and leaves the designer's event). Volume times the decibel factor, pitch added, fades replaced, both
+    /// distances times the multiplier, cones replaced and the cone's outside volume times the factor of `ConeVolume`.
+    /// `SetEventProperties` writes the minimum distance only when it is above 0, and for a custom rolloff the maximum
+    /// as the ratio to the event's own, which is the multiplier ([`Self::max_distance_property`]).
+    /// The pannable class (a sounds region's, 0x007C2750) then sets the outside volume to 1: its cone never attenuates.
+    pub fn apply_object(&mut self, f: &SoundObjectFields, pannable: bool) {
+        if f.max_distance_mult > 0.0 {
+            if let Some(k) = decibel_factor(f.volume_db) {
+                self.volume *= k;
+            }
+            self.pitch += f.pitch;
+            self.fade_in_ms = f.fade_in_ms;
+            self.fade_out_ms = f.fade_out_ms;
+            self.min_distance *= f.max_distance_mult;
+            self.max_distance *= f.max_distance_mult;
+            self.cone_inside = f.cone_inside;
+            self.cone_outside = f.cone_outside;
+            if let Some(k) = decibel_factor(f.cone_volume_db) {
+                self.cone_outside_volume *= k;
+            }
+        }
+        if pannable {
+            self.cone_outside_volume = 1.0;
+        }
+    }
+
+    /// The value `SetEventProperties` gives FMOD's 3D_MINDISTANCE: the new minimum only when above 0, else the event's
+    /// own `original`.
+    pub fn min_distance_property(&self, original: f32) -> f32 {
+        if self.min_distance > 0.0 {
+            self.min_distance
+        } else {
+            original
+        }
+    }
+
+    /// The value it gives 3D_MAXDISTANCE (0x005BECE3): the maximum, or for a custom rolloff the maximum over the
+    /// event's own (`original_max`), the curve being scaled rather than cut.
+    pub fn max_distance_property(&self, original_max: f32) -> f32 {
+        if self.custom_rolloff && original_max > 0.0 {
+            self.max_distance / original_max
+        } else {
+            self.max_distance
+        }
+    }
+}
+
+/// The reverb preset of a point (`CCArea::GetReverbPresetAtPoint` 0x0067DCB0): of the reverb-capable triggers
+/// (`CCTriggerAudioReverb` and `CCTriggerAudioVolume`, cast +0x1D4) whose shape holds the point, the one whose x-y
+/// bounding rectangle has the smallest area, the first of equals and only below 9,999,999 (0x00B0DACC); else the
+/// area's own. `regions` gives each reverb-capable trigger's preset and whether it holds the point, with its rectangle's
+/// width and height.
+pub fn reverb_preset_at<'a>(own: &'a str, regions: impl IntoIterator<Item = (&'a str, bool, f32, f32)>) -> &'a str {
+    let mut smallest = 9_999_999.0_f32;
+    let mut preset = own;
+    for (reverb, holds, width, height) in regions {
+        if !holds {
+            continue;
+        }
+        let size = width * height;
+        if size < smallest {
+            smallest = size;
+            preset = reverb;
+        }
+    }
+    preset
+}
+
+// --- The music-volume trigger (CCTriggerAudioMusicVolume, Type 5) ----------------------------------------------------
+
+/// A music state to set after a delay (`SoundManager::SetMusicIntensity` 0x005B6E80, which stores both on the theme
+/// when there is one: +0x8C and +0x88; the theme's update counts the delay down unless the game is loading).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MusicStateOrder {
+    pub state: i32,
+    pub delay_s: f32,
+}
+
+/// The music-volume trigger (0x510 to 0x520): its states, its delays in seconds and the byte that the controlled
+/// creature is inside.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MusicVolumeTrigger {
+    pub enter_state: i32,
+    pub exit_state: i32,
+    pub enter_delay_s: f32,
+    pub exit_delay_s: f32,
+    /// +0x520.
+    pub inside: bool,
+}
+
+impl MusicVolumeTrigger {
+    /// A trigger as its `.are` gives it: the delays are milliseconds there and seconds once loaded (x 0.001, 0x00AE7118,
+    /// 0x00799AD0).
+    pub fn from_file(enter_state: i32, exit_state: i32, enter_delay_ms: i32, exit_delay_ms: i32) -> Self {
+        Self {
+            enter_state,
+            exit_state,
+            enter_delay_s: enter_delay_ms as f32 * 0.001,
+            exit_delay_s: exit_delay_ms as f32 * 0.001,
+            inside: false,
+        }
+    }
+
+    /// The enter slot (+0x1E4, 0x00799380): for the controlled creature only, the enter state after its delay, and the
+    /// inside byte set.
+    pub fn enter(&mut self, controlled: bool) -> Option<MusicStateOrder> {
+        if !controlled {
+            return None;
+        }
+        self.inside = true;
+        Some(MusicStateOrder {
+            state: self.enter_state,
+            delay_s: self.enter_delay_s,
+        })
+    }
+
+    /// The leave slot (+0x1E8, 0x00799A80): for the controlled creature only, and not while the game is loading (the
+    /// exit state is then lost and the inside byte stays set), the exit state after its delay and the byte cleared.
+    pub fn leave(&mut self, controlled: bool, mode: GameMode) -> Option<MusicStateOrder> {
+        if !controlled || mode == GameMode::Loading {
+            return None;
+        }
+        self.inside = false;
+        Some(MusicStateOrder {
+            state: self.exit_state,
+            delay_s: self.exit_delay_s,
+        })
+    }
+
+    /// `SetMusicVolumeStateByTag` on one trigger (0x00799350 under 0x0067C380): the new state becomes the enter state,
+    /// and with the creature inside, the enter slot runs at once with the new state (and the enter delay).
+    pub fn set_state(&mut self, state: i32) -> Option<MusicStateOrder> {
+        self.enter_state = state;
+        if self.inside { self.enter(true) } else { None }
+    }
+}
+
+// --- The listener's reverb (CCTriggerAudioReverb, Type 3, and the sounds region, Type 4) -----------------------------
+
+/// The seconds a trigger's change of preset cross-fades (the fade `time` of -1 becomes 0.33, 0x00AFF1C8).
+pub const REVERB_BLEND_S: f32 = 0.33;
+
+/// A preset to give the renderer's first reverb group, and the `time` argument (`< 0` takes [`REVERB_BLEND_S`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReverbOrder {
+    pub preset: String,
+    pub time: f32,
+}
+
+/// The area's list of reverb regions the listener stands in (area +0x12C, a `std::list<int>`, appended in the order
+/// entered): the most recently entered one still occupied wins, and `Priority` is never read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListenerReverb {
+    stack: Vec<u32>,
+}
+
+impl ListenerReverb {
+    /// The regions stood in, oldest first.
+    pub fn regions(&self) -> &[u32] {
+        &self.stack
+    }
+
+    /// The enter slot (+0x1E4, 0x0079B3D0): for the controlled creature, the region's preset is set (cross-fading) and
+    /// the region's id appended.
+    pub fn enter(&mut self, region: u32, preset: &str, controlled: bool) -> Option<ReverbOrder> {
+        if !controlled {
+            return None;
+        }
+        self.stack.push(region);
+        Some(ReverbOrder {
+            preset: preset.to_owned(),
+            time: -1.0,
+        })
+    }
+
+    /// The leave slot (+0x1E8, 0x0079AB70): for the controlled creature, every node of the region's id is removed;
+    /// then the last one left gives its preset (`preset_of`), else the area's own (`area_preset`; `None` for a trigger
+    /// with no area gives the empty name). All cross-fade.
+    pub fn leave(
+        &mut self,
+        region: u32,
+        controlled: bool,
+        preset_of: impl Fn(u32) -> Option<String>,
+        area_preset: Option<&str>,
+    ) -> Option<ReverbOrder> {
+        if !controlled {
+            return None;
+        }
+        self.stack.retain(|&r| r != region);
+        let preset = match self.stack.last() {
+            Some(&last) => preset_of(last)?,
+            None => area_preset.unwrap_or("").to_owned(),
+        };
+        Some(ReverbOrder { preset, time: -1.0 })
+    }
+
+    /// `~CCTriggerAudioReverb` (0x0079AF50): the id leaves the list and no preset is set, so a listener in a destroyed
+    /// region keeps its reverb until the next enter or leave.
+    pub fn destroy(&mut self, region: u32) {
+        self.stack.retain(|&r| r != region);
+    }
+}
+
+// --- The renderer's reverb groups (CContentRenderer_FMOD) ------------------------------------------------------------
+
+/// The groups the renderer makes (`Init` 0x005C54B0): `0_master`, `1_masterDSP`, `0_slaveDSP`, `1_slaveDSP`. Group 0
+/// is FMOD's master channel group and never a reverb; groups 1 to 3 drive FMOD reverb instances 0 to 2.
+pub const REVERB_GROUPS: usize = 4;
+
+/// How a group's preset reaches FMOD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReverbApply {
+    /// Sent at once (the fade gate was 0).
+    Now,
+    /// Faded to over [`REVERB_BLEND_S`] by [`ReverbGroups::update`].
+    Fade,
+}
+
+/// The three presets the renderer holds (names at +0x48), the names of the groups, and each group's fade.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReverbGroups {
+    names: [String; REVERB_GROUPS],
+    configured: [String; 3],
+    /// Each group's +0x198: 1 as a fade starts, 0 when none runs.
+    remaining: [f32; REVERB_GROUPS],
+}
+
+impl ReverbGroups {
+    /// The preset a group holds.
+    pub fn name(&self, group: usize) -> &str {
+        self.names.get(group).map_or("", String::as_str)
+    }
+
+    /// `FindReverbChannelGroupIndex` (0x005C18C0): the first group whose name equals `name` exactly, from group 0.
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|n| n == name)
+    }
+
+    /// `SetReverbChannelGroupPreset` (0x005C30A0) over `ReverbChannelGroup_SetPreset` (0x005C23E0): a group 1 to 3
+    /// takes the name; a `time` below 0 becomes [`REVERB_BLEND_S`]; the gate is that time, and 0 sends the preset at once
+    /// while any other starts the fade (1.0 remaining, the current properties kept as its start). Group 0 and groups
+    /// beyond are refused. The host resolves the name to FMOD's properties (`force_generic` its own, else the event
+    /// system's preset, else "off") and keeps the start and target.
+    pub fn set_group(&mut self, group: usize, name: &str, time: f32) -> Option<ReverbApply> {
+        if group == 0 || group >= REVERB_GROUPS {
+            return None;
+        }
+        let gate = if time >= 0.0 { time } else { REVERB_BLEND_S };
+        self.names[group] = name.to_owned();
+        self.remaining[group] = 1.0;
+        if gate == 0.0 {
+            self.remaining[group] = 0.0;
+            Some(ReverbApply::Now)
+        } else {
+            Some(ReverbApply::Fade)
+        }
+    }
+
+    /// `SetReverbPresets` (0x005C37F0): the three configured names, set on groups 1 to 3 at once.
+    pub fn set_presets(&mut self, names: [String; 3]) {
+        for (i, n) in names.iter().enumerate() {
+            self.set_group(i + 1, n, 0.0);
+        }
+        self.configured = names;
+    }
+
+    /// `CContentRenderer_FMOD::SetReverb` (0x005C35F0), the listener's preset: group 1 takes `name` (`time` as given).
+    /// If group 2 or 3 held `name`, that group takes group 1's old name instead, with a fade whatever the caller
+    /// passed (-1), when the old name is one of the configured three; otherwise (the old name is not configured) groups 2
+    /// and 3 take the configured names other than `name`, in order, with the caller's `time`. If no other group held
+    /// `name`, nothing more. Returns whether group 1 was set.
+    pub fn set_reverb(&mut self, name: &str, time: f32) -> bool {
+        let old = self.names[1].clone();
+        if self.set_group(1, name, time).is_none() {
+            return false;
+        }
+        let Some(k) = (2..REVERB_GROUPS).find(|&g| self.names[g] == name) else {
+            return true;
+        };
+        if self.configured.contains(&old) {
+            self.set_group(k, &old, -1.0);
+        } else {
+            let mut next = 2;
+            for c in self.configured.clone() {
+                if c != name {
+                    self.set_group(next, &c, time);
+                    next += 1;
+                    if next > 3 {
+                        break;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// `ReverbChannelGroup_UpdateFade` (0x005C09A0) for every group, each frame: a running fade loses `dt / 0.33`.
+    /// Returns the groups to send to FMOD this frame and how far each has come (0 at the start, 1 done; the fields
+    /// are `start + (target - start) * progress`, see [`blend`]): the whole preset goes every frame of the fade.
+    pub fn update(&mut self, dt: f32) -> Vec<(usize, f32)> {
+        let mut sent = Vec::new();
+        for g in 1..REVERB_GROUPS {
+            if self.remaining[g] <= 0.0 {
+                continue;
+            }
+            self.remaining[g] -= dt / REVERB_BLEND_S;
+            if self.remaining[g] <= 0.0 {
+                self.remaining[g] = 0.0;
+            }
+            sent.push((g, 1.0 - self.remaining[g]));
+        }
+        sent
+    }
+}
+
+/// One numeric field of a preset mid-fade (`ReverbChannelGroup_BlendFloat` 0x005BFC40): `start + (target - start) *
+/// progress`. The integer fields (`BlendInt` 0x005BFC00) convert to float and truncate, [`blend_int`].
+pub fn blend(start: f32, target: f32, progress: f32) -> f32 {
+    start + (target - start) * progress
+}
+
+/// `ReverbChannelGroup_BlendInt` (0x005BFC00).
+pub fn blend_int(start: i32, target: i32, progress: f32) -> i32 {
+    blend(start as f32, target as f32, progress) as i32
+}
+
+/// Which reverb an event sends to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReverbSend {
+    /// A path with `audio_cat`: the event's authored sends are kept.
+    Authored,
+    /// Muted on every instance (a `gui`, `music` or `master` group's event, +0xCC).
+    Dry,
+    /// Wet into exactly this FMOD reverb instance (0 to 2).
+    Instance(u8),
+}
+
+/// `ApplyReverbInstance` (0x005C1B40) and `SetEventReverbInstance` (0x005BE6A0). The instance is the index of the group
+/// holding the event's own preset (+0x70) when it has one and a group holds it, else group 1, less one; a result outside
+/// 0 to 3, or `dry`, leaves the event muted on all of them.
+pub fn reverb_send(path: &str, event_preset: &str, dry: bool, groups: &ReverbGroups) -> ReverbSend {
+    if path.contains("audio_cat") {
+        return ReverbSend::Authored;
+    }
+    if dry {
+        return ReverbSend::Dry;
+    }
+    let group = if event_preset.is_empty() {
+        Some(1)
+    } else {
+        groups.find(event_preset).or(Some(1))
+    };
+    match group {
+        Some(g) if (1..=3).contains(&g) => ReverbSend::Instance((g - 1) as u8),
+        _ => ReverbSend::Dry,
+    }
+}
+
+// --- Playback limits (SoundManager::UpdatePlaybackLimits 0x005BBFF0, SoundEventInstance::LessByDistance 0x005B6180) ---
+
+/// The fade-out the engine gives an event under the max-playbacks fix when it is 3-D and not head-relative and its own
+/// is shorter (the literal at `Resolve` 0x005BA530, "fade out for max playback hack"): ms.
+pub const LIMITED_MIN_FADE_OUT_MS: i32 = 100;
+
+/// `Resolve` 0x005BA530, after the event is registered for limits: the fade-out its event gets. Only a 3-D event that
+/// is not head-relative, with a fade-out under [`LIMITED_MIN_FADE_OUT_MS`], is raised (then `SetEventProperties`).
+pub fn limited_fade_out_ms(is_3d: bool, head_relative: bool, fade_out_ms: i32) -> i32 {
+    if is_3d && !head_relative && fade_out_ms < LIMITED_MIN_FADE_OUT_MS {
+        LIMITED_MIN_FADE_OUT_MS
+    } else {
+        fade_out_ms
+    }
+}
+
+/// One instance of an event that is registered for limits (`Resolve` registers an instance, by its event's name, only
+/// when the event's user property `UseMaxPlaybacksFix` is 1, instance +0xBF).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LimitedVoice {
+    /// Where it is (`GetPosition` 0x005B67A0, the content's 3-D position; the origin without content).
+    pub at: [f32; 3],
+    /// The event's maximum distance (instance +0x10).
+    pub max_distance: f32,
+    /// The event's maximum playbacks (instance +0x14); read from the last instance of the group that has one above 0.
+    pub max_playbacks: i32,
+    /// `IsPlaying` (0x005B6560).
+    pub playing: bool,
+    /// `IsValid` (0x005B6580): it has an event to stop.
+    pub valid: bool,
+    /// Instance +0xC0: stopped on purpose (`Stop` sets it, `Start` clears it), so the limits leave it alone.
+    pub stopped: bool,
+}
+
+/// What `UpdatePlaybackLimits` does to the instance at `index` of the group it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitOrder {
+    /// `SoundEventInstance::Stop(false)`, then the instance's +0xC0 is cleared again so a later pass may restart it.
+    Stop(usize),
+    /// `SoundEventInstance::Start(0, false)`.
+    Start(usize),
+}
+
+/// A farther instance than the nth one's is stopped only by more than this (metres; 0x00AE7104).
+const LIMIT_STOP_MARGIN: f32 = 0.5;
+/// An instance within its maximum distance times this, plus [`LIMIT_START_SLACK`], is started (0x00AFEDB0, 0x00AE7108).
+const LIMIT_START_SCALE: f64 = 1.1;
+const LIMIT_START_SLACK: f64 = 2.0;
+
+/// The per-event maximum playbacks, by distance (`UpdatePlaybackLimits`, once per event name's group each frame): each
+/// instance's distance to the listener is taken, the group is ordered nearest first (`LessByDistance`: `a` before `b`
+/// only when `a`'s distance is less), and the nearest `max_playbacks` stay. Walking from the farthest, an instance
+/// past the limit that is not stopped on purpose, is valid and is more than 0.5 m beyond the nth one's distance is
+/// stopped; one within the limit that is not playing, not stopped on purpose, and nearer than 1.1 times its maximum
+/// distance plus 2 m is started (a playing one within the limit is left, but for a negative distance, which the
+/// square root never gives). With no maximum playbacks above 0 in the group the limit is 0: every instance is past it
+/// and the threshold distance 0.
+///
+/// `group` is ordered as the engine's vector; the orders are for indices of it. `std::sort` is unstable, so which of
+/// two instances at exactly the same distance is nearer is INFERRED (this keeps the group's order).
+pub fn update_playback_limits(group: &[LimitedVoice], listener: [f32; 3]) -> Vec<LimitOrder> {
+    let mut limit = 0;
+    let mut by_distance: Vec<(f32, usize)> = Vec::with_capacity(group.len());
+    for (i, v) in group.iter().enumerate() {
+        let d = [v.at[0] - listener[0], v.at[1] - listener[1], v.at[2] - listener[2]];
+        by_distance.push(((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), i));
+        if v.max_playbacks > 0 {
+            limit = v.max_playbacks;
+        }
+    }
+    by_distance.sort_by(|a, b| {
+        if a.0 < b.0 {
+            std::cmp::Ordering::Less
+        } else if b.0 < a.0 {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    let nth = if limit > 0 && (limit as usize) <= by_distance.len() {
+        by_distance[limit as usize - 1].0
+    } else {
+        0.0
+    };
+    let mut orders = Vec::new();
+    for (rank, &(distance, i)) in by_distance.iter().enumerate().rev() {
+        let v = &group[i];
+        if rank as i64 >= i64::from(limit) {
+            if !v.stopped && distance - nth > LIMIT_STOP_MARGIN && v.valid {
+                orders.push(LimitOrder::Stop(i));
+            }
+        } else if !v.playing
+            && !v.stopped
+            && f64::from(distance) < f64::from(v.max_distance) * LIMIT_START_SCALE + LIMIT_START_SLACK
+        {
+            orders.push(LimitOrder::Start(i));
+        }
+    }
+    orders
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields() -> SoundObjectFields {
+        SoundObjectFields {
+            volume_db: -20.0,
+            pitch: 0.5,
+            fade_in_ms: 10,
+            fade_out_ms: 34,
+            max_distance_mult: 0.5,
+            cone_inside: 360.0,
+            cone_outside: 360.0,
+            cone_volume_db: 0.0,
+        }
+    }
+
+    fn event() -> EventProperties {
+        EventProperties {
+            volume: 1.0,
+            pitch: 0.0,
+            fade_in_ms: 0,
+            fade_out_ms: 0,
+            min_distance: 2.0,
+            max_distance: 100.0,
+            cone_inside: 90.0,
+            cone_outside: 180.0,
+            cone_outside_volume: 0.5,
+            custom_rolloff: false,
+        }
+    }
+
+    // CreateEventInstance 0x007C23D0: an object with no MaxDistanceMult leaves the designer's event alone; with one,
+    // the object's fields are the event's.
+    #[test]
+    fn an_object_changes_its_event_only_with_a_distance_multiplier() {
+        let mut untouched = event();
+        untouched.apply_object(
+            &SoundObjectFields {
+                max_distance_mult: 0.0,
+                ..fields()
+            },
+            false,
+        );
+        assert_eq!(untouched, event());
+
+        let mut e = event();
+        e.apply_object(&fields(), false);
+        assert!((e.volume - 0.1).abs() < 1e-6, "-20 dB is a tenth");
+        assert_eq!((e.pitch, e.fade_out_ms), (0.5, 34));
+        assert_eq!((e.min_distance, e.max_distance), (1.0, 50.0));
+        // A louder-than-0 dB value is ignored, and under -60 dB is silent.
+        let mut loud = event();
+        loud.apply_object(
+            &SoundObjectFields {
+                volume_db: 6.0,
+                ..fields()
+            },
+            false,
+        );
+        assert_eq!(loud.volume, 1.0);
+        let mut quiet = event();
+        quiet.apply_object(
+            &SoundObjectFields {
+                volume_db: -70.0,
+                ..fields()
+            },
+            false,
+        );
+        assert_eq!(quiet.volume, 0.0);
+    }
+
+    // The pannable class (a sounds region's) never attenuates by its cone (0x007C2750); a custom rolloff is scaled.
+    #[test]
+    fn a_sounds_regions_cone_never_attenuates_and_a_custom_rolloff_scales() {
+        let mut e = event();
+        e.apply_object(&fields(), true);
+        assert_eq!(e.cone_outside_volume, 1.0);
+        e.custom_rolloff = true;
+        assert_eq!(e.max_distance_property(100.0), 0.5);
+        assert_eq!(e.min_distance_property(2.0), 1.0);
+    }
+
+    // AIUpdate 0x007C2150 and the two setters: a sound plays once active and in the world, never while loading.
+    #[test]
+    fn a_sound_object_plays_when_active_and_in_the_world_but_not_while_loading() {
+        let mut s = SoundObjectState::default();
+        assert_eq!(s.set_in_world(true), InWorldOrder::MakeEvent);
+        assert!(!s.ai_update_plays(GameMode::Explore), "not active");
+        assert_eq!(s.set_active(true), Some(ActiveOrder::Play));
+        assert_eq!(s.set_active(true), None);
+        assert!(s.ai_update_plays(GameMode::Explore));
+        assert!(!s.ai_update_plays(GameMode::Loading));
+        s.playing = true;
+        assert!(!s.ai_update_plays(GameMode::Explore));
+        s.has_instance = true;
+        assert_eq!(s.set_in_world(false), InWorldOrder::StopAndDelete);
+        assert!(!s.has_instance);
+    }
+
+    #[test]
+    fn the_smallest_holding_reverb_region_gives_the_preset_else_the_areas() {
+        let regions = [
+            ("hall", true, 20.0, 20.0),
+            ("closet", true, 4.0, 4.0),
+            ("far", false, 1.0, 1.0),
+        ];
+        assert_eq!(reverb_preset_at("own", regions), "closet");
+        assert_eq!(reverb_preset_at("own", [("far", false, 1.0, 1.0)]), "own");
+    }
+
+    // 0x00799380 and 0x00799A80: only the controlled creature moves the music; a leave during a load is lost and the
+    // trigger stays held, so a later SetMusicVolumeStateByTag applies at once (0x00799350).
+    #[test]
+    fn a_music_trigger_obeys_only_the_controlled_creature_and_loses_a_leave_in_a_load() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 0);
+        assert_eq!(t.enter(false), None);
+        let order = t.enter(true).unwrap();
+        assert_eq!((order.state, order.delay_s), (3, 0.5));
+        assert_eq!(t.leave(true, GameMode::Loading), None);
+        assert!(t.inside);
+        assert_eq!(t.set_state(2).map(|o| o.state), Some(2));
+        let order = t.leave(true, GameMode::Explore).unwrap();
+        assert_eq!(order.state, 1);
+        assert!(!t.inside);
+        assert_eq!(t.set_state(4), None);
+        assert_eq!(t.enter_state, 4);
+    }
+
+    // The listener's reverb is a stack by entry: the most recently entered region still occupied wins; the area's
+    // preset returns when none is left; a destroyed region sets nothing.
+    #[test]
+    fn the_listeners_reverb_is_the_last_entered_region_still_occupied() {
+        let preset = |id: u32| Some(format!("p{id}"));
+        let mut l = ListenerReverb::default();
+        assert_eq!(l.enter(1, "p1", false), None);
+        assert_eq!(l.enter(1, "p1", true).unwrap().preset, "p1");
+        assert_eq!(l.enter(2, "p2", true).unwrap().time, -1.0);
+        assert_eq!(l.leave(2, true, preset, Some("area")).unwrap().preset, "p1");
+        assert_eq!(l.leave(1, true, preset, Some("area")).unwrap().preset, "area");
+        assert_eq!(l.leave(1, true, preset, None).unwrap().preset, "");
+        l.enter(3, "p3", true);
+        l.destroy(3);
+        assert!(l.regions().is_empty());
+    }
+
+    // SetReverb 0x005C35F0: the listener's preset is group 1's; a preset already on another group swaps that group to
+    // group 1's old one, fading, so no two groups hold one preset.
+    #[test]
+    fn the_listeners_preset_never_sits_on_two_groups() {
+        let mut g = ReverbGroups::default();
+        g.set_presets(["a".into(), "b".into(), "c".into()]);
+        assert!(g.set_reverb("b", -1.0));
+        assert_eq!((g.name(1), g.name(2)), ("b", "a"));
+        // The old name not configured: the others are refilled from the configured names.
+        assert!(g.set_reverb("z", 0.0));
+        assert_eq!(g.name(1), "z");
+        assert!(g.set_reverb("a", 0.0));
+        assert_eq!(g.name(1), "a");
+        assert_ne!(g.name(2), "a");
+        assert_ne!(g.name(3), "a");
+    }
+
+    // The fade lasts 0.33 s whatever the frame, and an immediate set runs none.
+    #[test]
+    fn a_reverb_fade_lasts_a_third_of_a_second_and_a_zero_gate_none() {
+        let mut g = ReverbGroups::default();
+        assert_eq!(g.set_group(1, "x", 0.0), Some(ReverbApply::Now));
+        assert!(g.update(0.1).is_empty());
+        assert_eq!(g.set_group(1, "y", -1.0), Some(ReverbApply::Fade));
+        assert_eq!(g.set_group(0, "y", 0.0), None);
+        let mut t = 0.0;
+        let mut last = 0.0;
+        while let Some(&(_, p)) = g.update(0.1).first() {
+            t += 0.1;
+            last = p;
+        }
+        assert!((0.3..0.45).contains(&t) && last == 1.0, "{t} {last}");
+        assert_eq!(blend_int(0, -10, 0.55), -5);
+    }
+
+    // 0x005C1B40: audio_cat events keep their sends, gui/music/master events are dry, every other event is wet into one
+    // reverb: its own preset's group, else the listener's.
+    #[test]
+    fn an_event_sends_to_exactly_one_reverb_unless_authored_or_dry() {
+        let mut g = ReverbGroups::default();
+        g.set_presets(["a".into(), "b".into(), "c".into()]);
+        assert_eq!(reverb_send("audio_cat/x", "", false, &g), ReverbSend::Authored);
+        assert_eq!(reverb_send("amb/x", "", true, &g), ReverbSend::Dry);
+        assert_eq!(reverb_send("amb/x", "", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("amb/x", "c", false, &g), ReverbSend::Instance(2));
+    }
+
+    fn limited(x: f32, playing: bool) -> LimitedVoice {
+        LimitedVoice {
+            at: [x, 0.0, 0.0],
+            max_distance: 20.0,
+            max_playbacks: 2,
+            playing,
+            valid: true,
+            stopped: false,
+        }
+    }
+
+    // UpdatePlaybackLimits 0x005BBFF0: of the instances of one event only the nearest `max_playbacks` sound. Farther
+    // ones are stopped, and a near one that was stopped by the limit starts again once it is among the nearest.
+    #[test]
+    fn only_the_nearest_instances_of_an_event_sound_and_a_near_one_restarts() {
+        let group = [
+            limited(30.0, true),
+            limited(2.0, true),
+            limited(10.0, true),
+            limited(4.0, false),
+        ];
+        let orders = update_playback_limits(&group, [0.0; 3]);
+        // The 10 m and 30 m instances are past the limit of 2 (the 4 m one is second); the 10 m is 6 m beyond it.
+        assert!(
+            orders.contains(&LimitOrder::Stop(0)) && orders.contains(&LimitOrder::Stop(2)),
+            "{orders:?}"
+        );
+        assert!(orders.contains(&LimitOrder::Start(3)), "{orders:?}");
+        assert!(
+            !orders
+                .iter()
+                .any(|o| matches!(o, LimitOrder::Stop(1) | LimitOrder::Stop(3))),
+            "{orders:?}"
+        );
+    }
+
+    // The same pass leaves an instance stopped on purpose alone, and one just beyond the nth's distance (under 0.5 m).
+    #[test]
+    fn a_limit_never_touches_what_was_stopped_on_purpose_or_ties_within_half_a_metre() {
+        let mut far = limited(30.0, true);
+        far.stopped = true;
+        let group = [limited(1.0, true), limited(2.0, true), far, limited(2.3, true)];
+        assert!(update_playback_limits(&group, [0.0; 3]).is_empty());
+        // A stopped near instance is not restarted either.
+        let mut near = limited(1.0, false);
+        near.stopped = true;
+        assert!(update_playback_limits(&[near], [0.0; 3]).is_empty());
+        assert_eq!(limited_fade_out_ms(true, false, 34), 100);
+        assert_eq!(limited_fade_out_ms(true, true, 34), 34);
+        assert_eq!(limited_fade_out_ms(false, false, 34), 34);
+    }
+}

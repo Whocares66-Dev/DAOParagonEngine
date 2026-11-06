@@ -54,7 +54,8 @@ pub enum MusicCommand {
 struct Region {
     tag: String,
     outline: Vec<Vec2>,
-    music: daolib_sys::MusicRegion,
+    /// The trigger's states and delays and its inside byte (+0x520), `CCTriggerAudioMusicVolume`.
+    trigger: paragon_core::audio::MusicVolumeTrigger,
 }
 
 struct Playing {
@@ -86,8 +87,6 @@ pub struct Music {
     state_change: Option<(f32, i32)>,
     regions: Vec<Region>,
     inside: HashSet<usize>,
-    /// The regions whose inside byte (+0x520) is set: entered, and not left outside a load.
-    flagged: HashSet<usize>,
     fading: Vec<VoiceId>,
     stinger: Option<VoiceId>,
     /// A track asked for (by name, and whether it hands back to main), taken by `follow_state`.
@@ -137,7 +136,6 @@ fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Mus
     music.state = 0;
     music.state_change = None;
     music.inside.clear();
-    music.flagged.clear();
     music.regions = area
         .triggers
         .iter()
@@ -145,7 +143,12 @@ fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Mus
         .map(|t| Region {
             tag: t.placed.tag.clone(),
             outline: t.outline.clone(),
-            music: t.music,
+            trigger: paragon_core::audio::MusicVolumeTrigger::from_file(
+                t.music.enter_state,
+                t.music.exit_state,
+                t.music.enter_delay_ms,
+                t.music.exit_delay_ms,
+            ),
         })
         .collect();
     // An empty preset has no '/': the previous theme plays on (section 7).
@@ -185,10 +188,11 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
                     if !r.tag.eq_ignore_ascii_case(tag) {
                         continue;
                     }
-                    r.music.enter_state = *state;
                     info!("music: region {i} ({tag}) enters at state {state}");
-                    if music.flagged.contains(&i) {
-                        music.state_change = Some((r.music.enter_delay_ms as f32 / 1000.0, *state));
+                    // SetMusicVolumeStateByTag (0x00799350): the state becomes EnterState; with the byte set, the enter
+                    // slot runs at once.
+                    if let Some(o) = r.trigger.set_state(*state) {
+                        music.state_change = Some((o.delay_s, o.state));
                     }
                 }
             }
@@ -225,10 +229,11 @@ pub(crate) fn inside(p: Vec2, outline: &[Vec2]) -> bool {
 /// The controlled creature's crossing of the music regions: entering sets the state to the
 /// region's EnterState after its delay, leaving to its ExitState (section 5).
 ///
-/// A leave while the game is loading (mode 9) is not applied, and the region stays held (`CCTriggerAudioMusicVolume`'s
-/// slot +0x1E8, 0x00799A80: the exit state is set, and the inside byte +0x520 cleared, only when the mode is not
-/// `GameModeLoading`). The leave is not asked again, so the exit state is lost and the byte stays set (`flagged`), which
-/// is what `SetMusicVolumeStateByTag` tests to apply a state at once.
+/// The enter and leave are `CCTriggerAudioMusicVolume`'s slots +0x1E4 (0x00799380) and +0x1E8 (0x00799A80), core's
+/// `MusicVolumeTrigger`: a leave while the game is loading (mode 9) is not applied, and the region stays held. The leave
+/// is not asked again, so the exit state is lost and the byte stays set, which is what `SetMusicVolumeStateByTag`
+/// (0x00799350) tests to apply a state at once. `SetMusicIntensity` (0x005B6E80) is `MusicCommand::State`: the state and
+/// its delay stored on the theme (the last writer wins), nothing where no theme plays.
 fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
@@ -250,27 +255,19 @@ fn regions(
         .map(|(i, _)| i)
         .collect();
     let before = music.inside.clone();
-    let loading = world.0.interface.game_mode == GameMode::Loading;
+    let mode = world.0.interface.game_mode;
+    // Only the controlled creature's crossing (the player here) reaches the slots, which ask it themselves.
     for &i in now.difference(&before) {
-        music.flagged.insert(i);
-        let m = music.regions[i].music;
-        info!(
-            "music: entered region {i}: state {} after {} ms",
-            m.enter_state, m.enter_delay_ms
-        );
-        music.state_change = Some((m.enter_delay_ms as f32 / 1000.0, m.enter_state));
+        if let Some(o) = music.regions[i].trigger.enter(true) {
+            info!("music: entered region {i}: state {} after {} s", o.state, o.delay_s);
+            music.state_change = Some((o.delay_s, o.state));
+        }
     }
     for &i in before.difference(&now) {
-        if loading {
-            continue;
+        if let Some(o) = music.regions[i].trigger.leave(true, mode) {
+            info!("music: left region {i}: state {} after {} s", o.state, o.delay_s);
+            music.state_change = Some((o.delay_s, o.state));
         }
-        music.flagged.remove(&i);
-        let m = music.regions[i].music;
-        info!(
-            "music: left region {i}: state {} after {} ms",
-            m.exit_state, m.exit_delay_ms
-        );
-        music.state_change = Some((m.exit_delay_ms as f32 / 1000.0, m.exit_state));
     }
     music.inside = now;
 }

@@ -7861,10 +7861,12 @@ void FillSound(const core::area::Sound &s, dl_sound_object *out)
     out->pitch = s.pitch;
     out->fade_in = s.fadeIn;
     out->fade_out = s.fadeOut;
-    out->max_distance_mult = s.maxDistanceMult;
-    out->cone_inside = s.coneInside;
-    out->cone_outside = s.coneOutside;
-    out->cone_volume = s.coneVolume;
+    // Each of the four is empty when the struct lacks it, and the engine reads 0 then (0x007C21C0).
+    out->max_distance_mult = s.maxDistanceMult.value_or(0.0F);
+    out->cone_inside = s.coneInside.value_or(0.0F);
+    out->cone_outside = s.coneOutside.value_or(0.0F);
+    out->cone_volume = s.coneVolume.value_or(0.0F);
+    out->present = (s.maxDistanceMult ? 1 : 0) | (s.coneInside ? 2 : 0) | (s.coneOutside ? 4 : 0) | (s.coneVolume ? 8 : 0);
     out->priority = s.priority;
     out->occludable = s.occludable ? 1 : 0;
 }

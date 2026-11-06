@@ -20,6 +20,7 @@ pub mod carry_out;
 pub mod cast;
 
 pub mod animation;
+pub mod audio;
 pub mod camera;
 pub mod camera_rig;
 pub mod chanters;

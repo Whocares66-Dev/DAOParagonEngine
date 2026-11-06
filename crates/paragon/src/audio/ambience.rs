@@ -24,6 +24,7 @@ use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts, rand};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;
+use paragon_core::audio::{EventProperties, SoundObjectFields, SoundObjectState};
 
 /// The most objects sounding at once.
 const MAX_PLAYING: usize = 28;
@@ -102,6 +103,30 @@ fn inside(p: Vec2, outline: &[Vec2]) -> bool {
     odd
 }
 
+/// A sound object's flags as `play_sounds` knows them: in the world (the area is shown), with an instance.
+fn state_of(s: &AreaSound, playing: bool) -> SoundObjectState {
+    SoundObjectState {
+        active: s.active,
+        playing,
+        in_world: true,
+        has_instance: true,
+    }
+}
+
+/// A sound object's fields that reach its event (0x007C21C0).
+fn fields(s: &AreaSound) -> SoundObjectFields {
+    SoundObjectFields {
+        volume_db: s.volume,
+        pitch: s.pitch,
+        fade_in_ms: s.fade_in_ms,
+        fade_out_ms: s.fade_out_ms,
+        max_distance_mult: s.max_distance_mult,
+        cone_inside: s.cone_inside,
+        cone_outside: s.cone_outside,
+        cone_volume_db: s.cone_volume,
+    }
+}
+
 /// The reverb preset of a point (CCArea::GetReverbPresetAtPoint 0x0067DCB0): of the triggers that hold one (their cast,
 /// slot 0x1D4: CCTriggerAudioReverb, kind 3, and CCTriggerAudioVolume, kind 4) whose shape holds the point, the one whose
 /// bounding box has the smallest area, the first of equals and only below 9999999; else the area's own.
@@ -110,22 +135,18 @@ pub fn reverb_preset_at<'a>(
     triggers: impl IntoIterator<Item = (i32, &'a [Vec2], &'a str)>,
     point: Vec2,
 ) -> &'a str {
-    let mut smallest = 9_999_999.0_f32;
-    let mut preset = own;
-    for (kind, outline, reverb) in triggers {
-        if !matches!(kind, 3 | 4) || !inside(point, outline) {
-            continue;
-        }
-        let (min, max) = outline
-            .iter()
-            .fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
-        let size = (max.x - min.x) * (max.y - min.y);
-        if size < smallest {
-            smallest = size;
-            preset = reverb;
-        }
-    }
-    preset
+    paragon_core::audio::reverb_preset_at(
+        own,
+        triggers
+            .into_iter()
+            .filter(|(kind, ..)| matches!(kind, 3 | 4))
+            .map(|(_, outline, reverb)| {
+                let (min, max) = outline
+                    .iter()
+                    .fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                (reverb, inside(point, outline), max.x - min.x, max.y - min.y)
+            }),
+    )
 }
 
 /// An area's sound objects and what they play.
@@ -151,11 +172,26 @@ impl Ambience {
             .iter_mut()
             .filter(|o| o.sound.tag.eq_ignore_ascii_case(tag))
         {
-            o.sound.active = active;
+            // CCSoundObject::SetActive (0x007C2190), core's `SoundObjectState::set_active`: the flag is kept and the range
+            // gate of `play_sounds` starts and stops the event.
+            let mut state = state_of(&o.sound, false);
+            state.set_active(active);
+            o.sound.active = state.active;
             n += 1;
         }
         n
     }
+}
+
+/// The listener's reverb: the renderer's three reverb groups with their fade, and the regions the controlled creature
+/// stands in (core's `audio`). Nothing sounds the preset yet (the reverb DSP is FMOD's); the state is what it will read.
+#[derive(Resource, Default)]
+pub struct ListenerReverbState {
+    pub groups: paragon_core::audio::ReverbGroups,
+    stack: paragon_core::audio::ListenerReverb,
+    /// The area's own preset (area +0x424) and the reverb regions (trigger indices) the creature is in.
+    area_preset: String,
+    inside: std::collections::HashSet<usize>,
 }
 
 pub struct AmbiencePlugin;
@@ -163,7 +199,8 @@ pub struct AmbiencePlugin;
 impl Plugin for AmbiencePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Ambience>()
-            .add_systems(Update, (area_sounds, play_sounds).chain());
+            .init_resource::<ListenerReverbState>()
+            .add_systems(Update, (area_sounds, listener_reverb, play_sounds).chain());
     }
 }
 
@@ -227,7 +264,14 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
     ambience.objects = objects;
 }
 
-fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Ambience>, mut mixer: ResMut<Mixer>) {
+fn play_sounds(
+    time: Res<Time>,
+    listener: Res<Listener>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mut ambience: ResMut<Ambience>,
+    mut mixer: ResMut<Mixer>,
+) {
+    let mode = world.0.interface.game_mode;
     let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
     if !listener.placed {
         return;
@@ -252,7 +296,8 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
             continue;
         }
         if !o.playing() {
-            if playing >= MAX_PLAYING {
+            // AIUpdate (0x007C2150): a start waits out a load; the range gate above stands for FMOD's own distance.
+            if playing >= MAX_PLAYING || !state_of(&o.sound, false).ai_update_plays(mode) {
                 continue;
             }
             let ps = parts(&event, &[]);
@@ -301,19 +346,24 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
             };
             r.last_entry = Some(i);
             let (wave, _, file) = &r.part.entries[i];
-            let mut gain = r.part.gain;
-            let mut pitch = r.part.pitch;
-            let mut fade_in = event.event().fade_in_ms as f32 / 1000.0;
-            let mut fade_out = event.event().fade_out_ms as f32 / 1000.0;
-            if mult > 0.0 {
-                if o.sound.volume <= 0.0 {
-                    let f = 10f32.powf(o.sound.volume / 20.0);
-                    gain *= if f < 0.001 { 0.0 } else { f };
-                }
-                pitch += o.sound.pitch;
-                fade_in = o.sound.fade_in_ms as f32 / 1000.0;
-                fade_out = o.sound.fade_out_ms as f32 / 1000.0;
-            }
+            // CreateEventInstance (0x007C23D0) step 5 over the event's properties, core's `EventProperties`.
+            let mut props = EventProperties {
+                volume: 1.0,
+                pitch: r.part.pitch,
+                fade_in_ms: event.event().fade_in_ms as i32,
+                fade_out_ms: event.event().fade_out_ms as i32,
+                min_distance: event.event().min_distance,
+                max_distance: event.event().max_distance,
+                cone_inside: o.sound.cone_inside,
+                cone_outside: o.sound.cone_outside,
+                cone_outside_volume: 1.0,
+                custom_rolloff: false,
+            };
+            props.apply_object(&fields(&o.sound), o.region.is_some());
+            let gain = r.part.gain * props.volume;
+            let pitch = props.pitch;
+            let fade_in = props.fade_in_ms as f32 / 1000.0;
+            let fade_out = props.fade_out_ms as f32 / 1000.0;
             let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
             spec.pitch = pitch;
             spec.category = event.event().category.to_ascii_lowercase();
@@ -330,6 +380,63 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
             r.voice = Some(mixer.play(spec));
             r.next_at = None;
         }
+    }
+}
+
+/// An area made current sets its reverb at once (0x006881C9, `CCArea` 0x0067A080 with time 0; the region stack is not
+/// consulted), and the regions the controlled creature crosses enter and leave its stack (`CCTriggerAudioReverb`'s
+/// slots 0x0079B3D0 and 0x0079AB70, cross-fading 0.33 s). INFERRED (#169): the exe's caller of those slots for a
+/// reverb region is unread (a crossing's set leaves the reverb and volume triggers off it, DAOLib dev/AUDIO.md Q7), so
+/// the creature's crossing of their outline stands in. The groups fade every frame (0x005C09A0).
+fn listener_reverb(
+    shown: Res<crate::world::level::AreaToShow>,
+    time: Res<Time>,
+    player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
+    mut state: ResMut<ListenerReverbState>,
+) {
+    let state = &mut *state;
+    if shown.is_changed() {
+        let Some(area) = &shown.0 else { return };
+        state.stack = Default::default();
+        state.inside.clear();
+        state.area_preset = area.reverb_preset.clone();
+        state.groups.set_reverb(&area.reverb_preset, 0.0);
+    }
+    state.groups.update(time.delta_secs());
+    let (Some(area), Ok(p)) = (&shown.0, player.single()) else {
+        return;
+    };
+    let here = crate::audio::mixer::to_game(p.translation()).truncate();
+    let now: std::collections::HashSet<usize> = area
+        .triggers
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| matches!(t.kind, 3 | 4) && t.outline.len() >= 3 && inside(here, &t.outline))
+        .map(|(i, _)| i)
+        .collect();
+    let before = state.inside.clone();
+    let mut order = None;
+    for &i in now.difference(&before) {
+        let t = &area.triggers[i];
+        order = state.stack.enter(i as u32, &t.reverb, true).or(order);
+    }
+    for &i in before.difference(&now) {
+        let presets: Vec<String> = area.triggers.iter().map(|t| t.reverb.clone()).collect();
+        let area_preset = state.area_preset.clone();
+        order = state
+            .stack
+            .leave(
+                i as u32,
+                true,
+                |id| presets.get(id as usize).cloned(),
+                Some(&area_preset),
+            )
+            .or(order);
+    }
+    state.inside = now;
+    if let Some(o) = order {
+        info!("reverb: the listener's preset {:?}", o.preset);
+        state.groups.set_reverb(&o.preset, o.time);
     }
 }
 
