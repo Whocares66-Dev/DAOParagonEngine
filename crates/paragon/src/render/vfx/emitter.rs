@@ -538,7 +538,9 @@ pub(crate) fn simulate_emitters(
             sim.previous = Some((now, frame));
             let at = Vec3::from(now.translation);
             // The distance fade (0x00467380): toward 1 within its LOD's distance of the eye, toward
-            // 0 past it, at most 0.1 a frame (a second whole); at 0 it is hidden.
+            // 0 past it, at most 0.1 a frame (a second whole); at 0 it is hidden. The driver restarts the direction each
+            // frame (FadeIn 0x0053DCD0, FadeOut 0x0053DCB0), so the emitter's own step (UpdateDistanceFade 0x0053F070) is
+            // this one move.
             let reach = LOD_DISTANCES[(emitter.lod as usize).min(2)];
             let toward = if at.distance_squared(eye.at) < reach * reach {
                 1.0
@@ -569,7 +571,9 @@ pub(crate) fn simulate_emitters(
                 continue;
             }
             // A material whose vertices take tangents (a vertex stream of kind 6, D3DDECLUSAGE_TANGENT: 0x00553D4D): the
-            // distortion's, DistortionVFX.vsh, the only such family of the emitters drawn.
+            // distortion's, DistortionVFX.vsh, the only such family of the emitters drawn. The physics emitters' two fills
+            // (FillQuadsStandardVertex 0x00551450, FillQuadsTangentVertex 0x00551990) are the sprite emitters' (0x00550860,
+            // 0x00550D80) over a bigger particle: the one `fill` below.
             let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
             // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
             let filled = if emit && sim.fade > 0.0 && cut > 0.0 {

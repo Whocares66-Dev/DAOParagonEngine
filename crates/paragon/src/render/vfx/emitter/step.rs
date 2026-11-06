@@ -70,12 +70,14 @@ pub(crate) fn step_emitter(
         / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32;
     let mut landed: Vec<Vec3> = Vec::new();
     let mut moving = |p: &mut Particle, random: &mut Lcg| {
-        // A physics particle is a PhysX sphere of its own (CreatePhysicsActor 0x00554080, from 0x005525B0): each frame the
+        // A physics particle is a PhysX sphere of its own (the emitter's Update 0x005534C0; CreatePhysicsActor 0x00554080, from
+        // 0x005525B0): each frame the
         // emitter's world axis acceleration is added as an acceleration (0x00554220; the mode, and that the gravity
         // multiplier scales the world's -9.8, are inferred), and its place taken from the pose; radius max(scale A, B)
         // times the object's scale, once (0x00551908). Its material is the emitter's (0x00550370): at a touch the velocity's
         // normal part is reversed by the restitution and its tangent part lessened by the friction, as a swept sphere
-        // (`Ground::particle_sweep`) takes them, which is inferred: this scene does not simulate. One that can splat
+        // (`Ground::particle_sweep`, over the level's statics alone: group 5, never a creature, placeable or
+        // particle, DAOLib COLLISION.md section 7) takes them, which is inferred: this scene does not simulate. One that can splat
         // (group 6, the one group that reports a contact) lands there, 0.01 off the surface (0x00554280), and goes
         // (0x0055248A); the rest bounce until they age out.
         // The orientation updates after it (UpdateFromPhysics, then UpdateOrientation 0x0057C7B0, from 0x005523E0): the
@@ -150,7 +152,8 @@ pub(crate) fn step_emitter(
         }
         p.spin += live.spin_acceleration * h;
         p.angle += p.spin * h * std::f32::consts::TAU;
-        // The velocity turned now and then by the movement spread (0x0057C340).
+        // The velocity turned now and then by the movement spread (0x0057C340; a mesh particle's, the same motion:
+        // MeshParticle::Update 0x005AC5E0, ApplyMovementSpread 0x005ACB00, UpdateSpinAndMovementSpread 0x005ACCE0).
         if live.movement_delay > 0.0 && random.unit() < live.movement_delay * h {
             let turn = Quat::from_axis_angle(x_axis, random.signed() * live.movement_spread.x)
                 * Quat::from_axis_angle(y_axis, random.signed() * live.movement_spread.y);
@@ -188,7 +191,8 @@ pub(crate) fn step_emitter(
                 p.age += h;
             }
             if dies(p) {
-                // The last particle takes a dead one's slot (0x005529A0).
+                // The last particle takes a dead one's slot (0x005529A0; the physics emitter's own, RemoveParticleSwapLast
+                // 0x005521E0, which also frees its actor: none here).
                 sim.particles.swap_remove(i);
                 continue;
             }

@@ -1067,19 +1067,48 @@ gog,decision,note
 0x0053cbf0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0053cc00,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0053cc20,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0053d4e0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x0053d520,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x0053d5a0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x0053d660,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x0053d7f0,replaced,a group node is a parent entity; its emitters are its children
+0x0053d950,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x0053d960,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x0053d970,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x0053d980,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x0053d990,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x0053d9a0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0053d9b0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x0053da60,replaced,a group node is a parent entity; its emitters are its children
+0x0053da90,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x0053dab0,not-needed,"constructor, copy or assignment: plumbing"
+0x0053dad0,replaced,render/vfx/emitter.rs: Live::get by the export's tag
+0x0053dc80,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x0053dc90,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
 0x0053dca0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0053e310,not-needed,"constructor, copy or assignment: plumbing"
 0x0053e340,not-needed,"threaded task whose Execute calls one virtual update with (0, -1.0): the emitter's update runs in Paragon's schedule (render/vfx/emitter/step.rs)"
 0x0053e370,not-needed,destructor: Rust ownership
+0x0053eb80,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x0053ee60,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x0053ee90,replaced,render/vfx/start.rs: RoomEffect::params matched by the emitter's user-param name
+0x0053eeb0,replaced,render/vfx/emitter.rs: Live::from the emitter's blueprint values
 0x0053f150,not-needed,the engine's dynamic array: Vec
 0x0053f220,not-needed,the engine's dynamic array: Vec
 0x0053f250,not-needed,the engine's dynamic array: Vec
 0x0053f3d0,not-needed,the engine's dynamic array: Vec
 0x0053f400,not-needed,the engine's dynamic array: Vec
+0x00540300,replaced,render/vfx/emitter.rs: the emitter's frame is its GlobalTransform each step (EmitterSim::previous)
+0x005414e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005415d0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005415e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005415f0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00541600,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00541610,replaced,render/vfx/start.rs: the owner is the entity above the effect (ChildOf)
+0x005418b0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x00541aa0,replaced,"ECBase::ECDynArray<?>::ResizeZeroFilled: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00541ae0,not-needed,"constructor, copy or assignment: plumbing"
+0x00541e00,replaced,render/vfx/emitter.rs: EmitterSim::new
 0x005422d0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x00542660,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x00542680,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
@@ -1189,8 +1218,8 @@ gog,decision,note
 0x00548000,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
 0x005482c0,replaced,emitter nodes: the effect player (render/vfx/)
 0x005483b0,replaced,emitter nodes: the effect player (render/vfx/)
-0x005484f0,replaced,"ECBase::ECDynArray<ObjectNodeEmitterBlueprint::Attachment>::begin: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x00548540,replaced,"ECBase::ECDynArray<ObjectNodeEmitterBlueprint::Attachment>::end: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x005484f0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00548540,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x005485e0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x00548650,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x005486c0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
@@ -1230,7 +1259,7 @@ gog,decision,note
 0x0054d320,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x0054d4a0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x0054d4b0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
-0x0054d730,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054d730,replaced,render/vfx/start.rs: BindEmittersToPhysics 0x0054DD80's shapes come from the owner's PhysicsPart (BoundShape)
 0x0054d790,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0054d7c0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0054d7f0,replaced,emitter nodes: the effect player (render/vfx/)
@@ -1299,18 +1328,53 @@ gog,decision,note
 0x0054fff0,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
 0x00550010,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
 0x00550040,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00550050,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x00550090,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
-0x005502b0,not-needed,"constructor, copy or assignment: plumbing"
-0x005502c0,not-needed,"constructor, copy or assignment: plumbing"
-0x00550500,not-needed,destructor: Rust ownership
-0x00550530,not-needed,destructor: Rust ownership
-0x00550560,not-needed,the engine's dynamic array: Vec
+0x005500c0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x005500e0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00550160,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00550260,replaced,"render/vfx/emitter/fill.rs: fill, once per update"
+0x005502b0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005502c0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00550300,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00550310,not-needed,frees PhysX actors: a sprite particle has none
+0x00550490,not-needed,frees the particles' PhysX actors: Paragon sweeps a sphere each step (movement/ground.rs particle_sweep) and keeps no actor
+0x00550500,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00550530,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00550560,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x00550650,not-needed,Direct3D vertex and index pools for the particle and splat draws; Bevy owns its buffers (render/vfx)
-0x00551fc0,not-needed,the engine's dynamic array: Vec
-0x00552150,not-needed,the engine's dynamic array: Vec
-0x00552180,not-needed,the engine's dynamic array: Vec
-0x005527b0,not-needed,the engine's dynamic array: Vec
-0x005527e0,not-needed,the engine's dynamic array: Vec
+0x00550780,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00550810,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00550820,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00550830,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00550840,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00550850,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551370,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551400,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551410,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551420,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551430,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551440,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551f80,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551fa0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00551fc0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00552150,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00552180,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00552260,replaced,"render/vfx/emitter/step.rs: positions are kept in the world frame for a world-space emitter, so no bake step (unverified against the exe's per-particle bake)"
+0x00552340,replaced,"render/vfx/emitter.rs: EmitterSim::new; the physics emitter is a flag, is_physics_emitter"
+0x00552520,replaced,the particle Vec is dropped with its emitter; no actors to free
+0x005527b0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005527e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00552840,replaced,render/vfx/emitter.rs: EmitterSim::new
+0x00552a90,replaced,the particle Vec is dropped with its emitter
+0x00553c90,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00553e50,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00553f40,not-needed,constructs the particle's PhysX handle
+0x00553f60,not-needed,PhysX actor handle: Paragon keeps none
+0x00553fb0,not-needed,PhysX actor handle: the radius is the sweep's argument
+0x00553fd0,not-needed,PhysX actor handle: Paragon keeps none
+0x00553ff0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00554050,not-needed,PhysX actor handle: Paragon keeps none
 0x00554620,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00554d80,replaced,the drag box: SetCorners 0x00554E80 turns pixel corners to NDC for a line loop in the colour given at construction (gold); Paragon draws a UI node with a gold border (input/controls.rs DragBox)
 0x00554da0,replaced,the drag box: SetCorners 0x00554E80 turns pixel corners to NDC for a line loop in the colour given at construction (gold); Paragon draws a UI node with a gold border (input/controls.rs DragBox)
@@ -1441,9 +1505,22 @@ gog,decision,note
 0x0055f080,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055f140,replaced,emitter nodes: the effect player (render/vfx/)
 0x0055f340,not-needed,"constructor, destructor or constant: plumbing"
+0x0055ffe0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x00560060,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x00560070,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00560080,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x005600e0,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x00560140,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x005601a0,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x00560200,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x005603b0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x00560490,replaced,a mesh spawn volume's triangle by index: render/vfx/emitter/birth.rs sample_volume
+0x005604d0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005613d0,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x00561960,not-needed,destructor: Rust ownership
+0x00561980,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x00561a70,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x00561b10,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x00562250,not-needed,"constructor, copy or assignment: plumbing"
 0x00562280,not-needed,destructor: Rust ownership
 0x00562310,not-needed,"constructor, copy or assignment: plumbing"
@@ -1464,9 +1541,42 @@ gog,decision,note
 0x00562fe0,replaced,"a crust object's node tree follows the child object's like-named nodes (AttachObject 0x00562FE0 pairs the node lists by type and makes a NodeAttachDependency each): skinned parts follow the figure's bones (creature/model_parts.rs, figure.rs); unverified against the exe beyond AttachObject"
 0x00563270,replaced,"CrustHookMap::DetachObject releases each hook node's attach dependency and clears the attached object: the effect's entities are children of the owner's hook entities and despawn with the effect (start.rs, effects.rs stop)"
 0x005633c0,replaced,CrustHookMap::Tidy detaches then frees the map's vectors and tree: the owner's hook list is a Vec of entities dropped with the model
+0x00563500,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00563510,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00563550,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00563570,replaced,render/cloth.rs: simulate_cloth's run gate
+0x00563590,replaced,render/cloth.rs: simulate_cloth's run gate
+0x005635b0,replaced,render/cloth.rs: the wind is added in Sheet::step when the level has a block
+0x00563620,replaced,render/cloth.rs: the wind is the world's
+0x00563630,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x005636d0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00563720,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00563740,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00563780,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
 0x00563790,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x005637b0,replaced,"render/cloth.rs: the mesh is rewritten in the node's own frame, the game's identity-matrix picture"
+0x00563d60,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00563e20,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00563f80,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005641b0,replaced,render/cloth.rs: rest_mesh and Sheet::new take the cloth's rest vertices and texture coordinates
+0x00564300,replaced,render/cloth.rs: simulate_cloth writes the Sheet's positions and normals into the Bevy mesh
+0x00564700,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00564760,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00564810,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00564900,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00564910,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00564920,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00564930,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00564940,not-needed,an RTTI-style class tag: the Rust type says it
 0x00564950,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00564970,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x00564980,replaced,"Math::Matrix4x4f::GetIdentity: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x00564990,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00564a90,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00564eb0,replaced,render/cloth.rs: ClothNode::new
+0x005650e0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x005653a0,replaced,render/cloth.rs: rest_mesh
+0x00565740,replaced,"render/cloth.rs: Sheet::new, held top row (the attachments are inferred, #169)"
 0x00565f10,not-needed,"ObjectBlueprint::GetMesh is a bounds-checked indexer of the blueprint's mesh list (8-byte entries), falling back to the first or a default"
 0x00565f70,not-needed,memory accounting
 0x00566410,not-needed,grows the object's bounds (min and max of the blueprint's bounds divided by w) for culling: Bevy computes Aabbs
@@ -1494,6 +1604,10 @@ gog,decision,note
 0x00568d90,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
 0x00568db0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
 0x00568ef0,replaced,"an attached object follows a node: follower = target node's place plus its offset (ObjectAttachDependency::Update 0x00568DB0, NodeAttachDependency::Update 0x00568CF0) is Bevy's transform hierarchy (a child under the node's entity with the offset as its local transform)"
+0x00568f20,replaced,render/vfx/emitter/step.rs: the target's place is read from its entity each step
+0x00568f30,replaced,render/vfx/emitter/step.rs: the target is an entity; no follow handle
+0x00568f40,replaced,render/vfx/emitter/step.rs: the target is an entity; no follow handle
+0x00568f70,replaced,render/vfx/emitter/step.rs: the target's world position from its GlobalTransform
 0x00569090,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
 0x005690b0,not-needed,memory accounting
 0x00569110,not-needed,the engine Morph object's resource bookkeeping; Paragon holds a plain daolib-sys Morph
@@ -1616,6 +1730,7 @@ gog,decision,note
 0x0057b2d0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x0057B370,not-needed,"CreateObjectDirect's ReplaceFirstMeshNode (ObjectParams +0x44, filled only by World::ReadScatterObject 0x00A288E0 from EnvScatterObjMsiData 3374 of the .rml's EnvScatterInstanceList 3365): the list is empty in all 3,526 shipped .rml, so no mesh is ever replaced"
 0x0057b5a0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
+0x0057bd40,replaced,render/vfx/emitter.rs: the Particle struct
 0x0057bd90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdd0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -1673,11 +1788,49 @@ gog,decision,note
 0x00582cb0,not-needed,destructor: Rust ownership
 0x00582cd0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005831f0,not-needed,"constructor, copy or assignment: plumbing"
-0x00583300,not-needed,"constructor, copy or assignment: plumbing"
-0x00583310,not-needed,destructor: Rust ownership
-0x00583500,not-needed,the engine's dynamic array: Vec
-0x00583c80,not-needed,the engine's dynamic array: Vec
-0x00583cb0,not-needed,the engine's dynamic array: Vec
+0x005832b0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005832f0,not-needed,an RTTI-style class tag: the Rust type says it
+0x00583300,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00583310,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00583340,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005833d0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005833e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005833f0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00583400,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00583410,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005834e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00583500,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00583c80,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00583cb0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00583d10,replaced,render/vfx/emitter.rs: EmitterSim::new; mesh emitters draw through render/vfx/emitter/mesh_particles.rs
+0x00583dc0,replaced,"render/vfx/emitter/birth.rs: birth, shared with the sprite emitters"
+0x005846e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00584760,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00584790,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x005847f0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
+0x00584860,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005848a0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00584920,replaced,"render/vfx/emitter/step.rs: ribbon particles are a Vec in birth order, not a ring"
+0x00584930,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00584950,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00584970,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00584980,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x00584990,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005849a0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005849b0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005849c0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005849d0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005849e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x005849f0,not-needed,frees PhysX actors: a ribbon's sprite particle has none
+0x00584a50,replaced,the particle Vec is dropped with its emitter
+0x00584c00,replaced,render/vfx/emitter/step.rs: the oldest ribbon particle is the Vec's first
+0x00584d40,not-needed,PhysX actors: Paragon keeps none
+0x00584db0,replaced,the particle Vec is dropped with its emitter
+0x00584e10,replaced,"render/vfx/emitter/birth.rs: birth, one for linked and plain, physics or not"
+0x00584f80,replaced,render/vfx/emitter/step.rs: the oldest particle is the Vec's first
+0x00584fc0,replaced,render/vfx/emitter/step.rs: step_emitter moves every kind of emitter's particles (a linked physics emitter would take the physics branch; none is read in the game's data: unverified)
+0x00585830,replaced,render/vfx/emitter.rs: EmitterSim::new
+0x005861a0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
 0x00586400,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
 0x00586420,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00586440,replaced,"ClothWind setters and the gust train: render/cloth.rs GustTrain takes the values from the level's .wnd block and the blueprint's fixed flags (Update 0x00586850, GetWindVector 0x005865B0)"
@@ -1759,6 +1912,7 @@ gog,decision,note
 0x0058b9a0,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
 0x0058bd60,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
 0x0058bf00,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
+0x0058c050,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x0058c1a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x0058c1c0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x0058c230,not-needed,"constructor, copy or assignment: plumbing"
@@ -1819,6 +1973,7 @@ gog,decision,note
 0x005ab820,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005ab880,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005ac3d0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005ac5a0,replaced,render/vfx/emitter.rs: the Particle struct
 0x005aedc0,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
 0x005af560,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
 0x005af600,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
@@ -1829,6 +1984,10 @@ gog,decision,note
 0x005b06e0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b06f0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b0700,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x005b0a90,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005b0aa0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005b0ae0,replaced,render/vfx/start.rs: a target node is an entity
+0x005b0b80,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x005b0cb0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x005b0ee0,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
 0x005b0ef0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -1855,7 +2014,21 @@ gog,decision,note
 0x005b2860,replaced,"builds the terrain's device mesh from vertex and index data (16-bit indices up to 65535 vertices, else 32-bit): a Bevy Mesh with its own index format (render/level terrain meshes)"
 0x005b2cc0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x005b2e40,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x005b3260,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x005b32c0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005b3330,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005b3340,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005b3380,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x005b33e0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005b3400,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x005b34b0,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x005b35c0,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
+0x005b3650,replaced,render/cloth.rs: ClothNode::new
+0x005b36b0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005b36c0,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x005b3980,not-needed,destructor: Rust ownership
+0x005b3a00,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005b3ad0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x005b4d80,not-needed,"Stub::SetByteArg3Zero_ReturnTrue_12: Entry point, folded stub or thunk."
 0x005b8aa0,not-needed,"SoundEmitter::SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b40,not-needed,"SoundProjectMap::SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -2244,11 +2417,28 @@ gog,decision,note
 0x0079b2c0,not-needed,CCTriggerAreaTransition::CCTriggerAreaTransition: object construction or destruction plumbing; Rust values own their fields
 0x0079b310,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0079d530,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0079d580,replaced,"render/vfx/start.rs: an effect's nodes are children of its owner's entity, so Bevy's transform propagation places them; the no-model fallback is spawn_effect's position and facing"
+0x0079d810,replaced,"render/vfx/start.rs, render/vfx/playing.rs: an effect starts in its phase machine when spawn_visual makes it (no separate held state; inferred for a held conjure)"
+0x0079d850,replaced,"render/vfx/playing.rs: a clip's event 16 arms the bursts as the clip's step passes it (arm_bursts, TriggerEmitterBurst 0x00549800), with no event queue"
+0x0079d880,replaced,Bevy despawns the effect's entities; no pool
+0x0079db90,replaced,render/vfx/start.rs: spawn_effect loads the asset and places the effect
 0x0079de70,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::Reserve: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0079dea0,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0079e0b0,replaced,an area's unload despawns its LevelRoot and everything under it
 0x0079e110,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0079e1f0,not-needed,"CCVisualEffectPool::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x0079e2b0,not-needed,"CCVisualEffectPool::Acquire: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
+0x0079e3a0,not-needed,"event 13 is in no effect's clip: all 2,333 of the effects' events are id 16 (DAOLib EFFECTS.md, Events)"
+0x0079e4c0,replaced,"the effects of an object are the VisualEffect entities under its entity: a Bevy query, no manager list"
+0x0079e580,replaced,"an owner's effects are its entity's children, so they follow it; a figure's change redraws them (render/vfx/rings.rs)"
+0x0079e790,not-needed,the singleton's constructor: Paragon's effects are ECS entities and the library a resource
+0x0079e820,not-needed,the singleton's accessor
+0x0079eaa0,replaced,render/vfx/playing.rs: the effect's own clip step fires its events; no manager dispatch
+0x0079eae0,not-needed,drops a handle from the manager's list
+0x0079eb00,replaced,render/vfx/playing.rs: the effect's own clip step fires its events; no manager dispatch
+0x0079edc0,replaced,render/vfx/start.rs: spawn_effect with a LocationAnchor
+0x0079ee20,replaced,"render/vfx/playing.rs: the step system, the game's clock or the real one by PauseAnimate"
+0x0079ef50,replaced,render/vfx/start.rs: an effect is started from its row for each owner; no copy of a live one (unverified where the exe copies)
 0x0079f330,replaced,The host's visual start and its fit of a visual's length to its effect (visual_fitted; render/vfx) stand for the unstarted test.
 0x0079f3b0,replaced,A held visual is started by the host when the effect's visual is drawn (render/vfx); no callback walks the list.
 0x0079f480,not-needed,The singleton accessor of the effects manager: the manager's rules are methods on Functions (effects/manager.rs).
@@ -2286,6 +2476,30 @@ gog,decision,note
 0x007d7ac0,replaced,"ECBase::ECDynArray<Resources>::SwapRemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007d7b80,not-needed,"Elem16::Elem16: Container, registry or hash helper; Rust's std collections replace it."
 0x007e9840,not-needed,"Stub::FreeBuffer_0xC: Entry point, folded stub or thunk."
+0x007e9860,replaced,render/vfx/playing.rs: the VisualEffect component's fields and spawn_visual
+0x007e9910,replaced,"render/vfx/playing.rs: the phase machine's start (phase, time and weight reset in spawn_visual and next_phase)"
+0x007e99a0,replaced,render/vfx/playing.rs: the phase change takes the clip down and fades the duration's out (Leaving)
+0x007e9a70,replaced,render/vfx/start.rs: the effect's facing is its anchor's transform
+0x007e9ab0,not-needed,hands the model to the graphics scene: Bevy's hierarchy does it when the entities spawn
+0x007e9b00,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x007e9b10,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x007e9b20,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x007e9b30,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x007e9b40,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x007e9b80,replaced,audio/effect_sounds.rs: the duration voice follows the effect each frame
+0x007e9c10,replaced,Bevy despawns the effect's model entities
+0x007e9ce0,replaced,audio/effect_sounds.rs: the row's SoundImpact column is read there
+0x007e9d00,replaced,"audio/effect_sounds.rs: the row's SoundImpact column is read there (volume and pitch are 0 in every row but one and are not read, DAOLib AUDIO.md Q9)"
+0x007e9d20,replaced,"audio/effect_sounds.rs: the row's SoundImpact column is read there (volume and pitch are 0 in every row but one and are not read, DAOLib AUDIO.md Q9)"
+0x007e9d40,replaced,audio/effect_sounds.rs: the row's SoundDuration column is read there
+0x007e9d60,replaced,"audio/effect_sounds.rs: the row's SoundDuration column is read there (volume and pitch are 0 in every row but one and are not read, DAOLib AUDIO.md Q9)"
+0x007e9d80,replaced,"audio/effect_sounds.rs: the row's SoundDuration column is read there (volume and pitch are 0 in every row but one and are not read, DAOLib AUDIO.md Q9)"
+0x007e9da0,replaced,audio/effect_sounds.rs: the row's SoundCessation column is read there
+0x007e9dc0,replaced,"audio/effect_sounds.rs: the row's SoundCessation column is read there (volume and pitch are 0 in every row but one and are not read, DAOLib AUDIO.md Q9)"
+0x007e9de0,replaced,"audio/effect_sounds.rs: the row's SoundCessation column is read there (volume and pitch are 0 in every row but one and are not read, DAOLib AUDIO.md Q9)"
+0x007ea110,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x007ea1c0,replaced,"render/vfx/start.rs, render/vfx/asset.rs: EffectAsset's model and nodes are built at spawn"
+0x007ea530,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x0080f980,not-needed,AnimationManager::GetTree: a lookup in the manager's tree table; Paragon holds trees in the creature's tree set

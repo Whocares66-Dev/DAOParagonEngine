@@ -416,13 +416,9 @@ impl Ground {
     pub fn particle_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32) -> Option<([f32; 3], [f32; 3])> {
         let collision = self.0.collision.read().ok()?;
         let motion = Vec3::from_array(to) - Vec3::from_array(from);
-        if let Some(hit) = collision.sweep_first(from, 0.0, radius, motion.to_array(), PARTICLE_MASK, &[]) {
-            let centre = Vec3::from_array(from) + motion * hit.t;
-            return Some((centre.to_array(), hit.normal));
-        }
-        collision
-            .overlaps_capsule(from, radius, 0.0, 0.0, PARTICLE_MASK)
-            .then_some((from, [0.0, 0.0, 1.0]))
+        let hit = collision.sweep_static(from, radius, motion.to_array())?;
+        let centre = Vec3::from_array(from) + motion * hit.t;
+        Some((centre.to_array(), hit.normal))
     }
 
     /// Whether a physics particle's sphere touches something where it is: born on the ground, it lands at once.
@@ -430,7 +426,7 @@ impl Ground {
         self.0
             .collision
             .read()
-            .is_ok_and(|c| c.overlaps_capsule(at, radius, 0.0, 0.0, PARTICLE_MASK))
+            .is_ok_and(|c| c.sweep_static(at, radius, [0.0; 3]).is_some())
     }
 
     /// A splat's probe of the ground under a point (SpawnSplat 0x005405E0): the segment from z + 2.0 to z - 1.75 under mask

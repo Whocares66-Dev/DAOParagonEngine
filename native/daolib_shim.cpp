@@ -7530,6 +7530,66 @@ extern "C"
         });
     }
 
+    int dl_collision_sweep_static(const dl_collision *c, const float centre[3], float radius, const float motion[3],
+                                  dl_sweep_hit *out)
+    {
+        return Guard([&]() -> int {
+            // Group 5 alone (COLLISION.md section 7): the level's meshes and solids at every bits0, no placeable.
+            const core::Point a{centre[0], centre[1], centre[2]};
+            const core::Capsule sphere{a, a, radius};
+            const core::Point move{motion[0], motion[1], motion[2]};
+            const bool moves = move[0] != 0 || move[1] != 0 || move[2] != 0;
+            if (!c)
+                return 0;
+            if (moves)
+            {
+                std::optional<core::SweepHit> earliest;
+                auto keep = [&](const std::optional<core::SweepHit> &h) {
+                    // A contact at distance 0 is dropped, as sweep_first drops it (CollideGeoms, #246).
+                    if (h && h->t > 0 && (!earliest || h->t < earliest->t))
+                        earliest = h;
+                };
+                for (const auto &tree : c->level.entries)
+                    if (tree.mesh)
+                        keep(tree.mesh->Sweep(sphere, move, tree.pose));
+                for (const auto at : c->solidIndex->Sweep(sphere, move))
+                {
+                    const auto &s = c->solids[at];
+                    keep(paragon::physics::Sweep(sphere, move, s.kind, s.dimensions, s.radius, s.height, s.pose));
+                }
+                if (earliest)
+                {
+                    out->t = earliest->t;
+                    std::memcpy(out->point, earliest->point.data(), sizeof(float) * 3);
+                    std::memcpy(out->normal, earliest->normal.data(), sizeof(float) * 3);
+                    out->bits0 = 0xFFFFFFFFu;
+                    out->other = -1;
+                    out->starts_inside = 0;
+                    return 1;
+                }
+            }
+            bool inside = false;
+            for (const auto &tree : c->level.entries)
+                inside = inside || (tree.mesh && tree.mesh->Overlaps(sphere, tree.pose));
+            for (const auto at : c->solidIndex->Overlap(sphere))
+            {
+                const auto &s = c->solids[at];
+                inside = inside || paragon::physics::Overlaps(sphere, s.kind, s.dimensions, s.radius, s.height, s.pose);
+            }
+            if (!inside)
+                return 0;
+            out->t = 0;
+            std::memcpy(out->point, centre, sizeof(float) * 3);
+            out->normal[0] = 0;
+            out->normal[1] = 0;
+            out->normal[2] = 1;
+            out->bits0 = 0xFFFFFFFFu;
+            out->other = -1;
+            out->starts_inside = 1;
+            return 2;
+        });
+    }
+
     int dl_collision_controller_move(dl_collision *c, const dl_controller_move *move, const float *others,
                                       uint32_t count, float centre[3], uint32_t *flags)
     {

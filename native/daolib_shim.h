@@ -2302,6 +2302,14 @@ extern "C"
     int dl_collision_sweep_first(const dl_collision *collision, const float p0[3], float height, float radius,
                                  const float motion[3], uint32_t mask, const float *others, uint32_t count,
                                  dl_sweep_hit *hit);
+    // A sphere of `radius` at `centre` moved by `motion` against the level's static shapes alone, whatever their bits0
+    // (mask 0xFFFFFFFF) and not the placeables': an effect's physics particle collides with the statics (group 5) and
+    // nothing else, never a creature, a placeable or another particle (DAOLib dev/COLLISION.md section 7, d141ece;
+    // collision::SweepAll over StaticPhysics). 1 with `hit` the earliest touch past the start (as sweep_first drops a
+    // touch at distance 0); 2 with `hit` t 0 and its normal up where the sphere already overlaps a shape at its start
+    // (the normal PhysX 2.8 reports there is unread, inferred); else 0. A zero `motion` asks only the overlap.
+    int dl_collision_sweep_static(const dl_collision *collision, const float centre[3], float radius,
+                                  const float motion[3], dl_sweep_hit *hit);
     // Unmodified SDK PxCapsuleController::move, in DAO's z-up coordinates.
     // The scene is initialized lazily and invalidated when collision shapes/door masks change.
     typedef struct dl_controller_move

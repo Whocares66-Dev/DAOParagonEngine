@@ -313,6 +313,25 @@ impl Collision {
         })
     }
 
+    /// A sphere of `radius` at `centre` moved by `motion` against the level's static shapes alone, at every bits0, and
+    /// not the placeables (an effect's physics particle collides with the statics, group 5, and nothing else: DAOLib
+    /// dev/COLLISION.md section 7; `dl_collision_sweep_static`). The earliest touch past the start; a sphere already
+    /// overlapping a shape at its start is a hit at t 0 with `starts_inside` and its normal up (inferred: the normal
+    /// PhysX 2.8 reports for it is unread). A zero `motion` asks the overlap alone.
+    pub fn sweep_static(&self, centre: [f32; 3], radius: f32, motion: [f32; 3]) -> Option<SweepHit> {
+        // SAFETY: a plain C struct of numbers, all zero a valid value.
+        let mut hit: ffi::dl_sweep_hit = unsafe { std::mem::zeroed() };
+        let met = unsafe { ffi::dl_collision_sweep_static(self.0, centre.as_ptr(), radius, motion.as_ptr(), &mut hit) };
+        (met != 0).then(|| SweepHit {
+            t: hit.t,
+            point: hit.point,
+            normal: hit.normal,
+            bits0: hit.bits0,
+            other: None,
+            starts_inside: hit.starts_inside != 0,
+        })
+    }
+
     /// The nearest shape the segment `from` to `to` meets under `mask`.
     pub fn cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
         // SAFETY: a plain C struct of numbers, all zero a valid value.

@@ -194,6 +194,28 @@ fn a_box_sweep_preserves_distance_normal_and_mask() {
     );
 }
 
+/// A physics particle collides with the level's statics alone, whatever their bits0 (group 5; DAOLib dev/COLLISION.md
+/// section 7): a shape of a mask no query uses still stops it, and a sphere already inside one is held at its start.
+#[test]
+fn a_particle_meets_every_static_shape_whatever_its_mask() {
+    let scene = level(
+        "",
+        r#"<NxBoxShapeDesc dimensions="0.5 2 2"><NxShapeDesc>
+        <NxGroupsMask bits0="4"/></NxShapeDesc></NxBoxShapeDesc>"#,
+        "1 0 0 0 1 0 0 0 1 2 0 0",
+    );
+    let hit = scene
+        .sweep_static([0.0; 3], 0.1, [2.0, 0.0, 0.0])
+        .expect("the box is met at any bits0");
+    assert!((hit.t - 0.7).abs() < 0.001, "{hit:?}");
+    assert!(hit.normal[0] < -0.99, "{hit:?}");
+    let inside = scene
+        .sweep_static([2.0, 0.0, 0.0], 0.1, [0.0; 3])
+        .expect("inside the box");
+    assert!(inside.starts_inside && inside.normal[2] > 0.99, "{inside:?}");
+    assert!(scene.sweep_static([0.0, 0.0, 0.0], 0.1, [0.0; 3]).is_none());
+}
+
 #[test]
 fn sdk_controller_accepts_small_creatures_with_the_games_step_setting() {
     let mut scene = controller_floor(false);
