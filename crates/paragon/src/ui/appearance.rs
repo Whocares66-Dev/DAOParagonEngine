@@ -47,8 +47,14 @@ use daolib_sys::{HeadPreset, Index, Morph, MorphConfig};
 
 pub use paragon_core::panels::appearance::*;
 
+const TATTOO_MASK: &str = "mml_tTattooMask";
+const TATTOO_PARAMETERS: &str = "mml_vTattooParameters";
+
 /// The head preset a race and gender is offered at a place of the Preset slider (the config's `heads`, the first
-/// `HM_CPS_P01.mop`; 0x0080AC50 takes the entry at the slider's value).
+/// `HM_CPS_P01.mop`; 0x0080AC50 takes the entry at the slider's value). The slider's setter is `SetHeadPreset` (0x0080AD80:
+/// `LoadHeadPreset(value, true, true)`), its getter `GetHeadPreset` (0x007FDBF0: the value at +0x298); the file is taken as
+/// `LoadHeadPresetByName` (0x0080AB80) does: found by name, and used only if it is a GFF4 file of more than 0x1C bytes
+/// (HeadPreset::parse refuses any other).
 pub fn preset(config: &MorphConfig, race: i32, gender: i32, at: usize) -> Option<String> {
     config.list("heads", race_gender(race, gender)).get(at).cloned()
 }
@@ -59,6 +65,7 @@ pub fn sliders(
     config: &MorphConfig,
     race: i32,
     gender: i32,
+    background: i32,
     preset: Option<&Morph>,
     models: &[(String, f32)],
     at: usize,
@@ -99,9 +106,10 @@ pub fn sliders(
         add(9, 374700, 1, 0.0, 1.0, false);
     }
     // The tattoo's top is the paperdoll's tattoo list's count less 0.999 (0x0080BC0F to 0x0080BC26: 0x007FF970's count of
-    // +0x2C4, the double at 0x00AF0EB0); that list is the config's tattoos (inferred: the game's 8.001 for nine).
-    let tattoos = config.list("tattoos", rg).len() as f32;
-    add(0x22, 374701, 1, 0.0, tattoos - 0.999, true);
+    // +0x2C4, the double at 0x00AF0EB0); that list is the hero's own, by race and background (BuildTattooList 0x00804390,
+    // core's `tattoo_list`: the game's 8.001 for a human's nine, 16.001 for a Dalish elf's seventeen).
+    let tattoo_list = tattoo_list(race, background, config.list("tattoos", rg));
+    add(0x22, 374701, 1, 0.0, tattoo_list.len() as f32 - 0.999, true);
     add(0x23, 374702, 1, 0.0, top("tattoo_colors"), true);
     add(0x24, 374703, 1, 0.4, 1.0, false);
     // Hair.
@@ -197,7 +205,7 @@ pub fn sliders(
             s.stored = stored;
             s.value = shown(rg, s.id, stored);
         } else {
-            s.stored = first_value(config, rg, s.id, preset);
+            s.stored = first_value(config, rg, s.id, preset, &tattoo_list);
             s.value = s.stored;
         }
     }
@@ -208,7 +216,7 @@ pub fn sliders(
 /// list), else the game's first value (the portrait's distance 0.6, a tattoo's intensity 1, the backdrop 0) or 0. Inferred:
 /// the portrait sliders' getters (on the paper creature's portrait settings) are not read; these are the values the game
 /// showed for a new hero.
-fn first_value(config: &MorphConfig, rg: u8, id: u8, preset: Option<&Morph>) -> f32 {
+fn first_value(config: &MorphConfig, rg: u8, id: u8, preset: Option<&Morph>, tattoos: &[TattooEntry]) -> f32 {
     // An entry's place in a list, by its name without case or extension.
     let place = |kind: &str, name: &str| -> f32 {
         let bare = |n: &str| n.rsplit_once('.').map_or(n, |(b, _)| b).to_ascii_lowercase();
@@ -254,6 +262,24 @@ fn first_value(config: &MorphConfig, rg: u8, id: u8, preset: Option<&Morph>) -> 
             .filter(|b| component("g_vFacialHairWeights", 4 + b) > 0.5)
             .map(|b| (1 << b) as f32)
             .fold(0.0, |a, b| a + b),
+        0x23 => place("tattoo_colors", tint(6)),
+        // The tattoo's place in the hero's list: FaceM1's `mml_tTattooMask` texture and the first of
+        // `mml_vTattooParameters`' components 0 to 3 above 1e-6, matched against the list's mask and component (0x00805F20;
+        // 0 where none matches).
+        0x22 => {
+            let bare = |n: &str| n.rsplit_once('.').map_or(n, |(b, _)| b).to_ascii_lowercase();
+            let mask = face
+                .and_then(|(_, p)| p.textures.iter().find(|(n, _)| n.eq_ignore_ascii_case(TATTOO_MASK)))
+                .map(|(_, t)| bare(t))
+                .unwrap_or_default();
+            let comp = (0..4).find(|c| component(TATTOO_PARAMETERS, *c) > 1e-6);
+            comp.and_then(|c| {
+                tattoos
+                    .iter()
+                    .position(|e| !mask.is_empty() && bare(&e.mask) == mask && e.component == c as i32)
+            })
+            .map_or(0.0, |p| p as f32)
+        }
         0x24 => 1.0,
         0x34 => 0.6,
         _ => 0.0,
@@ -274,7 +300,10 @@ pub struct HeadOf<'a> {
     pub config: &'a MorphConfig,
     pub race: i32,
     pub gender: i32,
+    pub background: i32,
     pub preset: &'a [u8],
+    /// What the preset's load adds to the recipe ([`loaded_edits`]).
+    pub loaded: &'a [Edit],
     pub sliders: &'a [Slider],
     pub moved: &'a [(u8, f32)],
 }
@@ -289,6 +318,83 @@ pub fn bearded(head: &HeadOf) -> bool {
         .map(|(_, v)| *v)
         .or_else(|| head.sliders.iter().find(|s| s.id == 0x2A).map(|s| s.stored));
     beard.is_some_and(|b| !entry_of(head.config, "beards", rg, b).is_empty())
+}
+
+/// One thing the editor's reset and a preset's load put in the recipe that the preset file may not say (applied to a
+/// parsed preset).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    Tint(u32, String),
+    Value(&'static str, &'static str, i32, f32),
+    Texture(&'static str, &'static str, String),
+}
+
+impl Edit {
+    pub fn apply(&self, p: &mut HeadPreset) {
+        match self {
+            Self::Tint(slot, name) => p.set_tint(*slot, name),
+            Self::Value(node, parameter, index, value) => p.set_value(node, parameter, *index, *value),
+            Self::Texture(node, parameter, name) => p.set_texture(node, parameter, name),
+        }
+    }
+}
+
+/// What the editor's reset (0x00808040) and the preset's load (`LoadHeadPresetFile`, 0x00809F50) leave in the recipe beyond
+/// the file: the reset writes first and the file takes over where it has a value, so each is added only where the file has
+/// none (read from what the file alone composes), then the load's race rule is applied last.
+/// - FaceM1's `mml_vTattooParameters` vectors 1 to 4 are (1, 1, 1, 1) (0x00802AB0) and `g_vFacialHairColour`'s vector 0
+///   (0.08, 0.04, 0.05, 1) (0x00802AB0, constants 0x00B26070, 0x00B26074, 0x00AF88AC);
+/// - the tattoo colour is the list's first (`SetTattooColor(0)`, 0x00804F60: tint slots 6 to 9; the shipped list's first is
+///   `T1_TAT_BLK`);
+/// - a Dalish elf and a dwarf commoner wear the first tattoo (`SetTattoo(1.0)`, 0x008039B0, with the intensity the reset
+///   gave, 1: the old entry's component set to 0, the mask in, its component 1).
+pub fn loaded_edits(
+    install: &Index,
+    preset: &[u8],
+    race: i32,
+    gender: i32,
+    background: i32,
+    config: &MorphConfig,
+) -> Vec<Edit> {
+    let rg = race_gender(race, gender);
+    let mut edits = Vec::new();
+    let made = HeadPreset::parse(preset).and_then(|p| p.compose(install)).ok();
+    let face = made
+        .as_ref()
+        .and_then(|m| m.parameters.iter().find(|(n, _)| n.eq_ignore_ascii_case("FaceM1")));
+    let vectors = |parameter: &str| {
+        face.and_then(|(_, p)| p.vectors.iter().find(|(n, _)| n.eq_ignore_ascii_case(parameter)))
+            .map_or(0, |(_, v)| v.len())
+    };
+    for k in 1..=4usize {
+        if vectors(TATTOO_PARAMETERS) <= k {
+            for c in 0..4 {
+                edits.push(Edit::Value("FaceM1", TATTOO_PARAMETERS, (4 * k + c) as i32, 1.0));
+            }
+        }
+    }
+    if vectors("g_vFacialHairColour") == 0 {
+        for (c, v) in [0.08, 0.04, 0.05, 1.0].into_iter().enumerate() {
+            edits.push(Edit::Value("FaceM1", "g_vFacialHairColour", c as i32, v));
+        }
+    }
+    let colour = config.list("tattoo_colors", rg).first().cloned().unwrap_or_default();
+    for slot in TATTOO_TINT_SLOTS {
+        let has = made
+            .as_ref()
+            .and_then(|m| m.tints.get(slot as usize))
+            .is_some_and(|t| !t.is_empty());
+        if !has {
+            edits.push(Edit::Tint(slot, colour.clone()));
+        }
+    }
+    let tattoos = tattoo_list(race, background, config.list("tattoos", rg));
+    if default_tattoo(race, background) && tattoos.len() > 1 {
+        edits.push(Edit::Value("FaceM1", TATTOO_PARAMETERS, tattoos[0].component, 0.0));
+        edits.push(Edit::Texture("FaceM1", TATTOO_MASK, tattoos[1].mask.clone()));
+        edits.push(Edit::Value("FaceM1", TATTOO_PARAMETERS, tattoos[1].component, 1.0));
+    }
+    edits
 }
 
 /// The .mor the made head is written over (core's morph::Write takes any of the game's: they share one set of
@@ -308,6 +414,10 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
     let male = head.gender != 2;
     let config = head.config;
     let mut p = HeadPreset::parse(head.preset).map_err(|e| e.to_string())?;
+    for edit in head.loaded {
+        edit.apply(&mut p);
+    }
+    let tattoos = tattoo_list(head.race, head.background, config.list("tattoos", rg));
     let moved = |id: u8| head.moved.iter().find(|(i, _)| *i == id).map(|(_, v)| *v);
     let first = |id: u8| head.sliders.iter().find(|s| s.id == id);
     let bearded = bearded(head);
@@ -429,7 +539,43 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             9 => p.set_value(face, mask, 1, v),
             0x2F => p.set_value(face, mask, 2, v),
             0x31 => p.set_value(face, mask, 0, v),
+            // The tattoo colour: its entry of `tattoo_colors` into four tint slots (SetTattooColor 0x00804F60).
+            0x23 => {
+                for slot in TATTOO_TINT_SLOTS {
+                    p.set_tint(slot, &entry("tattoo_colors", v));
+                }
+            }
             _ => {}
+        }
+    }
+    // The tattoo (SetTattoo 0x008039B0, SetTattooIntensity 0x00803C80): the old one's component back to 0, the new one's
+    // mask in, and where it has a mask its component takes the intensity; an intensity alone goes to the standing tattoo's
+    // component, from the first above 0.
+    if moved(0x22).is_some() || moved(0x24).is_some() {
+        let at = |v: f32| {
+            tattoos
+                .get(v.round().max(0.0) as usize)
+                .cloned()
+                .unwrap_or(TattooEntry {
+                    mask: String::new(),
+                    component: 0,
+                })
+        };
+        let was = first(0x22).map_or(0.0, |s| s.stored);
+        let now = moved(0x22).unwrap_or(was);
+        let intensity = moved(0x24).or_else(|| first(0x24).map(|s| s.stored)).unwrap_or(1.0);
+        let tattoo = at(now);
+        if moved(0x22).is_some() {
+            p.set_value(face, TATTOO_PARAMETERS, at(was).component, 0.0);
+            p.set_texture(face, TATTOO_MASK, &tattoo.mask);
+        }
+        let intensity_goes = if moved(0x22).is_some() {
+            !tattoo.mask.is_empty()
+        } else {
+            now >= 1e-6
+        };
+        if intensity_goes {
+            p.set_value(face, TATTOO_PARAMETERS, tattoo.component, intensity);
         }
     }
     // A beard takes the jaw and chin shapes out (0x00809980).
@@ -502,16 +648,19 @@ mod tests {
     fn the_sets_by_race_and_gender() {
         let label = |id: u32| id.to_string();
         let c = config();
-        let human_male = sliders(&c, 3, 1, None, &[], 0, &label);
+        let human_male = sliders(&c, 3, 1, 5, None, &[], 0, &label);
         assert_eq!(human_male.len(), 51);
         assert_eq!(human_male[7].name, "374705"); // Beard
         assert_eq!(human_male[8].name, "374706"); // Hair / Beard Color
         assert!((human_male[3].max - 8.001).abs() < 1e-5);
-        assert_eq!(sliders(&c, 3, 2, None, &[], 0, &label).len(), 55);
-        let elf = sliders(&c, 2, 1, None, &[], 0, &label);
+        assert_eq!(sliders(&c, 3, 2, 5, None, &[], 0, &label).len(), 55);
+        let elf = sliders(&c, 2, 1, 3, None, &[], 0, &label);
         assert_eq!(elf.len(), 49);
         assert_eq!(elf[7].name, "374707"); // Hair Color
         assert_eq!(elf[9].name, "374711"); // Eyebrow Color
-        assert_eq!(sliders(&c, 1, 1, None, &[], 0, &label).len(), 51);
+        assert_eq!(sliders(&c, 1, 1, 4, None, &[], 0, &label).len(), 51);
+        // The tattoo slider runs to its list's count less 0.999: a Dalish elf's 17 entries, not the config's 9.
+        let dalish = sliders(&c, 2, 1, 1, None, &[], 0, &label);
+        assert!((dalish[3].max - 16.001).abs() < 1e-4);
     }
 }

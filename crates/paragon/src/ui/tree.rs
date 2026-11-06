@@ -102,6 +102,8 @@ impl Screen {
 
 #[derive(Default)]
 pub struct Tree {
+    /// The last menu of the ring shown ([`Tree::remember_ring`]).
+    last_ring: Option<Screen>,
     /// The save and load screens' data.
     pub saves: SaveView,
     /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them, and the
@@ -462,10 +464,25 @@ impl Tree {
     /// A full-screen screen shown: every screen up before it is closed, and nothing is closing (`ShowOnlyFullScreen`
     /// 0x00611740). The screens' own hooks run as the change is seen (`scenes::hooks`).
     pub fn show_screen(&mut self, screen: Screen) {
+        self.remember_ring(screen);
         self.screen = screen;
         self.pushed.clear();
         self.closing = false;
         self.finished = false;
+    }
+
+    /// The last menu of the ring shown (`ShowAndPushScene`, 0x00610CE0: the id is kept at +0x1D0 when it is in the ring at
+    /// +0x1D4, whether it was shown or pushed); a `DisplayLastFullScreenGUIMessage` shows it again.
+    pub fn remember_ring(&mut self, screen: Screen) {
+        if CYCLE.contains(&screen) {
+            self.last_ring = Some(screen);
+        }
+    }
+
+    /// The menu `DisplayLastFullScreenGUIMessage` shows (`HandleMessage` 0x00611780: `ShowOnlyFullScreen` of +0x1D0, which the
+    /// constructor sets to 8, the inventory, 0x00613C99).
+    pub fn last_ring(&self) -> Screen {
+        self.last_ring.unwrap_or(Screen::Inventory)
     }
 
     /// Every full-screen screen closed.

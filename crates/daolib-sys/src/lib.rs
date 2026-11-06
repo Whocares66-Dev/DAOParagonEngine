@@ -6166,6 +6166,13 @@ impl HeadPreset {
 /// What character creation's appearance scene offers, as `chargenmorphcfg.xml` lists it (core's
 /// preset::ReadMorphConfig): the head presets, hairs, beards, colours, tattoos and skins, whose counts are
 /// the appearance sliders' ranges.
+///
+/// The engine's `GUI::CharGenMorphConfig` (GOG): `Get` 0x008042D0 loads the file once into a global (`Load` 0x00802290, the
+/// parser's `StartElementCallback` 0x00802260 and `EndElementCallback` 0x007FFA60 over `HandleElement` 0x00800B20, which
+/// reads each `resource`'s `name` by `LookupKeyword` 0x007FFD70, a case-folded key search, and pops the element in
+/// `HandleEndElement` 0x007FF990). A hair's `cut` makes one entry per digit 0 to 4 (core's HairChoices), a hair with none
+/// one entry; after the load every list but the beards has at least one entry, an empty name (`Load`'s tail): [`list`]
+/// answers so. Its constructor and destructor (0x00802CD0, 0x007FFC10) are the lists' storage.
 #[derive(Clone, Debug, Default)]
 pub struct MorphConfig {
     /// Each list's entries by its kind and its race and gender (core's RaceGender, 0 human male to 5
@@ -6233,10 +6240,14 @@ impl MorphConfig {
 
     /// A list's entries: by its race and gender for heads, hairs and beards, else the list for all.
     pub fn list(&self, kind: &str, race_gender: u8) -> &[String] {
+        // `Load` (0x00802290) gives every list an empty first entry where it has none, except the beards.
+        static NONE: [String; 1] = [String::new()];
         self.lists
             .iter()
             .find(|(k, g, _)| k == kind && g.is_none_or(|g| g == race_gender))
-            .map_or(&[], |(_, _, names)| names.as_slice())
+            .map(|(_, _, names)| names.as_slice())
+            .filter(|names| !names.is_empty())
+            .unwrap_or(if kind == "beards" { &[] } else { &NONE })
     }
 }
 

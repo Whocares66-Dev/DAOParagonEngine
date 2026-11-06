@@ -224,7 +224,10 @@ pub const NOSE_SHAPES: [&[(&str, f32)]; 6] = [
     ],
 ];
 
-/// The groups a beard turns off: Mouth and Jaw / Cheeks.
+/// The groups a beard turns off: Mouth and Jaw / Cheeks (`GUICharGen`'s `CharGenUpdateBeardMessage` handler, 0x00737050: with
+/// the Beard slider's value above 1e-6, which `AddAppearanceSlider` 0x00739B10 keeps the place of at +0x114 (-1 with none),
+/// groups 5 and 6 are made not enabled, else enabled; the beards list's first entry is empty, so a value above 0 is a
+/// beard). [`AppearanceView::beard`] is that test.
 pub const BEARD_GROUPS: [usize; 2] = [5, 6];
 
 /// The sliders a beard sets to 0 (0x00809980's setters with a beard: the mouth's, the cheeks', the chin's and the jaw's).
@@ -251,6 +254,93 @@ pub const BEARDLESS: [&str; 18] = [
     "UH_JAW_01a_0",
     "UH_JAW_11a_0",
 ];
+
+/// One entry of the paperdoll's tattoo list (`GUIPaperdoll::TattooEntry`, 0x007FEC70): a mask texture and the component of
+/// FaceM1's `mml_vTattooParameters` that carries its intensity (+0x1C).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TattooEntry {
+    pub mask: String,
+    pub component: i32,
+}
+
+/// The racial type of an elf, a dwarf and a human as `CCCreature::GetRacialType` answers (DAOLib dev/CHARGEN.md).
+const RACIAL_DWARF: i32 = 1;
+const RACIAL_ELF: i32 = 2;
+const RACIAL_HUMAN: i32 = 3;
+
+/// The paperdoll's tattoo list for a hero (`GUIPaperdoll::BuildTattooList`, 0x00804390, built as a preset loads): entry 0
+/// is none (an empty mask, component 0), then the masks the hero's race and background wear, each one entry per component
+/// 0 to 3 [C, in the exe's order]:
+/// - a human, and an elf of any background but the Dalish (1), take `UH_PCT_H01_0T` and `UH_PCT_H02_0T`;
+/// - an elf of background 1 (Dalish) or 6 takes `UH_TAT_ED1_0T` (components 2, 3, 0, 1 in that order), then `ED2`, `ED3`,
+///   `ED4` (0 to 3);
+/// - a dwarf of background 5 or 6 takes `UH_PCT_DN1_0T`; of background 2 or 6, `UH_PMT_001_0T` (component 3 alone) then
+///   `UH_PCT_DC1_0T`;
+/// - a hero of no such race and background, with no entry past the first, takes the config's `tattoos` (0x00804B48: each
+///   name, components 0 to 3).
+///
+/// The Tattoo slider runs to this list's count less 0.999 (0x0080ADA0, 0x007FF970), so it is the elf's 17 or the human's 9,
+/// not the config's count for everyone.
+pub fn tattoo_list(racial_type: i32, background: i32, config_tattoos: &[String]) -> Vec<TattooEntry> {
+    let entry = |mask: &str, component: i32| TattooEntry {
+        mask: mask.to_owned(),
+        component,
+    };
+    let mut list = vec![entry("", 0)];
+    let four = |list: &mut Vec<TattooEntry>, mask: &str, order: [i32; 4]| {
+        list.extend(order.iter().map(|c| entry(mask, *c)));
+    };
+    // The elf's tattoos (the 0x00804601 block).
+    let elf_marks = |list: &mut Vec<TattooEntry>| {
+        four(list, "UH_TAT_ED1_0T", [2, 3, 0, 1]);
+        for mask in ["UH_TAT_ED2_0T", "UH_TAT_ED3_0T", "UH_TAT_ED4_0T"] {
+            four(list, mask, [0, 1, 2, 3]);
+        }
+    };
+    let human_marks = |list: &mut Vec<TattooEntry>| {
+        for mask in ["UH_PCT_H01_0T", "UH_PCT_H02_0T"] {
+            four(list, mask, [0, 1, 2, 3]);
+        }
+    };
+    match racial_type {
+        RACIAL_HUMAN => human_marks(&mut list),
+        RACIAL_ELF if background == 1 => elf_marks(&mut list),
+        RACIAL_ELF => {
+            human_marks(&mut list);
+            if background == 6 {
+                elf_marks(&mut list);
+            }
+        }
+        RACIAL_DWARF => {
+            if background == 5 || background == 6 {
+                four(&mut list, "UH_PCT_DN1_0T", [0, 1, 2, 3]);
+            }
+            if background == 2 || background == 6 {
+                list.push(entry("UH_PMT_001_0T", 3));
+                four(&mut list, "UH_PCT_DC1_0T", [0, 1, 2, 3]);
+            }
+        }
+        _ => {}
+    }
+    if list.len() == 1 {
+        for mask in config_tattoos {
+            four(&mut list, mask, [0, 1, 2, 3]);
+        }
+    }
+    list
+}
+
+/// Whether the hero is given the first tattoo as its preset loads (`LoadHeadPresetFile`, 0x00809F50: the race rule at its end, calling `SetTattoo(1.0)`, 0x008039B0; DAOLib
+/// dev/CHARGEN.md, "The preset's load"): a Dalish elf (background 1) and a dwarf commoner (background 2) wear their people's
+/// mark until the player takes it off, which is what the dwarf commoner's prompt asks about.
+pub fn default_tattoo(racial_type: i32, background: i32) -> bool {
+    (background == 1 && racial_type == RACIAL_ELF) || (background == 2 && racial_type == RACIAL_DWARF)
+}
+
+/// The tint slots the tattoo colour fills (`GUIPaperdoll::SetTattooColor`, 0x00804F60: its entry of `tattoo_colors` into four
+/// slots, +0xA8, +0xC4, +0xE0 and +0xFC of the recipe's tints, 0x1C each): 6 to 9. (DAOLib dev/CHARGEN.md says three, 6 to 8;
+/// the code writes four.)
+pub const TATTOO_TINT_SLOTS: [u32; 4] = [6, 7, 8, 9];
 
 /// A morph slider's two scales for a race and gender (0x007FDD00): the weight of its negative half's end and of its
 /// positive half's, 1 and 1 where the exe has none. The elf man's (4) falls through to the elf woman's for an id it does not
@@ -477,5 +567,41 @@ mod tests {
         assert!((of(0).unwrap() - 0.2).abs() < 1e-6);
         assert_eq!(of(0xA), Some(2.0));
         assert_eq!(of(0x1E), Some(0.0));
+    }
+    /// The tattoo list is the hero's own (0x00804390): a human 9 entries, a Dalish elf 17, a city elf 9, a Circle dwarf only
+    /// the config's.
+    #[test]
+    fn the_tattoo_list_follows_race_and_background() {
+        let config: Vec<String> = ["a", "b"].iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(tattoo_list(3, 5, &config).len(), 9);
+        assert_eq!(tattoo_list(2, 1, &config).len(), 17);
+        let dalish = tattoo_list(2, 1, &config);
+        assert_eq!(
+            dalish[1],
+            TattooEntry {
+                mask: "UH_TAT_ED1_0T".into(),
+                component: 2
+            }
+        );
+        assert_eq!(dalish[2].component, 3);
+        assert_eq!(tattoo_list(2, 3, &config).len(), 9);
+        assert_eq!(tattoo_list(2, 6, &config).len(), 25);
+        // A dwarf commoner: the mark of the casteless and the commoner's, 1 + 1 + 4.
+        let commoner = tattoo_list(1, 2, &config);
+        assert_eq!(commoner.len(), 6);
+        assert_eq!(
+            commoner[1],
+            TattooEntry {
+                mask: "UH_PMT_001_0T".into(),
+                component: 3
+            }
+        );
+        // A dwarf noble: the noble's four.
+        assert_eq!(tattoo_list(1, 5, &config).len(), 5);
+        // A race or background with nothing of its own takes the config's, four components each.
+        assert_eq!(tattoo_list(1, 4, &config).len(), 1 + 8);
+        assert_eq!(tattoo_list(0, 0, &[]).len(), 1);
+        assert!(default_tattoo(2, 1) && default_tattoo(1, 2));
+        assert!(!default_tattoo(2, 2) && !default_tattoo(3, 1));
     }
 }

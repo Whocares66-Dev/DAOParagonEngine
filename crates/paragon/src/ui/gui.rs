@@ -3219,6 +3219,8 @@ pub(crate) struct CharGenState {
     /// file.
     preset_at: usize,
     preset: Vec<u8>,
+    /// What the editor's reset and the preset's load add to it (appearance::loaded_edits), made as the preset is loaded.
+    loaded: Vec<crate::ui::appearance::Edit>,
     /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
     head_made: Option<(usize, Vec<(u8, f32)>)>,
 }
@@ -3247,10 +3249,16 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     state.preset = crate::ui::appearance::preset(config, state.race, gender, state.preset_at)
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
         .unwrap_or_default();
-    let preset = daolib_sys::Morph::compose(install, &state.preset).ok();
-    let models = daolib_sys::HeadPreset::parse(&state.preset)
-        .map(|mut p| p.models())
-        .unwrap_or_default();
+    state.loaded =
+        crate::ui::appearance::loaded_edits(install, &state.preset, state.race, gender, state.background, config);
+    let mut loaded = daolib_sys::HeadPreset::parse(&state.preset).ok();
+    if let Some(p) = loaded.as_mut() {
+        for edit in &state.loaded {
+            edit.apply(p);
+        }
+    }
+    let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());
+    let models = loaded.as_mut().map(|p| p.models()).unwrap_or_default();
     let name = |id: u32| talks.string(id).unwrap_or_default();
     tree.appearance = crate::ui::appearance::AppearanceView {
         groups: crate::ui::appearance::groups(&name),
@@ -3258,6 +3266,7 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
             config,
             state.race,
             gender,
+            state.background,
             preset.as_ref(),
             &models,
             state.preset_at,
@@ -3310,7 +3319,9 @@ fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talk
         config,
         race: state.race,
         gender,
+        background: state.background,
         preset: &state.preset,
+        loaded: &state.loaded,
         sliders: &t.appearance.sliders,
         moved: &key.1,
     };
@@ -3628,8 +3639,10 @@ fn screen_message(
     let controlled = paragon_core::controlled(&world.0);
     let who = tree.0.lock().unwrap().selected_char.unwrap_or(controlled);
     match name {
-        // `ToggleFullScreenGUI <scene>`: hides the scene if it is the one up, else shows it (any other full-screen
-        // GUI is hidden first).
+        // `ToggleFullScreenGUI <scene>` (HandleMessage_ToggleFullScreenGUIMessage 0x0060F2A0): the scene's id from its name
+        // (an unknown name is not handled); hides the full-screen stack (`HideFullScreenGUIMessage`'s handler 0x0060B2E0:
+        // `FinishFullScreenGUIForMode` 0x0060B200, then the pop of every id) if the scene is the top of it, else shows it
+        // as `SetFullScreenGUIMessage` does (any other full-screen GUI is hidden first).
         "ToggleFullScreenGUI" | "ToggleFullScreenGUIMessage" | "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
             let shared = tree;
             let mut tree = shared.0.lock().unwrap();
@@ -3644,10 +3657,8 @@ fn screen_message(
             }
             match Screen::named(args) {
                 // The screen up is hidden (its `FinishScene` first, as a hide does).
-                Some(screen) if tree.screen == screen && !name.starts_with("SetFullScreenGUI") => {
-                    if tree.pushed.is_empty() {
-                        tree.closing = true;
-                    }
+                Some(screen) if tree.top() == screen && !name.starts_with("SetFullScreenGUI") => {
+                    tree.closing = true;
                 }
                 Some(screen) => {
                     tree.show_screen(screen);
@@ -3669,6 +3680,19 @@ fn screen_message(
         // Tab and Shift+Tab in a menu: the next or previous of the ring, only while exactly one full-screen GUI is up (the
         // stack +0x1E8..+0x1EC holds one id, 0x006118AC), shown as SetFullScreenGUI shows it (ShowOnlyFullScreen
         // 0x00611740); a screen not in the ring does not cycle.
+        // `DisplayLastFullScreenGUIMessage` (0x00611780): the game into the GUI mode (`SetGameMode(3, 0, 0)`), and the last menu
+        // of the ring shown again by `ShowOnlyFullScreen` (0x00611740), the inventory before any was.
+        "DisplayLastFullScreenGUIMessage" => {
+            let last = tree.0.lock().unwrap().last_ring();
+            return screen_message(
+                &format!("SetFullScreenGUI {}", last.name()),
+                tree,
+                world,
+                install,
+                cache,
+                talks,
+            );
+        }
         "CycleFullScreenGUIRightMessage" | "CycleFullScreenGUILeftMessage" => {
             let next = {
                 let t = tree.0.lock().unwrap();
@@ -3692,7 +3716,12 @@ fn screen_message(
         "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
             let mut tree = tree.0.lock().unwrap();
             match Screen::named(args) {
-                Some(screen) if !tree.up(screen) => tree.pushed.push(screen),
+                Some(screen) if !tree.up(screen) => {
+                    // ShowAndPushScene (0x00610CE0) keeps a ring menu as the last one shown; HandleMessage_PushGUIScreenMessage
+                    // (0x00610D20) does nothing for a name that is no scene.
+                    tree.remember_ring(screen);
+                    tree.pushed.push(screen)
+                }
                 Some(_) => {}
                 // A screen Paragon has not (the start menu's downloadable content and player profile): the menu, which hid
                 // its buttons for it, has them back, as if it had been closed at once.
@@ -3704,7 +3733,10 @@ fn screen_message(
                 None => warn!("gui: no screen {args} to push"),
             }
         }
-        // (The item examined's Close sends `GUI.HideGUIScreen ItemExamine`, ItemExamine.as.)
+        // (The item examined's Close sends `GUI.HideGUIScreen ItemExamine`, ItemExamine.as.) A hide of one screen by its name is
+        // `HideAndUnstack` (0x0060FAC0): the scene closed by id and taken off the full-screen stack; `PopGUIScreenMessage`
+        // (0x0060F270) is the stack's top popped, and the mode finished (`FinishFullScreenGUIForMode`) when the stack is empty
+        // (screen_keys' Escape).
         "GameModeController.HideGUIScreen" | "HideGuiScene" | "HideGUIScreen" => {
             let mut tree = tree.0.lock().unwrap();
             if let Some(screen) = Screen::named(args) {
