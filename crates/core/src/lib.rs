@@ -218,7 +218,9 @@ pub use interface::mode_effects;
 
 pub use world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
 pub use world::creature::{
-    DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, restore_immortal, set_immortal, set_sound_set, sound_set, state_key,
+    DEFAULT_SOUND_SET, DrawnHand, Recheck, SOUND_SET, TEMPLATE_DRAWN, WEAPON_RECORD, equip_animation_event, hand_drawn,
+    load_sound_set, recheck_instant, recheck_weapons_drawn, refresh_wielded_weapons, restore_immortal, set_immortal,
+    set_sound_set, set_weapons_drawn, sound_set, state_key, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
     appearance_has_turn_attacks, can_bleed, has_paralyze_effect, has_poison_effect, minimap_flags, set_statue,

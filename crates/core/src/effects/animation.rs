@@ -101,7 +101,7 @@ impl Functions<'_> {
     /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the clip node's own
     /// flag in the creature's tree where the host can say (`AnimBase::IsAnimationLooping`), else the table's `Type` bit 0
     /// (anim_combat's, then anim_base's: the exe's no-tree and clip-not-in-the-tree fallback, `AnimTypeHasFlag(row, 1)`).
-    fn animation_loops(&self, creature: u32, row: i32) -> bool {
+    pub(crate) fn animation_loops(&self, creature: u32, row: i32) -> bool {
         const ANIM_BASE: i32 = 0;
         const ANIM_COMBAT: i32 = 104;
         let Some(data) = self.data else { return false };

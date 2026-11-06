@@ -792,7 +792,7 @@ pub const DEFAULT_HEAD: f32 = 1.75;
 /// along normalize(normalize(dir) x up), up the constant (0, 0, 1) of 0x0057C4F0 (0x0067C7B7-0x0067C827: so its right, a
 /// horizontal unit vector whatever the height between them), by 0.35 m for a bow or crossbow (bitm `Type` 6) or 0.5 m for a
 /// staff (5), the offset of 0x007C3680 on the attacker's combat block (`[+0xC60]`, 0x0067C82C), which is 0 unless its
-/// weapons are drawn (the gate 0x007C34C0, GetWeaponsUnsheathedStatus's: the `weapons_unsheathed` state). Each end is raised
+/// weapons are drawn (the gate 0x007C34C0, GetWeaponsUnsheathedStatus's: `weapons_drawn`). Each end is raised
 /// by its creature's head height (`CreatureData::head`, 1.75 m without).
 /// The end is the target's place plus its head height. None for a target that is not a creature (the placeable branch's).
 pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Option<([f32; 3], [f32; 3])> {
@@ -808,7 +808,7 @@ pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Optio
     } else {
         [0.0, 0.0]
     };
-    let drawn = a.state.get("weapons_unsheathed").is_some_and(|&v| v != 0);
+    let drawn = crate::world::creature::weapons_drawn(a);
     let shift = match f.main_hand_type(attacker) {
         Some(6) if drawn => 0.35,
         Some(5) if drawn => 0.5,
@@ -1907,7 +1907,11 @@ mod tests {
         };
         let sheathed = start(&mut world);
         assert_eq!([sheathed[0], sheathed[1]], [0.0, 0.0]);
-        world.get_mut(attacker).unwrap().state.insert("weapons_unsheathed", 1);
+        crate::world::creature::set_weapons_drawn(
+            world.get_mut(attacker).unwrap(),
+            true,
+            crate::world::creature::DrawnHand::Both,
+        );
         let drawn = start(&mut world);
         // Along +x the right is -y, a whole 0.35 m though the target is 4 m up.
         assert!(drawn[0].abs() < 1e-6 && (drawn[1] + 0.35).abs() < 1e-6, "{drawn:?}");

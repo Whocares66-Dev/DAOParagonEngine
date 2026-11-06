@@ -6,7 +6,7 @@
 //! 0x006C2118, with [`load_offset_ms`]), at every command's end (`EndShared` 0x00746900, initial 0) and when it has run out
 //! (`CCCreature::UpdateIdleTwitch` 0x006AB6E0 at 0x006AB8E0, initial 0, on every path out of the expired countdown).
 
-use crate::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
+use crate::commands::{CommandData, PLAY_ANIMATION};
 use crate::interface::GameMode;
 use crate::world::World;
 use crate::world::game::Data;
@@ -170,8 +170,7 @@ pub fn update(
             .iter()
             .filter_map(|&m| world.get(m))
             .any(|m| (o.position[0] - m.position[0]).powi(2) + (o.position[1] - m.position[1]).powi(2) < 2500.0);
-    let drawn = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
-    let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
+    let drawn = crate::world::creature::weapons_drawn(o);
     let blend_tree = has_blend_tree_ability(&o.creature.modal, |a| {
         data.m2da_string(ABILITIES_TABLE, "BlendTree", a, "")
     });
@@ -196,15 +195,8 @@ pub fn update(
     if blend_tree {
         return;
     }
-    if drawn != template_drawn {
-        world.add_command(
-            object,
-            CommandData {
-                kind: SHEATHING,
-                ints: vec![if template_drawn { 1 } else { 2 }, 0],
-                ..CommandData::default()
-            },
-        );
+    // 0x006A8580(0, 0): the weapons brought back to the template's state; the twitch waits for the next countdown.
+    if crate::world::creature::recheck_weapons_drawn(world, object, false) != crate::world::creature::Recheck::Same {
         return;
     }
     if drawn {

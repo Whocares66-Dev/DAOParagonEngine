@@ -53,10 +53,9 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (363, 0, "humanoid", 0),
     // In stealth.
     (759, 758, "stealth", 0),
-    // GetWeaponsUnsheathedStatus (0x00668A20 case 0, 0x007C34C0; DAOLib dev/script_commands/inventory.md): the combat
-    // block's drawn bytes, the main hand's (+0x08) for weapon styles -1, 0 and 2, both hands' for 1 and 3. Paragon draws
-    // and sheathes both hands together (the host's Sheathing command writes it), so one state answers for both.
-    (160, 0, "weapons_unsheathed", 0),
+    // GetWeaponsUnsheathedStatus (0x00668A20 case 0): answered from the hands' drawn bytes by `weapons_drawn`
+    // (0x007C34C0), below; no state of its own, the row only lists the getter.
+    (160, 0, DRAWN_MAIN, 0),
     // The template's TreasureCategory, where the host gives it.
     // GetCreatureTreasureCategory 0x0065F430 (creature +0xBD0).
     (315, 0, "treasure_category", 0),
@@ -83,6 +82,151 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     // ShowAsAllyOnMap (0x006665C0): the creature's +0xCB4, which the map lists a perceived creature by (map.rs).
     (0, 364, "show_as_ally_on_map", 0),
 ];
+
+/// The combat block's drawn byte of the main hand (`CCCombatData` +0x08, set by EquipR and UnequipR) and of the off hand
+/// (+0x09, EquipL and UnequipL): the one place a creature's drawn state is kept (`CCCombatData::SetWeaponsDrawn`
+/// 0x007C33D0, read by `WeaponsDrawn` 0x007C34C0). Both are 0 when a creature is made (`CCCombatData::CCCombatData` 0x007C37A0).
+pub const DRAWN_MAIN: &str = "drawn_main";
+pub const DRAWN_OFF: &str = "drawn_off";
+/// A creature's weapon style: the combat block's `+0x5C` (`GetWeaponStyle` 0x006A3C30), 0 none, 1 one weapon (with or without a
+/// shield), 2 dual weapons, 3 two-handed; `SetWeaponSetRecord` (0x007C3600) writes it with the record.
+pub const WEAPON_STYLE: &str = "weapon_style";
+/// A creature's weapon style as it is now.
+pub fn weapon_style(o: &crate::world::Object) -> i32 {
+    o.state.get(WEAPON_STYLE).copied().unwrap_or(0)
+}
+/// The id of the weapon-set record the creature's weapons make (`CCCombatData` +0x1C, `SetWeaponSetRecord` 0x007C3600 from
+/// `RefreshWeaponStyleTrees` 0x006B8D40): -1 none (the made default), 0 OW, 1 WS, 2 TW, 3 DW. `WeaponsDrawn` asks for both hands
+/// of 1 and 3.
+pub const WEAPON_RECORD: &str = "weapon_record";
+/// The instance's or template's `WeaponsDrawn` (`CCCombatData` +0x0A), the state the idle re-check brings the hands back to.
+pub const TEMPLATE_DRAWN: &str = "weapons_drawn";
+
+/// Which hands `CCCombatData::SetWeaponsDrawn` (0x007C33D0) sets: 0 both, 1 the main hand, 2 the off hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawnHand {
+    Both,
+    Main,
+    Off,
+}
+
+/// `CCCombatData::SetWeaponsDrawn` (0x007C33D0): the drawn byte of the hand (of both) set to `drawn`. Its callers are
+/// `CCCreature::UpdateWeaponTrees` (0x006A56B0: [`equip_animation_event`], [`refresh_wielded_weapons`]) and the
+/// Sheathing sub-action's change with no clip (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0, at 0x007A28E8).
+pub fn set_weapons_drawn(o: &mut crate::world::Object, drawn: bool, which: DrawnHand) {
+    let drawn = i32::from(drawn);
+    if matches!(which, DrawnHand::Both | DrawnHand::Main) {
+        o.state.insert(DRAWN_MAIN, drawn);
+    }
+    if matches!(which, DrawnHand::Both | DrawnHand::Off) {
+        o.state.insert(DRAWN_OFF, drawn);
+    }
+}
+
+/// Whether a hand's weapon is drawn (its byte).
+pub fn hand_drawn(o: &crate::world::Object, right: bool) -> bool {
+    o.state
+        .get(if right { DRAWN_MAIN } else { DRAWN_OFF })
+        .copied()
+        .unwrap_or(0)
+        != 0
+}
+
+/// `CCCombatData::WeaponsDrawn` (0x007C34C0), and so GetWeaponsUnsheathedStatus (160): by the weapon-set record, none (-1),
+/// OW (0) and TW (2) are drawn with the main hand, WS (1) and DW (3) when both hands are, and anything else never.
+pub fn weapons_drawn(o: &crate::world::Object) -> bool {
+    let (main, off) = (hand_drawn(o, true), hand_drawn(o, false));
+    match o.state.get(WEAPON_RECORD).copied().unwrap_or(-1) {
+        -1 | 0 | 2 => main,
+        1 | 3 => main && off,
+        _ => false,
+    }
+}
+
+/// The hands an animation event 3 to 6 moves (`CCCreature::UpdateWeaponTrees` 0x006A56B0): EquipR and UnequipR the main
+/// hand, EquipL and UnequipL the off hand; any other id (the refresh passes 0) both.
+pub fn event_hand(id: i32) -> DrawnHand {
+    match id {
+        3 | 5 => DrawnHand::Main,
+        4 | 6 => DrawnHand::Off,
+        _ => DrawnHand::Both,
+    }
+}
+
+/// An equip or unequip animation event (events.gda 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL: `CCCreature::OnEquipAnimationEvent`
+/// 0x006AAC00, `HandleEquipAnimationEvent` 0x006A64B0), the creature's side: the event's hand drawn at an Equip (3, 4) and
+/// sheathed at an Unequip, whether or not that hand holds anything (`UpdateWeaponTrees` 0x006A56B0 sets the byte before it moves
+/// the trees). The weapon's model moving to its node, and the trees' order, are the host's.
+pub fn equip_animation_event(o: &mut crate::world::Object, id: i32) {
+    set_weapons_drawn(o, matches!(id, 3 | 4), event_hand(id));
+}
+
+/// `CCCreature::RefreshWieldedWeapons` (0x006A6640), run after an item is equipped or unequipped (`OnItemEquipped` 0x006C16E0,
+/// `OnItemUnequipped` 0x006C19F0, the model having been rebuilt): a creature with its weapons drawn keeps them so for any slot
+/// but the weapon hands' (0 and 1), where the events 3 and 4 are raised again to hang them; otherwise both hands go to
+/// sheathed (`UpdateWeaponTrees(0, 0)`).
+pub fn refresh_wielded_weapons(o: &mut crate::world::Object, slot: i32) {
+    if weapons_drawn(o) && !matches!(slot, 0 | 1) {
+        equip_animation_event(o, 3);
+        equip_animation_event(o, 4);
+    } else {
+        set_weapons_drawn(o, false, DrawnHand::Both);
+    }
+}
+
+/// What `CCCreature::RecheckWeaponsDrawn` (0x006A8580) did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recheck {
+    /// The drawn state is the template's (and `force` is off): nothing.
+    Same,
+    /// A Sheathing command was queued at the back with no delay: int 0 is 1 (draw) for a template with `WeaponsDrawn`, else 2
+    /// (toggle).
+    Queued,
+    /// The instant form raised the draws (events 3 and 4) of a template with `WeaponsDrawn`: the host takes the combat trees
+    /// (`SetCombatTrees(1)`).
+    Drawn,
+    /// The instant form for a template without `WeaponsDrawn` does nothing.
+    Kept,
+}
+
+/// `CCCreature::RecheckWeaponsDrawn(instant = 1, force)` (0x006A8580): when `WeaponsDrawn` (0x007C34C0) differs from the
+/// template's byte (+0x0A), or `force`, the events 3 and 4 at once for a template that is drawn (the creature's load, 0x006C04C0
+/// at 0x006C061C; a look change, `SetItemMaterialType` 0x00756540); nothing for one that is not.
+pub fn recheck_instant(o: &mut crate::world::Object, force: bool) -> Recheck {
+    let template = o.state.get(TEMPLATE_DRAWN).copied().unwrap_or(0) != 0;
+    if weapons_drawn(o) == template && !force {
+        return Recheck::Same;
+    }
+    if template {
+        equip_animation_event(o, 3);
+        equip_animation_event(o, 4);
+        Recheck::Drawn
+    } else {
+        Recheck::Kept
+    }
+}
+
+/// `RecheckWeaponsDrawn(instant = 0, force)`: the idle re-check's (0x006AB6E0 at 0x006AB7C2) Sheathing queued at the back
+/// (`QueueNewCommand(39, ..)`, 0x006A8580), its int 0 1 for a template with `WeaponsDrawn` and 2 (toggle) otherwise, int 1 (the
+/// delay) 0.
+pub fn recheck_weapons_drawn(world: &mut crate::world::World, creature: u32, force: bool) -> Recheck {
+    let Some(o) = world.get(creature) else {
+        return Recheck::Same;
+    };
+    let template = o.state.get(TEMPLATE_DRAWN).copied().unwrap_or(0) != 0;
+    if weapons_drawn(o) == template && !force {
+        return Recheck::Same;
+    }
+    world.add_command(
+        creature,
+        crate::commands::CommandData {
+            kind: crate::commands::SHEATHING,
+            ints: vec![if template { 1 } else { 2 }, 0],
+            ..Default::default()
+        },
+    );
+    Recheck::Queued
+}
 
 /// A state's key by its name, for setting one an object has not been given yet.
 pub fn state_key(name: &str) -> Option<&'static str> {
@@ -334,6 +478,18 @@ impl Functions<'_> {
         if command == 363 && self.data.is_some() {
             let o = m.pop_object()?;
             let v = i32::from(self.world.get(o).is_some() && crate::combat::attack::combat_humanoid(self, o));
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        // GetWeaponsUnsheathedStatus (0x00668A20 case 0): `CCCombatData::WeaponsDrawn` on a creature's combat block, 0 for
+        // anything else.
+        if command == 160 {
+            let o = m.pop_object()?;
+            let v = self
+                .world
+                .get(o)
+                .filter(|x| x.kind == ObjectType::Creature)
+                .map_or(0, |x| i32::from(weapons_drawn(x)));
             m.push(Value::Int(v));
             return Ok(());
         }
@@ -1123,5 +1279,101 @@ mod tests {
         assert!(super::shows_creature_interactive_effect(&w, other));
         w.get_mut(other).unwrap().state.insert("interactive", 0);
         assert!(!super::shows_creature_interactive_effect(&w, other));
+    }
+}
+
+#[cfg(test)]
+mod hands {
+    use super::*;
+    use crate::combat::tests::call;
+    use crate::vm::value::Value::{Int as I, Object as O};
+    use crate::world::World;
+
+    fn creature(record: i32) -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        w.get_mut(c).unwrap().state.insert(WEAPON_RECORD, record);
+        (w, c)
+    }
+
+    /// A sword and shield (WS) is drawn for the scripts only once both hands are: its draw clip raises the left hand's event
+    /// (EquipL, 0.30 s) before the right's (EquipR, 0.63 s), and GetWeaponsUnsheathedStatus answers 1 after the second
+    /// (`WeaponsDrawn` 0x007C34C0). A one-hander is drawn with the main hand alone.
+    #[test]
+    fn a_two_handed_style_is_drawn_when_both_hands_are() {
+        let (mut w, c) = creature(1);
+        for (event, answer) in [(4, 0), (3, 1)] {
+            equip_animation_event(w.get_mut(c).unwrap(), event);
+            assert_eq!(call(&mut w, c, 160, &[O(c)]), [I(answer)], "after event {event}");
+        }
+        let (mut w, c) = creature(0);
+        equip_animation_event(w.get_mut(c).unwrap(), 4);
+        assert_eq!(call(&mut w, c, 160, &[O(c)]), [I(0)]);
+        equip_animation_event(w.get_mut(c).unwrap(), 3);
+        assert_eq!(call(&mut w, c, 160, &[O(c)]), [I(1)]);
+    }
+
+    /// The sheathe's first event (UnequipR) leaves the shield hand drawn, though the creature no longer counts as drawn; the
+    /// second finishes it. A staff's sheathe clip that fires UnequipL moves no hand it holds: its main hand stays drawn.
+    #[test]
+    fn a_sheathe_event_moves_its_own_hand_alone() {
+        let (mut w, c) = creature(1);
+        set_weapons_drawn(w.get_mut(c).unwrap(), true, DrawnHand::Both);
+        equip_animation_event(w.get_mut(c).unwrap(), 5);
+        let o = w.get(c).unwrap();
+        assert!(
+            !hand_drawn(o, true) && hand_drawn(o, false),
+            "only the main hand sheathed"
+        );
+        assert!(!weapons_drawn(o));
+        equip_animation_event(w.get_mut(c).unwrap(), 6);
+        assert!(!hand_drawn(w.get(c).unwrap(), false));
+
+        let (mut w, staff) = creature(-1);
+        set_weapons_drawn(w.get_mut(staff).unwrap(), true, DrawnHand::Both);
+        equip_animation_event(w.get_mut(staff).unwrap(), 6);
+        assert!(
+            weapons_drawn(w.get(staff).unwrap()),
+            "UnequipL does not sheathe a main-hand staff"
+        );
+    }
+
+    /// Changing the item in a weapon hand sheathes a drawn creature (the model is rebuilt with the weapon sheathed); changing
+    /// another slot keeps it drawn, both hands raised again (`RefreshWieldedWeapons` 0x006A6640).
+    #[test]
+    fn equipping_a_weapon_sheathes_and_other_gear_does_not() {
+        let (mut w, c) = creature(1);
+        set_weapons_drawn(w.get_mut(c).unwrap(), true, DrawnHand::Both);
+        refresh_wielded_weapons(w.get_mut(c).unwrap(), 2);
+        assert!(weapons_drawn(w.get(c).unwrap()));
+        refresh_wielded_weapons(w.get_mut(c).unwrap(), 1);
+        let o = w.get(c).unwrap();
+        assert!(!hand_drawn(o, true) && !hand_drawn(o, false));
+    }
+
+    /// A creature whose template has WeaponsDrawn is brought to both hands drawn at its load, after its equipment (which
+    /// sheathes), and to nothing without it; the idle re-check queues the draw, or the toggle, with no delay
+    /// (`RecheckWeaponsDrawn` 0x006A8580).
+    #[test]
+    fn the_load_restores_both_hands_for_a_template_that_is_drawn() {
+        let (mut w, c) = creature(3);
+        w.get_mut(c).unwrap().state.insert(TEMPLATE_DRAWN, 1);
+        refresh_wielded_weapons(w.get_mut(c).unwrap(), 0);
+        assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Drawn);
+        let o = w.get(c).unwrap();
+        assert!(hand_drawn(o, true) && hand_drawn(o, false) && weapons_drawn(o));
+        assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Same);
+
+        let (mut w, plain) = creature(0);
+        assert_eq!(recheck_instant(w.get_mut(plain).unwrap(), false), Recheck::Same);
+        assert!(!weapons_drawn(w.get(plain).unwrap()));
+
+        let (mut w, c) = creature(0);
+        w.get_mut(c).unwrap().state.insert(TEMPLATE_DRAWN, 1);
+        assert_eq!(recheck_weapons_drawn(&mut w, c, false), Recheck::Queued);
+        assert_eq!(
+            w.get(c).unwrap().commands.back().map(|q| q.ints.clone()),
+            Some(vec![1, 0])
+        );
     }
 }

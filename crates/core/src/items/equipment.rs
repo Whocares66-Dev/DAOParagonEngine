@@ -20,11 +20,8 @@ use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
+use crate::world::creature::{WEAPON_RECORD, WEAPON_STYLE};
 use crate::world::properties::MODIFIER;
-
-/// A creature's state key for its weapon style: the exe's field, `creature+0xC60` (the combat data) `+0x5C`, which
-/// `GetWeaponStyle` (`0x006A3C30`) reads and `0x007C3600` writes; 0 from construction.
-const WEAPON_STYLE: &str = "weapon_style";
 
 /// bitm_base's Type: a melee weapon, a shield, a staff, ammunition.
 const TYPE_MELEE: i32 = 2;
@@ -315,6 +312,10 @@ impl Functions<'_> {
         // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
         if kind != EVENT_UNEQUIP || !self.keeps_style_on_unequip(creature) {
             self.recompute_weapon_style(creature);
+            // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the same gate.
+            if let Some(o) = self.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
+                crate::world::creature::refresh_wielded_weapons(o, slot);
+            }
         }
         self.weapons_changed(creature);
         // The event is gated on the item's +0x5D0 (DAOLib dev/ITEMS.md, "EVENT_TYPE_EQUIP"): made ammunition raises none.
@@ -460,14 +461,17 @@ impl Functions<'_> {
         if !humanoid {
             return;
         }
-        let style = match self.hands(creature) {
-            (Some((TYPE_MELEE, true)), _) => 3,
-            (Some((TYPE_MELEE, false)), None | Some((TYPE_SHIELD, _))) => 1,
-            (Some((TYPE_MELEE, false)), Some((TYPE_MELEE, _))) => 2,
-            _ => 0,
+        // `ChooseWeaponSetRecord` (0x007C3500): the record's id, and the style `SetWeaponSetRecord` (0x007C3600) makes of it.
+        let (record, style) = match self.hands(creature) {
+            (Some((TYPE_MELEE, true)), _) => (2, 3),
+            (Some((TYPE_MELEE, false)), None) => (0, 1),
+            (Some((TYPE_MELEE, false)), Some((TYPE_SHIELD, _))) => (1, 1),
+            (Some((TYPE_MELEE, false)), Some((TYPE_MELEE, _))) => (3, 2),
+            _ => (-1, 0),
         };
         if let Some(o) = self.world.get_mut(creature) {
             o.state.insert(WEAPON_STYLE, style);
+            o.state.insert(WEAPON_RECORD, record);
         }
     }
 

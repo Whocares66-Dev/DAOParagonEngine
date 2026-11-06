@@ -2112,12 +2112,11 @@ fn drive_weapons(
         if wanted.iter().any(|(o, _)| o == object) {
             return true;
         }
-        let drawn = world
-            .0
-            .get(*object)
-            .is_some_and(|o| o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0);
+        let hands = world.0.get(*object).map_or((false, false), |o| {
+            (paragon_core::hand_drawn(o, true), paragon_core::hand_drawn(o, false))
+        });
         for w in weapons.of(*entity).iter().flat_map(|w| &w.0) {
-            hang(&mut commands, w, drawn);
+            hang(&mut commands, w, if w.right { hands.0 } else { hands.1 });
         }
         false
     });

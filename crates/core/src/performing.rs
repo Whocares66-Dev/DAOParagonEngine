@@ -223,14 +223,27 @@ pub fn events_due(events: &[(f32, i32)], fired: usize, seen: f32) -> &[(f32, i32
     &rest[..n]
 }
 
-/// Whether a weapon event (3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL) is the right hand's.
-pub fn event_right_hand(id: i32) -> bool {
-    matches!(id, 3 | 5)
+/// Which hands a swing's row must fit (`CCCreature::GetSwingResults` 0x006A40D0): for a creature whose weapon style is 2 (dual
+/// weapons, `GetWeaponStyle` now, whatever it was drawn with) bit 0 if the main hand's blow landed and bit 1 if the off hand's; 3
+/// (any row) for every other style.
+pub fn swing_hand_mask(weapon_style: i32, landed: [bool; 2]) -> u8 {
+    if weapon_style == 2 {
+        u8::from(landed[0]) | (u8::from(landed[1]) << 1)
+    } else {
+        3
+    }
 }
 
-/// Whether a weapon event puts the weapon to its drawn node (an Equip, 3 or 4) and not its sheathed one.
-pub fn event_draws(id: i32) -> bool {
-    id <= 4
+/// Sub-action 48's skip when the other half of a draw or sheathe is already under way (`CSSubActionHandler::DrawOrSheathe`
+/// 0x007A26E0): a draw (row 100) is done at once if the weapons are drawn, or if 108 `equip` has weight (the overlay is drawing);
+/// a sheathe (row 101) if they are sheathed, or if 109 `unequip` has weight. `overlay` is the row of the upper-body overlay under
+/// way, if any.
+pub fn stance_already(draw: bool, weapons_drawn: bool, overlay: Option<i32>) -> bool {
+    if draw {
+        weapons_drawn || overlay == Some(108)
+    } else {
+        !weapons_drawn || overlay == Some(109)
+    }
 }
 
 /// The moving sheathe's overlay over (109 unequip): `CCCreature`'s animation-done hook (0x006AA8F0, inferred as that hook)
@@ -605,6 +618,18 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A creature that has switched to two weapons lands off-hand blows with off-hand rows: the mask follows its weapon style now
+    /// (`GetSwingResults` 0x006A40D0), so an off-hand-only hit asks for the off hand's rows, and any other style takes any row.
+    #[test]
+    fn dual_weapons_swing_the_hand_that_landed() {
+        assert_eq!(swing_hand_mask(2, [false, true]), 2);
+        assert_eq!(swing_hand_mask(2, [true, false]), 1);
+        assert_eq!(swing_hand_mask(2, [true, true]), 3);
+        for style in [0, 1, 3] {
+            assert_eq!(swing_hand_mask(style, [false, true]), 3);
+        }
+    }
 
     fn command(kind: i32, run: bool) -> CommandData {
         let mut c = CommandData {

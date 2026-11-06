@@ -383,8 +383,9 @@ impl Caster<'_> {
         match (self.performer.as_deref_mut(), self.player.as_deref_mut()) {
             (Some(performer), Some(player)) => overlay_stance(world, performer, player, object, drawn, now),
             _ => {
+                // No performer to play it: the bytes change at once, as the clipless change does (0x007A28E8).
                 if let Some(o) = world.get_mut(object) {
-                    o.state.insert("weapons_unsheathed", i32::from(drawn));
+                    paragon_core::set_weapons_drawn(o, drawn, paragon_core::DrawnHand::Both);
                 }
             }
         }
@@ -396,7 +397,7 @@ impl Caster<'_> {
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
         let (was, fighting) = world.get(object).map_or((drawn, false), |o| {
             (
-                o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0,
+                paragon_core::weapons_drawn(o),
                 o.state.get("combat_state").copied().unwrap_or(0) == 1,
             )
         });
@@ -414,7 +415,7 @@ impl Caster<'_> {
             return play_stance(world, performer, player, transitions, object, drawn, fighting, now);
         }
         if let Some(o) = world.get_mut(object) {
-            o.state.insert("weapons_unsheathed", i32::from(drawn));
+            paragon_core::set_weapons_drawn(o, drawn, paragon_core::DrawnHand::Both);
         }
         None
     }

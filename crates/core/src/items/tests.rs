@@ -1021,12 +1021,16 @@ fn the_weapon_style_and_the_weapons_columns() {
     // GetWeaponStyle: none unarmed; a longsword alone or with a shield single; two dual; a
     // greatsword two-handed; a bow none; an off-hand sword alone none.
     assert_eq!(style(&mut w), [I(0)]);
+    // The record behind it (`ChooseWeaponSetRecord`), which `WeaponsDrawn` reads: OW 0, WS 1, DW 3, none -1.
+    let record = |w: &World| w.get(c).unwrap().state.get("weapon_record").copied();
     let sword = make(&mut w, "sword");
     equip(&mut w, sword, 0);
     assert_eq!(style(&mut w), [I(1)]);
+    assert_eq!(record(&w), Some(0));
     let shield = make(&mut w, "shield");
     equip(&mut w, shield, 1);
     assert_eq!(style(&mut w), [I(1)]);
+    assert_eq!(record(&w), Some(1));
     // GetWeaponAttackRating, GetWeaponBaseDamage, GetWeaponArmorPenetration: the main hand's
     // CombatRating 2 and BaseDamage 7, no ArmourPenetration; the shield's nothing.
     assert_eq!(call(&mut w, &data, c, 693, &[O(c), I(1)]), [F(2.0)]);
@@ -1036,6 +1040,10 @@ fn the_weapon_style_and_the_weapons_columns() {
     let second = make(&mut w, "sword");
     equip(&mut w, second, 1);
     assert_eq!(style(&mut w), [I(2)]);
+    assert_eq!(record(&w), Some(3));
+    // The swing's hand mask follows that live style (`GetSwingResults`): an off-hand-only blow asks for the off hand's rows.
+    let live = w.get(c).unwrap().state.get("weapon_style").copied().unwrap_or(0);
+    assert_eq!(crate::performing::swing_hand_mask(live, [false, true]), 2);
     call(&mut w, &data, c, 393, &[O(c), O(sword)]);
     assert_eq!(style(&mut w), [I(0)]);
     let great = make(&mut w, "greatsword");

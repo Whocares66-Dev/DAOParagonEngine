@@ -747,11 +747,17 @@ impl Attacking<'_> {
         // yet), else the clip's own less a fifth, else a default.
         // Which hands landed, for a dual wielder (0x006A40D0): bit 0 the main hand, bit 1 the off hand's.
         let landed = |h: usize| matches!(swing.hands[h].result, 1 | 2 | 3 | 9);
-        let mask = if body.performer.dual_wield {
-            u8::from(landed(0)) | (u8::from(landed(1)) << 1)
-        } else {
-            3
-        };
+        // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30, 2 dual weapons), not the one its
+        // figure was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with nothing equipped
+        // in the script world, is taken in the style it was built in.
+        let style = self.world.0.get(object).map_or(0, |o| {
+            if o.equipped.is_empty() {
+                if body.performer.dual_wield { 2 } else { 0 }
+            } else {
+                paragon_core::weapon_style(o)
+            }
+        });
+        let mask = paragon_core::performing::swing_hand_mask(style, [landed(0), landed(1)]);
         let row = body.performer.pick_swing(swing.missed(), mask.max(1));
         let clips = &body.performer.clips;
         // The row played: the picked one, else Attack v1 (the creature has no clip for the pick).

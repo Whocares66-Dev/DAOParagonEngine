@@ -41,8 +41,8 @@ use paragon_core::World;
 use performer::effects::effect_poses;
 use performer::{
     PlayRow, additive_animations, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade, fetch_clips,
-    idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early, places_to_world, play_rows, scene_fades,
-    start_rows, trace_clips,
+    hang_weapons, idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early, places_to_world, play_rows,
+    scene_fades, start_rows, trace_clips,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -433,6 +433,7 @@ impl Plugin for ScriptPlugin {
                     show_active,
                     idle_twitch,
                     move_weapons,
+                    hang_weapons.after(move_weapons),
                     additive_animations,
                     (body_overlay::attach, body_overlay::overlay).chain(),
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),

@@ -26,7 +26,6 @@ use paragon_core::{
 /// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 pub(super) fn stance(
-    mut commands: Commands,
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
         Entity,
@@ -35,33 +34,12 @@ pub(super) fn stance(
         &mut crate::world::level::Walker,
         &mut AnimationPlayer,
         &mut ClipSet,
-        Has<crate::conversation::cutscene::Acting>,
     )>,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
 ) {
     let now = creature_clock(&world);
-    for (entity, object, mut performer, mut walker, mut player, mut transitions, acting) in &mut creatures {
+    for (entity, object, mut performer, mut walker, mut player, mut transitions) in &mut creatures {
         let weapons = weapons.of(entity);
-        // Its weapons where its drawn state says (Sheathing, sub-action 48: commands.md), at once, as
-        // a change the scripts make without the command moves them (the draw and the sheathing
-        // clips are `sheathing`'s: it keeps `performer.drawn` as the state it sets).
-        let drawn = world
-            .0
-            .get(object.0)
-            .is_some_and(|o| o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0);
-        if drawn != performer.drawn {
-            performer.drawn = drawn;
-            // A cut that acts the creature hangs them itself (cutscene.rs `drive_weapons`), and hangs them by this state when
-            // it lets go.
-            for w in weapons.iter().flat_map(|w| &w.0).filter(|_| !acting) {
-                let (node, at) = if drawn {
-                    w.drawn.unwrap_or(w.sheathed)
-                } else {
-                    w.sheathed
-                };
-                commands.entity(w.holder).insert((ChildOf(node), at));
-            }
-        }
         let Some(o) = world.0.get(object.0) else { continue };
         // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle, played
         // as combat ended with the death, cut after 36 ms to 80 ms (#139), and no Sheathing is queued for them.
@@ -70,8 +48,8 @@ pub(super) fn stance(
         }
         // The draw is SetCombatState's enter, run for the value 1 alone (0x006AE0A0), as IsInCombat (0x006A2580) reads it.
         let fighting = o.state.get("combat_state").copied().unwrap_or(0) == 1;
-        let unsheathed = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
-        let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
+        let unsheathed = paragon_core::weapons_drawn(o);
+        let template_drawn = o.state.get(paragon_core::TEMPLATE_DRAWN).copied().unwrap_or(0) != 0;
         if !performer.stance_known {
             // The creature's load (`stance_at_load`).
             performer.stance_known = true;

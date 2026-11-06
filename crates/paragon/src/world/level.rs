@@ -4854,6 +4854,13 @@ pub fn redraw_changed(
 #[derive(Component)]
 pub struct DrawnWorn(Option<i32>);
 
+/// The items in a creature's weapon hands (slots 0 and 1 of its active set) as its figure was drawn: its animation set, swing
+/// events and draw clips are the weapon style's tree's (`ChooseWeaponSetRecord` 0x007C3500 from `RefreshWeaponStyleTrees`
+/// 0x006B8D40), so a creature whose hands hold others than these is drawn again (`redraw_worn`), as `OnItemEquipped` rebuilds
+/// the model and the trees (0x006C16E0).
+#[derive(Component, PartialEq, Eq)]
+pub struct DrawnHands(Vec<(i32, u32)>);
+
 /// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures` dresses
 /// it, in these looks.
 #[derive(Component)]
@@ -4866,19 +4873,44 @@ pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
     world: Res<crate::scripting::ScriptWorld>,
-    creatures: Query<(Entity, &crate::scripting::ScriptObject, Option<&DrawnWorn>), (With<DrawnAs>, Without<Player>)>,
+    creatures: Query<
+        (
+            Entity,
+            &crate::scripting::ScriptObject,
+            Option<&DrawnWorn>,
+            Option<&DrawnHands>,
+        ),
+        (With<DrawnAs>, Without<Player>),
+    >,
 ) {
     use crate::creature::character::{CUT_WORN, cut_keeps, template_look, worn_items};
     if !world.is_changed() {
         return;
     }
-    for (entity, object, drawn) in &creatures {
+    for (entity, object, drawn, hands) in &creatures {
         let Some(o) = world.0.get(object.0) else { continue };
         let (now, was) = (o.state.get(CUT_WORN).copied(), drawn.and_then(|d| d.0));
-        if now == was {
+        let held = DrawnHands(
+            [0, 1]
+                .into_iter()
+                .filter_map(|slot| o.equipped.get(&slot).map(|&item| (slot, item)))
+                .collect(),
+        );
+        // The first look at a creature takes the hands it was drawn with; a change after that is a weapon switch or an equip.
+        let rearmed = match hands {
+            Some(drawn) => *drawn != held,
+            None => {
+                commands.entity(entity).insert(DrawnHands(held.0.clone()));
+                false
+            }
+        };
+        if now == was && !rearmed {
             continue;
         }
         commands.entity(entity).insert(DrawnWorn(now));
+        if rearmed {
+            commands.entity(entity).insert(held);
+        }
         // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not touched.
         let Some(mut look) = template_look(&install.0, &o.resref, worn_items(&world.0, object.0)) else {
             continue;
@@ -4887,21 +4919,71 @@ pub fn redraw_worn(
             continue;
         }
         let kept = |inventory: Option<i32>, slot: i32| inventory.is_none_or(|i| cut_keeps(i, slot));
-        if look
-            .equipment
-            .iter()
-            .all(|item| kept(now, item.slot) == kept(was, item.slot))
+        if !rearmed
+            && look
+                .equipment
+                .iter()
+                .all(|item| kept(now, item.slot) == kept(was, item.slot))
         {
             continue;
         }
         look.equipment.retain(|item| kept(now, item.slot));
-        info!("{} wears otherwise for a cut: drawn again", o.tag);
+        info!(
+            "{} wears otherwise (a cut, or other weapons in hand): drawn again",
+            o.tag
+        );
         commands
             .entity(entity)
             .despawn_related::<Children>()
             .remove::<crate::creature::figure::Animation>()
             .insert(Redress(look));
     }
+}
+
+/// A creature drawn again with a performer and walker already made for the new figure (`animate_creature`): the old ones take the new
+/// figure's clips and cycles (`refigure`), keeping its commands, its walk and its combat stance, and its new player starts in the
+/// pause it should be in.
+fn keep_through_redress(
+    world: &mut World,
+    entity: Entity,
+    old: crate::scripting::performer::Performer,
+    old_walk: Walker,
+) {
+    let Ok(mut e) = world.get_entity_mut(entity) else {
+        return;
+    };
+    let Some(mut performer) = e.get_mut::<crate::scripting::performer::Performer>() else {
+        return;
+    };
+    let new = std::mem::replace(&mut *performer, old);
+    performer.refigure(new);
+    let stance = performer.in_combat().then_some(performer.fighting).flatten();
+    if let Some(to) = stance {
+        performer.pause = to.pause;
+        if performer.walk.is_some() {
+            performer.walk = to.walk;
+            performer.run = to.run;
+        }
+    }
+    let mut pause = performer.pause;
+    if let Some(mut walker) = e.get_mut::<Walker>() {
+        let new = std::mem::replace(&mut *walker, old_walk);
+        walker.refigure(new);
+        if let Some(to) = stance {
+            pause = to.pause;
+            walker.walk = to.walk.map(|(node, _)| node);
+            walker.run = to.run.map(|(node, _)| node);
+            walker.pause = Some(to.pause);
+            walker.walk_speed = to.speed;
+            walker.clip_speed = to.clip_speed;
+            walker.run_speed = to.run_speed;
+            walker.run_clip_speed = to.run_clip_speed;
+        }
+    }
+    let mut player = AnimationPlayer::default();
+    let mut transitions = crate::creature::clipset::ClipSet::new();
+    transitions.play(&mut player, pause, std::time::Duration::ZERO).repeat();
+    e.insert((player, transitions));
 }
 
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
@@ -5781,6 +5863,7 @@ pub fn draw_figures(
     mut paperdolls: Query<(Entity, &mut Paperdoll)>,
     mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
     redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::ScriptObject)>,
+    mut doing: Query<(&mut crate::scripting::performer::Performer, &mut Walker), With<Redress>>,
     world: Option<Res<crate::scripting::ScriptWorld>>,
 ) {
     let Ok(root) = roots.single() else { return };
@@ -5887,9 +5970,23 @@ pub fn draw_figures(
             fields: Default::default(),
             saved: None,
         };
+        // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its drawn state.
+        let kept = doing.get_mut(entity).ok().map(|(mut p, mut w)| {
+            (
+                std::mem::replace(
+                    &mut *p,
+                    crate::scripting::performer::Performer::new(AnimationNodeIndex::new(0), Default::default()),
+                ),
+                std::mem::take(&mut *w),
+            )
+        });
         let (entity, built) = d.draw_creature_into(entity, &placed, Some(&redress.0));
         d.animate_creature(entity, &placed, &built);
         d.commands.entity(entity).remove::<Redress>();
+        if let Some((performer, walker)) = kept {
+            d.commands
+                .queue(move |world: &mut World| keep_through_redress(world, entity, performer, walker));
+        }
     }
     // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It has no
     // look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).
@@ -6848,10 +6945,10 @@ pub fn spawn_area(
                 o.interaction_radius = r;
             }
             // Its WeaponsDrawn (the instance's, combat data +0xA): read at its load (0x006C04C0), which then draws its
-            // weapons at once with no clip (0x006A8580(1, 0)); kept for the idle re-check (`scripting::idle_twitch`).
+            // weapons at once with no clip (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check
+            // (`scripting::idle_twitch`).
             if placed.weapons_drawn {
-                o.state.insert("weapons_drawn", 1);
-                o.state.insert("weapons_unsheathed", 1);
+                o.state.insert(paragon_core::TEMPLATE_DRAWN, 1);
             }
         }
         // Its GroupId, read by `CCCreature::ReadFields` (0x006C0833) through `SetGroupId`: its IsHostile is cached then.
@@ -6906,6 +7003,11 @@ pub fn spawn_area(
                     .entity(entity)
                     .insert(crate::scripting::performer::StartRow(row));
             }
+        }
+        // The load's last step (0x006C04C0 -> RecheckWeaponsDrawn(1, 0) 0x006A8580), after the equipment, whose equip events sheathe
+        // (`refresh_wielded_weapons`): a template with WeaponsDrawn raises the draws of both hands at once, with no clip.
+        if let Some(o) = world.0.get_mut(object) {
+            paragon_core::recheck_instant(o, false);
         }
         d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
         if !placed.active {
