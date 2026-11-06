@@ -228,11 +228,14 @@ impl Functions<'_> {
         };
         // The path by entry type (Plots::GetPlotEntryType 0x0075C510; 0x0075FE23/0x0075FE2E): type 1 the journal's; type 12
         // too unless a `jobboardplots` row (116) has this plot as PlotRef and this flag as VisibleFlag (0x0075FCD1 to
-        // 0x0075FD97); any other type the codex path (0x0075FDAA), which this crate does not take (no codex entries or alerts).
+        // 0x0075FD97); any other type the codex path (0x0075FDAA, `codex_tail`).
         match data.entry_type {
             1 => {}
             12 if !self.is_board_visible_flag(&data.resref, flag) => {}
-            _ => return,
+            _ => {
+                self.codex_tail(&data, flag);
+                return;
+            }
         }
         let text = (f.journal != u32::MAX)
             .then(|| self.data.and_then(|d| d.string(f.journal as i32)))
@@ -317,7 +320,32 @@ impl Functions<'_> {
                 completed: top,
             });
         }
-        self.complete_plot(&resref);
+        self.complete_plot(&resref, true);
+    }
+
+    /// `SetPlotFlag`'s codex path (0x0075FDAA to 0x0075FE1E): a plot of a codex type (`Plots::IsCodexType` 0x0075BCB0, plottypes'
+    /// IsCodex) whose flag has journal text (`LocString::HasText` 0x004D1ED0) updates its codex entry
+    /// (`Journal::UpdateCodexEntry` 0x006F42D0) with `updated` on, `notify` when the type is not a tutorial one
+    /// (`IsTutorialType` 0x0075BCF0) and the banner when the plot's priority is 0 or 1.
+    fn codex_tail(&mut self, data: &PlotData, flag: i32) {
+        let Some(f) = data.flag(flag) else { return };
+        let is_codex = self
+            .data
+            .and_then(|d| d.m2da_int(PLOT_TYPES, "IsCodex", data.entry_type, ""))
+            .is_some_and(|n| n != 0);
+        let has_text = (f.journal != u32::MAX)
+            .then(|| self.data.and_then(|d| d.string(f.journal as i32)))
+            .flatten()
+            .is_some_and(|t| !t.is_empty());
+        if !is_codex || !has_text {
+            return;
+        }
+        let tutorial = self
+            .data
+            .and_then(|d| d.m2da_int(PLOT_TYPES, "IsTutorial", data.entry_type, ""))
+            .is_some_and(|n| n != 0);
+        let banner = matches!(data.priority, 0 | 1);
+        self.update_codex_entry(&data.resref, flag as usize, f.journal, true, !tutorial, banner);
     }
 
     /// Whether a `jobboardplots` row (116) has this plot as PlotRef (hash 0x67CF4C46) and this flag as VisibleFlag (0x9623699D):
@@ -351,21 +379,17 @@ impl Functions<'_> {
         }
     }
 
-    /// Journal::AddEntry (0x006F1CF0): the plot filed in PlotList with the flag's text (nothing if it is listed already).
+    /// Journal::AddEntry (0x006F1CF0): the entry made and pushed on the journal's third list (+0x44, `Journal::bare`), no
+    /// test of what is there. That list is bound to no attribute (the constructor 0x006F6350 binds PlotList, CompletedPlots and
+    /// the rest, not this one), so the journal screen never shows it; `update_entry` files its entries into PlotList once their
+    /// parent is there. The save writes it as field 0x408A (0x006ED770) and a load fills it with AddEntry again (0x006F7290).
     fn add_entry(&mut self, data: &PlotData, text: u32) {
         let entry = self.entry_of(data, text);
-        let journal = &mut self.world.journal;
-        if !journal
-            .active
-            .iter()
-            .any(|e| e.resref.eq_ignore_ascii_case(&data.resref))
-        {
-            journal.active.push(entry);
-        }
+        self.world.journal.bare.push(entry);
     }
 
-    /// Journal::UpdateEntry (0x006F5040): a listed plot takes the flag's text and is marked updated; one not listed is filed;
-    /// a completed plot is left alone (paragon-alert.md: B, 0x006F5040).
+    /// Journal::UpdateEntry (0x006F5040): an entry whose name is in CompletedPlots is left alone; one in PlotList takes the
+    /// flag's text and is marked updated; any other is filed in PlotList (`file_entry`).
     fn update_entry(&mut self, data: &PlotData, text: u32) {
         let entry = self.entry_of(data, text);
         let journal = &mut self.world.journal;
@@ -385,13 +409,58 @@ impl Functions<'_> {
                 journal.active[at].text = Some(text);
                 journal.active[at].updated = true;
             }
-            None => journal.active.push(entry),
+            None => self.file_entry(entry),
+        }
+    }
+
+    /// The new-entry branch of `Journal::UpdateEntry` (0x006F5040): the entry pushed on PlotList; the quest marked active
+    /// (`SetActivePlot`) if none is; then the third list is swept: each bare entry whose parent is this entry (the names compared
+    /// ignoring case) is filed in its turn and taken off that list, so a part waits there until its quest is listed.
+    pub(crate) fn file_entry(&mut self, entry: crate::world::JournalEntry) {
+        let resref = entry.resref.clone();
+        let journal = &mut self.world.journal;
+        journal.active.push(entry);
+        if journal.marked.is_empty() {
+            journal.set_active_plot(&resref);
+        }
+        let mut at = 0;
+        while at < self.world.journal.bare.len() {
+            if self.world.journal.bare[at].parent.eq_ignore_ascii_case(&resref) {
+                let part = self.world.journal.bare.remove(at);
+                let completed = self
+                    .world
+                    .journal
+                    .completed
+                    .iter()
+                    .any(|e| e.resref.eq_ignore_ascii_case(&part.resref));
+                let listed = self
+                    .world
+                    .journal
+                    .active
+                    .iter()
+                    .position(|e| e.resref.eq_ignore_ascii_case(&part.resref));
+                match (completed, listed) {
+                    (true, _) => {}
+                    (false, Some(i)) => {
+                        let journal = &mut self.world.journal;
+                        journal.active[i].text = part.text;
+                        journal.active[i].updated = true;
+                    }
+                    (false, None) => self.file_entry(part),
+                }
+                at = 0;
+            } else {
+                at += 1;
+            }
         }
     }
 
     /// Journal::CompletePlot (0x006F5380): a listed entry is marked completed; it and the entries whose parent names it move
     /// from PlotList to CompletedPlots. A plot not listed is not found and nothing happens.
-    fn complete_plot(&mut self, resref: &str) {
+    ///
+    /// `fire_event` is the exe's second argument: the event 98 is queued only with it (SetPlotFlag passes 1, 0x00760101;
+    /// `CompletePlotGroup` passes its own).
+    pub(crate) fn complete_plot(&mut self, resref: &str, fire_event: bool) {
         // The event's string 0 is the entry's name text (`LocString::GetText(entry+0x80)`, the name `AddEntry` was given), made
         // the resref where it is empty (`SetPlotFlag` fills an empty text with the resref before `AddEntry`).
         let name = self
@@ -428,6 +497,9 @@ impl Functions<'_> {
             e.updated = false;
             e
         }));
+        if !fire_event {
+            return;
+        }
         // With fireEvent (SetPlotFlag passes 1, 0x00760101) EVENT_TYPE_PLOT_COMPLETED (98, the type 0x62 stored at +0x20,
         // 0x006F56FB; ScriptConstants.h:2713), string 0 the entry's name text, queued through `AddEventDeltaTime(0, 0, module,
         // module, 10, event)` (0x006F571C): the module as creator and target, no delay, handler 10.
@@ -445,6 +517,49 @@ impl Functions<'_> {
                 script: None,
             },
         );
+    }
+
+    /// `PlotManager::GetPlotName` (0x0075ED50): the plot's name string (`PlotName`, 13008; `Plots::GetPlotName` 0x0075C430),
+    /// u32::MAX for a plot the manager doesn't have.
+    pub fn plot_name(&self, plot: &str) -> u32 {
+        self.plot(plot).map_or(u32::MAX, |p| p.name)
+    }
+
+    /// `PlotManager::GetRootPlotName` (0x0075EE60) and `GetRootPlotResRef` (0x0075F160), together: from the plot up its parent
+    /// chain (`Plots::GetParentPlot` 0x0075C890, field 0x32D9, each parent found by `FindPlot`) to the last plot there is.
+    /// Each plot that is not a plot group (entry type 14) gives its name string and its resref, so the answer is the topmost
+    /// such plot's; none (u32::MAX, "") where every plot on the way is a group or the plot is unknown. The exe has no
+    /// bound on the walk; one is kept here so a plot file that names itself its parent can't hang it.
+    pub fn root_plot(&self, plot: &str) -> (u32, String) {
+        let (mut name, mut resref) = (u32::MAX, String::new());
+        let mut current = self.plot(plot);
+        for _ in 0..64 {
+            let Some(p) = current else { break };
+            if p.entry_type != 14 {
+                name = p.name;
+                resref = p.resref.clone();
+            }
+            // No parent is no plot to find (`FindPlot` of an empty name finds none).
+            current = Some(&p.parent).filter(|n| !n.is_empty()).and_then(|n| self.plot(n));
+        }
+        (name, resref)
+    }
+
+    /// `Journal::CompletePlotGroup` (0x006F5DA0): every entry of the active list (a copy of it is walked, as completing moves
+    /// entries) whose group (JournalEntry +0x148) is the name, exactly, is completed with `Journal::CompletePlot`, passing
+    /// the event flag on.
+    pub fn complete_plot_group(&mut self, group: &str, fire_event: bool) {
+        let members: Vec<String> = self
+            .world
+            .journal
+            .active
+            .iter()
+            .filter(|e| e.group == group)
+            .map(|e| e.resref.clone())
+            .collect();
+        for resref in members {
+            self.complete_plot(&resref, fire_event);
+        }
     }
 
     /// Runs a plot's script on its event at once (0x0075BEA0): run as the hero (OBJECT_SELF),
@@ -511,6 +626,44 @@ impl Functions<'_> {
         self.log.append(&mut inner.log);
         result.map_err(|e| e.to_string())?;
         Ok(machine.stack().first().and_then(Value::int).unwrap_or(-1))
+    }
+}
+
+impl crate::world::Journal {
+    /// `Journal::FindEntryIndexByResRef` (0x006EBA40): the first entry of the list whose resref is the one given, exactly.
+    pub fn find_entry_index_by_resref(list: &[crate::world::JournalEntry], resref: &str) -> Option<usize> {
+        list.iter().position(|e| e.resref == resref)
+    }
+
+    /// `Journal::FindEntryIndexByName` (0x006EB9B0): the first entry whose name text (the LocString at +0x80) is the one
+    /// given. INFERRED: `LocString::operator==` is taken as the string ids being equal.
+    pub fn find_entry_index_by_name(list: &[crate::world::JournalEntry], name: u32) -> Option<usize> {
+        list.iter().position(|e| e.title == Some(name))
+    }
+
+    /// `Journal::RemovePlot` (0x006EF5E0): the first entry of that resref taken out of each of the journal's three lists
+    /// (PlotList +0xC, CompletedPlots +0x28, and the bare list at +0x44), and whether any was.
+    pub fn remove_plot(&mut self, resref: &str) -> bool {
+        let mut removed = false;
+        for list in [&mut self.active, &mut self.completed, &mut self.bare] {
+            if let Some(at) = Self::find_entry_index_by_resref(list, resref) {
+                list.remove(at);
+                removed = true;
+            }
+        }
+        removed
+    }
+
+    /// `Journal::SetActivePlot` (0x006F4080): the marked quest is cleared, then set to the PlotList entry of that resref
+    /// (exactly) where the name is not empty and one is there. The exe then rebuilds the plot destinations
+    /// (`RebuildPlotDestinations` 0x006F20E0), which the host draws from the marked quest and its areas' objects.
+    pub fn set_active_plot(&mut self, resref: &str) {
+        self.marked.clear();
+        if !resref.is_empty()
+            && let Some(at) = Self::find_entry_index_by_resref(&self.active, resref)
+        {
+            self.marked = self.active[at].resref.clone();
+        }
     }
 }
 
@@ -730,11 +883,12 @@ mod tests {
         fn a_part_of_an_unlisted_quest_is_filed_bare() {
             let mut w = World::default();
             set(&mut w, "orphan", 0);
-            assert_eq!(w.journal.active.len(), 1);
+            // AddEntry's list (+0x44) is not the journal's PlotList: the screen does not show the part.
+            assert!(w.journal.active.is_empty() && w.journal.bare.len() == 1);
             assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
             set(&mut w, "orphan", 1);
             assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
-            assert!(w.journal.completed.is_empty() && !w.journal.active[0].completed);
+            assert!(w.journal.completed.is_empty() && w.journal.active.is_empty());
         }
 
         /// Type 12 has no banner; its flag the board shows (a jobboardplots row's VisibleFlag) files nothing.
@@ -1198,23 +1352,191 @@ mod tests {
         f.set_plot_flag("assisting", 0, true, 0, false);
         assert_eq!(f.world.interface.plot_destinations.len(), 1);
     }
+}
 
-    /// The saved unread list is derived: an entry opened since the last save is not in the next one, an unlocked one not
-    /// opened is, in the codex's order (`GetUnreadCodexEntryNames` 0x006F1EE0, `PlotManager::WriteToSave` 0x0075CE00); a load
-    /// restores exactly the listed entries as unread (`PlotManager::Load` 0x0075E300).
+#[cfg(test)]
+mod journal_tests {
+    use crate::vm::functions::Functions;
+    use crate::world::{Journal, JournalEntry, World};
+
+    fn entry(resref: &str, group: &str) -> JournalEntry {
+        JournalEntry {
+            resref: resref.into(),
+            group: group.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Completing a plot group completes the members of that group and no other entry; the event 98 is queued only when asked
+    /// (Journal::CompletePlotGroup 0x006F5DA0, CompletePlot 0x006F5380).
     #[test]
-    fn the_codex_unread_list_is_what_is_unlocked_and_not_opened() {
-        let mut journal = crate::world::Journal::default();
-        let unlocked = ["a", "b", "c"];
-        assert_eq!(journal.unread_codex(unlocked), ["a", "b", "c"]);
-        journal.codex_read.insert("b".into());
-        let saved = journal.unread_codex(unlocked);
-        assert_eq!(saved, ["a", "c"]);
-        let mut loaded = crate::world::Journal::default();
-        loaded.restore_codex(unlocked, &saved);
-        assert!(
-            loaded.codex_read.contains("b") && !loaded.codex_read.contains("a") && !loaded.codex_read.contains("c")
+    fn completing_a_group_completes_its_members_only_and_the_event_follows_the_flag() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("a", "g"), entry("b", "other"), entry("c", "g")];
+        let mut f = Functions::new(&mut w);
+        f.complete_plot_group("g", false);
+        assert_eq!(
+            w.journal.active.iter().map(|e| e.resref.as_str()).collect::<Vec<_>>(),
+            ["b"]
         );
-        assert_eq!(loaded.unread_codex(unlocked), saved);
+        assert_eq!(w.journal.completed.len(), 2);
+        assert!(w.queue.is_empty());
+    }
+
+    /// A plot removed from the journal leaves every list, and a missing one reports so (RemovePlot 0x006EF5E0).
+    #[test]
+    fn removing_a_plot_takes_it_from_every_list() {
+        let mut j = Journal {
+            active: vec![entry("a", "")],
+            completed: vec![entry("a", ""), entry("b", "")],
+            ..Default::default()
+        };
+        assert!(j.remove_plot("a"));
+        assert!(j.active.is_empty() && j.completed.len() == 1);
+        assert!(!j.remove_plot("a"));
+    }
+
+    /// A part held back is filed into the journal when its quest is, and the first quest listed is the marked one
+    /// (UpdateEntry's new-entry branch 0x006F5040, AddEntry 0x006F1CF0).
+    #[test]
+    fn a_held_part_is_filed_when_its_quest_is_and_the_first_quest_is_marked() {
+        let mut w = World::default();
+        let mut part = entry("part", "");
+        part.parent = "quest".into();
+        w.journal.bare.push(part);
+        Functions::new(&mut w).file_entry(entry("quest", ""));
+        let listed: Vec<_> = w.journal.active.iter().map(|e| e.resref.as_str()).collect();
+        assert_eq!(listed, ["quest", "part"]);
+        assert!(w.journal.bare.is_empty());
+        assert_eq!(w.journal.marked, "quest");
+    }
+
+    /// The marked quest is always one in the active list or none (SetActivePlot 0x006F4080).
+    #[test]
+    fn the_active_plot_is_a_listed_one_or_none() {
+        let mut j = Journal {
+            active: vec![entry("a", "")],
+            ..Default::default()
+        };
+        j.set_active_plot("a");
+        assert_eq!(j.marked, "a");
+        j.set_active_plot("nowhere");
+        assert_eq!(j.marked, "");
+        j.set_active_plot("a");
+        j.set_active_plot("");
+        assert_eq!(j.marked, "");
+    }
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::*;
+    use crate::vm::functions::Functions;
+    use crate::world::World;
+
+    struct Plots(Vec<PlotData>);
+    impl crate::world::game::Data for Plots {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+            self.0
+                .iter()
+                .find(|p| p.resref.eq_ignore_ascii_case(plot) || p.guid.eq_ignore_ascii_case(plot))
+                .cloned()
+                .map(Arc::new)
+        }
+    }
+
+    fn p(resref: &str, parent: &str, entry_type: i32, name: u32) -> PlotData {
+        PlotData {
+            resref: resref.into(),
+            parent: parent.into(),
+            entry_type,
+            name,
+            ..Default::default()
+        }
+    }
+
+    /// A sub-quest's root is the topmost plot that is not a group, and the group above it gives neither name nor resref
+    /// (GetRootPlotName 0x0075EE60 / GetRootPlotResRef 0x0075F160); a plot that is its own parent still ends.
+    #[test]
+    fn the_root_is_the_topmost_plot_that_is_not_a_group() {
+        let data = Plots(vec![
+            p("sub", "quest", 1, 3),
+            p("quest", "group", 1, 2),
+            p("group", "", 14, 1),
+            p("loop", "loop", 1, 9),
+        ]);
+        let mut w = World::default();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert_eq!(f.root_plot("sub"), (2, "quest".to_owned()));
+        assert_eq!(f.root_plot("group"), (u32::MAX, String::new()));
+        assert_eq!(f.root_plot("loop"), (9, "loop".to_owned()));
+        assert_eq!(f.plot_name("sub"), 3);
+        assert_eq!(f.plot_name("zzz"), u32::MAX);
+    }
+}
+
+#[cfg(test)]
+mod codex_flag_tests {
+    use super::*;
+    use crate::world::World;
+
+    /// plottypes row 5 is a codex type; every string has text.
+    struct CodexData;
+    impl crate::world::game::Data for CodexData {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 108 && column == "IsCodex").then(|| i32::from(row == 5))
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn string(&self, _: i32) -> Option<String> {
+            Some("text".into())
+        }
+        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+            (plot == "cod_a" || plot == "abc").then(|| {
+                Arc::new(PlotData {
+                    guid: "abc".into(),
+                    resref: "cod_a".into(),
+                    entry_type: 5,
+                    priority: 0,
+                    flags: vec![PlotFlagData {
+                        id: 2,
+                        journal: 7,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+            })
+        }
+    }
+
+    /// A codex flag set unlocks its entry, leaves it unread, and asks for the banner of a priority-0 plot
+    /// (SetPlotFlag's codex path 0x0075FDAA to 0x0075FE1E, UpdateCodexEntry 0x006F42D0).
+    #[test]
+    fn a_codex_flag_unlocks_its_entry_unread_with_a_banner() {
+        let mut w = World::default();
+        w.journal.codex = crate::world::codex::Codex::with_groups([5]);
+        w.journal.codex.add_entry(5, "cod_a", 1);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&CodexData);
+        f.set_plot_flag("cod_a", 2, true, crate::vm::value::OBJECT_INVALID, false);
+        let c = &w.journal.codex;
+        assert!(!c.groups[0].entries[0].locked);
+        assert_eq!(c.unread_names(), ["cod_a"]);
+        assert_eq!(c.pending.len(), 1);
+        assert_eq!(c.pending[0].alert, Some(crate::world::codex::CodexAlert::Banner));
     }
 }

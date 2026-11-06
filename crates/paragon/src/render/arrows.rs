@@ -46,6 +46,8 @@ pub enum ArrowPhase {
         heading: Vec3,
         target: Option<u32>,
         kept: bool,
+        /// The target's crust hook it sticks to (+0x4A8, `projectile_manager::start_hook`).
+        hook: u32,
     },
 }
 
@@ -236,7 +238,7 @@ fn draw_arrows(
                             entity
                         }
                     };
-                    let ArrowPhase::Arrived { target, kept, .. } = ev.phase else {
+                    let ArrowPhase::Arrived { target, kept, hook, .. } = ev.phase else {
                         continue;
                     };
                     if let Ok((_, mut d, _)) = drawn.get_mut(entity) {
@@ -245,14 +247,18 @@ fn draw_arrows(
                     commands
                         .entity(entity)
                         .insert(crate::render::vfx::Landed::of_row(&install.0, ev.row));
-                    // Stuck in the object it ends on: a child of its model at its aim hook (0x007E6F00, CrustHook1, the hook
-                    // the flight aimed at; none, and it is not attached: 0x007E7A12).
+                    // Stuck in the object it ends on: a child of its model at its hook (+0x4A8, picked at its load by
+                    // `projectile_manager::start_hook`); a model without that hook gives hook 1, CrustHook1 (0x007E6F4A); none,
+                    // and it is not attached: 0x007E7A12.
                     let Some(hook) = target
                         .and_then(|t| entities.get(&t))
                         .and_then(|e| {
-                            children
-                                .iter_descendants(*e)
-                                .find(|n| hooks.get(*n).is_ok_and(|h| h.0 == 1))
+                            let of = |id: u32| {
+                                children
+                                    .iter_descendants(*e)
+                                    .find(|n| hooks.get(*n).is_ok_and(|h| u32::from(h.0) == id))
+                            };
+                            of(hook).or_else(|| of(1))
                         })
                         .and_then(|h| globals.get(h).ok().map(|g| (h, to_level * g.affine())))
                     else {

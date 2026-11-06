@@ -73,8 +73,9 @@ fn stores_keep_their_values() {
     assert_eq!(call(&mut w, store, 448, &[O(store)]), [I(-1)]);
     // Anything not a store: the defaults, and nothing kept.
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let made = w.get(chest).unwrap().state.clone();
     call(&mut w, store, 451, &[O(chest), I(7)]);
-    assert!(w.get(chest).unwrap().state.is_empty() && w.get(chest).unwrap().store.is_none());
+    assert!(w.get(chest).unwrap().state == made && w.get(chest).unwrap().store.is_none());
     assert_eq!(call(&mut w, store, 450, &[O(chest)]), [I(-1)]);
     assert_eq!(call(&mut w, store, 452, &[O(chest)]), [I(100)]);
     assert_eq!(call(&mut w, store, 313, &[O(OBJECT_INVALID)]), [I(100)]);
@@ -1953,6 +1954,8 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     assert!(!crate::runes::attach_rune(&mut f, sword, rune, 2));
     assert!(!crate::runes::detach_rune(&mut f, sword, 0));
     let queued = f.world.queue_len();
+    let acquired_events = |w: &crate::World| w.pending_events().iter().filter(|(_, q)| q.event.kind == 73).count();
+    let acquired_before = acquired_events(f.world);
     assert!(crate::runes::detach_rune(&mut f, sword, 1));
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
     assert!(f.world.backpack(party).contains(&rune));
@@ -1960,7 +1963,10 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     // queued to the party and the controlled creature (0x006313A0 tests 0x2 alone for those).
     assert!(!crate::party::take_items_alert(f.world), "no items alert");
     assert_eq!(f.world.inventory_flags, 0);
-    assert_eq!(f.world.queue_len(), queued + 2);
+    // The rune's own ability, new to the pool again as the item re-enters the pack, is announced too
+    // (ABILITY_ACQUIRED, `QueueAbilityAcquiredEvent` 0x0071A450), which is not one of those two.
+    let acquired = acquired_events(f.world) - acquired_before;
+    assert_eq!(f.world.queue_len() - acquired, queued + 2);
     // A material with fewer slots destroys the runes past them.
     assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
     f.set_material(sword, 61);
@@ -2139,4 +2145,58 @@ fn only_an_item_of_the_active_set_has_a_wearer() {
     assert!(f.equip(c, stowed, SLOT_MAIN, 1));
     assert_eq!(f.wearer(active), Some(c));
     assert_eq!(f.wearer(stowed), None);
+}
+
+/// `Equipment::FindLocationFor` (0x00797EC0): an item that chooses its slot takes the first slot it fits that is empty or
+/// holds a removable item; an irremovable item in a slot is passed over, and an irremovable two-hander in the main hand
+/// shuts the off hand too; no fitting slot, no equip.
+#[test]
+fn an_item_choosing_its_slot_takes_the_first_fitting_one_and_passes_irremovables() {
+    let mut data = Tables::new();
+    // 300 fits the main hand or the off hand; 301 is a two-hander (main hand only).
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 300), 3);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 301), 1);
+    let (mut w, c) = rigged(&data);
+    let (a, b, two) = (made(&mut w, 300), made(&mut w, 300), made(&mut w, 301));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.find_equip_slot(c, a, -1), Some(SLOT_MAIN));
+    assert!(f.equip(c, a, SLOT_INVALID, -1));
+    // The main hand holds a removable item: it is still the first slot that fits.
+    assert_eq!(f.find_equip_slot(c, b, -1), Some(SLOT_MAIN));
+    f.item_mut(a).unwrap().irremovable = true;
+    assert_eq!(f.find_equip_slot(c, b, -1), Some(SLOT_OFFHAND));
+    assert!(f.equip(c, b, SLOT_INVALID, -1));
+    assert_eq!(f.find_equip_slot(c, two, -1), None, "the main hand is irremovable");
+}
+
+/// `CCItem::EventHandler` (0x00753B10): a held item destroyed by the engine's destroy event leaves its holder with the events
+/// of a removal first (INVENTORY_REMOVED to the holder), and the event 0x10 uses up one of a stack, the last destroying it.
+#[test]
+fn a_destroyed_held_item_is_removed_first_and_consume_takes_one_then_the_item() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let item = made(&mut w, 2);
+    let second = made(&mut w, 2);
+    w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 2;
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(c, item);
+        f.put_in(c, second);
+        f.consume_one(item);
+        assert_eq!(f.item(item).unwrap().stack, 1);
+        f.consume_one(item);
+        assert!(f.world.get(item).is_none(), "the last one destroys the item");
+    }
+    w.take_due_events_for_test();
+    w.get_mut(second).unwrap().destroy_at = Some(0.0);
+    w.destroy_due();
+    assert!(w.get(second).is_none());
+    let removed = w
+        .take_due_for_test()
+        .into_iter()
+        .filter(|(to, e)| *to == c && e.kind == EVENT_INVENTORY_REMOVED)
+        .count();
+    assert_eq!(removed, 1, "the holder is told of the removal before the item goes");
 }

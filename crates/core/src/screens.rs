@@ -76,20 +76,16 @@ fn follower_state(world: &World, o: u32) -> i32 {
         .unwrap_or(0)
 }
 
-/// The picker's entries but the hero, in the engine's order: the pool sorted by the `partypicker` 2DA's ID column (`order`, the
-/// tags in ID order, any case), a creature with no row last, the pool's order within equals.
+/// The picker's entries but the hero and the empty seats, in the engine's order: the list `party_picker_entries` builds
+/// (`CCParty::BuildPartyPickerList` 0x00638580) from the `partypicker` table's tags (`order`), every pool member of each tag
+/// in the table's order; a pool member whose tag has no row is not offered.
 pub fn picker_offered(world: &World, order: &[String]) -> Vec<u32> {
     let hero = world.hero();
-    let rank = |o: u32| {
-        let tag = world.get(o).map_or("", |c| c.tag.as_str());
-        order
-            .iter()
-            .position(|t| t.eq_ignore_ascii_case(tag))
-            .unwrap_or(usize::MAX)
-    };
-    let mut entries: Vec<u32> = crate::party::pool(world).into_iter().filter(|&o| o != hero).collect();
-    entries.sort_by_key(|&o| rank(o));
-    entries
+    crate::party::selection::party_picker_entries(world, order)
+        .into_iter()
+        .map(|e| e.creature)
+        .filter(|&o| o != hero && o != crate::vm::value::OBJECT_INVALID)
+        .collect()
 }
 
 /// An entry's state as the picker's stage shows it (the entry's +8, DAOLib PARTY.md "Entry layout"): 7 for a locked one, 1
@@ -317,13 +313,14 @@ mod tests {
 
     #[test]
     fn the_picker_lists_the_pool_by_the_2da_and_locks_the_hero_and_the_locked() {
-        let (w, hero, [alistair, morrigan, leliana, sten, jowan]) = scene();
+        let (w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
         let order: Vec<String> = ["sten", "leliana", "alistair"]
             .iter()
             .map(|t| (*t).to_owned())
             .collect();
-        // Sten, Leliana, Alistair by the 2DA; the rest (Morrigan, Jowan) last, in the pool's order. The hero is not listed.
-        assert_eq!(picker_offered(&w, &order), [sten, leliana, alistair, morrigan, jowan]);
+        // Sten, Leliana, Alistair by the 2DA; Morrigan and Jowan, with no row, are not offered (0x00638580). The hero is not
+        // listed.
+        assert_eq!(picker_offered(&w, &order), [sten, leliana, alistair]);
         let (chosen, locked) = picker_start(&w);
         assert_eq!(chosen[0], hero);
         assert!(chosen.contains(&alistair) && chosen.contains(&morrigan) && !chosen.contains(&leliana));
@@ -379,7 +376,11 @@ mod tests {
         picker_toggle(&w, &mut chosen, 2, morrigan);
         picker_toggle(&w, &mut chosen, 2, leliana);
         assert_eq!(chosen, [hero, alistair, leliana]);
-        let offered = picker_offered(&w, &[]);
+        let order: Vec<String> = ["alistair", "morrigan", "leliana", "sten", "jowan"]
+            .iter()
+            .map(|t| (*t).to_owned())
+            .collect();
+        let offered = picker_offered(&w, &order);
         picker_submit(&mut w, &offered, &chosen);
         // The picked are left to the scripts (Leliana stays AVAILABLE until 66's plot script); the dropped are AVAILABLE.
         assert_eq!(follower_state(&w, leliana), AVAILABLE);

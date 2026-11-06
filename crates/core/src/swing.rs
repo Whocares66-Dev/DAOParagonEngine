@@ -191,6 +191,9 @@ pub struct Shot {
     /// drawn from then (arrows.rs).
     pub load_at: Option<f32>,
     pub held: bool,
+    /// The target's hook it sticks to (+0x4A8), picked as its load ends (`projectile_manager::start_hook`, 0x00679B10); none
+    /// before, or with no target.
+    pub hook: Option<u32>,
 }
 
 impl Shot {

@@ -644,6 +644,87 @@ pub fn turn_disabled(f: &mut Functions<'_>, object: u32) -> bool {
     crate::effects::effects_flags(f.world, f.data, object) & FLAG_TURN_DISABLED != 0
 }
 
+/// The point `CSSubActionHandler::TurnToObject` (sub-action 39, 0x007A69E0) turns the owner toward: the target's position when the
+/// owner holds a ranged weapon, else the target's strike point as seen from the owner (`GetStrikePoint`, slot 29, 0x006A4EA0;
+/// [`crate::combat::melee_ring::striking_point`]). None where the owner is not a live creature or the target is gone (the
+/// answer -1). INFERRED: the ranged test is the owner's (the decompiler lost the receiver). `TurnToPoint` (40, 0x007A6AF0) turns
+/// toward its data's point.
+pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<[f32; 3]> {
+    let o = f.world.get(owner)?;
+    if o.kind != crate::world::ObjectType::Creature || f.world.is_dead(owner) {
+        return None;
+    }
+    let here = o.position;
+    let t = f.world.get(target)?;
+    if f.ranged_attack_range(owner).is_some() {
+        Some(t.position)
+    } else {
+        Some(crate::combat::melee_ring::striking_point(f, target, here))
+    }
+}
+
+/// The clips of `AttackPendingTurn`'s turn: 179 for a target on the right, 180 on the left.
+pub const PENDING_TURN_RIGHT: i32 = 0xB3;
+pub const PENDING_TURN_LEFT: i32 = 0xB4;
+/// Its blend (0x3E800000).
+pub const PENDING_TURN_BLEND: f32 = 0.25;
+
+/// The turn `CSSubActionHandler::AttackPendingTurn` (sub-action 13, added by `AttackPrepare` 0x007A6150) asks for: a sub-action 37
+/// playing `clip` with flag 2, the angle `facing` (the turned-to direction, `Vector::ToAngle`) and blend [`PENDING_TURN_BLEND`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendingTurn {
+    pub clip: i32,
+    pub facing: f32,
+}
+
+/// `CSSubActionHandler::AttackPendingTurn` (0x007A3440): -3 for an owner that is not a creature; -8 where its effects' flags say it
+/// cannot swing (bit 4) or turn (bit 2); -7 for a target that is gone. Then `COMMAND_PENDING` (35) runs on the owner's script
+/// (ints 1 and 1, objects the owner and the target, as [`attack_pending`]'s) and the owner's command result (+0x3D4, what
+/// `SetCommandResult` last left, not reset here) must be 1, else -1. Then the turn: the direction to the target's strike point,
+/// its side against the owner's right (facing x up) picking the clip (right 179, left 180), and the facing the perpendicular to
+/// it that `ToAngle` reads (`atan2(-x, -y)`).
+pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
+    use crate::world::ObjectType;
+    let Some(o) = f.world.get(owner).filter(|o| o.kind == ObjectType::Creature) else {
+        return Err(-3);
+    };
+    let (here, facing) = (o.position, o.facing.to_radians());
+    let flags = crate::effects::effects_flags(f.world, f.data, owner);
+    if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
+        return Err(crate::combat::ability::DISABLED);
+    }
+    if f.world.get(target).is_none() {
+        return Err(TARGET_DESTROYED);
+    }
+    let mut e = EventData::new(COMMAND_PENDING);
+    e.creator = owner;
+    e.target = owner;
+    e.ints = vec![crate::commands::ATTACK, 1];
+    e.objects = vec![owner, target];
+    if let Err(error) = f.run_on_object(owner, e) {
+        f.log.push(format!("COMMAND_PENDING of {owner}: {error}"));
+    }
+    if f.world.get(owner).map(|o| o.command_result) != Some(1) {
+        return Err(FAILED);
+    }
+    let aim = crate::combat::melee_ring::striking_point(f, target, here);
+    let d: [f32; 3] = std::array::from_fn(|i| aim[i] - here[i]);
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let d = if len > 0.0 { d.map(|v| v / len) } else { d };
+    // The owner's right: its facing vector (-sin, cos, 0) crossed with up.
+    let forward = [-facing.sin(), facing.cos()];
+    let right = [forward[1], -forward[0]];
+    let (clip, out) = if d[0] * right[0] + d[1] * right[1] <= 0.0 {
+        (PENDING_TURN_LEFT, [d[1], -d[0]]) // d x up
+    } else {
+        (PENDING_TURN_RIGHT, [-d[1], d[0]]) // up x d
+    };
+    Ok(PendingTurn {
+        clip,
+        facing: (-out[0]).atan2(-out[1]).to_degrees(),
+    })
+}
+
 /// The most elevation, in degrees, between attacker and target a swing strikes across (the double 60.0 at `0x00B03BF8`,
 /// the angle `Vector::Elevation` `0x004EE5A0`, 0x007A88FE).
 const MOST_ELEVATION: f32 = 60.0;

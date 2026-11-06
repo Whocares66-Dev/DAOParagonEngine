@@ -7,6 +7,23 @@
 //! stored. A property never set holds its default, max(Min, 0) within Max, as the template load
 //! resets every one; the scripts' spawn (sys_autoscale_h) sets the rest. Health and mana or
 //! stamina regenerate natively, each 3 s out of combat and 2 s in it.
+//!
+//! The exe's property classes, by the address of what this module does in their place (GOG):
+//! - CreatureProperties::GetProperty 0x00642E20, GetTotal 0x006435C0, GetBase 0x006436B0, GetCurrent 0x006437A0, GetModifier
+//!   0x00643890, SetBase 0x0066C870, SetCurrent 0x0066C960, SetModifier 0x0071A620, AddCurrent 0x0071A710, AddModifier
+//!   0x0071A800: `get`, `set`, `update` and `party_get` (an id routed to the own, heroic or party-wide set).
+//! - CreatureProperties::ResetToDefaultsFromTemplate 0x00795E20 and CloneDefaultProperties 0x00796170: `default`, every
+//!   property resetting to it when a template loads.
+//! - CreatureProperties::Load 0x00795E30, WriteToSave 0x00797000, WriteToSaveList 0x00796CD0 and the properties' ReadFromSave
+//!   0x0079D1E0-0x0079D230, WriteToSave 0x0079C9E0-0x0079CA80: `restore_property`, `restore_regeneration`.
+//! - CreaturePropertySimple::GetBase 0x00795A10, SetBase 0x0079C6B0, GetTotal 0x0079C6D0; CreaturePropertyAttribute::
+//!   GetModifier 0x00795A20, AddModifier 0x00795A30, SetModifier 0x00795A40, GetTotal 0x0079C760; CreatureProperty::GetCurrent
+//!   0x00795940, SetLimits 0x0079C370, SetLimitsFromRow 0x0079C390 (the row's Max and Min): `get`, `Row`, `row`.
+//! - CreaturePropertyDepletable::SetBase 0x0079C860, SetModifier 0x0079C890, AddModifier 0x0079C8B0, SetCurrent 0x0079C8D0,
+//!   AddCurrent 0x0079C4A0 (current + value through SetCurrent), SetRegenerationParameter 0x0079C4D0 (kinds 0 and 1 the
+//!   regeneration ids, kind 2 the "don't regenerate" flag): `set`, `update`, `clamp_current`, `regenerate`.
+//! - CCCreatureStats::RegenerateAll 0x00795BA0 (each property's step, slot 13): `regenerate`; SetBase 0x0071B230, SetCurrent
+//!   0x0071B320, SetModifier 0x0071B280 (the property's set, then NotifyPropertyChanged 0x00719A00 for health and mana).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -174,12 +191,11 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
     match kind {
         BASE => base,
         MODIFIER => modifier,
-        CURRENT if r.kind == Kind::Depletable => {
-            let total = get(rows, o, property, TOTAL);
-            stored(CURRENT)
-                .unwrap_or_else(|| default(&r))
-                .clamp(0.0, total.max(0.0))
-        }
+        // The stored current as it is (a depletable's slot 9 reads +0x5C, 0x0054F7B0). Only a set of the current, or of
+        // this property's base or modifier (SetBase 0x0079C860, SetModifier 0x0079C890, AddModifier 0x0079C8B0: each sets
+        // the current again), keeps it within the total. A total that falls through the engine link (an attribute's
+        // modifier removed: CCCreatureStats::SetModifier 0x0071B280 only notifies) leaves it above.
+        CURRENT if r.kind == Kind::Depletable => stored(CURRENT).unwrap_or_else(|| default(&r)),
         CURRENT => -1.0,
         _ => (base + modifier + engine_share(rows, o, r.link)).clamp(r.min, r.max),
     }
@@ -272,7 +288,8 @@ pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: 
 /// What the object's slot +0x120 answers, the int under both GetHealth (`ScriptCommand` 233,
 /// 0x0065A1E0) and IsDead (237, 0x0065A3A0 into `CCObject::ForScript_IsDead` 0x00695300): read in
 /// the exe's disassembly. A creature's health current, truncated to an int (0.4 is 0); a
-/// placeable's health (+0x66C, as SetPlaceableHealth keeps it; 0 where none was set: `InitFields` 0x0074EA90 stores 0, and
+/// placeable's health (+0x66C, `CCPlaceable::GetHealth` 0x00750F50; its maximum +0x670 `GetMaxHealth` 0x00750F60; as
+/// SetPlaceableHealth keeps it; 0 where none was set: `InitFields` 0x0074EA90 stores 0, and
 /// `ReadFields` 0x00750370 reads "Health" as a short defaulting to the current value);
 /// a waypoint's slot answers 1; every other object, and no object, -1. A creature with no stored
 /// current has properties.gda's default (`get`), so it is not dead before anything sets it.
@@ -684,7 +701,17 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         // UpdateRegeneration is in the statue block of CCCreature::Update (0x006BE4B0): a statue, a non-combatant or a
         // creature in no AI level list does not regenerate.
         let free = crate::creature_update::updates_free(world, id);
+        // The cooldowns run in the creature's own tick (CCCreature vtable slot 0x160, 0x006BD4D0, in its Combatant = 0
+        // block): `TickCooldowns` 0x0071CA70 -> CooldownManager::Tick 0x0071C840 takes the frame off each remaining time,
+        // to no less than 0. A creature not ticked (held by a conversation, in no AI level list) keeps its remaining
+        // times, so the end times kept here move on with the clock.
+        let ticked = !frozen && crate::creature_update::updates_combatant(world, id);
         let Some(o) = world.get_mut(id) else { continue };
+        if !ticked {
+            for end in o.creature.cooldowns.values_mut() {
+                *end += f64::from(seconds);
+            }
+        }
         // A frozen object (a conversation's participant) neither regenerates nor ages its effects:
         // their end times move on with the clock.
         if frozen {
@@ -841,6 +868,66 @@ mod tests {
         assert_eq!(get(&rows, o, 7, CURRENT), 20.0);
     }
 
+    /// A total that falls through the engine link (CON's modifier removed) does not pull the current down: nothing sets the
+    /// health, so its stored current stands above the total (GetCurrent 0x0054F7B0 reads +0x5C; CCCreatureStats::SetModifier
+    /// 0x0071B280 only notifies). The next set of the health's own base or modifier (0x0079C860, 0x0079C890) clamps it.
+    #[test]
+    fn a_total_lowered_by_the_engine_link_leaves_the_current_until_the_property_is_set() {
+        let rows = rows();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, 6, BASE, 14.0);
+        set(&rows, o, 7, BASE, 20.0);
+        set(&rows, o, 7, CURRENT, 40.0);
+        set(&rows, o, 6, MODIFIER, -2.0);
+        assert_eq!(get(&rows, o, 7, TOTAL), 30.0);
+        assert_eq!(get(&rows, o, 7, CURRENT), 40.0);
+        set(&rows, o, 7, MODIFIER, 0.0);
+        assert_eq!(get(&rows, o, 7, CURRENT), 30.0);
+    }
+
+    /// A creature whose stamina or mana falls from above 0 to 0 is told once, if it has the event enabled
+    /// (CCCreature::OnManaStaminaChanged 0x006AFB90, by NotifyPropertyChanged 0x00719A00); a write that leaves it at 0, or a
+    /// creature that switched the event off, raises nothing.
+    #[test]
+    fn mana_running_out_raises_the_depleted_event_once_when_enabled() {
+        let mut rows = rows();
+        rows.insert(
+            8,
+            Row {
+                kind: Kind::Depletable,
+                min: 0.0,
+                max: 999.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World {
+            property_rows: Some(Arc::new(rows)),
+            ..Default::default()
+        };
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        w.get_mut(b).unwrap().disabled_events.insert(64);
+        let raised = |w: &World, who| {
+            w.queue
+                .iter()
+                .filter(|(to, q, ..)| *to == who && q.event.kind == 64)
+                .count()
+        };
+        let mut f = Functions::new(&mut w);
+        for who in [a, b] {
+            f.set_property(who, 8, BASE, 30.0);
+            f.set_property(who, 8, CURRENT, 30.0);
+            f.update_property(who, 8, CURRENT, -10.0);
+            f.set_property(who, 8, CURRENT, 0.0);
+            f.set_property(who, 8, CURRENT, 0.0);
+        }
+        assert_eq!(raised(&w, a), 1);
+        assert_eq!(raised(&w, b), 0);
+    }
+
     /// SetPlot on a creature holds its health's regeneration; Engine_SetImmortal keeps its current
     /// health at 1 or more until made mortal again (DAOLib dev/script_commands/objects.md).
     #[test]
@@ -930,13 +1017,22 @@ mod tests {
                 ..Default::default()
             });
         }
+        // Its cooldowns stand too (CooldownManager::Tick 0x0071C840 runs in the creature's tick): the remaining time is
+        // the same after the frozen seconds, and runs again once it is free.
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .cooldowns
+            .insert((1, String::new()), 20.0);
         w.frozen.insert(c);
         super::regenerate(&mut Functions::new(&mut w), 6.0);
         let o = w.get(c).unwrap();
         assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
         assert_eq!(o.effects[0].ends, Some(11.0));
+        assert_eq!(o.creature.cooldowns[&(1, String::new())], 26.0);
         w.frozen.clear();
         super::regenerate(&mut Functions::new(&mut w), 3.0);
+        assert_eq!(w.get(c).unwrap().creature.cooldowns[&(1, String::new())], 26.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
     }
 

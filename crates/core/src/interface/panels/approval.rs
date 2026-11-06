@@ -8,6 +8,9 @@ use std::collections::VecDeque;
 /// The alert type of a quest's update or completion, and of the new-quest banner (Alert.as's ALERT_QUEST).
 pub const ALERT_QUEST: i32 = 1;
 
+/// The alert type of a codex entry's update and of its banner (`AddCodexAlert` 0x00629D00, `AddUberCodexAlert` 0x006290E0).
+pub const ALERT_CODEX: i32 = 2;
+
 /// The alert type of an approval change (Alert.as's ALERT_APPROVAL).
 pub const ALERT_APPROVAL: i32 = 8;
 
@@ -136,15 +139,52 @@ impl Alerts {
         self.notify_uber();
     }
 
+    /// `Notifications::AddCodexAlert` (0x00629D00): nothing in the loading mode (9); else the party's one alert of type 2
+    /// (`GetOrCreateByType(2)`), given the entry's resref as its `QuestResRef` with an empty name and not completed
+    /// (`Alert::SetQuest`), the flag in the member at +0x170 (`WasUber`, as `HideUberAlert` passes 1 there as it does to
+    /// `AddJournalAlert`'s), and the list notified.
+    pub fn codex_alert(&mut self, mode: GameMode, resref: &str, was_uber: bool) {
+        if mode == GameMode::Loading {
+            return;
+        }
+        let at = match self.list.iter().position(|a| a.kind == ALERT_CODEX) {
+            Some(at) => at,
+            None => {
+                self.list.push(AlertView::of(ALERT_CODEX));
+                self.list.len() - 1
+            }
+        };
+        let a = &mut self.list[at];
+        a.quest_resref = resref.to_owned();
+        a.quest_name.clear();
+        a.quest_completed = false;
+        a.was_uber = was_uber;
+        self.notify();
+    }
+
+    /// `Notifications::AddUberCodexAlert` (0x006290E0): a new record of type 2, the entry's resref (+0xA0) and its name's text
+    /// (+0xC8), not completed (+0xF0 = 0), appended to `UberAlerts` and notified; no mode test.
+    pub fn uber_codex_alert(&mut self, resref: &str, name: &str) {
+        self.uber.push_back(AlertView {
+            quest_resref: resref.to_owned(),
+            quest_name: name.to_owned(),
+            ..AlertView::of(ALERT_CODEX)
+        });
+        self.notify_uber();
+    }
+
     /// `PartyAlerts::HideUberAlert` (0x00629E50; `Party.HideUberAlert` through `CCParty::HandleMessage_HideUberAlertMessage`
     /// 0x0062F240): the head banner taken off and `UberAlerts` notified; a quest's (type 1) leaves the small alert in its
     /// place, `AddJournalAlert(QuestResRef, QuestName, completed = the plot in CompletedPlots, wasUber = 1)` (0x00629F0C to
-    /// 0x00629F5A). Types 2 (codex) and 7 (ability) raise their own alerts there; Paragon makes no banner of those yet.
+    /// 0x00629F5A); a codex entry's (type 2) `AddCodexAlert(QuestResRef, 1)`. Type 7 (an ability's, `AddAbilityAlert`) raises
+    /// its own there; Paragon makes no banner of that yet.
     pub fn hide_uber(&mut self, mode: GameMode, completed: impl Fn(&str) -> bool) {
         let Some(head) = self.uber.pop_front() else { return };
         if head.kind == ALERT_QUEST {
             let done = completed(&head.quest_resref);
             self.journal_alert(mode, &head.quest_resref, &head.quest_name, done, true);
+        } else if head.kind == ALERT_CODEX {
+            self.codex_alert(mode, &head.quest_resref, true);
         }
         self.notify_uber();
     }
@@ -411,6 +451,23 @@ mod tests {
         assert_eq!(alerts.list.len(), 1);
         alerts.journal_alert(GameMode::Explore, "q3", "Third", false, false);
         assert_eq!(get(&[], &alerts, &path("New")).as_deref(), Some("1"));
+    }
+
+    /// A codex entry's alert is one record of type 2, rewritten in place (AddCodexAlert 0x00629D00) and never raised while
+    /// loading; its banner, played, leaves that small alert silent (HideUberAlert 0x00629E50 passes 1).
+    #[test]
+    fn a_codex_banner_ends_in_the_one_codex_alert() {
+        let mut alerts = Alerts::default();
+        alerts.codex_alert(GameMode::Loading, "cod_a", false);
+        assert!(alerts.list.is_empty());
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        alerts.uber_codex_alert("cod_b", "Bees");
+        alerts.hide_uber(GameMode::Explore, |_| false);
+        assert!(alerts.uber.is_empty());
+        assert_eq!(alerts.list.len(), 1);
+        let a = &alerts.list[0];
+        assert_eq!((a.kind, a.quest_resref.as_str()), (ALERT_CODEX, "cod_b"));
+        assert!(a.was_uber);
     }
 
     /// The banners queue in order (AddUberQuestAlert 0x00628FE0, no dedup, no mode test); HideUberAlert (0x00629E50) pops

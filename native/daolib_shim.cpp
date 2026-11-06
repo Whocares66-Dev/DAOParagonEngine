@@ -8748,6 +8748,7 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
     a.Set(o.groups, o.group_count, std::move(groups));
     Quests(a, c.journal.active, o.active, o.active_count);
     Quests(a, c.journal.completed, o.completed, o.completed_count);
+    Quests(a, c.journal.orphans, o.bare, o.bare_count);
     o.journal_marked = a.Str(c.journal.activeResRef);
     std::vector<dl_sv_destination> destinations;
     for (const auto &d : c.journal.plotDestinations)

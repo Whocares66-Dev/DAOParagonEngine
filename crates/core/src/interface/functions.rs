@@ -19,7 +19,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     // (sounds.md); music is the area's and its music-volume triggers'.
     (484, 1), // PlayMusic
     (332, 0), // RevealCurrentMap: no area map yet
-    (364, 2), // ShowAsAllyOnMap
     (803, 3), // FB_SetEffectResource: no post effects driven by scripts yet
     (804, 2), // FB_SetEffectEnabled
     (800, 2), // SetAtmosphere: the atmosphere is the area's alone yet
@@ -658,6 +657,7 @@ impl Functions<'_> {
                 m.push(Value::Int(ui.can_level_up.contains(&o).into()));
             }
             384 => {
+                // GetAutoLevelUp: the party data's attribute (`CCCreatureStats::GetAutoLevelUp` 0x0071A1F0, 0 without party data).
                 let o = m.pop_object()?;
                 m.push(Value::Int(ui.auto_level_up.get(&o).copied().unwrap_or(0)));
             }

@@ -394,6 +394,9 @@ impl Host for Functions<'_> {
                 m.push(text(float_text(f, width, decimals)));
             }
             63 | 66 | 69 | 72 => {
+                // ForScript_GetLocalInt (0x00702E90), Float (0x00702EC0), String (0x00702EF0), Object (0x00702FB0): the
+                // type's own table, so one name can be an int and a float apart; the type's default on a miss, a
+                // destroyed object's stored id returned as it is.
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
                 let locals = self.world.get(object).map(|o| &o.locals);
@@ -410,28 +413,35 @@ impl Host for Functions<'_> {
                 });
             }
             64 | 67 | 70 | 73 => {
+                // ForScript_SetLocalInt (0x00703DB0), Float (0x00703DF0), String (0x00703E30), Object (0x00703E70): the
+                // handler asks for no creation (`create` 0), so a name the object's template did not declare under this
+                // type is left alone (DAOLib dev/script_commands/vars.md). That holds where the host says its objects'
+                // locals are declared first (`Data::locals_declared_first`); until then a set makes the name.
+                let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let value = m.pop()?;
                 if let Some(o) = self.world.get_mut(object) {
                     let l = &mut o.locals;
                     match (command, value) {
-                        (64, Value::Int(v)) => _ = l.ints.insert(name, v),
-                        (67, Value::Float(v)) => _ = l.floats.insert(name, v),
-                        (70, Value::String(v)) => _ = l.strings.insert(name, v.to_string()),
-                        (73, Value::Object(v)) => _ = l.objects.insert(name, v),
+                        (64, Value::Int(v)) => store(&mut l.ints, name, v, declared_first),
+                        (67, Value::Float(v)) => store(&mut l.floats, name, v, declared_first),
+                        (70, Value::String(v)) => store(&mut l.strings, name, v.to_string(), declared_first),
+                        (73, Value::Object(v)) => store(&mut l.objects, name, v, declared_first),
                         (_, v) => return Err(format!("SetLocal ({command}) given {v:?}")),
                     }
                 }
             }
             82 => {
+                // PrintToLogWindow: ClientScriptCommand::PRINTTOLOGWINDOW (0x006D4230) pops the text, then the prefix when
+                // it has a second argument, and sends them to the log window as a PrintToLogWindowMessage (here the log).
                 let s = m.pop_string()?;
                 m.pop_string()?;
                 self.log.push(s.to_string());
             }
             96 => {
                 let s = m.pop_string()?;
-                m.push(Value::Int(s.chars().count() as i32));
+                m.push(Value::Int(s.encode_utf16().count() as i32)); // in UTF-16 units (0x00657CC0)
             }
             141 => {
                 let object = m.pop_object()?;
@@ -488,6 +498,7 @@ impl Host for Functions<'_> {
             }
             224 => m.push(Value::Object(self.world.module())),
             84 => {
+                // GetLocalEvent: ForScript_GetLocalEvent (0x007030C0), a copy of the stored event or a default one.
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
                 let e = self
@@ -503,8 +514,10 @@ impl Host for Functions<'_> {
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let e = self.pop_event(m)?;
+                // ForScript_SetLocalEvent (0x00703F80): a declared name only, as the other setters.
+                let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(object) {
-                    o.locals.events.insert(name, e);
+                    store(&mut o.locals.events, name, e, declared_first);
                 }
             }
             105 => {
@@ -650,6 +663,14 @@ fn text(s: impl Into<Arc<str>>) -> Value {
     Value::String(s.into())
 }
 
+/// A local variable set as the backends' setters do (create 0, 0x00703BF0): the name's record must already be there when
+/// `declared_first`; otherwise the name is made.
+fn store<T>(vars: &mut std::collections::HashMap<String, T>, name: String, value: T, declared_first: bool) {
+    if !declared_first || vars.contains_key(&name) {
+        vars.insert(name, value);
+    }
+}
+
 /// A float as `FloatToString` writes it: `nDecimals` places, right-aligned in `nWidth` (NWN's).
 fn float_text(f: f32, width: i32, decimals: i32) -> String {
     let decimals = decimals.clamp(0, 9) as usize;
@@ -657,17 +678,9 @@ fn float_text(f: f32, width: i32, decimals: i32) -> String {
     format!("{f:>width$.decimals$}")
 }
 
-/// The int a string starts with, as `StringToInt` reads it (C's atoi: 0 for none).
+/// The int a string starts with, as `StringToInt` reads it (`wcstol` with base 0, 0x004C0950: strings.rs).
 pub(crate) fn leading_int(s: &str) -> i32 {
-    let s = s.trim_start();
-    let (sign, digits) = match s.strip_prefix('-') {
-        Some(rest) => (-1i64, rest),
-        None => (1, s.strip_prefix('+').unwrap_or(s)),
-    };
-    let n: i64 = digits.chars().take_while(char::is_ascii_digit).fold(0i64, |n, c| {
-        (n * 10 + i64::from(c as u8 - b'0')).min(i64::from(i32::MAX) + 1)
-    });
-    (sign * n).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    crate::vm::strings::wcstol(s)
 }
 
 #[cfg(test)]
@@ -1660,5 +1673,51 @@ mod tests {
         assert_eq!(leading_int("x"), 0);
         assert_eq!(float_text(1.5, 18, 2), "              1.50");
         assert_eq!(float_text(0.25, 0, 3), "0.250");
+    }
+
+    #[test]
+    fn a_local_is_set_only_where_declared_when_the_host_declares_first() {
+        // SetLocalInt creates nothing in the exe (create 0, 0x00703BF0; vars.md): a template's VarTable declares every
+        // name, and a set of another is dropped. The host turns that on once it loads the declarations.
+        struct Declared;
+        impl crate::world::game::Data for Declared {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn locals_declared_first(&self) -> bool {
+                true
+            }
+        }
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        world.get_mut(c).unwrap().locals.ints.insert("KNOWN".into(), 1);
+        let set = |name: &str, data: Option<&dyn crate::world::game::Data>, world: &mut World| {
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(Value::Int(7)),
+                    s(name),
+                    Op::Const(Value::Object(c)),
+                    Op::Action { command: 64, args: 3 },
+                    Op::Retn,
+                ],
+            ));
+            let mut f = Functions::new(world);
+            f.data = data;
+            Machine::default().run(&script, &mut f).unwrap();
+        };
+        set("NEW", Some(&Declared), &mut world);
+        assert!(!world.get(c).unwrap().locals.ints.contains_key("NEW"));
+        set("KNOWN", Some(&Declared), &mut world);
+        assert_eq!(world.get(c).unwrap().locals.ints["KNOWN"], 7);
+        set("NEW", None, &mut world);
+        assert_eq!(world.get(c).unwrap().locals.ints["NEW"], 7);
     }
 }

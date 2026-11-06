@@ -3134,6 +3134,7 @@ gog,decision,note
 0x0062a150,replaced,"ECBase::ECDynArray<std::pair<unsigned int,unsigned int>>::IsEmpty: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062a180,replaced,"Gff4::Block::GetBlockDataChecked: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0062a1a0,replaced,"Gff4::Block::ReadByte: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0062a1b0,replaced,ReadItemDisplay: DAOLib reads the .uti.
 0x0062a260,replaced,"Gff4::BlockRef::GetWideStringPointer: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0062b0c0,replaced,"ECBase::ECDynArray<std::pair<unsigned int,unsigned int>>::Contains: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062b140,replaced,"ECBase::ECDynArray<std::pair<unsigned int,unsigned int>>::IndexOf: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -3142,19 +3143,51 @@ gog,decision,note
 0x0062cdd0,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062cdf0,not-needed,AbilityTreeNode::FreeChildren: frees child nodes; Rust ownership does.
 0x0062e250,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0062ec80,replaced,The party's inventory accessors: the world's inventory.
+0x0062ec90,replaced,The party's inventory accessors: the world's inventory.
+0x0062eca0,replaced,The party's name strings: PartyNames (party/names.rs).
+0x0062ecb0,replaced,The party's name strings: PartyNames (party/names.rs).
+0x0062ecc0,replaced,The party's name strings: PartyNames (party/names.rs).
 0x0062ed60,replaced,"TlkString::ReadFromStruct: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0062ee50,not-needed,"Stub::CopyPointeeVfunc6Struct24: Entry point, folded stub or thunk."
+0x0062f320,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x0062f560,replaced,"ECBase::ECDynArray<CCCreature*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062f610,replaced,"Gff4::BlockRef::SetFloat: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0062f820,not-needed,Telemetry.
+0x00630040,replaced,The GUI side: the app's interface tree.
+0x006300b0,replaced,The GUI side: the app's interface tree.
 0x00630ae0,replaced,"Gff4::Block::ReadFloatAt: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x006310c0,replaced,The party's tokens: the app's.
 0x006315c0,replaced,"Gff4::BlockRef::GetFloat: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x00631710,replaced,The GUI side: the app's interface tree.
+0x006317a0,replaced,The GUI side: the app's interface tree.
 0x00632af0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::erase: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00633d90,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00633df0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00634260,replaced,The selection kept twice in the exe (ids and creatures): one list of ids (party/selection.rs).
 0x00634db0,replaced,"ECBase::ECDynArray<unsigned int>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00634f20,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00635180,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool>>::resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006353d0,replaced,The selection kept twice in the exe (ids and creatures): one list of ids (party/selection.rs).
+0x00635a90,replaced,The selection kept twice in the exe (ids and creatures): one list of ids (party/selection.rs).
+0x00635b40,replaced,The selection kept twice in the exe (ids and creatures): one list of ids (party/selection.rs).
+0x00636090,replaced,The party picker's entries: rebuilt by party_picker_entries each time they are asked.
 0x006362e0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006379b0,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x00637d50,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x006398b0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x00639d50,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x00639d60,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x00639d70,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x00639d80,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x00639d90,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x00639da0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0063a240,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0063a2b0,not-needed,Registration with the engine's object system: the world's ids.
+0x0063a3b0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0063b830,not-needed,Registration with the engine's object system: the world's ids.
+0x0063ba50,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0063bf40,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063c140,replaced,"ECBase::ECDynArray<StatsFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0063c170,replaced,"ECBase::ECDynArray<MessageFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0063c1a0,replaced,"ECBase::ECDynArray<IconFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -3194,6 +3227,18 @@ gog,decision,note
 0x00648b10,not-needed,"World::HitResult::HitResult: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00649a40,not-needed,"ClientAIMaster::~ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00649b30,not-needed,"ClientAIMaster::ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x0064a520,not-needed,Event data freed on unload: Rust drops it.
+0x0064a5e0,replaced,AIEventList front: a Rust container.
+0x0064ac80,not-needed,Event data freed on unload: Rust drops it.
+0x0064af50,not-needed,AIMaster and LevelList construction: a creature's ai_level is the list membership.
+0x0064b210,replaced,LevelList add and remove: the ai_level state key.
+0x0064b240,replaced,ClearAILevel: the ai_level state key.
+0x0064b290,not-needed,AIMaster and LevelList construction: a creature's ai_level is the list membership.
+0x0064b2b0,replaced,LevelList add and remove: the ai_level state key.
+0x0064b2e0,not-needed,AIMaster and LevelList construction: a creature's ai_level is the list membership.
+0x0064b810,replaced,The hostility rows: World::hostile keyed by the group pair.
+0x0064b830,replaced,The hostility rows: World::hostile keyed by the group pair.
+0x0064bf00,replaced,The hostility rows: World::hostile keyed by the group pair.
 0x0064c3c0,not-needed,GroupHostility::~GroupHostility: Constructor/destructor of an engine structure.
 0x0064c3f0,not-needed,ScreenFade::ScreenFade: Constructor/destructor of an engine structure.
 0x0064c540,not-needed,ScreenFade::Release: Constructor/destructor of an engine structure.
@@ -3229,8 +3274,12 @@ gog,decision,note
 0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
 0x0067a110,not-needed,AreaEntry::~AreaEntry: object construction or destruction plumbing; Rust values own their fields
 0x0067a260,replaced,"CCArea::ClearCreatureTreeRoot: combat/perception.rs rebuilds the creature trees every frame, so none is cleared by hand"
+0x0067a2d0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
+0x0067a2f0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
+0x0067a350,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a3b0,not-needed,EffectsHolder destructor: memory
 0x0067a560,replaced,"CResGFF::~CResGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
+0x0067a5c0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067a5e0,not-needed,CCArea::GetClassInfo: class registration (type information for the engine's casts)
 0x0067a690,replaced,CCTrigger::Create: area kinds come from DAOLib's reader (AreaTrigger kind) and world/area.rs add_trigger makes the object
 0x0067a850,not-needed,"Container12::Container12: Container, registry or hash helper; Rust's std collections replace it."
@@ -3240,6 +3289,7 @@ gog,decision,note
 0x0067b200,not-needed,"CCArea::UpdateLayout: calls ChunkManager::Update, the exterior chunk streaming Paragon does not have (a level loads whole)"
 0x0067b210,replaced,"CCArea::LoadStaticPhysicsFile: the level's collision comes from DAOLib's reader and the physics host (#306), not the .bin read at load"
 0x0067b4b0,replaced,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
+0x0067b830,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067c0d0,replaced,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
 0x0067c130,replaced,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
 0x0067c160,replaced,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
@@ -3257,11 +3307,13 @@ gog,decision,note
 0x0067da40,replaced,CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo) and audio/ambience.rs places it
 0x0067e0d0,replaced,CCArea::ReadAreaEffectList: DAOLib's reader gives the area's effects (world/area.rs) and the save's effect list is restored in save/savegame.rs
 0x0067e350,replaced,CCArea::SelectFrameBufferEffects: the area's colour grade is render/ (the vanilla path's grade); the 2 s blend between lists is the renderer's
+0x0067e3f0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067f180,replaced,"CCArea::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the area's script)"
 0x0067f290,replaced,"CCArea::LoadLayout: world/level.rs loads the level; the rim, the pathfind export and the physics are DAOLib's reads"
 0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
 0x0067f5c0,not-needed,CCArea::SetFocusObject: sets the render scene's focus object
 0x0067f5f0,replaced,CCArea::DestroyOwnedObjects: an area's owned objects are destroyed with it by World::destroy
+0x0067f960,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067f9e0,not-needed,CCArea::RegisterMessageHandlers: registers the area's message handlers (the engine's message dispatch is Bevy messages)
 0x0067fb20,replaced,CCArea::DestroyMobileObject: World::destroy removes the object from its area
 0x0067fb70,replaced,CCArea::RemoveFromStaticObjectList: World::destroy and the index filter over the objects (in_index)
@@ -3317,6 +3369,19 @@ gog,decision,note
 0x0069bd60,replaced,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0069bde0,replaced,"Gff4::BlockRef::GetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069be50,replaced,"Gff4::BlockRef::SetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0069d200,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069d2b0,replaced,The player's controlled creature: party::controlled over the selection.
+0x0069d380,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069d420,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069d430,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069d440,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069d450,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x0069d600,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069d770,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069d790,replaced,Templates read through the shim.
+0x0069dbb0,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x0069dda0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069e120,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0069e550,replaced,"SetLightSubsetIndex stores the index if the visual accepts it, on each position change; figure_light.rs queries the grid each frame (no cache)."
 0x0069f5c0,not-needed,SoundPlayParams::SoundPlayParams: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x0069f5e0,replaced,an emitter's position and its dirty flag: the sound's world position is the entity's Transform under Bevy's spatial audio (audio/creature_sound.rs)
@@ -3423,6 +3488,7 @@ gog,decision,note
 0x006eace0,replaced,"Gff4::Block::WriteUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x006f16c0,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006f1b90,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006f4150,replaced,Journal::AddCodexEntry: Codex::add_entry (world/codex.rs).
 0x006f4d90,replaced,"Convert::StringToUint16: String helper; Rust's str/String, parse and format replace it."
 0x006f4e40,replaced,"Convert::Uint16ToString: String helper; Rust's str/String, parse and format replace it."
 0x006fa660,replaced,CSAreaList::RestoreStateOnAreas: save/savegame.rs restores each area's objects as the save is read
@@ -3524,6 +3590,10 @@ gog,decision,note
 0x0075bd30,replaced,"LocalisedString::ReadGFF4: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0075be70,replaced,"LocalisedString::ReadGFF4: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0075c160,replaced,"Gff4::StructReader::GetLocalisedString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0075c250,replaced,Plot field getters: PlotData over the host's reading of the .plo.
+0x0075c430,replaced,Plot field getters: PlotData over the host's reading of the .plo.
+0x0075c980,replaced,Plot field getters: PlotData over the host's reading of the .plo.
+0x0075ca80,replaced,Plot field getters: PlotData over the host's reading of the .plo.
 0x0075d700,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00763650,replaced,"PlayerSteering::PlayerSteering: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x007641d0,not-needed,"ItemIteratorHandle::ItemIteratorHandle: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -3612,6 +3682,16 @@ gog,decision,note
 0x0079b310,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0079b840,not-needed,CCTrigger::DefineSaveStruct: declares the trigger's save struct
 0x0079ba40,not-needed,CCTrigger::RegisterSaveStruct: registers the trigger's save struct
+0x0079bdf0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079be40,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079bed0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079bf10,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079bf60,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079c000,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079c0c0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079c140,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079c1b0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
+0x0079c1f0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
 0x0079d360,not-needed,LoadVFXTask::LoadVFXTask: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x0079d530,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0079d560,not-needed,"LoadVFXTask::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
@@ -3661,7 +3741,31 @@ gog,decision,note
 0x007a0d30,replaced,SEffectsHolder::RemoveDeathEffects: remove_death_effects in crates/core/src/combat.rs
 0x007a0dc0,replaced,"EffectsHolder::RemoveSyncEffects: Functions::remove_sync_effects in crates/core/src/effects/holder.rs, called where the exe calls it"
 0x007a1800,replaced,"SEffectsHolder::UpdateEffects calls EffectsManager::Update: expire_effects in crates/core/src/effects.rs, each frame"
+0x007a1e70,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
+0x007a1f10,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
+0x007a1fc0,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
+0x007a2080,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
+0x007a25c0,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
+0x007a2650,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
+0x007a2990,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
+0x007a2a50,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
+0x007a48b0,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
+0x007a49e0,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
+0x007a4af0,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
+0x007a67c0,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
+0x007a68f0,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
+0x007a6c10,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
+0x007aab60,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
+0x007ab830,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
+0x007ab8b0,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
+0x007ab8d0,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
+0x007ad880,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x007ad9b0,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x007adf40,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x007af0a0,replaced,"ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007af190,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x007af420,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x007af850,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x007b1730,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x007b1740,replaced,"CharGen::PreloadRims: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x007b17e0,replaced,"CharGen::WaitForRims: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."

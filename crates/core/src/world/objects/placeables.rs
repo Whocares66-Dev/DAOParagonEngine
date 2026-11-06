@@ -91,3 +91,321 @@ pub fn placeable_animation_done(world: &mut crate::world::World, data: Option<&d
         }
     }
 }
+
+/// The constructor's defaults a placeable's state starts from (`CCPlaceable::InitFields` 0x0074EA90): AutoRemoveKey (+0x5E8) 1
+/// and PickLock (+0x5E0) 10, which its template or the scripts then replace. (InitFields also sets TrapDisarmable, TrapDetectable,
+/// TrapOneShot and the bytes +0x610, +0x618, +0x61C to 1: nothing here reads those yet.)
+pub(crate) fn init_fields(state: &mut std::collections::HashMap<&'static str, i32>) {
+    state.insert("auto_remove_key", 1);
+    state.insert("pick_lock_level", 10);
+}
+
+/// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field 0x40D9, non-zero as 1).
+pub const IS_BODY_BAG: &str = "is_body_bag";
+/// The angle a placeable is turning to (+0x6DC, `SetFacingAngle` 0x0074BB10), as the bits of the f32 (the state keeps ints).
+const TURN_TARGET: &str = "turn_target_bits";
+/// Whether it is turning (+0x6E0).
+const TURNING: &str = "turning";
+/// Its turn rate in degrees a second (+0x63C), as bits. The constructor's is 0 (`InitFields` 0x0074EA90 zeroes it): a placeable
+/// told to turn with none takes its angle at once.
+pub const TURN_RATE: &str = "turn_rate_bits";
+
+impl Functions<'_> {
+    /// `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below 1 a placeable with no items is made not interactive
+    /// (`SetObjectInteractive(0)`), and one whose type is removed when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken
+    /// out and its collision off, which the host reads from the health ([`crate::world::doors::patch_lost_dead`]); then the health is
+    /// stored. Anything not a placeable keeps the plain value.
+    pub(super) fn set_placeable_health(&mut self, o: u32, health: i32) {
+        let Some(p) = self.world.get_mut(o) else { return };
+        if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
+            p.state.insert("interactive", 0);
+        }
+        p.state.insert("health", health);
+    }
+
+    /// `CCPlaceable::OnItemAdded` (0x0074BE00): after `ItemPossessor::OnItemAdded` (0x00763390: the item's holder noted, INVENTORY_ADDED
+    /// raised, both the caller's `inventory_event`) the placeable is made interactive again (`SetObjectInteractive(1)`), so a
+    /// container that went quiet empty answers to a use once it holds something. Nothing for any other possessor.
+    pub(crate) fn placeable_item_added(&mut self, to: u32) {
+        // An absent flag already reads as interactive (world::interact::interactive), so only a set one is written over.
+        if let Some(flag) = self
+            .world
+            .get_mut(to)
+            .filter(|p| p.kind == ObjectType::Placeable)
+            .and_then(|p| p.state.get_mut("interactive"))
+        {
+            *flag = 1;
+        }
+    }
+}
+
+/// `CCPlaceable::IsInventoryEmpty` (0x006A4500): its item location holds no item.
+pub fn is_inventory_empty(p: &crate::world::Object) -> bool {
+    p.inventory.is_empty()
+}
+
+/// `CCPlaceable::ShouldShowInteractiveEffect` (0x0074E940): an interactive placeable that holds items and whose primary action
+/// (`GetAction(0)`, slot 0x100) is 3 or 0xB shows the interactive sparkle (`FinishLoad` 0x007528D0 adds it, or removes the innate
+/// effects, by this). Anything else does not.
+pub fn shows_interactive_effect(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    o: u32,
+) -> bool {
+    let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
+        return false;
+    };
+    p.state.get("interactive").copied().unwrap_or(1) != 0
+        && !is_inventory_empty(p)
+        && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
+}
+
+/// `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; [`placeable_turn`]
+/// does the turning each update.
+pub fn placeable_turn_to(world: &mut crate::world::World, o: u32, angle: f32) {
+    if let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) {
+        p.state.insert(TURN_TARGET, angle.to_bits() as i32);
+        p.state.insert(TURNING, 1);
+    }
+}
+
+/// `CCPlaceable::UpdateTurn` (0x0074CE50, run from its update): while turning, the angle left to the target, wrapped to
+/// -180..180, at or under 1e-6 or with no turn rate ends the turn on the target itself; else the placeable turns by the rate times
+/// `dt`, no further than that angle left, the nearer way. The facing is set (`SetOrientation`) on every update that is turning.
+pub fn placeable_turn(world: &mut crate::world::World, o: u32, dt: f32) {
+    let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
+        return;
+    };
+    if p.state.get(TURNING).copied().unwrap_or(0) == 0 {
+        return;
+    }
+    let target = f32::from_bits(p.state.get(TURN_TARGET).copied().unwrap_or(0) as u32);
+    let rate = f32::from_bits(p.state.get(TURN_RATE).copied().unwrap_or(0) as u32);
+    // Angle::Wrap(x, -180, 180): into [-180, 180).
+    let left = (target - p.facing + 180.0).rem_euclid(360.0) - 180.0;
+    let at = if left.abs() <= 1e-6 || rate <= 0.0 {
+        p.state.insert(TURNING, 0);
+        target
+    } else {
+        let step = (rate * dt).min(left.abs());
+        p.facing + step.copysign(left)
+    };
+    p.facing = at;
+}
+
+/// `CCPlaceable::GetNearestPointInList` (0x0074F650): of the model's use points (`CollectNodePoints` 0x00751EA0, the host's
+/// [`Data::use_points`](crate::world::game::Data::use_points)) the one nearest `from`; with none, the placeable's own place.
+pub fn nearest_use_point(placeable_at: [f32; 3], points: &[[f32; 3]], from: [f32; 3]) -> [f32; 3] {
+    points
+        .iter()
+        .copied()
+        .map(|p| (p, (0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f32>()))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(placeable_at, |(p, _)| p)
+}
+
+/// Where `CommandJumpToObject` (`CSSubActionHandler::JumpToObject` 0x007A3DC0, its placeable branch) puts a creature sent to a
+/// placeable, before the safe-location search, and the way it faces: the placeable's use point nearest the placeable's own place
+/// (its own place where its model has none), turned to face the placeable. The facing is a unit vector, zero where the point is the place.
+/// A host that jumps a creature to a placeable uses this where [`crate::jump_spot`] answers the placeable's own place.
+pub fn jump_point_of_placeable(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    target: u32,
+) -> Option<([f32; 3], [f32; 3])> {
+    let t = world.get(target).filter(|t| t.kind == ObjectType::Placeable)?;
+    let points = data.map(|d| d.use_points(target)).unwrap_or_default();
+    let spot = nearest_use_point(t.position, &points, t.position);
+    let d = [
+        t.position[0] - spot[0],
+        t.position[1] - spot[1],
+        t.position[2] - spot[2],
+    ];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let face = if len > 0.0 {
+        [d[0] / len, d[1] / len, d[2] / len]
+    } else {
+        [0.0; 3]
+    };
+    Some((spot, face))
+}
+
+/// `CCPlaceable::UpdateAILevel` (0x0074D840): a placeable that exists and whose model holder answers its slot 0x6C (`has_model`:
+/// INFERRED to be that the model is loaded) is at level 0, or 1 if it is alive and in the area the controlled creature is in; any
+/// other is -1.
+pub fn placeable_ai_level(has_model: bool, dead: bool, in_controlled_area: bool) -> i32 {
+    match (has_model, !dead && in_controlled_area) {
+        (false, _) => -1,
+        (true, false) => 0,
+        (true, true) => 1,
+    }
+}
+
+/// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the flag kept (+0x600). The visibility it also sets (`SetVisibilityTarget` and
+/// `SetVisibilityImmediate`, 0 for a flag and 1 without; each does nothing for an object whose byte +0x1C4 is 1) is the host's: the
+/// scene's fade (`GetFadeTargetAlpha`, `SetFade`) is not read.
+pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
+    if let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) {
+        p.state.insert(IS_BODY_BAG, flag);
+    }
+}
+
+/// `CCPlaceable::GetModelTopHeight` (0x0074CC80, stored at +0x6C8 as the model loads): how far above its place a placeable's model
+/// reaches. The `placeable_types` float (hash 0x0DD1F4C1) if the host has the model and the row gives a non-zero one; else the
+/// highest z of the model's bounding box corners minus the placeable's z; 0 with no model or no box.
+pub fn model_top_height(table: Option<f32>, bounds_top: Option<f32>, z: f32) -> f32 {
+    match (table, bounds_top) {
+        (Some(t), _) if t != 0.0 => t,
+        (_, Some(top)) => top - z,
+        _ => 0.0,
+    }
+}
+
+/// `CCPlaceable::Covers` (0x0074DC40): whether a point is over a placeable's walk patch for its current state. The patch's rectangle
+/// is its four corner cells (`corners`: cells (0,0), (0,rows-1), (cols-1,rows-1), (cols-1,0), as `Grid::CellPosition` gives them in
+/// the patch's own frame, INFERRED: that function is unread) grown by half a cell outward, turned by the facing (`Quaternion::FromTo`
+/// of +y to the facing) and moved to the placeable's place, then tested as a polygon in x and y (`Geometry::PointInPolygon2D`).
+/// A placeable with no patch for its state covers nothing.
+pub fn patch_covers(corners: &[[f32; 2]; 4], cell: f32, facing: [f32; 2], at: [f32; 2], point: [f32; 2]) -> bool {
+    let h = cell * 0.5;
+    let grow = [[-h, -h], [h, -h], [h, h], [-h, h]];
+    let poly: Vec<[f32; 2]> = (0..4)
+        .map(|i| {
+            let (x, y) = (corners[i][0] + grow[i][0], corners[i][1] + grow[i][1]);
+            // The rotation taking (0, 1) to the facing.
+            [
+                x * facing[1] + y * facing[0] + at[0],
+                -x * facing[0] + y * facing[1] + at[1],
+            ]
+        })
+        .collect();
+    crate::world::interact::inside(point, &poly)
+}
+
+#[cfg(test)]
+mod rules {
+    use super::*;
+    use crate::world::World;
+
+    fn placeable(w: &mut World) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3])
+    }
+
+    /// A container emptied and killed goes quiet, and answers to a use again once something is put in it (0x0074E8E0, 0x0074BE00).
+    #[test]
+    fn an_empty_dead_container_is_not_interactive_until_it_holds_something() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.set_placeable_health(p, 0);
+        assert_eq!(f.world.get(p).unwrap().state["interactive"], 0);
+        f.placeable_item_added(p);
+        assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
+        // With items, death leaves it usable.
+        f.world.get_mut(p).unwrap().inventory.push(99);
+        f.set_placeable_health(p, -3);
+        assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
+        assert_eq!(f.world.health_of(p), -3);
+    }
+
+    /// A placeable turns toward its target at its rate, the short way round, and never past it (0x0074CE50).
+    #[test]
+    fn a_turning_placeable_takes_the_short_way_and_stops_on_its_target() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        w.get_mut(p).unwrap().facing = 350.0;
+        w.get_mut(p).unwrap().state.insert(TURN_RATE, 90.0f32.to_bits() as i32);
+        placeable_turn_to(&mut w, p, 20.0);
+        placeable_turn(&mut w, p, 0.1);
+        assert!(
+            (w.get(p).unwrap().facing - 359.0).abs() < 1e-3,
+            "9 degrees the near way, across north"
+        );
+        for _ in 0..10 {
+            placeable_turn(&mut w, p, 0.1);
+        }
+        assert_eq!(w.get(p).unwrap().facing, 20.0);
+        assert_eq!(w.get(p).unwrap().state[TURNING], 0);
+    }
+
+    /// With no turn rate the placeable takes its angle at once (the rate is 0 from the constructor).
+    #[test]
+    fn a_placeable_with_no_turn_rate_takes_its_angle_at_once() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        placeable_turn_to(&mut w, p, 135.0);
+        placeable_turn(&mut w, p, 0.016);
+        assert_eq!(w.get(p).unwrap().facing, 135.0);
+    }
+
+    /// A creature jumped to a placeable lands at the use point nearest it, facing the placeable; with no points, at the placeable
+    /// (0x007A3DC0).
+    #[test]
+    fn a_jump_to_a_placeable_lands_at_its_nearest_use_point_facing_it() {
+        struct Points;
+        impl crate::world::game::Data for Points {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn use_points(&self, _: u32) -> Vec<[f32; 3]> {
+                vec![[5.0, 0.0, 0.0], [0.0, 2.0, 0.0]]
+            }
+        }
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let (spot, face) = jump_point_of_placeable(&w, Some(&Points), p).unwrap();
+        assert_eq!(spot, [0.0, 2.0, 0.0]);
+        assert_eq!(face, [0.0, -1.0, 0.0]);
+        let (spot, face) = jump_point_of_placeable(&w, None, p).unwrap();
+        assert_eq!((spot, face), ([0.0; 3], [0.0; 3]));
+    }
+
+    /// The interactive sparkle is for a usable container with something in it (0x0074E940).
+    #[test]
+    fn the_sparkle_needs_a_container_with_items() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        assert!(!shows_interactive_effect(&w, None, p), "no items");
+        w.get_mut(p).unwrap().inventory.push(1);
+        assert!(
+            !shows_interactive_effect(&w, None, p),
+            "no action row: the host's table says none"
+        );
+    }
+
+    #[test]
+    fn a_placeable_with_no_model_has_no_ai_level_and_a_live_one_in_the_controlled_area_has_one() {
+        assert_eq!(placeable_ai_level(false, false, true), -1);
+        assert_eq!(placeable_ai_level(true, false, true), 1);
+        assert_eq!(placeable_ai_level(true, true, true), 0);
+    }
+
+    /// A point is over a patch inside its margin and not beyond, whichever way the placeable faces (0x0074DC40).
+    #[test]
+    fn a_patch_covers_its_cells_and_their_margin_turned_with_the_placeable() {
+        // A 2 by 1 cell patch of 1 m cells: cell centres at x 0 and 1, y 0.
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 0.0], [0.0, 0.0]];
+        let up = [0.0, 1.0];
+        assert!(patch_covers(&corners, 1.0, up, [10.0, 10.0], [10.2, 10.1]));
+        assert!(!patch_covers(&corners, 1.0, up, [10.0, 10.0], [10.0, 10.8]));
+        // Turned to face +x, the long side lies along y.
+        let east = [1.0, 0.0];
+        assert!(patch_covers(&corners, 1.0, east, [10.0, 10.0], [10.0, 9.0]));
+        assert!(!patch_covers(&corners, 1.0, east, [10.0, 10.0], [11.2, 10.0]));
+    }
+
+    /// The type's own top height wins when it gives one; else the model's box top above the placeable (0x0074CC80).
+    #[test]
+    fn a_models_top_height_is_the_types_or_its_boxs_above_the_place() {
+        assert_eq!(model_top_height(Some(2.5), Some(9.0), 1.0), 2.5);
+        assert_eq!(model_top_height(Some(0.0), Some(9.0), 1.0), 8.0);
+        assert_eq!(model_top_height(None, None, 1.0), 0.0);
+    }
+}

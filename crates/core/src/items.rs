@@ -275,7 +275,9 @@ impl ItemData {
             material_progress: t.material_progress,
             stack: t.stack.max(1),
             owner: OBJECT_INVALID,
-            droppable: true,
+            // The template load reads Droppable with the default 0 (`CCItem::ReadFields` 0x007572D0 at its `Droppable` read, no
+            // `.uti` of the install holds the field): whatever makes an item says whether it is droppable.
+            droppable: false,
             stealable: false,
             indestructible: false,
             irremovable: false,
@@ -303,6 +305,19 @@ impl ItemData {
             runes: Vec::new(),
             reservations: Vec::new(),
         }
+    }
+}
+
+/// `CCItem::EventHandler` (0x00753B10), the item's own part of the engine's destroy event 0xB: a destroyable item that has a
+/// possessor is first taken from it (`ForScript_RemoveItem(item, -1)` 0x00762100: UNEQUIP where it was worn, INVENTORY_REMOVED
+/// to its holder), and only then does `CCObject::EventHandler` (0x00698A50) destroy it (`World::destroy_due`). The caller has
+/// made the destroyable test.
+pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
+    if world
+        .get(item)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Item)
+    {
+        crate::vm::functions::Functions::new(world).take_item(item);
     }
 }
 

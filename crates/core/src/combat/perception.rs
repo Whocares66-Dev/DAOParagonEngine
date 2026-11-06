@@ -378,7 +378,8 @@ fn put_pending(world: &mut World, perceiver: u32, other: u32) {
     }
 }
 
-/// Two groups' hostility changed (SetGroupHostility, 0x0064C060 and 0x006B8470: DAOLib
+/// Two groups' hostility changed (SetGroupHostility, 0x0064C060, then `AIMaster::RefreshPerceptionForGroupChange`
+/// 0x0064B750, which calls `CCCreature::QueuePerceivedOfGroup` 0x006B8470; DAOLib
 /// dev/script_commands/reaction.md): each creature in the controlled creature's area of one
 /// group queues those it perceives of the other, to announce them again at its next update.
 /// Creatures in other areas are not told.
@@ -386,6 +387,7 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
     let area = world.get(crate::party::controlled(world)).map(|o| o.area);
     let Some(area) = area else { return };
     let mut queued = Vec::new();
+    let mut cached = Vec::new();
     for id in world.ids() {
         let Some(o) = world
             .get(id)
@@ -405,16 +407,27 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
                 .filter(|&&p| group(world, p) == other)
                 .map(|&p| (id, p)),
         );
+        // The same visit ends (0x006B8470, QueuePerceivedOfGroup) by writing the cached IsHostile when the other group is
+        // the party's: the creature's hostility to it, its override counted.
+        if other == crate::party::PARTY_GROUP {
+            cached.push((id, crate::combat::hostile_to_group(world, other, id)));
+        }
     }
     for (perceiver, other) in queued {
         put_pending(world, perceiver, other);
+    }
+    for (id, hostile) in cached {
+        if let Some(o) = world.get_mut(id) {
+            o.state.insert(IS_HOSTILE, i32::from(hostile));
+        }
     }
 }
 
 /// The creature's cached IsHostile (+0x4E8, the attribute named u"IsHostile", 0x00B10298), as `CCCreature::OnGroupChanged`
 /// (0x006B8250, ID 14887) writes it: the party's group's hostility to the creature's own group, by the matrix as it is at that
-/// moment. Nothing else writes it: `SetGroupHostility` (0x0064C060) only has perception refreshed, so a hostility changed
-/// afterwards does not change a creature already grouped. `OnGroupChanged`'s callers are `SetGroupId` (vtable +0x170,
+/// moment. The other writer is the refresh of a group hostility change (`group_hostility_changed`): a creature of the
+/// controlled creature's area, in one of the two groups with the party's the other, takes the hostility to the party's
+/// group again (its override counted). Any other creature already grouped keeps what it had. `OnGroupChanged`'s callers are `SetGroupId` (vtable +0x170,
 /// 0x006B8450), `CCParty::Add` and the creature's load (`ReadFields` 0x006C0833, `RestoreState` 0x006A8B06): a host that
 /// gives a creature its group by a load calls this.
 pub fn cache_hostility(world: &mut World, creature: u32) {
@@ -1055,6 +1068,32 @@ mod tests {
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
         assert_eq!(call(&mut w, me, 466, &[I(2), I(2)]), [I(0)]);
+    }
+
+    /// A creature's hostility to a group (`IsCreatureHostileToGroup` 0x0064B9E0): never its own group's; the matrix, and a
+    /// reaction override, where it has one, replaces the matrix with its value. A hostility set with a value no hostility
+    /// equals (2) still refreshes the controlled area's cached IsHostile and perception (0x0064C060 tests the raw int).
+    #[test]
+    fn a_creature_is_hostile_to_a_group_by_its_override_or_the_matrix() {
+        let (mut w, _, me, other) = setup(2, [5.0, 0.0, 0.0]);
+        assert!(!crate::combat::hostile_to_group(&w, 2, other), "never its own group");
+        assert!(!crate::combat::hostile_to_group(&w, 0, other));
+        w.set_hostile(0, 2, true);
+        assert!(crate::combat::hostile_to_group(&w, 0, other));
+        call(&mut w, me, 471, &[O(other), I(0)]);
+        assert!(
+            !crate::combat::hostile_to_group(&w, 0, other),
+            "an override of 0 beats the matrix"
+        );
+        call(&mut w, me, 471, &[O(other), I(1)]);
+        w.set_hostile(0, 2, false);
+        assert!(
+            crate::combat::hostile_to_group(&w, 0, other),
+            "an override of 1 beats the matrix"
+        );
+        // The refresh of a change rewrites the cache, the override counted.
+        call(&mut w, me, 467, &[I(0), I(2), I(1)]);
+        assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1));
     }
 
     #[test]

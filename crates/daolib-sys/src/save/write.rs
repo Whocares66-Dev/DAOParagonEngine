@@ -558,6 +558,7 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
     (o.groups, o.group_count) = a.v(list);
     (o.active, o.active_count) = quests(a, &c.journal_active);
     (o.completed, o.completed_count) = quests(a, &c.journal_completed);
+    (o.bare, o.bare_count) = quests(a, &c.journal_bare);
     o.journal_marked = a.s(&c.journal_marked);
     let list = c
         .plot_destinations

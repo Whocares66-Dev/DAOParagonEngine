@@ -197,7 +197,7 @@ pub fn would_be_location(world: &World, o: u32, leader: u32) -> Option<[f32; 3]>
     }
 }
 
-/// The non-party followers (AddNonPartyFollower), those in the party left out.
+/// The non-party followers (AddNonPartyFollower; `CCParty::IsNonPartyFollower` 0x00631870), those in the party left out.
 fn non_party(world: &World) -> Vec<u32> {
     let party = members_in_order(world);
     world
@@ -229,7 +229,7 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
     Some(ground.and_then(|g| g(spot, l.position)).unwrap_or(spot))
 }
 
-/// Where `CommandJumpToObject(target)` puts `mover` before the safe-location search (0x007A3D?? to 0x006AA440, DAOLib
+/// `CSSubActionHandler::JumpToObject` (sub-action 32, 0x007A3C80), its creature branch: where `CommandJumpToObject(target)` puts `mover` before the safe-location search (0x007A3D?? to 0x006AA440, DAOLib
 /// dev/LOAD_EVENTS.md "Jumping to the leader mid-area", dev/PATHFINDING.md section 8B): a party member that is not the
 /// controlled creature, sent to the controlled creature, takes its slot of the arrival formation about it; any other
 /// creature target gives a random angle at both personal spaces' distance from it; a target that is not a creature,

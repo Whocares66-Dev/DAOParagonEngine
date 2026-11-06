@@ -1962,7 +1962,9 @@ fn the_conversation_globals_are_the_last_actions() {
 
 /// Dialogue mode deactivates the creatures that were hostile when they were grouped, and activates what it listed on leaving
 /// (`DeactivateHostiles` 0x0068F6B0, `ReactivateHostiles` 0x0068F7A0), whether or not one died meanwhile: the test is the
-/// cached IsHostile `OnGroupChanged` (0x006B8250) wrote, so a hostility set in the matrix after the grouping changes nothing.
+/// cached IsHostile `OnGroupChanged` (0x006B8250) wrote, so a hostility set in the matrix after the grouping changes
+/// nothing, unless the controlled creature's area holds the creature: the change's refresh (`QueuePerceivedOfGroup`
+/// 0x006B8470) writes the cache again there.
 /// A party member stays active, and the list is walked in the order the objects were registered.
 #[test]
 fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them() {
@@ -1980,9 +1982,14 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     let dead = creature(&mut world, "dead", 1);
     let friend = creature(&mut world, "friend", 2);
     let ally = creature(&mut world, "ally", 1);
-    // Grouped friendly (group 3), then made hostile in the matrix: the exe's cache does not follow.
+    // Grouped friendly (group 3), then made hostile in the matrix: the exe's cache does not follow, but for a creature
+    // of the controlled creature's area, whose cache the change refreshes.
     let later = creature(&mut world, "later", 3);
+    let far_area = world.add(ObjectType::Area, "far", "far", world.module(), [0.0; 3]);
+    let afar = creature(&mut world, "afar", 3);
+    world.get_mut(afar).unwrap().area = far_area;
     world.set_hostile(0, 3, true);
+    crate::combat::perception::group_hostility_changed(&mut world, 0, 3);
     world.set_dead_for_test(dead, true);
     world.get_mut(ally).unwrap().state.insert("follower_state", 1);
     world.set_game_mode(GameMode::Dialog, true);
@@ -1991,8 +1998,12 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     assert!(world.get(dead).unwrap().active, "a dead one is left alone");
     assert!(world.get(friend).unwrap().active);
     assert!(
-        world.get(later).unwrap().active,
-        "a hostility set after its grouping is not its cache"
+        world.get(afar).unwrap().active,
+        "a hostility set after its grouping is not the cache of a creature outside the controlled area"
+    );
+    assert!(
+        !world.get(later).unwrap().active,
+        "the refresh of a hostility change rewrites the cache of the controlled area's creatures"
     );
     assert!(world.get(ally).unwrap().active, "a party member stays active");
     world.set_dead_for_test(dying, true);

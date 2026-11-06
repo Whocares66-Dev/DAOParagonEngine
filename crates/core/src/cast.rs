@@ -190,6 +190,63 @@ pub fn conjure_loop_from(now: f32, seconds: f32, start: Option<f32>, looped: boo
     }
 }
 
+/// The sub-action types whose step keeps the creature's progress bar (`CSSubActionHandler`'s list at +0x50, filled by `Initialize`
+/// 0x007AB8D0 with the one value 7): the conjure.
+const PROGRESS_KINDS: [u32; 1] = [crate::commands::SUBACTION_CONJURE];
+
+/// A creature's sub-action progress (`SubActionProgress`, a `ClampedUnitFloat`: the kind of sub-action it shows, its value in
+/// [0, 1] and the byte at +0x14 that says a different one holds it; `CCCreature::GetOrCreateSubActionProgress` 0x006AB440).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SubActionProgress {
+    pub kind: u32,
+    pub value: f32,
+    pub held: bool,
+}
+
+impl SubActionProgress {
+    /// `ClampedUnitFloat::SetValue`: any value but 0 and 1 clears the held byte; the value is clamped to [0, 1].
+    pub fn set(&mut self, value: f32) {
+        if value != 0.0 && value != 1.0 {
+            self.held = false;
+        }
+        self.value = value.clamp(0.0, 1.0);
+    }
+
+    /// `CSSubActionHandler::Execute` (0x007A7300) before a step, on the step that has spent no time: the bar is taken for this
+    /// kind when it has none, is empty or full, or the kind is one that keeps a bar (starting empty); otherwise the other kind
+    /// holds it. The comparison constants 0x00B190A4 and 0x00ADDC94 are 0.0 and 1.0.
+    pub fn begin(&mut self, kind: u32, time_spent: i32) {
+        if time_spent != 0 {
+            return;
+        }
+        if self.kind == 0 || self.value == 0.0 || self.value == 1.0 || PROGRESS_KINDS.contains(&kind) {
+            self.kind = kind;
+            self.set(0.0);
+        } else {
+            self.held = true;
+        }
+    }
+
+    /// `Execute` after a step, for the kinds that keep a bar: `CSSubActionHandler::StoreProgress` (0x007A3130), the sub-action's
+    /// own progress (`SubAction::GetProgress` 0x00742160: time spent over its length, 1 for an untimed one) while it goes on
+    /// (result 0), full when done (1), empty on any failure.
+    pub fn end(&mut self, kind: u32, spent_ms: i32, length_ms: i32, result: i32) {
+        if !PROGRESS_KINDS.contains(&kind) {
+            return;
+        }
+        let own = if length_ms > 0 {
+            spent_ms as f32 / length_ms as f32
+        } else {
+            1.0
+        };
+        self.set(match result {
+            0 => own,
+            1 => 1.0,
+            _ => 0.0,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +353,24 @@ mod tests {
         // Nothing read: half the cast.
         let unread = cast_impacts(None, false, [None; 3], now, 2.0);
         assert_eq!(unread.times(), [now + 2.0 * IMPACT_AT]);
+    }
+
+    /// A conjure's bar fills with its time and ends full on success, empty on failure; another sub-action does not take a bar that is
+    /// partway (0x007A7300, 0x007A3130).
+    #[test]
+    fn a_conjures_bar_follows_its_step_and_a_partway_bar_is_not_taken() {
+        let mut bar = SubActionProgress::default();
+        bar.begin(crate::commands::SUBACTION_CONJURE, 0);
+        bar.end(crate::commands::SUBACTION_CONJURE, 500, 1000, 0);
+        assert_eq!(bar.value, 0.5);
+        bar.begin(crate::commands::SUBACTION_ANIMATION, 0);
+        assert!(
+            bar.held && bar.kind == crate::commands::SUBACTION_CONJURE,
+            "an animation does not take a partway bar"
+        );
+        bar.end(crate::commands::SUBACTION_CONJURE, 1000, 1000, 1);
+        assert_eq!(bar.value, 1.0);
+        bar.end(crate::commands::SUBACTION_CONJURE, 0, 1000, -1);
+        assert_eq!(bar.value, 0.0);
     }
 }

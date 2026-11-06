@@ -1,0 +1,113 @@
+//! The party's names, which the dialogue's tokens and the interface's tree read: the hero's first and last name and the
+//! dog's (`CCParty` +0x454, +0x470, +0x48C; `GetFirstNameString` 0x0062ECA0, `GetLastNameString` 0x0062ECB0,
+//! `GetFullNameString` 0x0062ECC0, `GetDogNameString` 0x0062ED50), set by `CCParty::SetHero` (0x00630240).
+
+use crate::world::World;
+use crate::world::game::Data;
+
+/// The talk-table id of the table `background_defaults` (the scripts' 1001, DAOLib dev/script_commands/item_prop.md,
+/// `GetBackgroundDefaultsIndex`) and the hashed column `SetHero` reads the dog's name from.
+pub const BACKGROUND_DEFAULTS: i32 = 1001;
+pub const DOG_NAME_COLUMN: i32 = 0x1873_D3E9;
+
+/// The party's names. The last name stays empty: nothing in `SetHero` sets it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PartyNames {
+    pub first: String,
+    pub last: String,
+    pub dog: String,
+}
+
+impl PartyNames {
+    /// First, a space, last (0x0062ECC0; the separator is the one wide space at 0x00AF0CA4): a hero named alone has a
+    /// trailing space, as the exe's has.
+    pub fn full(&self) -> String {
+        format!("{} {}", self.first, self.last)
+    }
+}
+
+/// `GetBackgroundDefaultsIndex` (0x0071BE90, DAOLib dev/script_commands/item_prop.md): race x 1000 + class x 100 +
+/// background, the race the creature's racial type, the class property 27 and the background property 37 (their base
+/// values, truncated). INFERRED: that the background's value is the base one (the class's is, 0x0071B010; the
+/// background's getter 0x0071AFB0 was not compared slot by slot).
+pub fn background_defaults_index(world: &World, o: u32) -> i32 {
+    let Some(c) = world.get(o) else { return -1 };
+    let property = |id: i32| {
+        c.properties
+            .get(&(id, crate::world::properties::BASE))
+            .copied()
+            .unwrap_or(0.0) as i32
+    };
+    c.state.get("race").copied().unwrap_or(0) * 1000 + property(27) * 100 + property(37)
+}
+
+/// `CCParty::SetHero` (0x00630240): the first name becomes the hero's name; and, if the hero has stats, the row of
+/// `background_defaults` its background index names gives the dog's name (a talk-table id in the hashed column), kept
+/// where the row or the text is not found. A hero without stats looks row 0 up. The party's hero attribute (+0x1F8)
+/// the exe also sets is [`World::hero`] here. No creature: nothing.
+pub fn set_hero(world: &mut World, data: Option<&dyn Data>, hero: u32) {
+    let Some(h) = world.get(hero) else { return };
+    let first = h.strings.get("name").cloned().unwrap_or_default();
+    let row = if h.properties.is_empty() {
+        0
+    } else {
+        background_defaults_index(world, hero)
+    };
+    let dog = data
+        .and_then(|d| {
+            let text = d.m2da_int_hashed(BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, row)?;
+            d.string(text)
+        })
+        .filter(|t| !t.is_empty());
+    let names = &mut world.party_state.names;
+    names.first = first;
+    if let Some(dog) = dog {
+        names.dog = dog;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Table;
+    impl Data for Table {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
+            (table == BACKGROUND_DEFAULTS && column == DOG_NAME_COLUMN && row == 2_301).then_some(77)
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            (id == 77).then(|| "Barkspawn".to_string())
+        }
+    }
+
+    /// The dog is named by the hero's race, class and background, and the hero's own name is the party's first name; a
+    /// hero whose row names no dog leaves the dog it had (`SetHero` 0x00630240).
+    #[test]
+    fn the_dog_is_named_by_the_heros_background_and_kept_when_the_table_has_none() {
+        let mut w = World::default();
+        let hero = w.hero();
+        {
+            let h = w.get_mut(hero).unwrap();
+            h.strings.insert("name", "Aldric".to_string());
+            h.state.insert("race", 2);
+            h.properties.insert((27, crate::world::properties::BASE), 3.0);
+            h.properties.insert((37, crate::world::properties::BASE), 1.0);
+        }
+        assert_eq!(background_defaults_index(&w, hero), 2_301);
+        set_hero(&mut w, Some(&Table), hero);
+        assert_eq!(w.party_state.names.full(), "Aldric ");
+        assert_eq!(w.party_state.names.dog, "Barkspawn");
+        w.get_mut(hero).unwrap().state.insert("race", 3);
+        set_hero(&mut w, Some(&Table), hero);
+        assert_eq!(w.party_state.names.dog, "Barkspawn");
+    }
+}

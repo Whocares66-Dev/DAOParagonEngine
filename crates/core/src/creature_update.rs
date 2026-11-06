@@ -56,7 +56,7 @@ fn state(world: &World, id: u32, key: &str) -> i32 {
 }
 
 /// Queues an event through `AIMaster::AddEventDeltaTime` (0x0064ACE0) with no delay, the creature its creator and target.
-fn raise(world: &mut World, creature: u32, kind: i32, floats: Vec<f32>) {
+pub(crate) fn raise(world: &mut World, creature: u32, kind: i32, floats: Vec<f32>) {
     let mut event = EventData::new(kind);
     event.creator = creature;
     event.target = creature;

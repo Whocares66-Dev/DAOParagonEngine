@@ -46,9 +46,15 @@ pub fn refresh(world: Res<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>
 /// `Tutorials.ConsumeTutorial <0 | 1>`: the head or the whole list, as the engine's handler (0x00693630); the tree's copy
 /// follows on the next refresh.
 pub fn consume(world: &mut ScriptWorld, mode: i32) {
-    world
-        .0
-        .interface
-        .tutorials
-        .consume(paragon_core::tutorials::Consume::of(mode));
+    consume_what(world, paragon_core::tutorials::Consume::of(mode));
+}
+
+/// `ConsumeTutorial` in the game mode of now: an emptied list that this control paused unpauses the game in explore or combat
+/// alone (`TutorialControl::consume_in`); scripting.rs's `tutorial_pause` does the unpause.
+pub fn consume_what(world: &mut ScriptWorld, what: paragon_core::tutorials::Consume) {
+    let mode = world.0.interface.game_mode;
+    let control = &mut world.0.interface.tutorials;
+    if control.consume_in(what, mode) {
+        control.unpause = true;
+    }
 }

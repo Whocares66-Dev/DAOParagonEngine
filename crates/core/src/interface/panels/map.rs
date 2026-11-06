@@ -203,18 +203,27 @@ pub struct WorldMapView {
     pub after: Vec<(f32, f32)>,
 }
 
-/// The creatures the maps list, as `CCParty::UpdateHostileIndicators` (0x00633E10) builds them: the active party but
-/// the controlled creature, then each member's perceived creatures that are hostile to that member, once each, then the
-/// party's tracked set (party +0x418, Survival's: every entry not yet listed, hostile or not, in the set's id order,
-/// 0x00634076), then the controlled creature last (`GUIMap::OnShow` 0x0072F410 appends it as that function does). A creature no member
-/// perceives is not listed, hostile or not: a sleeper out of sight shows no dot. The `+0xCB4` byte that also lists a
-/// perceived creature (`GetMinimapFlags` 0x006A4270 reads it as flag 4) is INFERRED unset: nothing here sets it.
+/// The creatures the maps list, as `CCParty::UpdateHostileIndicators` (0x00633E10) builds them: walking the active party
+/// in its order, each member that exists and is not the controlled creature (`CCCreature::IsControlled` 0x006A7D30) is
+/// listed (no test for a repeat), then each creature that member perceives (`ForScript_GetPerceivedCreatureList` 0x006B3330
+/// with the filter 0), once each, when it is hostile to that member (`IsHostileTo` 0x006A2B80) or has been shown as an ally
+/// on the map (creature +0xCB4, the script `ShowAsAllyOnMap`, 364; `GetMinimapFlags` 0x006A4270 reads it as flag 4); then
+/// the party's tracked set (party +0x418, Survival's: every entry not yet listed, hostile or not, in the set's id order,
+/// 0x00634076), then the controlled creature last (`GUIMap::OnShow` 0x0072F410 appends it as that function does, and the
+/// exe's own call hands the GUI a list of the controlled id alone). A creature no member perceives is not listed, hostile or
+/// not: a sleeper out of sight shows no dot.
 pub fn map_creatures(w: &crate::World, members: &[u32], controlled: u32) -> Vec<u32> {
-    let mut list: Vec<u32> = members.iter().copied().filter(|&m| m != controlled).collect();
+    let mut list: Vec<u32> = Vec::new();
     for &m in members {
         let Some(p) = w.get(m) else { continue };
+        if m != controlled {
+            list.push(m);
+        }
         for &c in &p.creature.perceived {
-            if crate::hostile_to(w, m, c) && !list.contains(&c) {
+            let ally = w
+                .get(c)
+                .is_some_and(|c| c.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0));
+            if (crate::hostile_to(w, m, c) || ally) && !list.contains(&c) {
                 list.push(c);
             }
         }
@@ -281,6 +290,24 @@ mod creature_list_tests {
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
         w.get_mut(hero).unwrap().creature.perceived.push(foe);
         assert_eq!(map_creatures(&w, &[hero], hero), [foe, hero]);
+    }
+
+    /// A member's listing comes before the creatures it perceives, and a creature a script showed as an ally on the map is
+    /// listed though it is not hostile (`ShowAsAllyOnMap` 364 sets +0xCB4; 0x00633FC5).
+    #[test]
+    fn each_member_is_followed_by_what_it_perceives_and_an_ally_flag_lists_a_friend() {
+        use crate::vm::value::Value;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        let b = w.add(ObjectType::Creature, "b", "b", area, [0.0; 3]);
+        let foe = w.add(ObjectType::Creature, "f", "f", area, [10.0, 0.0, 0.0]);
+        let friend = w.add(ObjectType::Creature, "g", "g", area, [10.0, 0.0, 0.0]);
+        w.get_mut(foe).unwrap().state.insert("group", 1);
+        w.get_mut(hero).unwrap().creature.perceived = vec![foe, friend];
+        assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
+        crate::combat::tests::call(&mut w, hero, 364, &[Value::Object(friend), Value::Int(1)]);
+        assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, friend, b]);
     }
 
     /// What the party's Survival tracks is listed though no member perceives it, after the perceived hostiles and before

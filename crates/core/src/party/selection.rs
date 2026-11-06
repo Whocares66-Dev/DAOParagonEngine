@@ -1,0 +1,338 @@
+//! The party's selection as a set, and the party's lists the exe keeps beside it: the box select's replacement of the
+//! whole selection (`CCParty::SetSelection(list)` 0x00635630), the append (0x006355A0), select-all-controllable
+//! (0x00635860), the selection less the creatures under a set of effect flags (0x006360C0), the rooms the active
+//! members stand in (0x00635FD0, 0x00637460), the party picker's entries (0x00638580) and the controlled creature's area
+//! (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320). The single-creature entry (0x006368F0), the click's select and
+//! the cycling are in `party.rs`.
+//!
+//! The exe keeps the selection twice (+0x184 the ids, +0x194 the creatures) and keeps them in step with
+//! `RebuildSelectionIds` (0x00634260), `RebuildSelectedCreatures` (0x00635B40), `FillSelectedCreatures` (0x00635A90) and
+//! `VectorUniqueDifference` (0x006353D0); here the selection is one list of ids ([`crate::party::selection`] drops
+//! the ones that no longer exist), so those four have nothing left to do.
+
+use super::{is_creature, members_in_order, selectable};
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::World;
+use crate::world::game::Data;
+
+/// The selection replaced by `ids` (`CCParty::SetSelection(list, clearFirst)` 0x00635630, the box select's release; its
+/// caller keeps the order of the list). Nothing happens, and false, for an empty list or when any id has no creature
+/// (checked before anything is touched). With `clear_first` the old selection is dropped; either way each id is
+/// appended once, in the list's order. No control change is made beyond what the list's first entry means:
+/// control is the selection's first (the observer 0x00637220), and no ON_SELECT is raised.
+pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> bool {
+    if ids.is_empty() || ids.iter().any(|&o| !is_creature(world, o)) {
+        return false;
+    }
+    let old = super::controlled(world);
+    if clear_first {
+        world.party_state.selection.clear();
+    }
+    for &o in ids {
+        if !world.party_state.selection.contains(&o) {
+            world.party_state.selection.push(o);
+        }
+    }
+    let new = super::controlled(world);
+    if new != old {
+        super::update_ai_level(world, old);
+        super::update_ai_level(world, new);
+    }
+    true
+}
+
+/// One creature appended to the selection unless it is there (`CCParty::AppendToSelection` 0x006355A0): false for an id
+/// with no creature. Control stays with the first selected.
+pub fn append_to_selection(world: &mut World, o: u32) -> bool {
+    if !is_creature(world, o) {
+        return false;
+    }
+    if !world.party_state.selection.contains(&o) {
+        world.party_state.selection.push(o);
+    }
+    true
+}
+
+/// Every controllable, living member of the active party not yet selected appended, in the party's order
+/// (`CCParty::SelectAllControllable` 0x00635860: the active list +0x234, a creature with +0x7F9 set and slot +0x1D0 = 0).
+pub fn select_all_controllable(world: &mut World) {
+    for o in members_in_order(world) {
+        if !world.party_state.selection.contains(&o) && selectable(world, o) {
+            append_to_selection(world, o);
+        }
+    }
+}
+
+/// The selected creatures whose effect flags do not meet `mask` (`CCParty::GetSelectionFiltered` 0x006360C0 over
+/// +0x194; `EffectsHolder::GetEffectsFlags` 0x00A64740): the movers of a group order (mask 0x81) and the primary click's
+/// (0x80).
+pub fn selection_filtered(world: &World, data: Option<&dyn Data>, mask: i32) -> Vec<u32> {
+    super::selection(world)
+        .into_iter()
+        .filter(|&o| crate::effects::effects_flags(world, data, o) & mask == 0)
+        .collect()
+}
+
+/// The rooms the active members stand in, each once and none of -1 (`CCParty::GatherMemberRooms` 0x00635FD0; with its
+/// flag the exe first refreshes each member's room, the host's to do before asking). The room of an object is the
+/// host's ([`Data::object_rooms`]); the member's own is the first it answers.
+pub fn member_rooms(world: &World, data: &dyn Data) -> Vec<i32> {
+    let mut rooms = Vec::new();
+    for o in members_in_order(world) {
+        if let Some(room) = data.object_rooms(world, o).first().copied().filter(|&r| r != -1)
+            && !rooms.contains(&room)
+        {
+            rooms.push(room);
+        }
+    }
+    rooms
+}
+
+/// Whether an object is in a room an active member stands in (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
+/// (+0x150) is one of theirs, or the object its slot 0x24 answers has either of its two rooms (+0x6A8, +0x6AC) among
+/// them. INFERRED: what slot 0x24's object is (not read); [`Data::object_rooms`] answers the object's own room first and
+/// those two after it.
+pub fn is_object_in_member_room(world: &World, data: &dyn Data, o: u32) -> bool {
+    let rooms = member_rooms(world, data);
+    data.object_rooms(world, o).iter().any(|r| rooms.contains(r))
+}
+
+/// The area the player's controlled creature is in (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320, creature
+/// +0x254), OBJECT_INVALID (-1) where none is controlled.
+pub fn controlled_area(world: &World) -> u32 {
+    world.get(super::controlled(world)).map_or(OBJECT_INVALID, |c| c.area)
+}
+
+/// One row of the party picker's list (`PartyPickerEntry`, 0xE4 bytes): the creature (-1 for an empty seat), its tag,
+/// its follower state (the hero's 7, an empty seat's 0).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickerEntry {
+    pub creature: u32,
+    pub tag: String,
+    pub state: i32,
+}
+
+/// The party picker's list (`CCParty::BuildPartyPickerList` 0x00638580): the hero first (state 7, LOCKED_ACTIVE), then for
+/// each tag the module's picker table names, in its order, the entry of every pool member whose tag it is with that
+/// member's follower state, or, if no pool member has it, an empty seat (creature -1, state 0). The table's tags (the
+/// module's `PartyPicker` table, column 2) are the caller's.
+pub fn party_picker_entries(world: &World, tags: &[String]) -> Vec<PickerEntry> {
+    let mut entries = Vec::new();
+    let hero = world.hero();
+    if let Some(h) = world.get(hero) {
+        entries.push(PickerEntry {
+            creature: hero,
+            tag: h.tag.clone(),
+            state: super::LOCKED_ACTIVE,
+        });
+    }
+    let pool = super::pool(world);
+    for tag in tags {
+        let mut found = false;
+        for &o in &pool {
+            if let Some(c) = world.get(o).filter(|c| c.tag == *tag) {
+                found = true;
+                entries.push(PickerEntry {
+                    creature: o,
+                    tag: c.tag.clone(),
+                    state: super::follower_state(world, o),
+                });
+            }
+        }
+        if !found {
+            entries.push(PickerEntry {
+                creature: OBJECT_INVALID,
+                tag: tag.clone(),
+                state: 0,
+            });
+        }
+    }
+    entries
+}
+
+/// Where a stored item came from (`PartyStoredItem`; the save's PTIT: owner, slot, weapon set), to be put back there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StoredItem {
+    pub owner: u32,
+    pub slot: u32,
+    pub weapon_set: u32,
+}
+
+/// An item forgotten by the party (`CCParty::ForgetStoredItem` 0x00636250): its entry in the stored-items map erased if
+/// it has one.
+pub fn forget_stored_item(world: &mut World, item: u32) {
+    world.party_state.stored_items.remove(&item);
+}
+
+/// script.ldf's `EVENT_TYPE_ENTER` and `EVENT_TYPE_DEATH`.
+const ENTER: i32 = 8;
+const DEATH: i32 = 4;
+
+/// `CCPlayer::RaiseEntryEvents` (0x0069DA70), for the hero as a game's load or a new game places it: ENTER (8) to the
+/// module, from the creature, unless the module has the event disabled (`CCModule::IsEventEnabled`), and the engine's own
+/// DEATH (4) to the controlled creature when the creature is already dead and has its DEATH enabled (DAOLib dev/COMBAT.md
+/// :304). Both are queued, delivered with the next events (`AIMaster::AddEventDeltaTime`, delta 10). The area's ENTER is
+/// the area's (`CCArea::AddObject` 0x0068BF90), not this function's.
+pub fn raise_entry_events(world: &mut World, creature: u32) {
+    let at = world.now;
+    let module = world.module();
+    if world.get(module).is_some_and(|m| !m.disabled_events.contains(&ENTER)) {
+        let mut event = crate::vm::events::EventData::new(ENTER);
+        event.creator = creature;
+        event.target = module;
+        world.queue(crate::vm::events::Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+    if world.creature_dead(creature) && world.get(creature).is_some_and(|c| !c.disabled_events.contains(&DEATH)) {
+        let mut event = crate::vm::events::EventData::new(DEATH);
+        event.target = super::controlled(world);
+        world.queue(crate::vm::events::Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+}
+
+/// script.ldf's `EVENT_TYPE_PARTY_MONEY_CHANGED`: module_core.nss tracks the new money value (`STATS_HandleMaxMoney`,
+/// `STATS_TrackMoneySpent`) from the event's integer 0.
+pub const PARTY_MONEY_CHANGED: i32 = 99;
+
+/// The money part of `CCParty::UpdateMemberGuiStats` (0x0062FD60, the GUI's per-member refresh): when the party's purse
+/// (the party `Inventory`'s +0x28 attribute) has changed since the last pass, `EVENT_TYPE_PARTY_MONEY_CHANGED` (99) is
+/// queued to the module with the purse as its integer 0, once however many members the pass walks (the exe's `bVar2`).
+/// Returns whether it was queued. INFERRED: the exe tests a dirty byte (+0x5C of the attribute) that a write sets, so it
+/// fires on a write of the same value too, and the value read is the attribute record's +0x90, taken to be the purse;
+/// here a changed purse stands for the write, and the first pass only records it. The host calls this where the exe's
+/// pass runs (the party's GUI refresh).
+pub fn announce_money(world: &mut World) -> bool {
+    let money = world.money(world.party());
+    let Some(seen) = world.party_state.money_announced.replace(money) else {
+        return false;
+    };
+    if seen == money {
+        return false;
+    }
+    let module = world.module();
+    let mut event = crate::vm::events::EventData::new(PARTY_MONEY_CHANGED);
+    event.creator = module;
+    event.target = module;
+    event.ints = vec![money];
+    let at = world.now;
+    world.queue(crate::vm::events::Queued {
+        at,
+        event,
+        script: None,
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::ObjectType;
+
+    fn party_of_three() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
+        super::super::set_follower_state(&mut w, a, super::super::ACTIVE);
+        super::super::set_follower_state(&mut w, b, super::super::ACTIVE);
+        (w, hero, a, b)
+    }
+
+    /// A box select replaces the whole selection in the order given, and a list naming something that is no creature
+    /// changes nothing (0x00635630 checks every id before it touches the lists).
+    #[test]
+    fn a_box_select_replaces_the_selection_whole_or_not_at_all() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[b, a, b], true));
+        assert_eq!(super::super::selection(&w), [b, a]);
+        assert_eq!(super::super::controlled(&w), b);
+        assert!(!set_selection_list(&mut w, &[hero, 0x7fff_0000], true));
+        assert!(!set_selection_list(&mut w, &[], true));
+        assert_eq!(super::super::selection(&w), [b, a]);
+    }
+
+    /// Select all adds the members that can be controlled and are alive, once each, and leaves control where it was.
+    #[test]
+    fn select_all_controllable_skips_the_uncontrollable_and_the_selected() {
+        let (mut w, hero, a, b) = party_of_three();
+        w.get_mut(a).unwrap().state.insert("controllable", 0);
+        select_all_controllable(&mut w);
+        assert_eq!(super::super::selection(&w), [hero, b]);
+        select_all_controllable(&mut w);
+        assert_eq!(super::super::selection(&w), [hero, b]);
+        assert_eq!(controlled_area(&w), w.get(hero).unwrap().area);
+    }
+
+    /// A change of the party's money tells the module's scripts once, with the new amount (they track the most held and
+    /// the money spent); a pass with no change tells nothing (0x0062FD60).
+    #[test]
+    fn a_changed_purse_is_announced_to_the_module_once() {
+        let (mut w, _, _, _) = party_of_three();
+        assert!(!announce_money(&mut w));
+        let party = w.party();
+        w.set_money(party, 250);
+        assert!(announce_money(&mut w));
+        assert!(!announce_money(&mut w));
+        let module = w.module();
+        let (to, q) = w.next_due_to().unwrap();
+        assert_eq!(
+            (to, q.event.kind, q.event.ints.clone()),
+            (module, PARTY_MONEY_CHANGED, vec![250])
+        );
+    }
+
+    /// A creature entering the module tells the module (unless it turned the event off), and one that enters dead is told
+    /// of its death: the scripts that run on a dead hero's load depend on it (0x0069DA70).
+    #[test]
+    fn a_dead_creature_entering_the_module_is_told_of_its_death() {
+        let (mut w, hero, _, _) = party_of_three();
+        raise_entry_events(&mut w, hero);
+        let module = w.module();
+        let (to, q) = w.next_due_to().unwrap();
+        assert_eq!((to, q.event.kind, q.event.creator), (module, ENTER, hero));
+        assert!(w.next_due_to().is_none());
+        w.get_mut(module).unwrap().disabled_events.insert(ENTER);
+        w.set_dead_for_test(hero, true);
+        raise_entry_events(&mut w, hero);
+        let (to, q) = w.next_due_to().unwrap();
+        assert_eq!((to, q.event.kind), (hero, DEATH));
+    }
+
+    /// A forgotten item is no longer stored; one never stored changes nothing (0x00636250).
+    #[test]
+    fn a_forgotten_item_is_no_longer_stored() {
+        let (mut w, _, a, _) = party_of_three();
+        w.party_state.stored_items.insert(
+            5,
+            StoredItem {
+                owner: a,
+                slot: 1,
+                weapon_set: 0,
+            },
+        );
+        forget_stored_item(&mut w, 9);
+        assert_eq!(w.party_state.stored_items.len(), 1);
+        forget_stored_item(&mut w, 5);
+        assert!(w.party_state.stored_items.is_empty());
+    }
+
+    /// The picker lists the hero locked, then a seat per tag of the table: filled by a pool member with that tag, else empty.
+    #[test]
+    fn the_picker_fills_a_seat_from_the_pool_or_leaves_it_empty() {
+        let (w, hero, a, _) = party_of_three();
+        let tag_a = w.get(a).unwrap().tag.clone();
+        let rows = party_picker_entries(&w, &[tag_a.clone(), "nobody_here".into()]);
+        assert_eq!(rows[0].creature, hero);
+        assert_eq!(rows[0].state, super::super::LOCKED_ACTIVE);
+        assert_eq!((rows[1].creature, rows[1].state), (a, super::super::ACTIVE));
+        assert_eq!((rows[2].creature, rows[2].state), (OBJECT_INVALID, 0));
+    }
+}

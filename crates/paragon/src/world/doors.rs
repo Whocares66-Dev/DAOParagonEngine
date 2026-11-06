@@ -350,8 +350,8 @@ fn placeable_patches(
         let facing = Vec2::from_array(facing_direction(o.facing));
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
-        // A dead placeable of a type that stays has its patch taken out (SetCurrentHealth, health <= 0: ApplyWalkPatch
-        // flag 1, GOG 0x0074E640's removal), as an inactive one has.
+        // A dead placeable of a type removed when dead has its patch taken out (SetCurrentHealth 0x0074E8E0, health <= 0
+        // and IsRemovedWhenDead: ApplyWalkPatch 0x0074DBA0 flag 1), as an inactive one has; one of a type that stays keeps it.
         let dead = patch_lost_dead(o, || {
             install
                 .0
@@ -506,8 +506,8 @@ mod tests {
     use super::*;
     use crate::movement::walkgrid::{Mover, WalkGrid};
 
-    /// On the real grid: the Circle tower basement's shut door (#213), killed, leaves the grid; detected as a trap, its
-    /// cells are counted, and undetected they are not.
+    /// On the real grid: the Circle tower basement's shut door (#213), killed, leaves the grid where its type is removed when
+    /// dead; detected as a trap, its cells are counted, and undetected they are not.
     #[test]
     fn a_killed_door_leaves_the_grid_and_a_detected_trap_is_counted() {
         let Some((mut app, _bare, _)) = area_on_grid("bhm700ar_tower_basement") else {
@@ -543,19 +543,17 @@ mod tests {
         assert!(grid(&app).trap_count(id).is_some());
         set(&mut app, "trap_detected", 0);
         assert!(grid(&app).trap_count(id).is_none());
-        // Dead and staying: the patch is out.
+        // Dead: the patch is out where the type is removed when dead (SetCurrentHealth 0x0074E8E0 over IsRemovedWhenDead),
+        // kept where it stays.
         let appearance = app.world().resource::<ScriptWorld>().0.get(id).unwrap().appearance;
         let install = app.world().resource::<crate::world::level::Install>().0.clone();
-        if install
+        let removed = install
             .table_number("placeable_types.gda", appearance, "RemoveWhenDead")
-            .is_ok_and(|n| n != 0.0)
-        {
-            return;
-        }
+            .is_ok_and(|n| n != 0.0);
         assert!(grid(&app).placeable_stamp(id).is_some());
         set(&mut app, "max_health", 10);
         set(&mut app, "health", 0);
-        assert!(grid(&app).placeable_stamp(id).is_none());
+        assert_eq!(grid(&app).placeable_stamp(id).is_none(), removed);
     }
 
     /// Issue #80: Ishal's first floor with every placeable stamped as at the area's load. The doors on the way (ambush_door_02 at

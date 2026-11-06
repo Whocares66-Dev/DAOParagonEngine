@@ -24,6 +24,24 @@ pub struct PlotActions {
     pub table: Vec<(i32, i32)>,
     /// A saved set whose list is not yet built (the load calls SetPlotActionSet, 0x006FDCF0, needing the table).
     pub stale: bool,
+    /// The actions' cooldowns under way, by action id (`ArmyInfo` +0x9C, +0xA0, +0xB0 and +0xC0 to +0xE0).
+    pub cooldowns: HashMap<i32, Cooldown>,
+}
+
+/// An action's cooldown (`ScriptBackend::ForScript_SETPLOTACTIONCOOLDOWN` 0x006FCF40).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cooldown {
+    /// The seconds it was set to (+0x9C) and what is left (`CooldownTime`, +0xA0).
+    pub total: f32,
+    pub remaining: f32,
+    /// `CooldownPercent` (+0xB0): the part left, 1 when set.
+    pub percent: f32,
+    /// The event sent when it ends (+0xC0), who sends it (+0xC4, the script's caller) and who gets it (+0xC8), and the script
+    /// the event runs in place of the target's own (+0xCC), empty for none.
+    pub event: i32,
+    pub caller: u32,
+    pub target: u32,
+    pub script: String,
 }
 
 impl Default for PlotActions {
@@ -38,6 +56,7 @@ impl Default for PlotActions {
             shown: Vec::new(),
             table: Vec::new(),
             stale: false,
+            cooldowns: HashMap::new(),
         }
     }
 }
@@ -71,6 +90,30 @@ impl PlotActions {
         }
         while self.shown.len() < PLOT_ACTION_SLOTS {
             self.shown.push(0);
+        }
+    }
+
+    /// `ArmyControl::FindArmyInfoById` (0x006FCA50): the action of that id in the list, the last if the table repeats one.
+    pub fn find(&self, id: i32) -> Option<usize> {
+        self.table.iter().rposition(|&(i, _)| i == id)
+    }
+
+    /// `ForScript_SETPLOTACTIONCOOLDOWN` (0x006FCF40): for an action in the list and a time of 0 or more, the cooldown starts
+    /// at that time, 1.0 of it left, with the event to send when it ends. Any other call does nothing.
+    pub fn set_cooldown(&mut self, id: i32, seconds: f32, event: i32, caller: u32, target: u32, script: &str) {
+        if self.find(id).is_some() && seconds >= 0.0 {
+            self.cooldowns.insert(
+                id,
+                Cooldown {
+                    total: seconds,
+                    remaining: seconds,
+                    percent: 1.0,
+                    event,
+                    caller,
+                    target,
+                    script: script.to_owned(),
+                },
+            );
         }
     }
 
@@ -110,5 +153,96 @@ impl Functions<'_> {
             });
             self.world.plot_actions.load_table(rows);
         }
+    }
+}
+
+impl crate::world::World {
+    /// `ArmyControl::UpdateCooldowns` (0x006FC7B0, from `CCModule::Update` 0x005FE82E each frame): with the game not paused (the
+    /// client app's byte +0xD8: INFERRED to be the pause) and a controlled creature, each action in the list with time left
+    /// loses `dt` (never below 0) and its percent is what is left of the whole; one that reaches 0 sends its event, at once
+    /// (`AIMaster::DeliverNow(caller, target, 10, event)`), made by the controlled creature, int 0 the action's id and string 0
+    /// the script where it has one. The cooldown stays at 0 afterwards, so the event is sent once.
+    pub fn update_army_cooldowns(&mut self, dt: f32) {
+        if self.paused() {
+            return;
+        }
+        let controlled = crate::party::controlled(self);
+        if self.get(controlled).is_none() {
+            return;
+        }
+        let order: Vec<i32> = self.plot_actions.table.iter().map(|&(id, _)| id).collect();
+        let now = self.now;
+        for id in order {
+            let Some(c) = self.plot_actions.cooldowns.get_mut(&id) else {
+                continue;
+            };
+            if c.remaining <= 0.0 {
+                continue;
+            }
+            c.remaining = (c.remaining - dt).max(0.0);
+            c.percent = c.remaining / c.total;
+            if c.percent != 0.0 {
+                continue;
+            }
+            let mut e = crate::vm::events::EventData::new(c.event);
+            e.creator = controlled;
+            e.ints = vec![id];
+            if !c.script.is_empty() {
+                e.strings = vec![c.script.clone()];
+            }
+            let target = c.target;
+            self.queue_to(
+                target,
+                crate::vm::events::Queued {
+                    at: now,
+                    event: e,
+                    script: None,
+                },
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actions() -> PlotActions {
+        let mut a = PlotActions::default();
+        a.load_table([(1, 1), (2, 1)]);
+        a
+    }
+
+    /// A cooldown starts full, only for an action the control has and a time that is not negative
+    /// (ForScript_SETPLOTACTIONCOOLDOWN 0x006FCF40).
+    #[test]
+    fn a_cooldown_starts_full_for_a_known_action_only() {
+        let mut a = actions();
+        a.set_cooldown(9, 5.0, 7, 0, 0, "");
+        a.set_cooldown(1, -1.0, 7, 0, 0, "");
+        assert!(a.cooldowns.is_empty());
+        a.set_cooldown(1, 5.0, 7, 0, 0, "");
+        assert_eq!(a.cooldowns[&1].percent, 1.0);
+        assert_eq!(a.cooldowns[&1].remaining, 5.0);
+    }
+
+    /// The ends of a cooldown are announced once and the clock stands while the game is paused (UpdateCooldowns 0x006FC7B0).
+    #[test]
+    fn a_cooldown_ends_once_and_stops_while_paused() {
+        use crate::world::{ObjectType, World};
+        let mut w = World::default();
+        let hero = w.add(ObjectType::Creature, "hero", "hero", 0, [0.0; 3]);
+        w.party_state.selection = vec![hero];
+        let mut a = actions();
+        a.set_cooldown(1, 1.0, 7, 0, 0, "");
+        w.plot_actions = a;
+        w.set_paused(true);
+        w.update_army_cooldowns(2.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
+        w.set_paused(false);
+        w.update_army_cooldowns(0.4);
+        assert!((w.plot_actions.cooldowns[&1].percent - 0.6).abs() < 1e-6);
+        w.update_army_cooldowns(2.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
     }
 }

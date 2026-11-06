@@ -215,11 +215,9 @@ pub fn plain_line(tags: &[(String, String)], world: &ScriptWorld, text: &str) ->
             text = text.replace(from.as_str(), to);
         }
     }
-    let full = world
-        .0
-        .get(world.0.hero())
-        .and_then(|h| h.strings.get("name").cloned())
-        .unwrap_or_default();
+    // The party's names (`CCParty::SetHero` 0x00630240; `GetFirstNameString` 0x0062ECA0, `GetLastNameString` 0x0062ECB0,
+    // `GetFullNameString` 0x0062ECC0).
+    let names = &world.0.party_state.names;
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(open) = rest.find('<') {
@@ -229,9 +227,9 @@ pub fn plain_line(tags: &[(String, String)], world: &ScriptWorld, text: &str) ->
             break;
         };
         match &rest[open..=close] {
-            "<FirstName/>" => out.push_str(full.split_whitespace().next().unwrap_or("")),
-            "<LastName/>" => out.push_str(&full.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")),
-            "<FullName/>" => out.push_str(&full),
+            "<FirstName/>" => out.push_str(&names.first),
+            "<LastName/>" => out.push_str(&names.last),
+            "<FullName/>" => out.push_str(&names.full()),
             _ => {}
         }
         rest = &rest[close + 1..];

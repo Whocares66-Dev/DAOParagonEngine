@@ -126,6 +126,9 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
         Err(e) => warn!("{}: {e}", file.display()),
     }
     seed_achievements(&mut world, install);
+    // The plot manager's load (CCParty::EnsurePlotManager 0x0062EBC0 -> PlotManager::Load 0x0075E300): the codex and the plot
+    // groups.
+    plots::fill_journal(&mut world, install);
     world
 }
 
@@ -392,6 +395,7 @@ impl Plugin for ScriptPlugin {
                 (
                     test_move,
                     new_game,
+                    module_update,
                     show_active,
                     idle_twitch,
                     move_weapons,
@@ -410,6 +414,14 @@ impl Plugin for ScriptPlugin {
     }
 }
 
+/// What runs each frame beside the creatures: the army's plot-action cooldowns (`ArmyControl::UpdateCooldowns` 0x006FC7B0, from
+/// `CCModule::Update` 0x005FE82E), and the money part of the party's GUI stats pass (`CCParty::UpdateMemberGuiStats` 0x0062FD60:
+/// a changed purse told to the module, `paragon_core::announce_money`).
+fn module_update(time: Res<Time>, mut world: ResMut<ScriptWorld>) {
+    world.0.update_army_cooldowns(time.delta_secs());
+    paragon_core::announce_money(&mut world.0);
+}
+
 /// The pause the area load's step 7 asks for (`World::load_step_pause`, 0x006C91A0..0x006C9247): paused while the load holds
 /// on the world map's movie, let go as the load goes on to its POSTLOADEXIT, whoever paused (`CClientExoApp::SetPaused`
 /// 0x005D6740 keeps one flag). Without it a travel's pause, taken when the map came up and kept through the load the map
@@ -425,16 +437,23 @@ fn load_step_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual
     }
 }
 
-/// The game is paused while the tutorials' control says it is (`TutorialControl::paused`, set by a tutorial that allows pausing
-/// and let go when the list empties), as Paragon pauses for a screen (gui.rs `screen_pause`): the game's clock stops.
-fn tutorial_pause(world: Res<ScriptWorld>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
-    let paused = world.0.interface.tutorials.paused;
-    if paused && !*ours && !time.is_paused() {
+/// The game is paused when the tutorials' control pauses it (`TutorialControl::paused`, set by a tutorial that allows pausing),
+/// as Paragon pauses for a screen (gui.rs `screen_pause`): the game's clock stops. It is unpaused only where a consume asks
+/// (`TutorialControl::unpause`: the list emptied in explore or combat, `ConsumeTutorial` 0x00693630's `SetPaused(0)`); an
+/// emptied list in another mode leaves the game paused.
+fn tutorial_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
+    let control = &world.0.interface.tutorials;
+    if control.paused && !*ours && !time.is_paused() {
         time.pause();
         *ours = true;
-    } else if !paused && *ours {
-        time.unpause();
+    } else if !control.paused {
         *ours = false;
+    }
+    if control.unpause {
+        world.0.interface.tutorials.unpause = false;
+        if time.is_paused() {
+            time.unpause();
+        }
     }
 }
 

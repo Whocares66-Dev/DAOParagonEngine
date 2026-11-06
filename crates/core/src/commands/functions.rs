@@ -89,12 +89,25 @@ impl Functions<'_> {
                 let object = m.pop_object()?;
                 let facing = m.pop_float()?;
                 let mirror = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(object) {
-                    o.facing = if mirror == 1 {
-                        mirror_facing(facing)
-                    } else {
-                        facing_from(facing)
-                    };
+                let angle = if mirror == 1 {
+                    mirror_facing(facing)
+                } else {
+                    facing_from(facing)
+                };
+                // The apply (ScriptBackend::SetFacing 0x00655170): a placeable is given the angle to turn to (its slot 0x78,
+                // `CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). INFERRED (#169):
+                // the update's step taken here at once with no time, which with the constructor's turn rate 0 (no writer of
+                // +0x63C found) ends on the angle, as the exe's next update does; and the model holder's slot 0x6C (without a
+                // model the orientation is set directly) taken as true.
+                let placeable = self
+                    .world
+                    .get(object)
+                    .is_some_and(|o| o.kind == crate::world::ObjectType::Placeable);
+                if placeable {
+                    crate::world::objects::placeables::placeable_turn_to(self.world, object, angle);
+                    crate::world::objects::placeables::placeable_turn(self.world, object, 0.0);
+                } else if let Some(o) = self.world.get_mut(object) {
+                    o.facing = angle;
                 }
                 self.world.place(object);
             }
@@ -627,6 +640,7 @@ impl Functions<'_> {
                 m.push(Value::Int(0));
             }
             87 => {
+                // GetLocalCommand (`ScriptBackend::ForScript_GetLocalCommand` 0x00703170).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
                 let c = self
@@ -639,6 +653,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             88 => {
+                // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let c = self.pop_command(m)?;
@@ -724,7 +739,8 @@ impl Functions<'_> {
                     });
                     m.push(v);
                 } else {
-                    // GetEventResource (0x00659090): a name that is not a resource's name (1 to 32
+                    // GetEventResource (0x00659090, the event's `CScriptEvent::GetResource` 0x0069C0F0): a name that is not a
+                    // resource's name (1 to 32
                     // characters of letters, digits, `_-() .`, with an extension of up to 3 after
                     // a `.` not first) reads back empty.
                     let r = e.resources.get(i).filter(|r| resource_name(r)).cloned();
@@ -733,7 +749,8 @@ impl Functions<'_> {
             }
             132 | 734 => {
                 // SetEventLocation (0x006585F0) keeps the location's position alone, its area and
-                // orientation dropped; SetEventResource (0x006591D0) the name as given, unchecked.
+                // orientation dropped; SetEventResource (0x006591D0, `ScriptBackend::ForScript_SetEventResource` 0x0069CF90)
+                // the name as given, unchecked.
                 // A negative index: SetEventLocation faults in the exe (CDataArrays::SetVector 0x00A5A9B0
                 // resizes by index + 1 and stores at data + index x 16 with no bounds check, events.md, [C] by the
                 // arithmetic); Paragon keeps "nothing changes".

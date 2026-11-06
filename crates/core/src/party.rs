@@ -6,6 +6,8 @@
 pub(crate) mod flee;
 pub(crate) mod follow;
 pub mod item_abilities;
+pub mod names;
+pub mod selection;
 
 use crate::commands::Location;
 use crate::vm::functions::Functions;
@@ -69,6 +71,14 @@ pub struct PartyData {
     pub catch_up: std::collections::HashMap<u32, f32>,
     /// The creatures drawn in the camera's view (`IsObjectOnScreen` 0x007C4D20), the host's to give each frame.
     pub on_screen: std::collections::HashSet<u32>,
+    /// The hero's names and the dog's (names.rs).
+    pub names: names::PartyNames,
+    /// The party's money as `update_member_gui_stats` last announced it.
+    pub money_announced: Option<i32>,
+    /// Items taken out of a member and kept to be put back (the map at +0x434, `PartyStoredItem`; saved as 16288), by item id.
+    pub stored_items: std::collections::BTreeMap<u32, selection::StoredItem>,
+    /// The party's auto-level-up default (the bool at +0x84, saved as 16291; the engine reads 1 as true).
+    pub auto_level_default: bool,
 }
 
 impl Default for PartyData {
@@ -87,6 +97,10 @@ impl Default for PartyData {
             motion: Default::default(),
             catch_up: Default::default(),
             on_screen: Default::default(),
+            names: Default::default(),
+            money_announced: None,
+            stored_items: Default::default(),
+            auto_level_default: false,
         }
     }
 }
@@ -99,8 +113,8 @@ fn has_follower_entry(world: &World, o: u32) -> bool {
     in_pool(world, o)
 }
 
-/// Whether a creature is in the party's pool (+0x244): the hero, or a follower with a state but
-/// INVALID (`pool`, without the walk of every object).
+/// Whether a creature is in the party's pool (+0x244, `CCParty::IsInPartyPool` 0x006316F0): the hero, or a follower with a
+/// state but INVALID (`pool`, without the walk of every object).
 pub fn in_pool(world: &World, o: u32) -> bool {
     o == world.hero()
         || matches!(
@@ -399,17 +413,24 @@ pub fn update_all_ai_levels(world: &mut World) {
     }
 }
 
-/// `SetAILevel` (0x00659E40): -1 clears the lock and chooses again; any other value is stored and
-/// pins the level.
+/// `SetAILevel` (command 222, `ScriptCommand::SETAILEVEL` 0x00659E40): -1 clears the lock (+0x2B4) and runs
+/// `UpdateAILevel` (slot 0x154) again. Any other value goes through `ForScript_SetAILevel` (0x0064B480) and the lock is
+/// then set whatever it answered: it does nothing while the lock is already set (a second pin is ignored), nothing for
+/// the level already held, and `AIMaster::SetAILevel` (0x0064B400) takes only 0..=4 (an unsigned compare: another
+/// value stores nothing, though the lock is set). The exe's five level lists are this stored level
+/// (`LevelList::AddUnique` 0x0064B2B0, `Remove` 0x0064B210, `ClearAILevel` 0x0064B240 are the store and its undo).
 pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
     let Some(c) = world.get_mut(o) else { return };
     if level == -1 {
         c.state.insert(AI_LOCK, 0);
         update_ai_level(world, o);
-    } else {
-        c.state.insert("ai_level", level);
-        c.state.insert(AI_LOCK, 1);
+        return;
     }
+    let locked = c.state.get(AI_LOCK).is_some_and(|l| *l != 0);
+    if !locked && (0..=4).contains(&level) && c.state.get("ai_level").copied().unwrap_or(-1) != level {
+        c.state.insert("ai_level", level);
+    }
+    c.state.insert(AI_LOCK, 1);
 }
 
 /// The band's thresholds for a game mode (slot 26 of each GameMode, 0x00616FF0): explore, combat, loading and the base
@@ -1636,6 +1657,27 @@ mod tests {
         assert_eq!(ai_level(&w, c), 1);
         update_ai_level(&mut w, c);
         assert_eq!(ai_level(&w, c), -1);
+    }
+
+    /// A script's pin (`SetAILevel`, 0x00659E40) holds the first level set until a -1: a second pin is ignored, a level
+    /// outside 0..=4 stores nothing but still locks, and the engine's own updates keep out (0x0064B480).
+    #[test]
+    fn a_pinned_level_holds_until_unpinned() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        set_ai_level(&mut w, c, 0);
+        set_ai_level(&mut w, c, 4);
+        assert_eq!(ai_level(&w, c), 0);
+        update_ai_level(&mut w, c);
+        assert_eq!(ai_level(&w, c), 0);
+        set_ai_level(&mut w, c, -1);
+        assert_eq!(ai_level(&w, c), 1);
+        set_ai_level(&mut w, c, 9);
+        assert_eq!(ai_level(&w, c), 1);
+        update_ai_level(&mut w, c);
+        assert_eq!(ai_level(&w, c), 1);
     }
 
     /// The band's thresholds (explore 10 and 29 m, a cutscene 19 and 39 m) and the 0.5 m hysteresis on the outer edge.

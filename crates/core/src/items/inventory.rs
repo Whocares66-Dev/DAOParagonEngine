@@ -670,6 +670,28 @@ impl Functions<'_> {
         from
     }
 
+    /// The item's engine event 0x10 (`CCItem::EventHandler` 0x00753B10): one of its stack used up, or, where the stack is
+    /// below 2, the item itself taken from its holder and destroyed (the item's slot 0x198, as `remove_and_destroy`). Setting
+    /// the stack (the item's slot 0x1CC, 0x00752BA0) is the store alone: the hook the exe calls after it (CCItem slot 25,
+    /// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. What posts the event is not read.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "what posts the event 0x10 is not read; the host has no caller yet"
+        )
+    )]
+    pub(crate) fn consume_one(&mut self, item: u32) {
+        let Some(stack) = self.item(item).map(|i| i.stack) else {
+            return;
+        };
+        if stack < 2 {
+            self.remove_and_destroy(item);
+        } else if let Some(i) = self.item_mut(item) {
+            i.stack = stack - 1;
+        }
+    }
+
     /// One item moved into `to` (`MoveItem`, 0x00762C40 over 0x00762990: remove, then add): nothing if the item is
     /// already there; refused if `to` cannot add it (`can_add`; the holder's `CanRemove` lets everything through that
     /// is read). Else it leaves its holder (`take_item`) and goes to `to` (`add_item`), merged onto a stack where one
@@ -733,6 +755,7 @@ impl Functions<'_> {
             self.put_in(to, item);
         }
         self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
+        self.placeable_item_added(to);
         // The party's OnItemAdded marks the item newly acquired unless the flags hold 0x40 (0x006313A0; ITEMS.md). A
         // merged item is gone, so the mark is on the placed ones only [I].
         if !consumed

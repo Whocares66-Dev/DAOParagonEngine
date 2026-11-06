@@ -419,6 +419,7 @@ impl Functions<'_> {
                 self.hold_effect(target, e);
             }
             90 => {
+                // GetLocalEffect (`ScriptBackend::ForScript_GetLocalEffect` 0x00703210).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
                 let e = self
@@ -431,6 +432,7 @@ impl Functions<'_> {
                 m.push(v);
             }
             91 => {
+                // SetLocalEffect (`ScriptBackend::ForScript_SetLocalEffect` 0x007040C0).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let e = self.pop_effect(m)?;

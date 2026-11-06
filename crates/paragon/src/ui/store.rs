@@ -87,15 +87,17 @@ pub(crate) fn message(
             };
             let count = n.get(2).copied().unwrap_or(1) as i32;
             let (who, item) = (who as u32, item as u32);
+            // `Store::HandleMessage_BuyItemMessage` 0x007ED340, `HandleMessage_SellItemMessage` 0x007EC740: a count of an
+            // item that does not stack changes hands one by one.
             let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 if name == "Store.BuyItem" {
-                    paragon_core::store::buy(f, store, who, item, count)
+                    paragon_core::store::buy_message(f, store, who, item, count)
                 } else {
-                    paragon_core::store::sell(f, store, item, count)
+                    paragon_core::store::sell_message(f, store, item, count)
                 }
             });
             match done {
-                Ok(price) => info!("gui: {name} {item} x{count}: {price} copper"),
+                Ok(()) => info!("gui: {name} {item} x{count}"),
                 Err(why) => {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
                     // A purchase the backpack refused flashes the store's full overlay (`Store.FlashFullOverlay`,

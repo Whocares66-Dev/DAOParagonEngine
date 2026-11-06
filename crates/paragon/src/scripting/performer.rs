@@ -64,6 +64,8 @@ pub struct Performer {
     /// The one a start-conversation command walks to, and the dialog named, spoken to when the
     /// walk ends.
     pub(super) talking: Option<(u32, String)>,
+    /// A talk whose first step has run (`carry_out::talk_waits`, sub-action 12's flag 0, 0x007A3700): spoken on the next.
+    pub(super) talk_due: Option<(u32, String)>,
     /// The creature a move to an object or a talk follows (`move_update::Follow`).
     pub(super) follow: Option<super::move_update::Follow>,
     /// Whether its weapons hang drawn (the drawn state the scripts keep, `weapons_unsheathed`).
@@ -1077,6 +1079,7 @@ impl Performer {
             using: None,
             deadline: None,
             talking: None,
+            talk_due: None,
             follow: None,
             drawn: false,
             goal: None,

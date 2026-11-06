@@ -1826,6 +1826,8 @@ extern "C"
         uint32_t active_count;
         const dl_sv_quest *completed;
         uint32_t completed_count;
+        const dl_sv_quest *bare; // the journal's third list (+0x44, 16522): parts filed before their quest
+        uint32_t bare_count;
         const char *journal_marked; // the quest marked active (16510), "" for none
         const dl_sv_destination *destinations; // the journal's plot destinations (16513 to 16515)
         uint32_t destination_count;

@@ -2336,7 +2336,7 @@ fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         Some(_) => return Err(bad("consume is head or all")),
     };
     if let Some(what) = consume {
-        world.resource_mut::<ScriptWorld>().0.interface.tutorials.consume(what);
+        crate::ui::tutorials::consume_what(&mut world.resource_mut::<ScriptWorld>(), what);
     }
     let talks = world.resource::<Talks>();
     let text = |id: u32| talks.string(id).unwrap_or_default();

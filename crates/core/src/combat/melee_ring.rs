@@ -133,6 +133,7 @@ impl Ring {
         self.claimants.is_empty()
     }
 
+    /// `MeleeRing::ReleaseClaim` `0x007CC000`: every place the attacker claims (and its margin, `0x007CB1C0` inferred) goes free.
     fn release(&mut self, attacker: u32) {
         for h in self.claim.iter_mut().chain(self.margin.iter_mut()) {
             if *h == attacker {
@@ -205,7 +206,8 @@ impl Rings {
     }
 }
 
-/// A bearing in degrees clockwise from +Y, in [0, 360).
+/// A bearing in degrees clockwise from +Y, in [0, 360) (`MeleeRing::WrapAngle` `0x007CAD20`: the angle wrapped by 360; `PointAtRingHeight`
+/// `0x007CAF30`, which sets a point's z to the ring's own before the angle is taken, is the 2D difference every caller here takes).
 fn bearing(dx: f32, dy: f32) -> f32 {
     dx.atan2(dy).to_degrees().rem_euclid(360.0)
 }
@@ -341,7 +343,9 @@ pub fn nearest_ring(f: &Functions<'_>, target: u32, from: [f32; 3]) -> Option<([
     best.map(|(_, centre, radius)| (centre, radius))
 }
 
-/// The places a ring's disabled arc closes (`0x007CB240`), the facing `face` a bearing: ceil(span / 9) from
+/// The places a ring's disabled arc closes (`0x007CB240`; `MeleeRing::ClearDisabled` `0x007CB180`, which zeroes every disabled byte first,
+/// is that the answer is built fresh here each time; `FloorToPlace` `0x007CAE30` floors the start, `CeilToPlace` `0x007CAE80` ceils the count; the
+/// indices wrap by `WrapPlaceIndex` `0x007CAFF0`, a single wrap, here a modulo, the same within one turn), the facing `face` a bearing: ceil(span / 9) from
 /// floor(wrap360(Start + F) / 9), span = End - Start (+ 360 if negative); none where the span is 360 or more
 /// (`0x007CC2B0` is false at once: the ring is not used).
 fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
@@ -367,7 +371,8 @@ fn facing_bearing(facing_degrees: f32) -> f32 {
 }
 
 /// The places each side of the one under a creature of width `space` and ring offset `offset` that
-/// its run takes: the m of the run's 1 + 2m (`0x007CB9E0`).
+/// its run takes: the m of the run's 1 + 2m (`0x007CB9E0`). The run is free as a whole in [`claim_in_ring`] (`MeleeRing::RunFree`
+/// `0x007CB010`: places c+k and c-k free for k up to half the run, with the place itself).
 fn run_half(radius: f32, space: f32, offset: f32) -> i32 {
     let den = (radius - 0.1) + space + offset;
     let w = space * radius / den;
@@ -462,6 +467,7 @@ fn claim_in_ring(
         if !run.iter().all(|&p| !disabled[p] && ring.free(p, attacker, den > dist)) {
             continue;
         }
+        // `MeleeRing::PlaceDirection` `0x007CB6B0`: the unit vector from the centre to the middle of place c.
         let angle = (c as f32 * STEP + STEP / 2.0).to_radians();
         let at = |r: f32| [centre[0] + angle.sin() * r, centre[1] + angle.cos() * r];
         // The point at the stand radius; if it does not fit and the attacker is inside the radius (the byte argument
@@ -484,6 +490,7 @@ fn claim_in_ring(
             for &p in &run {
                 ring.claim[p] = attacker;
             }
+            // `MeleeRing::MarkClaimMargin` `0x007CB870`: the margin on the free places beyond each end.
             for k in 1..=MARGIN {
                 for side in [-m - k, m + k] {
                     let p = (c + side).rem_euclid(n_places) as usize;
@@ -521,7 +528,7 @@ fn point_in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool
     cross(a, a, b) >= 0.0 && cross(b, b, c) >= 0.0 && cross(c, c, a) >= 0.0
 }
 
-/// The place under a point's bearing from a centre (`PlaceOfPoint`): where a body's run starts.
+/// The place under a point's bearing from a centre (`MeleeRing::PlaceOfPoint` `0x007CAF60`): where a body's run starts.
 fn place_of(centre: [f32; 2], at: [f32; 2]) -> i32 {
     (bearing(at[0] - centre[0], at[1] - centre[1]) / STEP) as i32
 }

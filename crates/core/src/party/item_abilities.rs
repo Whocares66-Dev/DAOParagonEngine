@@ -76,10 +76,32 @@ fn ability_of(world: &World, item: u32) -> Option<(i32, String)> {
 /// the pool.
 pub(crate) fn on_item_added(world: &mut World, item: u32) {
     let to = pool(world);
-    add_to(world, item, &to);
+    add_to(world, item, &to, true);
 }
 
-fn add_to(world: &mut World, item: u32, to: &[u32]) {
+/// `EVENT_TYPE_ABILITY_ACQUIRED` (script.ldf).
+const ABILITY_ACQUIRED: i32 = 73;
+
+/// `CCCreatureStats::QueueAbilityAcquiredEvent` (0x0071A450), called by `AddAbility` (0x0071EAC0, at 0x0071EC8C) for an
+/// ability the creature did not hold, outside a load (creature +0xC58 is 0): for an item ability (type 4) only, the event
+/// is queued with no delay (`AIMaster::AddEventDeltaTime`), the creature its creator and target, objects 0 the creature
+/// and 1 the item (`Abilities::SetItemObjectForAbility`, which sets object 1 for a type-4 ability), ints 0 the 1 `AddAbility`
+/// gives and 1 the ability.
+fn announce(world: &mut World, creature: u32, ability: i32, item: u32) {
+    let mut event = crate::vm::events::EventData::new(ABILITY_ACQUIRED);
+    event.creator = creature;
+    event.target = creature;
+    event.objects = vec![creature, item];
+    event.ints = vec![1, ability];
+    let at = world.now;
+    world.queue_delayed(crate::vm::events::Queued {
+        at,
+        event,
+        script: None,
+    });
+}
+
+fn add_to(world: &mut World, item: u32, to: &[u32], announced: bool) {
     let Some((ability, tag)) = ability_of(world, item) else {
         return;
     };
@@ -88,6 +110,15 @@ fn add_to(world: &mut World, item: u32, to: &[u32]) {
     }
     for &m in to {
         if world.get(m).is_some() {
+            // An ability the creature does not hold yet (its type-4 vector has each once, whatever the item's tag).
+            let new = !world
+                .party_state
+                .item_abilities
+                .get(&m)
+                .is_some_and(|l| l.iter().any(|i| i.ability == ability));
+            if new && announced {
+                announce(world, m, ability, item);
+            }
             upsert(
                 world.party_state.item_abilities.entry(m).or_default(),
                 ability,
@@ -153,7 +184,7 @@ pub fn rebuild_after_load(world: &mut World) {
     let to = pool(world);
     let pack: Vec<u32> = world.backpack(world.hero()).to_vec();
     for item in pack {
-        add_to(world, item, &to);
+        add_to(world, item, &to, false);
     }
 }
 
@@ -195,6 +226,31 @@ mod tests {
             assert_eq!(instance_of(&world, who, POULTICE, "POT").map(|i| i.item), Some(it));
         }
         assert!(instance_of(&world, hero, POULTICE + 1, "").is_none());
+    }
+
+    /// A creature given an item ability it did not hold is told once, ABILITY_ACQUIRED with the item and the ability;
+    /// a second item of another tag with the same ability gives it nothing new (`QueueAbilityAcquiredEvent` 0x0071A450,
+    /// by `AddAbility` for a new ability only), and a load's rebuild tells nobody.
+    #[test]
+    fn a_new_item_ability_is_announced_once_to_each_member() {
+        let (mut world, hero, active, idle) = party();
+        let told = |w: &World, who| {
+            w.pending_events()
+                .into_iter()
+                .filter(|(to, q)| *to == who && q.event.kind == ABILITY_ACQUIRED)
+                .map(|(_, q)| (q.event.objects.clone(), q.event.ints.clone()))
+                .collect::<Vec<_>>()
+        };
+        let first = item(&mut world, "pot", POULTICE);
+        on_item_added(&mut world, first);
+        let other = item(&mut world, "pot2", POULTICE);
+        on_item_added(&mut world, other);
+        for who in [hero, active, idle] {
+            assert_eq!(told(&world, who), [(vec![who, first], vec![1, POULTICE])]);
+        }
+        let before = world.pending_events().len();
+        rebuild_after_load(&mut world);
+        assert_eq!(world.pending_events().len(), before);
     }
 
     #[test]

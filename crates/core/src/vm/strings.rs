@@ -12,13 +12,169 @@ fn text(s: impl Into<Arc<str>>) -> Value {
     Value::String(s.into())
 }
 
-/// A string's characters from `start`, `count` of them, as SubString takes them (out of range:
-/// what is there).
-fn chars(s: &str, start: i32, count: i32) -> String {
-    s.chars()
-        .skip(start.max(0) as usize)
-        .take(count.max(0) as usize)
-        .collect()
+/// A script string as the exe holds it, an MSVC `std::wstring`: its UTF-16 units, which every length, position and count
+/// of the string commands counts (DAOLib dev/script_commands/strings.md).
+fn units(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+fn from_units(u: &[u16]) -> String {
+    String::from_utf16_lossy(u)
+}
+
+/// A count or position as the string commands compare it: unsigned, so a negative one is a huge one (strings.md "Shared
+/// facts": `jb`/`jae`/`ja`).
+fn unsigned(n: i32) -> usize {
+    n as u32 as usize
+}
+
+/// `ForScript_InsertString` (0x004C25D0): `s` put into `dest` before unit `at`, where `at` is not past the end (compared
+/// unsigned: a negative position is a huge one); past it `dest` stays as it is, with no failure.
+pub(crate) fn insert_string(dest: &str, s: &str, at: i32) -> String {
+    let d = units(dest);
+    let at = unsigned(at);
+    if at > d.len() {
+        return dest.to_owned();
+    }
+    let mut out = d[..at].to_vec();
+    out.extend(units(s));
+    out.extend_from_slice(&d[at..]);
+    from_units(&out)
+}
+
+/// `StringRight` (0x00650030): the last `min(n, len)` units, `n` unsigned, so a negative count gives the whole string.
+fn string_right(s: &str, n: i32) -> String {
+    let u = units(s);
+    let n = unsigned(n).min(u.len());
+    from_units(&u[u.len() - n..])
+}
+
+/// `StringLeft` (0x00650170): the first `min(n, len)` units, `n` unsigned.
+fn string_left(s: &str, n: i32) -> String {
+    let u = units(s);
+    from_units(&u[..unsigned(n).min(u.len())])
+}
+
+/// `SubString` (0x006503F0): `min(count, len - start)` units from `start`, both unsigned; nothing where `start` is past the
+/// end, the rest of the string where `count` is negative or too long.
+fn sub_string(s: &str, start: i32, count: i32) -> String {
+    let u = units(s);
+    let start = unsigned(start);
+    if start > u.len() {
+        return String::new();
+    }
+    from_units(&u[start..start + unsigned(count).min(u.len() - start)])
+}
+
+/// `FindSubString` (0x00650550, `std::wstring::find` 0x004C0F70): the unit index of the first match at or after `start`
+/// (unsigned: past the end, or negative, finds nothing), exact in case; -1 for none. An empty `sub` is found at `start`
+/// (MSVC's `find`; strings.md marks it inferred).
+fn find_sub_string(s: &str, sub: &str, start: i32) -> i32 {
+    let (u, sub) = (units(s), units(sub));
+    let start = unsigned(start);
+    if start > u.len() {
+        return -1;
+    }
+    if sub.is_empty() {
+        return start as i32;
+    }
+    u[start..]
+        .windows(sub.len())
+        .position(|w| w == sub)
+        .map_or(-1, |i| (start + i) as i32)
+}
+
+/// What C's `isspace` skips before a number.
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}' | '\r')
+}
+
+/// The sign, value and overflow of a number as the CRT's integer parsers read it with base 0: `0x` or `0X` hex, else a
+/// leading `0` octal, else decimal, as far as digits go.
+fn crt_integer(s: &str) -> (bool, u64, bool) {
+    let s = s.trim_start_matches(is_space);
+    let (negative, s) = match s.chars().next() {
+        Some('-') => (true, &s[1..]),
+        Some('+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let (radix, digits) = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(rest) => (16, rest),
+        None if s.starts_with('0') => (8, s),
+        None => (10, s),
+    };
+    let (mut value, mut overflow) = (0u64, false);
+    for d in digits.chars().map_while(|c| c.to_digit(radix)) {
+        match value
+            .checked_mul(u64::from(radix))
+            .and_then(|v| v.checked_add(u64::from(d)))
+        {
+            Some(v) => value = v,
+            None => overflow = true,
+        }
+    }
+    (negative, value, overflow)
+}
+
+/// `wcstol(s, &end, 0)`, which `ForScript_StringToInt` (0x004C0950) is, for StringToInt and HexStringToInt alike (one
+/// handler, 0x0064F510): blanks, a sign, the base from the prefix, read as far as digits go; 0 for none, the type's end
+/// where it overflows (a 32-bit `long`). Nothing reports a parse error.
+pub fn wcstol(s: &str) -> i32 {
+    let (negative, value, overflow) = crt_integer(s);
+    if negative {
+        if overflow || value > 1 << 31 {
+            i32::MIN
+        } else {
+            (value as i64).wrapping_neg() as i32
+        }
+    } else if overflow || value > i32::MAX as u64 {
+        i32::MAX
+    } else {
+        value as i32
+    }
+}
+
+/// `wcstoul(s, &end, 0)`, which `String::WideToLong` (0x004C0990) is: as `wcstol` but unsigned: past the end `u32::MAX`,
+/// and a minus sign negates the value modulo 2^32 (the CRT's).
+#[allow(dead_code)] // no caller is ported yet: the exe's callers of WideToLong are in other batches
+pub(crate) fn wcstoul(s: &str) -> u32 {
+    let (negative, value, overflow) = crt_integer(s);
+    if overflow || value > u64::from(u32::MAX) {
+        u32::MAX
+    } else if negative {
+        (value as u32).wrapping_neg()
+    } else {
+        value as u32
+    }
+}
+
+/// `ForScript_StringToFloat` (0x004C09D0): the CRT's `wcstod` (0x008E84B5) of the string, narrowed to a float. Blanks, a
+/// sign, digits with a point and an `e` exponent are read as far as they go; no digits gives 0, trailing junk is ignored,
+/// the C locale's point. INFERRED: that this MSVC 8 CRT reads no `inf` or `nan` and takes no `d` exponent (its age; the
+/// routine was not read past its call).
+pub(crate) fn wcstod_f32(s: &str) -> f32 {
+    let s = s.trim_start_matches(is_space);
+    let b = s.as_bytes();
+    let mut end = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let whole = digits(end);
+    end += whole;
+    let mut fraction = 0;
+    if b.get(end) == Some(&b'.') {
+        fraction = digits(end + 1);
+        end += 1 + fraction;
+    }
+    if whole + fraction == 0 {
+        return 0.0;
+    }
+    if matches!(b.get(end), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(b.get(end + 1), Some(b'+' | b'-')));
+        let exponent = digits(end + 1 + sign);
+        if exponent > 0 {
+            end += 1 + sign + exponent;
+        }
+    }
+    s[..end].parse::<f64>().map_or(0.0, |d| d as f32)
 }
 
 /// The type byte of a string array.
@@ -91,12 +247,7 @@ impl Functions<'_> {
             }
             53 => {
                 let s = m.pop_string()?;
-                let n: String = s
-                    .trim_start()
-                    .chars()
-                    .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
-                    .collect();
-                m.push(Value::Float(n.parse().unwrap_or(0.0)));
+                m.push(Value::Float(wcstod_f32(&s)));
             }
             54 => {
                 let o = m.pop_object()?;
@@ -128,9 +279,10 @@ impl Functions<'_> {
                 m.push(text(format!("0x{:08x}", i as u32)));
             }
             58 => {
+                // HexStringToInt shares StringToInt's handler (0x0064F510): wcstol with base 0, so a string
+                // without "0x" is read as decimal.
                 let s = m.pop_string()?;
-                let t = s.trim().trim_start_matches("0x").trim_start_matches("0X");
-                m.push(Value::Int(u32::from_str_radix(t, 16).unwrap_or(0) as i32));
+                m.push(Value::Int(wcstol(&s)));
             }
             59 => {
                 let s = m.pop_string()?;
@@ -141,47 +293,41 @@ impl Functions<'_> {
                 m.push(text(char::from_u32(i as u32).map(String::from).unwrap_or_default()));
             }
             97 | 98 => {
+                // ForScript_StringUpperCase (0x004C38E0) and LowerCase (0x004C3A50): the ASCII letters only, unit by
+                // unit; no locale (strings.md).
                 let s = m.pop_string()?;
                 m.push(text(if command == 97 {
-                    s.to_uppercase()
+                    s.to_ascii_uppercase()
                 } else {
-                    s.to_lowercase()
+                    s.to_ascii_lowercase()
                 }));
             }
             99 | 100 => {
                 let s = m.pop_string()?;
-                let n = m.pop_int()?.max(0) as usize;
-                let len = s.chars().count();
+                let n = m.pop_int()?;
                 m.push(text(if command == 100 {
-                    s.chars().take(n).collect::<String>()
+                    string_left(&s, n)
                 } else {
-                    s.chars().skip(len.saturating_sub(n)).collect()
+                    string_right(&s, n)
                 }));
             }
             101 => {
                 let dest = m.pop_string()?;
                 let s = m.pop_string()?;
-                let at = (m.pop_int()?.max(0) as usize).min(dest.chars().count());
-                let mut out: String = dest.chars().take(at).collect();
-                out.push_str(&s);
-                out.extend(dest.chars().skip(at));
-                m.push(text(out));
+                let at = m.pop_int()?;
+                m.push(text(insert_string(&dest, &s, at)));
             }
             102 => {
                 let s = m.pop_string()?;
                 let start = m.pop_int()?;
                 let count = m.pop_int()?;
-                m.push(text(chars(&s, start, count)));
+                m.push(text(sub_string(&s, start, count)));
             }
             103 => {
                 let s = m.pop_string()?;
                 let sub = m.pop_string()?;
-                let start = m.pop_int()?.max(0) as usize;
-                let tail: String = s.chars().skip(start).collect();
-                let found = tail
-                    .find(&*sub)
-                    .map_or(-1, |b| (start + tail[..b].chars().count()) as i32);
-                m.push(Value::Int(found));
+                let start = m.pop_int()?;
+                m.push(Value::Int(find_sub_string(&s, &sub, start)));
             }
             732 => {
                 let r = m.pop_string()?;
@@ -270,5 +416,64 @@ mod tests {
                 Value::Array(STRINGS, Vec::new()),
             ]
         );
+    }
+
+    #[test]
+    fn positions_and_counts_are_unsigned_units_and_never_fail() {
+        // strings.md: a negative count is a huge one, so Left/Right/SubString give what is there and InsertString past
+        // the end (or at a negative position) leaves its destination (0x004C25D0).
+        assert_eq!(string_left("abc", -1), "abc");
+        assert_eq!(string_right("abc", -1), "abc");
+        assert_eq!(string_left("abc", 2), "ab");
+        assert_eq!(string_right("abc", 2), "bc");
+        assert_eq!(sub_string("abcd", 1, -1), "bcd");
+        assert_eq!(sub_string("abcd", 5, 1), "");
+        assert_eq!(sub_string("abcd", -1, 1), "");
+        assert_eq!(insert_string("ad", "bc", 1), "abcd");
+        assert_eq!(insert_string("ad", "bc", 2), "adbc");
+        assert_eq!(insert_string("ad", "bc", 3), "ad");
+        assert_eq!(insert_string("ad", "bc", -1), "ad");
+        assert_eq!(find_sub_string("abcabc", "bc", 2), 4);
+        assert_eq!(find_sub_string("abc", "bc", -1), -1);
+        assert_eq!(find_sub_string("abc", "x", 0), -1);
+        // A character outside the Basic Multilingual Plane is two units.
+        assert_eq!(string_left("\u{1F600}a", 2), "\u{1F600}");
+    }
+
+    #[test]
+    fn case_changes_only_ascii_letters() {
+        // 0x004C38E0: 'a' to 'z' only, whatever the locale.
+        let stack = run(vec![
+            s("abc\u{e9}z"),
+            Op::Action { command: 97, args: 1 },
+            s("ABC\u{c9}Z"),
+            Op::Action { command: 98, args: 1 },
+            Op::Retn,
+        ]);
+        assert_eq!(stack, [text("ABC\u{e9}Z"), text("abc\u{c9}z")]);
+    }
+
+    #[test]
+    fn numbers_are_read_as_the_crt_reads_them() {
+        // wcstol with base 0 (0x004C0950): prefixes choose the base, the end is clamped, junk is ignored; HexStringToInt
+        // is the same function, so "10" is ten.
+        assert_eq!(wcstol("  -42abc"), -42);
+        assert_eq!(wcstol("0x1A"), 26);
+        assert_eq!(wcstol("010"), 8);
+        assert_eq!(wcstol("09"), 0);
+        assert_eq!(wcstol("99999999999"), i32::MAX);
+        assert_eq!(wcstol("-99999999999"), i32::MIN);
+        assert_eq!(wcstol("-2147483648"), i32::MIN);
+        assert_eq!(wcstol("none"), 0);
+        // wcstoul (0x004C0990): a minus negates modulo 2^32.
+        assert_eq!(wcstoul("-1"), u32::MAX);
+        assert_eq!(wcstoul("4294967296"), u32::MAX);
+        let stack = run(vec![s("10"), Op::Action { command: 58, args: 1 }, Op::Retn]);
+        assert_eq!(stack, [Value::Int(10)]);
+        // wcstod narrowed to a float (0x004C09D0).
+        assert_eq!(wcstod_f32(" 1.5e2xyz"), 150.0);
+        assert_eq!(wcstod_f32("-.5"), -0.5);
+        assert_eq!(wcstod_f32("e5"), 0.0);
+        assert_eq!(wcstod_f32("2e"), 2.0);
     }
 }

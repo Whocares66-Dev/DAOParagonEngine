@@ -109,6 +109,10 @@ pub fn end_character(
     // Chargen's end joins the hero to the empty active party (0x0069DF10 -> SetFollowerState(hero,
     // ACTIVE) 0x0069E015): leader and selection.
     paragon_core::join_new_game(&mut world.0);
+    // The party's hero set (`CCParty::SetHero` 0x00630240): its first name, and the dog's by the hero's background.
+    let data = super::install_data::InstallData::new(install, talks);
+    let hero = world.0.hero();
+    paragon_core::set_party_hero(&mut world.0, Some(&data), hero);
     Ok(log)
 }
 

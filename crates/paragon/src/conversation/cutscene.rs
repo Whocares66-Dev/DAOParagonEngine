@@ -1670,35 +1670,13 @@ fn party_member_of(
     let owner = replacements.iter().find(|(t, _)| t == "OWNER").map(|(_, o)| *o);
     let index = if index == 0 {
         let digits: String = tag.chars().skip(9).collect();
-        string_to_int(&digits) as u32 as usize
+        // C's `wcstol(s, 0, 0)` (0x004C0950).
+        paragon_core::wcstol(&digits) as u32 as usize
     } else {
         index
     };
     let member = party.get(index).copied();
     Some(member.filter(|m| Some(*m) != owner))
-}
-
-/// C's `wcstol(s, 0, 0)`, which `ForScript_StringToInt` (0x004C0950) is: leading blanks, a sign, then a number in the base
-/// its prefix says (`0x` hex, `0` octal, else decimal), read as far as it goes, 0 where it does not start, and the type's
-/// end where it overflows.
-fn string_to_int(s: &str) -> i32 {
-    let s = s.trim_start_matches(|c: char| c.is_whitespace());
-    let (negative, s) = match s.chars().next() {
-        Some('-') => (true, &s[1..]),
-        Some('+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let (radix, digits) = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        Some(rest) if rest.starts_with(|c: char| c.is_ascii_hexdigit()) => (16, rest),
-        _ if s.starts_with('0') => (8, s),
-        _ => (10, s),
-    };
-    let mut value: i64 = 0;
-    for digit in digits.chars().map_while(|c| c.to_digit(radix)) {
-        value = (value * i64::from(radix) + i64::from(digit)).min(i64::from(i32::MAX) + 1);
-    }
-    let value = if negative { -value } else { value };
-    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
@@ -2942,16 +2920,7 @@ mod tests {
     /// author may have meant otherwise but the game takes so: a leading 0 is octal, 0x hex, and nothing readable is 0.
     #[test]
     fn a_henchman_tags_digits_are_read_as_wcstol_reads_them() {
-        assert_eq!(string_to_int("12"), 12);
-        assert_eq!(string_to_int("  7x"), 7);
-        assert_eq!(string_to_int("010"), 8);
-        assert_eq!(string_to_int("0x1F"), 31);
-        assert_eq!(string_to_int("0xg"), 0);
-        assert_eq!(string_to_int("-1"), -1);
-        assert_eq!(string_to_int("+3"), 3);
-        assert_eq!(string_to_int("none"), 0);
-        assert_eq!(string_to_int("99999999999"), i32::MAX);
-        assert_eq!(string_to_int("-99999999999"), i32::MIN);
+        // (The parse itself is paragon-core's `wcstol`, tested there.)
         // No number is index 0, the hero's place, and a negative one is past the end.
         let world = ScriptWorld::default();
         assert_eq!(

@@ -1032,6 +1032,9 @@ fn refresh_tree(
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
+    if tree.names != w.party_state.names {
+        tree.names.clone_from(&w.party_state.names);
+    }
     // The area's display name: the .are's own Name field, a strref in the talk table (lib-agent-2); -1, 0 or a failed
     // lookup is "", with no fallback to the tag.
     // (A level shown alone has the hero in no area: the last one made is the area shown.)
@@ -4481,7 +4484,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         || crate::ui::army::message(message, world, install, cache, talks)
         || crate::ui::death::message(message, world)
         || book_message(message, tree)
-        || crate::ui::journal::message(message, world, tree)
+        || crate::ui::journal::message(message, world)
         || crate::ui::saves::message(message, tree, world, install, talks, job)
         || screen_message(message, tree, world, install, cache, talks)
     {

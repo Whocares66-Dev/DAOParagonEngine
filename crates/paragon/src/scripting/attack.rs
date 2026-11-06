@@ -290,6 +290,16 @@ impl Attacking<'_> {
                 {
                     o.creature.loaded.load(shot.key);
                 }
+                // The load's end (`CProjectileManager::StartProjectile` 0x00679B10): the hook it will stick to, by the attack's
+                // result (`PickTargetHook` 0x006797D0, the C runtime's rand). An attack has no cast record's hook.
+                if !shot.held {
+                    let result = s.swing.hands[0].result;
+                    let world = &mut self.world.0;
+                    shot.hook =
+                        paragon_core::projectile_manager::start_hook(true, world.get(target).is_some(), None, || {
+                            paragon_core::projectile_manager::pick_target_hook(result, || world.random.crt_rand())
+                        });
+                }
                 shot.held = true;
                 self.arrows.push(crate::render::arrows::ArrowSeen {
                     shooter: object,
@@ -410,6 +420,7 @@ impl Attacking<'_> {
                         heading,
                         target,
                         kept,
+                        hook: shot.hook.unwrap_or(1),
                     }
                 } else {
                     crate::render::arrows::ArrowPhase::Flying { at, heading }
@@ -654,7 +665,15 @@ impl Attacking<'_> {
         // In reach: stop (`StopMovement`, so the controller leaves state 1 and the turn below can begin from idle), turn to
         // face the target, and let the scripts resolve the blow.
         body.walker.stop(true);
-        let way = there.truncate() - here.truncate();
+        // The turn's goal (TurnToObject, sub-action 39, 0x007A69E0, `turn_goal`): the target's position for a ranged weapon,
+        // else its strike point as seen from the attacker.
+        let Some(goal) = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            paragon_core::turn_goal(f, object, target)
+        }) else {
+            self.end(object, paragon_core::FAILED, body);
+            return;
+        };
+        let way = Vec3::from_array(goal).truncate() - here.truncate();
         if way.length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
             if ranged.is_some() {
@@ -697,6 +716,7 @@ impl Attacking<'_> {
                 o.facing = body.walker.facing.to_degrees();
             }
         }
+        // The pending step (`CSSubActionHandler::CommandStep` 0x007A1E40): COMMAND_PENDING asked of the scripts.
         let resolved = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::attack_pending(f, object, target, ranged.is_some())
         });
@@ -873,6 +893,7 @@ impl Attacking<'_> {
                     miss: None,
                     load_at,
                     held: false,
+                    hook: None,
                 }),
             });
         }

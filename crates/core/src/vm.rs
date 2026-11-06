@@ -6,5 +6,5 @@ pub(crate) mod events;
 pub(crate) mod functions;
 pub(crate) mod list_scripts;
 pub(crate) mod machine;
-mod strings;
+pub(crate) mod strings;
 pub(crate) mod value;

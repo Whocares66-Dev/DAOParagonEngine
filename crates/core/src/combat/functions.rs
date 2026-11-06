@@ -469,8 +469,8 @@ impl Functions<'_> {
                 m.push(Value::Int(if off { 0 } else { v }));
             }
             773 => {
-                // SetNumTactics (0x0066D600, Party.md): a creature's tactics resized to n, those past
-                // it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
+                // SetNumTactics (0x0066D600, Party.md; `PartyTactics::SetNumTactics` 0x007AFB70 through
+                // `PartyTactics::ResizeEntries` 0x007AF2E0): a creature's tactics resized to n, those past it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
                 // A negative n changes nothing: the exe's compare is unsigned (0x007AF31F). What a huge n
                 // does there (a resize past memory) is inferred: not ported.
                 let o = m.pop_object()?;

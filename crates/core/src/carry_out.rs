@@ -133,10 +133,25 @@ pub fn talk_range(placeable: bool) -> (f32, f32) {
     if placeable { (0.0, 0.0) } else { (TALK_REACH, 0.0) }
 }
 
+/// `CSSubActionHandler::Talk` (sub-action 12, 0x007A3700), first step: the target must exist and be alive (else -1, the command
+/// fails); the step sets flag 0 and answers 0, so the command waits one step before it speaks. True where it must wait now
+/// (`started` is the sub-action's flag 0, set here).
+pub fn talk_waits(world: &World, target: u32, started: &mut bool) -> Result<bool, i32> {
+    if world.get(target).is_none() || world.is_dead(target) {
+        return Err(crate::FAILED);
+    }
+    Ok(!std::mem::replace(started, true))
+}
+
 /// EVENT_TYPE_DIALOGUE (18) run on a creature's or placeable's script, as a start-conversation
-/// command's sub-action 12 runs it: its creator the speaker, resource 0 the dialog named; the
-/// command done with success.
+/// command's sub-action 12 runs it on its second step (0x007A3700; [`talk_waits`] is the first): its creator the speaker,
+/// resource 0 the dialog named; the command done with success. A target dead by now fails the command (-1) and says nothing.
+/// INFERRED: the event queued for this tick where the exe runs the script at once (`RunEventScript`).
 pub fn speak_to(world: &mut World, target: u32, speaker: u32, file: String) {
+    if world.get(target).is_none() || world.is_dead(target) {
+        world.complete(speaker, crate::FAILED);
+        return;
+    }
     let mut e = EventData::new(18);
     e.target = target;
     e.creator = speaker;
@@ -148,6 +163,138 @@ pub fn speak_to(world: &mut World, target: u32, speaker: u32, file: String) {
         script: None,
     });
     world.complete(speaker, SUCCESSFUL);
+}
+
+/// `s_flyMaxDistance` (0x00C0F6AC, a float in the exe's data: 30.0): the furthest `Fly` (sub-action 47) goes.
+pub const FLY_MAX_DISTANCE: f32 = 30.0;
+/// `s_flyTurnMaxDistance` (0x00C0F6A8: 15.0): within it the clip is the turn's (251), else the flight's (252).
+pub const FLY_TURN_MAX_DISTANCE: f32 = 15.0;
+/// `s_flySmallTurnMaxDegrees` (0x00C0F6B4: 45.0) and `s_flyMediumTurnMaxDegrees` (0x00C0F6B8: 120.0): where the turn clips change.
+pub const FLY_SMALL_TURN_DEGREES: f32 = 45.0;
+pub const FLY_MEDIUM_TURN_DEGREES: f32 = 120.0;
+/// `s_flyDefaultEventFraction` (0x00C0F6B0: 0.7): where in the clip the flight's impact falls when it has no event 36.
+pub const FLY_DEFAULT_EVENT_FRACTION: f32 = 0.7;
+/// The clips `Fly` plays: 252 (flight), 251 (turn in place), and the turns by angle.
+pub const FLY_CLIP: i32 = 0xFC;
+pub const FLY_TURN_CLIP: i32 = 0xFB;
+
+/// What a flight clip's events say (`AnimBase::ClipEventsEntry::GetEventTimeMs`, events 35 and 36), in milliseconds, -1 for none, and
+/// the clip's length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlyClip {
+    pub collision_ms: i32,
+    pub impact_ms: i32,
+    pub length_ms: i32,
+}
+
+/// What `CSSubActionHandler::Fly` (sub-action 47, 0x007A2B60) decides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fly {
+    /// Already there and facing it: done, 1.
+    Done,
+    /// Fails with this answer (-1 not a creature, -4 too far or no straight way).
+    Failed(i32),
+    /// Plays the clip (a new sub-action 37 of it, flags 1 and 2, the point, `facing` and the impact's `fraction` of the clip), answer 1;
+    /// `no_collision` where the clip has no event 35, when the creature's controller collision is switched off.
+    Play {
+        clip: i32,
+        facing: f32,
+        fraction: f32,
+        no_collision: bool,
+    },
+}
+
+/// `CSSubActionHandler::Fly`: `distance` is from the creature to the point and `angle` the signed difference of its facing from the
+/// point's `to_facing` (degrees; the exe's `SignedAngleBetween` of the facing vector against the target's, sign a.x b.y - a.y b.x,
+/// which is sin(facing - to_facing)). The first step (`first`, flag 0 unset) asks the host if the way is straight
+/// (`CanWalkStraight`, `walks`). Within the creature's `personal_space` and under 15 m the turn clips by angle (`has_clip` is
+/// `HasAnimation`): over 120 degrees 367/368, from 45 to 120 288/289, else 370/369, the facing turned with them.
+pub fn fly(
+    distance: f32,
+    angle: f32,
+    to_facing: f32,
+    personal_space: f32,
+    first: bool,
+    walks: bool,
+    has_clip: &dyn Fn(i32) -> bool,
+    clip_events: &dyn Fn(i32) -> Option<FlyClip>,
+) -> Fly {
+    if distance < 1e-6 && angle.abs() < 1e-6 {
+        return Fly::Done;
+    }
+    if distance > FLY_MAX_DISTANCE || (first && !walks) {
+        return Fly::Failed(-4);
+    }
+    let mut clip = FLY_CLIP;
+    let mut facing = to_facing;
+    if distance < FLY_TURN_MAX_DISTANCE {
+        clip = FLY_TURN_CLIP;
+        if distance < personal_space {
+            // (clip, turn): the right turns are the positive angles.
+            let pick = if angle <= 0.0 {
+                if angle <= -FLY_SMALL_TURN_DEGREES {
+                    if angle < -FLY_MEDIUM_TURN_DEGREES {
+                        (0x170, -180.0)
+                    } else {
+                        (0x121, -90.0)
+                    }
+                } else {
+                    (0x172, -30.0)
+                }
+            } else if angle >= FLY_SMALL_TURN_DEGREES {
+                if angle > FLY_MEDIUM_TURN_DEGREES {
+                    (0x16f, 180.0)
+                } else {
+                    (0x120, 90.0)
+                }
+            } else {
+                (0x171, 30.0)
+            };
+            if has_clip(pick.0) {
+                clip = pick.0;
+                facing += pick.1;
+            }
+        }
+    }
+    let events = clip_events(clip);
+    let mut fraction = FLY_DEFAULT_EVENT_FRACTION;
+    if let Some(e) = events
+        && e.impact_ms != -1
+        && e.length_ms > 0
+    {
+        fraction = e.impact_ms as f32 / e.length_ms as f32;
+    }
+    Fly::Play {
+        clip,
+        facing,
+        fraction,
+        no_collision: events.is_none_or(|e| e.collision_ms == -1),
+    }
+}
+
+/// What `CSSubActionHandler::RemoveTemporaryTrees` (sub-action 5, 0x007A2110) asks of a creature's animation trees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TreeChange {
+    /// `RemoveTemporaryAnimationTrees`: the temporary trees go (flag 0 of the data set).
+    RemoveTemporary,
+    /// `ApplyAnimationTree(kind, name, flag 1)`.
+    Apply { kind: i32, name: String, flag: bool },
+}
+
+/// `RemoveTemporaryTrees`: for a creature, flag 0 removes the temporary trees and otherwise the tree named is applied; any other
+/// owner nothing. INFERRED: its answer (the code leaves no value in the result register), taken as done, 1.
+pub fn animation_trees(creature: bool, kind: i32, name: &str, remove: bool, flag: bool) -> Option<TreeChange> {
+    creature.then(|| {
+        if remove {
+            TreeChange::RemoveTemporary
+        } else {
+            TreeChange::Apply {
+                kind,
+                name: name.to_owned(),
+                flag,
+            }
+        }
+    })
 }
 
 /// Arrival at a use's spot is any of: within 1.0 of the placeable's centre, no farther from it than the spot is, or on the spot
@@ -657,5 +804,58 @@ mod tests {
             ..sub(SUBACTION_MOVE_POINTS, 0, 0)
         };
         assert_eq!(resume_of(&of(MOVE_TO_POINTS), &[points]), Resume::Waypoint(2));
+    }
+}
+
+#[cfg(test)]
+mod subaction_tests {
+    use super::*;
+
+    #[test]
+    fn a_flight_further_than_its_range_never_starts_and_one_in_place_turns_by_the_angle() {
+        // 0x007A2B60: past 30 m, or with no straight way on the first step, -4; at the point and facing it, done; close in, the
+        // turn clip follows the angle (45/120 degrees) and the facing turns with it.
+        let any = |_: i32| true;
+        let none = |_: i32| None;
+        assert_eq!(fly(31.0, 0.0, 0.0, 1.0, true, true, &any, &none), Fly::Failed(-4));
+        assert_eq!(fly(5.0, 0.0, 0.0, 1.0, true, false, &any, &none), Fly::Failed(-4));
+        assert_eq!(fly(0.0, 0.0, 10.0, 1.0, true, true, &any, &none), Fly::Done);
+        let Fly::Play { clip, facing, .. } = fly(0.5, 100.0, 10.0, 1.0, false, true, &any, &none) else {
+            panic!("a turn in place plays");
+        };
+        assert_eq!((clip, facing), (0x120, 100.0));
+        let Fly::Play { clip, .. } = fly(0.5, -170.0, 10.0, 1.0, false, true, &|c| c != 0x170, &none) else {
+            panic!("a turn plays");
+        };
+        assert_eq!(
+            clip, FLY_TURN_CLIP,
+            "a turn clip the creature lacks leaves the plain turn"
+        );
+        let Fly::Play {
+            clip,
+            fraction,
+            no_collision,
+            ..
+        } = fly(10.0, 0.0, 0.0, 1.0, false, true, &any, &none)
+        else {
+            panic!("a flight plays");
+        };
+        assert_eq!(
+            (clip, fraction, no_collision),
+            (FLY_TURN_CLIP, FLY_DEFAULT_EVENT_FRACTION, true)
+        );
+    }
+
+    #[test]
+    fn a_talk_to_the_dead_fails_and_waits_one_step_otherwise() {
+        // 0x007A3700.
+        let mut w = World::default();
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(crate::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let mut started = false;
+        assert_eq!(talk_waits(&w, c, &mut started), Ok(true));
+        assert_eq!(talk_waits(&w, c, &mut started), Ok(false));
+        w.set_dead_for_test(c, true);
+        assert_eq!(talk_waits(&w, c, &mut false), Err(crate::FAILED));
     }
 }

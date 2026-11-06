@@ -933,7 +933,19 @@ impl Abilities<'_> {
         // 269 ms at 55 degrees, 473 at 117, 635 at 160, 703 at 180), the turn clip's `angle / 240` seconds, Wynne's combat flag
         // being on. INFERRED: the sub-action's own step of the controller's update (the exe's copy, which it skips while a clip
         // holds the root) is the controller's turn here.
-        let way = there.truncate() - body.at.translation.truncate();
+        // The turn's goal: a point's own (TurnToPoint, sub-action 40, 0x007A6AF0); an object's (TurnToObject, 39, 0x007A69E0,
+        // `turn_goal`) its position for an owner with a ranged weapon, else its strike point as seen from the owner.
+        let goal = if state.target == paragon_core::OBJECT_INVALID {
+            Some(there)
+        } else {
+            self.with(|f| paragon_core::turn_goal(f, object, state.target))
+                .map(Vec3::from_array)
+        };
+        let Some(goal) = goal else {
+            self.end(object, &state, paragon_core::FAILED, body);
+            return (None, None);
+        };
+        let way = goal.truncate() - body.at.translation.truncate();
         if way.length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
             let wait = crate::movement::transition::turn_between(body.walker.facing, desired)
@@ -954,7 +966,7 @@ impl Abilities<'_> {
                 }
             }
         }
-        body.face(there);
+        body.face(goal);
         let mana = current_of(&self.world.0, object, 8);
         let pending = self.with(|f| paragon_core::ability_pending(f, object, ability, target, state.item, point));
         if let Err(status) = pending {

@@ -5,6 +5,7 @@
 
 pub mod area;
 pub mod area_index;
+pub mod codex;
 pub(crate) mod creature;
 pub mod doors;
 pub(crate) mod game;
@@ -143,49 +144,27 @@ pub struct JournalEntry {
 pub struct Journal {
     pub active: Vec<JournalEntry>,
     pub completed: Vec<JournalEntry>,
+    /// The third entry list (+0x44), where `AddEntry` files a part whose quest isn't in PlotList yet; bound to no attribute, so
+    /// no screen shows it (world/plots.rs `update_entry` moves its entries into `active`). Saved as field 0x408A.
+    pub bare: Vec<JournalEntry>,
     /// The journal's `PlotGroups` (Journal+0xA0, bound by name at 0x006F668F; `Journal::IsInPlotGroups` 0x006EBAC0 compares a
     /// name case-insensitively with each group's ResRef; `Journal::AddPlotGroup` 0x006F1DF0 is the only writer). The save's GROU
-    /// list (0x408D) adds to it on load (0x006F7290): not read from the save yet, so this stays empty; the plot manager's load
-    /// (0x0075DB80) fills the rest from the plots of entry type 14, which `journal_flag` consults directly.
+    /// list (0x408D) adds to it on load (0x006F7290): not read from the save yet; the plot manager's load (0x0075DB80) fills the
+    /// rest from the plots of entry type 14 (the host's, at the plots' load), which `journal_flag` also consults directly.
     pub groups: Vec<String>,
     /// The resref of the quest `SetActiveQuest` marked.
     pub marked: String,
-    /// Codex entries opened by the player since they were unlocked (`MarkCodexAsRead`): their plots' resrefs. The exe keeps the
-    /// opposite, an Updated byte on each entry (+0xD4) that every codex flag set raises (`UpdateCodexEntry` 0x006F42D0, from
-    /// `SetPlotFlag` 0x0075FE1E) and opening one clears; here an unlocked entry not in this set is Updated.
-    pub codex_read: std::collections::HashSet<String>,
     /// The conversations the journal remembers (the "story so far", Journal+0x13C), the newest first, each its lines as
     /// `[speaker's name strref (0 for the player's), line strref, reply]`. See `begin_conversation` and the two line adders.
     pub conversations: Vec<Vec<[u32; 3]>>,
+    /// The codex's groups and entries (world/codex.rs).
+    pub codex: codex::Codex,
 }
 
 /// How many conversations the journal keeps (Journal's constructor 0x006F6350 stores 0x19 at +0x19C).
 const JOURNAL_CONVERSATIONS: usize = 25;
 
 impl Journal {
-    /// The saved list of unread codex entries (the plot manager's PLMR 0x4089, SavegameJournalUnreadCodexList 16521;
-    /// `PlotManager::WriteToSave` 0x0075CE00): derived at the write, not kept (`Journal::GetUnreadCodexEntryNames` 0x006F1EE0):
-    /// the names of the entries whose Updated byte is set, walking the codex groups in order and each group's entries. Here
-    /// `unlocked` is those entries that have a flag set, in that order, and the Updated ones are those not opened.
-    pub fn unread_codex<'a>(&self, unlocked: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-        unlocked
-            .into_iter()
-            .filter(|r| !self.codex_read.contains(*r))
-            .map(str::to_owned)
-            .collect()
-    }
-
-    /// A load's codex (`PlotManager::Load` 0x0075E300, ID 18132): the entries are rebuilt from the plot flags, each
-    /// unlocked one made with Updated set exactly when its name is in the saved list (`UpdateCodexEntry(.., updated =
-    /// in the list, notify = false)`), so every other unlocked entry is read.
-    pub fn restore_codex<'a>(&mut self, unlocked: impl IntoIterator<Item = &'a str>, saved_unread: &[String]) {
-        self.codex_read = unlocked
-            .into_iter()
-            .filter(|r| !saved_unread.iter().any(|u| u.eq_ignore_ascii_case(r)))
-            .map(str::to_owned)
-            .collect();
-    }
-
     /// A conversation begins (`Journal::BeginConversationRecord` 0x006F4A40, from `GameModeDialog::BeginConversation`
     /// 0x0069156F): a new record at the front, the oldest let go past 25.
     pub fn begin_conversation(&mut self) {
@@ -875,6 +854,11 @@ impl World {
         );
         if kind.is_object() {
             self.visible_order.push(id);
+        }
+        if kind == ObjectType::Placeable
+            && let Some(p) = self.objects.get_mut(&id)
+        {
+            crate::world::objects::placeables::init_fields(&mut p.state);
         }
         // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel).
         if kind == ObjectType::Creature {
@@ -1909,7 +1893,10 @@ impl World {
             let hero = self.is_hero(id);
             match self.objects.get_mut(&id) {
                 Some(o) if hero || !o.destroyable() => o.destroy_at = Some(f64::INFINITY),
-                Some(_) => _ = self.destroy(id),
+                Some(_) => {
+                    crate::items::remove_before_destroy(self, id);
+                    _ = self.destroy(id);
+                }
                 None => {}
             }
         }

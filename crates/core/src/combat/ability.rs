@@ -495,7 +495,8 @@ pub fn can_use_ability(
     Ok((row, item))
 }
 
-/// Whether a creature of `class` has mana rather than stamina: the stats' bool +0x6C (false when made, the stats'
+/// Whether a creature of `class` has mana rather than stamina (`SetClass` 0x0071B070 stores the class as property 27's base and then
+/// the name and this flag, 0x0071A070; here worked out from property 27 where it is asked): the stats' bool +0x6C (false when made, the stats'
 /// constructor 0x0071E940), set by 0x0071A070 to `cla_data` (table 3) `BUsesMana` (hash 0x34E302CF) != 0 at the class's
 /// row, each time the class (property 27) is set (0x0071B0D3, 0x0071E3FC). Wizard and its specialisations 1, the rest 0.
 pub fn uses_mana(data: Option<&dyn crate::world::game::Data>, class: i32) -> bool {

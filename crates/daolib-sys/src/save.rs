@@ -493,6 +493,8 @@ mod sys {
         pub active_count: u32,
         pub completed: *const dl_sv_quest,
         pub completed_count: u32,
+        pub bare: *const dl_sv_quest,
+        pub bare_count: u32,
         pub journal_marked: *const c_char,
         pub destinations: *const dl_sv_destination,
         pub destination_count: u32,
@@ -1292,6 +1294,10 @@ pub struct SavedCampaign {
     pub groups: Vec<(i32, Vec<i32>)>,
     pub journal_active: Vec<SavedQuest>,
     pub journal_completed: Vec<SavedQuest>,
+    /// The journal's third list (Journal +0x44, `SavegameJournalOrphans` 16522, 0x408A): parts `AddEntry` filed before their
+    /// quest was in the journal. None in Paragon's saves from before it was kept.
+    #[serde(default)]
+    pub journal_bare: Vec<SavedQuest>,
     /// The plot actions (id, state, count, updated).
     pub plot_actions: Vec<[i32; 4]>,
     pub plot_actions_enabled: bool,
@@ -1744,6 +1750,7 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
             .collect(),
         journal_active: quests(list(c.active, c.active_count)),
         journal_completed: quests(list(c.completed, c.completed_count)),
+        journal_bare: quests(list(c.bare, c.bare_count)),
         journal_marked: cs(c.journal_marked),
         plot_destinations: list(c.destinations, c.destination_count)
             .iter()

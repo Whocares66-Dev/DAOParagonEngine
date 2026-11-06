@@ -6443,7 +6443,6 @@ pub fn spawn_area(
     // An area entered again is built from the save tree's struct (transition.rs), as a first visit is from its file:
     // its objects are made anew, under the ids the tree kept.
     // The area as an object of the script world, and each creature after it.
-    let module = world.0.module();
     let now = world.0.now;
     let area_object = {
         // The area file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) before the save's over it.
@@ -6884,8 +6883,11 @@ pub fn spawn_area(
     } else {
         [40, 38, 39]
     };
+    // The module's ENTER (and DEATH to a dead entrant) is `CCPlayer::RaiseEntryEvents` (0x0069DA70): skipped where the module
+    // has ENTER disabled.
+    let entrant = paragon_core::controlled(&world.0);
+    paragon_core::raise_entry_events(&mut world.0, entrant);
     for (target, kind) in [
-        (module, 8),
         (area_object, 8),
         (area_object, loads[0]),
         (area_object, loads[1]),

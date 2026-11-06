@@ -75,6 +75,9 @@ pub use combat::attack::{
     per_space_of, positional_row, ranged_flight, ranged_flight_seconds, ranged_projectile, ranged_projectile_crust,
     ranged_range, ranged_run, ranged_spaces, reach, sight_cut, swing_timing, turn_disabled,
 };
+pub use combat::attack::{
+    PENDING_TURN_BLEND, PENDING_TURN_LEFT, PENDING_TURN_RIGHT, PendingTurn, attack_pending_turn, turn_goal,
+};
 pub use combat::decay::{CorpseDecay, Decays, decay_corpses};
 pub use combat::melee_ring::{
     RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
@@ -88,6 +91,7 @@ pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_
 pub use combat::perception::{
     Survival, SurvivalTables, blocks_sight, perceive_with, rebuild_creature_trees, refresh_survival, survival,
 };
+pub use combat::projectile_manager;
 pub use combat::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};
 pub use combat::threat::decay_threat;
 pub use combat::{
@@ -163,6 +167,14 @@ pub use party::follow::{
     slot_offset, would_be, would_be_location,
 };
 pub use party::item_abilities::rebuild_after_load as rebuild_item_abilities;
+pub use party::names::{
+    BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, PartyNames, background_defaults_index, set_hero as set_party_hero,
+};
+pub use party::selection::{
+    PARTY_MONEY_CHANGED, PickerEntry, StoredItem, announce_money, append_to_selection, controlled_area,
+    forget_stored_item, is_object_in_member_room, member_rooms, party_picker_entries, raise_entry_events,
+    select_all_controllable, selection_filtered, set_selection_list,
+};
 pub use party::{
     BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, away as scene_away, band, band_of, controlled, creature_show_distance,
     deselect, draw_alpha, drawn, in_camp, in_pool, in_scene, join_new_game, leader, members as party_members,
@@ -175,6 +187,7 @@ pub use party::{
     take_level_up_notices,
 };
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
+pub use tables::{TABLE_GLOBAL, global_float};
 pub use vm::decode::{Fields, op_of};
 pub use vm::events::{
     Dispatched, EventData, Queued, Scripts, controlled_exits_area, dispatch, end_finished_commands, run_event,
@@ -182,11 +195,14 @@ pub use vm::events::{
 pub use vm::functions::{Functions, arity_of};
 pub use vm::list_scripts::list_scripts_of;
 pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
+pub use vm::strings::wcstol;
 pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::area as area_rules;
 pub use world::area_index;
 // The game modes' enter, leave and load rules (GameModes triage, second pass): the app's mode hosts call them.
 pub use interface::mode_effects;
+
+pub use world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
 pub use world::creature::{
     DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, restore_immortal, set_immortal, set_sound_set, sound_set, state_key,
 };
@@ -194,6 +210,10 @@ pub use world::doors;
 pub use world::game::{Data, ObjectTemplate};
 pub use world::interact as use_rules;
 pub use world::objects::placeables::placeable_animation_done;
+pub use world::objects::placeables::{
+    IS_BODY_BAG, jump_point_of_placeable, model_top_height, patch_covers, placeable_ai_level, placeable_turn,
+    placeable_turn_to, set_is_body_bag, shows_interactive_effect,
+};
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use world::placement::{Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, segment_clear_of_creatures};
 pub use world::plots::stored as plot_stored;

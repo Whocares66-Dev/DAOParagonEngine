@@ -247,6 +247,8 @@ pub struct Tree {
     /// The party's HoldPositions (party +0xA4), as the portraits' hold toggle shows it.
     pub hold: bool,
     pub hero: u32,
+    /// The party's names (`CCParty` +0x454, +0x470, +0x48C, set by `SetHero` 0x00630240), for the name tokens.
+    pub names: paragon_core::PartyNames,
     /// The area's name, for the minimap.
     pub area: String,
     pub slots: Vec<Slot>,
@@ -1015,11 +1017,6 @@ impl Tree {
             "LeftButtonDefault" => return mouse(399_138, 399_137),
             _ => {}
         }
-        let full = self
-            .members
-            .iter()
-            .find(|m| m.id == self.hero)
-            .map_or_else(String::new, |m| m.name.clone());
         // GroupedInputMappings::GetKeyText (0x00894710, its 29 callers all in this switch): the primary key's text, else the
         // secondary's, else "No key mapped" (talk string 399143, pushed at 0x00894784).
         let key = |action: &str| {
@@ -1032,10 +1029,12 @@ impl Tree {
                 .or_else(|| string(399_143))
         };
         let action = match name {
-            "FirstName" => return Some(full.split_whitespace().next().unwrap_or("").to_owned()),
-            "LastName" => return Some(full.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")),
-            "FullName" => return Some(full),
-            "DogName" => return Some(String::new()),
+            // `GetFirstNameString` 0x0062ECA0, `GetLastNameString` 0x0062ECB0, `GetFullNameString` 0x0062ECC0,
+            // `GetDogNameString` 0x0062ED50.
+            "FirstName" => return Some(self.names.first.clone()),
+            "LastName" => return Some(self.names.last.clone()),
+            "FullName" => return Some(self.names.full()),
+            "DogName" => return Some(self.names.dog.clone()),
             "InventoryKey" => "ToggleInventory",
             "JournalKey" => "ToggleJournal",
             "PauseKey" => "TogglePause",

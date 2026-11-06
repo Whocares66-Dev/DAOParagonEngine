@@ -1164,6 +1164,7 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
         all.insert(all.end(), list->begin(), list->end());
     PutQuests(c.journal.active, Span(v.active, v.active_count), all);
     PutQuests(c.journal.completed, Span(v.completed, v.completed_count), all);
+    PutQuests(c.journal.orphans, Span(v.bare, v.bare_count), all);
     c.journal.activeResRef = Wide(v.journal_marked);
     for (const auto &d : Span(v.destinations, v.destination_count))
     {

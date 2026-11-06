@@ -44,6 +44,8 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
     // SetPlotFlag's quest alerts and banners (paragon-core `journal_flag`), in the order raised.
     let quest_notices = std::mem::take(&mut world.0.interface.quest_notices);
     let quest_banners = std::mem::take(&mut world.0.interface.quest_banners);
+    // UpdateCodexEntry's alerts (paragon-core `update_codex_entry`), in the order raised.
+    let codex_updates = std::mem::take(&mut world.0.journal.codex.pending);
     let w = &world.0;
     // The follower's name (`.ObjectID.Name`): the scripts' (SetName), else its template's (.utc LocName, a string
     // reference), else its tag. Read once a notice comes.
@@ -115,6 +117,18 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
     for b in quest_banners {
         info!("gui: new quest {} ({}, priority {})", b.resref, b.name, b.priority);
         tree.alerts.uber_quest_alert(&b.resref, &b.name, b.priority);
+    }
+    // `AddCodexAlert(resref, 0)` (0x00629D00) and `AddUberCodexAlert(resref, name)` (0x006290E0).
+    for u in codex_updates {
+        match u.alert {
+            Some(paragon_core::CodexAlert::Entry) => tree.alerts.codex_alert(mode, &u.resref, false),
+            Some(paragon_core::CodexAlert::Banner) => {
+                info!("gui: new codex entry {}", u.resref);
+                tree.alerts
+                    .uber_codex_alert(&u.resref, &talks.string(u.name).unwrap_or_default());
+            }
+            None => {}
+        }
     }
 }
 

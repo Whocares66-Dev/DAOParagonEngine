@@ -62,7 +62,24 @@ pub struct TutorialControl {
     pub paused: bool,
     /// The client option `ShowTutorials` (on at first; the host sets it from its options).
     pub show: bool,
+    /// The training step the control waits on (+0x88; 0 for none), the event type it waits for (+0x9C) and the one event
+    /// (+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0); who sets them is unread (INFERRED:
+    /// the training tutorials of the script).
+    pub waiting: Option<Waiting>,
+    /// A consume asked the game unpaused (`SetPaused(0)`, [`Self::consume_in`]'s answer): the host's to do, and to clear.
+    pub unpause: bool,
 }
+
+/// What `TutorialControl::SendEvent` waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub step: i32,
+    pub kind: i32,
+    pub event: Option<u64>,
+}
+
+/// The script `SendEvent` runs on the controlled creature.
+pub const TUTORIAL_EVENT_SCRIPT: &str = "genev_tutorial";
 
 impl Default for TutorialControl {
     fn default() -> Self {
@@ -71,11 +88,21 @@ impl Default for TutorialControl {
             enabled: false,
             paused: false,
             show: true,
+            waiting: None,
+            unpause: false,
         }
     }
 }
 
 impl TutorialControl {
+    /// `TutorialControl::SendEvent` (0x00693290): an event of the type waited for, and the waited event itself where one is
+    /// named (or none is given), gives the step to run `genev_tutorial` with as int 0; anything else gives none. (The exe
+    /// also needs a controlled creature to run it on, which the caller has.)
+    pub fn send_event(&self, kind: i32, event: Option<u64>) -> Option<i32> {
+        let w = self.waiting.filter(|w| w.step != 0 && w.kind == kind)?;
+        (event.is_none() || event == w.event).then_some(w.step)
+    }
+
     /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else last
     /// (`0x006F1340`); then the change notice and the popup's open (the host shows `entries` while `enabled`), and only then
     /// the pause test: the entry allows it and `mode` is explore or combat.
@@ -93,19 +120,31 @@ impl TutorialControl {
         }
     }
 
-    /// `ConsumeTutorial`: the head or all taken; the game unpaused once the list is empty, if this control paused it.
+    /// `ConsumeTutorial` in a game mode that is not explore or combat: see [`Self::consume_in`].
     pub fn consume(&mut self, what: Consume) {
-        match what {
-            Consume::Head => {
-                if !self.entries.is_empty() {
-                    self.entries.remove(0);
-                }
+        self.consume_in(what, GameMode::Explore);
+    }
+
+    /// `ConsumeTutorial` (the handler 0x00693630): the head is taken off and deleted, and with `All` this repeats until the list is
+    /// empty. Each time the list is then empty and this control has paused the game, the flag is cleared and, in game mode 0 or
+    /// 1 (explore or combat), the game is unpaused (`SetPaused(0)`): the answer is whether that happened, which the host does.
+    /// In any other mode the flag is cleared and the game stays paused.
+    pub fn consume_in(&mut self, what: Consume, mode: GameMode) -> bool {
+        let mut unpause = false;
+        loop {
+            if self.entries.is_empty() {
+                break;
             }
-            Consume::All => self.entries.clear(),
+            self.entries.remove(0);
+            if self.entries.is_empty() && self.paused {
+                self.paused = false;
+                unpause |= mode.is_explore_or_combat();
+            }
+            if what == Consume::Head {
+                break;
+            }
         }
-        if self.entries.is_empty() {
-            self.paused = false;
-        }
+        unpause
     }
 
     /// `Tutorials.Enabled` as a switch of game mode moves it. The controller call that leaving explore into loading asks
@@ -353,5 +392,32 @@ mod tests {
             t.mode_changed_by(GameMode::Explore, new, answer);
             assert_eq!(t.enabled, on, "into {new:?}, answer {answer}");
         }
+    }
+}
+
+#[cfg(test)]
+mod send_event_tests {
+    use super::*;
+
+    /// A training step hears only the event it waits for: its type, and its own event where one is named (SendEvent 0x00693290).
+    #[test]
+    fn a_training_step_hears_only_its_event() {
+        let mut c = TutorialControl::default();
+        assert_eq!(c.send_event(5, None), None);
+        c.waiting = Some(Waiting {
+            step: 3,
+            kind: 5,
+            event: Some(7),
+        });
+        assert_eq!(c.send_event(5, None), Some(3));
+        assert_eq!(c.send_event(5, Some(7)), Some(3));
+        assert_eq!(c.send_event(5, Some(8)), None);
+        assert_eq!(c.send_event(6, None), None);
+        c.waiting = Some(Waiting {
+            step: 0,
+            kind: 5,
+            event: None,
+        });
+        assert_eq!(c.send_event(5, None), None);
     }
 }

@@ -126,39 +126,58 @@ pub fn set_plot_flag(
     });
 }
 
-/// The unlocked codex entries' resrefs in the journal's order, groups then entries (the type rows, each type's plots in [`all`]'s
-/// order; INFERRED, #169: the exe's order is `LoadPlotResources` 0x0075DB80's walk, read only as far as one `AddCodexEntry` per
-/// codex-type plot).
-fn unlocked_in_order(world: &paragon_core::World, install: &daolib_sys::Index) -> Vec<String> {
-    let plots = all(install);
-    let rows = codex_rows(install);
-    rows.iter()
-        .flat_map(|row| plots.iter().filter(move |p| p.entry_type == *row))
-        .filter(|p| {
-            world
-                .plot_words(&p.guid.to_ascii_lowercase(), p.stored)
-                .iter()
-                .any(|w| *w != 0)
-        })
-        .map(|p| p.resref.clone())
-        .collect()
+/// The plottypes column (hash 0xA4227C06, its name unread) whose set rows the journal's constructor makes codex groups of
+/// (`Journal::Journal` 0x006F6350).
+const CODEX_GROUP_COLUMN: u32 = 0xA422_7C06;
+
+/// The journal's codex and plot groups as the plot manager's load makes them (`PlotManager::Load` 0x0075E300 through
+/// `LoadPlotResources` 0x0075DB80): a codex group for each plottypes row (108) with the group column set, its id the row; an
+/// entry for each plot of a codex type (`Plots::IsCodexType`, IsCodex) in its entry type's group, its resref the plot's and its
+/// name the PlotName; each plot of the group type (14) a plot group; then the codex sorted (`SortCodexEntries` 0x006F5750).
+/// INFERRED (#169): the plot map's order, here [`all`]'s; the sort makes the codex's own order whatever it is.
+pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys::Index) {
+    let rows = install.worksheet_rows(108).unwrap_or_default();
+    let set = |row: i32, cell: Option<f64>| cell.is_some_and(|n| n != 0.0).then_some(row);
+    let groups = rows.iter().filter_map(|&row| {
+        set(
+            row,
+            install
+                .worksheet_cell_hashed(108, row, CODEX_GROUP_COLUMN)
+                .ok()
+                .and_then(|c| c.number()),
+        )
+    });
+    let mut codex = paragon_core::Codex::with_groups(groups.collect::<Vec<_>>());
+    let types = codex_rows(install);
+    let journal = &mut world.journal;
+    for p in all(install) {
+        if types.contains(&p.entry_type) {
+            codex.add_entry(p.entry_type, &p.resref, p.name);
+        } else if p.entry_type == 14 && !journal.groups.iter().any(|g| g.eq_ignore_ascii_case(&p.resref)) {
+            journal.groups.push(p.resref.clone());
+        }
+    }
+    codex.sort();
+    journal.codex = codex;
 }
 
-/// The saved list of unread codex entries (PLMR 0x4089) as the journal has it now ([`paragon_core::Journal::unread_codex`]).
-pub(crate) fn unread_codex(world: &paragon_core::World, install: &daolib_sys::Index) -> Vec<String> {
-    let unlocked = unlocked_in_order(world, install);
-    world.journal.unread_codex(unlocked.iter().map(String::as_str))
+/// A load's codex (`PlotManager::Load` 0x0075E300): each codex plot's stored flags 0 to 127 replayed with their journal texts,
+/// Updated exactly where the save's unread list (PLMR 0x4089) names the entry (`Codex::load_plot`).
+pub(crate) fn load_codex(world: &mut paragon_core::World, install: &daolib_sys::Index, saved_unread: &[String]) {
+    let types = codex_rows(install);
+    for p in all(install).iter().filter(|p| types.contains(&p.entry_type)) {
+        let words = world.plot_words(&p.guid.to_ascii_lowercase(), p.stored);
+        let stored: Vec<(usize, u32)> = p
+            .flags
+            .iter()
+            .filter(|f| (0..paragon_core::FIRST_DEFINED).contains(&f.id) && paragon_core::plot_stored(&words, f.id))
+            .map(|f| (f.id as usize, f.journal))
+            .collect();
+        world.journal.codex.load_plot(&p.resref, stored, saved_unread);
+    }
 }
 
-/// A load's codex ([`paragon_core::Journal::restore_codex`]).
-pub(crate) fn restore_codex(world: &mut paragon_core::World, install: &daolib_sys::Index, saved_unread: &[String]) {
-    let unlocked = unlocked_in_order(world, install);
-    world
-        .journal
-        .restore_codex(unlocked.iter().map(String::as_str), saved_unread);
-}
-
-/// The rows of plottypes that are codex groups (IsCodex).
+/// The rows of plottypes that are codex types (IsCodex, `Plots::IsCodexType` 0x0075BCB0).
 fn codex_rows(install: &daolib_sys::Index) -> Vec<i32> {
     install
         .worksheet_rows(108)

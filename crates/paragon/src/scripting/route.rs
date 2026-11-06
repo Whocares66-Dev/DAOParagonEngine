@@ -2,7 +2,7 @@
 //! frames, and its answer.
 
 use super::attack::{Body, TIMEOUT, fighting};
-use super::commands::{speak_to, use_placeable};
+use super::commands::{begin_talk, use_placeable};
 use super::install_data::InstallData;
 use super::move_update::Band;
 use super::performer::{run_flag, runs};
@@ -392,7 +392,7 @@ pub(super) fn step_search(
             // MovementPath +0x30, is the chooser's).
             walker.running = runs(flag, fighting, &points);
             if points.len() < 2 {
-                speak_to(&mut world.0, target, object, file);
+                begin_talk(&mut world.0, performer, target, object, file);
                 return;
             }
             walker.path = points;

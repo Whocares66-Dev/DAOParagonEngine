@@ -1,0 +1,419 @@
+//! The journal's codex as the engine keeps it: groups (`CodexGroup`) of entries (`CodexEntry`), each entry locked until a
+//! plot flag gives it text, and Updated until the player opens it. Read in the GOG exe (DAOrigins.exe) from
+//! `Journal::AddCodexEntry` 0x006F4150, `Journal::UpdateCodexEntry` 0x006F42D0, `Journal::SortCodexEntries` 0x006F5750,
+//! `Journal::RefreshCodexUpdated` 0x006ED6C0, `Journal::GetUnreadCodexEntryNames` 0x006F1EE0, `CodexGroup::FindEntry`
+//! 0x006EC7D0, `CodexGroup::RefreshUpdated` 0x006EC880, `CodexGroup::ClearUpdated` 0x006EC900, `CodexEntry::CodexEntry`
+//! 0x006F2810 and `CodexEntry::SetDescription` 0x006F2C50.
+//!
+//! The host fills the groups (the plot manager's load, `PlotManager::Load` 0x0075E300) and the core applies the rules. What the
+//! engine does with an update beyond the codex itself is returned, not done: the alert (`Notifications::AddCodexAlert`
+//! 0x00629D00, dropped in game mode 9, the loading mode; `AddUberCodexAlert` 0x006290E0) belongs to the host's interface.
+
+use crate::vm::events::{EventData, Queued};
+use crate::vm::functions::Functions;
+
+/// The event `UpdateCodexEntry` queues to the module (the type stored at CScriptEvent +0, 0x006F45xx: 100), string 0 the entry's
+/// resref, int 0 whether it was just unlocked, int 1 its name's strref and int 2 the text's.
+pub const CODEX_UPDATED_EVENT: i32 = 100;
+
+/// A codex entry (0x100 bytes in the exe).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodexEntry {
+    /// The key (+0x58); `CodexGroup::FindEntry` compares it exactly.
+    pub resref: String,
+    /// Its name's string id (the TlkString at +0x84).
+    pub name: u32,
+    /// Its place in the whole sorted codex, from 1 (`Index`, set by [`Codex::sort`]); 0 before a sort.
+    pub index: i32,
+    /// `Locked`, true from the constructor until a description is set.
+    pub locked: bool,
+    /// `Updated` (+0xD4): set by a description given with `updated`, cleared by the player opening the entry.
+    pub updated: bool,
+    /// The descriptions by flag index (the TlkString array at +0xEC); u32::MAX for none.
+    pub descriptions: Vec<u32>,
+}
+
+impl CodexEntry {
+    /// `CodexEntry::CodexEntry` (0x006F2810): locked, not updated, index 0, no descriptions.
+    pub fn new(resref: &str, name: u32) -> Self {
+        CodexEntry {
+            resref: resref.to_owned(),
+            name,
+            index: 0,
+            locked: true,
+            updated: false,
+            descriptions: Vec::new(),
+        }
+    }
+
+    /// `CodexEntry::SetDescription` (0x006F2C50): the array grows to hold the index (empty strings), the text is stored
+    /// there, the entry is unlocked, and with `mark_updated` it is Updated.
+    pub fn set_description(&mut self, index: usize, text: u32, mark_updated: bool) {
+        if self.descriptions.len() <= index {
+            self.descriptions.resize(index + 1, u32::MAX);
+        }
+        self.descriptions[index] = text;
+        self.locked = false;
+        if mark_updated {
+            self.updated = true;
+        }
+    }
+}
+
+/// A codex group (a row of the codex groups table) and its entries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodexGroup {
+    /// The group's id (+0xB8), the one `AddCodexEntry` is given.
+    pub id: i32,
+    pub entries: Vec<CodexEntry>,
+    /// `Updated` (+0x8C): some entry of it is.
+    pub updated: bool,
+}
+
+impl CodexGroup {
+    /// `CodexGroup::FindEntry` (0x006EC7D0): the first entry whose resref is the one given, exactly.
+    pub fn find_entry(&self, resref: &str) -> Option<usize> {
+        self.entries.iter().position(|e| e.resref == resref)
+    }
+
+    /// `CodexGroup::RefreshUpdated` (0x006EC880): Updated is whether any entry is.
+    pub fn refresh_updated(&mut self) {
+        self.updated = self.entries.iter().any(|e| e.updated);
+    }
+
+    /// `CodexGroup::ClearUpdated` (0x006EC900): every entry's Updated cleared, then the group's.
+    pub fn clear_updated(&mut self) {
+        self.entries.iter_mut().for_each(|e| e.updated = false);
+        self.updated = false;
+    }
+}
+
+/// What an update asks the host to raise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodexAlert {
+    /// `AddCodexAlert(resref, 0)`: the entry changed, or was unlocked without a banner.
+    Entry,
+    /// `AddUberCodexAlert(resref, name text)`: the banner of a newly unlocked entry, asked for with `uber`.
+    Banner,
+}
+
+/// The result of `UpdateCodexEntry` for the host.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodexUpdate {
+    pub resref: String,
+    /// Whether the entry was locked before.
+    pub was_locked: bool,
+    /// The entry's name string, for the banner's text.
+    pub name: u32,
+    pub alert: Option<CodexAlert>,
+}
+
+/// The journal's codex.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Codex {
+    pub groups: Vec<CodexGroup>,
+    /// The journal's own Updated (+0xAC): some group is.
+    pub updated: bool,
+    /// The alerts `update_codex_entry` asked for and the host has not raised (`Notifications::AddCodexAlert` 0x00629D00 /
+    /// `AddUberCodexAlert` 0x006290E0), oldest first. The host drains it.
+    pub pending: Vec<CodexUpdate>,
+}
+
+impl Codex {
+    /// `Journal::AddCodexEntry` (0x006F4150): a new locked entry appended to the first group of that id; nothing for a group
+    /// that isn't there. An entry of the same resref already in the group is not looked for.
+    pub fn add_entry(&mut self, group: i32, resref: &str, name: u32) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == group) {
+            g.entries.push(CodexEntry::new(resref, name));
+        }
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0), the codex's part: the first group holding the resref has the description
+    /// set at `flag`, and with `updated` the group's and the journal's Updated are raised. With `notify` the alert is chosen
+    /// as the exe does: an entry that was open gets [`CodexAlert::Entry`]; one that was locked gets the banner if `uber`, else
+    /// the plain alert. (The exe also sends a telemetry notice for `cod_aow_spellcombo` entries; that is the online
+    /// plumbing, not kept.) Gating on the party existing is the host's. None if no group holds the entry.
+    pub fn update_entry(
+        &mut self,
+        resref: &str,
+        flag: usize,
+        text: u32,
+        updated: bool,
+        notify: bool,
+        uber: bool,
+    ) -> Option<CodexUpdate> {
+        let (g, at) = self
+            .groups
+            .iter()
+            .enumerate()
+            .find_map(|(g, group)| group.find_entry(resref).map(|at| (g, at)))?;
+        let entry = &mut self.groups[g].entries[at];
+        let was_locked = entry.locked;
+        entry.set_description(flag, text, updated);
+        let name = entry.name;
+        if updated {
+            self.groups[g].updated = true;
+            self.updated = true;
+        }
+        let alert = notify.then_some(if was_locked && uber {
+            CodexAlert::Banner
+        } else {
+            CodexAlert::Entry
+        });
+        Some(CodexUpdate {
+            resref: resref.to_owned(),
+            was_locked,
+            name,
+            alert,
+        })
+    }
+
+    /// `Journal::SortCodexEntries` (0x006F5750): each group's entries sorted by resref (the wide strings' code units, the
+    /// shorter first on a common start: `CodexEntryNameLess`, `_Insertion_sort` 0x006EE640), numbered from 1 across the
+    /// groups in order; a group with no entries is removed, and takes no number.
+    pub fn sort(&mut self) {
+        let mut index = 1;
+        self.groups.retain_mut(|g| {
+            if g.entries.is_empty() {
+                return false;
+            }
+            g.entries
+                .sort_by(|a, b| a.resref.encode_utf16().cmp(b.resref.encode_utf16()));
+            for e in &mut g.entries {
+                e.index = index;
+                index += 1;
+            }
+            true
+        });
+    }
+
+    /// `Journal::RefreshCodexUpdated` (0x006ED6C0): every group refreshed, the journal's Updated whether any is.
+    pub fn refresh_updated(&mut self) {
+        self.groups.iter_mut().for_each(CodexGroup::refresh_updated);
+        self.updated = self.groups.iter().any(|g| g.updated);
+    }
+
+    /// The groups the journal's constructor makes (`Journal::Journal` 0x006F6350): one empty group for each row of the plot
+    /// types table whose group column (hash 0xA4227C06, the name text's id: the column's name is unread) is set, its id the
+    /// row's index. The host gives the ids; `add_entry`'s group is a plot's entry type, which is that row's id.
+    pub fn with_groups(ids: impl IntoIterator<Item = i32>) -> Self {
+        Codex {
+            groups: ids
+                .into_iter()
+                .map(|id| CodexGroup {
+                    id,
+                    ..Default::default()
+                })
+                .collect(),
+            updated: false,
+            pending: Vec::new(),
+        }
+    }
+
+    /// `PlotManager::Load` (0x0075E300) for one plot of a codex type (`Plots::IsCodexType`), after `add_entry` made its entry
+    /// (`PlotManager::LoadPlotResources` 0x0075DB80: group = the plot's entry type, resref = its field 3, name = its PlotName):
+    /// every stored flag 0 to 127 of the plot (`stored`, with its journal text) is replayed through `UpdateCodexEntry` with
+    /// notify and banner off and `updated` whether the entry's resref is in the save's unread list (PLMR 0x4089, exact). So after
+    /// a load the unlocked entries are those with a flag set, and exactly the listed ones are Updated.
+    pub fn load_plot(&mut self, resref: &str, stored: impl IntoIterator<Item = (usize, u32)>, saved_unread: &[String]) {
+        let updated = saved_unread.iter().any(|n| n == resref);
+        for (flag, text) in stored {
+            self.update_entry(resref, flag, text, updated, false, false);
+        }
+    }
+
+    /// `Journal::HandleMessage_MarkCodexAsReadMessage` (0x006EEA50): the first group holding the entry (exact resref) clears its
+    /// Updated; then, found or not, the journal and its groups refresh (`RefreshCodexUpdated`).
+    pub fn mark_read(&mut self, resref: &str) {
+        if let Some(entry) = self
+            .groups
+            .iter_mut()
+            .find_map(|g| g.find_entry(resref).map(|at| &mut g.entries[at]))
+        {
+            entry.updated = false;
+        }
+        self.refresh_updated();
+    }
+
+    /// `Journal::HandleMessage_MarkAllCodexAsReadMessage` (0x006ED620): every group cleared (`ClearUpdated`), and the journal's
+    /// own Updated set false directly, with no refresh.
+    pub fn mark_all_read(&mut self) {
+        self.groups.iter_mut().for_each(CodexGroup::clear_updated);
+        self.updated = false;
+    }
+
+    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): the resrefs of the Updated entries, group by group, entry by entry.
+    /// The plot manager's save writes this list (PLMR, 0x0075CE00).
+    pub fn unread_names(&self) -> Vec<String> {
+        self.groups
+            .iter()
+            .flat_map(|g| g.entries.iter())
+            .filter(|e| e.updated)
+            .map(|e| e.resref.clone())
+            .collect()
+    }
+}
+
+impl Functions<'_> {
+    /// `Journal::UpdateCodexEntry` whole (0x006F42D0): the codex updated, and with `notify` the event 100 queued to the module
+    /// (`AddEventDeltaTime(0, 0, module, module, 10, event)`, 0x006F4xxx) with the resref, whether the entry was just unlocked,
+    /// the entry's name string id and the text's. The alert it asks for is returned for the host to raise. The exe sends the
+    /// event only when the client app's +0x1AC is set (unread; here: a module exists).
+    pub fn update_codex_entry(
+        &mut self,
+        resref: &str,
+        flag: usize,
+        text: u32,
+        updated: bool,
+        notify: bool,
+        uber: bool,
+    ) -> Option<CodexUpdate> {
+        let update = self
+            .world
+            .journal
+            .codex
+            .update_entry(resref, flag, text, updated, notify, uber)?;
+        // `AddCodexAlert` does nothing in game mode 9 (the loading mode, 0x00629D00); the banner has no such test.
+        let loading = self.world.interface.game_mode == crate::GameMode::Loading;
+        if update.alert == Some(CodexAlert::Banner) || (update.alert.is_some() && !loading) {
+            self.world.journal.codex.pending.push(update.clone());
+        }
+        if notify {
+            let module = self.world.module();
+            let mut e = EventData::new(CODEX_UPDATED_EVENT);
+            e.creator = module;
+            e.target = module;
+            e.strings = vec![resref.to_owned()];
+            e.ints = vec![i32::from(update.was_locked), update.name as i32, text as i32];
+            let at = self.world.now;
+            self.world.queue_delayed_to(
+                module,
+                Queued {
+                    at,
+                    event: e,
+                    script: None,
+                },
+            );
+        }
+        Some(update)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codex() -> Codex {
+        let mut c = Codex::default();
+        c.groups.push(CodexGroup {
+            id: 1,
+            ..Default::default()
+        });
+        c.groups.push(CodexGroup {
+            id: 2,
+            ..Default::default()
+        });
+        c.groups.push(CodexGroup {
+            id: 3,
+            ..Default::default()
+        });
+        c
+    }
+
+    /// An entry is locked until a flag gives it text, and only then can the player have anything unread in it
+    /// (CodexEntry::CodexEntry 0x006F2810, SetDescription 0x006F2C50).
+    #[test]
+    fn an_entry_unlocks_when_given_text_and_is_unread_only_if_asked() {
+        let mut c = codex();
+        c.add_entry(1, "cod_a", 10);
+        assert!(c.groups[0].entries[0].locked);
+        assert!(c.update_entry("cod_a", 0, 5, false, false, false).is_some());
+        assert!(!c.groups[0].entries[0].locked);
+        assert!(c.unread_names().is_empty());
+        c.update_entry("cod_a", 1, 6, true, false, false);
+        assert_eq!(c.unread_names(), ["cod_a"]);
+        assert!(c.groups[0].updated && c.updated);
+    }
+
+    /// Entries added to a group that does not exist are dropped, and an update of a missing entry changes nothing
+    /// (AddCodexEntry's group search; UpdateCodexEntry's loop ends without a find).
+    #[test]
+    fn unknown_groups_and_entries_are_ignored() {
+        let mut c = codex();
+        c.add_entry(99, "cod_a", 10);
+        assert!(c.groups.iter().all(|g| g.entries.is_empty()));
+        assert_eq!(c.update_entry("cod_a", 0, 5, true, true, true), None);
+        assert!(!c.updated);
+    }
+
+    /// Only a newly unlocked entry may raise the banner; an entry already open raises the plain alert, and notify off raises none.
+    #[test]
+    fn the_banner_is_for_a_newly_unlocked_entry_only() {
+        let mut c = codex();
+        c.add_entry(1, "cod_a", 10);
+        assert_eq!(
+            c.update_entry("cod_a", 0, 5, true, true, true).unwrap().alert,
+            Some(CodexAlert::Banner)
+        );
+        assert_eq!(
+            c.update_entry("cod_a", 1, 6, true, true, true).unwrap().alert,
+            Some(CodexAlert::Entry)
+        );
+        assert_eq!(c.update_entry("cod_a", 2, 7, true, false, true).unwrap().alert, None);
+    }
+
+    /// The sorted codex numbers its entries 1.. across groups in the groups' order, by resref within a group, and drops a group
+    /// with nothing in it (SortCodexEntries 0x006F5750).
+    #[test]
+    fn sorting_numbers_entries_across_groups_and_drops_empty_groups() {
+        let mut c = codex();
+        c.add_entry(1, "cod_b", 0);
+        c.add_entry(1, "cod_a", 0);
+        c.add_entry(3, "cod_c", 0);
+        c.sort();
+        assert_eq!(c.groups.len(), 2);
+        let order: Vec<_> = c
+            .groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .map(|e| (e.resref.as_str(), e.index))
+            .collect();
+        assert_eq!(order, [("cod_a", 1), ("cod_b", 2), ("cod_c", 3)]);
+    }
+
+    /// A load replays each stored flag, unlocking the entry, and leaves Updated exactly on the saved-unread ones; reading one
+    /// entry clears just it and refreshes the group (PlotManager::Load 0x0075E300, MarkCodexAsRead 0x006EEA50, MarkAll 0x006ED620).
+    #[test]
+    fn a_load_restores_what_was_unread_and_reading_clears_it() {
+        let mut c = Codex::with_groups([4]);
+        c.add_entry(4, "cod_a", 1);
+        c.add_entry(4, "cod_b", 2);
+        c.add_entry(4, "cod_c", 3);
+        c.load_plot("cod_a", [(0, 10), (3, 11)], &["cod_a".to_owned()]);
+        c.load_plot("cod_b", [(0, 12)], &["cod_a".to_owned()]);
+        assert!(!c.groups[0].entries[0].locked && c.groups[0].entries[2].locked);
+        assert_eq!(c.unread_names(), ["cod_a"]);
+        assert_eq!(c.groups[0].entries[0].descriptions, [10, u32::MAX, u32::MAX, 11]);
+        c.mark_read("cod_a");
+        assert!(c.unread_names().is_empty() && !c.updated && !c.groups[0].updated);
+        c.update_entry("cod_b", 1, 5, true, false, false);
+        c.mark_all_read();
+        assert!(c.unread_names().is_empty() && !c.updated);
+    }
+
+    /// A group is Updated exactly when one of its entries is, after a refresh; clearing it reads every entry (RefreshUpdated
+    /// 0x006EC880, ClearUpdated 0x006EC900, RefreshCodexUpdated 0x006ED6C0).
+    #[test]
+    fn updated_flags_follow_their_entries() {
+        let mut c = codex();
+        c.add_entry(1, "cod_a", 0);
+        c.update_entry("cod_a", 0, 1, true, false, false);
+        c.groups[0].updated = false;
+        c.updated = false;
+        c.refresh_updated();
+        assert!(c.groups[0].updated && c.updated);
+        c.groups[0].clear_updated();
+        c.refresh_updated();
+        assert!(!c.updated && c.unread_names().is_empty());
+    }
+}

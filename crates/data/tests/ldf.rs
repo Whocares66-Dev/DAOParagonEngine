@@ -17,8 +17,8 @@ fn game() -> Option<PathBuf> {
 
 /// Registered by the exe, not declared in script.ldf (AddToParty and RemoveFromParty are there
 /// commented out): RemoveFromParty, AddToParty, GetAbilityList, IsPackageLoaded, and
-/// GetConversationEntryParameter (443, 0x0065DBD0; DAOLib dev/PLOTS.md).
-const UNDECLARED: &[u16] = &[396, 397, 443, 859, 862];
+/// GetConversationEntryParameter (443, 0x0065DBD0; DAOLib dev/PLOTS.md), SetPlotActionCooldown (861, 0x00665B20).
+const UNDECLARED: &[u16] = &[396, 397, 443, 859, 861, 862];
 
 #[test]
 fn every_arity_is_script_ldfs() {

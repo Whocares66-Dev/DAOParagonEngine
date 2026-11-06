@@ -14,6 +14,8 @@ pub(crate) const EQUIP_OK: u8 = 1;
 pub(crate) const EQUIP_UNUSABLE: u8 = 2;
 /// The ability a party member needs to hold a heavy one-hander in the off hand (0xBDC, 0x006AF630).
 const HEAVY_OFF_HAND_ABILITY: i32 = 3036;
+/// The slots an `Equipment` adds (0x00798C60 loops 0 to 0x14).
+const EQUIPMENT_SLOTS: i32 = 20;
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -385,6 +387,32 @@ impl Functions<'_> {
         EQUIP_OK
     }
 
+    /// `Equipment::FindLocationFor` (0x00797EC0): the slot an item chooses for itself, the first of the equipment's
+    /// `EQUIPMENT_SLOTS` (20, added by the constructor 0x00798C60) that is empty or holds a removable item (the byte at
+    /// item +0x630) and that `CanEquipItemInSlot` (0x006AF630, without the use test) takes; an irremovable item in the main
+    /// hand that is two-handed also shuts the off hand, so the search goes on at slot 2. None where no slot fits (the exe's
+    /// slot 255 and set -1).
+    pub(crate) fn find_equip_slot(&mut self, creature: u32, item: u32, set: i32) -> Option<i32> {
+        let mut slot = 0;
+        while slot < EQUIPMENT_SLOTS {
+            match in_slot(self.world, creature, slot, set) {
+                Some(held) if self.item(held).is_some_and(|i| i.irremovable) => {
+                    if slot == SLOT_MAIN && self.two_handed(held) {
+                        slot = SLOT_RANGEDAMMO;
+                        continue;
+                    }
+                }
+                _ => {
+                    if self.can_equip_in_slot(creature, item, slot, false) == EQUIP_OK {
+                        return Some(slot);
+                    }
+                }
+            }
+            slot += 1;
+        }
+        None
+    }
+
     /// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and
     /// off hand, `0x007F4EA0`, set -1, the active one: the lookup `0x00797C00` replaces a set not
     /// below the count by the active): each as its bitm_base `Type` and
@@ -481,10 +509,9 @@ impl Functions<'_> {
         let active = active_set(self.world, creature);
         let set = resolve_set(self.world, creature, set);
         let slot = if slot == SLOT_INVALID {
-            let slots: Vec<i32> = (0..32).filter(|s| mask.unwrap_or(0) & (1 << s) != 0).collect();
-            let free = slots.iter().find(|s| in_slot(self.world, creature, **s, set).is_none());
-            match free.or(slots.first()) {
-                Some(s) => *s,
+            // The item chooses its slot (`MoveItem`'s 0x00762C40 through `Equipment::FindLocationFor` 0x00797EC0).
+            match self.find_equip_slot(creature, item, set) {
+                Some(s) => s,
                 None => return false,
             }
         } else {

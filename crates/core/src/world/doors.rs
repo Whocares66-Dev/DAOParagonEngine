@@ -69,16 +69,17 @@ pub fn trap_step(detected: bool, counted: bool, sprung: bool, appearance: i32) -
     }
 }
 
-/// Whether a placeable's walk patch is taken out for being dead: `CCPlaceable::SetCurrentHealth` (slot 73) with health
-/// at or below 0 and a type that is not RemoveWhenDead takes the state's patch out (ApplyWalkPatch flag 1;
-/// one that is removed when dead keeps it until it is destroyed, `remove_when_dead_due`).
+/// Whether a placeable's walk patch is taken out for being dead: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73) with
+/// health at or below 0 and a type that IS removed when dead (`IsRemovedWhenDead` 0x0074D1B0, `RemoveWhenDead`) takes the
+/// state's patch out (`ApplyWalkPatch` 0x0074DBA0, flag 1) and its collision off; a type that stays keeps its patch. A dead
+/// one of the removed kind is not stamped again either: ApplyWalkPatch returns at once for health below 1 and that type.
 /// The engine acts on the call; here the state's health stands for it, and only a placeable with a maximum health
 /// (the template's, `max_health`) can be dead, so that one whose template gives it none is not unstamped at spawn
 /// (INFERRED, #169: `Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).
 pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
     o.state.get("max_health").is_some_and(|&m| m >= 1)
         && o.state.get("health").copied().unwrap_or(0) < 1
-        && !removed_when_dead()
+        && removed_when_dead()
 }
 
 /// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's PersonalSpace (read at
@@ -142,23 +143,23 @@ mod tests {
     use super::*;
     use crate::world::ObjectType;
 
-    /// A placeable at 0 health whose type stays loses its patch (SetCurrentHealth); one removed when dead, one
-    /// alive, and one with no maximum health (never a damageable) keep it.
+    /// A placeable at 0 health whose type is removed when dead loses its patch (SetCurrentHealth 0x0074E8E0 over
+    /// IsRemovedWhenDead); one whose type stays, one alive, and one with no maximum health (never a damageable) keep it.
     #[test]
-    fn a_dead_placeable_that_stays_loses_its_patch() {
+    fn a_dead_placeable_removed_when_dead_loses_its_patch() {
         let mut world = crate::World::default();
         let id = world.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
         let o = world.get_mut(id).unwrap();
         o.state.insert("max_health", 10);
         o.state.insert("health", 0);
-        assert!(patch_lost_dead(world.get(id).unwrap(), || false));
-        assert!(!patch_lost_dead(world.get(id).unwrap(), || true));
-        world.get_mut(id).unwrap().state.insert("health", 4);
+        assert!(patch_lost_dead(world.get(id).unwrap(), || true));
         assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
+        world.get_mut(id).unwrap().state.insert("health", 4);
+        assert!(!patch_lost_dead(world.get(id).unwrap(), || true));
         let o = world.get_mut(id).unwrap();
         o.state.insert("health", 0);
         o.state.remove("max_health");
-        assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
+        assert!(!patch_lost_dead(world.get(id).unwrap(), || true));
     }
 
     #[test]

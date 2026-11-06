@@ -13,6 +13,7 @@ pub(crate) mod functions;
 pub(crate) mod melee_ring;
 pub(crate) mod modal;
 pub(crate) mod perception;
+pub mod projectile_manager;
 pub(crate) mod tactics;
 pub(crate) mod threat;
 
@@ -32,6 +33,8 @@ pub(crate) use crate::world::properties::{BASE, CURRENT, TOTAL};
 /// has mana or stamina by its class, one property for both).
 pub(crate) const HEALTH: i32 = 7;
 pub(crate) const MANA_STAMINA: i32 = 8;
+/// script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`.
+const MANA_STAM_DEPLETED: i32 = 64;
 
 /// The int[] and object[] type bytes.
 const INTS: u8 = 0x40;
@@ -372,6 +375,22 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
     world.hostile(gx, gy)
 }
 
+/// Whether a creature is hostile to a group, as `AIMaster::IsCreatureHostileToGroup` (0x0064B9E0) answers it: never to its
+/// own group; else the matrix, and then, where the creature has a reaction override (SetReactionOverride), its value alone
+/// (hostile only for 1). Unlike [`hostile_to`], the override beats the matrix whichever the other side. Its one caller,
+/// `CCCreature::QueuePerceivedOfGroup` (0x006B8470's tail), writes the creature's cached IsHostile with it.
+pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
+    let Some(c) = world.get(creature) else { return false };
+    let own = c.state.get("group").copied().unwrap_or(0);
+    if group == own {
+        return false;
+    }
+    match c.state.get("reaction_override") {
+        Some(&v) => v == 1,
+        None => world.hostile(group, own),
+    }
+}
+
 impl Functions<'_> {
     /// An object's property as the engine answers it (properties.rs); 0 for no object.
     pub(crate) fn property(&mut self, o: u32, p: i32, kind: i32) -> Option<f32> {
@@ -398,10 +417,41 @@ impl Functions<'_> {
             return;
         }
         let was_dead = self.world.creature_dead(o);
+        let old_mana = self.mana_before(o, p);
         if let Some(x) = self.world.get_mut(o) {
             crate::world::properties::set(&rows, x, p, kind, value);
         }
         self.health_changed(o, was_dead, true);
+        self.mana_changed(o, p, old_mana);
+    }
+
+    /// A creature's mana or stamina current before a write of property `p` (the old value `CCCreatureStats::SetBase`,
+    /// `SetCurrent` and `SetModifier` take with `CreatureProperties::GetCurrent` before they write: 0x0071B230, 0x0071B320,
+    /// 0x0071B280); 0 for any other property.
+    fn mana_before(&mut self, o: u32, p: i32) -> f32 {
+        if p == MANA_STAMINA {
+            self.property(o, MANA_STAMINA, crate::world::properties::CURRENT)
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// `CCCreature::OnManaStaminaChanged` (0x006AFB90, by `NotifyPropertyChanged` 0x00719A00 for property 8 only): the
+    /// current was above 0 and is now at or below it, and the creature has EVENT_TYPE_MANA_STAM_DEPLETED (64, 0x40) enabled
+    /// (`IsEventEnabled`): that event is queued through `AIMaster::AddEventDeltaTime` (0x0064ACE0), no delay, the creature its
+    /// creator and target. Nothing else; a total that falls through the engine link does not notify.
+    fn mana_changed(&mut self, o: u32, p: i32, old: f32) {
+        if p != MANA_STAMINA || old <= 0.0 {
+            return;
+        }
+        let Some(now) = self.property(o, MANA_STAMINA, crate::world::properties::CURRENT) else {
+            return;
+        };
+        if now > 0.0 || crate::vm::events::gated(&*self.world, o, MANA_STAM_DEPLETED) {
+            return;
+        }
+        crate::creature_update::raise(self.world, o, MANA_STAM_DEPLETED, Vec::new());
     }
 
     /// Adds to an object's property as the engine's own callers do (the passives', the effects', the equipment's): the health
@@ -419,10 +469,12 @@ impl Functions<'_> {
             return;
         }
         let was_dead = self.world.creature_dead(o);
+        let old_mana = self.mana_before(o, p);
         if let Some(x) = self.world.get_mut(o) {
             crate::world::properties::update(&rows, x, p, kind, delta);
         }
         self.health_changed(o, was_dead, flag);
+        self.mana_changed(o, p, old_mana);
     }
 
     /// `CCCreature::OnHealthChanged` (0x006BC4B0), run by every write of a health's current (`NotifyPropertyChanged`

@@ -785,10 +785,15 @@ pub fn world_from_save(
             .filter(filed)
             .map(entry)
             .collect(),
+        // The third list (16522, 0x408A; Journal::ReadFromSave 0x006F7290).
+        bare: save.campaign.journal_bare.iter().map(entry).collect(),
+        // The plot manager's codex and groups, made with the world (`world_of_campaign`).
+        groups: std::mem::take(&mut world.journal.groups),
+        codex: std::mem::take(&mut world.journal.codex),
         ..Default::default()
     };
-    // The plot manager's unread codex list (PLMR 0x4089): the entries it names are Updated, every other unlocked one read.
-    crate::scripting::plots::restore_codex(&mut world, install, &save.party.unread_codex);
+    // The plot manager's unread codex list (PLMR 0x4089): the codex plots' stored flags replayed, the entries it names Updated.
+    crate::scripting::plots::load_codex(&mut world, install, &save.party.unread_codex);
     // The journal's PlotGroups (Journal+0xA0) also take each group of the save's GROU list (field 0x408D, name 0x408E;
     // Journal::ReadFromSave 0x006F7290), which covers groups of add-ins not loaded: not read from the save yet (daolib-sys has
     // no such list); `Journal::groups` stays empty and the type-14 plots stand in (paragon-core `journal_flag`).
@@ -961,6 +966,9 @@ pub fn world_from_save(
             hero
         };
         paragon_core::restore_selected(f.world, selected, leader);
+        // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the dog's by
+        // its background.
+        paragon_core::set_party_hero(f.world, f.data, hero);
         // The party's tracking is not saved (party +0x414/+0x428/+0x42C): a load recomputes it through the restore's own
         // path. Each creature's restore (0x006BE980) calls SetFollowerState at 0x006BEAA1, and states 1 and 7 reach
         // 0x00637560, whose call at 0x006377AD recomputes; each ability is then re-added by AddAbility (0x0071EAC0),

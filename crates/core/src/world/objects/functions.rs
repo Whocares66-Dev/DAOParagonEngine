@@ -37,6 +37,7 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     (152, 0, PLACEABLE_ACTION, 0),
     (818, 0, "treasure_rank", 0),
     (817, 0, "treasure_category", 0),
+    // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (`placeables::init_fields`).
     (154, 0, "auto_remove_key", 0),
     (157, 0, "pick_lock_level", 0),
     (155, 0, "key_required", 0),
@@ -128,6 +129,8 @@ impl Functions<'_> {
             }
             if key == PLACEABLE_STATE {
                 self.set_placeable_state(o, v);
+            } else if key == "health" {
+                self.set_placeable_health(o, v);
             } else if let Some(o) = self.world.get_mut(o) {
                 o.state.insert(key, v);
             }
@@ -813,6 +816,21 @@ impl Functions<'_> {
                 self.world.plot_actions.set_set(set);
             }
             795 => self.world.plot_actions.enabled = m.pop_int()? != 0,
+            // SetPlotActionCooldown (0x00665B20, ForScript 0x006FCF40): the action, the seconds, the event type, the object it goes to
+            // and the script (INFERRED: always five arguments, the compiler filling the default; the exe pops the string only
+            // when the call has more than four).
+            861 => {
+                let id = m.pop_int()?;
+                let seconds = m.pop_float()?;
+                let event = m.pop_int()?;
+                let target = m.pop_object()?;
+                let script = m.pop_string()?;
+                self.plot_action_table();
+                let caller = m.caller;
+                self.world
+                    .plot_actions
+                    .set_cooldown(id, seconds, event, caller, target, &script);
+            }
             // Plots, by their files (plots.rs).
             381 => {
                 // GetPlotSummary: the flag's journal text; "" for none.
@@ -863,7 +881,8 @@ impl Functions<'_> {
                 m.pop_object()?;
                 m.push(Value::Int(1));
             }
-            // Locals of type resource.
+            // Locals of type resource (`ScriptBackend::ForScript_GetLocalResource` 0x00703370, `ForScript_SetLocalResource`
+            // 0x00704200).
             736 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
@@ -878,7 +897,8 @@ impl Functions<'_> {
                     o.locals.resources.insert(name, r);
                 }
             }
-            // Locals of type location, player and item property.
+            // Locals of type location, player and item property (a location's: `ScriptBackend::ForScript_GetLocalLocation`
+            // 0x00702FE0, `ForScript_SetLocalLocation` 0x00703EB0).
             75 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
@@ -1055,7 +1075,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         76 | 79 | 94 => 3,    // SetLocalLocation, Player, ItemProperty
         360 | 22 | 24 | 440 | 737 | 856 | 841 => 3, // UT_GetNearestObjectByTag, ..., GetHashedM2DAInt
         140 | 151 => 4,       // SetObjectActive, SetPlaceableActionResult
-        445 => 5,             // GetClusterCenter
+        445 | 861 => 5,       // GetClusterCenter, SetPlotActionCooldown
         306 => 6,             // CreateObject
         673 => 7,             // GetObjectsInShape
         197 => 8,             // FilterObjectsInShape

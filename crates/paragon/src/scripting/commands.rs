@@ -229,6 +229,18 @@ pub(crate) fn carry_out(
         if performer.blow.is_some() || performer.pose.is_some() {
             continue;
         }
+        // Sub-action 12's second step (Talk 0x007A3700): the dialogue event, unless the scripts cleared the command since.
+        if let Some((target, file)) = performer.talk_due.take() {
+            if world
+                .0
+                .get(object.0)
+                .and_then(|o| o.current.as_ref())
+                .is_some_and(|c| c.kind == START_CONVERSATION)
+            {
+                speak_to(&mut world.0, target, object.0, file);
+            }
+            continue;
+        }
         // S5: an attack under way goes on.
         if performer.attack.is_some() {
             let mut attack = Attacking {
@@ -660,7 +672,7 @@ pub(crate) fn carry_out(
                 use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
             }
             if let Some((target, file)) = performer.talking.take() {
-                speak_to(&mut world.0, target, object.0, file);
+                begin_talk(&mut world.0, &mut performer, target, object.0, file);
             }
             // MoveToLocation is 36, 14, then 42 (0x00745630): the move done, the creature turns to the location's orientation
             // (TurnToward 0x007A51F0, done within 1 degree) and the command ends after the turn, not with the move. A walk
@@ -877,7 +889,7 @@ pub(crate) fn carry_out(
             let here = at.translation;
             let placeable = there.1 == paragon_core::ObjectType::Placeable;
             if carry_out::within_talk_reach(here.truncate().to_array(), there.0.truncate().to_array(), placeable) {
-                speak_to(&mut world.0, target, object.0, file);
+                begin_talk(&mut world.0, &mut performer, target, object.0, file);
                 continue;
             }
             // The walk is sub-action 15 to a creature, 14 to a placeable's spot (0x007452A0), each running the move
@@ -1290,10 +1302,19 @@ pub(crate) fn carry_out(
             // aims at `jump_spot` (0x006AA440): a follower sent to the controlled creature takes its
             // slot of the arrival formation, another creature target a spot at both personal spaces.
             if matches!(command.kind, JUMP_TO_LOCATION | JUMP_TO_OBJECT) {
+                // A placeable's branch of JumpToObject (0x007A3DC0): its use point nearest its place, the creature turned to
+                // face it (`jump_point_of_placeable`).
+                let mut face = None;
                 let target = match (command.kind, command.objects.first()) {
                     (JUMP_TO_OBJECT, Some(&to)) => {
                         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                            paragon_core::jump_spot(f, object.0, to)
+                            match paragon_core::jump_point_of_placeable(f.world, f.data, to) {
+                                Some((spot, way)) => {
+                                    face = (way[0] != 0.0 || way[1] != 0.0).then(|| f32::atan2(-way[0], way[1]));
+                                    Some(spot)
+                                }
+                                None => paragon_core::jump_spot(f, object.0, to),
+                            }
                         })
                         .map_or(target, Vec3::from_array)
                     }
@@ -1336,6 +1357,13 @@ pub(crate) fn carry_out(
                 // waypoint) reads it among the creatures' discs.
                 if let Some(o) = world.0.get_mut(object.0) {
                     o.position = target.to_array();
+                    if let Some(facing) = face {
+                        o.facing = facing.to_degrees();
+                    }
+                }
+                if let Some(facing) = face {
+                    walker.facing = facing;
+                    at.rotation = Quat::from_rotation_z(facing);
                 }
                 // The jump commands re-attach the creature's own areas of effect (0x006B3070, DAOLib
                 // dev/script_commands/aoe.md): they are set where it landed, as walking never does.
@@ -1466,6 +1494,22 @@ pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut don
 }
 
 pub(super) use carry_out::speak_to;
+
+/// Sub-action 12's first step (`carry_out::talk_waits`, Talk 0x007A3700): a target gone or dead fails the command (-1); else
+/// the talk waits a step, and the next speaks ([`Performer::talk_due`]).
+pub(super) fn begin_talk(
+    world: &mut paragon_core::World,
+    performer: &mut Performer,
+    target: u32,
+    speaker: u32,
+    file: String,
+) {
+    let mut started = false;
+    match carry_out::talk_waits(world, target, &mut started) {
+        Ok(_) => performer.talk_due = Some((target, file)),
+        Err(answer) => world.complete(speaker, answer),
+    }
+}
 
 /// EVENT_TYPE_USE (14) to a placeable, its user the creator, int 0 1 where the user is on its
 /// front side (the scripts' bVariation: a door swings away from its user). Its front is taken as

@@ -136,7 +136,7 @@ pub fn item_restriction_answer(f: &mut Functions<'_>, creature: u32, item: u32, 
 }
 
 /// Whether the quickbar's lock keeps a creature from an item with an ability (0x006AE93B): the bar locked (`LockQuickslotBar`, its
-/// party data's flag), unless it may change its equipment (creature +0x5F4, `SetCanChangeEquipment`).
+/// party data's byte, which `CCCreatureStats::IsQuickbarLocked` 0x0071A1D0 answers, 0 for a creature with no party data), unless it may change its equipment (creature +0x5F4, `SetCanChangeEquipment`).
 pub fn quickbar_locked_out(world: &crate::world::World, creature: u32) -> bool {
     let can_change = world
         .get(creature)

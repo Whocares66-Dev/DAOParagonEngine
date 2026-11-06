@@ -54,6 +54,8 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (0, 391, "can_change_equipment", 1),
     // background_defaults' row for chargen: the host's where it gives it, else the first row.
     (637, 0, "background_defaults_index", 0),
+    // ShowAsAllyOnMap (0x006665C0): the creature's +0xCB4, which the map lists a perceived creature by (map.rs).
+    (0, 364, "show_as_ally_on_map", 0),
 ];
 
 /// A state's key by its name, for setting one an object has not been given yet.
@@ -448,14 +450,15 @@ impl Functions<'_> {
                 m.push(Value::Int(self.world.hostile(a, b).into()));
             }
             467 => {
-                // SetGroupHostility (0x0064C060, reaction.md): 1 is hostile, any other value not;
-                // nothing for a group with itself or no change. A change tells perception, in the
+                // SetGroupHostility (0x0064C060, reaction.md): nothing for a group with itself or where the value
+                // is the hostility held (0 or 1, compared as the raw int); else 1 makes them hostile and any
+                // other value (2 included, which no hostility equals) not, and perception is refreshed, in the
                 // controlled creature's area alone (perception.rs).
                 let a = m.pop_int()?;
                 let b = m.pop_int()?;
-                let hostile = m.pop_int()? == 1;
-                if a != b && self.world.hostile(a, b) != hostile {
-                    self.world.set_hostile(a, b, hostile);
+                let value = m.pop_int()?;
+                if a != b && i32::from(self.world.hostile(a, b)) != value {
+                    self.world.set_hostile(a, b, value == 1);
                     crate::combat::perception::group_hostility_changed(self.world, a, b);
                 }
             }

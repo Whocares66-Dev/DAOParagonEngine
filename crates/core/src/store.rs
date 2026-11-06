@@ -274,6 +274,68 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
     Ok(price)
 }
 
+/// The items of `holder` in the same stacking group (the item's `StackingGroupID`, +0x600) as `item`, in list order, the item
+/// itself among them: what the store handlers walk for a count of items that do not stack.
+fn same_group(f: &Functions<'_>, holder: u32, item: u32) -> Vec<u32> {
+    let group = f.item(item).map(|i| i.props.stacking_group);
+    f.world
+        .backpack(holder)
+        .iter()
+        .copied()
+        .filter(|i| f.item(*i).map(|d| d.props.stacking_group) == group)
+        .collect()
+}
+
+/// `Store::HandleMessage_SellItemMessage` (0x007EC740): the party sells `n` of an item. A count of one, or an item that
+/// stacks, is one `SellItem` of `n`; a count of two or more of an item that does not stack walks the holder's list (from its
+/// start) and sells one of each item of the item's stacking group until `n` are sold, the walk ending with true even if the
+/// group held fewer; a refusal ends it at once (the exe's false; here the refusal, for the host's interface), the items sold
+/// before it staying sold. An item that is not there is `NotHeld`.
+pub fn sell_message(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<(), Refused> {
+    let holder = f.item(item).map(|i| i.owner).ok_or(Refused::NotHeld)?;
+    if n < 2 || f.stacks(item) {
+        return sell(f, store, item, n).map(drop);
+    }
+    let mut sold = 0;
+    for one in same_group(f, holder, item) {
+        sell(f, store, one, 1)?;
+        sold += 1;
+        if sold >= n {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `Store::HandleMessage_BuyItemMessage` (0x007ED340): the buyer buys `n` of an item, as [`sell_message`] walks the store's
+/// list: one `BuyItem` of `n` for a count of one or an item that stacks, else one of each item of the item's stacking group
+/// until `n` are bought; an item of the group that is infinite is bought one at a time, `n` less those bought already, the
+/// walk ending there. A refusal ends it (the exe's false; here the refusal).
+pub fn buy_message(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> Result<(), Refused> {
+    if f.item(item).is_none() {
+        return Err(Refused::NotHeld);
+    }
+    if n < 2 || f.stacks(item) {
+        return buy(f, store, buyer, item, n).map(drop);
+    }
+    let mut bought = 0;
+    for one in same_group(f, store, item) {
+        if f.item(one).is_some_and(|i| i.props.infinite) {
+            while bought < n {
+                buy(f, store, buyer, one, 1)?;
+                bought += 1;
+            }
+            return Ok(());
+        }
+        buy(f, store, buyer, one, 1)?;
+        bought += 1;
+        if bought >= n {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// The stores' getters and setters (stores.md): GetStoreMoney 448, GetStoreMaxBuyPrice 450, GetStoreMarkUp 452,
 /// GetStoreMarkDown 313 and SetStoreMoney 449, SetStoreMaxBuyPrice 451, SetStoreMarkUp 453, SetStoreMarkDown 314. A
 /// store's values are `StoreData`.
@@ -448,6 +510,10 @@ mod tests {
                 .collect()
         }
 
+        fn world_first(&self, who: u32) -> u32 {
+            self.world.backpack(who)[0]
+        }
+
         fn gold(&self) -> i32 {
             data(&self.world, self.store).unwrap().gold
         }
@@ -576,6 +642,37 @@ mod tests {
         assert_eq!(s.with(|f| f.split_off(finite, 4)), None);
         assert_eq!(s.with(|f| f.split_off(finite, 0)), None);
         assert!(s.with(|f| f.split_off(finite, 3)).is_some());
+    }
+
+    /// `HandleMessage_SellItemMessage` 0x007EC740 and `BuyItemMessage` 0x007ED340: a count of several items that do not stack is
+    /// one of each item of the group, so the count asked is the count that changes hands (and no more, whatever the group holds).
+    #[test]
+    fn a_count_of_unstackable_items_changes_hands_one_by_one_up_to_the_count() {
+        let mut s = scene(stock_of(
+            &[("sword", 1, false), ("sword", 1, false), ("sword", 1, false)],
+            |d| {
+                d.gold = 500;
+            },
+        ));
+        let (store, hero) = (s.store, s.hero);
+        for i in s.world.get(store).unwrap().inventory.clone() {
+            s.world.get_mut(i).unwrap().item.as_mut().unwrap().props.stacking_group = 7.0;
+        }
+        let first = s.world_first(store);
+        assert!(s.with(|f| buy_message(f, store, hero, first, 2)).is_ok());
+        assert_eq!(s.held(hero).len(), 2);
+        assert_eq!(s.held(store).len(), 1);
+        // Asked for more than the group holds: what there is, and the walk ends well.
+        let rest = s.world_first(store);
+        assert!(s.with(|f| buy_message(f, store, hero, rest, 5)).is_ok());
+        assert_eq!(s.held(hero).len(), 3);
+        // Sold back, two of the three.
+        let mine = s.world_first(hero);
+        for i in s.world.backpack(hero).to_vec() {
+            s.world.get_mut(i).unwrap().item.as_mut().unwrap().props.stacking_group = 9.0;
+        }
+        assert!(s.with(|f| sell_message(f, store, mine, 2)).is_ok());
+        assert_eq!((s.held(hero).len(), s.held(store).len()), (1, 2));
     }
 
     #[test]

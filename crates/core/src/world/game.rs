@@ -40,6 +40,13 @@ pub trait Data {
     fn area_known(&self, _tag: &str) -> Option<bool> {
         None
     }
+    /// Whether every object's locals are declared before a script runs (the template loader 0x00704240 makes the records
+    /// from the .utc/.utp/... `VarTable`, the area's and the module's from their files), so `SetLocal*` of another name
+    /// does nothing, as the exe's setters (create 0) do. Off until the host loads the declarations (DAOLib
+    /// dev/script_commands/vars.md).
+    fn locals_declared_first(&self) -> bool {
+        false
+    }
     /// A placeable's state controller row for a state (placeable_types' StateController table, by
     /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a,
     /// BlockVis.
@@ -96,6 +103,11 @@ pub trait Data {
     /// (the test is then passed).
     fn room_views(&self, _world: &crate::World, _a: u32, _b: u32) -> Option<bool> {
         None
+    }
+    /// The rooms an object counts in for the party's room tests (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
+    /// (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 answers; empty where the host has no rooms.
+    fn object_rooms(&self, _world: &crate::World, _o: u32) -> Vec<i32> {
+        Vec::new()
     }
     /// `CCArea::IsLocationSafe` (0x0073DE70) for the script command `ISLOCATIONSAFE` (0x0065AF40), which has no mover:
     /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's shapes
@@ -160,6 +172,10 @@ pub trait Data {
     fn m2da_int_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<i32> {
         None
     }
+    /// A float cell by its column's hashed name (`CRules::GetFloat` and `GetGlobalFloat` 0x00A2CD70, the hash the exe is given).
+    fn m2da_float_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<f32> {
+        None
+    }
     /// How many columns a table has, its ID column too (`GetM2DAColumns`).
     fn m2da_columns(&self, _table: i32) -> Option<i32> {
         None
@@ -193,6 +209,12 @@ pub trait Data {
     /// such template.
     fn object_template(&self, _resref: &str) -> Option<ObjectTemplate> {
         None
+    }
+    /// The world positions of a placeable's model's use-point nodes (`UserPoint01`, `UserPoint02`: the nodes of kind 0xF that
+    /// `GraphicsStructures::Object::GetUsePointNode` 0x00547FA0 lists), in the order the model lists them, each with its w divided out
+    /// (`CCPlaceable::CollectNodePoints` 0x00751EA0); empty where it has none or the host cannot say.
+    fn use_points(&self, _object: u32) -> Vec<[f32; 3]> {
+        Vec::new()
     }
 }
 

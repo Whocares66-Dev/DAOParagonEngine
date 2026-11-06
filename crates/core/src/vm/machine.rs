@@ -346,14 +346,47 @@ impl Machine {
         &self.stack
     }
 
+    /// The int a run left, as `CVirtualMachine::GetReturnInteger` (0x00A2D1B0) answers it: the value `RunLoadedScript`
+    /// (0x00A31D00) keeps at +0x58/+0x5C when a single cell of type 3 is what the script left (DAOLib dev/NCS.md, "What
+    /// RunScript returns"); none for any other leaving, so a caller does not read a stray cell as an answer.
+    pub fn return_integer(&self) -> Option<i32> {
+        match self.stack.as_slice() {
+            [Value::Int(i)] => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// Pushes a cell: `StackPushInteger` 0x00A2D650, `Float` 0x00A2D690, `String` 0x00A2D730 (the exe copies the string
+    /// into a cell of its own, as a `Value` owns its), `Resource` 0x00A2D890, `Object` 0x00A2D980, `NewArray` 0x00A2F140
+    /// (an empty `Value::Array`) and `Vector` 0x00A2D6D0 ([`Machine::push_vector`], x first). The exe's push cannot fail
+    /// but by memory; the stack grows without a limit here as there.
     pub fn push(&mut self, value: Value) {
         self.stack.push(value);
     }
 
+    /// Pops the top cell, whatever it is (`StackPopValue` 0x00A2F720, which hands the cell's type and value on); an empty
+    /// stack is an error (the exe answers 0 for `count < 1`, and the command then returns -639).
     pub fn pop(&mut self) -> Result<Value, String> {
         self.stack.pop().ok_or_else(|| "the stack is empty".to_owned())
     }
 
+    /// `StackPopCells` (0x00A2F780): `count` cells dropped at once, where the stack holds more than `count` (the exe's
+    /// `count - 1 < depth`) and `count` is above 0; an error otherwise, the stack untouched.
+    pub fn pop_cells(&mut self, count: i32) -> Result<(), String> {
+        match usize::try_from(count) {
+            Ok(n) if n > 0 && n <= self.stack.len() => {
+                self.stack.truncate(self.stack.len() - n);
+                Ok(())
+            }
+            _ => Err(format!("{count} cells popped from a stack of {}", self.stack.len())),
+        }
+    }
+
+    /// `StackPopInteger` (0x00A2F3C0): the top cell must be an int (type 3), or the pop fails and the script with it
+    /// (-639). `pop_float` is `StackPopFloat` 0x00A2F410, `pop_string` `StackPopString` 0x00A2F4C0 and
+    /// `StackPopResource` 0x00A2F5F0, `pop_object` `StackPopObject` 0x00A2F6D0 and `pop_vector` `StackPopVector`
+    /// 0x00A2F460 (z, y, x in turn). The exe's pop of a string asks its cell's tag to be 5 and a resource's 0x60; the
+    /// compiler types a resource as a string, so a string pop takes either (`pop_string`).
     pub fn pop_int(&mut self) -> Result<i32, String> {
         let v = self.pop()?;
         v.int().ok_or_else(|| format!("an int wanted, {v:?} found"))
@@ -1160,5 +1193,28 @@ mod tests {
         ]);
         result.unwrap();
         assert_eq!(host.printed, ["1"]);
+    }
+
+    #[test]
+    fn a_run_answers_an_int_only_when_one_int_is_what_it_left() {
+        // CVirtualMachine::GetReturnInteger (0x00A2D1B0): a conditional's answer is a lone int; anything else is no answer.
+        let mut m = Machine::default();
+        assert_eq!(m.return_integer(), None);
+        m.push(Value::Int(4));
+        assert_eq!(m.return_integer(), Some(4));
+        m.push(Value::Int(5));
+        assert_eq!(m.return_integer(), None);
+    }
+
+    #[test]
+    fn popping_cells_never_takes_more_than_the_stack_holds() {
+        // CVirtualMachine::StackPopCells (0x00A2F780): a count of none, or past the depth, fails and drops nothing.
+        let mut m = Machine::default();
+        m.push(Value::Int(1));
+        m.push(Value::Int(2));
+        assert!(m.pop_cells(0).is_err() && m.pop_cells(-1).is_err() && m.pop_cells(3).is_err());
+        assert_eq!(m.stack().len(), 2);
+        m.pop_cells(2).unwrap();
+        assert!(m.stack().is_empty());
     }
 }

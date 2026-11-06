@@ -1107,14 +1107,10 @@ fn drag_box(
     // Released (or the pointer left the window).
     if drag.on {
         drag.ended = true;
+        // `CCParty::SetSelection(list, clearFirst)` (0x00635630): the whole selection replaced, control its first; an empty
+        // list changes nothing, and no ON_SELECT is raised.
         let taken = std::mem::take(&mut drag.taken);
-        if let Some((&first, rest)) = taken.split_first() {
-            let w = &mut world.0;
-            paragon_core::select(w, first, false);
-            for &m in rest {
-                paragon_core::select(w, m, true);
-            }
-        }
+        paragon_core::set_selection_list(&mut world.0, &taken, true);
     }
     drag.from = None;
     drag.on = false;
