@@ -511,10 +511,39 @@ pub(crate) fn carry_out(
             }
             // A creature in the way (the move update 0x007A9130, read 2026-10-25, checked by lib-agent-2 in DAOLib 1e13674:
             // `paragon_core::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head
-            // (0x007A9190): nothing walks, no standing is counted, no arrival. Not ported: that answer's -8 when 0x007A2AE0
-            // says the command is done, and 0x007A3B90 (0x007A961A), which in a conversation (mode 4) holds a walker about
+            // (0x007A9190): nothing walks, no standing is counted, no arrival. Not ported: 0x007A3B90 (0x007A961A), which in a conversation (mode 4) holds a walker about
             // to step into the dialogue's rectangle in state 4 with the timer 0x7FFFFFFF.
+            // The move update's answer 0 (going on) is -8 where hold position blocks the creature (FilterMoveResult 0x007A3190
+            // at 0x007A9190, 0x007A96B5 and 0x007A9894; `paragon_core::filter_move_result`): the move ends as a stall's does.
+            macro_rules! hold_fails {
+                () => {
+                    if paragon_core::filter_move_result(
+                        &world.0,
+                        Some(&InstallData::new(&install.0, None)),
+                        object.0,
+                        0,
+                    ) == paragon_core::DISABLED
+                    {
+                        performer.deadline = None;
+                        performer.moving = false;
+                        performer.goal = None;
+                        performer.band = None;
+                        performer.using = None;
+                        performer.talking = None;
+                        walker.stop(true);
+                        world.0.complete(object.0, paragon_core::DISABLED);
+                        let pause = performer.pause;
+                        transitions.play(&mut player, pause, BLEND).repeat();
+                        trace_lines.push(format!(
+                            "{now:.2} s: object {} is held in position",
+                            object.0
+                        ));
+                        continue;
+                    }
+                };
+            }
             if matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_)) {
+                hold_fails!();
                 continue;
             }
             // State 2: its way searched afresh to the same goal (0x007A9190 forces flag 3; 0x007A9240), the standing
@@ -653,6 +682,7 @@ pub(crate) fn carry_out(
                     || walker.speed > 0.01
                     || walker.turning.is_some()
                 {
+                    hold_fails!();
                     continue;
                 }
             }

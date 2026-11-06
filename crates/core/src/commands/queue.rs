@@ -69,6 +69,41 @@ pub(super) fn queue_index(index: i32) -> usize {
     usize::from(index as u16)
 }
 
+/// commands.gda's `RespectHoldPosition` (column hash 0x60BA01ED, u8): `Command::RespectsHoldPosition` (0x007420F0) is
+/// `CRules::GetBool(0x5E, type, 0x60BA01ED)`, false with no row.
+fn respects_hold_position(data: Option<&dyn crate::world::game::Data>, kind: i32) -> bool {
+    data.and_then(|d| d.m2da_int(TABLE_COMMANDS, "RespectHoldPosition", kind, ""))
+        .is_some_and(|v| v != 0)
+}
+
+/// `CSSubActionHandler::MoveBlockedByHoldPosition` (0x007A2AE0): a creature whose effects disable movement
+/// (`GetEffectsFlags` & 1), or one in the party (+0x4F8) with the party's HoldPositions set (+0xA4) whose current command
+/// is not the player's (+0x10 clear) and whose type respects hold position (commands.gda). The drive (0x007A8C20) and the
+/// move update's answer ([`filter_move_result`]) ask it.
+pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32) -> bool {
+    if crate::effects::effects_flags(world, data, object) & 1 != 0 {
+        return true;
+    }
+    let Some(command) = world.get(object).and_then(|o| o.current.as_ref()) else {
+        return false;
+    };
+    !command.flag(FLAG_PLAYER)
+        && crate::party::in_party(world, object)
+        && world.party_state.hold
+        && respects_hold_position(data, command.kind)
+}
+
+/// `CSSubActionHandler::FilterMoveResult` (0x007A3190), at the move update's every answer (0x007A9190, 0x007A96B5,
+/// 0x007A9894): 0 (going on) and 2 become -8 (`COMMAND_FAILED_DISABLED`) where the creature is blocked by hold position;
+/// the others (1 done, the failures) stand.
+pub fn filter_move_result(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32, result: i32) -> i32 {
+    if matches!(result, 0 | 2) && move_blocked_by_hold_position(world, data, object) {
+        crate::combat::ability::DISABLED
+    } else {
+        result
+    }
+}
+
 impl World {
     /// The object's current command, its queue's first taken as current if it had none: what
     /// the host is to carry out. None while the current command's sub-actions are done
@@ -668,27 +703,3 @@ fn queue_new_command(world: &mut World, object: u32, mut command: CommandData, b
     }
 }
 
-/// Whether a creature's moves are held back (`CSSubActionHandler::MoveBlockedByHoldPosition` 0x007A2AE0): its effects disable
-/// movement (`GetEffectsFlags` bit 0); or its current command is not the player's (+0x10, `FLAG_PLAYER` here), it is in the
-/// party (the byte at +0x4F8), the party's HoldPositions is set (+0xA4) and commands.gda's `RespectHoldPosition` is 1 for
-/// the command's type (`Command::RespectsHoldPosition` 0x007420F0; 0 where the table has no row). `FilterMoveResult`
-/// (0x007A3190) turns a move update's answer 0 or 2 into -8 ([`crate::combat::ability::DISABLED`]) while it holds, from the move
-/// update 0x007A9130 (at 0x007A96B5 and 0x007A9894) and, for a drive, 0x007A8C89.
-pub fn move_blocked_by_hold_position(
-    world: &World,
-    data: Option<&dyn crate::world::game::Data>,
-    creature: u32,
-) -> bool {
-    if crate::effects::effects_flags(world, data, creature) & 1 != 0 {
-        return true;
-    }
-    let Some(current) = world.get(creature).and_then(|o| o.current.as_ref()) else {
-        return false;
-    };
-    !current.flag(FLAG_PLAYER)
-        && crate::party::in_party(world, creature)
-        && world.party_state.hold
-        && data
-            .and_then(|d| d.m2da_int(TABLE_COMMANDS, "RespectHoldPosition", current.kind, ""))
-            .is_some_and(|v| v != 0)
-}

@@ -1065,4 +1065,54 @@ fn hold_positions_holds_back_the_ai_moves_of_a_party_member_only() {
     w.get_mut(c).unwrap().current = go(MOVE_TO_LOCATION, false);
     w.party_state.hold = false;
     assert!(!blocked(&w), "hold off");
+    }
+
+/// Hold position (the party's HoldPositions) keeps a party member's own moves from going on, as the exe's move update
+/// answers -8 for them (`FilterMoveResult` 0x007A3190, `MoveBlockedByHoldPosition` 0x007A2AE0): the player's order and a
+/// creature outside the party are never held, and a finished move (1) stands.
+#[test]
+fn a_held_party_members_ai_move_fails_but_the_players_order_does_not() {
+    struct Respects;
+    impl crate::world::game::Data for Respects {
+        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+            (table == TABLE_COMMANDS && column == "RespectHoldPosition").then_some(1)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let mut w = World::default();
+    let member = creature(&mut w);
+    let stranger = creature(&mut w);
+    crate::party::set_follower_state(&mut w, member, crate::party::ACTIVE);
+    for o in [member, stranger] {
+        w.add_command(
+            o,
+            CommandData {
+                kind: MOVE_TO_LOCATION,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(o);
+    }
+    let data: Option<&dyn crate::world::game::Data> = Some(&Respects);
+    let filter = |w: &World, o, r| queue::filter_move_result(w, data, o, r);
+    // Not held: the move goes on.
+    assert_eq!(filter(&w, member, 0), 0);
+    w.party_state.hold = true;
+    assert_eq!(filter(&w, member, 0), crate::combat::ability::DISABLED);
+    assert_eq!(filter(&w, member, 2), crate::combat::ability::DISABLED);
+    assert_eq!(filter(&w, member, 1), 1);
+    assert_eq!(filter(&w, stranger, 0), 0);
+    // The player's order is not held.
+    w.get_mut(member)
+        .unwrap()
+        .current
+        .as_mut()
+        .unwrap()
+        .set_flag(FLAG_PLAYER, true);
+    assert_eq!(filter(&w, member, 0), 0);
 }

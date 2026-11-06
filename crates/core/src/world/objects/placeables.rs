@@ -93,8 +93,10 @@ pub fn placeable_animation_done(world: &mut crate::world::World, data: Option<&d
 }
 
 /// The constructor's defaults a placeable's state starts from (`CCPlaceable::InitFields` 0x0074EA90): AutoRemoveKey (+0x5E8) 1
-/// and PickLock (+0x5E0) 10, which its template or the scripts then replace. (InitFields also sets TrapDisarmable, TrapDetectable,
-/// TrapOneShot and the bytes +0x610, +0x618, +0x61C to 1: nothing here reads those yet.)
+/// and PickLock (+0x5E0) 10, which its template or the scripts then replace. (InitFields also sets TrapDisarmable (+0x5F8),
+/// TrapDetectable (+0x62C), TrapOneShot (+0x630) and the bytes +0x610, +0x618, +0x61C to 1, TrapType (+0x64C) to 0xFF, TrapCreator
+/// (+0x660) and LootableObjectId (+0x664) to -1, the byte +0x640 to 5 and the darkness state +0x6E4 to 1: nothing here reads those yet.
+/// The constructor 0x00750CE0 adds only the attribute +0x444 true and +0x6D4 0, read against it 2026-11-06.)
 pub(crate) fn init_fields(state: &mut std::collections::HashMap<&'static str, i32>) {
     state.insert("auto_remove_key", 1);
     state.insert("pick_lock_level", 10);

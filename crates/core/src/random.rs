@@ -36,6 +36,9 @@ pub struct Randoms {
     /// The look-at's own: the function-local `s_randomSeed` of `LookAt::Update` (0x00C35780, read and written only at 0x006CB1C3
     /// and 0x006CB1D6), 0 at launch, drawn for the turn-speed multiplier on gaining a target.
     look_at: u32,
+    /// `g_randomSymmetricSeed` (0x00C36C10, 0 at launch): the same generator, drawn by `RandomSymmetric` (0x0073D540: the jump's
+    /// landing angle, `JumpToObject` 0x007A3C80) and by the walk grid's fan search (0x0073DF70).
+    symmetric: u32,
 }
 
 impl Default for Randoms {
@@ -46,6 +49,7 @@ impl Default for Randoms {
             crt: 1,
             shared: 0,
             look_at: 0,
+            symmetric: 0,
         }
     }
 }
@@ -102,6 +106,16 @@ impl Randoms {
         ((self.look_at >> 16) & 0x7FFF) as f32 * (1.0 / 32767.0)
     }
 
+    /// `RandomSymmetric(n)` (0x0073D540): the next 15 bits of the stream at 0x00C36C10 modulo 2n, less n, so from -n to n - 1. `n` of 0
+    /// is a divide fault in the exe; here 0, with no draw.
+    pub fn symmetric(&mut self, n: i32) -> i32 {
+        if n <= 0 {
+            return 0;
+        }
+        self.symmetric = self.symmetric.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
+        (((self.symmetric >> 16) & 0x7FFF) % (n as u32 * 2)) as i32 - n
+    }
+
     /// `Random`'s next 32-bit value (`RandomGenerator::Next`, 0x004E7050): the four components' XOR.
     pub fn next_word(&mut self) -> u32 {
         for (z, &(k, q, s)) in self.words.iter_mut().zip(&COMPONENTS) {
@@ -128,6 +142,15 @@ impl Randoms {
 
 #[cfg(test)]
 mod tests {
+    /// `RandomSymmetric` (0x0073D540) draws from -n to n - 1 on the generator the CRT's `rand` is: from launch state 0 its first draw
+    /// is the known 38 of `srand(0)`.
+    #[test]
+    fn the_symmetric_draw_stays_within_its_bound_and_follows_the_crt_stream() {
+        let mut r = Randoms::default();
+        assert_eq!(r.symmetric(360), 38 - 360);
+        assert!((0..1000).all(|_| (-360..360).contains(&r.symmetric(360))));
+    }
+
     use super::*;
 
     /// The stream is the exe's own: from the launch state `RandomFloat` begins at the same first number on every

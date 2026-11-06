@@ -258,7 +258,8 @@ pub fn selection(world: &World) -> Vec<u32> {
         .collect()
 }
 
-/// The creature the player controls (`GetMainControlled`, the observer's CCPlayer+0x5C 0x00637329):
+/// The creature the player controls (`GetMainControlled`, the observer's CCPlayer+0x5C 0x00637329; `ControlledCreatureId` 0x00606F10,
+/// -1 with no client app, reads the same):
 /// the selection's first, OBJECT_INVALID (the engine's -1) where none is selected. It is the party
 /// follow's leader.
 pub fn controlled(world: &World) -> u32 {
@@ -826,7 +827,7 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
     update_ai_level(world, o);
 }
 
-/// A click's select (Party::Select 0x00639E50), of a controllable living creature: `add` false makes
+/// A click's select (Party::Select 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`), of a controllable living creature: `add` false makes
 /// it the selection, so controlled, and sends it ON_SELECT (89, the id in both object slots); `add`
 /// true (Shift) appends it, or takes it out where others are selected, control kept.
 pub fn select(world: &mut World, o: u32, add: bool) -> bool {
@@ -874,7 +875,8 @@ pub fn deselect(world: &mut World, o: u32) {
 /// not skipped here).
 const BAR_SLOTS: usize = 4;
 
-/// The next (`step` 1) or previous (-1) character made the selection (0x00636CD0), from the
+/// The next (`step` 1) or previous (-1) character made the selection (0x00636CD0, `CycleSelection(1)` / `(-1)` by the handlers of
+/// `SelectNextCharacterMessage` 0x00636E20 and `SelectPreviousCharacterMessage` 0x00636E30), from the
 /// controlled creature along the bar, past the uncontrollable and the dead; nothing where the
 /// controlled creature is not on the bar (nobody controlled, or a fifth member), as the exe's
 /// index of -1 (0x00636D35) returns. Wrapping round to the controlled creature itself changes

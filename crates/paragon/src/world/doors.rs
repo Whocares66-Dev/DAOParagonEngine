@@ -71,7 +71,8 @@ fn controller_of(install: &daolib_sys::Index, appearance: i32) -> Option<(String
 }
 
 /// The animation of cell [from][to] of a state controller table: its state columns are named by
-/// its rows' labels, in row order.
+/// its rows' labels, in row order (`PlaceableStateTable::GetTransitionAnimation` 0x00A3BA80; its "to" of 0xFFFF, the from state itself,
+/// is the idle [s][s]).
 fn animation_of(install: &daolib_sys::Index, controller: &str, from: i32, to: i32) -> Option<i32> {
     let table = format!("{controller}.gda");
     let column = install.table_cell(&table, to, "Label").ok()?.text()?.to_owned();
@@ -451,7 +452,21 @@ pub fn use_spot(
             let spot = Vec2::from_array(no_patch_spot(
                 at.to_array(),
                 user_at.to_array(),
-                no_patch_radius(personal_space),
+                match target.state.get("body_bag_of") {
+                    // A body bag with its creature (0x0074F2AB: +0x664 not -1): the creature's PerSpace by the appearance it cached.
+                    Some(_) => paragon_core::doors::body_bag_radius(
+                        paragon_core::per_space_of(
+                            Some(&crate::scripting::install_data::InstallData::new(install, None)),
+                            target
+                                .state
+                                .get(paragon_core::doors::BODY_BAG_APPEARANCE)
+                                .copied()
+                                .unwrap_or(0),
+                        ),
+                        personal_space,
+                    ),
+                    None => no_patch_radius(personal_space),
+                },
             ));
             (!retry && grid.is_free(spot, mover.stamp_radius()) && (!door || sees(spot)))
                 .then(|| grid.get_safe_location(spot, 0.0, no_patch_spot_reach(door), mover, true))

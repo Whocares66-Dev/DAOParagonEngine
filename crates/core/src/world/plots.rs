@@ -85,11 +85,12 @@ impl PlotData {
     }
 }
 
-/// Whether a stored flag is set in a plot's four words; false for a defined one.
+/// Whether a stored flag is set in a plot's four words; false for a defined one (`Plots::GetStoredFlag` 0x0075BC70: flags past word 3 are false).
 pub fn stored(words: &[u32; 4], flag: i32) -> bool {
     (0..FIRST_DEFINED).contains(&flag) && (words[(flag / 32) as usize] >> (flag % 32)) & 1 != 0
 }
 
+/// `Plots::SetStoredFlag` (0x0075BC40): the flag's bit set or cleared; a defined flag is not stored.
 fn store(words: &mut [u32; 4], flag: i32, value: bool) {
     if (0..FIRST_DEFINED).contains(&flag) {
         let bit = 1u32 << (flag % 32);
@@ -150,6 +151,7 @@ impl Functions<'_> {
         store(&mut words, flag, value);
         self.world.set_plot_words(&key, words);
         if value && !old {
+            self.story_text(&key, flag);
             self.journal_flag(&key, flag);
             self.tutorial_tail(&key, flag, owner, call_script);
             // The flag set TRUE gives the journal its plot destinations (0x0075FA9B to 0x0075FB59): each tag of its
@@ -172,6 +174,16 @@ impl Functions<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// A flag set TRUE of a plot of entry type 2 whose template is the journal's story plot (`SetStoryPlot`, `Journal::GetStoryPlotResRef`
+    /// 0x0075BC10, an exact comparison) gives the journal its story text, the flag's journal text (`Journal::SetStoryText`
+    /// 0x006EAF40 at 0x0075FBEA to 0x0075FC40): what a save's record shows as its story. First of the tail, before the journal's.
+    fn story_text(&mut self, plot: &str, flag: i32) {
+        let Some(data) = self.plot(plot) else { return };
+        if data.entry_type == 2 && data.resref == self.world.interface.story_plot {
+            self.world.interface.story_text = data.flag(flag).map_or(u32::MAX, |f| f.journal);
         }
     }
 
@@ -686,7 +698,7 @@ mod tests {
 
         /// Flags: 0 text; 1 text, ends; 2 text; 3 no text, ends; 5 text (the board's VisibleFlag of "board_top").
         /// (resref, entry type, parent, priority)
-        const PLOTS: [(&str, i32, &str, i32); 8] = [
+        const PLOTS: [(&str, i32, &str, i32); 9] = [
             ("top1", 1, "grp", 0),
             ("top2", 1, "", 2),
             ("sub", 1, "top1", 0),
@@ -695,6 +707,7 @@ mod tests {
             ("board_top", 12, "", 0),
             ("grp", 14, "", 0),
             ("bare", 1, "", 1),
+            ("story", 2, "", 0),
         ];
 
         struct Quests;
@@ -889,6 +902,18 @@ mod tests {
             set(&mut w, "orphan", 1);
             assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
             assert!(w.journal.completed.is_empty() && w.journal.active.is_empty());
+        }
+
+        /// The story plot's flag, set TRUE, gives the journal its story text (what a save's record shows), and no other plot's does
+        /// (`SetPlotFlag` 0x0075F7E0 at 0x0075FBEA: the plot's template against `GetStoryPlotResRef`, entry type 2).
+        #[test]
+        fn a_story_plot_flag_sets_the_story_text() {
+            let mut w = World::default();
+            w.interface.story_plot = "story".into();
+            set(&mut w, "top1", 0);
+            assert_eq!(w.interface.story_text, u32::MAX);
+            set(&mut w, "story", 0);
+            assert_eq!(w.interface.story_text, 10);
         }
 
         /// Type 12 has no banner; its flag the board shows (a jobboardplots row's VisibleFlag) files nothing.

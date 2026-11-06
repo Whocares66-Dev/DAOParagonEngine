@@ -17,7 +17,7 @@
 //!   (a placeable itself, 0x0079AF30; a creature none) has a detected trap (+0x5EC, `SetTrapDetected` 0x0074FBD0);
 //!   else 1 with the key's byte, +0x42F or +0x430 set, or +0x42E (inside an aimed ability's area, 0x00710B90); else 0.
 //!   Its slot 0x1B8 draws it.
-//!   - A placeable: 0x19C is `CCObject` 0x00695640 (+0x238, its slot 28 and +0x428); 0x1A4 (0x0074CA70) its rooms in
+//!   - A placeable: 0x19C is `CCObject` 0x00695640 (`CCPlaceable::CanGlow` 0x0074BCF0 forwards to `CCObject::CanGlow`; +0x238, its slot 28 and +0x428); 0x1A4 (0x0074CA70) its rooms in
 //!     view (+0x6E4 == 1). Drawn (0x0074BD00) at 1 in (70, 70, 170)/255 (0x00C0CBCC), at 2 in (130, 40, 40)/255
 //!     (0x00C0CBD8).
 //!   - A creature: 0x19C (0x006AD200) is 0x00695640, then for a corpse its lootable body bag, else true when

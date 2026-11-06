@@ -193,7 +193,8 @@ impl paragon_core::Data for InstallData<'_> {
         Some(self.install.read(&format!("{tag}.are")).is_ok())
     }
 
-    /// A placeable state controller's row: placeable_types' StateController names the table
+    /// A placeable state controller's row (`PlaceableStateTable::GetBlockVis` 0x00A3BAC0 is its BlockVis; the table by name is
+    /// `PlaceableStateTableCache::Acquire` 0x00A3BE40): placeable_types' StateController names the table
     /// (statecnt_door, ...), read by its file as the exe reads it by name.
     ///
     /// The state's row is read whole, its columns asked by their hashes, made once: perception asks it of every door

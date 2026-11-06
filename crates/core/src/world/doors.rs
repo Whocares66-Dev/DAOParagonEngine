@@ -88,6 +88,19 @@ pub fn no_patch_radius(personal_space: f32) -> f32 {
     4.0 * personal_space
 }
 
+/// A body bag's keys in its `Object.state`: the appearance of the creature it holds (`CCPlaceable` +0x668, cached by
+/// `CacheBodyBagAppearanceType` 0x0074CB30).
+pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
+
+/// The slack `MeleeRingSpot` (0x0074F240) adds to a body bag's circle (`s_useSpotExtraRadius`, 0x00C0CBC4, 5.0 in the image).
+const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
+
+/// The radius of that circle for a body bag with its creature (+0x664 not -1): the creature's PerSpace (`GetBodyBagPersonalSpace`
+/// 0x0074CC30, apr_base by the cached appearance) + 0.5 + the slack + the user's PersonalSpace, in place of 4 times the latter.
+pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
+    bag_space + 0.5 + USE_SPOT_EXTRA_RADIUS + personal_space
+}
+
 /// Where the one spot is tried for a placeable with no patch: the user's own place within that radius of the centre, else on the line
 /// from the centre to the user at that radius.
 pub fn no_patch_spot(at: [f32; 2], user: [f32; 2], radius: f32) -> [f32; 2] {
@@ -180,6 +193,14 @@ mod tests {
         assert!(stamps_with([0x8100_0004u32, 0x8100_0004].into_iter()));
         assert!(stamps_with(std::iter::empty()));
         assert!(!stamps_with([0x8100_0004u32, 0x8100_0001].into_iter()));
+    }
+
+    /// A body bag is used from its creature's size out (0x0074F240), a patchless placeable from 4 times the user's: a large corpse
+    /// is not walked into, a small one's circle still reaches past the slack.
+    #[test]
+    fn a_body_bags_use_circle_grows_with_its_creature() {
+        assert!(body_bag_radius(1.0, 0.35) > body_bag_radius(0.3, 0.35));
+        assert!(body_bag_radius(0.3, 0.35) > no_patch_radius(0.35));
     }
 
     #[test]

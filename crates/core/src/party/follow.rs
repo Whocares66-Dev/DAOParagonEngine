@@ -232,7 +232,7 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
 /// `CSSubActionHandler::JumpToObject` (sub-action 32, 0x007A3C80), its creature branch: where `CommandJumpToObject(target)` puts `mover` before the safe-location search (0x007A3D?? to 0x006AA440, DAOLib
 /// dev/LOAD_EVENTS.md "Jumping to the leader mid-area", dev/PATHFINDING.md section 8B): a party member that is not the
 /// controlled creature, sent to the controlled creature, takes its slot of the arrival formation about it; any other
-/// creature target gives a random angle at both personal spaces' distance from it; a target that is not a creature,
+/// creature target gives a random angle (`RandomSymmetric`) at both personal spaces' distance from it; a target that is not a creature,
 /// its own place. The facing is not given here. The host then asks GetSafeLocation within 5 m of the answer.
 pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<[f32; 3]> {
     let t = f.world.get(target)?;
@@ -248,7 +248,8 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<[f32;
         return would_be(f.world, leader, slot, true, None);
     }
     let away = per_space(f, mover) + per_space(f, target);
-    let angle = f.world.random_below(3600) as f32 * 0.1;
+    // `RandomSymmetric(360)` degrees (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359.
+    let angle = f.world.random.symmetric(360) as f32;
     let [x, y] = forward(angle);
     Some([at[0] + x * away, at[1] + y * away, at[2]])
 }

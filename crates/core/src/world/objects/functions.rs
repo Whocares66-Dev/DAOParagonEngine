@@ -833,7 +833,8 @@ impl Functions<'_> {
             // Placeables.
             // SetPlaceableActionResult 0x0065EEC0: handler (DAOLib dev/script_commands)
             151 => {
-                // SetPlaceableActionResult (0x0074FC10, lib-agent-2's reading): on success, the
+                // SetPlaceableActionResult (0x0074FC10, lib-agent-2's reading; the row's lookup is
+                // `PlaceableStateTable::GetActionResult` 0x00A3BB10: Action0 then Action1, SuccessN or SuccessNa): on success, the
                 // state its controller's row gives the action (SuccessN, or SuccessNa with the
                 // variation) set as SetPlaceableState does; -1 changes nothing. The action under
                 // way (GetPlaceableAction) is cleared either way.

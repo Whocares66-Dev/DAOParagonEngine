@@ -152,6 +152,9 @@ pub struct Interface {
     pub completed_training: u32,
     /// The plot `SetStoryPlot` named the story's, empty for none.
     pub story_plot: String,
+    /// The story text (`Journal::SetStoryText` 0x006EAF40, the journal text of the last flag set of the story plot): a talk-table
+    /// string id, `u32::MAX` for none. A save's record shows it.
+    pub story_text: u32,
     /// The highest level a creature reaches (`GetMaxLevel`). The exe reads it off the module
     /// (+0xC4); the campaign's 25 until the host gives the module's own.
     pub max_level: i32,
@@ -347,6 +350,7 @@ impl Default for Interface {
             saving_flag: true,
             completed_training: 0,
             story_plot: String::new(),
+            story_text: u32::MAX,
             max_level: 25,
             party_picker: 0,
             gui_shown: HashSet::new(),

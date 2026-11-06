@@ -638,6 +638,8 @@ fn clip_sounds(
                         material_label(install, armour)
                             .and_then(|l| cell_text(install, "sound_weapon_hits.gda", hand_material(left), &l))
                     }
+                    // A placeable's own impact (`CCPlaceable::PlayImpactSound` 0x0074C110: the material's label against
+                    // placeable_types, played by the placeable's slot 0x24).
                     Some(t) if t.kind == paragon_core::ObjectType::Placeable => {
                         material_label(install, hand_material(left))
                             .and_then(|l| cell_text(install, "placeable_types.gda", t.appearance, &l))
