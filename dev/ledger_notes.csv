@@ -797,6 +797,7 @@ gog,decision,note
 0x00475a60,not-needed,"OnlineFeatures::SaveTermsOfService: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00475bf0,not-needed,"OnlineFeatures::GetFeslErrorText: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00477e60,not-needed,"OnlineFeatures::OnClientError: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
+0x00477eb0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. FormatFeslResultError only logs an error text when signed in."
 0x00477f10,not-needed,"OnlineFeatures::SetCurrentAccountName: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004780f0,replaced,"ECBase::ECDynArray<OnlineRec24>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00478140,replaced,"ECBase::ECDynArray<AddInItem>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -852,6 +853,7 @@ gog,decision,note
 0x0047c260,not-needed,"OnlineFeatures::BindDefaultProfileToAccount: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0047c410,not-needed,"OnlineFeatures::SaveProfile: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047d3b0,not-needed,"OnlineFeatures::RequestTermsOfService: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
+0x0047d4d0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_SendOnlineTelemetry sends only when signed in (the command is a no-op in interface/functions.rs)."
 0x0047d7c0,not-needed,"OnlineFeatures::UnlockAchievementByName: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047dac0,not-needed,"OnlineFeatures::UnlockAchievementByIndex: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047dc60,not-needed,"OnlineFeatures::MergeOnlineAchievements: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -864,10 +866,12 @@ gog,decision,note
 0x0047ee30,not-needed,"OnlineFeatures::ImportLocalAchievementData: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047f160,not-needed,"OnlineFeatures::LoadProfileAddinList: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047f3b0,not-needed,"OnlineFeatures::LoadProfileOfferList: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x0047f5f0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_UpdateOnlineStatistic sends only when online is on (the command pops its arguments, interface/functions.rs)."
 0x0047fa60,not-needed,"OnlineFeatures::OnStatisticReceived: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0047fc70,not-needed,"OnlineFeatures::RegisterMessageHandlers: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0047ff00,not-needed,"OnlineFeatures::SendHardwareTelemetry: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00480300,not-needed,"OnlineFeatures::OnAwardsRetrieved: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
+0x00480980,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_GetOnlineStatistic asks the service; the command answers 0.0 (interface/functions.rs)."
 0x00480fb0,not-needed,"OnlineFeatures::OnLoginFailed: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00481030,not-needed,"OnlineFeatures::LoadProfileFile: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x00481cf0,not-needed,"DADM::~DADM: the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled as 0 (ui/tree.rs)."
@@ -6796,6 +6800,7 @@ gog,decision,note
 0x0062f7f0,not-needed,Data::ReadFloatAtOffset: a raw buffer read at an offset: Rust slices and typed fields.
 0x0062f800,not-needed,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0062f820,not-needed,Telemetry.
+0x0062f9d0,not-needed,"ForScript_GETPARTYSIZE (command 398): no script.ldf declaration, so no compiled script can call it; it counts the party vector at +0x238."
 0x00630040,replaced,The GUI side: the app's interface tree.
 0x006300b0,replaced,The GUI side: the app's interface tree.
 0x006303c0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
@@ -7957,6 +7962,8 @@ gog,decision,note
 0x006cd820,replaced,"SmartData::IAttribute::SetFromAttribute: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006cf4e0,not-needed,SaveLoadProxy::ClearSaves: the save list and its free-slot attributes reset before a refresh; Paragon builds the list afresh each refresh.
 0x006d2790,replaced,Dispatches a client-table handler by id (ids below 0xAC; else error -0x282); Paragon's one VM dispatches by id in a match; and the client VM's own command table (ExecuteCommand 0x006D2790: ids below 0xAC; a numbering the shipped scripts are not compiled against; DAOLib PARTY.md: no shipped script is known to use the client VM); which Paragon; with one VM; does not have.
+0x006d27d0,not-needed,Folded return-0 stub with no caller of Paragon's concern; nothing to port.
+0x006d27e0,not-needed,Folded return-0 stub with no caller of Paragon's concern; nothing to port. (Physics::UserDataEncoder's NXU_userNotify shares it).
 0x006d27f0,not-needed,Debugger/error text naming an engine-structure type; Paragon has no script debugger.
 0x006d2820,not-needed,Builds the script debugger's text for an engine structure; Paragon has no script debugger.
 0x006d2830,replaced,Client-table twin of ScriptCommand::CONSOLECOMMAND (0x0064e990); which Paragon's one script VM runs (core vm/functions.rs; interface/functions.rs and the other command files); the client table is the client VM's own command table (ExecuteCommand 0x006D2790: ids below 0xAC; a numbering the shipped scripts are not compiled against; DAOLib PARTY.md: no shipped script is known to use the client VM); which Paragon; with one VM; does not have.
@@ -7985,6 +7992,7 @@ gog,decision,note
 0x006d37a0,replaced,Client-table twin of ScriptCommand::ASIN (0x0064edb0); which Paragon's one script VM runs (core vm/functions.rs; interface/functions.rs and the other command files); the client table is the client VM's own command table (ExecuteCommand 0x006D2790: ids below 0xAC; a numbering the shipped scripts are not compiled against; DAOLib PARTY.md: no shipped script is known to use the client VM); which Paragon; with one VM; does not have.
 0x006d3810,replaced,Client-table twin of ScriptCommand::ATAN (0x0064ee20); which Paragon's one script VM runs (core vm/functions.rs; interface/functions.rs and the other command files); the client table is the client VM's own command table (ExecuteCommand 0x006D2790: ids below 0xAC; a numbering the shipped scripts are not compiled against; DAOLib PARTY.md: no shipped script is known to use the client VM); which Paragon; with one VM; does not have.
 0x006d3880,not-needed,Command of the client VM's own command table (ExecuteCommand 0x006D2790: ids below 0xAC; a numbering the shipped scripts are not compiled against; DAOLib PARTY.md: no shipped script is known to use the client VM); which Paragon; with one VM; does not have.
+0x006d3970,not-needed,ClientAIMaster::AppendCommaText: the client VM's ReportMessage (0x006D84B0) builds a text with it; the client VM is unused (no shipped script runs on it).
 0x006d3a00,not-needed,Constructor or destructor of a command table: Rust values and Drop replace it.
 0x006d3a20,not-needed,Constructor or destructor of a command table: Rust values and Drop replace it.
 0x006d3a50,not-needed,Tlk string naming an engine-structure type for the script debugger or error display; Paragon has none.
@@ -9886,6 +9894,7 @@ gog,decision,note
 0x0075dac0,not-needed,PlotManager::PlotManager: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0075e9f0,not-needed,PlotManager::~PlotManager: destructor; Rust's Drop.
 0x0075f520,replaced,"PlotManager::GetFlagJournalText: PlotFlagData::journal of the plot's flag (the host's plot reader), looked up in plots.rs."
+0x00760250,not-needed,ForScript_ShowAllCodexEntries: a debug command that sets every codex plot's flags; no shipped script calls it (interface/functions.rs's list says so).
 0x007607f0,not-needed,PartyFollow::PartyFollow: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x00761170,not-needed,"ItemLocation::ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00761190,not-needed,"ItemLocation::~ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
@@ -13835,6 +13844,8 @@ gog,decision,note
 0x00a2f7c0,not-needed,ScriptStackValue destructor: Rust drops it
 0x00a2f7e0,not-needed,CVirtualMachineStack::Clear: Rust drops the cells
 0x00a2f7f0,replaced,CVirtualMachineStack::CopyCell: copies one cell onto another (growing at the top); Value::clone in the machine's CPTOPSP and CPDOWNSP.
+0x00a2fe90,replaced,"CVirtualMachineScript::Clear resets a script's run state (stack freed, resource released, state 13); a Paragon run is a fresh `Machine` over an immutable `Script` (vm/machine.rs)."
+0x00a2fef0,not-needed,CVirtualMachineScript destructor (Clear and a resource release); Rust Drop.
 0x00a2ff60,replaced,CVirtualMachine::CVirtualMachine: Machine::default; the loader strings and ScriptCache are plumbing
 0x00a300a0,not-needed,CVirtualMachine::~CVirtualMachine: destructor; Rust's Drop.
 0x00a30190,not-needed,CVirtualMachine::DeleteScript: destroys a loaded script; Rust's Drop of the Arc<Script>.
@@ -14733,6 +14744,10 @@ gog,decision,note
 0x00ad6b70,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedMemberLookup<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6b80,not-needed,"`dynamic atexit destructor for 'ObjectIDArrayMemberLookup::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6cf0,not-needed,"`dynamic atexit destructor for 'World::g_raycastResults'': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00ad6de0,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
+0x00ad6df0,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
+0x00ad6e00,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
+0x00ad6e10,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
 0x00ad6f00,not-needed,"`dynamic atexit destructor for 'GameModeDialog::AddResponse::s_continueText'': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00ad6f10,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<Response*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6fa0,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<Tutorial*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -14797,18 +14812,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00477eb0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. FormatFeslResultError only logs an error text when signed in."
-0x0047d4d0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_SendOnlineTelemetry sends only when signed in (the command is a no-op in interface/functions.rs)."
-0x0047f5f0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_UpdateOnlineStatistic sends only when online is on (the command pops its arguments, interface/functions.rs)."
-0x00480980,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_GetOnlineStatistic asks the service; the command answers 0.0 (interface/functions.rs)."
-0x0062f9d0,not-needed,"ForScript_GETPARTYSIZE (command 398): no script.ldf declaration, so no compiled script can call it; it counts the party vector at +0x238."
-0x006d27d0,not-needed,Folded return-0 stub with no caller of Paragon's concern; nothing to port.
-0x006d27e0,not-needed,Folded return-0 stub with no caller of Paragon's concern; nothing to port. (Physics::UserDataEncoder's NXU_userNotify shares it).
-0x006d3970,not-needed,ClientAIMaster::AppendCommaText: the client VM's ReportMessage (0x006D84B0) builds a text with it; the client VM is unused (no shipped script runs on it).
-0x00760250,not-needed,ForScript_ShowAllCodexEntries: a debug command that sets every codex plot's flags; no shipped script calls it (interface/functions.rs's list says so).
-0x00a2fe90,replaced,"CVirtualMachineScript::Clear resets a script's run state (stack freed, resource released, state 13); a Paragon run is a fresh `Machine` over an immutable `Script` (vm/machine.rs)."
-0x00a2fef0,not-needed,CVirtualMachineScript destructor (Clear and a resource release); Rust Drop.
-0x00ad6de0,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
-0x00ad6df0,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
-0x00ad6e00,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
-0x00ad6e10,not-needed,C++ atexit destructor of a global string; Rust statics and Drop replace it.
