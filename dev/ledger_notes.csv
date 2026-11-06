@@ -6681,6 +6681,7 @@ gog,decision,note
 0x00a5f090,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f100,replaced,AnimBase::SetAnimationTime: sets a clip's time in the tree that holds it: Bevy's ActiveAnimation::seek_to on the clip's node (creature/anim.rs)
 0x00a5f1e0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f250,replaced,"AnimBase::FadeInTreeIfSilent: fades a tree to weight 1 when GetWeight of the node named like the tree is 0 or below, before a play; Paragon keeps no per-tree weight (the only writer that zeroes them is MovementAnimController::HardStop 0x00A6BE10) and every play weights its own clip (creature/clipset.rs), so a silenced tree cannot be left silent; whether a shipped tree has a node of its own name is unchecked (inferred)"
 0x00a5f2a0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f300,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f350,not-needed,"FindBlendCurve finds no pair in the shipped data (see LoadTransitionMap 0x00a5d5a0), so a clip change is always the linear blend; WeightTween::set_curve stays for a mod's .tbi"
@@ -6701,10 +6702,12 @@ gog,decision,note
 0x00a60d50,replaced,AnimBase::SetHeraldryMap: puts the heraldry texture in the mesh's mml_tHeraldryMap (index 0..2): creature/character.rs heraldry (ApplyHeraldry 0x006A1290)
 0x00a60e50,replaced,"AnimBase::ResetGore: resets every mesh's gore map to Gore_Default and threshold to 0: creature/gore.rs's threshold is a component of the render, 0 for a fresh creature"
 0x00a60fc0,replaced,AnimBase::StopTreeAnimations: stops every clip of a tree's nodes: creature/tree_set.rs and ClipSet when a tree is removed
+0x00a61500,not-needed,"AnimBase::SetMeshes28: sets mesh +0x28 on the flagged (0x4000) meshes, or all when the model has flag 0x10000; reached only through SetFlaggedMeshValue, a virtual slot (+0x38 of the AnimBase vtables) with no caller in the exe (every CALL [reg+0x38] and MOV/CALL pair scanned in Ghidra)"
 0x00a61610,not-needed,AnimBase::TreeClipCache::TreeClipCache: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
 0x00a616b0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61770,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61900,replaced,"AnimBase::SetOpacity: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a61920,not-needed,"AnimBase::SetFlaggedMeshValue: forwards to SetMeshes28; slot 14 of the AnimBase vtables, never called in the exe"
 0x00a61940,replaced,AnimBase::AddTreeResource: adds a tree to the creature's tree list (reference flags) and has the model's animation player load it: creature/tree_set.rs builds the graph of every tree at spawn
 0x00a61b10,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a62030,replaced,"AnimBase::RemoveTree: removes a tree reference by flags and, when no flags remain, stops its clips, unloads it and drops its count: creature/tree_set.rs; trees are never removed one by one in Paragon but with the creature"
@@ -6744,6 +6747,7 @@ gog,decision,note
 0x00a67080,replaced,"AnimBaseWield::SetColorAlpha: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a670d0,replaced,"AnimBaseWield::SetColor: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a67130,replaced,"AnimBaseWield::GetModelStateBits: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
+0x00a67180,not-needed,"AnimBaseWield::SetFlaggedMeshValue: SetMeshes28 on both weapon models, then the base; slot 14 of the AnimBaseWield vtables, never called in the exe"
 0x00a671d0,replaced,"handing the creature's room to the model and weapon models (for light selection): Paragon's lighting finds a creature's light from its position (render/), not a room handed to each model; inferred"
 0x00a67220,replaced,AnimBaseWield::Unload: unloads the weapons then the creature's animation: the weapon entities go with the creature
 0x00a67230,not-needed,AnimBaseWield::~AnimBaseWield: destructor of engine plumbing: Rust drops what it owns
@@ -6841,7 +6845,3 @@ gog,decision,note
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00a5f250,replaced,"AnimBase::FadeInTreeIfSilent: fades a tree to weight 1 when GetWeight of the node named like the tree is 0 or below, before a play; Paragon keeps no per-tree weight (the only writer that zeroes them is MovementAnimController::HardStop 0x00A6BE10) and every play weights its own clip (creature/clipset.rs), so a silenced tree cannot be left silent; whether a shipped tree has a node of its own name is unchecked (inferred)"
-0x00a61500,not-needed,"AnimBase::SetMeshes28: sets mesh +0x28 on the flagged (0x4000) meshes, or all when the model has flag 0x10000; reached only through SetFlaggedMeshValue, a virtual slot (+0x38 of the AnimBase vtables) with no caller in the exe (every CALL [reg+0x38] and MOV/CALL pair scanned in Ghidra)"
-0x00a61920,not-needed,"AnimBase::SetFlaggedMeshValue: forwards to SetMeshes28; slot 14 of the AnimBase vtables, never called in the exe"
-0x00a67180,not-needed,"AnimBaseWield::SetFlaggedMeshValue: SetMeshes28 on both weapon models, then the base; slot 14 of the AnimBaseWield vtables, never called in the exe"
