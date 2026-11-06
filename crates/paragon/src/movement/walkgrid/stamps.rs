@@ -326,6 +326,43 @@ mod tests {
         assert!(g.lifted(2).is_none());
     }
 
+    /// #429, the Wilds wolves: a wolf whose start lies inside another standing creature's hard stamp and crowd ring (two
+    /// wolves 0.15 m apart, as the t12 pair at x about 912) is answered a whole route to the team waypoint, not a short
+    /// or partial one. The engine's reading (DAOLib dev/PATHFINDING.md): RequestPath's IsFree(start) ignores kinds 5 and 6
+    /// and the ring (0x00A46FC0, crowd check 0), the fine step needs only from-kind < 9 and to-kind < 8 (0x00A455C0), and
+    /// the ring is read only for a wide mover. So neither the stamp nor the ring cuts the search. The grid is the Wilds
+    /// pair's coordinates shifted by (-900, -970).
+    #[test]
+    fn a_start_inside_a_standing_creatures_stamp_and_ring_still_finds_the_whole_route() {
+        let mut g = open(120);
+        let wolf = Mover {
+            size: 0.8,
+            class: 0,
+            budget: None,
+        };
+        let (start, goal) = (Vec2::new(12.0, 8.3), Vec2::new(29.1, 18.4));
+        // The other wolf stands 0.15 m off, a hard stamp (not walking), its ring over the start; the mover's own stamp
+        // is there too until RequestPath lifts it.
+        g.place_creature(2, at(12.1, 8.2, 0.8));
+        g.place_creature(1, at(12.0, 8.3, 0.8));
+        let (r, c) = g.cell_of(start);
+        assert!(g.kind(r, c) >= 5, "the start cell is stamped");
+        let lifted = g.lifted(1).expect("the mover's own stamp lifted");
+        for grid in [&g, &lifted] {
+            let route = grid.find_route(start, goal, wolf).expect("a route");
+            assert!(route.barred.is_none());
+            let end = route.points.last().unwrap().truncate();
+            assert!(
+                end.distance(goal) < 0.6,
+                "the whole route reaches the waypoint, ended at {end}"
+            );
+            assert!(
+                route.moved_start.is_none(),
+                "the creature is not moved: a stamp is not a blocked start"
+            );
+        }
+    }
+
     #[test]
     fn bears_are_wide_and_humans_are_not() {
         assert!(
