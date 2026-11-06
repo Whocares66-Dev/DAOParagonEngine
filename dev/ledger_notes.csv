@@ -116,6 +116,7 @@ gog,decision,note
 0x004569f0,replaced,"Renderer::CreateMainRenderTarget: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
 0x00456b90,replaced,"Gff4::ValueRef::ReadVector4: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
 0x00456ca0,replaced,render/frame.rs: instances are found by program name in FrameEffects' lists and a program's steps are a Vec; no lookups by name over stage trees
+0x00456d20,not-needed,Renderer::FrameBufferEffects::ClearTargets: clears each frame-buffer effect resource's Direct3D target and rebinds the main one; Bevy's fullscreen passes (render/frame.rs) own their textures and clear them per frame
 0x00456e60,replaced,render/frame.rs: instances are found by program name in FrameEffects' lists and a program's steps are a Vec; no lookups by name over stage trees
 0x00456f70,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
 0x00457150,replaced,"Renderer::FBEclipseResource::IsRegistered: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
@@ -173,10 +174,13 @@ gog,decision,note
 0x0045adb0,replaced,"Renderer::CreateRenderer: Makes the renderer over the window (or the overlay's over a texture): Bevy's App, window and cameras, the overlay is the Ruffle host's texture."
 0x0045af20,replaced,"Renderer::CreateOverlayRenderer: Makes the renderer over the window (or the overlay's over a texture): Bevy's App, window and cameras, the overlay is the Ruffle host's texture."
 0x0045afc0,not-needed,"Renderer::Renderer::`scalar deleting destructor': Renderer object's construction, destruction, validity, window mode flag or memory footprint: Bevy owns the device and window."
+0x0045afe0,not-needed,Renderer::GetMinOfLimits: min of the multisample request and the device limit; Bevy's Msaa setting and wgpu's limits do this
 0x0045b000,not-needed,Renderer::GetViewState: Returns the global view-state block the draw reads; Bevy's view uniform.
 0x0045b010,replaced,"Renderer::ShutdownUmbra: Umbra's occlusion and cells are not run: Bevy's frustum visibility plus the room graph's visibility (world/rooms.rs, RoomVisibility, issue #108) decide what draws; the library, its renderer and queue are never made."
 0x0045b0f0,replaced,Renderer::NodePositionDistanceLess::operator(): Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x0045b1e0,not-needed,"Umbra occlusion library set-up (depth-pass material ids DepthWrite/OpaqueDepthWrite/DepthWriteLowLOD, services object, toolset switch): Bevy's own visibility and the level's room visibility replace Umbra's culling (world/rooms.rs)"
 0x0045b3b0,replaced,Renderer::TransformDistanceLess::operator(): Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x0045b4d0,not-needed,"Umbra occlusion library set-up (depth-pass material ids DepthWrite/OpaqueDepthWrite/DepthWriteLowLOD, services object, toolset switch): Bevy's own visibility and the level's room visibility replace Umbra's culling (world/rooms.rs)"
 0x0045bee0,not-needed,"Renderer::DrawVisibleOnDirectDriver: Switches the draw to the render thread's direct driver, then DrawVisible; the threaded driver is not used."
 0x0045c190,replaced,"Renderer::SetDepthPassColorWrite: Sets the colour write mask of DepthPass.sta, ColorDepthPass.sta and ColorDepthPassTwoSided.sta: Bevy's depth prepass and Paragon's own depth for the effects (render/dof.rs) are their own passes."
 0x0045d070,not-needed,"Renderer::FrameBufferInstruction::~FrameBufferInstruction: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
@@ -274,6 +278,7 @@ gog,decision,note
 0x00461b30,replaced,"Renderer::FBRenderTargetResource::AdoptShared: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
 0x00461c00,replaced,"Renderer::FBRenderTargetResource::Create: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
 0x00461e10,replaced,"Renderer::FBTextureResource::Create: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00461f10,replaced,Renderer::LightList::SetLimits: stores the list's two caps; Paragon's per-figure lamp choice keeps four slots (render/figure_light.rs)
 0x00461f20,not-needed,Renderer::AdvanceLightGroupFades: Forwarding thunk to LightList::AdvanceFades; the fades are ported with the light manager (tri-lights).
 0x00461f40,replaced,"MarkChanged bumps the lights-changed stamp; Paragon re-chooses every frame from the current lamps, so it keeps no stamp (render/figure_light.rs)."
 0x00461f60,replaced,MarkLayoutChanged bumps the layout stamp the cutscene player raises; Paragon has no per-state stamp and re-chooses each frame (render/figure_light.rs).
@@ -303,6 +308,7 @@ gog,decision,note
 0x00464200,not-needed,"ChooseForPoint: the forest's call (mask 8, probes, room -1) picks the best-scoring probe as figure_light.rs nearest_probe does for a figure; its one tree consumer's result is read by no shader, so no tree uses it."
 0x00464960,not-needed,swap-remove on the list's vector.
 0x00464a30,not-needed,constructor.
+0x00464a50,replaced,"Renderer::LightList::Insert: appends a light reference unless that node is already in the list; the lamp set of render/figure_light.rs is built once per level from the layout's lamps, so it holds each once (AddLights 0x00464E30 adds only statistics counters beyond this)"
 0x00464b50,not-needed,LightList::Erase finds a reference by light and swap-removes it: container upkeep of the lists Paragon replaces with Vec.
 0x00464be0,not-needed,"LightManagerDefault constructor: the lists, stamps and the shadow direction starting at (0, 0, -1) (core light.rs ShadowDirection::default)."
 0x00464e30,replaced,"AddLights sorts an object's lights into the six lists by kind and affect domain; Paragon builds its lamp, fill and probe lists once at level load (world/level.rs room_lights, LevelLights) and the effect lights in render/vfx/lights.rs."
@@ -902,6 +908,7 @@ gog,decision,note
 0x004d3d00,replaced,"Math::Matrix4x4f::FromQuaternionTranslation: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004d3e30,replaced,"Math::Matrix4x4f::FromQuaternionTranslationScale: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004d3f80,replaced,"Math::Matrix4x4f::InverseScaled: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x004d45a0,not-needed,Vector3::FromVector4Homogeneous: xyz over w; glam's Vec4 does it
 0x004d4930,replaced,"Math::VectorUA4f::NotEqualsHomogeneous: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004d4dd0,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004d4ef0,replaced,"Vector3::NotEquals: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
@@ -1040,6 +1047,7 @@ gog,decision,note
 0x004f3720,replaced,"ECBase::ECDynArray<Math::VectorUA4f>::ECDynArray_copy: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x004f3780,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
 0x004f3790,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
+0x004f3ba0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x004f3c80,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x004f3ce0,replaced,"ECBase::ECDynArray<Math::VectorUA4f>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x004f3d00,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
@@ -1056,6 +1064,7 @@ gog,decision,note
 0x004f4250,replaced,resolving an instance's parameter values for a pass: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table); the draw's constants are Bevy bind groups
 0x004f4380,replaced,"a material's opacity override (SetMaterialOpacity; blended state switched on when the material lacks the parameter): input/camera_fade.rs sets the family material's opacity (params.misc.x) and alpha_mode Blend below 1 (read in DAOLib dev/CAMERA.md, cut-away)"
 0x004f43c0,replaced,"a material's opacity override (SetMaterialOpacity; blended state switched on when the material lacks the parameter): input/camera_fade.rs sets the family material's opacity (params.misc.x) and alpha_mode Blend below 1 (read in DAOLib dev/CAMERA.md, cut-away)"
+0x004f44a0,replaced,"the render-state (.sta) library: a state list, its search and the device state blocks built from it; each family material fixes its states in its Bevy material (render/material.rs: alpha_mode, depth, cull)"
 0x004f44c0,replaced,"a material's opacity override (SetMaterialOpacity; blended state switched on when the material lacks the parameter): input/camera_fade.rs sets the family material's opacity (params.misc.x) and alpha_mode Blend below 1 (read in DAOLib dev/CAMERA.md, cut-away)"
 0x004f4670,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f4710,not-needed,"ResourceHandle::operator=: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
@@ -1063,6 +1072,7 @@ gog,decision,note
 0x004f4780,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f4900,replaced,"a material's opacity override (SetMaterialOpacity; blended state switched on when the material lacks the parameter): input/camera_fade.rs sets the family material's opacity (params.misc.x) and alpha_mode Blend below 1 (read in DAOLib dev/CAMERA.md, cut-away)"
 0x004f4a60,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f4ac0,replaced,"MaterialObjectInstance::RenderPasses: prepares each pass's parameter block and draws it through the driver, falling back to the fallback material when a pass fails; Bevy draws each family material's pipeline (render/material.rs)"
 0x004f4bc0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x004f4c20,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
 0x004f4cc0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
@@ -1075,10 +1085,12 @@ gog,decision,note
 0x004f5700,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x004f5720,replaced,"a material's opacity override (SetMaterialOpacity; blended state switched on when the material lacks the parameter): input/camera_fade.rs sets the family material's opacity (params.misc.x) and alpha_mode Blend below 1 (read in DAOLib dev/CAMERA.md, cut-away)"
 0x004f5ce0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
+0x004f5d80,replaced,"a texture parameter set by name or from a resource handle into the instance's or object's texture map: each family material holds its textures as Bevy handles (render/material.rs, render/vfx/remote.rs)"
 0x004f5dc0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f5e30,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f64c0,replaced,the mesh node's texture override that skips mml_tLightmap; the level loader binds a part's lightmap separately from its other textures (world/level.rs).
 0x004f6660,replaced,"a .mat/.sta loader helper (a name filter; a RenderClass token to its category bit: transparent 1, additive 2, opaque 4); Paragon does not load .mat files: each family's class and draw order is fixed in render/material.rs (SKY_FIRST, WATER_FIRST, alpha modes)"
+0x004f6a60,replaced,"MaterialSemantic::GetCategories: the semantic's category mask, ANDed in SubmissionQueueNULL::Render to pick which materials draw in a pass; Paragon chooses the family material and its pass directly (the .mat's semantic tree is read once, DAOLib dev/MATERIALS.md)"
 0x004f6a70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x004f6a80,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
 0x004f6a90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -1120,14 +1132,21 @@ gog,decision,note
 0x004f85d0,not-needed,"binding and uploading of D3D9 shader constants and stages (constant register ranges, SetVertexShader/PixelShader, texture stage binds); Bevy's AsBindGroup and wgpu bind groups do this for each family material"
 0x004f8970,not-needed,"binding and uploading of D3D9 shader constants and stages (constant register ranges, SetVertexShader/PixelShader, texture stage binds); Bevy's AsBindGroup and wgpu bind groups do this for each family material"
 0x004f8ce0,not-needed,"binding and uploading of D3D9 shader constants and stages (constant register ranges, SetVertexShader/PixelShader, texture stage binds); Bevy's AsBindGroup and wgpu bind groups do this for each family material"
+0x004f8dc0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x004f8df0,not-needed,"binding and uploading of D3D9 shader constants and stages (constant register ranges, SetVertexShader/PixelShader, texture stage binds); Bevy's AsBindGroup and wgpu bind groups do this for each family material"
 0x004f9250,not-needed,"binding and uploading of D3D9 shader constants and stages (constant register ranges, SetVertexShader/PixelShader, texture stage binds); Bevy's AsBindGroup and wgpu bind groups do this for each family material"
+0x004f9390,not-needed,"a compiler-folded accessor (this+8, this+0x1C) shared by many types; no behaviour of its own"
 0x004f93a0,replaced,"the render-state (.sta) library: named blend/depth/cull/sampler states loaded and applied per pass; each family material fixes its states in its Bevy material (render/material.rs: alpha_mode, depth, cull, samplers), as the family was ported from its .mat and .sta"
 0x004f9de0,replaced,"a .mat/.sta loader helper (a name filter; a RenderClass token to its category bit: transparent 1, additive 2, opaque 4); Paragon does not load .mat files: each family's class and draw order is fixed in render/material.rs (SKY_FIRST, WATER_FIRST, alpha modes)"
 0x004fa0e0,not-needed,"Multithreading::SynchSafePointer<?>::MakeWeak: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004fa100,not-needed,memory-footprint accounting for the engine's resource tracker; Bevy and wgpu own GPU memory
+0x004fa180,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x004fa270,replaced,"the render-state (.sta) library: a state list, its search and the device state blocks built from it; each family material fixes its states in its Bevy material (render/material.rs: alpha_mode, depth, cull)"
 0x004fa430,replaced,"the render-state (.sta) library: named blend/depth/cull/sampler states loaded and applied per pass; each family material fixes its states in its Bevy material (render/material.rs: alpha_mode, depth, cull, samplers), as the family was ported from its .mat and .sta"
 0x004fa480,replaced,"the render-state (.sta) library: named blend/depth/cull/sampler states loaded and applied per pass; each family material fixes its states in its Bevy material (render/material.rs: alpha_mode, depth, cull, samplers), as the family was ported from its .mat and .sta"
+0x004fa490,replaced,"the render-state (.sta) library: a state list, its search and the device state blocks built from it; each family material fixes its states in its Bevy material (render/material.rs: alpha_mode, depth, cull)"
+0x004fa650,not-needed,plumbing: copy constructor and destructor of a D3D9-era material state entry; Bevy owns its objects
+0x004fa860,not-needed,plumbing: copy constructor and destructor of a D3D9-era material state entry; Bevy owns its objects
 0x004fa8c0,replaced,"binding a material to a draw: the mesh entity's material handle (render/material.rs, state.rs)"
 0x004fb6b0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x004fb7d0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
@@ -1176,12 +1195,15 @@ gog,decision,note
 0x004fdfb0,replaced,"ECBase::ECDynArray<General::SafePointer<?>>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x004fe020,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x004fe090,not-needed,Graphics::MaterialShaderManager::Get: singleton accessor of the shader manager; Bevy's pipeline cache replaces it
+0x004fe100,replaced,adding a loaded vertex or pixel shader to the manager's list (weak pointer); each family's shader is ported to WESL (render/shaders/*.wesl) and compiled and cached by Bevy
+0x004fe1a0,replaced,adding a loaded vertex or pixel shader to the manager's list (weak pointer); each family's shader is ported to WESL (render/shaders/*.wesl) and compiled and cached by Bevy
 0x004fe240,replaced,"loading, caching and purging the compiled pixel/vertex shaders by name; each family's shader is ported to WESL (render/shaders/*.wesl) and compiled by Bevy, which caches pipelines"
 0x004fe3d0,replaced,"loading, caching and purging the compiled pixel/vertex shaders by name; each family's shader is ported to WESL (render/shaders/*.wesl) and compiled by Bevy, which caches pipelines"
 0x004fe580,replaced,"loading, caching and purging the compiled pixel/vertex shaders by name; each family's shader is ported to WESL (render/shaders/*.wesl) and compiled by Bevy, which caches pipelines"
 0x004fe600,replaced,"loading, caching and purging the compiled pixel/vertex shaders by name; each family's shader is ported to WESL (render/shaders/*.wesl) and compiled by Bevy, which caches pipelines"
 0x004fe680,replaced,"loading, caching and purging the compiled pixel/vertex shaders by name; each family's shader is ported to WESL (render/shaders/*.wesl) and compiled by Bevy, which caches pipelines"
 0x004fe7f0,replaced,"loading, caching and purging the compiled pixel/vertex shaders by name; each family's shader is ported to WESL (render/shaders/*.wesl) and compiled by Bevy, which caches pipelines"
+0x004fe8f0,not-needed,"a compiler-folded accessor (this+8, this+0x1C) shared by many types; no behaviour of its own"
 0x004fe900,replaced,"reads of the object's definition and textures: DAOLib core MaterialObject.cpp (mao::Read) and DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter), validity as core's Parameter::Valid (0x005040F0 pass check)"
 0x004fe910,replaced,"reads of the object's definition and textures: DAOLib core MaterialObject.cpp (mao::Read) and DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter), validity as core's Parameter::Valid (0x005040F0 pass check)"
 0x004fe920,replaced,"reads of the object's definition and textures: DAOLib core MaterialObject.cpp (mao::Read) and DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter), validity as core's Parameter::Valid (0x005040F0 pass check)"
@@ -1199,6 +1221,7 @@ gog,decision,note
 0x004ff3b0,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
 0x004ff430,replaced,"the object's own parameter by kind and name: render/material.rs pass_values (ApplyParamDefaults 0x005028C0 asks these, one table per kind) over core's mao parameters"
 0x004ff470,not-needed,memory accounting and resource walking for the engine's own caches
+0x004ff730,replaced,MaterialObject::FindVector4ArrayParameter: a Vector4 array parameter by name; each family's uniform struct carries its arrays (render/material.rs)
 0x004ff7a0,replaced,the object's value for a pass parameter: render/material.rs pass_values
 0x00500bb0,replaced,"ECBase::ECDynArray<Graphics::MaterialTextureRequest>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00500fd0,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
@@ -1217,6 +1240,7 @@ gog,decision,note
 0x005026f0,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::operator=: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
 0x00502740,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x00502770,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
+0x00502800,replaced,"a texture parameter set by name or from a resource handle into the instance's or object's texture map: each family material holds its textures as Bevy handles (render/material.rs, render/vfx/remote.rs)"
 0x00502840,replaced,"the object's parameter tables as the .mao fills them: core mao::MaterialObject::parameters/textures (file order), applied in render/material.rs pass_values"
 0x00502cd0,replaced,making and loading a material object from its .mao: DAOLib core MaterialObject.cpp (mao::Read)
 0x00503110,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
@@ -1249,6 +1273,7 @@ gog,decision,note
 0x00503d80,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
 0x005040f0,replaced,"the pass's validity (a Parameter with no name or a Float outside Min..Max is invalid), cited at 0x005040F0 in core MaterialDefinition.cpp"
 0x00504230,not-needed,memory accounting and resource walking for the engine's own caches
+0x005043b0,not-needed,"assigning D3D9 shader constant registers to a pass's parameters, building the constant ranges and recycling the parameter pool; Bevy's AsBindGroup and wgpu bind groups do this for each family material"
 0x00504470,not-needed,"binding and uploading of D3D9 shader constants and stages (constant register ranges, SetVertexShader/PixelShader, texture stage binds); Bevy's AsBindGroup and wgpu bind groups do this for each family material"
 0x00504660,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
 0x005049b0,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
@@ -1261,8 +1286,10 @@ gog,decision,note
 0x00504e30,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x00504eb0,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
 0x00504ef0,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x00504f10,not-needed,"assigning D3D9 shader constant registers to a pass's parameters, building the constant ranges and recycling the parameter pool; Bevy's AsBindGroup and wgpu bind groups do this for each family material"
 0x00505150,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
 0x00505c10,replaced,"the pass's parameter records and the shader constants they fill: core Definition Pass::parameters/streams; the constants are Bevy uniform and texture bindings (render/material.rs, shaders/)"
+0x00505c90,not-needed,"assigning D3D9 shader constant registers to a pass's parameters, building the constant ranges and recycling the parameter pool; Bevy's AsBindGroup and wgpu bind groups do this for each family material"
 0x00505d20,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x00505d40,replaced,"render/frame.rs: set_area, set_dialogue, set_cut_effects and the blur's state add and remove instances in the game's lists; the effect's file is loaded once by name"
 0x00505e50,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
@@ -1279,8 +1306,16 @@ gog,decision,note
 0x005064b0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x00506520,replaced,"making and drawing a pass: core Definition Pass and Bevy's material pipeline (render/material.rs, render_path.rs)"
 0x00506550,replaced,"making and drawing a pass: core Definition Pass and Bevy's material pipeline (render/material.rs, render_path.rs)"
+0x00506730,not-needed,"the parameter-name table (a hash map of id to wide string: the interning of material parameter names to ids, and its singleton): Rust names and each family's own fields replace it"
 0x005067a0,not-needed,Graphics::MaterialParameterNames::FindId: name-to-id interning of shader parameter names under a lock; Rust strings and Bevy's shader bindings replace it
 0x00506870,not-needed,Graphics::MaterialParameterNames::GetName: name-to-id interning of shader parameter names under a lock; Rust strings and Bevy's shader bindings replace it
+0x00506970,not-needed,"the parameter-name table (a hash map of id to wide string: the interning of material parameter names to ids, and its singleton): Rust names and each family's own fields replace it"
+0x00506a00,not-needed,"the parameter-name table (a hash map of id to wide string: the interning of material parameter names to ids, and its singleton): Rust names and each family's own fields replace it"
+0x00506a60,not-needed,"the parameter-name table (a hash map of id to wide string: the interning of material parameter names to ids, and its singleton): Rust names and each family's own fields replace it"
+0x00506ae0,not-needed,"the parameter-name table (a hash map of id to wide string: the interning of material parameter names to ids, and its singleton): Rust names and each family's own fields replace it"
+0x00506bd0,not-needed,"the parameter-name table (a hash map of id to wide string: the interning of material parameter names to ids, and its singleton): Rust names and each family's own fields replace it"
+0x00506c60,not-needed,"the parameter-name table (a hash map of id to wide string: the interning of material parameter names to ids, and its singleton): Rust names and each family's own fields replace it"
+0x00506cd0,not-needed,"the parameter-name table (a hash map of id to wide string: the interning of material parameter names to ids, and its singleton): Rust names and each family's own fields replace it"
 0x00506d40,not-needed,Graphics::MaterialParameterNames::GetOrAddId: name-to-id interning of shader parameter names under a lock; Rust strings and Bevy's shader bindings replace it
 0x00506e30,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00506e40,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
@@ -1521,6 +1556,7 @@ gog,decision,note
 0x005105b0,replaced,"a typed material parameter (name, default, min/max, sampler stage, value) and its binding to a shader register; each family material's uniform struct and textures in render/material.rs carry these, defaults as ported"
 0x005105c0,replaced,"a typed material parameter (name, default, min/max, sampler stage, value) and its binding to a shader register; each family material's uniform struct and textures in render/material.rs carry these, defaults as ported"
 0x005105d0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
+0x00510660,not-needed,MaterialTextureParam::Create: allocates one texture parameter object; each family material has its textures as fields
 0x005106e0,replaced,"a typed material parameter (name, default, min/max, sampler stage, value) and its binding to a shader register; each family material's uniform struct and textures in render/material.rs carry these, defaults as ported"
 0x00510710,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x00510760,replaced,"a typed material parameter (name, default, min/max, sampler stage, value) and its binding to a shader register; each family material's uniform struct and textures in render/material.rs carry these, defaults as ported"
@@ -1546,10 +1582,12 @@ gog,decision,note
 0x00527810,not-needed,"console and debug overlay, debug geometry, display-mode enumeration, movie player getter and the cutscene flag (read nowhere in the draw): none has a use here"
 0x00527820,not-needed,"console and debug overlay, debug geometry, display-mode enumeration, movie player getter and the cutscene flag (read nowhere in the draw): none has a use here"
 0x00527830,not-needed,"console and debug overlay, debug geometry, display-mode enumeration, movie player getter and the cutscene flag (read nowhere in the draw): none has a use here"
+0x00527840,not-needed,the threaded render command processor (wait for it to drain) and the multi-processor mode switch of the Direct3D driver: Bevy's render world and task pools replace them
 0x00527850,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x005278b0,not-needed,"selects the direct, current or submit graphics driver of the threaded D3D9 driver; Paragon draws through Bevy's render graph"
 0x005278c0,not-needed,"selects the direct, current or submit graphics driver of the threaded D3D9 driver; Paragon draws through Bevy's render graph"
 0x005278f0,not-needed,"selects the direct, current or submit graphics driver of the threaded D3D9 driver; Paragon draws through Bevy's render graph"
+0x00527900,not-needed,the threaded render command processor (wait for it to drain) and the multi-processor mode switch of the Direct3D driver: Bevy's render world and task pools replace them
 0x00527930,not-needed,"selects the direct, current or submit graphics driver of the threaded D3D9 driver; Paragon draws through Bevy's render graph"
 0x005279d0,not-needed,Renderer::ShaderParameter::ShaderParameter: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00527ac0,replaced,"render/frame.rs: the entry points the game's code uses to add or remove an effect (set_dialogue, set_cut_effects, set_book_state)"
@@ -1570,6 +1608,7 @@ gog,decision,note
 0x00528040,replaced,the shadow maps' Quality and the frame effects' on flag (frame.rs runs(); the options' EnableFrameBufferEffects); off-screen scenes have their own cameras without them
 0x00528050,replaced,the shadow maps' Quality and the frame effects' on flag (frame.rs runs(); the options' EnableFrameBufferEffects); off-screen scenes have their own cameras without them
 0x00528060,not-needed,forwards x to two textures that stay null
+0x00528090,replaced,Eclipse::IGraphicsInternal::DrawMixGui: draws the Scaleform movies over the frame through the driver; Ruffle is composited over the frame by ui/gui.rs
 0x00528100,not-needed,GuiMovieRef::GuiMovieRef: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00528170,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
 0x00528450,not-needed,ApplyLightQuality re-applies the capacities on a detail change at run time; Paragon reads the options once.
@@ -1578,6 +1617,7 @@ gog,decision,note
 0x00528b00,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
 0x00528f30,not-needed,"GuiMovieEntry::~GuiMovieEntry: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x00528fa0,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
+0x00528fb0,replaced,Eclipse::IGraphicsInternal::RemoveOffscreenScene: drops a paperdoll or portrait scene from the draw list; the ui/portrait.rs and ui/paperdoll.rs cameras are despawned with their scenes
 0x00529510,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
 0x00529520,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
 0x00529530,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
@@ -1607,10 +1647,28 @@ gog,decision,note
 0x0052afe0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052b490,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052bba0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
+0x0052be60,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
+0x0052bec0,not-needed,SpeedTree library plumbing: path and extension string helpers and the DLL's allocator hook; tools/spt_bake and render/trees.rs name the .spt by the layout's own file name
+0x0052bf80,not-needed,SpeedTree library plumbing: path and extension string helpers and the DLL's allocator hook; tools/spt_bake and render/trees.rs name the .spt by the layout's own file name
+0x0052bf90,replaced,"flag getters and setters of the SpeedTree library, model and instance (accepting trees, model enabled, instance active and visible): an instance is a Bevy entity with Visibility, spawned per tree by render/trees.rs; nothing a player does clears these flags"
+0x0052bfa0,not-needed,SpeedTree library plumbing: path and extension string helpers and the DLL's allocator hook; tools/spt_bake and render/trees.rs name the .spt by the layout's own file name
+0x0052c040,replaced,"the tree's billboards: the per-instance billboard vertex (position, yaw, scale, tint, transition), its texture coordinates and the forest's batch of them are render/trees.rs (DAOLib dev/TREES.md, the billboard vertex the exe writes, 0x00530A20 checked); the extent scale is applied there"
+0x0052c070,replaced,"flag getters and setters of the SpeedTree library, model and instance (accepting trees, model enabled, instance active and visible): an instance is a Bevy entity with Visibility, spawned per tree by render/trees.rs; nothing a player does clears these flags"
+0x0052c0a0,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
+0x0052c400,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
+0x0052c460,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
+0x0052c4c0,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
+0x0052cc50,replaced,"flag getters and setters of the SpeedTree library, model and instance (accepting trees, model enabled, instance active and visible): an instance is a Bevy entity with Visibility, spawned per tree by render/trees.rs; nothing a player does clears these flags"
+0x0052ce80,replaced,"a tree instance's place, yaw, scale, bounding sphere, LOD and alpha by kind: render/trees.rs places each tree (the heading from the room's and node's orientation, as 0x005CBF21 does) and picks the level by distance (tree_levels, lod_distances); the trunk's physics actor is collision, not the picture"
+0x0052cf20,replaced,"flag getters and setters of the SpeedTree library, model and instance (accepting trees, model enabled, instance active and visible): an instance is a Bevy entity with Visibility, spawned per tree by render/trees.rs; nothing a player does clears these flags"
+0x0052cf30,replaced,"flag getters and setters of the SpeedTree library, model and instance (accepting trees, model enabled, instance active and visible): an instance is a Bevy entity with Visibility, spawned per tree by render/trees.rs; nothing a player does clears these flags"
+0x0052cf40,replaced,"flag getters and setters of the SpeedTree library, model and instance (accepting trees, model enabled, instance active and visible): an instance is a Bevy entity with Visibility, spawned per tree by render/trees.rs; nothing a player does clears these flags"
 0x0052cf60,replaced,"Paragon's trunk bodies are the level's own static physics (movement/ground.rs Ground::read, add_level): the .opf or .arl carries each tree's trunk capsule with the engine's groups mask 0x01001020 (counted: 158 in oth000d, 584 in ost000c), freed with the Ground; no per-instance release"
 0x0052cfd0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x0052cff0,not-needed,a numeric helper (reciprocal-square-root sqrt; colour packed to 8-bit ARGB for a Direct3D vertex): Rust's f32::sqrt and Bevy's colours
 0x0052d060,not-needed,"SpeedTreeWorld::GetWindByFraction: picks wind[round(N*(fraction-1e-5))] of identical, never-advanced winds"
 0x0052d0e0,not-needed,WindProxy::UpdateWind: repeats the pick
+0x0052d100,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
 0x0052d120,not-needed,"Physics::ISimulatable::ISimulatable: Constructor, destructor or scalar-deleting destructor of an engine object: Rust owns and drops it."
 0x0052d130,not-needed,"Physics::ISimulatable::~ISimulatable: Constructor, destructor or scalar-deleting destructor of an engine object: Rust owns and drops it."
 0x0052d150,not-needed,"Physics::ISimulatableNode::ISimulatableNode: Constructor, destructor or scalar-deleting destructor of an engine object: Rust owns and drops it."
@@ -1633,6 +1691,7 @@ gog,decision,note
 0x0052d6d0,replaced,SpeedTree::SetLightDirection stores the normalised light direction and its azimuth and elevation for the tree shaders; render/trees.rs takes the sun direction from the level (area_look).
 0x0052d780,not-needed,"SpeedTree::SetShaderMatrices: copies a probe's three irradiance matrices into the exe's tree globals; the tree probe's irradiance (SpeedTreeForest::UpdateLightProbe) fills g_mIrradianceParams of the SpeedTree materials, but no shipped spt_* vertex or pixel shader (SM2 or SM3) reads that constant, so the game's trees are lit by the sun and the level tint alone; Paragon draws the same and keeps no probe for trees."
 0x0052dd20,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
+0x0052dd60,replaced,"the tree model's material setup by kind (the .mat of branch, frond and leaf, their texture maps, and the kind select before a draw): the tree materials are render/trees.rs's, the spt_* shaders ported (DAOLib dev/TREES.md)"
 0x0052e0d0,not-needed,destructor: Rust ownership
 0x0052e150,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
 0x0052e160,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
@@ -1646,18 +1705,35 @@ gog,decision,note
 0x0052e7e0,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0052ea80,not-needed,"SpeedTree::GetShaderMatrices: copies the tree globals into a model's g_mIrradianceParams (UpdateShaderConstants); the tree probe's irradiance (SpeedTreeForest::UpdateLightProbe) fills g_mIrradianceParams of the SpeedTree materials, but no shipped spt_* vertex or pixel shader (SM2 or SM3) reads that constant, so the game's trees are lit by the sun and the level tint alone; Paragon draws the same and keeps no probe for trees."
 0x0052ed30,replaced,"SpeedTree::GetInstanceLeafAngles: the tree shader's wind and light matrices and leaf angles are uniforms of render/shaders/dao_tree.wesl, fed from trees.rs"
+0x0052f400,replaced,"the tree model's material setup by kind (the .mat of branch, frond and leaf, their texture maps, and the kind select before a draw): the tree materials are render/trees.rs's, the spt_* shaders ported (DAOLib dev/TREES.md)"
+0x0052f6d0,replaced,"the tree model's material setup by kind (the .mat of branch, frond and leaf, their texture maps, and the kind select before a draw): the tree materials are render/trees.rs's, the spt_* shaders ported (DAOLib dev/TREES.md)"
+0x0052f9c0,replaced,"the tree model's material setup by kind (the .mat of branch, frond and leaf, their texture maps, and the kind select before a draw): the tree materials are render/trees.rs's, the spt_* shaders ported (DAOLib dev/TREES.md)"
+0x00530960,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
+0x00530a20,replaced,"the tree's billboards: the per-instance billboard vertex (position, yaw, scale, tint, transition), its texture coordinates and the forest's batch of them are render/trees.rs (DAOLib dev/TREES.md, the billboard vertex the exe writes, 0x00530A20 checked); the extent scale is applied there"
+0x00530b70,replaced,"the tree's billboards: the per-instance billboard vertex (position, yaw, scale, tint, transition), its texture coordinates and the forest's batch of them are render/trees.rs (DAOLib dev/TREES.md, the billboard vertex the exe writes, 0x00530A20 checked); the extent scale is applied there"
 0x005313a0,not-needed,destructor: Rust ownership
 0x005313c0,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
 0x005313e0,replaced,"The actor CreatePhysicsActor builds (sphere, capsule or box per .spt collision object, scaled by the instance scale, mask 0x1001020 at 0x0053167B, static body group 5) is what the level's static physics already holds as one capsule per instance (DAOLib dev/TREES.md section 2); core reads it, the walk mask 0x2011134 and the sight mask 0x24 meet it. INFERRED: that every tree with collision objects is in the static physics (checked by counts in five outdoor levels)"
+0x005317a0,replaced,"a tree instance's place, yaw, scale, bounding sphere, LOD and alpha by kind: render/trees.rs places each tree (the heading from the room's and node's orientation, as 0x005CBF21 does) and picks the level by distance (tree_levels, lod_distances); the trunk's physics actor is collision, not the picture"
+0x00531810,replaced,"a tree instance's place, yaw, scale, bounding sphere, LOD and alpha by kind: render/trees.rs places each tree (the heading from the room's and node's orientation, as 0x005CBF21 does) and picks the level by distance (tree_levels, lod_distances); the trunk's physics actor is collision, not the picture"
+0x00531840,replaced,"a tree instance's place, yaw, scale, bounding sphere, LOD and alpha by kind: render/trees.rs places each tree (the heading from the room's and node's orientation, as 0x005CBF21 does) and picks the level by distance (tree_levels, lod_distances); the trunk's physics actor is collision, not the picture"
+0x00531870,replaced,"a tree instance's place, yaw, scale, bounding sphere, LOD and alpha by kind: render/trees.rs places each tree (the heading from the room's and node's orientation, as 0x005CBF21 does) and picks the level by distance (tree_levels, lod_distances); the trunk's physics actor is collision, not the picture"
+0x005318e0,replaced,"the tree's billboards: the per-instance billboard vertex (position, yaw, scale, tint, transition), its texture coordinates and the forest's batch of them are render/trees.rs (DAOLib dev/TREES.md, the billboard vertex the exe writes, 0x00530A20 checked); the extent scale is applied there"
+0x00531ac0,replaced,"The forest's per-frame update and bookkeeping (model list and groups, bounds grown by each instance and remade, shader constants refreshed per model, transient data freed, instances deleted) are render/trees.rs: a Bevy entity per instance grouped by model, Bevy's Aabb for bounds"
+0x00531b20,replaced,"The forest's per-frame update and bookkeeping (model list and groups, bounds grown by each instance and remade, shader constants refreshed per model, transient data freed, instances deleted) are render/trees.rs: a Bevy entity per instance grouped by model, Bevy's Aabb for bounds"
 0x00531b80,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x00531e90,replaced,AttachToPhysicsScene (called at 0x005CC005 per placed tree) hands the instance a body and runs CreatePhysicsActor: Paragon has the same shapes in the scene from Ground::read before the level's trees are placed
 0x00531f10,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00531fa0,not-needed,"UpdateLightProbe: the tree probe's irradiance (SpeedTreeForest::UpdateLightProbe) fills g_mIrradianceParams of the SpeedTree materials, but no shipped spt_* vertex or pixel shader (SM2 or SM3) reads that constant, so the game's trees are lit by the sun and the level tint alone; Paragon draws the same and keeps no probe for trees."
 0x005320b0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x005320d0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
+0x00532120,replaced,"The forest's per-frame update and bookkeeping (model list and groups, bounds grown by each instance and remade, shader constants refreshed per model, transient data freed, instances deleted) are render/trees.rs: a Bevy entity per instance grouped by model, Bevy's Aabb for bounds"
 0x005324e0,not-needed,SpeedTreeWorld::UpdateWindProxies: re-picks every proxy on SetWind; identical winds
 0x00532830,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
+0x005328a0,replaced,"The forest's per-frame update and bookkeeping (model list and groups, bounds grown by each instance and remade, shader constants refreshed per model, transient data freed, instances deleted) are render/trees.rs: a Bevy entity per instance grouped by model, Bevy's Aabb for bounds"
+0x005328e0,replaced,"The forest's per-frame update and bookkeeping (model list and groups, bounds grown by each instance and remade, shader constants refreshed per model, transient data freed, instances deleted) are render/trees.rs: a Bevy entity per instance grouped by model, Bevy's Aabb for bounds"
 0x005329c0,not-needed,SpeedTreeWorld::SetWind: stores the level's wind object and re-picks; Paragon keeps the .wnd's block in LevelClothWind (render/cloth.rs)
+0x00532a10,replaced,"The forest's per-frame update and bookkeeping (model list and groups, bounds grown by each instance and remade, shader constants refreshed per model, transient data freed, instances deleted) are render/trees.rs: a Bevy entity per instance grouped by model, Bevy's Aabb for bounds"
 0x00532a50,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00532c70,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00532e60,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
@@ -1672,7 +1748,10 @@ gog,decision,note
 0x00533340,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00533360,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x005338b0,replaced,SpeedTree::SortInstancesFarToNear: tree leaves are alpha-tested in dao_tree.wesl and need no far-to-near instance sort
+0x005339e0,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
 0x00533da0,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
+0x00533f70,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
+0x00534230,replaced,"the tree's billboards: the per-instance billboard vertex (position, yaw, scale, tint, transition), its texture coordinates and the forest's batch of them are render/trees.rs (DAOLib dev/TREES.md, the billboard vertex the exe writes, 0x00530A20 checked); the extent scale is applied there"
 0x00534a70,not-needed,"Multithreading::SynchSafePointer<?>::SynchSafePointer: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x00534c60,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x00534c80,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
@@ -1683,7 +1762,11 @@ gog,decision,note
 0x005354d0,not-needed,destructor: Rust ownership
 0x005355b0,not-needed,"constructor, copy or assignment: plumbing"
 0x00535850,not-needed,destructor: Rust ownership
+0x005359f0,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
+0x00535a80,replaced,"the tree's geometry: vertex layouts, strides and counts, per-LOD leaf card and mesh index ranges, vertex filling and release of SpeedTree's CPU copy are baked by tools/spt_bake from the SpeedTree DLL into Bevy meshes drawn by render/trees.rs (DAOLib dev/TREES.md, the geometry structs and the exe's vertex writers)"
 0x00535bb0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
+0x00535e60,replaced,"The forest's per-frame update and bookkeeping (model list and groups, bounds grown by each instance and remade, shader constants refreshed per model, transient data freed, instances deleted) are render/trees.rs: a Bevy entity per instance grouped by model, Bevy's Aabb for bounds"
+0x00535ed0,replaced,"The forest's per-frame update and bookkeeping (model list and groups, bounds grown by each instance and remade, shader constants refreshed per model, transient data freed, instances deleted) are render/trees.rs: a Bevy entity per instance grouped by model, Bevy's Aabb for bounds"
 0x00536390,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00536430,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x005364a0,not-needed,"constructor, copy or assignment: plumbing"
@@ -1724,12 +1807,27 @@ gog,decision,note
 0x00537d40,replaced,render/trees.rs: SpeedTree wind is advanced by the tree material's own clock
 0x00537d60,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
 0x00537d70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00537d80,replaced,"a scene instance's physics scene (create, enable simulation, per-frame update): core's physics (dev/PHYSX.md) is Paragon's own, not a per-scene PhysX scene"
+0x00537db0,replaced,"a scene instance's physics scene (create, enable simulation, per-frame update): core's physics (dev/PHYSX.md) is Paragon's own, not a per-scene PhysX scene"
 0x00537e00,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
+0x00537e20,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
+0x00537e80,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
+0x00537ea0,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
+0x00537ec0,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
+0x00537ee0,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
 0x00537f00,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
 0x00537f40,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
+0x00537f60,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
+0x00537f80,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
 0x00537fb0,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
 0x005380b0,replaced,"render/sky.rs and the vanilla path's sky/fog/cloud/water-fog constants: the scene block's float4s are material parameters, not a getter per semantic"
+0x005382e0,replaced,Graphics::CompareRenderablesByZDescending: sorts blended renderables far to near by view z; Bevy sorts its transparent phase by view depth
+0x00538370,not-needed,AtmosphereConstants constructor and copy assignment: plain storage of the sky's constants; render/material.rs sky_params builds them from the .arl's AtmoData
+0x00538490,not-needed,AtmosphereConstants constructor and copy assignment: plain storage of the sky's constants; render/material.rs sky_params builds them from the .arl's AtmoData
+0x00538750,replaced,"ISceneInstance::CopyLayoutVector4ToGlobal: copies the layout's EnvTreeColorLevelTint (+0x90) into g_treeColorLevelTint; read into the controller list and never reaching the draw (render/trees.rs, DAOLib dev/TREES.md 4), so nothing is drawn from it"
+0x005387f0,replaced,"a scene instance's physics scene (create, enable simulation, per-frame update): core's physics (dev/PHYSX.md) is Paragon's own, not a per-scene PhysX scene"
 0x00538c00,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
+0x00538d80,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
 0x00538e50,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
 0x00538ed0,replaced,"ECBase::ECList<?>::Contains: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00538f30,not-needed,"Multithreading::SynchSafePointer<?>::Release: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
@@ -1774,7 +1872,11 @@ gog,decision,note
 0x0053ad20,not-needed,MaskedFlagsDiffer: a one-line bit test: (mask & a) != (mask & b)
 0x0053ad40,replaced,Umbra occlusion culling: Bevy's frustum visibility (creature/pose_gate.rs notes the frustum-only choice)
 0x0053ae30,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0053af00,not-needed,"Direct3D vertex declaration plumbing (element copy, count, stride by the last element's type): Bevy meshes carry their attribute layouts"
+0x0053af20,not-needed,"Direct3D vertex declaration plumbing (element copy, count, stride by the last element's type): Bevy meshes carry their attribute layouts"
 0x0053af50,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0053afd0,not-needed,"Direct3D vertex declaration plumbing (element copy, count, stride by the last element's type): Bevy meshes carry their attribute layouts"
+0x0053aff0,not-needed,"Direct3D vertex declaration plumbing (element copy, count, stride by the last element's type): Bevy meshes carry their attribute layouts"
 0x0053b750,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x0053ba00,not-needed,"Physics::DebugLineBatch::FillVertexElements: NovodeX plumbing with no use here (stream and allocator for the SDK, NXU export of the static physics, error log, remote debugger, debug lines): the PhysX 5 host has its own."
 0x0053ba50,not-needed,"Physics::DebugLineBatch::Clear: NovodeX plumbing with no use here (stream and allocator for the SDK, NXU export of the static physics, error log, remote debugger, debug lines): the PhysX 5 host has its own."
@@ -1784,11 +1886,14 @@ gog,decision,note
 0x0053bc10,not-needed,"Debug line drawing of physics shapes; a developer aid, no gameplay."
 0x0053bd30,not-needed,"Debug line drawing of physics shapes; a developer aid, no gameplay."
 0x0053bdb0,not-needed,"Physics::DebugLineBatch::AddLines: NovodeX plumbing with no use here (stream and allocator for the SDK, NXU export of the static physics, error log, remote debugger, debug lines): the PhysX 5 host has its own."
+0x0053bf50,not-needed,"D3D9 texture object plumbing (native type, mutex, release of the device texture); Paragon converts textures once into Bevy Images (crates/convert)"
 0x0053bf70,not-needed,"D3D9 texture object plumbing (lock/unlock, system-memory copies, rect read/write, bind to stage); Paragon converts textures once into Bevy Images (crates/convert) and wgpu binds them"
+0x0053bfb0,not-needed,"D3D9 texture object plumbing (native type, mutex, release of the device texture); Paragon converts textures once into Bevy Images (crates/convert)"
 0x0053bfd0,not-needed,memory-footprint accounting for the engine's resource tracker; Bevy and wgpu own GPU memory
 0x0053c020,not-needed,memory-footprint accounting for the engine's resource tracker; Bevy and wgpu own GPU memory
 0x0053c040,not-needed,"D3D9 texture object plumbing (lock/unlock, system-memory copies, rect read/write, bind to stage); Paragon converts textures once into Bevy Images (crates/convert) and wgpu binds them"
 0x0053c060,not-needed,"D3D9 texture object plumbing (lock/unlock, system-memory copies, rect read/write, bind to stage); Paragon converts textures once into Bevy Images (crates/convert) and wgpu binds them"
+0x0053c080,not-needed,"D3D9 texture object plumbing (native type, mutex, release of the device texture); Paragon converts textures once into Bevy Images (crates/convert)"
 0x0053c1d0,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x0053c280,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x0053c290,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
@@ -1808,6 +1913,8 @@ gog,decision,note
 0x0053c770,not-needed,"constructor, copy or assignment: plumbing"
 0x0053c850,not-needed,GetName adjustor: the node's blueprint name; debug naming.
 0x0053c860,not-needed,GetExportValue forwards to the exporter (editor).
+0x0053c870,replaced,"ObjectNodePointLight::Reach: the lamp's reach, +0x1B0; render/figure_light.rs uses the lamp's radius as the reach in the score and in the fill"
+0x0053c8d0,not-needed,ObjectNodePointLight::BlueprintFlag: read in LightManagerDefault::AddLights (0x00464E30) only to pick which statistics counter is raised; both branches insert the light alike
 0x0053c8e0,replaced,the probe's cube handle; LevelProbe.cube.
 0x0053c8f0,replaced,the probe's red irradiance matrix; LevelProbe.irradiance.
 0x0053c900,replaced,the probe's green irradiance matrix; LevelProbe.irradiance.
@@ -1876,6 +1983,8 @@ gog,decision,note
 0x0053dc80,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
 0x0053dc90,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
 0x0053dca0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0053e0c0,not-needed,"a growable array's capacity, size and constructor (12-byte and 80-byte elements): a Rust Vec"
+0x0053e280,not-needed,"constructors of emitter, age-map key, splat and point-light blueprint objects, zeroing and defaulting fields; the values are read from the files (core's emitter and layout readers) and held as plain Rust data"
 0x0053e310,not-needed,"constructor, copy or assignment: plumbing"
 0x0053e340,not-needed,"threaded task whose Execute calls one virtual update with (0, -1.0): the emitter's update runs in Paragon's schedule (render/vfx/emitter/step.rs)"
 0x0053e370,not-needed,destructor: Rust ownership
@@ -1888,7 +1997,12 @@ gog,decision,note
 0x0053f250,not-needed,the engine's dynamic array: Vec
 0x0053f3d0,not-needed,the engine's dynamic array: Vec
 0x0053f400,not-needed,the engine's dynamic array: Vec
+0x0053fd90,not-needed,"a growable array's capacity, size and constructor (12-byte and 80-byte elements): a Rust Vec"
+0x0053ff80,not-needed,"constructors of emitter, age-map key, splat and point-light blueprint objects, zeroing and defaulting fields; the values are read from the files (core's emitter and layout readers) and held as plain Rust data"
+0x00540010,not-needed,destructor of an emitter's render data (Direct3D buffers released through the driver): Bevy meshes drop with their entity
 0x00540300,replaced,render/vfx/emitter.rs: the emitter's frame is its GlobalTransform each step (EmitterSim::previous)
+0x00540450,not-needed,"a growable array's capacity, size and constructor (12-byte and 80-byte elements): a Rust Vec"
+0x00540480,not-needed,"a growable array's capacity, size and constructor (12-byte and 80-byte elements): a Rust Vec"
 0x005414e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x005415d0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x005415e0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
@@ -1898,9 +2012,11 @@ gog,decision,note
 0x005418b0,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x00541aa0,replaced,"ECBase::ECDynArray<?>::ResizeZeroFilled: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00541ae0,not-needed,"constructor, copy or assignment: plumbing"
+0x00541bd0,not-needed,"constructors of emitter, age-map key, splat and point-light blueprint objects, zeroing and defaulting fields; the values are read from the files (core's emitter and layout readers) and held as plain Rust data"
 0x00541e00,replaced,render/vfx/emitter.rs: EmitterSim::new
 0x005422d0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x00542610,replaced,"GraphicsStructures::PhysicsNodeFunctor::operator(): The scene of the NovodeX world: the PhysX 5 CPU host in native/physx_queries.cpp, built by Collision::add_prop and the level's shapes (daolib-sys collision.rs, movement/ground.rs), stands for it (#306)."
+0x00542630,replaced,RemoteMaterial::GetChannelField: the field for channel ids 0x21 to 0x23 of a remote material; the remote-material player is render/vfx/remote.rs
 0x00542660,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x00542680,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x005426a0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
@@ -2220,24 +2336,45 @@ gog,decision,note
 0x00555280,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005552b0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005552c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005553d0,not-needed,Mesh::GetMemoryFootprint: byte count for the engine's resource tracker; Bevy and wgpu own GPU memory
 0x00555590,not-needed,destructor: Rust ownership
 0x00555660,not-needed,destructor: Rust ownership
 0x005556f0,not-needed,"constructor, copy or assignment: plumbing"
 0x005557c0,not-needed,destructor: Rust ownership
 0x005557f0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00555800,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x00555810,not-needed,the graphics-structures manager singleton getter and the 16-bit frame-stamp counter (skipping 0 on wrap) used to date cached draws; Bevy's change detection and frame count replace them
+0x00555860,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
 0x00555890,not-needed,"SetPrimitiveColor stores the debug primitive colour global (g_primitiveColor); its only caller is Object::ShowBoundsBox 0x00545830, a debug display"
+0x005558a0,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00555930,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00555c40,not-needed,a numeric helper (reciprocal-square-root sqrt; colour packed to 8-bit ARGB for a Direct3D vertex): Rust's f32::sqrt and Bevy's colours
+0x00555d30,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00555da0,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00555e30,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00555ed0,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00555f40,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00555fc0,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
 0x00556050,not-needed,SetPrimitiveMaterialFlags picks the wireframe or no-depth material of the debug primitives; its only caller is Object::ShowBoundsBox 0x00545830
+0x00556170,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00556250,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00556330,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
 0x005568c0,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00556a40,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00556c50,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00556d50,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00557590,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00557b50,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00558a20,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00558af0,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00558b20,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00558d20,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
+0x00558fe0,not-needed,"debug primitive meshes and their node-tree setters (box, sphere, cone, cylinder, circle vertices, wireframe materials, colour, point size, screen space): their callers are the bounding-shape and physics-shape debug draw (CreateBoxPrimitive, CreatePolygonPrimitive, CreateTriangleMeshPrimitive, GetBoundingShapeObjects), with no use in Paragon"
 0x005590e0,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00559260,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00559620,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00559be0,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
+0x00559d40,not-needed,the graphics-structures manager singleton getter and the 16-bit frame-stamp counter (skipping 0 on wrap) used to date cached draws; Bevy's change detection and frame count replace them
 0x00559d60,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00559d70,replaced,ObjectNodeMesh::SetLightmapOffsetAndScale forwards to the material instance; the same parameter (render/material.rs).
 0x00559d80,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
@@ -2296,6 +2433,7 @@ gog,decision,note
 0x0055ba50,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055bb30,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055bc10,not-needed,IObjectNodeMesh::ReplaceMesh: only reached through ReplaceFirstMeshNode; none ship
+0x0055c910,replaced,"AtmosphereSky::SetDefaults: the sky's defaults before the level's AtmoData is read (preset 0 to 3, then Recompute); render/material.rs sky_params gives each key its own default where the .arl lacks it (its AtmoHG -0.5 matches +0x50 here). INFERRED: the other defaults are not diffed; every shipped area carries its atmosphere"
 0x0055cac0,not-needed,destructor: Rust ownership
 0x0055cb60,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055cba0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
@@ -2358,6 +2496,7 @@ gog,decision,note
 0x0055f280,replaced,AmbientLightBlueprint::ConstructNode makes the node; the ambient light is a colour in LevelLights (world/level.rs).
 0x0055f2e0,replaced,LightProbeBlueprint::ConstructNode makes the node; the probe is a LevelProbe (world/level.rs).
 0x0055f340,not-needed,"constructor, destructor or constant: plumbing"
+0x0055f380,not-needed,"constructors of emitter, age-map key, splat and point-light blueprint objects, zeroing and defaulting fields; the values are read from the files (core's emitter and layout readers) and held as plain Rust data"
 0x0055f3e0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
 0x0055f3f0,replaced,the point light blueprint's MMHUseVariationTint byte; EffectLight.use_variation_tint and the tint of render/vfx/lights.rs (ObjectNodeLight::Color 0x0053CD90).
 0x0055f400,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."

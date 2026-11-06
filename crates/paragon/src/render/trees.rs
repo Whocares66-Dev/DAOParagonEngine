@@ -1257,7 +1257,7 @@ pub fn spawn(
             scale: Vec3::splat(tree.scale),
         };
         // g_vColorMultiplier is the instance's EnvTreeColorTint alone (DAOLib dev/TREES.md, 4: 0x5CBFD5 copies the .rml
-        // node's tint into the instance, 0x52DFA0 writes it to +0xC5C per part drawn); the level's EnvTreeColorLevelTint is
+        // node's tint into the instance, `SpeedTreeModel::SetInstanceConstants`, 0x0052DFA0, writes it to +0xC5C per part drawn); the level's EnvTreeColorLevelTint is
         // read into the controller list and never reaches the draw.
         let tint = Vec4::from_array(tree.tint);
         let (near, far) = lod_distances(lod_size(tree_parts.half_extent, tree.scale), tree.draw_distance, detail);

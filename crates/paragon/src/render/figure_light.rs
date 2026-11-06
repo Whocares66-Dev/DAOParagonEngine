@@ -12,7 +12,7 @@
 //!   (+0x6C, the rooms' `_lc` lamps of affect domain 1) into group +0x10, three at most; the figures' dynamic
 //!   lights (+0x84, an effect's: vfx.rs) into group +0; the probes (+0x3C) into group +0x20. The flat ambient is
 //!   not asked for (its one call site, 0x00465587, passes 0), so a figure's ambient is its probe's alone.
-//! - **The score.** A point light's (`ObjectNodePointLight::Score`, 0x0053D280, ID 7628): with reach its radius
+//! - **The score.** A point light's (`ObjectNodePointLight::Score`, 0x0053D280, ID 7628; its reach is the getter 0x0053C870, read too by `LightState::Fill`): with reach its radius
 //!   plus the sphere's radius, none past the reach or for a light failing the room test, else
 //!   |intensity| (reach - distance), a layout lamp's intensity being 1. A probe's (`ObjectNodeLightProbe::Score`,
 //!   0x0053D3E0, ID 7629): one over its distance (1e-5 at none), none failing the room test. The best non-zero
@@ -28,7 +28,7 @@
 //!   fade's weight is min(1, 4t), or one less that fading out (the rate 4.0 at 0x00BF29AC), and scales the
 //!   light's colour in the registers (`LightState::Fill`, 0x0046B260). The first choice of a mesh is at once.
 //!   INFERRED: t in seconds of the frame's time.
-//! - **The sun's share** (0x00462470, ID 2638; `LightState::EaseSun`, ID 2824): the figures' sun colour
+//! - **The sun's share** (0x00462470, ID 2638; `LightState::EaseSun`, 0x0046A520, ID 2824: the share moves toward its target by at most the frame's time times the fade rate 4.0, at once when asked to): the figures' sun colour
 //!   (EnvAreaSunlightColorChar) times a share that eases toward 1.0, or toward 0.1 where the area's
 //!   EnvAreaSunlightCanBeOccludedChar is set and the walk grid's light subset under the creature (the grid's
 //!   AreaGridLightSubsetData8, given to the creature's visual, DAOLib's Grid.h) is empty or does not start with
