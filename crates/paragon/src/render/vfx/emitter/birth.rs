@@ -7,16 +7,12 @@ use bevy::prelude::*;
 use daolib_sys::Emitter;
 
 /// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (SampleSurface
-/// 0x0081D190, SampleInside 0x0081CE60; lib-agent-2's emat2 note). The direction is any unit vector (the engine's
-/// 162-vertex table stands for a uniform one). A box is sampled axis-aligned, as the engine does; inside, a shape
+/// 0x0081D190, SampleInside 0x0081CE60; lib-agent-2's emat2 note). The direction is the engine's 162-vertex table's. A box is sampled axis-aligned, as the engine does; inside, a shape
 /// gives no normal.
 pub(crate) fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec3, Vec3) {
-    let w = {
-        let z = random.signed();
-        let phi = random.u() * std::f32::consts::TAU;
-        let r = (1.0 - z * z).max(0.0).sqrt();
-        Vec3::new(r * phi.cos(), r * phi.sin(), z)
-    };
+    // The direction is a draw of the engine's 162-vertex table (GeodesicSphere::GetRandomVertex 0x00A3C9E0, its own
+    // generator shared by all samplers), not the emitter's stream.
+    let w = Vec3::from(paragon_core::geodesic::random_direction());
     match shape.kind {
         daolib_sys::ShapeKind::Capsule => {
             let (a, b, r) = (shape.a, shape.b, shape.radius);

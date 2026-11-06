@@ -902,6 +902,8 @@ gog,decision,note
 0x0052cfd0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x0052D060,not-needed,"SpeedTreeWorld::GetWindByFraction: picks wind[round(N*(fraction-1e-5))] of identical, never-advanced winds"
 0x0052D0E0,not-needed,"WindProxy::UpdateWind: repeats the pick"
+0x0052d160,not-needed,Constructor of the .phy shape prototype (poses and type); core reads a .phy straight into its shapes (Collision::add_prop).
+0x0052d380,not-needed,Constructor of the .phy shape prototype (poses and type); core reads a .phy straight into its shapes (Collision::add_prop).
 0x0052dd20,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x0052e0d0,not-needed,destructor: Rust ownership
 0x0052e150,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
@@ -1042,6 +1044,10 @@ gog,decision,note
 0x0053ae30,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x0053af50,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x0053b750,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0053ba60,not-needed,"Debug line drawing of physics shapes; a developer aid, no gameplay."
+0x0053bb40,not-needed,"Debug line drawing of physics shapes; a developer aid, no gameplay."
+0x0053bc10,not-needed,"Debug line drawing of physics shapes; a developer aid, no gameplay."
+0x0053bd30,not-needed,"Debug line drawing of physics shapes; a developer aid, no gameplay."
 0x0053c380,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
 0x0053c3d0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0053c3e0,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
@@ -1749,9 +1755,10 @@ gog,decision,note
 0x00589b70,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x00589c70,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x00589c90,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
-0x0058b9a0,not-needed,destructor: Rust ownership
-0x0058bd60,not-needed,"constructor, copy or assignment: plumbing"
-0x0058bf00,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058b7e0,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
+0x0058b9a0,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
+0x0058bd60,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
+0x0058bf00,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
 0x0058c1a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x0058c1c0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x0058c230,not-needed,"constructor, copy or assignment: plumbing"
@@ -1812,11 +1819,11 @@ gog,decision,note
 0x005ab820,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005ab880,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x005ac3d0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
-0x005aedc0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
-0x005af560,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
-0x005af600,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
-0x005b00d0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
-0x005b01f0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005aedc0,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
+0x005af560,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
+0x005af600,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
+0x005b00d0,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
+0x005b01f0,replaced,"The .phy reader and its blueprint builder: DAOLib core reads a .phy into shapes and poses, Collision::add_prop(phy, mmh) (shim dl_collision_add_prop; COLLISION.md ""the prototype"", ""the file pose"")."
 0x005b0570,not-needed,"Stub::ReturnSixteen: Entry point, folded stub or thunk."
 0x005b06d0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b06e0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
@@ -2036,6 +2043,7 @@ gog,decision,note
 0x0069fab0,not-needed,"StringHandlePair::StringHandlePair(const StringHandlePair&): Container, registry or hash helper; Rust's std collections replace it."
 0x006a1180,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x006a1470,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x006a43f0,not-needed,"Constructor zeroing the walk hit record (normal up, ids -1); core's Hit and SweepHit carry the same fields with their own defaults."
 0x006a4d50,replaced,"Gff4::Block::ReadUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x006a9d20,not-needed,"ClassRank::ClassRank: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x006ad400,replaced,"ECBase::ECList<?>::GetPrev: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -2321,9 +2329,119 @@ gog,decision,note
 0x008170b0,replaced,"ECBase::ECHashMap<unsigned int,?>::Find: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00817eb0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
 0x00818490,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x008187e0,replaced,Ported whole: crates/core/src/geodesic.rs (GetGeodesicSphere); the vfx sampler draws its direction from it (render/vfx/emitter/birth.rs sample_shape).
+0x00819550,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x008196f0,replaced,PhysX 2.x cloth done another way: render/cloth.rs steps the cloth itself over the model's nclt nodes (DAOLib SCENE.md section 8).
+0x0081a270,replaced,"A particle actor is a PhysX body of a sphere or box; Paragon sweeps the particle through core collision (ground.rs particle_sweep, dl_collision_sweep_first), no PhysX actor."
+0x0081a7e0,replaced,"A particle actor is a PhysX body of a sphere or box; Paragon sweeps the particle through core collision (ground.rs particle_sweep, dl_collision_sweep_first), no PhysX actor."
+0x0081a880,replaced,"A particle actor is a PhysX body of a sphere or box; Paragon sweeps the particle through core collision (ground.rs particle_sweep, dl_collision_sweep_first), no PhysX actor."
+0x0081aa80,replaced,"A particle actor is a PhysX body of a sphere or box; Paragon sweeps the particle through core collision (ground.rs particle_sweep, dl_collision_sweep_first), no PhysX actor."
+0x0081ac50,replaced,"A particle actor is a PhysX body of a sphere or box; Paragon sweeps the particle through core collision (ground.rs particle_sweep, dl_collision_sweep_first), no PhysX actor."
+0x0081b280,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x0081b2c0,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x0081b2d0,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x0081b330,not-needed,Constructor of the .phy shape prototype (poses and type); core reads a .phy straight into its shapes (Collision::add_prop).
+0x0081b3d0,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x0081c210,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x0081c490,replaced,"The hit's owner and room from the actor's userData: the shim's Hit carries the prop and the room (dl_collision_hit, Collision::room_at) and the controller's others are passed to controller_move."
+0x0081c4c0,replaced,"The hit's owner and room from the actor's userData: the shim's Hit carries the prop and the room (dl_collision_hit, Collision::room_at) and the controller's others are passed to controller_move."
+0x0081c560,replaced,"The hit's owner and room from the actor's userData: the shim's Hit carries the prop and the room (dl_collision_hit, Collision::room_at) and the controller's others are passed to controller_move."
+0x0081c9b0,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x0081cc30,replaced,"Shape name for an emitter attachment bound by shape name (Object::BindEmittersToPhysics 0x0054DF40, attachment 3): the vfx attachment reads core's effect::Attachment and the prop's nodes (Collision::prop_nodes)."
+0x0081ccf0,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
+0x0081cd70,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
 0x0081cdd0,not-needed,"Stub::SetDword_0x1C: Entry point, folded stub or thunk."
+0x0081ce50,replaced,"Actor type tests (0 dynamic, 1 kinematic, 2 static): core keeps the type per actor and only moves kinematic ones by node pose (Collision::set_prop_node_pose)."
+0x0081ed00,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
 0x0081eeb0,replaced,"ECBase::ECDynArray<?*>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0081f0d0,replaced,"Actor type tests (0 dynamic, 1 kinematic, 2 static): core keeps the type per actor and only moves kinematic ones by node pose (Collision::set_prop_node_pose)."
+0x0081f0e0,replaced,"Actor type tests (0 dynamic, 1 kinematic, 2 static): core keeps the type per actor and only moves kinematic ones by node pose (Collision::set_prop_node_pose)."
+0x0081f540,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x0081f910,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x0081fb50,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x00820300,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x00820470,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x00820fc0,replaced,The query report's object id for the exclude list and its hit vector: the shim's queries return hits directly and the mover's own capsule is not in the scene.
+0x00820fe0,replaced,The query report's object id for the exclude list and its hit vector: the shim's queries return hits directly and the mover's own capsule is not in the scene.
+0x00822b10,replaced,"Loading the level's static physics (.opf or the .arl's copy) and tagging each actor: Collision::add_level (core reads the records, shim dl_collision_add_level)."
+0x00822e20,replaced,"Stepping the PhysX scene: Paragon's collision is query-only plus the controller's move (dl_collision_controller_move); no scene is simulated, kinematic props are posed by node."
+0x00823460,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00823580,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x008236a0,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x008237c0,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x008238e0,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00823b90,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00823be0,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00823c30,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00823c80,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00823cd0,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00823d20,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x00823da0,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x00823de0,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x008240a0,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00824150,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00824200,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x008242b0,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00824360,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x008246c0,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x008247b0,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x008277d0,replaced,The query report's object id for the exclude list and its hit vector: the shim's queries return hits directly and the mover's own capsule is not in the scene.
+0x008278c0,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
+0x00827c50,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00827e00,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00827fb0,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00828150,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00828200,not-needed,"Memory pool of PhysX per-actor variable sets (the deferred pose commands); Rust owns and frees these, no pool."
+0x00829c30,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x00829e90,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x00829f70,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x0082a070,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
+0x0082a150,replaced,"Setting the NxScene filter (bool, constants, AND ops) before a query: the shim's queries take the mask and apply the same AND test (COLLISION.md section 1)."
+0x0082a2b0,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
+0x0082a6f0,replaced,"Loading the level's static physics (.opf or the .arl's copy) and tagging each actor: Collision::add_level (core reads the records, shim dl_collision_add_level)."
+0x0082b990,replaced,"Loading the level's static physics (.opf or the .arl's copy) and tagging each actor: Collision::add_level (core reads the records, shim dl_collision_add_level)."
+0x0082c480,replaced,Queued actor pose commands (moveGlobalPose or setGlobalPose; kinematic actors move through their node only): Collision::set_prop_node_pose.
+0x0082c580,replaced,Queued actor pose commands (moveGlobalPose or setGlobalPose; kinematic actors move through their node only): Collision::set_prop_node_pose.
+0x0082ccc0,replaced,"Stepping the PhysX scene: Paragon's collision is query-only plus the controller's move (dl_collision_controller_move); no scene is simulated, kinematic props are posed by node."
+0x0082d7b0,replaced,"Stepping the PhysX scene: Paragon's collision is query-only plus the controller's move (dl_collision_controller_move); no scene is simulated, kinematic props are posed by node."
+0x0082d7c0,replaced,"Stepping the PhysX scene: Paragon's collision is query-only plus the controller's move (dl_collision_controller_move); no scene is simulated, kinematic props are posed by node."
+0x0082d7e0,replaced,"Loading the level's static physics (.opf or the .arl's copy) and tagging each actor: Collision::add_level (core reads the records, shim dl_collision_add_level)."
+0x0082d900,replaced,"Setting the NxScene filter (bool, constants, AND ops) before a query: the shim's queries take the mask and apply the same AND test (COLLISION.md section 1)."
+0x0082deb0,replaced,The closest-hit ray against the scene: Collision::cast (dl_collision_cast) with the groups mask; RaycastClosestRay is GroundHeight's (PATHFINDING.md).
+0x0082e620,replaced,The closest-hit ray against the scene: Collision::cast (dl_collision_cast) with the groups mask; RaycastClosestRay is GroundHeight's (PATHFINDING.md).
+0x008302b0,replaced,PhysX 2.x cloth done another way: render/cloth.rs steps the cloth itself over the model's nclt nodes (DAOLib SCENE.md section 8).
+0x008302c0,replaced,PhysX 2.x cloth done another way: render/cloth.rs steps the cloth itself over the model's nclt nodes (DAOLib SCENE.md section 8).
+0x00830410,replaced,PhysX 2.x cloth done another way: render/cloth.rs steps the cloth itself over the model's nclt nodes (DAOLib SCENE.md section 8).
+0x00830780,replaced,PhysX 2.x cloth done another way: render/cloth.rs steps the cloth itself over the model's nclt nodes (DAOLib SCENE.md section 8).
+0x008308b0,replaced,PhysX 2.x cloth done another way: render/cloth.rs steps the cloth itself over the model's nclt nodes (DAOLib SCENE.md section 8).
+0x00837690,not-needed,"Conversion of the game types to PhysX 2.8 types (NxVec3, NxMat34, enums); the shim converts to PhysX 5.9 at its boundary."
 0x008377b0,replaced,"Math::Vector4f::Copy: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x008378a0,not-needed,"Conversion of the game types to PhysX 2.8 types (NxVec3, NxMat34, enums); the shim converts to PhysX 5.9 at its boundary."
+0x00837a40,not-needed,"Conversion of the game types to PhysX 2.8 types (NxVec3, NxMat34, enums); the shim converts to PhysX 5.9 at its boundary."
+0x00837a80,not-needed,"Conversion of the game types to PhysX 2.8 types (NxVec3, NxMat34, enums); the shim converts to PhysX 5.9 at its boundary."
+0x00837aa0,not-needed,"Conversion of the game types to PhysX 2.8 types (NxVec3, NxMat34, enums); the shim converts to PhysX 5.9 at its boundary."
+0x00837ae0,not-needed,"Conversion of the game types to PhysX 2.8 types (NxVec3, NxMat34, enums); the shim converts to PhysX 5.9 at its boundary."
+0x00837c00,not-needed,Controller hit callbacks return 0 (owner never set; PATHFINDING.md) and PhysX ignores the return; nothing happens.
+0x00837c60,not-needed,Controller hit callbacks return 0 (owner never set; PATHFINDING.md) and PhysX ignores the return; nothing happens.
+0x00837d20,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x00837d30,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
+0x00837dd0,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x00837e50,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x00837f00,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x00838120,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x00838240,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x00838310,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x00838380,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x00838460,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x008385f0,replaced,"The creature's PhysX capsule controller (collision flag, step offset, radius, height, groups mask, move, position, interaction, trigger): ground.rs and ground/controller.rs over Collision::move_controller (dl_collision_controller_move), constants cited there (0x006B6880)."
+0x008386e0,not-needed,"Constructor, destructor or plumbing object of the PhysX wrapper; no equivalent state in Paragon."
+0x00838c50,replaced,Queued actor pose commands (moveGlobalPose or setGlobalPose; kinematic actors move through their node only): Collision::set_prop_node_pose.
+0x00838eb0,replaced,PhysX trigger callback into a TriggerEvent: ground.rs trigger_overlaps (prop_trigger_overlaps) gives the overlaps and core traps.rs applies CPhysicsTriggerReport::OnTrigger's enter/leave rule.
+0x008393b0,replaced,Queued actor pose commands (moveGlobalPose or setGlobalPose; kinematic actors move through their node only): Collision::set_prop_node_pose.
+0x00839470,replaced,Queued actor pose commands (moveGlobalPose or setGlobalPose; kinematic actors move through their node only): Collision::set_prop_node_pose.
+0x008398a0,replaced,Writing a groups mask to every shape of an object: Collision::set_prop_mask (dl_collision_prop_set_mask).
+0x00839da0,replaced,Building a PhysX actor and its shape descriptors from a prototype: core builds the shapes of a placeable (Collision::add_prop) and of a level (add_level) for PhysX 5.9; trigger boxes through prop_trigger_overlaps; the creature capsule through move_controller.
+0x00839f10,replaced,PhysX 2.x cloth done another way: render/cloth.rs steps the cloth itself over the model's nclt nodes (DAOLib SCENE.md section 8).
 0x00840b30,not-needed,Console::Console::ClearInput: The in-game console; not needed.
 0x00840b50,not-needed,Console::Console::EchoInput: The in-game console; not needed.
 0x00840c20,not-needed,Console::Console::GetLineScreenPosition: The in-game console; not needed.
@@ -2729,6 +2847,10 @@ gog,decision,note
 0x00a3bb90,not-needed,"AIEventList::StepForward: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00a3bba0,not-needed,"AIEventList::RemoveNode: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x00a3bbb0,not-needed,"PlaceableStateTable::PlaceableStateTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x00a3c9e0,replaced,Ported whole: crates/core/src/geodesic.rs (GetRandomVertex); the vfx sampler draws its direction from it (render/vfx/emitter/birth.rs sample_shape).
+0x00a3ca10,replaced,Ported whole: crates/core/src/geodesic.rs (AddUniqueVertex); the vfx sampler draws its direction from it (render/vfx/emitter/birth.rs sample_shape).
+0x00a3caf0,replaced,Ported whole: crates/core/src/geodesic.rs (SubdivideTriangle); the vfx sampler draws its direction from it (render/vfx/emitter/birth.rs sample_shape).
+0x00a3cd60,replaced,"Ported whole: crates/core/src/geodesic.rs GeodesicSphere::new (golden-ratio icosahedron, 2 levels, 162 vertices in the exe order)."
 0x00a3d200,replaced,"Resources::Resources: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a3d210,replaced,"Resources::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a417c0,not-needed,CNetLayerWindow::ResetCompressionStreams: Network layer (windowed UDP transport of the client/server split); Paragon has no network.

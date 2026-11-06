@@ -28,6 +28,7 @@ pub mod crafting;
 mod creature_update;
 mod effects;
 pub mod end_shared;
+pub mod geodesic;
 pub mod idle_twitch;
 pub mod in_way;
 mod interface;
