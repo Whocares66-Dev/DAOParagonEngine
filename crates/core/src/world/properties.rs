@@ -1243,7 +1243,15 @@ mod tests {
         let mut w = World::default();
         let c = creature(&mut w);
         let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        // An item's ability is given by the equipment, not by AddAbility (the command refuses AbilityType 4, 0x00669AB0).
         run(&mut w, 253, vec![O(c), I(90104), I(0)]);
+        assert!(!w.get(c).unwrap().abilities.contains(&90104));
+        w.get_mut(c).unwrap().abilities.insert(90104);
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Passives);
+            f.sync_passives(c);
+        }
         assert_eq!(modifier(&w, 11), 10.0);
         // RemoveAbility of an item's ability: refused, the passive kept.
         run(&mut w, 254, vec![O(c), I(90104)]);

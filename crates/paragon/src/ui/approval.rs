@@ -37,10 +37,18 @@ use daolib_sys::Creature;
 pub use paragon_core::panels::approval::*;
 
 /// Each frame: the approval records as the world holds them, and the notices the scripts queued taken into the alerts.
-pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>, install: Res<Install>) {
+pub fn refresh(
+    mut world: ResMut<ScriptWorld>,
+    tree: Res<SharedTree>,
+    talks: Res<Talks>,
+    install: Res<Install>,
+    portraits: Res<crate::ui::portrait::PortraitNames>,
+) {
     let notices = paragon_core::take_approval_notices(&mut world.0);
     let items_received = paragon_core::take_items_alert(&mut world.0);
     let level_ups = paragon_core::take_level_up_notices(&mut world.0);
+    // The gold, tactics-slot and ability commands' alerts (paragon-core `AlertRequest`), in the order raised.
+    let requests = paragon_core::take_alert_requests(&mut world.0);
     // SetPlotFlag's quest alerts and banners (paragon-core `journal_flag`), in the order raised.
     let quest_notices = std::mem::take(&mut world.0.interface.quest_notices);
     let quest_banners = std::mem::take(&mut world.0.interface.quest_banners);
@@ -98,13 +106,35 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
     for (creature, set) in level_ups {
         tree.alerts.set_level_up(creature, set);
     }
+    // The exe's callers of the alert functions: `AddMoney` 0x00629690, `AddTacticsSlotAlert` 0x00629870 and
+    // `AddUberAbilityAlert` 0x006291C0 (the portrait is the creature's string, +0x4C0).
+    let mode = w.interface.game_mode;
+    for r in requests {
+        match r {
+            paragon_core::AlertRequest::Money(amount) => tree.alerts.money(mode, amount),
+            paragon_core::AlertRequest::TacticsSlots { creature, gained } => tree.alerts.tactics_slot(creature, gained),
+            paragon_core::AlertRequest::UberAbility {
+                creature,
+                ability,
+                name,
+                icon,
+                ..
+            } => {
+                let text = u32::try_from(name)
+                    .ok()
+                    .and_then(|n| talks.string(n))
+                    .unwrap_or_default();
+                let portrait = portraits.0.get(&creature).map(String::as_str);
+                tree.alerts.uber_ability(creature, ability, portrait, &text, &icon);
+            }
+        }
+    }
     // The mark's alert names its creature (`.ObjectID.Name`).
     if let Some(a) = tree.alerts.list.iter_mut().find(|a| a.kind == ALERT_LEVEL_UP) {
         a.name = name(a.object);
     }
     // AddJournalAlert's mode test (0x00629CAE) is made here, when the host takes the notice, not when SetPlotFlag raised it
     // (inferred, #169: the same frame's mode; a load's change of mode between the two is not seen).
-    let mode = w.interface.game_mode;
     for n in quest_notices {
         info!(
             "gui: quest {} {} ({})",

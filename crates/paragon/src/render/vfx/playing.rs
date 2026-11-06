@@ -136,6 +136,7 @@ pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> 
 
 /// `StartHeldEffect` (0x0079D810) for an effect placed held: while it is in its cast phase, `AdvancePhase` (0x007EAC30) takes it on
 /// to the first later phase its tree has; in any other phase it is only let go of its hold (the engine's mode 2).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn start_held(effect: &mut VisualEffect) {
     let was_hold = std::mem::take(&mut effect.hold);
     if was_hold && effect.phase == CAST {

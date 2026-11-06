@@ -308,7 +308,9 @@ pub struct HeadOf<'a> {
     pub moved: &'a [(u8, f32)],
 }
 
-/// Whether the head has a beard: the Beard slider's entry, as the movie moved it or as read back.
+/// Whether the head has a beard: the Beard slider's entry, as the movie moved it or as read back. This is `CharGenUpdateBeardMessage`'s
+/// rule (0x00737050: the beard slider above its threshold switches the Mouth and Jaw / Cheeks groups off, below it on), kept as state
+/// read by the groups' `Enabled` (`AppearanceView::beard`) rather than as a message.
 pub fn bearded(head: &HeadOf) -> bool {
     let rg = race_gender(head.race, head.gender);
     let beard = head

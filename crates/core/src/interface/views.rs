@@ -471,6 +471,57 @@ impl Invoke {
     }
 }
 
+/// The interface's external drag (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0): the GUI's dragging
+/// attribute (`GUI.Dragging`, +0x194, which turns the cursor to hand2), the front movie recorded when it began (+0x234), and
+/// the work the host does in the movies: the Tooltips movie told to follow the pointer (`Tooltips.StartDragging`, and joined
+/// to the manager's drag list, 0x005159A0, which sends it the pointer's moves and releases) and the recorded movie told it
+/// has ended (`Behaviour.DragAndDropable.StopExternalDrag`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExternalDrag {
+    /// `GUI.Dragging`.
+    pub active: bool,
+    /// The movie in front when the drag began; none when no movie was up.
+    pub from: Option<String>,
+    /// Asked to begin or to end: the host settles them where it has the movies (`settle`).
+    pub beginning: bool,
+    pub ending: bool,
+    /// Tooltips is to be told `StartDragging` with the pointer.
+    pub tell_tooltips: bool,
+    /// The movie to tell `StopExternalDrag`, if the exe tells one.
+    pub end: Option<String>,
+}
+
+impl ExternalDrag {
+    /// `StartDragging`: the attribute set and the host asked to begin.
+    pub fn start(&mut self) {
+        self.active = true;
+        self.beginning = true;
+        self.ending = false;
+    }
+
+    /// `StopDragging`: the attribute cleared and the host asked to end.
+    pub fn stop(&mut self) {
+        self.active = false;
+        self.ending = true;
+        self.beginning = false;
+    }
+
+    /// The host's turn, with the movie in front now (the last under the pointer). A begin records it and has Tooltips told;
+    /// an end tells the front movie if there is one, else the one recorded (0x0060F5E0 tests both, and tells nothing when
+    /// neither exists), and clears the record.
+    pub fn settle(&mut self, front: Option<String>) {
+        if self.beginning {
+            self.beginning = false;
+            self.from = front;
+            self.tell_tooltips = true;
+        } else if self.ending {
+            self.ending = false;
+            self.end = front.or_else(|| self.from.clone());
+            self.from = None;
+        }
+    }
+}
+
 /// `GUIBookback` (scene 0x3B; both false from the constructor 0x007178B0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BookBack {
@@ -480,7 +531,49 @@ pub struct BookBack {
     pub show_contents: bool,
     /// `ShowBlack` (+0xD0): 1 while the world map is the loading screen (0x006C60D5), 0 on the world map's close (0x0072EF61).
     pub show_black: bool,
+    /// Scene 0x3C (BookFront) shown: up with a book screen (`ShowBookFront`, 0x007170C0, which the book's movies send), down on
+    /// `HideBookFront` (0x00717100) and when the book goes. INFERRED: that the book's going hides it with the back.
+    pub front_up: bool,
+    /// Scene 0x3B (BookBack) shown: up with a book screen, down on `HideBookBack` (0x00717120, the movie's outro end) unless
+    /// `ShowBookBack` is still set, and by `SetShowBookBack(false)` (0x0060B1A0).
+    pub back_up: bool,
 }
+
+impl BookBack {
+    /// A book screen went up (`SetShowBookBack(true)`): both scenes are shown.
+    pub fn book_shown(&mut self) {
+        self.front_up = true;
+        self.back_up = true;
+    }
+
+    /// The book went away (`SetShowBookBack(false)`, 0x0060B1A0): the back scene is closed, and with it the front.
+    pub fn book_hidden(&mut self) {
+        self.back_up = false;
+        self.front_up = false;
+    }
+
+    /// `ShowBookFrontMessage` (0x007170C0): shows scene 0x3C unless the world map is travelling to its destination
+    /// (`WorldMap::GetTravelState` 2); the message is always handled.
+    pub fn show_book_front(&mut self, travel_state: Option<u8>) {
+        if travel_state != Some(2) {
+            self.front_up = true;
+        }
+    }
+
+    /// `HideBookFrontMessage` (0x00717100): hides scene 0x3C.
+    pub fn hide_book_front(&mut self) {
+        self.front_up = false;
+    }
+
+    /// `HideBookBackMessage` (0x00717120): hides scene 0x3B unless `GetShowBookBack` (0x00610B50) is true, as it is while a
+    /// book screen is up.
+    pub fn hide_book_back(&mut self, show_book_back: bool) {
+        if !show_book_back {
+            self.back_up = false;
+        }
+    }
+}
+
 /// A float attribute's text, as the data tree answers a movie: `Attribute<float>::GetText` (0x005E6110, and the
 /// instantiations' GetTextInto 0x005E60E0, 0x0073B340, GetText 0x0073B370) is `String::FromFloat` (0x00458520), a wide `stringstream << float` at the C++ default (six significant digits, `%g`:
 /// `33.3333`, `1e+06`, no trailing zeros, and an exponent only below 1e-4 or from 1e6).
@@ -648,5 +741,44 @@ mod tests {
         // Past its end it reads nothing left, never negative.
         let icons = effect_icons(&[timed], 130.0, |_| false);
         assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
+    }
+
+    /// The book's scenes follow the messages as the exe's handlers do (0x007170C0, 0x00717100, 0x00717120): the back scene
+    /// outlives a HideBookBack while a book screen is up, the front is not shown during the world map's destination leg.
+    #[test]
+    fn book_scenes_follow_their_messages() {
+        let mut b = BookBack::default();
+        b.show_book_front(Some(2));
+        assert!(!b.front_up);
+        b.show_book_front(Some(1));
+        assert!(b.front_up);
+        b.hide_book_front();
+        assert!(!b.front_up);
+        b.book_shown();
+        b.hide_book_back(true);
+        assert!(b.back_up, "ShowBookBack still set: the back stays");
+        b.hide_book_back(false);
+        assert!(!b.back_up);
+    }
+
+    /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
+    /// that began with no movie up and ends with none tells no one.
+    #[test]
+    fn a_drag_ends_by_telling_the_movie_it_began_in() {
+        let mut d = ExternalDrag::default();
+        d.start();
+        assert!(d.active);
+        d.settle(Some("inventory".into()));
+        assert!(d.tell_tooltips);
+        d.stop();
+        assert!(!d.active);
+        d.settle(None);
+        assert_eq!(d.end.as_deref(), Some("inventory"));
+        let mut empty = ExternalDrag::default();
+        empty.start();
+        empty.settle(None);
+        empty.stop();
+        empty.settle(None);
+        assert_eq!(empty.end, None);
     }
 }

@@ -1926,6 +1926,7 @@ gog,decision,note
 0x004dd520,replaced,Gff4::File::ReadValueFromImage: DAOLib's core reads GFF4 files (daolib_shim); the exe's struct and list readers are its reading side.
 0x004dd730,replaced,"Gff4::BlockRef::ResizeList: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004dd810,not-needed,"Gff4::BlockRef::RemoveListElement: Writer side of the GFF4 container for exports and saves; Paragon's saves are JSON until a .das writer is needed, and DAOLib reads the formats."
+0x004dd910,not-needed,Gff4::BlockRef::AppendStructListElement: GFF4 tree plumbing; DAOLib's Gff4 reads and writes the format.
 0x004dd940,replaced,"Gff4::BlockRef::NewStructBlock: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004dee40,replaced,"Gff4::File::File: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004def00,replaced,"Gff4::File::Reset: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -5869,6 +5870,7 @@ gog,decision,note
 0x00602780,replaced,CCModule::PreloadCifResources: the add-ins' campaign files are read by DAOLib's add-in dump (PARAGON_ADDINS)
 0x00602b70,replaced,"ECResMan::ReloadModelInstances: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00602dc0,not-needed,"CCModule::AreaListEntry::AreaListEntry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x00602ef0,replaced,Gff4::DefineModuleStruct: the .das writer's MODU schema; core's Blank and Write replace it.
 0x00603090,replaced,CCModule::OpenCampaignCif: daolib-sys Campaign::open reads the module's campaign file
 0x00603e70,not-needed,"CCModule::~CCModule: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006042d0,not-needed,"CCModule::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -7004,12 +7006,49 @@ gog,decision,note
 0x00642a50,not-needed,"GameModeController::RegisterHandler_TakeScreenshotMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00642ad0,not-needed,"GameModeController::RegisterMessageHandlers: Registers the controller's 14 message handlers (Game, ShutDownToStartMenu, GUI, SetGameMode, TakeScreenshot, OpenConsole, Pause, Unpause, UserTogglePause, SaveGame, LoadGame, SelectNext and Previous Character, RawInput); the app routes each (input.rs, ui/, save/)."
 0x00642b80,not-needed,the engine class registry: Rust types need none
+0x00642ba0,not-needed,SaveGame::SaveGame: the in-memory save tree's holder; core's typed Save (savegame::Read) replaces the tree.
+0x00642bd0,not-needed,SaveGame::IsFileValid: the GFF tree's root-block check; core's reader validates the file it reads.
 0x00642d10,replaced,"Gff4::BlockRef::ResolveStruct: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00642d90,replaced,"Gff4::BlockRef::AllocateReferenced: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00642dc0,replaced,"Gff4::BlockRef::IsReferenceNull: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00642df0,replaced,"Gff4::Block::WriteUInt64: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00642e10,replaced,"Gff4::BlockRef::GetTypeWord: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x00642e50,not-needed,SaveGame::~SaveGame: the in-memory save tree's holder freed; Rust's Drop of the shim's handle replaces it.
+0x00642ef0,not-needed,SaveGame::GetCampaignStruct: an accessor of the in-memory GFF tree (MODU); core's typed Save holds the struct.
+0x00642f60,not-needed,SaveGame::GetPartyListStruct: an accessor of the in-memory GFF tree (PRTY); core's typed Save holds the struct.
+0x00642fd0,not-needed,SaveGame::GetPlayerCharStruct: an accessor of the in-memory GFF tree; core's typed Save holds the struct.
+0x00643040,not-needed,SaveGame::GetGameStateStruct: an accessor of the in-memory GFF tree (GMST); core's typed Save holds the struct.
+0x006430b0,not-needed,SaveGame::GetVersionStruct: an accessor of the in-memory GFF tree (VERS); core's typed Save holds the struct.
+0x00643120,not-needed,SaveGame::GetMetaRootStruct: an accessor of the .das.met tree; core's SaveMeta reads it.
+0x00643180,not-needed,SaveGame::GetRootStruct: an accessor of the in-memory GFF tree's root; core's typed Save replaces it.
+0x006431b0,not-needed,"SaveGame::GetStorySoFarStruct: an accessor of the tree's StorySoFar (0x3E88), which only writers use; nothing in a game reads it back."
+0x00643220,not-needed,Gff4::BlockRef::ResolveReference: GFF4 tree plumbing; DAOLib's Gff4 reads the format.
+0x006432a0,not-needed,Gff4::BlockRef::SetWideString: GFF4 tree plumbing; DAOLib's Gff4 Editor writes the format.
+0x00643310,not-needed,Gff4::BlockRef::GetReferenceField: GFF4 tree plumbing; DAOLib's Gff4 reads the format.
+0x00643390,not-needed,Gff4::BlockRef::SetUInt64: GFF4 tree plumbing; DAOLib's Gff4 Editor writes the format.
+0x00643400,not-needed,Gff4::Block::ReadUInt64: GFF4 tree plumbing; DAOLib's Gff4 reads the format.
+0x00643420,not-needed,SaveGame::GetPlayerCharCharStruct: an accessor of the in-memory GFF tree (CRP1); core's typed Save holds the struct.
+0x006434f0,replaced,"SaveGame::StampVersion: the writer's VERS (build, SaveVersionInternal 1, no cheats); the .das writer is JSON by default and core's Write keeps the file's VERS."
 0x00643980,replaced,"Gff4::Block::ReadUInt64Checked: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x006439a0,not-needed,SaveGame::GetAreaStruct: finds or makes an area's struct in the in-memory tree; Paragon's SaveTree and core's areas replace it.
+0x00643ed0,not-needed,Gff4::BlockRef::GetUInt64: GFF4 tree plumbing; DAOLib's Gff4 reads the format.
+0x00643f30,not-needed,SaveGame::ExportStorySoFar: exports the story-so-far events off the machine; no part of a game reads them.
+0x006454d0,not-needed,"Gff4::HasPcV40Header: the GFF V4.0 PC header test, which core's readers make on every save and .das.met."
+0x00645a60,replaced,"SaveGame::MakeNewHeroFolderName: the original writer's folder name (the name's valid characters, then a number while taken); Paragon's own folder is hero_folder, outside the profile."
+0x00645fc0,replaced,SaveGame::CreateCharacterFolder: the original writer's character folder; Paragon's own saves keep theirs under PARAGON_SAVES (savewrite.rs).
+0x00646740,not-needed,"SaveGame::RecordStorySoFarLevelUp: appends a level-up to the tree's story so far, which no part of a game reads back."
+0x00647710,replaced,SaveGame::BuildMetaTemplate: the .das.met writer's schema; core's SaveMeta::Blank and Write replace it.
+0x006478b0,replaced,"SaveGame::BuildGameStateTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
+0x00647990,replaced,"SaveGame::BuildVersionTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
+0x00647a60,replaced,"SaveGame::BuildStoryEventTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
+0x00647b40,replaced,"SaveGame::BuildStoryLevelUpTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
+0x00647ed0,replaced,"SaveGame::BuildAddInTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
+0x00648050,replaced,SaveGame::CreateMetaFile: the .das.met writer; core's SaveMeta::Write (dl_save_meta_write) replaces it.
+0x00648460,replaced,"SaveGame::BuildStorySoFarTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
+0x00648530,replaced,"SaveGame::BuildRootTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
+0x006486e0,replaced,"SaveGame::PrepareTemplates: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
+0x006488a0,replaced,SaveGame::ParseData: the load's whole-file parse into the engine's layout; core's savegame::Read reads and checks the file.
+0x006489a0,replaced,"SaveGame::CreateFile: the .das writer; JSON by default, core's savegame::Write for the original format."
 0x00648b10,not-needed,"World::HitResult::HitResult: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00648b30,replaced,World::CurrentScene: The current area's physics scene handle: the world's one collision scene (movement/ground.rs) answers rays.
 0x00648fc0,replaced,"World::RaycastObjectIds: Ray test returning object ids: ground.rs's ray query and the cursor classifier (input/controls.rs, 0x00648B70) give the objects a ray meets."
@@ -7491,6 +7530,7 @@ gog,decision,note
 0x0069dbb0,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x0069dda0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0069e120,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0069e170,replaced,Gff4::DefinePlayerStruct: the .das writer's player schema; core's Blank and Write replace it.
 0x0069e260,not-needed,"Plumbing, destructor of the controller wrapper or its descriptor; PhysX 5: PxCapsuleController/PxControllerDesc, PxUserControllerHitReport; ControllerScene::Controller, native/physx_queries.cpp"
 0x0069e320,not-needed,AcquireItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e360,not-needed,DropItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -7834,7 +7874,9 @@ gog,decision,note
 0x006cb4b0,not-needed,SelectHeroMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x006cb4f0,not-needed,"SaveLoadProxy::SaveEntry::SaveEntry_copy: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x006cb950,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x006cca00,replaced,"SaveFileInfo::SaveFileInfo: the save list's record (Slot, SaveType, Name, ...); SaveEntry (core panels/saves.rs) replaces it."
 0x006cd820,replaced,"SmartData::IAttribute::SetFromAttribute: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x006cf4e0,not-needed,SaveLoadProxy::ClearSaves: the save list and its free-slot attributes reset before a refresh; Paragon builds the list afresh each refresh.
 0x006d2790,replaced,Dispatches a client-table handler by id (ids below 0xAC; else error -0x282); Paragon's one VM dispatches by id in a match; and the client VM's own command table (ExecuteCommand 0x006D2790: ids below 0xAC; a numbering the shipped scripts are not compiled against; DAOLib PARTY.md: no shipped script is known to use the client VM); which Paragon; with one VM; does not have.
 0x006d27f0,not-needed,Debugger/error text naming an engine-structure type; Paragon has no script debugger.
 0x006d2820,not-needed,Builds the script debugger's text for an engine structure; Paragon has no script debugger.
@@ -9626,6 +9668,8 @@ gog,decision,note
 0x00749d10,not-needed,TwoDimArrayCache::~TwoDimArrayCache: destructor or thunk; Rust drops it.
 0x00749da0,not-needed,TwoDimArrayCache::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x00749f20,replaced,"stdext::_Hash<?>::_Hash: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x00749ff0,replaced,SaveGame::MakeAppearanceCreatureTemplate: the .das writer's APC1 schema; core's Blank and Write replace it.
+0x0074a1a0,replaced,SaveGame::MakeAppearanceHeroTemplate: the .das writer's appearance schema; core's Blank and Write replace it.
 0x0074a230,replaced,"TwoDimArrayCache::Entry::Entry: data table (GDA/M2DA) access and merge: core's GdaFile and m2da::Merge, read through daolib-sys worksheet_cell and table_cell."
 0x0074a240,not-needed,TwoDimArrayCache::Entry::`scalar deleting destructor': destructor or thunk; Rust drops it.
 0x0074a260,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (AppearanceCache::AppearanceEntry::AppearanceEntry)

@@ -199,8 +199,8 @@ fn set_of(install: &Index, line: &str) -> Option<Arc<FaceSet>> {
 /// the line has no `.fxe`.
 pub fn voice_lead_in(install: &Index, voice: &str) -> Option<f32> {
     let name = line_of(voice);
-    let set = set_of(install, &name)?;
-    let anim = set.find(&name).or((set.anim_count() > 0).then_some(0))?;
+    let set = set_of(install, name)?;
+    let anim = set.find(name).or((set.anim_count() > 0).then_some(0))?;
     Some(voice_start_after(set.anim_start(anim)))
 }
 

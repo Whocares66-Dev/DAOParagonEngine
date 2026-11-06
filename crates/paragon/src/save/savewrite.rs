@@ -375,6 +375,8 @@ fn meta_of(world: &World) -> Meta {
         gender: w.get(h).and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
         race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
         background: paragon_core::property(w, h, 37, 1) as i32,
+        // Not written: the file's own rides along (dl_save_meta_write).
+        story: String::new(),
     }
 }
 

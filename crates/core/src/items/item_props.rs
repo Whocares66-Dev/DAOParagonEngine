@@ -118,9 +118,9 @@ impl Functions<'_> {
     }
 
     /// The effect a passive property puts on its wearer (0x00759190): none for a row with no `Effect` or one that
-    /// is not IPType 1. Its creator is the item, its duration type 4; `ScalingVector` ("Float0" or "Float1") names the
+    /// is not IPType 1. Its creator is the outer item (the one worn), its duration type 4; `ScalingVector` ("Float0" or "Float1") names the
     /// float the power multiplies, any other leaves them as the table has them.
-    fn property_effect(&mut self, item: u32, id: i32, power: i32) -> Option<EffectData> {
+    fn property_effect(&mut self, creator: u32, id: i32, power: i32) -> Option<EffectData> {
         let kind = self.property_int(id, "Effect");
         if self.property_int(id, "IPType") != IP_PASSIVE || kind <= 0 {
             return None;
@@ -135,7 +135,7 @@ impl Functions<'_> {
             "float1" => floats[1] *= power as f32,
             _ => {}
         }
-        let mut e = self.new_effect(kind, item);
+        let mut e = self.new_effect(kind, creator);
         e.duration_type = DURATION_EQUIPPED;
         e.ints = vec![self.property_int(id, "Int0"), self.property_int(id, "Int1")];
         e.floats = floats.to_vec();
@@ -144,14 +144,15 @@ impl Functions<'_> {
 
     /// Applies one of a worn item's properties to its wearer, keeping the effect's id in the item's list (`ApplyProperty`
     /// 0x00759190): a passive one's effect and its visual, an on-hit one's visual (effects/property_vfx.rs). `outer` is the
-    /// item that is worn, which a rune's visual belongs to.
+    /// item that is worn, which a rune's visual belongs to and which creates the effect: `ApplyProperty` sets the effect's
+    /// creator from its second argument's id (0x007592FA), the outer item that `ApplyProperties` passes on to the runes.
     fn apply_item_property(&mut self, wearer: u32, item: u32, outer: u32, at: usize) {
         let Some((id, power)) = self.item_properties(item).get(at).copied() else {
             return;
         };
         match self.property_int(id, "IPType") {
             IP_PASSIVE => {
-                if let Some(e) = self.property_effect(item, id, power) {
+                if let Some(e) = self.property_effect(outer, id, power) {
                     let effect_id = e.id;
                     if let Some(i) = self.item_mut(item) {
                         let n = i.props.properties.len();
@@ -179,7 +180,7 @@ impl Functions<'_> {
         for at in 0..self.item_properties(item).len() {
             self.apply_item_property(wearer, item, outer, at);
         }
-        // 0x00759A40 does the runes' too (ITEMS.md), each rune the creator of its own passive effects (runes.rs).
+        // 0x00759A40 does the runes' too (ITEMS.md), passing the outer item on: it creates the runes' effects too.
         for rune in self.runes_of(item) {
             self.apply_item_properties_in(wearer, rune, outer);
         }
@@ -196,11 +197,15 @@ impl Functions<'_> {
         })
     }
 
-    /// An item taken off: the effects it created on the wearer (duration type 4), taken off again (0x00757B90).
+    /// An item taken off: the effects it created on the wearer (duration type 4), taken off again
+    /// (`CCItem::RemoveCreatedEffects(wearer, creator)` 0x00757B90, creator defaulting to the item's own id).
     pub(crate) fn unapply_item_properties(&mut self, wearer: u32, item: u32) {
         self.unapply_item_properties_in(wearer, item, item);
     }
 
+    /// The same, a rune's: the recursion (0x00757CA8 to 0x00757CB4) passes the outer item's creator on, so the effects
+    /// matched are the outer item's, whichever item of the tree stored their ids; each item's stored ids are cleared
+    /// (`ClearPropertyEffectIds`, 0x00757C53). The effects come off once, by the creator.
     fn unapply_item_properties_in(&mut self, wearer: u32, item: u32, outer: u32) {
         // The item's own holder: what its creator made there, the property visuals, the stealth and ghost ones (0x00757B90).
         self.remove_created_item_vfx(item, outer);
@@ -210,14 +215,14 @@ impl Functions<'_> {
         let ids: Vec<i32> = self.world.get(wearer).map_or(Vec::new(), |o| {
             o.effects
                 .iter()
-                .filter(|e| e.creator == item && e.duration_type == DURATION_EQUIPPED)
+                .filter(|e| e.creator == outer && e.duration_type == DURATION_EQUIPPED)
                 .map(|e| e.id)
                 .collect()
         });
         for id in ids {
             self.remove_effect(wearer, id);
         }
-        // 0x00757B90 recurses for each rune in +0x4BC that resolves to an item (ITEMS.md).
+        // Each rune in +0x4BC that resolves to an item (ITEMS.md).
         for rune in self.runes_of(item) {
             if self.item(rune).is_some() {
                 self.unapply_item_properties_in(wearer, rune, outer);
@@ -225,7 +230,11 @@ impl Functions<'_> {
         }
     }
 
-    /// `AddItemProperty`: false where nothing was added.
+    /// `AddItemProperty` (`ScriptCommand::ADDITEMPROPERTY` 0x00665290): false where nothing was added. The command adds through
+    /// `CCItem::AddProperty` (0x00756800; a duplicate id is dropped) and only when the item has a wearer (the creature at
+    /// +0x4A8, [`Self::wearer`]) goes through `CCCreature::ForScript_AddItemProperty` (0x006AC9A0, whose one caller it is),
+    /// which adds and then applies the new last property to that creature (`CCItem::ApplyProperty`, creator the item). An
+    /// item with no wearer only has the property stored, to be applied when it is put on (0x00759A40).
     pub(crate) fn add_item_property(&mut self, item: u32, id: i32, power: i32) -> bool {
         if id <= 0 || power <= 0 || self.item(item).is_none() || self.item_properties(item).iter().any(|p| p.0 == id) {
             return false;

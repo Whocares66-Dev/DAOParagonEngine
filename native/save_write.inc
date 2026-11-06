@@ -534,6 +534,7 @@ void PutQuickbars(WriteCtx &ctx, sv::Stats &s, const dl_sv_creature &v, const st
     }
     s.currentQbar = static_cast<uint32_t>(v.current_quickbar);
     s.lockQbar = static_cast<int8_t>(v.quickbar_locked != 0);
+    s.autoLevelUp = static_cast<int8_t>(v.auto_level_up);
 }
 
 // The stat of that property in any creature's lists of the original, preferring a creature of that template: its
@@ -1331,9 +1332,32 @@ void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)
         }
         p.approvals = std::move(approvals);
     }
+    // The party's flags, each where the file has its field, as CCParty::WriteToSave (0x006343A0) writes them (HasField
+    // first), and the backpack's sort always (16299, written unconditionally there).
+    Put(p.autoLevelDefault, v.auto_level_default, false);
+    Put(p.quickbarLocked, v.quickbar_locked, false);
     Put(p.holdPositions, v.hold_positions, false);
     Put(p.runInDriveMode, v.run_in_drive_mode, false);
+    Put(p.qbarExpansion, v.quickbar_expand, false);
+    Put(p.backpackSort, static_cast<uint8_t>(v.backpack_sort), true);
     p.pickerGuiStatus = static_cast<std::uint32_t>(v.picker_gui_status);
+    {
+        // The stored items (16288) and the newly acquired ones (16290) are the world's: as given, a file's element kept by
+        // place for its source.
+        std::vector<sv::StoredItem> stored;
+        for (const auto &s : Span(v.stored_items, v.stored_item_count))
+        {
+            sv::StoredItem r;
+            r.source = stored.size() < p.itemStorage.size() ? p.itemStorage[stored.size()].source : sv::kNoSource;
+            r.item = s.item;
+            r.owner = s.owner;
+            r.slot = s.slot;
+            r.weaponSet = s.weapon_set;
+            stored.push_back(r);
+        }
+        p.itemStorage = std::move(stored);
+        p.newItems.assign(v.new_items, v.new_items + v.new_item_count);
+    }
     for (const auto &e : Span(v.plots, v.plot_count))
     {
         const std::wstring guid = Wide(e.guid);

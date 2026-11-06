@@ -2274,3 +2274,94 @@ fn a_destroyed_held_item_is_removed_first_and_consume_takes_one_then_the_item() 
         .count();
     assert_eq!(removed, 1, "the holder is told of the removal before the item goes");
 }
+
+#[test]
+fn a_followers_stored_equipment_goes_back_to_its_slot_and_is_then_forgotten() {
+    // StoreFollowerInventory (0x00638EB0) notes each item in the party's map (+0x434, saved as 16288) with its owner, slot and
+    // set; RestoreFollowerInventory (0x00639290) puts it back there, and its move out of the chest makes the party forget it
+    // (`CCPlaceable::OnItemRemoved` 0x0074FC60 -> `ForgetStoredItem` 0x00636250): the map holds only what is still stored.
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let sword = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    }
+    call(&mut w, &data, c, 346, &[Value::Object(c), Value::Object(chest)]);
+    assert!(w.get(chest).unwrap().inventory.contains(&sword));
+    assert_eq!(w.party_state.stored_items.get(&sword).map(|s| s.owner), Some(c));
+    call(&mut w, &data, c, 348, &[Value::Object(c), Value::Object(chest)]);
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
+    assert!(w.party_state.stored_items.is_empty());
+}
+
+/// A rune's passive properties on a worn item are created by the OUTER item, not the rune (`CCItem::ApplyProperties`
+/// 0x00759A40 passes the outer item down, `RemoveCreatedEffects` 0x00757B90 matches creator == the outer item for every
+/// rune): so taking the outer item off, or a rune out, removes exactly the effects the outer item's tree created.
+#[test]
+fn a_runes_effects_belong_to_the_item_it_is_in() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let make = |w: &mut World, who| {
+        let item = call(
+            w,
+            &data,
+            who,
+            212,
+            &[s("wise_robe.uti"), O(who), I(1), s(""), I(0), I(1)],
+        );
+        let [O(item)] = item[..] else { panic!("{item:?}") };
+        item
+    };
+    let robe = make(&mut w, c);
+    let rune = make(&mut w, c);
+    w.get_mut(robe).unwrap().item.as_mut().unwrap().runes = vec![OBJECT_INVALID];
+    call(&mut w, &data, c, 392, &[O(c), O(robe), I(4), I(-1)]);
+    assert_eq!(willpower_effects(&w, c).len(), 1, "the robe's own");
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(crate::runes::attach_rune(&mut f, robe, rune, 0));
+    let created: Vec<u32> = f
+        .world
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .filter(|e| e.kind == 1012)
+        .map(|e| e.creator)
+        .collect();
+    assert_eq!(created, [robe, robe], "the rune's effect is the robe's creation");
+    // Out again: the rune's effect goes with the rest, the robe's own put on again.
+    assert!(crate::runes::detach_rune(&mut f, robe, 0));
+    assert_eq!(willpower_effects(f.world, c).len(), 1);
+    // The wearer's effects of the outer item all come off with it, a rune's included.
+    assert!(crate::runes::attach_rune(&mut f, robe, rune, 0));
+    call(f.world, &data, c, 393, &[O(c), O(robe)]);
+    assert!(willpower_effects(f.world, c).is_empty());
+}
+
+/// AddItemProperty on an item nobody wears only stores the property (`ADDITEMPROPERTY` 0x00665290 calls
+/// `ForScript_AddItemProperty` 0x006AC9A0 only for an item with a wearer); it takes effect when the item is put on.
+#[test]
+fn a_property_added_to_an_unworn_item_is_stored_and_applied_when_worn() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let robe = call(
+        &mut w,
+        &data,
+        c,
+        212,
+        &[s("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(robe)] = robe[..] else { panic!("{robe:?}") };
+    call(&mut w, &data, c, 304, &[O(robe), I(1002)]);
+    call(&mut w, &data, c, 303, &[O(robe), I(1002), I(5)]);
+    assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(5)]);
+    assert!(willpower_effects(&w, c).is_empty());
+    call(&mut w, &data, c, 392, &[O(c), O(robe), I(255), I(-1)]);
+    assert_eq!(willpower_effects(&w, c), [(4, vec![3, 0], vec![5.0, 0.0])]);
+}

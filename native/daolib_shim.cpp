@@ -8647,7 +8647,7 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
         o.has_quickbar = s.hasQuickbar;
         o.current_quickbar = static_cast<int32_t>(s.currentQbar.value_or(0));
         o.quickbar_locked = s.lockQbar.value_or(0) != 0;
-        o.auto_level_up = s.autoLevelUp.value_or(0) != 0;
+        o.auto_level_up = static_cast<uint8_t>(s.autoLevelUp.value_or(0));
         o.module_names = a.Str(s.field16339.value_or(L""));
         o.module_overrides = a.Str(s.field16340.value_or(L""));
     }
@@ -8971,6 +8971,13 @@ dl_sv_party PartyView(Arena &a, const sv::Party &p)
     a.Set(o.plots, o.plot_count, std::move(plots));
     a.Set(o.seen_lines, o.seen_line_count, std::vector<std::uint32_t>(p.seenLines));
     a.Set(o.unread_codex, o.unread_codex_count, p.unreadCodex);
+    o.backpack_sort = p.backpackSort.value_or(0);
+    o.quickbar_expand = p.qbarExpansion.value_or(0.0f);
+    std::vector<dl_sv_stored_item> stored;
+    for (const auto &s : p.itemStorage)
+        stored.push_back({s.item, s.owner, s.slot, s.weaponSet});
+    a.Set(o.stored_items, o.stored_item_count, std::move(stored));
+    a.Set(o.new_items, o.new_item_count, std::vector<std::uint32_t>(p.newItems));
     return o;
 }
 
@@ -9023,6 +9030,7 @@ extern "C"
             t.party = PartyView(a, s.party);
             t.seconds_played = s.timePlayedSeconds;
             t.build = s.version.buildNumber;
+            t.save_version = s.version.saveVersion;
             std::vector<std::wstring> tags;
             for (const auto &area : s.areas)
                 tags.push_back(area.tag);
@@ -9089,6 +9097,7 @@ extern "C"
             put(out->area, sizeof out->area, meta->area);
             put(out->character, sizeof out->character, meta->character);
             put(out->name, sizeof out->name, meta->name);
+            put(out->story, sizeof out->story, meta->story);
             return 1;
         });
     }

@@ -163,7 +163,8 @@ pub use interface::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps,
 };
 pub use interface::{
-    ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice, may_autosave,
+    AlertRequest, ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice,
+    may_autosave,
 };
 pub use items::can_use::{
     IGNORE_REQUIREMENTS, RESTRICTION, has_item_ability, item_requirement, item_restriction_answer, meets_requirement,
@@ -203,8 +204,8 @@ pub use party::{
     set_selection, set_visible, shown_at, tick_scene, update_ai_level, update_all_ai_levels, updated as ai_updated,
 };
 pub use party::{
-    approval_records, gift_item, restore_approval, take_approval_notices, take_autosave, take_items_alert,
-    take_level_up_notices,
+    approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,
+    take_items_alert, take_level_up_notices,
 };
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use tables::{TABLE_GLOBAL, global_float};

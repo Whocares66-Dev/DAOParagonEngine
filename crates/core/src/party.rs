@@ -77,8 +77,20 @@ pub struct PartyData {
     pub money_announced: Option<i32>,
     /// Items taken out of a member and kept to be put back (the map at +0x434, `PartyStoredItem`; saved as 16288), by item id.
     pub stored_items: std::collections::BTreeMap<u32, selection::StoredItem>,
-    /// The party's auto-level-up default (the bool at +0x84, saved as 16291; the engine reads 1 as true).
+    /// The party's auto-level-up default (`AutoLevelDefault`, the bool at +0x84, saved as 16291; the engine reads 1 as true):
+    /// what `GetAutoLevelFollowers` answers and a creature joining the pool again takes (0x0063A0C1). False in a new party
+    /// (the constructor 0x0063A3C0).
     pub auto_level_default: bool,
+    /// The quick bar's lock (`Party.QuickbarLocked`, a bool attribute of the party, saved as 16292), the quickbar movie's
+    /// own setting (Quickbar.as writes and observes it); false in a new party (0x0063A3C0).
+    pub quickbar_locked: bool,
+    /// The quick bar's expansion (`Party.QuickbarExpandValue`, a float attribute, saved as 16310): the pixels the movie's
+    /// handle is dragged past the 14 slots, which the movie writes back after every drag; 0.0 in a new party (0x0063A3C0).
+    pub quickbar_expand: f32,
+    /// The backpack's sort (`Party.BackpackSort`, the backpack location's +0x38, saved as 16299: 0 by type, 1 by name, 2
+    /// newest first), which `SetBackpackSortMessage` sets through `CCParty::SetBackpackSort` (0x00630380); 0 in a new party
+    /// (the location's constructor 0x007CAAE0).
+    pub backpack_sort: i32,
 }
 
 impl Default for PartyData {
@@ -101,6 +113,9 @@ impl Default for PartyData {
             money_announced: None,
             stored_items: Default::default(),
             auto_level_default: false,
+            quickbar_locked: false,
+            quickbar_expand: 0.0,
+            backpack_sort: 0,
         }
     }
 }
@@ -1056,6 +1071,11 @@ pub fn take_level_up_notices(world: &mut World) -> Vec<(u32, bool)> {
     std::mem::take(&mut world.interface.level_up_notices)
 }
 
+/// The alerts the gold, tactics and ability commands raised, taken in order (see [`crate::AlertRequest`]).
+pub fn take_alert_requests(world: &mut World) -> Vec<crate::AlertRequest> {
+    std::mem::take(&mut world.interface.alert_requests)
+}
+
 /// The party's "Items received" alert, if one was raised since the last take (`Interface::items_alert`): the host's
 /// notifications movie shows it as `Party.Alerts`' type 3.
 pub fn take_items_alert(world: &mut World) -> bool {
@@ -1152,6 +1172,17 @@ impl Functions<'_> {
         // to the purse, and the old Inventory dropped. Leaving the pool (0x0063B8B0, or the creature's
         // destructor) gives the creature a new empty Inventory of its own (0x006A29A0); the party's and its
         // items stay as they are (lib-agent-2-pinv-events.md).
+        // The pool's join copies the party's AutoLevelDefault to the creature's auto level-up unless that is 2 (forced), by
+        // SetAutoLevelUp at 0x0063A0C1, before EnsurePartyData (0x0063A11C) makes the creature's party data: so only a
+        // creature that already has the data (one joining again) takes it (DAOLib dev/script_commands/inventory.md).
+        if !was_in_pool
+            && in_pool(self.world, o)
+            && self.world.interface.quickbars.contains_key(&o)
+            && self.world.interface.auto_level_up.get(&o) != Some(&2)
+        {
+            let auto = i32::from(self.world.party_state.auto_level_default);
+            self.world.interface.auto_level_up.insert(o, auto);
+        }
         if !was_in_pool && o != hero && in_pool(self.world, o) {
             self.join_inventory(o);
             item_abilities::on_join_pool(self.world, o);
@@ -1243,24 +1274,40 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             409 => {
-                // SetCreatureMoney (0x0066AA00): the total as given, no clamp (a negative one is
-                // kept); nothing for anything not a creature.
+                // SetCreatureMoney (0x0066AA00 = SETGOLD): the total as given, no clamp (a negative one is
+                // kept); nothing for anything not a creature. A member of the active party, bNotify set and the total
+                // changed: `Notifications::AddMoney(new - old)` (0x0066AB16).
                 let coppers = m.pop_int()?;
                 let o = m.pop_object()?;
-                m.pop_int()?;
+                let notify = m.pop_int()? != 0;
                 if self.purse(o).is_some() {
+                    let old = self.world.money(o);
                     self.world.set_money(o, coppers);
+                    if notify && coppers != old && in_party(self.world, o) {
+                        let change = coppers.wrapping_sub(old);
+                        self.world
+                            .interface
+                            .alert_requests
+                            .push(crate::AlertRequest::Money(change));
+                    }
                 }
             }
             // AddCreatureMoney 0x0066AB30: handler (DAOLib dev/script_commands)
             406 => {
-                // AddCreatureMoney (COMMAND_ADDGOLD 0x0066AB30): `Money::Add` (0x007C9FE0) on the creature's purse, the total
-                // plus the amount with no clamp (a negative amount takes below 0); the notice is the interface's.
+                // AddCreatureMoney (0x0066AB30 = ADDGOLD): `Money::Add` (0x007C9FE0) adds the amount to the total with no
+                // clamp (a debit may take the purse below 0). A member of the active party, bNotify set and the amount
+                // not 0: `Notifications::AddMoney(amount)` (0x0066AC04).
                 let coppers = m.pop_int()?;
                 let o = m.pop_object()?;
-                m.pop_int()?;
+                let notify = m.pop_int()? != 0;
                 if self.purse(o).is_some() {
                     self.world.purse_add(o, coppers);
+                    if notify && coppers != 0 && in_party(self.world, o) {
+                        self.world
+                            .interface
+                            .alert_requests
+                            .push(crate::AlertRequest::Money(coppers));
+                    }
                 }
             }
 
@@ -1322,8 +1369,8 @@ impl Functions<'_> {
             }
             // GetAutoLevelFollowers 0x00666300: handler (DAOLib dev/script_commands)
             341 => {
-                // GetAutoLevelFollowers: the game's option, not kept yet; off.
-                m.push(Value::Int(0));
+                // GetAutoLevelFollowers (0x00666300): the party's AutoLevelDefault (+0x84, getter 0x00838210), 0 or 1.
+                m.push(Value::Int(i32::from(self.world.party_state.auto_level_default)));
             }
 
             // Followers.
@@ -1980,6 +2027,24 @@ mod tests {
         assert_eq!(events[0].creator, w.hero());
     }
 
+    /// The money notice (`Notifications::AddMoney`) is raised for a member of the active party, with bNotify and a
+    /// change: AddGold's amount (0x0066AC04), SetGold's difference (0x0066AB16); never for a creature outside the party.
+    #[test]
+    fn money_changes_raise_the_notice_for_the_active_party_only() {
+        use crate::AlertRequest::Money;
+        let mut w = World::default();
+        let hero = w.hero();
+        call(&mut w, hero, 406, &[I(150), O(hero), I(1)]);
+        call(&mut w, hero, 406, &[I(0), O(hero), I(1)]);
+        call(&mut w, hero, 409, &[I(100), O(hero), I(1)]);
+        call(&mut w, hero, 409, &[I(100), O(hero), I(1)]);
+        call(&mut w, hero, 409, &[I(130), O(hero), I(0)]);
+        assert_eq!(take_alert_requests(&mut w), [Money(150), Money(-50)]);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 406, &[I(5), O(stranger), I(1)]);
+        assert!(take_alert_requests(&mut w).is_empty());
+    }
+
     #[test]
     fn money() {
         let mut w = World::default();
@@ -1987,9 +2052,11 @@ mod tests {
         call(&mut w, hero, 406, &[I(150), O(hero), I(1)]);
         call(&mut w, hero, 406, &[I(-50), O(hero), I(1)]);
         assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(100)]);
-        // AddCreatureMoney does not clamp either: `Money::Add` 0x007C9FE0 is a plain sum (0x0066AB30).
+        // Money::Add (0x007C9FE0) does not clamp: a debit may take the purse below 0. No notice with bNotify 0.
+        let _ = take_alert_requests(&mut w);
         call(&mut w, hero, 406, &[I(-500), O(hero), I(0)]);
         assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(-400)]);
+        assert!(take_alert_requests(&mut w).is_empty());
         call(&mut w, hero, 409, &[I(7), O(hero), I(0)]);
         assert_eq!(call(&mut w, hero, 408, &[O(hero)]), [I(7)]);
         // SetCreatureMoney does not clamp (inventory.md, 0x0066AA00).

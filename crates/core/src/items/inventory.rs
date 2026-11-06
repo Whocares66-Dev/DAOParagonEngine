@@ -396,11 +396,12 @@ impl Functions<'_> {
         }
     }
 
-    /// A placeable's items noted (`ItemData::stored`) as stored for `owner`.
+    /// A placeable's items the party's map (+0x434, `PartyData::stored_items`) notes as stored for `owner`.
     pub(super) fn stored_in(&self, chest: u32, owner: u32) -> Vec<u32> {
+        let stored = &self.world.party_state.stored_items;
         self.held(chest, OPTION_BACKPACK)
             .into_iter()
-            .filter(|&i| self.item(i).and_then(|i| i.stored).is_some_and(|s| s.owner == owner))
+            .filter(|i| stored.get(i).is_some_and(|s| s.owner == owner))
             .collect()
     }
 
@@ -659,8 +660,9 @@ impl Functions<'_> {
     }
 
     /// One item taken off whoever holds it (`ForScript_RemoveItem` 0x00762100 and the holder's `Remove` 0x007619E0):
-    /// out of its slot or backpack, UNEQUIP where it was worn, INVENTORY_REMOVED to the holder's owner, then the
-    /// emptied-container check (0x0074FC60, run after every removal from a placeable). The item is left with no
+    /// out of its slot or backpack, UNEQUIP where it was worn, INVENTORY_REMOVED to the holder's owner, then, from a
+    /// placeable, `CCPlaceable::OnItemRemoved` (0x0074FC60): the party forgets the item as stored (`ForgetStoredItem`
+    /// 0x00636250, so a restore's move out of the chest ends its entry) and the emptied-container check. The item is left with no
     /// holder, for the caller to place or destroy. Answers the holder; nothing is done for an item held by no one.
     pub(crate) fn take_item(&mut self, item: u32) -> u32 {
         if self.item(item).is_none_or(|i| i.owner == OBJECT_INVALID) {
@@ -671,6 +673,9 @@ impl Functions<'_> {
             self.equip_event(EVENT_UNEQUIP, from, item, slot);
         }
         self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
+        if self.world.get(from).is_some_and(|o| o.kind == ObjectType::Placeable) {
+            crate::party::selection::forget_stored_item(self.world, item);
+        }
         self.emptied(from);
         from
     }

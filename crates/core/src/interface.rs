@@ -84,6 +84,31 @@ pub struct QuestBanner {
     pub priority: i32,
 }
 
+/// An alert a script command raised for the party's notifications (`Notifications`, party+0x330), in order, until the host's
+/// interface takes it (`take_alert_requests`). The exe's callers of the alert functions (xrefs of 0x00629690, 0x00629870,
+/// 0x006291C0): the gold commands, `SetNumTactics` and `AddAbility`. The offer (0x00629AB0, `OfferManager::Update`) and
+/// connection-lost (0x00629B20, `GUILogin::OnLoginStatus`) alerts come from the online service, and the screenshot alert
+/// (0x00629C20, `TakeScreenshot` 0x00653700) from the online AutoScreenshots option, both off in an offline install.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlertRequest {
+    /// `Notifications::AddMoney(amount)` (0x00629690): `AddGold` 0x0066AB30 (the amount given) and `SetGold` 0x0066AA00
+    /// (the change), for a member of the active party, `bNotify` set and the amount not 0.
+    Money(i32),
+    /// `AddTacticsSlotAlert(creature, slots gained)` (0x00629870): `SetNumTactics` 0x0066D600 for a creature with tactics,
+    /// `bSendNotification` set, when the count rose.
+    TacticsSlots { creature: u32, gained: i32 },
+    /// `AddUberAbilityAlert(creature, type, ability)` (0x006291C0): `AddAbility` 0x00669AB0 with its third argument set, for a
+    /// creature in the party's pool, the ability's GUI record present (an abi_base row whose GUIType is not 12). The name's
+    /// string reference (`Name`) and icon (`Icon`) are the record's (+0x1C8, +0xD0).
+    UberAbility {
+        creature: u32,
+        ability: i32,
+        kind: i32,
+        name: i32,
+        icon: String,
+    },
+}
+
 /// What a script asked of the floaty layer, in order, for the host's layer (paragon's ui/floaty.rs) to take: the
 /// script commands' halves that need no camera. What they need of the screen (the 50 m range, which object is in view)
 /// the host's layer decides, as the exe's message handlers and layer do.
@@ -297,6 +322,8 @@ pub struct Interface {
     /// creature and whether its mark is set (a flag that came on for a member of the active party), in order, until the host's
     /// interface takes them (`take_level_up_notices`).
     pub level_up_notices: Vec<(u32, bool)>,
+    /// The alerts script commands raised, in order, until the host's interface takes them (`take_alert_requests`).
+    pub alert_requests: Vec<AlertRequest>,
     /// The party's "Items received" alert (`Party.Alerts`' type 3, notifications.gfx's ALERT_ITEMS): raised by an item
     /// added to the party's inventory outside the loading mode and without the global flags 0x2 and 0x4 (`CCParty`'s
     /// OnItemAdded 0x006313A0, then 0x00629620), at most one at a time (0x00628500(3)); until the host's
@@ -413,6 +440,7 @@ impl Default for Interface {
             captured_on_death: false,
             approval_notices: Vec::new(),
             level_up_notices: Vec::new(),
+            alert_requests: Vec::new(),
             items_alert: false,
             quest_notices: Vec::new(),
             quest_banners: std::collections::VecDeque::new(),

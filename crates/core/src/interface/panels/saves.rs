@@ -57,8 +57,8 @@ pub fn own_slot(stem: &str) -> (i32, i32) {
     (9000, 0)
 }
 
-/// The original's folders the proxy lists, by their name's prefix (0x006D1160 -> 0x006D0A50 for kinds 0 to 3): a profile's have a kind
-/// of 10 more than the engine's.
+/// The original's folders the proxy lists, by their name's prefix (0x006D1160 -> 0x006D0A50 for kinds 0 to 3; the prefixes
+/// `SaveGame::SlotPrefix` 0x00642C70 gives each kind): a profile's have a kind of 10 more than the engine's.
 pub const FOLDER_KINDS: [(&str, i32); 4] = [
     ("Slot_", 10),
     ("AutoSave_", 11),

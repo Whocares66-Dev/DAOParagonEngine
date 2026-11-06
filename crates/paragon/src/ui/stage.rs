@@ -196,10 +196,10 @@ impl PaperdollCamera {
     /// `PITCH_MAX`, and the current orientation turns by it about its own right, the current place about the head, and the
     /// rig is given those.
     fn rotate(&mut self, preset: u8, delta: f32) {
-        if self.blending.take().is_some() {
-            if let Some(target) = self.target {
-                self.put(target.place, target.orientation);
-            }
+        if self.blending.take().is_some()
+            && let Some(target) = self.target
+        {
+            self.put(target.place, target.orientation);
         }
         let (Some((place, orientation)), 1) = (self.current, preset) else {
             return;

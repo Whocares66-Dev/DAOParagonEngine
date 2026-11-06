@@ -654,6 +654,8 @@ fn blank_metadata_takes_every_field_it_is_given() {
         gender: 2,
         race: 3,
         background: 5,
+        // The blank's story, none: a write leaves the file's.
+        story: String::new(),
     };
     let out = meta.write(None).expect("written");
     let again = Meta::parse(&out).expect("reads");

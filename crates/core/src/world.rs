@@ -628,6 +628,11 @@ pub struct World {
     /// (after its instance is read) and the creatures a conversation or staged scene lets go; the
     /// host runs them before the next dispatch, so before a placed creature's SPAWN.
     pub spawn_dead_pending: Vec<u32>,
+    /// A save's destroy events (handler 0xB, `DestroyObject`'s) whose object is not in the world as the save is read (an
+    /// area's object, placed later under its saved id), by object id, each with when it is due: put on the object as its
+    /// `destroy_at` when one of that id is added, and dropped once due without one, as `AIMaster::ProcessEvent` (0x0064A8C0)
+    /// drops an event no object answers.
+    pub restored_destroys: HashMap<u32, f64>,
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
@@ -773,6 +778,7 @@ impl Default for World {
             command_ends: Vec::new(),
             root_motion_resets: Vec::new(),
             spawn_dead_pending: Vec::new(),
+            restored_destroys: HashMap::new(),
             registrations: 0,
             pools: Vec::new(),
             pools_due: false,
@@ -919,7 +925,25 @@ impl World {
         if kind == ObjectType::Creature {
             crate::party::update_ai_level(self, id);
         }
+        if let Some(at) = self.restored_destroys.remove(&id)
+            && let Some(o) = self.objects.get_mut(&id)
+        {
+            o.destroy_at = Some(at);
+        }
         id
+    }
+
+    /// A save's destroy event (`EBAS` id 0xB) read back: due `at`, on its object if that is in the world, else kept for the
+    /// object of that id when it is added (`restored_destroys`). An object whose destroy is already pending keeps it.
+    pub fn restore_destroy(&mut self, id: u32, at: f64) {
+        match self.objects.get_mut(&id) {
+            Some(o) => {
+                o.destroy_at.get_or_insert(at);
+            }
+            None => {
+                self.restored_destroys.entry(id).or_insert(at);
+            }
+        }
     }
 
     /// Keeps `ClientAIMaster`'s id list (app+0xC4) as the scene's state asks: an object shown, or hidden and not yet faded out,
@@ -1292,6 +1316,24 @@ impl World {
     pub fn set_hostile(&mut self, a: i32, b: i32, hostile: bool) {
         if a != b {
             self.hostile.insert((a.min(b), a.max(b)), hostile);
+        }
+    }
+
+    /// The matrix a save keeps (`GroupHostility::Load` 0x0064C310): emptied (`AIMaster::ClearHostility` 0x0064BE80),
+    /// then made of the saved rows alone, each a group (16451) and the groups listed hostile to it (16452, each by
+    /// `HostilityRow::AddHostileGroup` 0x0064BC00). The engine asks the row of the higher group whether it lists the lower
+    /// (`AIMaster::IsCreatureHostileToGroup` 0x0064B9E0, `HostilityRow::IsHostileTo` 0x0064B810), so a row's listing of a
+    /// higher group is never consulted, and no pair the rows do not hold is hostile after the load, the new matrix's two
+    /// pairs (`hostile`) included.
+    pub fn restore_hostility(&mut self, rows: &[(i32, Vec<i32>)]) {
+        self.hostile.clear();
+        for key in [(0, 1), (1, 2)] {
+            self.hostile.insert(key, false);
+        }
+        for (group, listed) in rows {
+            for &lower in listed.iter().filter(|&&l| l < *group) {
+                self.hostile.insert((lower, *group), true);
+            }
         }
     }
 
@@ -2001,6 +2043,8 @@ impl World {
     /// not destroyed keeps its destroy pending (+0x2BD), so no later `DestroyObject` takes it:
     /// its `destroy_at` is never.
     pub fn destroy_due(&mut self) {
+        let now = self.now;
+        self.restored_destroys.retain(|_, at| *at > now);
         let mut due: Vec<u32> = self
             .objects
             .values()

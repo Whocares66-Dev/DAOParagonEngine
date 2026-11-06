@@ -132,6 +132,14 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
     let path = daolib_sys::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     let started = std::time::Instant::now();
     let save = Save::open(&path).map_err(|e| e.to_string())?;
+    // A save of an unsupported version or build is refused as a file that cannot be opened (`LoadGameFromSlot` 0x005DA500
+    // shows strref 374423, "Unable to open file. Your file may have been corrupted.").
+    if !save.supported() {
+        return Err(format!(
+            "save {name}: build {} version {} is not one the game loads",
+            save.build, save.save_version
+        ));
+    }
     info!(
         "save {name}: {} kept areas, in {} at {:?}, read in {:?}",
         save.area_tags.len(),
@@ -252,7 +260,7 @@ fn item_of(i: &SavedItem, now: f64) -> paragon_core::SavedItem {
 /// in the backpack (the GUI ability record found by tag, 0x0062A300), or none where it is gone, the slot kept and greyed
 /// (CanUseAbility's 244342; DAOLib dev/GUI.md, "The quickbar: ... a slot's item"). A creature saved without the party's
 /// data (no CPS1) has none.
-fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
+pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
     if !c.has_quickbar {
         return;
     }
@@ -289,6 +297,9 @@ fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
     }
     bar.locked = c.quickbar_locked;
     world.interface.quickbars.insert(id, bar);
+    // The party data's auto level-up (16329, read as a signed byte by `LoadQuickbars` 0x0062C3D0 and set on +0x30): 0, 1
+    // or 2 (forced), what GetAutoLevelUp answers and the level-up screen reads.
+    world.interface.auto_level_up.insert(id, c.auto_level_up);
 }
 
 /// A creature's saved state put on its object in the script world: where it is, its states, its
@@ -362,7 +373,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         has_quickbar: _,     // restored with the quick bars
         current_quickbar: _, // restored with the quick bars
         quickbar_locked: _,  // restored with the quick bars
-        auto_level_up: _,    // not restored: no reader of it yet
+        auto_level_up: _,    // restored with the quick bars (the party data's, LoadQuickbars 0x0062C3D0)
         module_names: _,     // kept from the file by the capture
         module_overrides: _,
     } = c;
@@ -842,19 +853,8 @@ pub fn world_from_save(
     }
     world.plot_actions.set = set.unwrap_or(0);
     world.plot_actions.stale = world.plot_actions.set != 0;
-    // Which groups are hostile to which.
-    let groups = &save.campaign.groups;
-    for (a, hostile_a) in groups {
-        for (b, hostile_b) in groups {
-            if a < b {
-                world.set_hostile(*a, *b, hostile_a.contains(b) || hostile_b.contains(a));
-            }
-        }
-        // A row names groups that have none of their own (28: [0, 22, 27], 27 listing nothing): those pairs too.
-        for b in hostile_a.iter().filter(|b| !groups.iter().any(|(g, _)| g == *b)) {
-            world.set_hostile(*a, *b, true);
-        }
-    }
+    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310).
+    world.restore_hostility(&save.campaign.groups);
     let hero = world.hero();
     let party = world.party();
     // With the scripts: a restored creature's equipment delivers EQUIP at once to its script (0x00797D10 -> 0x006C16E0), and
@@ -929,8 +929,14 @@ pub fn world_from_save(
                 p.state.insert("max_inventory", save.party.max_items);
             }
         }
-        // The recipes the party knows (the Inventory's +0x38, read by Inventory::Load 0x00740790 with the backpack).
-        f.world.recipes.clone_from(&save.party.recipes);
+        // The recipes the party knows (SavegameCraftingRecipeList 0x3F63, the Inventory's list, read by Inventory::Load
+        // 0x00740790 with the backpack): the list cleared, then each id appended unless it is there already.
+        f.world.recipes.clear();
+        for &recipe in &save.party.recipes {
+            if !f.world.recipes.contains(&recipe) {
+                f.world.recipes.push(recipe);
+            }
+        }
         for item in save.party.backpack.iter().chain(&save.party.plot_items) {
             let saved = item_of(item, f.world.now);
             paragon_core::restore_item(f, party, &saved, Holding::Pack);
@@ -952,9 +958,7 @@ pub fn world_from_save(
             })
             .collect();
         paragon_core::restore_approval(f.world, &approvals);
-        f.world.interface.party_picker = save.party.picker_gui_status;
-        f.world.party_state.hold = save.party.hold_positions;
-        f.world.party_state.run = save.party.run_in_drive_mode;
+        restore_party_settings(f.world, &save.party);
         let selected = if f.world.get(save.party.selected).is_some() {
             save.party.selected
         } else {
@@ -984,24 +988,73 @@ pub fn world_from_save(
     world
 }
 
+/// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them
+/// once the pool and the backpack are back.
+pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::SavedParty) {
+    world.interface.party_picker = p.picker_gui_status;
+    // The party's settings as `CCParty::Load` (0x00637D50) reads them after the lines seen: AutoLevelDefault (16291),
+    // QuickbarLocked (16292), HoldPositions (16293), RunInDriveMode (16294), QuickbarExpandValue (16310), the picker's
+    // status (above) and the backpack's sort (16299); then the stored items (16288, the map at +0x434 keyed by item)
+    // and the newly acquired items (16290: each item of that id, wherever it is, gets NewlyAcquired, +0x620).
+    world.party_state.auto_level_default = p.auto_level_default;
+    world.party_state.quickbar_locked = p.quickbar_locked;
+    world.party_state.hold = p.hold_positions;
+    world.party_state.run = p.run_in_drive_mode;
+    world.party_state.quickbar_expand = p.quickbar_expand;
+    world.party_state.backpack_sort = p.backpack_sort;
+    for s in &p.stored_items {
+        let at = paragon_core::StoredItem {
+            owner: s.owner,
+            slot: s.slot,
+            weapon_set: s.weapon_set,
+        };
+        world.party_state.stored_items.insert(s.item, at);
+    }
+    for &id in &p.new_items {
+        if let Some(item) = world.get_mut(id).and_then(|o| o.item.as_mut()) {
+            item.newly_acquired = true;
+        }
+    }
+}
+
 /// The world timer's day in milliseconds (`WorldTimer` +0x4C: DAOLib dev/SAVES.md :58).
 const DAY_MS: i64 = paragon_core::DAY_MS;
+
+/// The engine's destroy event (NWN's EVENT_DESTROY_OBJECT), the id `DestroyObject` queues (0x00696A60) and a save keeps
+/// as a plain `EBAS` entry.
+pub(crate) const DESTROY_EVENT: i32 = 0xB;
 
 /// The AI master's queue as the save keeps it (SavegameEventQueue, read back at 0x0064AAD0): each script
 /// event queued again for its target, due as far from now as it was from the save's world timer. An
 /// event whose target isn't in the world (in an area not entered) stays queued, and is dropped when it
 /// comes due with its target still absent, as the engine's ProcessEvent drops it (0x0064A9B5;
-/// DAOLib dev/LOAD_EVENTS.md). A bare `EBAS` entry (an engine event with no script data) isn't
-/// restored: its meaning by id is not read.
+/// DAOLib dev/LOAD_EVENTS.md).
+///
+/// A plain entry (`EBAS`: ids 6, 7, 11, 12, 13, 16 and 27, read by 0x0079BF60 from its five fields) is an engine event
+/// with no data, delivered to its target's `EventHandler` (`AIMaster::ProcessEvent` 0x0064A8C0, slot 0xC8). Of those,
+/// `CCObject::EventHandler` (0x00698A50) acts on 11 alone, the destroy `DestroyObject` queues (0x00696A60), which comes back
+/// as the target's pending destroy (`destroy_at`, delivered by `World::destroy_due`, with the handlers' tests of
+/// destroyable and the hero). 6, 7, 12 and 13 reach no handler that does anything (the object's, the creature's 0x006A25C0,
+/// the placeable's 0x0074D030 and the item's 0x00753B10 pass them by; the area's 0x0067F180 and the module's 0x005FF850
+/// run a script only for an event with data), so they are dropped as the engine would drop them. 16 (an item's stack
+/// used, `CCItem::EventHandler`) and 27 (a creature's, `CCCreature::EventHandler`) are not restored: what posts them and
+/// what 27 does are not read [I], and no save seen holds either.
 pub fn restore_events(world: &mut World, save: &Save) {
     let (day, time) = save.world_timer;
     let (mut queued, mut skipped) = (0, 0);
     for e in &save.events {
+        let due_ms = (i64::from(e.day) - i64::from(day)) * DAY_MS + i64::from(e.time) - i64::from(time);
         let Some(s) = &e.script else {
-            skipped += 1;
+            match e.id {
+                DESTROY_EVENT => {
+                    world.restore_destroy(e.target, world.now + due_ms.max(0) as f64 / 1000.0);
+                    queued += 1;
+                }
+                6 | 7 | 12 | 13 => {}
+                _ => skipped += 1,
+            }
             continue;
         };
-        let due_ms = (i64::from(e.day) - i64::from(day)) * DAY_MS + i64::from(e.time) - i64::from(time);
         let mut event = paragon_core::EventData::new(s.kind);
         event.creator = s.creator;
         // The event's own target, apart from the object it is delivered to (a perception event names another).

@@ -1737,7 +1737,6 @@ mod item_tests {
             base_cost: 0,
             sub_group: 0,
             trade: 0,
-            stored: None,
             ability: POULTICE,
             applied: Vec::new(),
             props: Default::default(),

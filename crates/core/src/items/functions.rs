@@ -1,9 +1,9 @@
 //! The script functions of items, by their numbers in script.ldf.
 
 use super::{
-    BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, Stored,
-    active_set,
+    BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, active_set,
 };
+use crate::party::selection::StoredItem;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -339,8 +339,9 @@ impl Functions<'_> {
             // StorePartyInventory 0x00665CF0: handler (DAOLib dev/script_commands)
             345 => {
                 // StorePartyInventory (0x00638D10, inventory.md): the party's backpack into a
-                // placeable, each item noted as the party's; plot items, money and what is worn
-                // stay. The party's backpack is the one inventory. The placeable is made interactive.
+                // placeable, each item noted in the party's map (+0x434) as the party's, {party, 0, 0}; plot items,
+                // money and what is worn stay. The party's backpack is the one inventory. The placeable is made
+                // interactive.
                 let chest = m.pop_object()?;
                 if !self.is_placeable(chest) {
                     return Ok(());
@@ -352,13 +353,14 @@ impl Functions<'_> {
                     .filter(|&i| self.item(i).is_some_and(|i| !i.plot))
                     .collect();
                 for item in items {
-                    if let Some(i) = self.item_mut(item) {
-                        i.stored = Some(Stored {
+                    self.world.party_state.stored_items.insert(
+                        item,
+                        StoredItem {
                             owner: party,
-                            slot: SLOT_INVALID,
-                            set: -1,
-                        });
-                    }
+                            slot: 0,
+                            weapon_set: 0,
+                        },
+                    );
                     self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
                 }
                 self.set_interactive(chest);
@@ -386,13 +388,14 @@ impl Functions<'_> {
                         .collect()
                 });
                 for (item, slot, set) in worn {
-                    if let Some(i) = self.item_mut(item) {
-                        i.stored = Some(Stored {
+                    self.world.party_state.stored_items.insert(
+                        item,
+                        StoredItem {
                             owner: follower,
-                            slot,
-                            set,
-                        });
-                    }
+                            slot: slot as u32,
+                            weapon_set: set as u32,
+                        },
+                    );
                     self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
                 }
                 self.set_interactive(chest);
@@ -422,8 +425,18 @@ impl Functions<'_> {
                     return Ok(());
                 }
                 for item in self.stored_in(chest, follower) {
-                    if let Some(at) = self.item(item).and_then(|i| i.stored) {
-                        self.equip(follower, item, at.slot, at.set);
+                    // Placed as a move is (0x00762990: the slot's test first, then out of the chest, then in): the chest's
+                    // removal is `CCPlaceable::OnItemRemoved` (0x0074FC60: REMOVED, the party forgets the item as
+                    // stored, the emptied check), which `take_item` is. That the slot's test is `can_equip_in_slot` is
+                    // INFERRED (0x007611A0 not read whole).
+                    if let Some(at) = self.world.party_state.stored_items.get(&item).copied() {
+                        let (slot, set) = (at.slot as i32, at.weapon_set as i32);
+                        let takes = self.world.inventory_flags & NO_WRAPPER_CHECK != 0
+                            || self.can_equip_in_slot(follower, item, slot, true) == super::equipment::EQUIP_OK;
+                        if takes {
+                            self.take_item(item);
+                            self.equip(follower, item, slot, set);
+                        }
                     }
                 }
             }

@@ -492,15 +492,25 @@ impl Functions<'_> {
                 // does there (a resize past memory) is inferred: not ported.
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
-                m.pop_int()?;
-                if let Some(c) = self.tactics_mut(o)
-                    && n >= 0
-                {
-                    c.num_tactics = n;
-                    c.tactics.retain(|&i, _| i <= n);
-                    // Every custom preset is resized with it (Party.md).
-                    for custom in &mut c.tactic_custom {
-                        custom.resize(n as usize, Tactic::default());
+                let notify = m.pop_int()? != 0;
+                if let Some(c) = self.tactics_mut(o) {
+                    let gained = n.wrapping_sub(c.num_tactics);
+                    if n >= 0 {
+                        c.num_tactics = n;
+                        c.tactics.retain(|&i, _| i <= n);
+                        // Every custom preset is resized with it (Party.md).
+                        for custom in &mut c.tactic_custom {
+                            custom.resize(n as usize, Tactic::default());
+                        }
+                    }
+                    // ScriptCommand::SETNUMTACTICS (0x0066D6B9): bSendNotification set and the count up by a positive
+                    // difference (the old count read before the resize): `Notifications::AddTacticsSlotAlert(creature,
+                    // difference)` (0x00629870) to the party.
+                    if notify && gained > 0 {
+                        self.world
+                            .interface
+                            .alert_requests
+                            .push(crate::AlertRequest::TacticsSlots { creature: o, gained });
                     }
                 }
             }

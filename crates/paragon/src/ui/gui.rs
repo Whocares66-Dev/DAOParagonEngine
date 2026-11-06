@@ -32,6 +32,7 @@ use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
 use paragon_core::GameMode;
+use paragon_core::chargen::{Select, SelectKind};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::layers::{Layer, Layers};
@@ -640,7 +641,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
         "saveload" | "optionsmenu" => matches!(tree.front_end, 0 | 2) && tree.up(screen_of(name)),
         "mainmenu" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
-        "bookfront" => tree.book_up(),
+        "bookfront" => tree.bookback.front_up,
         // After the start-up movies (video.rs).
         "startmenu2" => tree.front_end == 0 && !tree.movie_playing,
         "chargen" => tree.front_end == 1,
@@ -869,6 +870,7 @@ struct Movie {
     book_begun: bool,
     /// What the book's black backing was last set to (`GUIBookback.ShowBlack`).
     book_black: Option<bool>,
+    book_back: Option<bool>,
     /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
     art_hidden: bool,
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui_paperdoll.rs).
@@ -970,6 +972,7 @@ fn spawn_nodes(
             book: None,
             book_begun: false,
             book_black: None,
+            book_back: None,
             art_hidden: false,
             picture_bound: false,
             drawn: false,
@@ -1439,6 +1442,9 @@ fn refresh_tree(
         .collect();
     tree.selection = paragon_core::selection(w);
     tree.hold = w.party_state.hold;
+    tree.quickbar_locked = w.party_state.quickbar_locked;
+    tree.quickbar_expand = w.party_state.quickbar_expand;
+    tree.sort = w.party_state.backpack_sort;
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but for the
     // screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the
     // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
@@ -2080,7 +2086,16 @@ impl Host for Hook {
                             return None;
                         }
                     }
-                    if path == "Party.HoldPositions" {
+                    if matches!(path, "Party.QuickbarLocked" | "Party.QuickbarExpandValue") {
+                        // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), set on the main
+                        // thread (`message`) and read back through the tree.
+                        if path == "Party.QuickbarLocked" {
+                            tree.quickbar_locked = matches!(value, "true" | "1");
+                        } else {
+                            tree.quickbar_expand = value.parse().unwrap_or(0.0);
+                        }
+                        self.messages.lock().unwrap().push(format!("{path} {value}"));
+                    } else if path == "Party.HoldPositions" {
                         // The party's own value, set on the main thread (`message`), read back through the tree.
                         tree.hold = matches!(value, "true" | "1");
                         self.messages
@@ -2540,10 +2555,26 @@ fn drive(
         .unwrap()
         .finishing
         .retain(|s| names_have(&movie_names, s.movie()));
+    // The external drag's begin and end (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0) are settled with
+    // the movie in front now: the last movie the pointer is over.
+    {
+        let front = movies
+            .0
+            .iter()
+            .rfind(|m| m.gui.is_some() && m.over)
+            .map(|m| m.name.clone());
+        tree.0.lock().unwrap().drag.settle(front);
+    }
     // The movie a press or a release is for: the topmost one with something under the pointer (the manager's hit list is the
     // movies whose view hit-tests true at the point, in draw order, and the back of it is the front: `SendMouseMoves` 0x00515680
     // fills it through `MoviesUnderPoint` 0x00515560, `DispatchMouseDown` 0x00512340 and `DispatchMouseUp` 0x00512480 take
     // its last). Made only when a button changed, from where the pointer is now.
+    // The manager's drag list (`StartDragging` 0x005159A0 adds Tooltips, `StopDragging` 0x005129F0 removes it).
+    let drag_list: Vec<&str> = if tree.0.lock().unwrap().drag.active {
+        vec!["tooltips"]
+    } else {
+        Vec::new()
+    };
     let topmost = match cursor.filter(|_| !button_events.is_empty()) {
         Some((x, y)) => {
             let open: Vec<bool> = {
@@ -2647,6 +2678,7 @@ fn drive(
                 movie.book = None;
                 movie.book_begun = false;
                 movie.book_black = None;
+                movie.book_back = None;
                 movie.art_hidden = false;
                 movie.picture_bound = false;
                 movie.drawn = false;
@@ -2874,6 +2906,12 @@ fn drive(
             // `GUIBookback.ShowBlack` shows or hides the black backing (BookBack.as's observer, made by an init function that
             // runs as the clip is made, which a movie loaded in has been before it is started, so it is answered here).
             if movie.book_begun {
+                // Scene 0x3B shown or hidden (HideBookBack, 0x00717120).
+                let back = tree.0.lock().unwrap().bookback.back_up;
+                if movie.book_back != Some(back) {
+                    movie.book_back = Some(back);
+                    gui.set_variable("_root.daoBook._visible", ExternalValue::Bool(back));
+                }
                 let black = tree.0.lock().unwrap().bookback.show_black;
                 if movie.book_black != Some(black) {
                     movie.book_black = Some(black);
@@ -2978,6 +3016,29 @@ fn drive(
             let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
             gui.invoke(&call.object, &call.method, &args);
         }
+        // The external drag's calls into the movies: Tooltips follows the pointer (`Tooltips.StartDragging(x, y)` after a move
+        // to it, 0x0060F3D0), and the movie the drag began in is told it is over (0x0060F5E0).
+        {
+            let mut t = tree.0.lock().unwrap();
+            let start = movie.name == "tooltips" && std::mem::take(&mut t.drag.tell_tooltips);
+            let stop = t.drag.end.as_deref() == Some(movie.name.as_str());
+            if stop {
+                t.drag.end = None;
+            }
+            drop(t);
+            if start {
+                let (x, y) = cursor.unwrap_or((0.0, 0.0));
+                gui.mouse_move(x, y);
+                gui.invoke(
+                    "Tooltips",
+                    "StartDragging",
+                    &[ExternalValue::Number(x), ExternalValue::Number(y)],
+                );
+            }
+            if stop {
+                gui.invoke("Behaviour.DragAndDropable", "StopExternalDrag", &[]);
+            }
+        }
         // A message box is modal: the other movies get no pointer. A movie made under a pointer that has not moved since is
         // told of it at its first move, press or turn of the wheel, as GFx is told of the mouse by the engine's events
         // (inferred: no mouse event is sent where the engine makes a movie, CreateMovieView 0x00514940). Told at once, a
@@ -3010,7 +3071,9 @@ fn drive(
             movie.over = gui.over();
             for &(id, down) in &button_events {
                 let slot = usize::from(id);
-                if !press_goes_to(topmost == Some(i), movie.held) {
+                // A movie in the manager's drag list is sent the up too (`DispatchMouseUp` 0x00512480).
+                let dragged = !down && drag_list.contains(&movie.name.as_str());
+                if !press_goes_to(topmost == Some(i), movie.held) && !dragged {
                     continue;
                 }
                 if down {
@@ -3128,9 +3191,10 @@ fn drive(
             .find(|m| m.held.iter().any(|h| *h))
             .map(cursor_of);
         let topmost = movies.0.iter().filter(live).rfind(|m| m.over).map(cursor_of);
-        // Dragging between movies (`GUI.Dragging`, StartDraggingMessage 0x0060F3D0) is not played yet: false.
+        // `GUI.Dragging` (StartDraggingMessage 0x0060F3D0 sets it, StopDragging clears it).
         let kept = std::mem::take(&mut pointer_over.cursor);
-        pointer_over.cursor = crate::input::cursor::interface_default(pointer_over.over, capture, topmost, false, kept);
+        pointer_over.cursor =
+            crate::input::cursor::interface_default(pointer_over.over, capture, topmost, t.drag.active, kept);
     }
     pointer_over.targeted_player = tree
         .0
@@ -3424,6 +3488,7 @@ fn changes_hero(message: &str) -> bool {
             | "GUICharGen.CharGenSelectGender"
             | "GUICharGen.CharGenSelectRace"
             | "GUICharGen.CharGenSelectClass"
+            | "GUICharGen.CharGenSelectSpecialization"
             | "GUICharGen.CharGenSelectBackground"
             | "GUICharGen.CharGenAssignAttribute"
             | "GUICharGen.CharGenAssignAbility"
@@ -3442,9 +3507,43 @@ fn chargen_message(
 ) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let tokens: Vec<&str> = args.split_whitespace().collect();
-    // CharGenSelectX <creature> <old> <new> <update the appearance>.
-    let chosen = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+    let select = name
+        .strip_prefix("GUICharGen.")
+        .and_then(SelectKind::from_name)
+        .map(|kind| Select::parse(kind, &tokens));
     let mut tree = tree.0.lock().unwrap();
+    // CharGenSelectGender/Race/Class/Specialization/Background `<creature> <old> <new> <update appearance>`
+    // (0x00736760, 0x00736860, 0x007369F0, 0x00736B80, 0x00736C80): the old choice's event (int 1 = 0), then the
+    // new one's (int 1 = 1), then, only where the message's update flag is set, the paper creature rebuilt and the
+    // head's first preset loaded (the sliders go back to it).
+    if let Some(select) = select {
+        let chosen = select.new;
+        match select.kind {
+            SelectKind::Gender => state.gender = chosen,
+            SelectKind::Race => {
+                state.race = chosen;
+                tree.chargen_race = chosen;
+            }
+            SelectKind::Class => {
+                state.class = chosen;
+                tree.chargen_class = chosen;
+            }
+            SelectKind::Background => {
+                state.background = chosen;
+                tree.chargen_background = chosen;
+            }
+            SelectKind::Specialization => {}
+        }
+        if select.update {
+            state.preset_at = 0;
+            appearance_sliders(state, &mut tree, install, talks);
+        }
+        drop(tree);
+        for ints in select.events() {
+            chargen_event(world, install, cache, talks, select.kind.event(), ints);
+        }
+        return true;
+    }
     match name {
         // New Game (`LoadModule single player`): the module is loaded and its start events sent (front_end below); its start
         // script plays the intro, whose end opens creation (StartCharGen). The other campaigns are not played.
@@ -3461,64 +3560,30 @@ fn chargen_message(
                 }
             }
         }
-        "GUICharGen.CharGenSelectGender" => {
-            state.gender = chosen;
-            state.preset_at = 0;
-            appearance_sliders(state, &mut tree, install, talks);
-            drop(tree);
-            chargen_event(
-                world,
-                install,
-                cache,
-                talks,
-                crate::scripting::chargen::CHARGEN_GENDER,
-                vec![chosen],
-            );
+        // The voice page's pick and audition. With the creation screen up and its paper creature made, `SetSoundSet <name>`
+        // gives the paper creature that set without making it the default (`HandleMessage_SetSoundSetMessage` 0x0060B9C0 →
+        // `ForScript_SetSoundSet(name, 0)` 0x006BD0E0), and `TestSoundSet <entry>` plays that entry of its set, forced, at
+        // probability 1.0 (0x0060BA20 → `ForScript_PlaySoundSet` 0x006B5740); anywhere else both are unhandled. The hero's
+        // own set is the script's, from CharGenSelectAppearanceAndSoundSet's event below. INFERRED: the paper creature is
+        // taken to be the hero object (the host draws the screen's figure from it), and the force flag (which skips
+        // 0x006B5740's "a voice is playing" test) is not carried to the audio.
+        "GUI.SetSoundSet" | "GUI.TestSoundSet" if tree.front_end != 1 => return false,
+        "GUI.SetSoundSet" => {
+            if let Some(set) = tokens.first() {
+                let hero = world.0.hero();
+                paragon_core::set_sound_set(&mut world.0, hero, set, false);
+            }
         }
-        "GUICharGen.CharGenSelectRace" => {
-            state.race = chosen;
-            tree.chargen_race = chosen;
-            state.preset_at = 0;
-            appearance_sliders(state, &mut tree, install, talks);
-            drop(tree);
-            chargen_event(
-                world,
-                install,
-                cache,
-                talks,
-                crate::scripting::chargen::CHARGEN_RACE,
-                vec![chosen, 1],
-            );
+        "GUI.TestSoundSet" => {
+            if let Some(entry) = tokens.first().and_then(|t| t.parse::<i32>().ok()) {
+                let creature = world.0.hero();
+                world.0.interface.sounds.push(paragon_core::SoundRequest::SoundSet {
+                    creature,
+                    entry,
+                    probability: 1.0,
+                });
+            }
         }
-        "GUICharGen.CharGenSelectClass" => {
-            state.class = chosen;
-            tree.chargen_class = chosen;
-            drop(tree);
-            chargen_event(
-                world,
-                install,
-                cache,
-                talks,
-                crate::scripting::chargen::CHARGEN_CLASS,
-                vec![chosen, 1],
-            );
-        }
-        "GUICharGen.CharGenSelectBackground" => {
-            state.background = chosen;
-            tree.chargen_background = chosen;
-            drop(tree);
-            chargen_event(
-                world,
-                install,
-                cache,
-                talks,
-                crate::scripting::chargen::CHARGEN_BACKGROUND,
-                vec![chosen, 1],
-            );
-        }
-        // The voice page's pick (the hero's set is the script's, from CharGenSelectAppearanceAndSoundSet's event below; what
-        // the engine does with this message itself, a preview, is not read).
-        "GUI.SetSoundSet" => {}
         // The page begun going forward (`CharGenStartAppearanceScene 1 <seeded>`): the head is reset (0x00739D20's
         // 0x0074BA60), so the sliders go back to the first preset's values. Coming back from a later page (0) keeps
         // them, as the movie's bHeadHasChanges does (inferred: whether 0x00739D20 tests its first argument before the
@@ -3607,6 +3672,10 @@ fn chargen_message(
                 Err(e) => warn!("front end: {e}"),
             }
         }
+        // `CharGenGoBack` (GameModeCharGen, 0x007192A0): `CharGen.GoBack` on the creation movie, if it is up.
+        "GameModeCharGen.CharGenGoBack" | "CharGenGoBackMessage" if tree.front_end == 1 => {
+            tree.invokes.push(Invoke::new("chargen", "CharGen", "GoBack"));
+        }
         // Creation's exit to the start menu: the game made again from the start (gui_saves::run_jobs).
         "GameModeController.ExitToStartMenu" | "GameModeController.ExitToStartMenuMessage" => {
             tree.to_start_menu = true;
@@ -3646,7 +3715,14 @@ fn screen_message(
         "ToggleFullScreenGUI" | "ToggleFullScreenGUIMessage" | "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
             let shared = tree;
             let mut tree = shared.0.lock().unwrap();
-            // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown).
+            // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown). A script's
+            // `SetFullScreenGUI` there is the exe's `SetGameMode(3)` request (0x0060B260 → 0x005D5E90), which the controller keeps
+            // until the mode is over (`World::mode_request_waits`); it is shown then ([`screen_keys`] sends it again). The last
+            // one asked wins (INFERRED: each request would be taken in turn, GameModeGUI::SetScreen keeping the last).
+            if tree.game_mode.is_dialog_or_cutscene() && tree.front_end == 2 && name.starts_with("SetFullScreenGUI") {
+                tree.pending_screen = Some(args.trim().to_owned());
+                return true;
+            }
             if tree.game_mode.is_dialog_or_cutscene() || tree.front_end != 2 {
                 return true;
             }
@@ -3891,6 +3967,14 @@ fn screen_message(
         "Party.HoldPositions" => {
             world.0.party_state.hold = matches!(args.trim(), "true" | "1");
         }
+        // The quickbar movie's lock and expansion (Quickbar.as: SetValue after a click on the lock, after a drag of the
+        // handle): the party's attributes, which the save keeps (`CCParty::WriteToSave` 0x006343A0).
+        "Party.QuickbarLocked" => {
+            world.0.party_state.quickbar_locked = matches!(args.trim(), "true" | "1");
+        }
+        "Party.QuickbarExpandValue" => {
+            world.0.party_state.quickbar_expand = args.trim().parse().unwrap_or(0.0);
+        }
         // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps through the
         // active party from the one selected, wrapping, and the controlled creature stays who it is (`SetSelectedChar`
         // 0x0060C830). With the record up the module is told at once: event 95, CHAR_RECORD_OPENED, object 0 the new one.
@@ -4017,9 +4101,13 @@ fn screen_message(
         "Tutorials.ConsumeTutorial" => crate::ui::tutorials::consume(world, n.first().copied().unwrap_or(0)),
         "GUIItemExamine.ShowItemExamine" => crate::ui::examine::show(&mut tree.0.lock().unwrap(), args),
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
-        // GUIInventory's SetBackpackSortMessage handler (0x00731D60) sets the party's sort (CCParty::SetBackpackSort) and
-        // refreshes the list, which the next frame's tree does from `tree.sort`.
-        "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),
+        // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60): `CCParty::SetBackpackSort` (0x00630380) sets the
+        // backpack location's sort, the party's (saved as 16299), then the views are refreshed.
+        "GUIInventory.SetBackpackSort" => {
+            let sort = n.first().copied().unwrap_or(0);
+            world.0.party_state.backpack_sort = sort;
+            tree.0.lock().unwrap().sort = sort;
+        }
         "GUIInventory.ClearNewlyAcquiredFlag" => {
             if let Some(&id) = n.first() {
                 paragon_core::clear_newly_acquired(&mut world.0, id as u32);
@@ -4239,7 +4327,31 @@ fn screen_keys(
     mut quicksave: ResMut<QuickSaveKey>,
 ) {
     use crate::input::KeyMessage;
-    let tree = tree.0.lock().unwrap();
+    let mut tree = tree.0.lock().unwrap();
+    // A screen asked for during a conversation or a cutscene is shown when the mode that held its request is over.
+    if tree.front_end == 2
+        && !tree.game_mode.is_dialog_or_cutscene()
+        && let Some(screen) = tree.pending_screen.take()
+    {
+        messages
+            .0
+            .lock()
+            .unwrap()
+            .push(format!("GUI.SetFullScreenGUI {screen}"));
+    }
+    // The creation screen's key for going back a page (`CharGenGoBackMessage`, GameModeCharGen's group): the mode's handler
+    // (0x007192A0) invokes `CharGen.GoBack` on the creation movie.
+    if tree.front_end == 1 {
+        let mut out = messages.0.lock().unwrap();
+        for m in keys.read() {
+            if let KeyMessage::Other(text) = m
+                && text.split(' ').next() == Some("CharGenGoBackMessage")
+            {
+                out.push("GameModeCharGen.CharGenGoBack".into());
+            }
+        }
+        return;
+    }
     if tree.front_end != 2 {
         return;
     }
@@ -4344,6 +4456,12 @@ fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local
     if up != *was_up {
         *was_up = up;
         t.bookback.show_contents = false;
+        // `SetShowBookBack` (0x0060B1A0): the book's scenes shown with the screen, closed when it goes.
+        if up {
+            t.bookback.book_shown();
+        } else {
+            t.bookback.book_hidden();
+        }
     }
     let map = t.up(Screen::WorldMap);
     if t.loading_map && t.loading_up && map {
@@ -4355,13 +4473,26 @@ fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local
     *was_map = map;
 }
 
-/// `GUIBookback.ShowBookContents` (0x00716A40), which bookback.gfx's frame 2 and its observer send: the pages may show. True where
-/// it was the message.
-fn book_message(message: &str, tree: &SharedTree) -> bool {
-    if message.trim() != "GUIBookback.ShowBookContents" {
-        return false;
+/// The book's messages, which bookback.gfx and bookfront.gfx send: `GUIBookback.ShowBookContents` (0x00716A40: the pages
+/// may show), `ShowBookFront` (0x007170C0), `HideBookFront` (0x00717100) and `HideBookBack` (0x00717120, at the end of
+/// the book's outro). True where it was one of them.
+fn book_message(message: &str, tree: &SharedTree, world: &ScriptWorld) -> bool {
+    let name = message.trim();
+    let name = name.strip_prefix("GUIBookback.").unwrap_or(name);
+    let mut t = tree.0.lock().unwrap();
+    match name {
+        "ShowBookContents" => t.bookback.show_contents = true,
+        "ShowBookFront" | "ShowBookFrontMessage" => {
+            let state = Some(world.0.interface.world_map.travel.state);
+            t.bookback.show_book_front(state);
+        }
+        "HideBookFront" | "HideBookFrontMessage" => t.bookback.hide_book_front(),
+        "HideBookBack" | "HideBookBackMessage" => {
+            let shown = t.book_up();
+            t.bookback.hide_book_back(shown);
+        }
+        _ => return false,
     }
-    tree.0.lock().unwrap().bookback.show_contents = true;
     true
 }
 
@@ -4578,7 +4709,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         || crate::ui::upgrade::message(message, tree, world, install, cache, talks)
         || crate::ui::army::message(message, world, install, cache, talks)
         || crate::ui::death::message(message, world)
-        || book_message(message, tree)
+        || book_message(message, tree, world)
         || crate::ui::journal::message(message, world)
         || crate::ui::saves::message(message, tree, world, install, talks, job)
         || screen_message(message, tree, world, install, cache, talks)
@@ -4589,6 +4720,19 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
     if message.starts_with("GUI.UpdateFloatyLayerStageSize ") {
         crate::ui::floaty::stage_size(&mut tree.0.lock().unwrap(), message);
         return true;
+    }
+    // `StartDragging` / `StopDragging` (DragonAgeGUISystem, 0x0060F3D0, 0x0060F5E0): `GUI.Dragging` set or cleared; the movies'
+    // side (Tooltips told, the front movie recorded and told) is done in the movie loop, where the pointer is.
+    match message.split_whitespace().next() {
+        Some("GUI.StartDragging" | "StartDragging") => {
+            tree.0.lock().unwrap().drag.start();
+            return true;
+        }
+        Some("GUI.StopDragging" | "StopDragging") => {
+            tree.0.lock().unwrap().drag.stop();
+            return true;
+        }
+        _ => {}
     }
     if chargen_message(message, chargen, tree, world, install, cache, talks) {
         // The pages read the hero's lists in the same call that asks for them (SkillsScene's list, and
@@ -4819,8 +4963,8 @@ fn actions(
 
 /// Whether a movie takes a press or a release: it is the topmost under the pointer, or it holds a button from an earlier press
 /// (the manager's capture movie, which is sent the up until none is held: `DispatchMouseDown` 0x00512340 sets it to the front,
-/// `DispatchMouseUp` 0x00512480 sends it the up). The drag list (0x005159A0) is not kept: a drop reaches the movie under the
-/// pointer in any case.
+/// `DispatchMouseUp` 0x00512480 sends it the up). The drag list (0x005159A0) is the caller's: its movies are also sent the up.
+/// (`drag_list`).
 fn press_goes_to(topmost: bool, held: [bool; 3]) -> bool {
     topmost || held.iter().any(|h| *h)
 }

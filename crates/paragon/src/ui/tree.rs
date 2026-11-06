@@ -7,9 +7,9 @@
 use std::collections::{HashMap, HashSet};
 
 pub use paragon_core::views::{
-    BookBack, ChainView, CodexGroupView, CodexView, ContainerView, ConversationView, GroupView, HeroEntry, Hud, Invoke,
-    ItemView, JournalView, Member, PaperdollView, PinView, QuestView, SaveEntry, SaveView, Slot, StoreView,
-    effect_icons, number,
+    BookBack, ChainView, CodexGroupView, CodexView, ContainerView, ConversationView, ExternalDrag, GroupView,
+    HeroEntry, Hud, Invoke, ItemView, JournalView, Member, PaperdollView, PinView, QuestView, SaveEntry, SaveView,
+    Slot, StoreView, effect_icons, number,
 };
 
 /// Which full-screen screen the engine has up (`GameModeGUI`'s full-screen id): the book's scenes.
@@ -151,7 +151,8 @@ pub struct Tree {
     /// Screens a mode's leave popped at once ([`crate::ui::gui::pop_full_screens`]), each still to be told its `FinishScene` by its
     /// movie before the movie is dropped, as every hide of a scene does (the scene's Close, `GUIScene` slot 6 0x00A55910 → `GUISystem::CloseScreen`).
     pub finishing: Vec<Screen>,
-    /// `GUIInventory.SetItemListFilter`: the category tab (0 all) and `Party.BackpackSort` (0 type, 1 name, 2 newest).
+    /// `GUIInventory.SetItemListFilter`: the category tab (0 all), and the party's `Party.BackpackSort` (0 type, 1 name, 2
+    /// newest) as the world holds it (`PartyData::backpack_sort`).
     pub category: i32,
     pub sort: i32,
     /// The loot panel's container, while one is open (the world's `OpenInventory`).
@@ -254,6 +255,10 @@ pub struct Tree {
     pub selection: Vec<u32>,
     /// The party's HoldPositions (party +0xA4), as the portraits' hold toggle shows it.
     pub hold: bool,
+    /// The party's `QuickbarLocked` and `QuickbarExpandValue`, the quickbar movie's settings, as the world holds them
+    /// (`PartyData::quickbar_locked`, `quickbar_expand`).
+    pub quickbar_locked: bool,
+    pub quickbar_expand: f32,
     pub hero: u32,
     /// The party's names (`CCParty` +0x454, +0x470, +0x48C, set by `SetHero` 0x00630240), for the name tokens.
     pub names: paragon_core::PartyNames,
@@ -280,6 +285,11 @@ pub struct Tree {
     pub journal_scene: crate::ui::journal::Scene,
     /// `GUIBookback`'s two switches ([`BookBack`]).
     pub bookback: BookBack,
+    /// The interface's external drag (`StartDragging`/`StopDragging`), `GUI.Dragging`.
+    pub drag: ExternalDrag,
+    /// A `SetFullScreenGUI` asked during a conversation or a cutscene, kept until the mode is over (the controller keeps the
+    /// `SetGameMode(3)` request it makes).
+    pub pending_screen: Option<String>,
     /// Achievements unlocked, by name (`HasAchievement`; the script world's, gui.rs).
     pub achievements: HashSet<String>,
     /// `MeetsItemPropertyCondition`'s answers (0x006ACF60) by creature, item and property, while a screen is up
@@ -517,7 +527,7 @@ impl Tree {
         }
         // The interface's own settings, as a new profile has them.
         match path {
-            "Party.QuickbarExpandValue" | "GUI.SelectedBookPage" => return Some("0".into()),
+            "GUI.SelectedBookPage" => return Some("0".into()),
             "GUI.MinimapOpen" => return Some("1".into()),
             "Area.Name" => return Some(self.area.clone()),
             // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (that it is there before
@@ -607,7 +617,8 @@ impl Tree {
             // The screen's creature, under either name.
             "GUI" if rest.first() == Some(&"SelectedChar") => self.selected_member(&rest[1..]),
             "GUI" => match rest {
-                ["GuiHighlights", _, _] | ["Dragging"] | ["DragData", ..] => Some("0".into()),
+                ["Dragging"] => Some(u8::from(self.drag.active).to_string()),
+                ["GuiHighlights", _, _] | ["DragData", ..] => Some("0".into()),
                 // The book the screens are read in, drawn behind and over them while one is up.
                 ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
                 _ => None,
@@ -1296,7 +1307,8 @@ impl Tree {
             ["BackpackMaxSize"] => Some(self.backpack.1.to_string()),
             ["SelectableMemberCount"] => Some(self.members.len().to_string()),
             ["SelectedCount"] => Some(self.selection.len().to_string()),
-            ["QuickbarLocked"] => Some("0".into()),
+            ["QuickbarLocked"] => Some(u8::from(self.quickbar_locked).to_string()),
+            ["QuickbarExpandValue"] => Some(self.quickbar_expand.to_string()),
             ["HoldPositions"] => Some(u8::from(self.hold).to_string()),
             ["PartyPickerGUIStatus"] => Some(self.picker_status.to_string()),
             ["Approval", ..] | ["Alerts", ..] | ["UberAlerts", ..] => {
@@ -1751,8 +1763,21 @@ mod tests {
     #[test]
     fn what_the_interface_wrote_is_read_back() {
         let mut t = tree();
+        assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("0"));
+        t.written.insert("GUI.SelectedBookPage".into(), "2".into());
+        assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("2"));
+    }
+
+    /// The quick bar's lock and expansion are the party's (saved with it, 16292 and 16310): the movie reads the world's
+    /// values, a new party's 0 and 0.0 as the constructor (0x0063A3C0) makes them.
+    #[test]
+    fn the_quickbars_settings_are_the_partys() {
+        let mut t = tree();
         assert_eq!(t.get("Party.QuickbarExpandValue").as_deref(), Some("0"));
-        t.written.insert("Party.QuickbarExpandValue".into(), "120".into());
-        assert_eq!(t.get("Party.QuickbarExpandValue").as_deref(), Some("120"));
+        assert_eq!(t.get("Party.QuickbarLocked").as_deref(), Some("0"));
+        t.quickbar_expand = 94.0;
+        t.quickbar_locked = true;
+        assert_eq!(t.get("Party.QuickbarExpandValue").as_deref(), Some("94"));
+        assert_eq!(t.get("Party.QuickbarLocked").as_deref(), Some("1"));
     }
 }

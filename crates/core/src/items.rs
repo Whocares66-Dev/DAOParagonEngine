@@ -206,9 +206,6 @@ pub struct ItemData {
     /// Its trade state (item +0x5C0, `StoreFlag`): 0 none, 1 bought from a store, 2 sold to one. Kept on the item, not
     /// per store, and not saved (the item writer has no field for it).
     pub trade: i32,
-    /// Where `StorePartyInventory` and `StoreFollowerInventory` took it from, for the restores (the exe's map at
-    /// party+0x434: DAOLib dev/script_commands/inventory.md). Never erased, as the exe's are not.
-    pub stored: Option<Stored>,
     /// Its Cost (+0x5A8, per unit): counted by `recalculate_cost` (0x00755430) from `base_cost`, the material, the
     /// properties and the runes, and kept as it is by a save's load.
     pub value: i32,
@@ -253,14 +250,6 @@ impl Default for PropertyVfx {
             power: 0,
         }
     }
-}
-
-/// Where a stored item was: the party's or the follower's id, and for a follower's equipment its slot and weapon set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stored {
-    pub owner: u32,
-    pub slot: i32,
-    pub set: i32,
 }
 
 /// An item's properties (ItemProperties, their powers and effect ids), the crafting recipe and the infinite flag: the lists
@@ -312,7 +301,6 @@ impl ItemData {
             heraldry: t.heraldry,
             newly_acquired: false,
             trade: 0,
-            stored: None,
             value: t.cost,
             base_cost: t.cost,
             sub_group: t.sub_group,

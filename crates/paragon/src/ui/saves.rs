@@ -165,7 +165,9 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 area: meta.area,
                 time_played: dates.elapsed(i64::from(meta.seconds_played)),
                 last_played: crate::ui::datetime::date_and_time(&dates, modified),
-                story: String::new(),
+                // The `.das.met`'s fields as the proxy's readers take them (0x006CF550): its SaveName (0x006CC1D0) and
+                // AreaName (0x006CC130) in the name, the time played formatted (0x006CC040), the story (0x006CC270).
+                story: meta.story,
                 class_id: meta.class,
                 level: meta.level,
                 screenshot: if std::fs::metadata(&picture).is_ok_and(|m| m.len() > 0) {
@@ -190,7 +192,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
 
 /// The player's characters: those of the profile and those the own saves are of, each with its newest save's details,
 /// newest first: the engine's refresh (0x006CFB60) gathers each character folder's newest save over the four kinds
-/// (0x006CEFF0) and inserts each record before the first one older (0x006CEA00, the key at the record's +0x58), the
+/// (0x006CEFF0, `SaveLoadProxy::FindNewestSaveOfKind` 0x006CDE50 once a kind, keeping the newer `*.das`) and inserts each record before the first one older (0x006CEA00, the key at the record's +0x58), the
 /// folders in their listing's order.
 fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
     let mut names: Vec<String> = Vec::new();
@@ -214,10 +216,14 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
         .map(|name| {
             let newest = saves_of(install, &name, true, talks).into_iter().next();
             let at = newest.as_ref().map_or(0, |e| e.at);
-            let row_name = |table: i32, row: i32| -> String {
-                ["Name", "NameStrRef", "NameStrID"]
-                    .into_iter()
-                    .find_map(|c| install.worksheet_cell(table, row, c).ok()?.number())
+            // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
+            // 0xB22D0123 at 16805; `ReadMetaGender` 0x006CC570, genders' (92) `Name` at 16804; `ReadMetaClass` 0x006CC300,
+            // classes' `NameStrRef` 0x3273F70D at 16803): empty where the table has no such row or cell.
+            let row_name = |table: i32, row: i32, column: &str| -> String {
+                install
+                    .worksheet_cell(table, row, column)
+                    .ok()
+                    .and_then(|c| c.number())
                     .and_then(|n| talks.string(n as u32))
                     .unwrap_or_default()
             };
@@ -241,8 +247,8 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
                 })
                 .unwrap_or_default();
             let hero = HeroEntry {
-                race: row_name(5, meta.race),
-                gender: if meta.gender == 2 { "Female" } else { "Male" }.into(),
+                race: row_name(5, meta.race, "Name"),
+                gender: row_name(92, meta.gender, "Name"),
                 // The background's name is in the column of the race's Label, as the hero list's 0x006CC6A0 reads it
                 // (table 5's Label of the .met's race, then that column of background_names, 210).
                 background: install
@@ -252,7 +258,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
                     .and_then(|c| c.number())
                     .and_then(|n| talks.string(n as u32))
                     .unwrap_or_default(),
-                class: row_name(3, meta.class),
+                class: row_name(3, meta.class, "NameStrRef"),
                 class_id: newest.as_ref().map_or(0, |e| e.class_id),
                 level: newest.as_ref().map_or(0, |e| e.level),
                 time_played: newest.as_ref().map(|e| e.time_played.clone()).unwrap_or_default(),
@@ -475,7 +481,7 @@ pub fn message(
         // The start menu's Resume and the death screen's Load last save (ResumeGame, 0x006D15E0; DAOLib SAVES.md:247): the
         // character is the running game's, else the one whose save is newest (the engine's hero list is newest first); with
         // no save of it nothing is done, even where the last played is there; else the last played (saved or loaded) where
-        // its file still is, of whatever character, else that character's newest.
+        // its file still is, of whatever character, else that character's newest (`SaveLoadProxy::FindResumePath` 0x006CC8C0).
         "SaveLoad.ResumeGame" => {
             let t = tree.0.lock().unwrap();
             let in_game = t.front_end == 2;

@@ -933,7 +933,6 @@ fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
         base_cost: 0,
         sub_group: 0,
         trade: 0,
-        stored: None,
         ability: 0,
         applied: Vec::new(),
         props: Default::default(),
@@ -1275,4 +1274,56 @@ fn the_combat_state_is_stored_raw_and_only_one_enters() {
     call(&mut w, c, 525, &[O(c), I(2)]);
     assert_eq!((state(&w), w.get(c).unwrap().creature.attack_target), (2, None));
     assert_eq!(call(&mut w, c, 526, &[O(c)]), [I(2)]);
+}
+
+/// The party's alerts for tactics slots and abilities come from the script commands that give them, as the exe's callers of
+/// the alert functions do: `SetNumTactics` (0x0066D6B9) tells of the slots gained when asked to; `AddAbility` (0x00669AB0)
+/// raises the ability banner only for an ability given with its third argument set to a creature in the pool, and refuses
+/// an item's ability (type 4) and an ability with no row.
+#[test]
+fn tactics_slots_and_abilities_tell_the_party_when_asked() {
+    use crate::AlertRequest::{TacticsSlots, UberAbility};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, 773, &[O(c), I(2), I(1)]);
+    call(&mut w, c, 773, &[O(c), I(2), I(1)]);
+    call(&mut w, c, 773, &[O(c), I(5), I(0)]);
+    call(&mut w, c, 773, &[O(c), I(3), I(1)]);
+    call(&mut w, c, 773, &[O(c), I(8), I(1)]);
+    assert_eq!(
+        crate::take_alert_requests(&mut w),
+        [
+            TacticsSlots { creature: c, gained: 2 },
+            TacticsSlots { creature: c, gained: 5 }
+        ],
+        "only a rise, only when asked: not the same count, not a shrink"
+    );
+    let hero = w.hero();
+    call_abi(&mut w, 253, &[O(hero), I(100), I(0)]);
+    assert!(
+        crate::take_alert_requests(&mut w).is_empty(),
+        "no banner without the flag"
+    );
+    call_abi(&mut w, 253, &[O(hero), I(101), I(1)]);
+    call_abi(&mut w, 253, &[O(hero), I(102), I(1)]);
+    call_abi(&mut w, 253, &[O(hero), I(103), I(1)]);
+    let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), [0.0; 3]);
+    call_abi(&mut w, 253, &[O(stranger), I(110), I(1)]);
+    let banners = crate::take_alert_requests(&mut w);
+    assert!(
+        matches!(banners[..], [UberAbility { creature, ability: 101, kind: 2, .. }] if creature == hero),
+        "{banners:?}"
+    );
+    assert_eq!(
+        call_abi(&mut w, 252, &[O(hero), I(102)]),
+        [I(0)],
+        "an item's ability is refused"
+    );
+    assert_eq!(call_abi(&mut w, 252, &[O(hero), I(103)]), [I(0)], "no row, no ability");
+    assert_eq!(
+        call_abi(&mut w, 252, &[O(stranger), I(110)]),
+        [I(1)],
+        "given outside the pool, with no banner"
+    );
 }

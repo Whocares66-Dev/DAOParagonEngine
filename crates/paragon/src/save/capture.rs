@@ -369,7 +369,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         has_quickbar: world.interface.quickbars.contains_key(&id),
         current_quickbar: world.interface.quickbars.get(&id).map_or(0, |b| b.current),
         quickbar_locked: world.interface.quickbars.get(&id).is_some_and(|b| b.locked),
-        auto_level_up: false,
+        auto_level_up: world.interface.auto_level_up.get(&id).copied().unwrap_or(0),
         module_names: String::new(),
         module_overrides: String::new(),
         appearance: SavedAppearance {
@@ -497,9 +497,10 @@ fn groups_of(world: &World) -> Vec<(i32, Vec<i32>)> {
     ids.extend(world.groups_set());
     ids.sort_unstable();
     ids.dedup();
-    // A row holds the lower groups a group is hostile to, as an original's does (group 1: [0], 2: [1], 15: [0, 2, 9]); the
-    // load takes a pair from either row (`world_from_save`), so a Paragon save of the earlier symmetric rows reads as well.
-    // Which groups have a row is inferred from saves (group 0 and the higher group of each pair a script set), not read.
+    // A row holds the lower groups a group is hostile to, as an original's does (group 1: [0], 2: [1], 15: [0, 2, 9]):
+    // `SetGroupHostility` (0x0064C060) files a pair in the row of the higher group, made at the first set of it whether hostile
+    // or not (`FindOrCreateHostilityRow` 0x0064BF00), and the load reads only that row (`World::restore_hostility`). A new
+    // matrix starts with group 0's row, empty (`AIMaster::InitHostilityTable` 0x0064BDE0).
     ids.iter()
         .map(|&a| (a, (0..a).filter(|b| world.hostile(a, *b)).collect()))
         .collect()
@@ -757,8 +758,33 @@ pub fn capture(
         picker_gui_status: world.interface.party_picker,
         hold_positions: world.party_state.hold,
         run_in_drive_mode: world.party_state.run,
-        quickbar_locked: false,
-        auto_level_default: false,
+        quickbar_locked: world.party_state.quickbar_locked,
+        auto_level_default: world.party_state.auto_level_default,
+        backpack_sort: world.party_state.backpack_sort,
+        quickbar_expand: world.party_state.quickbar_expand,
+        stored_items: world
+            .party_state
+            .stored_items
+            .iter()
+            .map(|(&item, s)| daolib_sys::save::SavedStoredItem {
+                item,
+                owner: s.owner,
+                slot: s.slot,
+                weapon_set: s.weapon_set,
+            })
+            .collect(),
+        // The backpack's items newly acquired, then the plot items' (`CCParty::WriteToSave` 0x006343A0: item +0x620 set).
+        new_items: backpack
+            .iter()
+            .chain(&plot_items)
+            .copied()
+            .filter(|&i| {
+                world
+                    .get(i)
+                    .and_then(|o| o.item.as_ref())
+                    .is_some_and(|i| i.newly_acquired)
+            })
+            .collect(),
         plots: world
             .plots_stored()
             .into_iter()
@@ -996,40 +1022,59 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
 }
 
 /// The events waiting in the world's queue as the save keeps them (`AIMaster::Save`, 0x0064A9D0): each a script event
-/// (handler id 10) due at a day and milliseconds of the world timer, as far on from it as it is from now. The queue
-/// holds the script world's events; the engine's own (plain events) have no counterpart here.
+/// (handler id 10) due at a day and milliseconds of the world timer, as far on from it as it is from now, then each pending
+/// destroy (`DestroyObject`'s plain event 0xB, from the object to itself: 0x00696A60), the objects' by id and then those
+/// of objects not in the world (`World::restored_destroys`). A destroy the handler refused (`destroy_at` never) has no
+/// event left. The engine's other plain events have no counterpart here.
 pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
-    world
-        .pending_events()
+    let mut destroys: Vec<(u32, f64)> = world
+        .ids()
         .into_iter()
-        .map(|(to, q)| {
-            let e = &q.event;
-            let (day, time) = world.timer_after((q.at - world.now).max(0.0));
-            SavedEvent {
-                kind: "ESCR".into(),
-                day,
-                time,
-                caller: e.creator,
-                target: to,
-                id: 10,
-                script: Some(SavedScriptEvent {
-                    kind: e.kind,
-                    creator: e.creator,
-                    target: e.target,
-                    script: q.script.clone().unwrap_or_default(),
-                    data: DataArrays {
-                        ints: e.ints.clone(),
-                        floats: e.floats.clone(),
-                        bools: Vec::new(),
-                        objects: e.objects.clone(),
-                        strings: e.strings.clone(),
-                        vectors: Vec::new(),
-                        quaternions: Vec::new(),
-                    },
-                }),
-            }
-        })
-        .collect()
+        .filter_map(|id| Some((id, world.get(id)?.destroy_at.filter(|at| at.is_finite())?)))
+        .collect();
+    destroys.sort_unstable_by_key(|d| d.0);
+    let mut absent: Vec<(u32, f64)> = world.restored_destroys.iter().map(|(&id, &at)| (id, at)).collect();
+    absent.sort_unstable_by_key(|d| d.0);
+    let destroy = |(id, at): (u32, f64)| {
+        let (day, time) = world.timer_after((at - world.now).max(0.0));
+        SavedEvent {
+            kind: "EBAS".into(),
+            day,
+            time,
+            caller: id,
+            target: id,
+            id: savegame::DESTROY_EVENT,
+            script: None,
+        }
+    };
+    let script = world.pending_events().into_iter().map(|(to, q)| {
+        let e = &q.event;
+        let (day, time) = world.timer_after((q.at - world.now).max(0.0));
+        SavedEvent {
+            kind: "ESCR".into(),
+            day,
+            time,
+            caller: e.creator,
+            target: to,
+            id: 10,
+            script: Some(SavedScriptEvent {
+                kind: e.kind,
+                creator: e.creator,
+                target: e.target,
+                script: q.script.clone().unwrap_or_default(),
+                data: DataArrays {
+                    ints: e.ints.clone(),
+                    floats: e.floats.clone(),
+                    bools: Vec::new(),
+                    objects: e.objects.clone(),
+                    strings: e.strings.clone(),
+                    vectors: Vec::new(),
+                    quaternions: Vec::new(),
+                },
+            }),
+        }
+    });
+    script.chain(destroys.into_iter().chain(absent).map(destroy)).collect()
 }
 
 /// Writes a save as JSON.
@@ -2001,6 +2046,128 @@ mod tests {
             savegame::apply_placeable(&mut f, bag, &placeable);
         }
         assert_eq!(fresh.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
+    }
+
+    /// The party's settings a vanilla save keeps (`CCParty::Load` 0x00637D50 reads what `WriteToSave` 0x006343A0 writes) go
+    /// into a save of Paragon's own and come back: the quick bar's lock and expansion, the backpack's sort, the auto level-up
+    /// default, a member's own auto level-up (2, forced, is not a bool), the stored items and which items are newly
+    /// acquired. Save, JSON, load, save: the same.
+    #[test]
+    fn the_partys_settings_round_trip() {
+        let item = |id: u32, resref: &str| paragon_core::SavedItem {
+            id,
+            resref: resref.into(),
+            stack: 1,
+            ..Default::default()
+        };
+        let pack = |world: &mut World| {
+            let party = world.party();
+            let mut f = paragon_core::Functions::new(world);
+            let new = paragon_core::restore_item(&mut f, party, &item(0, "gen_im_new"), paragon_core::Holding::Pack);
+            let old = paragon_core::restore_item(&mut f, party, &item(0, "gen_im_old"), paragon_core::Holding::Pack);
+            (new.unwrap(), old.unwrap())
+        };
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let hero = world.hero();
+        let (new, old) = pack(&mut world);
+        world.get_mut(new).unwrap().item.as_mut().unwrap().newly_acquired = true;
+        world.party_state.quickbar_locked = true;
+        world.party_state.quickbar_expand = 94.0;
+        world.party_state.backpack_sort = 1;
+        world.party_state.auto_level_default = true;
+        let stored = paragon_core::StoredItem {
+            owner: hero,
+            slot: 3,
+            weapon_set: 1,
+        };
+        world.party_state.stored_items.insert(old, stored);
+        world
+            .interface
+            .quickbars
+            .insert(hero, paragon_core::Quickbar::default());
+        world.interface.auto_level_up.insert(hero, 2);
+        let tree = savegame::SaveTree::default();
+        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        assert_eq!(first.party.new_items, vec![new], "only the item marked new");
+        assert_eq!(first.hero.auto_level_up, 2);
+
+        let path = std::env::temp_dir().join("paragon-capture-party-settings.json");
+        write(&first, &path).expect("write");
+        let read = read(&path).expect("read");
+        let _ = std::fs::remove_file(path);
+        let mut again = World::default();
+        let area = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut again, area);
+        let party = again.party();
+        {
+            let mut f = paragon_core::Functions::new(&mut again);
+            for (id, resref) in [(new, "gen_im_new"), (old, "gen_im_old")] {
+                paragon_core::restore_item(&mut f, party, &item(id, resref), paragon_core::Holding::Pack);
+            }
+        }
+        let hero = again.hero();
+        savegame::restore_quickbars(&mut again, hero, &read.hero);
+        savegame::restore_party_settings(&mut again, &read.party);
+        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let settings = |p: &daolib_sys::save::SavedParty| {
+            (
+                p.quickbar_locked,
+                p.quickbar_expand,
+                p.backpack_sort,
+                p.auto_level_default,
+                p.stored_items.clone(),
+                p.new_items.clone(),
+            )
+        };
+        assert_eq!(settings(&second.party), settings(&first.party));
+        assert_eq!(second.hero.auto_level_up, 2);
+    }
+
+    /// A pending destroy (`DestroyObject`'s plain event 0xB) is in the save's event queue and comes back: on its object, or,
+    /// for an object placed only after the load (an area's, under its saved id), on that object once it is added, and it
+    /// stays in a save made before then.
+    #[test]
+    fn a_pending_destroy_survives_a_save() {
+        let mut world = World::default();
+        world.set_clocks(450_280, 5_610_030, 10.0);
+        world.now = 50.0;
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let door = world.add(ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
+        world.get_mut(door).unwrap().destroy_at = Some(51.5);
+        let tree = savegame::SaveTree::default();
+        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let destroy = first
+            .events
+            .iter()
+            .find(|e| e.target == door)
+            .expect("the door's destroy");
+        assert_eq!((destroy.id, destroy.script.is_none()), (savegame::DESTROY_EVENT, true));
+
+        // A world without the door yet, as a load is before its area's objects are placed.
+        let mut again = World::default();
+        again.now = 900.0;
+        again.set_clocks(first.world_timer.0, first.world_timer.1, 10.0);
+        let area = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut again, area);
+        savegame::restore_events(&mut again, &first);
+        let kept = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        assert!(
+            kept.events
+                .iter()
+                .any(|e| e.target == door && e.id == savegame::DESTROY_EVENT)
+        );
+        let placed = again.add_as(Some(door), ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
+        assert_eq!(
+            again.get(placed).unwrap().destroy_at,
+            Some(901.5),
+            "due as far on as it was"
+        );
+        again.now = 902.0;
+        again.destroy_due();
+        assert!(again.get(door).is_none());
     }
 
     /// A trap found (+0x5EC) is saved and given back by a load.

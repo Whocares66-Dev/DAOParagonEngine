@@ -1593,7 +1593,7 @@ extern "C"
         uint8_t has_quickbar;      // a CPS1: the party's per-member data, with the quick bars
         int32_t current_quickbar;  // SavegameCurentQbar (16317), 0 where absent
         uint8_t quickbar_locked;   // SavegameLockQbar (16318)
-        uint8_t auto_level_up;
+        uint8_t auto_level_up;     // SavegameAutoLevelUp (16329), a signed byte: 0 off, 1 on, 2 forced (0x0062C3D0)
         const char *module_names;     // the party creature's module list (16339), "" where absent
         const char *module_overrides; // its override list (16340)
         int32_t has_appearance_type, appearance_type;
@@ -1884,6 +1884,12 @@ extern "C"
         uint32_t desc_strref; /* 0xFFFFFFFF: none */
     } dl_sv_approval;
 
+    // A PTIT (16288): an item the party took from a member or from its backpack, and where it goes back (CCParty +0x434).
+    typedef struct dl_sv_stored_item
+    {
+        uint32_t item, owner, slot, weapon_set;
+    } dl_sv_stored_item;
+
     typedef struct dl_sv_party
     {
         uint32_t id;
@@ -1908,6 +1914,14 @@ extern "C"
         uint32_t seen_line_count;
         const char *const *unread_codex; // SavegameJournalUnreadCodexList (16521) of the plot manager's PLMR
         uint32_t unread_codex_count;
+        // CCParty::Load 0x00637D50: the backpack's sort (16299, 0 where absent), the quick bar's expansion (16310, 0.0
+        // where absent), the stored items (16288) and the ids of the newly acquired items (16290).
+        int32_t backpack_sort;
+        float quickbar_expand;
+        const dl_sv_stored_item *stored_items;
+        uint32_t stored_item_count;
+        const uint32_t *new_items;
+        uint32_t new_item_count;
     } dl_sv_party;
 
     typedef struct dl_sv_event
@@ -1937,6 +1951,7 @@ extern "C"
         uint32_t last_object_id; // the last id of the world database's group 0
         const dl_sv_event *events;
         uint32_t event_count;
+        int32_t save_version; // SaveVersionInternal (16771), which a load needs at 0 or more (0x00645510)
     } dl_sv_top;
 
     // The save in a .das's bytes (core's savegame::Read); null if they are not a save with a hero, with the
@@ -1956,6 +1971,9 @@ extern "C"
         char area[256];
         char character[128];
         char name[128];
+        // The journal's story so far (16511, `SaveLoadProxy::ReadMetaStoryText` 0x006CC270), read only: a write leaves the
+        // file's.
+        char story[8192];
     } dl_save_meta;
 
     int dl_save_meta_parse(const uint8_t *data, size_t len, dl_save_meta *out);

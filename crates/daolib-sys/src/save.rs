@@ -564,6 +564,21 @@ mod sys {
         pub seen_line_count: u32,
         pub unread_codex: *const *const c_char,
         pub unread_codex_count: u32,
+        pub backpack_sort: i32,
+        pub quickbar_expand: f32,
+        pub stored_items: *const dl_sv_stored_item,
+        pub stored_item_count: u32,
+        pub new_items: *const u32,
+        pub new_item_count: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct dl_sv_stored_item {
+        pub item: u32,
+        pub owner: u32,
+        pub slot: u32,
+        pub weapon_set: u32,
     }
 
     #[repr(C)]
@@ -597,6 +612,7 @@ mod sys {
         pub last_object_id: u32,
         pub events: *const dl_sv_event,
         pub event_count: u32,
+        pub save_version: i32,
     }
 
     #[repr(C)]
@@ -610,6 +626,7 @@ mod sys {
         pub area: [c_char; 256],
         pub character: [c_char; 128],
         pub name: [c_char; 128],
+        pub story: [c_char; 8192],
     }
 
     /// A save written (`dl_save_write`): opaque.
@@ -956,7 +973,11 @@ pub struct SavedCreature {
     pub current_quickbar: i32,
     #[serde(default)]
     pub quickbar_locked: bool,
-    pub auto_level_up: bool,
+    /// Its auto level-up (SavegameAutoLevelUp 16329, party data +0x30, read as a signed byte by `LoadQuickbars` 0x0062C3D0):
+    /// 0 off, 1 on, 2 forced (the scripts' value for a follower who levels itself). A save of Paragon's older JSON kept a
+    /// bool, always false.
+    #[serde(deserialize_with = "state_or_bool")]
+    pub auto_level_up: i32,
     /// The hero's module history (the party creature's 16339 and 16340, writers `GetModuleListWithCurrent` 0x0062A3B0 and
     /// `GetModuleOverrideListWithCurrent` 0x0062A560): ";"-ended names, "" where the creature has none. An imported hero
     /// brings the modules it has played; a write adds the current one to the first.
@@ -1242,14 +1263,40 @@ pub struct SavedParty {
     pub picker_gui_status: i32,
     pub hold_positions: bool,
     pub run_in_drive_mode: bool,
+    /// The party's QuickbarLocked (16292) and AutoLevelDefault (16291), which `CCParty::Load` (0x00637D50) takes as true only
+    /// for the byte 1.
     pub quickbar_locked: bool,
     pub auto_level_default: bool,
+    /// The backpack's sort (SavegamePartyBackpackSort 16299: 0 by type, 1 by name, 2 newest first), 0 where absent.
+    #[serde(default)]
+    pub backpack_sort: i32,
+    /// The quick bar's expansion (SavegameQbarExpansionValue 16310, the party's QuickbarExpandValue): the pixels its handle is
+    /// dragged past the 14 slots, 0 where absent.
+    #[serde(default)]
+    pub quickbar_expand: f32,
+    /// The stored items (SavegamePartyItemStorageList 16288, CCParty +0x434), by item id.
+    #[serde(default)]
+    pub stored_items: Vec<SavedStoredItem>,
+    /// The ids of the items newly acquired (SavegamePartyNewItemList 16290: the backpack's and the plot items' with item
+    /// +0x620 set, `CCParty::WriteToSave` 0x006343A0).
+    #[serde(default)]
+    pub new_items: Vec<u32>,
     pub plots: Vec<SavedPlot>,
     pub seen_lines: Vec<u32>,
     /// The journal's unread codex entries (SavegameJournalUnreadCodexList 16521, PLMR field 0x4089), as the plot manager
     /// writes them (0x0075CE00): wide strings, kept as the save has them.
     #[serde(default)]
     pub unread_codex: Vec<String>,
+}
+
+/// An item the party took from a member or from its backpack (`StoreFollowerInventory`, `StorePartyInventory`) and where it
+/// goes back: a `PTIT` of 16288 (item 16284, owner 16285, slot 16286, weapon set 16287).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedStoredItem {
+    pub item: u32,
+    pub owner: u32,
+    pub slot: u32,
+    pub weapon_set: u32,
 }
 
 /// A journal entry (`QEST`).
@@ -1587,7 +1634,7 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         has_quickbar: c.has_quickbar != 0,
         current_quickbar: c.current_quickbar,
         quickbar_locked: c.quickbar_locked != 0,
-        auto_level_up: c.auto_level_up != 0,
+        auto_level_up: i32::from(c.auto_level_up as i8),
         module_names: cs(c.module_names),
         module_overrides: cs(c.module_overrides),
         appearance: SavedAppearance {
@@ -1854,10 +1901,23 @@ fn party(p: &sys::dl_sv_party) -> SavedParty {
             .map(|a| (a.id, a.desc_strref))
             .collect(),
         picker_gui_status: p.picker_gui_status,
-        hold_positions: p.hold_positions != 0,
-        run_in_drive_mode: p.run_in_drive_mode != 0,
-        quickbar_locked: p.quickbar_locked != 0,
-        auto_level_default: p.auto_level_default != 0,
+        // The byte 1 alone is true (`CCParty::Load` 0x00637D50: `cmp al,1; sete`).
+        hold_positions: p.hold_positions == 1,
+        run_in_drive_mode: p.run_in_drive_mode == 1,
+        quickbar_locked: p.quickbar_locked == 1,
+        auto_level_default: p.auto_level_default == 1,
+        backpack_sort: p.backpack_sort,
+        quickbar_expand: p.quickbar_expand,
+        stored_items: list(p.stored_items, p.stored_item_count)
+            .iter()
+            .map(|s| SavedStoredItem {
+                item: s.item,
+                owner: s.owner,
+                slot: s.slot,
+                weapon_set: s.weapon_set,
+            })
+            .collect(),
+        new_items: list(p.new_items, p.new_item_count).to_vec(),
         plots: list(p.plots, p.plot_count)
             .iter()
             .map(|e| SavedPlot {
@@ -1913,6 +1973,10 @@ pub struct Meta {
     pub gender: i32,
     pub race: i32,
     pub background: i32,
+    /// The journal's story so far (SavegameMetaStoryText 16511), which the load screen shows beside the save; a write
+    /// leaves the file's.
+    #[serde(default)]
+    pub story: String,
 }
 
 impl Meta {
@@ -1932,6 +1996,7 @@ impl Meta {
             background: m.background,
             character: cs(m.character.as_ptr()),
             name: cs(m.name.as_ptr()),
+            story: cs(m.story.as_ptr()),
         })
     }
 }
@@ -1950,8 +2015,11 @@ pub struct Save {
     pub party: SavedParty,
     /// The seconds played (SavegamePlayerTimePlayed).
     pub seconds_played: i32,
-    /// The build that wrote the save (SavegameVersion).
+    /// The build that wrote the save (SavegameVersion's BuildNumber 16770) and its SaveVersionInternal (16771), which a load
+    /// checks (`SaveGame::IsSupportedVersion` 0x00645510: [`Save::supported`]); 0 for a save of Paragon's own.
     pub build: i32,
+    #[serde(default)]
+    pub save_version: i32,
     /// The tags of the areas the save keeps.
     pub area_tags: Vec<String>,
     /// The world timer (SavegameWorldTimer): the day and the milliseconds into it.
@@ -1985,12 +2053,21 @@ impl Save {
             party,
             seconds_played,
             build: 0,
+            save_version: 0,
             area_tags,
             world_timer: (0, 0),
             events: Vec::new(),
             next_effect_id: 0,
             last_object_id,
         }
+    }
+
+    /// Whether the engine's load takes the save (`SaveGame::Read` 0x00645650 asks `SaveGame::IsSupportedVersion` 0x00645510,
+    /// DAOLib dev/SAVES.md, "What a load refuses"): its SaveVersionInternal at 0 or more and its BuildNumber at 8183 or
+    /// more (the byte at 0xC347A8 that would waive the build's test is never set).
+    pub fn supported(&self) -> bool {
+        const FIRST_BUILD: i32 = 8183;
+        self.save_version >= 0 && self.build >= FIRST_BUILD
     }
 
     /// A save's `.das` file.
@@ -2010,6 +2087,7 @@ impl Save {
         Ok(Self {
             seconds_played: top.seconds_played,
             build: top.build,
+            save_version: top.save_version,
             world_timer: (top.world_day, top.world_time),
             next_effect_id: top.next_effect_id,
             last_object_id: top.last_object_id,
@@ -2046,13 +2124,16 @@ pub fn slot_folder(characters: &Path, character: &str, slot: &str) -> std::path:
     characters.join(character).join("Saves").join(slot)
 }
 
-/// The `.das` of a slot's folder (its name is the save's, `savegame` for an autosave).
+/// The `.das` of a slot's folder (its name is the save's, `savegame` for an autosave), as `SaveGame::FindSave` (0x00645E00)
+/// takes it: the first `*.das` the folder lists, and none where that one is a folder or empty (the listing's front alone
+/// is tested, not the next).
 pub fn slot_file(folder: &Path) -> Option<std::path::PathBuf> {
     std::fs::read_dir(folder)
         .ok()?
         .filter_map(|e| e.ok())
+        .find(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("das")))
+        .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
         .map(|e| e.path())
-        .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("das")))
 }
 
 /// The folders a profile keeps its characters in, `Documents\BioWare\Dragon Age\Characters`, found as

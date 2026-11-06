@@ -194,8 +194,10 @@ impl Alerts {
     /// `PartyAlerts::HideUberAlert` (0x00629E50; `Party.HideUberAlert` through `CCParty::HandleMessage_HideUberAlertMessage`
     /// 0x0062F240): the head banner taken off and `UberAlerts` notified; a quest's (type 1) leaves the small alert in its
     /// place, `AddJournalAlert(QuestResRef, QuestName, completed = the plot in CompletedPlots, wasUber = 1)` (0x00629F0C to
-    /// 0x00629F5A); a codex entry's (type 2) `AddCodexAlert(QuestResRef, 1)`. Type 7 (an ability's, `AddAbilityAlert`) raises
-    /// its own there; Paragon makes no banner of that yet.
+    /// 0x00629F5A); a codex entry's (type 2) `AddCodexAlert(QuestResRef, 1)`. Type 7 (an ability's) leaves the small alert too,
+    /// `AddAbilityAlert(creature, ability, 1)` (0x00629DC0, at 0x00629EEE), from the banner's creature and ability (its
+    /// `IntegerArg`); the record was found when the banner was made, so it is taken as present (inferred: the record's +0x68,
+    /// which the alert then shows, is the ability's id).
     pub fn hide_uber(&mut self, mode: GameMode, completed: impl Fn(&str) -> bool) {
         let Some(head) = self.uber.pop_front() else { return };
         if head.kind == ALERT_QUEST {
@@ -203,6 +205,8 @@ impl Alerts {
             self.journal_alert(mode, &head.quest_resref, &head.quest_name, done, true);
         } else if head.kind == ALERT_CODEX {
             self.codex_alert(mode, &head.quest_resref, true);
+        } else if head.kind == ALERT_ABILITY {
+            self.ability(head.object, Some(head.amount), true);
         }
         self.notify_uber();
     }
@@ -646,6 +650,18 @@ mod tests {
         alerts.money(GameMode::Explore, 7);
         let money: Vec<_> = alerts.list.iter().filter(|a| a.kind == ALERT_MONEY).collect();
         assert_eq!((money.len(), money[0].amount, money[0].new), (1, 7, true));
+    }
+
+    /// An ability banner ends in the one small ability alert, as a quest's does (`HideUberAlert` 0x00629E50 case 7 calls
+    /// `AddAbilityAlert(creature, ability, 1)`).
+    #[test]
+    fn an_ability_banner_ends_in_the_small_ability_alert() {
+        let mut alerts = Alerts::default();
+        alerts.uber_ability(3, 101, Some("p"), "Name", "icon");
+        alerts.hide_uber(GameMode::Explore, |_| false);
+        assert!(alerts.uber.is_empty());
+        let a = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
+        assert_eq!((a.object, a.amount, a.was_uber), (3, 101, true));
     }
 
     /// One alert of a type at a time: a second tactics slot, offer or connection-lost notice makes none (0x00629870,

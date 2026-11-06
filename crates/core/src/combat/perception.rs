@@ -1387,6 +1387,8 @@ mod tests {
     impl crate::world::game::Data for Tables {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
+                // AddAbility asks abi_base for the ability's row (0x00669AB0).
+                (1, "AbilityType", 100_052) => Some(1),
                 (112, "Range", 1..=4) => Some([60, 72, 85, 100][row as usize - 1]),
                 (112, "DetectLevel", 1..=4) => Some([-2, 0, 2, 10_000][row as usize - 1]),
                 (112, "Stealth", 1..=4) => Some(i32::from(row == 4)),

@@ -43,7 +43,7 @@
 //! 0x007613A0 as "a backpack item of that tag"; the controller's +0x20 == 1 taken as the tactical view and the slot
 //! 0x48 as the middle button's grab being under way (camera.rs); the hit list's topmost movie taken as the last of the
 //! movies drawn that the pointer is over (`over`, ui/gui.rs), the capture as one holding a button; the interface's
-//! `GUI.Dragging` (hand2) never set, the engine's external drag (StartDraggingMessage 0x0060F3D0) not being played.
+//! `GUI.Dragging` (hand2) set from the interface's external drag (StartDraggingMessage 0x0060F3D0, ui/gui.rs).
 
 use crate::input::controls::{KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, UnderCursor};
 use crate::scripting::ScriptWorld;

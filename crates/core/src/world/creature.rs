@@ -430,6 +430,29 @@ impl Functions<'_> {
             .collect()
     }
 
+    /// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record
+    /// (`GuiAbilityRecords::Find` 0x0062C730: here an abi_base row) exists and its GUIType (+0x1B8) is not 12; the record's
+    /// name (+0x1C8, `Name`) and icon (+0xD0, `Icon`) go with it. Inferred: the record is an abi_base row (its column
+    /// names are the table's; the record's reader 0x0062C730 was read only for the prerequisites).
+    fn alert_ability_given(&mut self, creature: u32, ability: i32, kind: i32) {
+        let Some(d) = self.data else { return };
+        if d.m2da_int(1, "AbilityType", ability, "").is_none() || d.m2da_int(1, "GUIType", ability, "") == Some(12) {
+            return;
+        }
+        let name = d.m2da_int(1, "Name", ability, "").unwrap_or(0);
+        let icon = d.m2da_string(1, "Icon", ability, "").unwrap_or_default();
+        self.world
+            .interface
+            .alert_requests
+            .push(crate::AlertRequest::UberAbility {
+                creature,
+                ability,
+                kind,
+                name,
+                icon,
+            });
+    }
+
     /// An object-state function by its number (one `arity` lists).
     pub(crate) fn creature_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let only_creatures = CREATURE_ONLY.contains(&command);
@@ -699,10 +722,23 @@ impl Functions<'_> {
                 m.push(Value::Int(on.into()));
             }
             253 => {
+                // AddAbility (0x00669AB0, case 253; ClientScriptCommand::ADDABILITY, the same body, call 0x006D91BD): a creature, an
+                // ability above 0 with an abi_base row (`CRules::GetInt(1, ability, AbilityType)`), and not type 4, an item's
+                // ability (refused silently); with no tables at hand the row is not asked for (as RemoveAbility).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
-                m.pop_int()?;
+                let uber = m.pop_int()? != 0;
+                let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
+                let allowed = ability > 0 && !matches!(kind, Some(None) | Some(Some(4)));
+                if !allowed || !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+                    return Ok(());
+                }
                 let added = self.world.get_mut(o).is_some_and(|c| c.abilities.insert(ability));
+                // The third argument set and the creature in the party's pool (`CCParty::IsInPartyPool`):
+                // `Notifications::AddUberAbilityAlert(creature, type, ability)` (0x006291C0), the banner of an ability given.
+                if uber && crate::party::in_pool(self.world, o) {
+                    self.alert_ability_given(o, ability, kind.flatten().unwrap_or(0));
+                }
                 // Its passive on the creature's properties (properties.rs).
                 self.sync_passives(o);
                 // The command native 0x00669AB0 calls AddAbility (0x0071EAC0, at 0x00669BCB), which works the party's
@@ -999,6 +1035,20 @@ mod tests {
     use crate::vm::value::Value;
     use crate::vm::value::Value::{Int as I, Object as O};
     use crate::world::{ObjectType, World};
+
+    /// A save's group matrix is the whole matrix after a load (`GroupHostility::Load` 0x0064C310 clears it first): a pair
+    /// is hostile where the higher group's row lists the lower (`AIMaster::IsCreatureHostileToGroup` 0x0064B9E0), whether
+    /// or not the lower group has a row; a lower row's listing of a higher group is never consulted; and what the world
+    /// held before, the new matrix's two pairs included, is gone.
+    #[test]
+    fn a_loaded_group_matrix_is_the_saves_rows() {
+        let mut w = World::default();
+        w.set_hostile(3, 5, true);
+        w.restore_hostility(&[(0, vec![9]), (28, vec![0, 22, 27])]);
+        assert!(w.hostile(28, 0) && w.hostile(22, 28) && w.hostile(27, 28));
+        assert!(!w.hostile(0, 9), "listed only in the lower group's row");
+        assert!(!w.hostile(3, 5) && !w.hostile(0, 1) && !w.hostile(1, 2));
+    }
 
     #[test]
     fn a_modal_ability_switched_on_and_off() {

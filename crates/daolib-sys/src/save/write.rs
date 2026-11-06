@@ -335,7 +335,7 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     o.has_quickbar = u8::from(c.has_quickbar);
     o.current_quickbar = c.current_quickbar;
     o.quickbar_locked = u8::from(c.quickbar_locked);
-    o.auto_level_up = u8::from(c.auto_level_up);
+    o.auto_level_up = c.auto_level_up as i8 as u8;
     o.module_names = a.s(&c.module_names);
     o.module_overrides = a.s(&c.module_overrides);
     let app = &c.appearance;
@@ -687,6 +687,20 @@ fn party(a: &mut Arena, p: &super::SavedParty) -> sys::dl_sv_party {
     (o.plots, o.plot_count) = a.v(list);
     (o.seen_lines, o.seen_line_count) = a.v(p.seen_lines.clone());
     (o.unread_codex, o.unread_codex_count) = a.strs(&p.unread_codex);
+    o.backpack_sort = p.backpack_sort;
+    o.quickbar_expand = p.quickbar_expand;
+    let list = p
+        .stored_items
+        .iter()
+        .map(|s| sys::dl_sv_stored_item {
+            item: s.item,
+            owner: s.owner,
+            slot: s.slot,
+            weapon_set: s.weapon_set,
+        })
+        .collect();
+    (o.stored_items, o.stored_item_count) = a.v(list);
+    (o.new_items, o.new_item_count) = a.v(p.new_items.clone());
     o
 }
 
