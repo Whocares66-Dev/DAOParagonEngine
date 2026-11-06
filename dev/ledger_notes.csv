@@ -8456,9 +8456,11 @@ gog,decision,note
 0x0070b4b0,not-needed,the engine class registry: Rust types need none
 0x0070b4f0,not-needed,"World::RaycastHit::operator=: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0070b950,replaced,movement/steer.rs stop_if_no_input on unpause (steer.rs cites it)
+0x0070b9b0,replaced,"GameModeExplore::HandleMessage_FocusCameraOnObject: CameraControllerBase::SetTarget(id) on the explore controller; camera/explore.rs CameraTarget::Switched (sent by follow.rs when control moves, as 0x00637220 sends the message)."
 0x0070b9e0,not-needed,"GameModeExplore::HandleMessage_SelectNextCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070bc90,not-needed,SelectPartyMemberIndexMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0070bd00,not-needed,SelectPartyMemberIndexMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0070c020,replaced,GameModeExplore::UpdatePartyFollowers: only CCParty::RefreshMembers (the party's GUI side); the app's interface tree is rebuilt from the world each frame (ui/tree.rs).
 0x0070c180,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0070c1f0,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0070c260,not-needed,SetQuickslotMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -14429,5 +14431,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0070c020,replaced,"GameModeExplore::UpdatePartyFollowers: only CCParty::RefreshMembers (the party's GUI side); the app's interface tree is rebuilt from the world each frame (ui/tree.rs)."
-0x0070b9b0,replaced,"GameModeExplore::HandleMessage_FocusCameraOnObject: CameraControllerBase::SetTarget(id) on the explore controller; camera/explore.rs CameraTarget::Switched (sent by follow.rs when control moves, as 0x00637220 sends the message)."
