@@ -7,9 +7,10 @@
 //! Creatures flag a creature's body capsules carry (DAOLib dev/COLLISION.md section 1, dev/COMBAT.md), and each
 //! shape's object is given a target of 0.05 (0x00C038E8). Each object's alpha (its +0x194, the last given its model)
 //! then moves toward its target at 5 a second (0x00C038EC) and is written to the object (+0x190, 0x00695060), whose
-//! model takes it as its opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. Inferred: the
-//! step is the manager's (at most 0.15 s, as the pull-in's), and only creatures are met (a placeable's .phy shapes
-//! carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting/death.rs's `fade_part`):
+//! model takes it as its opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. The step is
+//! the rig's: `CameraRig::Update` 0x006C4C60 passes `FadeNearbyObjects` its dt capped at the manager's step (0.15 s),
+//! the game-mode controller's, which a pause does not stop (the frame's clock, as the explore camera's), so the fade goes
+//! on in a pause. Inferred: only creatures are met (a placeable's .phy shapes carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting/death.rs's `fade_part`):
 //! mml_fOpacityMultiplier on the character materials, blended.
 
 use super::Scene;
@@ -68,7 +69,7 @@ fn within(shape: &daolib_sys::PhysicsShape, at: Affine3A, point: Vec3, reach: f3
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fade_near(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     game: Res<crate::camera::GameCamera>,
     install: Res<crate::world::level::Install>,
     scene: Scene,
