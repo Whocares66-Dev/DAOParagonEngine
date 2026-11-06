@@ -97,7 +97,8 @@ pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
 
 /// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690) and the interface's
 /// (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0, reached from `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30) alike: on the creature's
-/// current bar, `slot` (-1 the first free) holds `ability`, used from the item of `tag` in its backpack (empty: none).
+/// current bar, `slot` (-1 the first free: `CreatureAbilities::NextFreeQuickslot` 0x0062AD80, the smallest slot at or above
+/// the start that the bar does not hold) holds `ability`, used from the item of `tag` in its backpack (empty: none).
 pub fn set_quickslot(
     world: &mut crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
@@ -168,6 +169,16 @@ fn party_quickbar(world: &mut crate::world::World, o: u32) -> Option<&mut Quickb
         return None;
     }
     Some(world.interface.quickbars.entry(o).or_default())
+}
+
+/// `CreatureAbilities::RemoveQuickslotsFor` (0x0062BFA0), which `PartyData::RemoveAbility` (0x0062CF60) runs for an ability lost: in
+/// the creature's CURRENT bar (+0x1B0) only, each slot whose instance is `ability` (and, given a tag, an item ability of that tag)
+/// is emptied. A creature without party data has no bars to clear.
+pub fn remove_quickslots_for(world: &mut crate::world::World, o: u32, ability: i32, tag: Option<&str>) {
+    let Some(bar) = party_quickbar(world, o) else { return };
+    let current = bar.current;
+    bar.slots
+        .retain(|&(b, _), s| b != current || s.ability != ability || tag.is_some_and(|t| s.tag != t));
 }
 
 /// The bars and the slots in each (party data +0x14C + 20 x bar, `jge 5`; a slot above 49 refused).

@@ -433,7 +433,8 @@ impl Functions<'_> {
     /// flag (+0x650) is set gives ONE copy of size `n`, not clamped to the base item's StackSize and not chunked, the
     /// original left untouched; otherwise only for 0 < n < the stack a copy is made and the original's stack lowered by
     /// `n`, else None (the caller takes the whole item). The copy (0x007589D0) keeps the tag, names, droppable and
-    /// stealable, base item, material, value, trade state, script variables, abilities, property lists and the infinite
+    /// stealable, base item, material, value, trade state, script variables (`ScriptVarTable::CopyFrom` 0x00705760: every typed
+    /// variable of the original set on the copy, which the cloned [`Locals`](crate::world::Locals) does), abilities, property lists and the infinite
     /// flag (the buy clears it), but not the wearer or the made-ammunition flag. The copy is put where the original is,
     /// silently, for the caller to move on.
     pub(crate) fn split_off(&mut self, item: u32, n: i32) -> Option<u32> {

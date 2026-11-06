@@ -1143,3 +1143,29 @@ fn a_failed_or_cleared_move_and_any_turn_drop_the_walk_but_an_arrival_does_not()
         assert_eq!(w.walk_drops == [c], drops, "kind {kind} status {status}");
     }
 }
+
+/// Losing an ability takes its queued uses out of the creature's queue (`RemoveQueuedAbilityCommands` 0x0071E0D0, run by
+/// `RemoveAbility`), and only those: other abilities' uses and other commands wait on.
+#[test]
+fn losing_an_ability_drops_its_queued_uses_and_nothing_else() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let queue = |w: &mut World, kind: i32, ability: i32| {
+        w.add_command(
+            c,
+            CommandData {
+                kind,
+                ints: vec![ability],
+                ..CommandData::default()
+            },
+        );
+    };
+    queue(&mut w, USE_ABILITY, 7);
+    queue(&mut w, USE_ABILITY, 9);
+    queue(&mut w, WAIT, 7);
+    queue(&mut w, USE_ABILITY, 7);
+    let dropped = w.remove_queued_ability_commands(c, 7);
+    assert_eq!(dropped.len(), 2);
+    let left: Vec<(i32, i32)> = w.get(c).unwrap().commands.iter().map(|q| (q.kind, q.ints[0])).collect();
+    assert_eq!(left, [(USE_ABILITY, 9), (WAIT, 7)]);
+}

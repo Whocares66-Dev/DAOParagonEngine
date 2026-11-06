@@ -92,19 +92,22 @@ pub fn actors_collide(group_a: i16, group_b: i16) -> bool {
     TABLE.iter().any(|&g| group_a == g || group_b == g) && group_a != 3 && group_b != 3
 }
 
-/// What the move update's search block (`if (bVar9)`, 0x007A9250) does on an update that searches: `first_call` is the block's
-/// first call (a search under way asks again with flag 4 and flag 3 cleared, so it only cancels the path), `chosen` flag 3
-/// (the goal chosen this update), `repath` state 2. With either of the last two the block stops the walker and files the
-/// 200 ms settling (0x007A92A1), and restarts the standing count (`int 1 = 0; flag 8 = 1`) unless the state is 2 (0x007A9250);
-/// a search made by the path's end alone (flag 0 clear or flag 4) does neither.
+/// What the move update's search block (`if (bVar9)`, 0x007A9240) does on an update that searches: `chosen` is flag 3 (the
+/// goal chosen this update), `repath` state 2. With either the block runs whether or not a search is under way (flag 4): a
+/// new search from call 1 (`MovementPath::Free` 0x00A625B0, `Reset` 0x00A62890), the walker stopped
+/// (`CCCreature::StopMovement(!flag 0)` 0x006A9430) and, with `s_reactToBlockersInCombat` (1), the 200 ms settling filed
+/// (0x007A92A1); the standing count restarts (`int 1 = 0; flag 8 = 1`) unless the state is 2 (0x007A924C). A search under
+/// way asked again without either (flag 4), or one made by the path's end alone, only cancels the path
+/// (`MovementPath::Cancel` 0x00A62960) and does neither.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SearchBlock {
+    /// A new search from call 1, with the stop and the settling.
     pub settles: bool,
     pub restarts: bool,
 }
 
-pub fn search_block(first_call: bool, chosen: bool, repath: bool) -> SearchBlock {
-    let runs = first_call && (chosen || repath);
+pub fn search_block(chosen: bool, repath: bool) -> SearchBlock {
+    let runs = chosen || repath;
     SearchBlock {
         settles: runs,
         restarts: runs && !repath,
@@ -305,13 +308,13 @@ mod tests {
     /// MoveUpdate 0x007A9130: the search block's settling and count restart (see [`search_block`]).
     #[test]
     fn a_search_by_the_path_end_alone_neither_settles_nor_restarts_the_count() {
-        // Flag 3: both. State 2: the settling, the count kept. The path's end alone, or a search under way: neither.
+        // Flag 3: both, a search under way or not (a target that keeps moving restarts the search each update, 0x007A9240).
+        // State 2: the settling, the count kept. The path's end alone, or a search under way asked again: neither.
         let block = |settles, restarts| SearchBlock { settles, restarts };
-        assert_eq!(search_block(true, true, false), block(true, true));
-        assert_eq!(search_block(true, false, true), block(true, false));
-        assert_eq!(search_block(true, true, true), block(true, false));
-        assert_eq!(search_block(true, false, false), block(false, false));
-        assert_eq!(search_block(false, true, false), block(false, false));
+        assert_eq!(search_block(true, false), block(true, true));
+        assert_eq!(search_block(false, true), block(true, false));
+        assert_eq!(search_block(true, true), block(true, false));
+        assert_eq!(search_block(false, false), block(false, false));
     }
 
     /// A corpse is placed plainly (ApplyRootMotion 0x006A3150, +0x420 set): the clip's x and y, the ground's z, never a z

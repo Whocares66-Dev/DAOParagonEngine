@@ -1194,6 +1194,20 @@ impl World {
         }
     }
 
+    /// `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0), run by dialogue mode's enter (0x0068FE40): every object of the
+    /// area has the visuals of its type 2 effects stopped (`StopEffectVisualsMatching` with the matcher `TypeIs 2`), as the
+    /// death effect stops a creature's crust: marked stopped, so the host draws nothing of them. The exe's list is the area's
+    /// +0x690 and takes the objects whose slot 0x94 answers true (INFERRED, #169: which they are; an object with no effects
+    /// has nothing to stop, so every object of the area is asked here), in the module's current area (taken as the controlled
+    /// creature's, `controlled_area`).
+    pub(crate) fn stop_type_2_visuals_in_area(&mut self, area: u32) {
+        for o in self.objects.values_mut().filter(|o| o.area == area) {
+            for e in o.effects.iter_mut().filter(|e| e.kind == 2) {
+                e.visual_stopped = true;
+            }
+        }
+    }
+
     /// Dialogue mode left (Leave 0x006910D0 -> ReactivateHostiles 0x0068F7A0): every listed object that still exists is
     /// activated, dead or not, hostile or not, and the list emptied.
     pub(crate) fn reactivate_hostiles(&mut self) {

@@ -364,9 +364,13 @@ pub struct SaveJob {
     delete: Option<String>,
     /// An own save of the original's format, by its load name (`own:<hero>/<slot>`).
     delete_das: Option<String>,
+    /// The "Click" a `LoadGameMessage` plays (0x006D1E60), once the gate let it through.
+    click: bool,
 }
 
-/// `SaveLoad.SelectHero <index>`: the hero list's entry becomes the chosen character. The engine
+/// `SaveLoad.SelectHero <index>`: the hero list's entry becomes the chosen character (`HandleMessage_SelectHeroMessage`
+/// 0x006D1790: an index inside the list copies the entry's name and folder into CurrentHero and the save folder, then the
+/// saves are listed again). The engine
 /// delivers a movie's `SendMessage` synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md), as Paragon's
 /// hooks do now (`gui::dispatch`), and
 /// saveload's `ConfirmHero` plays the Load scene straight after its send, whose `PlayerName_mc` reads
@@ -395,6 +399,7 @@ pub fn message(
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     match name {
         // 1 saves, 2 loads (the load screen keeps a character chosen; a save is of the one played).
+        // `SaveLoadProxy::HandleMessage_SetSaveLoadModeMessage` 0x006D1C40 sets the mode (SetMode).
         "SaveLoad.SetSaveLoadMode" => {
             let mode = n.first().copied().unwrap_or(0);
             tree.0.lock().unwrap().saves.mode = mode;
@@ -407,9 +412,24 @@ pub fn message(
             hero_selected(&mut tree.0.lock().unwrap(), message);
             refresh(tree, world, install, talks, false);
         }
-        // `<slot> <kind>`: the save the entry stands for.
+        // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it: nothing
+        // while the controller's gate is shut or outside the kind's slots, the click otherwise, the hero chosen again unless
+        // the mode is the load screen's, and kind 2 with slot -1 the proxy's Resume.
         "SaveLoad.LoadGame" => {
             let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
+            let mode = tree.0.lock().unwrap().saves.mode;
+            let ask = paragon_core::screens::load_game_message(&world.0, mode, slot, kind);
+            job.click |= ask.click;
+            if ask.choose_hero {
+                refresh(tree, world, install, talks, true);
+            }
+            match ask.ask {
+                paragon_core::screens::LoadGameAsk::Nothing => return true,
+                paragon_core::screens::LoadGameAsk::Resume => {
+                    return self::message("SaveLoad.ResumeGame", tree, world, install, talks, job);
+                }
+                paragon_core::screens::LoadGameAsk::Slot(..) => {}
+            }
             let load = tree
                 .0
                 .lock()
@@ -483,6 +503,11 @@ pub fn message(
         // no save of it nothing is done, even where the last played is there; else the last played (saved or loaded) where
         // its file still is, of whatever character, else that character's newest (`SaveLoadProxy::FindResumePath` 0x006CC8C0).
         "SaveLoad.ResumeGame" => {
+            // The handler does nothing behind the controller's gate (`CanSaveOrLoad` 0x006CB740) or in the save screen's mode.
+            let mode = tree.0.lock().unwrap().saves.mode;
+            if !paragon_core::screens::resume_game_allowed(&world.0, mode) {
+                return true;
+            }
             let t = tree.0.lock().unwrap();
             let in_game = t.front_end == 2;
             let heroes: Vec<String> = t.saves.heroes.iter().map(|h| h.name.clone()).collect();
@@ -566,6 +591,12 @@ pub fn run_jobs(world: &mut World) {
         }
     }
     let job = std::mem::take(&mut *world.resource_mut::<SaveJob>());
+    if job.click
+        && let Some(sounds) = world.get_resource::<crate::audio::gamesound::InterfaceSounds>()
+    {
+        // PlayGUISound(0x45, "Click"), 0x006D1E60.
+        sounds.push(0x45, "Click");
+    }
     if let Some(s) = job.delete {
         for path in [crate::save::capture::save_file(&s), meta_path(&s), picture_path(&s)] {
             let _ = std::fs::remove_file(path);
@@ -594,6 +625,14 @@ pub fn run_jobs(world: &mut World) {
         match crate::save::savegame::load_game(world, &name) {
             Ok(area) => {
                 into_game(world);
+                // The proxy's mode goes to 0 once the slot was loaded (SetMode(0), 0x006D1E60).
+                world
+                    .resource::<crate::ui::gui::SharedTree>()
+                    .0
+                    .lock()
+                    .unwrap()
+                    .saves
+                    .mode = 0;
                 info!("loaded {name} at {area}");
             }
             Err(e) => error!("save screen: loading {name}: {e}"),

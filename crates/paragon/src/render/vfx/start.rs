@@ -75,8 +75,19 @@ pub(crate) struct OwnerParts<'w, 's> {
 #[derive(Resource, Default)]
 pub(crate) struct MoveMarkers(paragon_core::move_marker::AreaSlots);
 
-/// Each creature's area slot brought up to date, as its update does.
-pub(crate) fn update_move_markers(world: Res<ScriptWorld>, mut markers: ResMut<MoveMarkers>) {
+/// Each creature's area slot brought up to date, as its update does; and the party's members' slots let go as dialogue mode
+/// begins (`GameModeDialog::Enter` 0x0068FE40: `CCParty::RemoveMembersAreaEntries` 0x006300B0, `ReleaseAreaSlot` of each
+/// member of the active party, +0x234), the update then reserving again for whoever still has a move target.
+pub(crate) fn update_move_markers(
+    world: Res<ScriptWorld>,
+    mut markers: ResMut<MoveMarkers>,
+    mut mode: Local<paragon_core::GameMode>,
+) {
+    let now = world.0.interface.game_mode;
+    if now == paragon_core::GameMode::Dialog && *mode != now {
+        markers.0.release_party(&world.0);
+    }
+    *mode = now;
     for id in world.0.ids() {
         markers.0.update(&world.0, id);
     }

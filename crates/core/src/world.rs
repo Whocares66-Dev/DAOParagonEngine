@@ -1643,6 +1643,8 @@ impl World {
         }
         if mode == GameMode::Dialog {
             self.deactivate_hostiles();
+            // The enter then has the area's type 2 effects' visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0).
+            self.stop_type_2_visuals_in_area(crate::party::selection::controlled_area(self));
         }
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.

@@ -5,6 +5,9 @@
 //! `SelectPreviousUsableObjectMessage` 0x0070F580), the core's candidate rules and sorted step (`paragon_core::step_sorted_target`, 0x007C52C0), with the host's answers
 //! (screen x, distance, the primary action's kind) built here from the camera and the script world.
 //!
+//! The rule each handler's iterator asks of an object is `AreaObjectsIterator::IsCandidate` (0x007C4C90, a call through the
+//! iterator's function slot), here the closure the handler passes.
+//!
 //! Each handler is `StepSortedTarget` over the objects its rule accepts, from `g_selectedTarget` (0x00C06794), then
 //! `GameModeExplore::SelectTarget` (0x0070D030) with the id it gives. Here that is [`SelectedTarget`], which aim.rs's
 //! reading of `g_selectedTarget` is to take (it takes it as none until it does).

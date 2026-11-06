@@ -86,7 +86,8 @@ impl Cutoff {
             .is_none_or(|(eye, focus)| eye.z - focus.z > self.height)
     }
 
-    /// The level's, from its layout (none: off).
+    /// The level's, from its layout (none: off). A chunked layout has no rooms (`CCObject::IsInChunkedArea` 0x00695150 is its
+    /// area's `IsChunkedLayout`, which is the layout's `chunked`).
     pub fn of(layout: Option<&daolib_sys::LevelLayout>) -> Self {
         let Some(layout) = layout else { return Self::default() };
         let rooms = !layout.chunked;

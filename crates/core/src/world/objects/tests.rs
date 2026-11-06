@@ -2244,3 +2244,19 @@ fn a_plot_summary_is_the_text_between_its_markers() {
     assert_eq!(plot_summary("no markers"), "");
     assert_eq!(plot_summary("<summary>unclosed"), "");
 }
+
+/// A dead placeable that is removed when dead fades out while its 3 s run (`OnAnimEventAnimationDone` 0x0074D200:
+/// `SetVisibilityTarget(0)` 0x00695C00, then the destroy), not only at the destroy.
+#[test]
+fn a_visibility_target_of_hidden_fades_the_object_out() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let id = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    assert_eq!(crate::party::scene_alpha(&w, id), 1.0);
+    crate::party::set_visibility_target(&mut w, id, false);
+    crate::party::tick_scene(&mut w, 0.25, 0.25);
+    let partway = crate::party::scene_alpha(&w, id);
+    assert!(partway > 0.0 && partway < 1.0, "fading out, not gone at once");
+    crate::party::tick_scene(&mut w, 1.0, 1.0);
+    assert_eq!(crate::party::scene_alpha(&w, id), 0.0);
+}

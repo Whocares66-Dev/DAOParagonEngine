@@ -98,11 +98,10 @@ pub(super) enum Walk {
 }
 
 /// One update of an approach not yet arrived (the move update 0x007A9130): the timeout (-10), the path found again when
-/// the goal has moved, the walk is over or a search is under way, and the standing counter (-4). `melee` is
-/// [`paragon_core::approach::goal_moved`]'s kind of goal; `flag` the sub-action's flag 1 ([`super::performer::run_flag`]'s account), deciding run or
-/// walk where the walk starts (#277; the walker's state is kept while it walks, inferred: 0x00A630E0's flags +0x75/+0x76
-/// read as "moving").
-pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, melee: bool, flag: bool) -> Walk {
+/// the goal has moved ([`paragon_core::approach::goal_moved`]), the walk is over or a search is under way, and the standing
+/// counter (-4). `flag` is the sub-action's flag 1 ([`super::performer::run_flag`]'s account), deciding run or walk where the
+/// walk starts (#277; the walker's state is kept while it walks, inferred: 0x00A630E0's flags +0x75/+0x76 read as "moving").
+pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, flag: bool) -> Walk {
     if approach.timed_out(cx.now) {
         return Walk::Ended(TIMEOUT);
     }
@@ -118,8 +117,10 @@ pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, melee: bool,
     // creature in its way has run out (state 2: the move update's search block is forced like flag 3's, 0x007A9190).
     let repath = *cx.blocked == paragon_core::in_way::Blocked::Repath;
     // Flag 3: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged approach's and a moved
-    // target's); the update's search block runs with it or with state 2 (0x007A9190, 0x007A9240).
-    let mut chosen = approach.goal_chosen(cx.here.to_array(), goal.to_array(), melee);
+    // target's, ApproachGoalMoved 0x007A50F0); the update's search block runs with it or with state 2 (0x007A9190, 0x007A9240).
+    // The stop clip's travel still to come (StopClipTravelLeft 0x00A636B0) is taken as 0: INFERRED (#169), the walker's
+    // transition clip is not read here; it is 0 for a walker that runs on (no stop or start clip playing).
+    let mut chosen = approach.goal_chosen(cx.here.to_array(), goal.to_array(), 0.0);
     // `ApproachMelee` (0x007AA560) to a creature, on a later run whose ring place has moved (0x007AA9A4): after SetApproachGoal
     // the walker's path is first cut to join the new place (`MovementPath::LookAheadApproach` 0x00A62C90, at 0x007AA9FB); a cut
     // clears flag 3, so the update searches nothing and the walker walks the cut path on.
@@ -153,7 +154,8 @@ pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, melee: bool,
     }
     let walked = cx.walker.next >= cx.walker.path.len();
     let moved = chosen || repath;
-    approach.begun = true;
+    // Flag 0: the sub-action's first run is over (the move update sets it on its first answer).
+    let begun = std::mem::replace(&mut approach.begun, true);
     let mut started = None;
     if approach.search.is_some() || walked || moved {
         // A search under way keeps its goal (RequestPath 0x0073EA80: new ends only when the walker is idle) and has one
@@ -164,26 +166,41 @@ pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, melee: bool,
         // use before the command, AI_DeterminePathBlockedAction, ends as EVENT_TYPE_USE is queued, and the door's script
         // opens it at the next update's event pass, before the search's next call; #263).
         // The update's search block runs with flag 3 (a goal chosen: `SetApproachGoal` 0x007A6CA0, the first run's and a moved
-        // target's) or state 2: it stops the walker and, with `s_reactToBlockersInCombat` (1), files state 3 for 200 ms
-        // (0x007A92A1-0x007A92A7); a re-path (state 2) leaves the standing count (0x007A9250). Only the block's first call,
-        // before `RequestPath`, does (it clears flag 3 after). A search by `walked` alone (flag 0 clear, or flag 4 set by a
-        // partial answer) goes to the same label with the block's condition false (0x007A9240, `if (bVar9)`): it only cancels
-        // the old path (`MovementPath::Cancel`), so it files no settling and leaves the standing count, read in 0x007A9130.
-        let block = search_block(approach.search.is_none(), chosen || approach.goal.is_none(), repath);
+        // target's) or state 2, a search under way or not: a new search from call 1, the walker stopped
+        // (`StopMovement(!flag 0)` 0x006A9430) and, with `s_reactToBlockersInCombat` (1), state 3 filed for 200 ms
+        // (0x007A92A1-0x007A92A7); a re-path (state 2) leaves the standing count (0x007A924C). A search asked again without
+        // either (flag 4), or one by `walked` alone, goes to the same label with the block's condition false (0x007A9240,
+        // `if (bVar9)`): it only cancels the old path (`MovementPath::Cancel`), so it files no settling and leaves the
+        // standing count and the walker as they are, read in 0x007A9130.
+        let block = search_block(chosen, repath);
+        let mut held = None;
         if block.settles {
+            // A begun walk keeps the waypoint it was walking to (`HoldAtWaypoint` 0x00A62BC0) and is stopped without its
+            // stop (`StopMovement(false)`: the path cleared, the movement state as it was); a first run's stop is asked.
+            if begun {
+                held = cx.walker.path.get(cx.walker.next).copied();
+            }
+            cx.walker.stop(!begun);
             cx.blocked.searched();
         }
         if block.restarts {
             approach.stall.restart();
         }
-        let (goal, calls) = approach.search.map_or((goal, 1), |(g, c)| (Vec2::from_array(g), c + 1));
+        let (goal, calls) = match approach.search {
+            Some((g, c)) if !block.settles => (Vec2::from_array(g), c + 1),
+            _ => (goal, 1),
+        };
         let answer = cx.grid.map_or(PathAnswer::NoPath, |g| {
             request_path(cx.world, cx.install, g, cx.object, cx.here, goal)
         });
         if !answer.due(calls) {
             approach.search = Some((goal.to_array(), calls));
-            cx.walker.path.clear();
-            cx.walker.next = 0;
+            // The answer 4 on the fresh call makes the held waypoint the path (`FinishDirectPath` 0x00A62C30, 0x007A9450):
+            // the walker goes on to it, and no farther, until the new path comes; a later call leaves the walker alone.
+            if let Some(held) = held {
+                cx.walker.path = vec![held, held];
+                cx.walker.next = 1;
+            }
             return Walk::Going(None);
         }
         approach.search = None;
@@ -295,7 +312,7 @@ mod tests {
             };
             // Standing for 6.6 s in combat with the counter running would have ended it with -4; waiting, it goes on.
             assert!(matches!(
-                walk(&mut approach, cx, Vec2::new(5.0, 5.0), true, true),
+                walk(&mut approach, cx, Vec2::new(5.0, 5.0), true),
                 Walk::Going(None)
             ));
         }

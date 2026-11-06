@@ -1682,3 +1682,26 @@ fn unlock_notifications_reach_the_hosts_alerts() {
         ]
     );
 }
+
+/// A lost ability leaves the CURRENT bar only (`RemoveQuickslotsFor` 0x0062BFA0 walks the bar +0x1B0 names), and no other
+/// ability's slot.
+#[test]
+fn a_lost_ability_is_emptied_from_the_current_quickbar_only() {
+    use super::quickbar::remove_quickslots_for;
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let hero = world.add(ObjectType::Creature, "h", "h", area, [0.0; 3]);
+    let bar = world.interface.quickbars.entry(hero).or_default();
+    bar.current = 1;
+    for key in [(1, 0), (1, 5), (0, 3)] {
+        bar.slots.insert(key, QuickSlot::ability(300));
+    }
+    bar.slots.insert((1, 9), QuickSlot::ability(301));
+    remove_quickslots_for(&mut world, hero, 300, None);
+    let held: Vec<_> = {
+        let mut k: Vec<_> = world.interface.quickbars[&hero].slots.keys().copied().collect();
+        k.sort_unstable();
+        k
+    };
+    assert_eq!(held, [(0, 3), (1, 9)]);
+}

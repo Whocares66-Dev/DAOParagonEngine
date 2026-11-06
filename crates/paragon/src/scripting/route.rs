@@ -88,8 +88,8 @@ impl PathAnswer {
 /// answer.
 pub(super) enum Then {
     /// A move to a location (`location`, its goal kept for a retarget in place) or to a creature: sub-action 14 or 15.
-    /// `retarget`: a move under way given a new goal in place, its walker going on along the old path while the new
-    /// search answers 4, the new path swapped in when due.
+    /// `retarget`: a move under way given a new goal in place, its walker going on to the waypoint it was walking to while
+    /// the new search answers 4 ([`fresh_stop`]), the new path swapped in when due.
     Move {
         location: bool,
         retarget: bool,
@@ -237,13 +237,21 @@ pub(super) fn step_search(
             band.goal = search.goal.truncate();
         }
     }
-    // A fresh search (flag 3, or state 2) settles the blocked state for 200 ms (0x007A92A1-0x007A92A7). INFERRED for the
-    // walks whose first run sets no flag 3 (the goal choosers of sub-actions 4 and 15 are taken to set it as 0x007A6CA0
-    // does for 14).
+    // A fresh search (flag 3, or state 2) is the move update's search block (0x007A9240): every walk's first run sets flag 3
+    // (SetApproachGoal 0x007A6CA0 at 0x007A6D82, called by the first runs of sub-actions 4, 14 and 15; a follow writes it
+    // itself), and so does every re-goal. The block keeps a begun walk's waypoint (`HoldAtWaypoint` 0x00A62BC0), stops the
+    // walker ([`fresh_stop`]), settles the blocked state for 200 ms (0x007A92A1-0x007A92A7) and, unless the state is 2,
+    // restarts the standing count (`int 1 = 0`, 0x007A924C).
+    let mut held = None;
     if search.calls == 1 {
+        let request_stop = fresh_stop(&search.then);
+        if !request_stop {
+            held = body.walker.path.get(body.walker.next).copied();
+        }
+        body.walker.stop(request_stop);
         body.performer.blocked.searched();
-        if let Some(request_stop) = fresh_stop(&search.then) {
-            body.walker.stop(request_stop);
+        if !matches!(search.then, Then::Repath) {
+            body.performer.stall.restart();
         }
     }
     let here = body.at.translation;
@@ -259,8 +267,16 @@ pub(super) fn step_search(
     });
     if !answer.due(search.calls) {
         // The answer 4 returns 0 with the movement state as it was (0x007A9130 at the answer's branch; DAOLib
-        // dev/PATHFINDING.md): nothing stops the walker. A search's creature stands because its walk was dropped when the
-        // command began (DropWalk) and the fresh search's first call stopped it ([`fresh_stop`]), not because each call stops it.
+        // dev/PATHFINDING.md): nothing stops the walker. A new walk's creature stands because its walk was dropped when the
+        // command began (DropWalk) and the fresh search's first call stopped it ([`fresh_stop`]), not because each call
+        // stops it. A begun walk's fresh call makes the waypoint it held its whole path (`FinishDirectPath` 0x00A62C30,
+        // 0x007A9450: the point twice, the next 1): it goes on to that waypoint and no farther, running as it ran, until
+        // the new path is walked (`MovementPath::Cancel` 0x00A62960 drops the two only once the search's legs are under
+        // way, which is the call its path comes on). A walker with no waypoint left holds nothing and stands.
+        if let Some(held) = held {
+            body.walker.path = vec![held, held];
+            body.walker.next = 1;
+        }
         body.performer.searching = Some(search);
         return;
     }
@@ -478,17 +494,16 @@ pub(super) fn step_search(
 }
 
 /// The stop a fresh search's first call makes before RequestPath, as the move update's flag-3 block does (0x007A9130 at
-/// 0x007A9240: `HoldAtWaypoint`, `MovementPath::Free` and `Reset`, then `CCCreature::StopMovement(!flag 0)` 0x006A9430): the
-/// path dropped, and the controller's stop asked only for a sub-action not yet begun (flag 0 clear: a new move, use, talk or
-/// interaction). One under way (a re-path for a creature in the way, state 2; a use's spot asked again after its -9) keeps its
-/// movement state: `stop(false)`. None for a retarget in place (a follow's, a re-goal), whose walker goes on along its old path
-/// until the new one is due (INFERRED, #169: the exe's `StopMovement(false)` clears that path; see the follow in commands.rs).
-fn fresh_stop(then: &Then) -> Option<bool> {
-    match then {
-        Then::Move { retarget: true, .. } | Then::Regoal => None,
-        Then::Repath | Then::Use { retried: true, .. } => Some(false),
-        _ => Some(true),
-    }
+/// 0x007A9240: `HoldAtWaypoint` when flag 0 is set, `MovementPath::Free` and `Reset`, then `CCCreature::StopMovement(!flag 0)`
+/// 0x006A9430, which clears the path and asks `MovementController::RequestStop` 0x00A63AC0 only when its argument is set):
+/// whether the controller's stop is asked. Only for a sub-action not yet begun (flag 0 clear: a new move, use, talk or
+/// interaction). One under way (a retarget in place, a follow's or a click's; a re-goal of a moved target; a re-path for a
+/// creature in the way, state 2; a use's spot asked again after its -9) keeps its movement state and its held waypoint.
+fn fresh_stop(then: &Then) -> bool {
+    !matches!(
+        then,
+        Then::Move { retarget: true, .. } | Then::Regoal | Then::Repath | Then::Use { retried: true, .. }
+    )
 }
 
 /// A walk's path still growing: the driver's later calls (one leg or pass each, 0x00A4E1B0) make the path the walker
@@ -641,8 +656,8 @@ mod search_tests {
     }
 
     /// The move update's fresh search (0x007A9130's flag-3 block, `StopMovement(!flag 0)` 0x006A9430) asks the controller's
-    /// stop only of a walk not yet begun: a re-path or a use's retry, under way, keeps its movement state; a retarget is not
-    /// stopped at all (its old path is walked meanwhile).
+    /// stop only of a walk not yet begun: a walk under way (a retarget, a re-goal, a re-path, a use's retry) keeps its movement
+    /// state and goes on to its held waypoint.
     #[test]
     fn only_a_new_walks_search_asks_the_controllers_stop() {
         use super::{Then, fresh_stop};
@@ -656,12 +671,12 @@ mod search_tests {
             personal_space: 0.5,
             retried,
         };
-        assert_eq!(fresh_stop(&moving(false)), Some(true));
-        assert_eq!(fresh_stop(&use_(false)), Some(true));
-        assert_eq!(fresh_stop(&Then::Repath), Some(false));
-        assert_eq!(fresh_stop(&use_(true)), Some(false));
-        assert_eq!(fresh_stop(&moving(true)), None);
-        assert_eq!(fresh_stop(&Then::Regoal), None);
+        assert!(fresh_stop(&moving(false)));
+        assert!(fresh_stop(&use_(false)));
+        assert!(!fresh_stop(&Then::Repath));
+        assert!(!fresh_stop(&use_(true)));
+        assert!(!fresh_stop(&moving(true)));
+        assert!(!fresh_stop(&Then::Regoal));
     }
 
     /// A shut door on the way: the search answers 4 until the leg that ends on it (0x00A4D1F0, call 3 or later on a

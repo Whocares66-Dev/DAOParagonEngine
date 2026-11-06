@@ -128,7 +128,7 @@ pub(crate) fn open_container_sound(data: Option<&dyn crate::world::game::Data>, 
 /// When a dead placeable of a type removed when dead goes (#296; DAOLib dev/PLACEABLES.md, "A dead placeable is removed only by
 /// its type"): `CCPlaceable::OnAnimEventAnimationDone` (vtable slot 51, 0x0074D200, ID 17873), the handler of the end of
 /// the placeable's animation, clears its transition byte (+0x6CC) and, with its health (+0x66C) at or below 0 and a type
-/// that is removed when dead (0x0074D1B0), fades it (`SetVisibilityTarget(0)`, the host's) and destroys it 3000 ms on
+/// that is removed when dead (0x0074D1B0), fades it (`SetVisibilityTarget(0)`, [`crate::party::set_visibility_target`]) and destroys it 3000 ms on
 /// (slot +0x198, `CCObject::ForScript_DestroyObject` 0x00696A60). So the 3 s run from the end of the state's transition
 /// animation (a door's closing, a chest's opening), not from `SetPlaceableState` (0x0074F9D0), whose only own destroy is its
 /// instant flag's (0x0074FAB2), which no script command passes. The host calls this where the placeable's animation
@@ -145,6 +145,8 @@ pub fn placeable_animation_done(world: &mut crate::world::World, data: Option<&d
         if let Some(p) = world.get_mut(o) {
             p.destroy_at = Some(at);
         }
+        // The fade out the 3 s run under (`SetVisibilityTarget(0)`, 0x00695C00).
+        crate::party::set_visibility_target(world, o, false);
     }
 }
 

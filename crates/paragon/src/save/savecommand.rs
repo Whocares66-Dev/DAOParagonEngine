@@ -295,6 +295,9 @@ fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
     }
 }
 
+/// A row as `PartyTacticEntry::ReadFromSave` (0x007ADD20) reads it: Enabled 0x41B9, Target 0x41BA, Condition 0x41BB, Command
+/// 0x41BC, CommandParam 0x41BD, the item's tag and resref 0x41C5 and 0x41C6 (only where the struct has 0x41C5), the target
+/// and condition objects 0x41B2 and 0x41B3 (-1 where absent); DAOLib's reader gives the fields, this makes the row.
 fn tactic_from_saved(e: &SavedTacticEntry) -> Tactic {
     let object = |id: u32| (id != NO_OBJECT && id != u32::MAX).then_some(id);
     Tactic {

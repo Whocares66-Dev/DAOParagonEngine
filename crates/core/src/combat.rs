@@ -193,6 +193,12 @@ pub struct CreatureData {
     /// The passives applied to its property modifiers, by ability, what each added
     /// (properties.rs, `sync_passives`).
     pub passives: BTreeMap<i32, Vec<(i32, f32)>>,
+    /// How many of its abilities want each animation tree (the stats' `animationTrees` map, name to count, kept for every
+    /// ability it holds, an empty name too): the first to come asks the tree applied, the last to go asks it removed.
+    pub tree_counts: HashMap<String, i32>,
+    /// The `ApplyAnimationTree` calls that asked for, in order, which the host has not played (`AddAbility` 0x0071EAC0 kind 0,
+    /// `RemoveAbility` 0x0071EF00 kind 2); the host drains it. Nothing in Paragon plays them yet.
+    pub tree_orders: Vec<crate::world::properties::TreeOrder>,
     /// Of those, the abilities whose passive is applied only for a weapon condition (a conditional row of passive_abilities,
     /// which gives nothing for 0xFF): a save writes the modifiers without them (properties.rs, `saved_modifier`).
     pub conditional_passives: std::collections::BTreeSet<i32>,

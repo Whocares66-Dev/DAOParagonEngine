@@ -752,9 +752,9 @@ impl Functions<'_> {
                 // RemoveAbility (0x00669AB0, case 254; DAOLib dev/script_commands/stats.md): on a
                 // creature, an ability above 0 with an abi_base row whose AbilityType is not 4: an
                 // item ability is silently kept, as AddAbility refuses one. No event. With no
-                // tables at hand the row is not asked for. Its passive, cooldown, blend tree and
-                // interface entries go with it in the exe; here its passive goes off (properties.rs), the rest
-                // having none to drop.
+                // tables at hand the row is not asked for. Its passive and animation tree go off with it
+                // (properties.rs `sync_passives`), its slots on the current quickbar are emptied and its queued uses dropped;
+                // its cooldown stays (see below).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
@@ -764,8 +764,16 @@ impl Functions<'_> {
                 {
                     // `CooldownManager::Remove` (0x0071C7E0) takes the entry off the abilities' list but not out of the cooling
                     // list while it cools, which `Find` (0x0071C250) still reads: the cooldown kept here runs out as it does.
-                    c.abilities.remove(&ability);
+                    let held = c.abilities.remove(&ability);
                     self.sync_passives(o);
+                    // RemoveAbility (0x0071EF00) goes on for a held ability only: its slots on the current quickbar are emptied
+                    // (mode 3 of this native: `PartyData::RemoveAbility` 0x0062CF60, no tag), then its queued uses go
+                    // (0x0071F12C). The ability-acquired event is an item ability's alone (type 4), and the animation tree
+                    // is counted down with the passive (`sync_passives`).
+                    if held {
+                        crate::interface::quickbar::remove_quickslots_for(self.world, o, ability, None);
+                        self.world.remove_queued_ability_commands(o, ability);
+                    }
                     // 0x00669AB0 calls RemoveAbility (0x0071EF00, at 0x00669BA2), which works it out again (0x0071F002).
                     self.refresh_survival();
                 }

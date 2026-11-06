@@ -399,6 +399,7 @@ const KEPT_EFFECTS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hand {
     pub result: i32,
+    /// The target's object id; `AttackRecord::GetTarget` (0x006A0480) is the object by this id (none for no record), here `World::get`.
     pub target: u32,
     pub effect: i32,
 }
@@ -760,6 +761,8 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
     record.hands = [Hand::default(); 2];
     record.duration = None;
     record.aim_loop = None;
+    // `CCCreature::SignalAttackPending` (0x006A4000, from `Swing` 0x007A8949): the event, its ints 1 and 1 and its objects the
+    // attacker and the target.
     let mut e = EventData::new(COMMAND_PENDING);
     e.creator = attacker;
     e.target = attacker;

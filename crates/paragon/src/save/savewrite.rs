@@ -128,7 +128,8 @@ pub struct Target<'a> {
     pub replace: bool,
 }
 
-/// Writes `save` as a saved game of the original into a slot folder. With a `base` (`<character>/<slot>`, as
+/// Writes `save` as a saved game of the original into a slot folder (made here as `SaveGame::CreateSlotFolder` 0x006460E0
+/// makes it, with its parents, and never over one that exists). With a `base` (`<character>/<slot>`, as
 /// `daolib_sys::save::find_save` names one) it is laid over that save's file and metadata, so that what the model does not
 /// hold rides along; with none, over core's blank save and blank metadata (`savegame::Blank`, `SaveMeta::Blank`). The
 /// folder is `<character>/Saves/<slot>` under the target's characters folder, else under the base's, else under the first
@@ -320,7 +321,8 @@ pub fn hero_folder(name: &str) -> String {
 
 /// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>` is
 /// `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`, the
-/// engine's folders (`SaveGame::SlotFolder`, DAOLib dev/SAVES.md).
+/// engine's folders (`SaveGame::SlotFolder` 0x00643DD0: `<characters>\<hero>\Saves\<prefix><n>`, the prefix by kind; DAOLib
+/// dev/SAVES.md).
 pub fn slot_folder_of(file: &str) -> Option<String> {
     if let Some(n) = file.strip_prefix("slot_").and_then(|n| n.parse::<u32>().ok()) {
         return Some(format!("Slot_{n}"));

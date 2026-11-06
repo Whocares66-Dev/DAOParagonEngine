@@ -267,6 +267,88 @@ pub fn save_allowed(world: &World, kind: i32) -> bool {
     crate::may_autosave(world) && (kind == 1 || saving_enabled(world))
 }
 
+/// What dialogue mode does with the game's pause (`GameModeDialog::Enter` 0x0068FE40, `Leave` 0x006910D0): the enter keeps the
+/// pause byte (the mode's +0x235, the app's +0xD8) and unpauses (`CClientExoApp::SetPaused(0)`), the leave pauses again if the
+/// byte was set. The host's clock is the pause, so a host system asks [`DialogPause::step`] each frame with the mode and
+/// whether the clock is paused, and sets the clock to the answer.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DialogPause {
+    in_dialog: bool,
+    was_paused: bool,
+}
+
+impl DialogPause {
+    /// The clock's new state, if the mode's enter or leave changes it.
+    pub fn step(&mut self, mode: GameMode, paused: bool) -> Option<bool> {
+        let dialog = mode == GameMode::Dialog;
+        match (self.in_dialog, dialog) {
+            (false, true) => {
+                self.in_dialog = true;
+                self.was_paused = paused;
+                paused.then_some(false)
+            }
+            (true, false) => {
+                self.in_dialog = false;
+                (self.was_paused && !paused).then_some(true)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Whether `SaveLoadProxy::HandleMessage_ResumeGameMessage` (0x006D15E0) does anything: the controller's gate
+/// (`CanSaveOrLoad` 0x006CB740, [`crate::may_autosave`]) is open and the proxy's mode is not the save screen's (1). Then it
+/// chooses the hero, lists the saves and, if there are any, loads the one `FindResumePath` (0x006CC8C0) gives.
+pub fn resume_game_allowed(world: &World, mode: i32) -> bool {
+    crate::may_autosave(world) && mode != 1
+}
+
+/// What a `LoadGameMessage` (slot, kind) comes to (`SaveLoadProxy::HandleMessage_LoadGameMessage` 0x006D1E60).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadGameAsk {
+    /// The controller's gate (`CanSaveOrLoad` 0x006CB740, [`crate::may_autosave`]) is shut, or the slot is not one of the
+    /// kind's: nothing is done and the handler still answers handled. No click is played for a shut gate.
+    Nothing,
+    /// Kind 2 with slot -1: the proxy's own ResumeGame (0x006D15E0).
+    Resume,
+    /// The save at `slot` of `kind` is loaded (`CClientExoApp::LoadGameFromSlot`), and the proxy's mode goes to 0 once it was.
+    Slot(i32, i32),
+}
+
+/// The handler's rules for a `LoadGameMessage` in the proxy's `mode` (0x006D1E60): with the gate open the "Click" sound plays
+/// (`click`, row 0x45 of `sound_gui`) and, unless the mode is 2 (loading), the hero is chosen and the saves listed again
+/// (`choose_hero`, `ChooseHeroAndRefreshSaves` 0x006D15D0); then the slot must be one of the kind's: manual (0) 0 to 500,
+/// auto (1) 0 to 4, quick (2) -1 (resume) or 0 to 1, the post-campaign save (3) 0 or 1; any other kind does nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadGameMessage {
+    pub click: bool,
+    pub choose_hero: bool,
+    pub ask: LoadGameAsk,
+}
+
+/// See [`LoadGameMessage`].
+pub fn load_game_message(world: &World, mode: i32, slot: i32, kind: i32) -> LoadGameMessage {
+    if !crate::may_autosave(world) {
+        return LoadGameMessage {
+            click: false,
+            choose_hero: false,
+            ask: LoadGameAsk::Nothing,
+        };
+    }
+    let ask = match kind {
+        2 if slot == -1 => LoadGameAsk::Resume,
+        0 if (0..=500).contains(&slot) => LoadGameAsk::Slot(slot, kind),
+        1 if (0..=4).contains(&slot) => LoadGameAsk::Slot(slot, kind),
+        2 | 3 if (0..=1).contains(&slot) => LoadGameAsk::Slot(slot, kind),
+        _ => LoadGameAsk::Nothing,
+    };
+    LoadGameMessage {
+        click: true,
+        choose_hero: mode != 2,
+        ask,
+    }
+}
+
 /// The event `RaiseModulePresave` (0x005D6C40) sends the module before a save: type 0x3E (62).
 pub const MODULE_PRESAVE: i32 = 62;
 
@@ -495,6 +577,52 @@ mod tests {
         assert!(saving_enabled(&w));
         w.interface.training_mode = 3;
         assert!(!saving_enabled(&w) && !save_allowed(&w, 0) && save_allowed(&w, 1));
+    }
+
+    /// A conversation plays unpaused and a game that was paused when it began is paused again when it ends
+    /// (`GameModeDialog::Enter` 0x0068FE40 keeps the pause and unpauses, `Leave` 0x006910D0 pauses again): a game that was
+    /// running is left running.
+    #[test]
+    fn a_conversation_unpauses_the_game_and_gives_the_pause_back() {
+        let mut p = DialogPause::default();
+        assert_eq!(p.step(GameMode::Explore, true), None);
+        assert_eq!(p.step(GameMode::Dialog, true), Some(false));
+        assert_eq!(p.step(GameMode::Dialog, false), None);
+        assert_eq!(p.step(GameMode::Explore, false), Some(true));
+        assert_eq!(p.step(GameMode::Dialog, false), None);
+        assert_eq!(p.step(GameMode::Explore, false), None);
+    }
+
+    /// Resume does nothing behind a shut controller gate or on the save screen (`HandleMessage_ResumeGameMessage` 0x006D15E0).
+    #[test]
+    fn resume_needs_the_controllers_gate_and_not_the_save_screen() {
+        let mut w = World::default();
+        assert!(resume_game_allowed(&w, 0) && resume_game_allowed(&w, 2));
+        assert!(!resume_game_allowed(&w, 1));
+        w.set_game_mode(GameMode::Loading, true);
+        w.interface.loading_kind = 3;
+        assert!(!resume_game_allowed(&w, 2));
+    }
+
+    /// A load is carried out only inside the kind's slots and with the controller's gate open, with the click and the hero
+    /// chosen again unless the screen is the load screen (`HandleMessage_LoadGameMessage` 0x006D1E60); quick -1 is Resume.
+    #[test]
+    fn a_load_message_outside_its_kinds_slots_or_behind_a_shut_gate_does_nothing() {
+        let mut w = World::default();
+        let m = |w: &World, mode, slot, kind| load_game_message(w, mode, slot, kind);
+        assert_eq!(m(&w, 2, 500, 0).ask, LoadGameAsk::Slot(500, 0));
+        assert_eq!(m(&w, 2, 501, 0).ask, LoadGameAsk::Nothing);
+        assert_eq!(m(&w, 2, 4, 1).ask, LoadGameAsk::Slot(4, 1));
+        assert_eq!(m(&w, 2, 5, 1).ask, LoadGameAsk::Nothing);
+        assert_eq!(m(&w, 2, -1, 2).ask, LoadGameAsk::Resume);
+        assert_eq!(m(&w, 2, 2, 2).ask, LoadGameAsk::Nothing);
+        assert_eq!(m(&w, 2, -1, 0).ask, LoadGameAsk::Nothing);
+        assert_eq!(m(&w, 2, 0, 9).ask, LoadGameAsk::Nothing);
+        assert!(m(&w, 1, 3, 0).choose_hero && !m(&w, 2, 3, 0).choose_hero);
+        w.set_game_mode(GameMode::Loading, true);
+        w.interface.loading_kind = 2;
+        let shut = m(&w, 2, 3, 0);
+        assert!(!shut.click && shut.ask == LoadGameAsk::Nothing);
     }
 
     /// No save while a switch to loading waits or a save is under way, whatever the kind (0x006CB740), except kind 3.

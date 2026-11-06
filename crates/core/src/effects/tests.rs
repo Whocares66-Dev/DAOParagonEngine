@@ -1782,6 +1782,21 @@ fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
     assert_eq!(stopped, [(1, false, true), (2, true, false), (3, false, false)]);
 }
 
+/// A conversation's start stops the visuals of the area's type 2 effects and no others (`ClearType2EffectVisualsInArea`
+/// 0x007F2FF0, from dialogue mode's enter): the creature there keeps its type 4 crust.
+#[test]
+fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let area = world.get(c).unwrap().area;
+    let two = held(2, DURATION_TEMPORARY, 0, c, 1);
+    let crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
+    world.get_mut(c).unwrap().effects = vec![two, crust];
+    world.stop_type_2_visuals_in_area(area);
+    let stopped: Vec<_> = world.get(c).unwrap().effects.iter().map(|e| e.visual_stopped).collect();
+    assert_eq!(stopped, [true, false]);
+}
+
 /// The death effect's removal (0x007A1410) applies each valid innate visual effect again: a revived creature has its
 /// crust back; an invalid one is not applied again.
 #[test]

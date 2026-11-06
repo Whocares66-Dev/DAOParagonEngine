@@ -660,6 +660,18 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     world.track_visible(o);
 }
 
+/// `CCObject::SetVisibilityTarget` (0x00695C00): the fade's target alone (the byte +0x18D, [`Scene::shown`]), which the next
+/// frames' fade steps move the alpha toward; the object's own visible byte and the mode's immediacy are `SetVisible`'s
+/// ([`set_visible`]; the exe's calls it at 0x0069AA21). Where the exe's `visibilityLock` (+0x1C8) is 1 it changes nothing; that
+/// lock is never set by anything read here (INFERRED: its writers were not found), so it is not modelled. An object shown
+/// again is taken back into the scene as `set_visible` does.
+pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
+    let Some(c) = world.get_mut(o) else { return };
+    c.scene.shown = shown;
+    c.scene.settled = false;
+    world.track_visible(o);
+}
+
 /// What `CCObject::SetActive` (0x00698CD0) does with the scene, after the flag and the journal's rebuilds: a deactivation is
 /// `SetVisible(0)`, so the object fades out as the pass's hides do; an activation is `SetVisible(1)` only for an object
 /// that is not scene-controlled, or is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): any other

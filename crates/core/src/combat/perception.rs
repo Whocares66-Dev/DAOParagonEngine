@@ -42,6 +42,10 @@ fn ground_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// The area's creature tree (KDCreatureBranch / KDCreatureNode), which the newcomers come out of in its walk's order, not
 /// by distance nor by id: whoever the walk meets first is announced first, and a creature's first combat round is run on
 /// its first hostile APPEAR (#304: vanilla's hurlocks go for Shale, met first, though the hero is nearer and more hated).
+/// The exe's nodes are linked lists in the two sort orders (`KDCreatureNode::LinkSorted` 0x0067A270 links each node to the
+/// next on x or on y); the sorted vectors of [`KdTree::build`] hold the same orders. A branch's room masks
+/// (`KDCreatureBranch::GetNodeMasks` 0x0067E420: a leaf's creature's room's mask, a branch's own) only prune a walk, which
+/// `update`'s `view` does by the rooms themselves.
 #[derive(Debug)]
 enum KdTree {
     /// A creature's id, its place and whether the walk may take it: the flags the rebuild kept (dead, bit 0, and active,

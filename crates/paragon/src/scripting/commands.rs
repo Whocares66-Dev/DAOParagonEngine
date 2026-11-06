@@ -339,6 +339,90 @@ pub(crate) fn carry_out(
             performer.goal = Some(at.translation);
             performer.begin_move(&mut walker, &mut player, &mut transitions);
         }
+        // A walk to a creature (ApproachRanged 0x007AA200, every run after the first, a search under way or a path walked):
+        // the target tested valid, else -7 (ApproachTargetValid 0x007A59C0); the goal chosen again where the target has moved
+        // from where the walk was sent (ApproachGoalMoved 0x007A50F0: within 4 m any move, beyond a move past 1.55 m;
+        // SetApproachGoal 0x007A6CA0, vectors 1 and 3 the target's place), its search the move update's flag 3, a new one
+        // from call 1 even while one is under way (0x007A9240); then the timeout, -10 (ApproachTimedOut 0x007A2210). Before
+        // the move update's own tests, as there. A follow is none for a move away (its flag 5 skips the re-goal, 0x007AA4D0).
+        if let Some(follow) = performer.follow
+            && (performer.moving || performer.searching.is_some())
+            && world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id) == Some(follow.command)
+        {
+            let target = world.0.get(follow.target).map(|t| Vec3::from_array(t.position));
+            let gone = target.is_none()
+                || move_update::target_gone(
+                    world.0.is_dead(follow.target),
+                    follow.allow_dead,
+                    follow.target == object.0,
+                    0.0,
+                );
+            if gone {
+                performer.deadline = None;
+                performer.moving = false;
+                performer.goal = None;
+                performer.band = None;
+                performer.talking = None;
+                performer.follow = None;
+                performer.searching = None;
+                walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
+                world.0.complete(object.0, paragon_core::TARGET_DESTROYED);
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+                trace_lines.push(format!("{now:.2} s: object {} loses its target", object.0));
+                continue;
+            }
+            // A walk waiting for a creature in its way searches nothing (the move update answers at its head in state 4,
+            // 0x007A9190); its re-goal is taken when the wait is out.
+            // The stop clip's travel still to come (StopClipTravelLeft 0x00A636B0) is taken as 0: INFERRED (#169), the
+            // walker's transition clip is not read here; it is 0 for a walker that runs on.
+            if let Some(there) = target
+                && !matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_))
+                && paragon_core::approach::goal_moved(
+                    Some(follow.seen.to_array()),
+                    at.translation.truncate().to_array(),
+                    there.truncate().to_array(),
+                    0.0,
+                )
+            {
+                // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update.
+                let searched = performer.searching.as_ref().and_then(|s| match s.then {
+                    Then::Object { deadline } => deadline,
+                    _ => None,
+                });
+                if performer.deadline.or(searched).is_some_and(|t| now >= t) {
+                    performer.deadline = None;
+                    performer.moving = false;
+                    performer.goal = None;
+                    performer.searching = None;
+                    walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
+                    world.0.complete(object.0, TIMEOUT);
+                    let pause = performer.pause;
+                    transitions.play(&mut player, pause, BLEND).repeat();
+                    trace_lines.push(format!("{now:.2} s: object {} times out", object.0));
+                    continue;
+                }
+                performer.follow = Some(move_update::Follow {
+                    seen: there.truncate(),
+                    ..follow
+                });
+                // A walk under way re-goals in place; a first search not yet answered starts again with what it was for
+                // (the first run's own work, the auto modes and the goal chooser, run again on its call 1).
+                let (range, then) = match performer.searching.take() {
+                    Some(search) if !performer.moving && search.command == follow.command => {
+                        (search.range, search.then)
+                    }
+                    _ => (follow.range, Then::Regoal),
+                };
+                performer.searching = Some(Searching {
+                    command: follow.command,
+                    goal: there,
+                    range,
+                    calls: 0,
+                    then,
+                });
+            }
+        }
         // A walk whose path search answered 4 on its last call asks again (the move update 0x007A9130 calls RequestPath
         // once an update, the search keeping its ends): neither walking nor counting the standing until it answers
         // ([`step_search`]). A door opened meanwhile (the use before it, whose USE the door's script answers at the next
@@ -402,9 +486,8 @@ pub(crate) fn carry_out(
             // search, call 1 in this update. Its straight walk (Direct, before the driver) answers 1 at once, so a
             // re-follow over open ground walks on now; a search whose answer is not due (the setup's 4, DAOLib
             // dev/PATHFINDING.md "Every walk's search, its answers and a retarget") holds it 1 or 2 updates
-            // ([`step_search`]). Meanwhile the engine steers nothing; here the walker goes on along its old path rather
-            // than dropping to a stand and an idle blend for those updates (inferred: whether the cycle plays in place
-            // is not read; the follower is not made to stop visibly).
+            // ([`step_search`]). Meanwhile the walker goes on to the waypoint it was walking to, its movement state kept
+            // (`HoldAtWaypoint` 0x00A62BC0 before the free, `FinishDirectPath` 0x00A62C30 on the fresh call's 4).
             performer.searching = id.map(|command| Searching {
                 command,
                 goal: to,
@@ -452,68 +535,6 @@ pub(crate) fn carry_out(
                 transitions.play(&mut player, pause, BLEND).repeat();
                 trace_lines.push(format!("{now:.2} s: object {} times out", object.0));
                 continue;
-            }
-            // A walk to a creature (ApproachRanged 0x007AA200, later runs): the target tested valid, else -7; the goal chosen
-            // again where it has moved (ApproachGoalMoved 0x007A50F0, SetApproachGoal 0x007A6CA0), its search the move update's
-            // flag 3. Before the move update's own tests, as there.
-            if let Some(follow) = performer.follow
-                && world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id) == Some(follow.command)
-            {
-                let target = world.0.get(follow.target).map(|t| Vec3::from_array(t.position));
-                let gone = target.is_none()
-                    || move_update::target_gone(
-                        world.0.is_dead(follow.target),
-                        follow.allow_dead,
-                        follow.target == object.0,
-                        0.0,
-                    );
-                if gone {
-                    performer.deadline = None;
-                    performer.moving = false;
-                    performer.goal = None;
-                    performer.band = None;
-                    performer.talking = None;
-                    performer.follow = None;
-                    walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
-                    world.0.complete(object.0, paragon_core::TARGET_DESTROYED);
-                    let pause = performer.pause;
-                    transitions.play(&mut player, pause, BLEND).repeat();
-                    trace_lines.push(format!("{now:.2} s: object {} loses its target", object.0));
-                    continue;
-                }
-                if let Some(there) = target
-                    && super::attack::goal_moved(Some(follow.seen), at.translation.truncate(), there.truncate(), false)
-                {
-                    performer.follow = Some(move_update::Follow {
-                        seen: there.truncate(),
-                        ..follow
-                    });
-                    performer.searching = Some(Searching {
-                        command: follow.command,
-                        goal: there,
-                        range: follow.range,
-                        calls: 0,
-                        then: Then::Regoal,
-                    });
-                    let mut body = Body {
-                        performer: &mut performer,
-                        player: &mut player,
-                        transitions: &mut transitions,
-                        at: &at,
-                        walker: &mut walker,
-                    };
-                    step_search(
-                        &mut world,
-                        &install.0,
-                        &mut cache,
-                        talks.as_deref(),
-                        grid.as_deref(),
-                        object.0,
-                        &mut body,
-                        now,
-                    );
-                    continue;
-                }
             }
             // A creature in the way (the move update 0x007A9130, read 2026-10-25, checked by lib-agent-2 in DAOLib 1e13674:
             // `paragon_core::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head

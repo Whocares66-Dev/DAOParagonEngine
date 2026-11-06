@@ -53,11 +53,6 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
 // place (its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and the swing's
 // InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
 
-/// Whether the path to `goal` is to be found again for a goal now at `now` (`paragon_core::approach::goal_moved`).
-pub(super) fn goal_moved(goal: Option<Vec2>, here: Vec2, now: Vec2, melee: bool) -> bool {
-    paragon_core::approach::goal_moved(goal.map(|g| g.to_array()), here.to_array(), now.to_array(), melee)
-}
-
 /// Whether a point may be a place on a melee ring for an attacker of PersonalSpace `space` (the exe's fit test,
 /// `MeleeRing::PointFits` 0x007CB0E0: ground under a 60 degree slope, and no cell within the attacker's PersonalSpace
 /// unwalkable or under a creature's stamp: IsFree 0x00A46FC0 with flags 1 and 0, `WalkGrid::is_free_with`; the radius is the
@@ -549,6 +544,8 @@ impl Attacking<'_> {
                 least: spaces,
                 sight,
                 spaces,
+                // StopClipTravelLeft 0x00A636B0, taken as 0 (INFERRED, #169: the walker's transition clip is not read here).
+                stop_left: 0.0,
             };
             let arrived = state.approach.ranged_over(run, || {
                 ranged_goal(
@@ -612,7 +609,7 @@ impl Attacking<'_> {
                 look_ahead,
             };
             let at_step = here.truncate();
-            let walk = walk(&mut state.approach, cx, goal, ranged.is_none(), ranged.is_none());
+            let walk = walk(&mut state.approach, cx, goal, ranged.is_none());
             // PARAGON_SCRIPT_TRACE: each update of the approach's move update (0x007A9130), for a frame-exact comparison with
             // the game's (#375): the frame's ms, the search's calls so far (RequestPath 0x0073EA80 answering 4), the path the
             // walker holds after the step, and the speed and place the update began with.

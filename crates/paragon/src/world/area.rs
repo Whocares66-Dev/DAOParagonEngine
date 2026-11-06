@@ -225,7 +225,9 @@ pub struct TemplateScript {
     pub sound_set: String,
     /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
     pub perception_class: Option<i32>,
-    /// A creature's abilities: its TalentList's TalentNumbers, SpellList's SpellNumbers and
+    /// A creature's abilities (`CCCreatureStats::LoadTemplateAbilityLists` 0x0071F1F0 loads the spells, talents and skills in that
+    /// order, the types kept apart, so the order among them is read nowhere; the perception class below is the tail of
+    /// `LoadFromTemplate` 0x0071F520): its TalentList's TalentNumbers, SpellList's SpellNumbers and
     /// SkillList's SkillIDs, each of which the exe's template load gives it (0x0071ECD0, the list
     /// and field by the ability's kind, 1 talent, 2 spell, 3 skill, each added by 0x0071EAC0).
     pub abilities: Vec<i32>,

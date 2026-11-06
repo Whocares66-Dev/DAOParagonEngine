@@ -85,7 +85,7 @@ const ABILITY_ACQUIRED: i32 = 73;
 /// `CCCreatureStats::QueueAbilityAcquiredEvent` (0x0071A450), called by `AddAbility` (0x0071EAC0, at 0x0071EC8C) for an
 /// ability the creature did not hold, outside a load (creature +0xC58 is 0): for an item ability (type 4) only, the event
 /// is queued with no delay (`AIMaster::AddEventDeltaTime`), the creature its creator and target, objects 0 the creature
-/// and 1 the item (`Abilities::SetItemObjectForAbility`, which sets object 1 for a type-4 ability), ints 0 the 1 `AddAbility`
+/// and 1 the item (`Abilities::SetItemObjectForAbility` 0x006A0DA0, which sets object 1 for a type-4 ability), ints 0 the 1 `AddAbility`
 /// gives and 1 the ability.
 fn announce(world: &mut World, creature: u32, ability: i32, item: u32) {
     let mut event = crate::vm::events::EventData::new(ABILITY_ACQUIRED);

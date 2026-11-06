@@ -859,6 +859,8 @@ impl Abilities<'_> {
                 least: 0.0,
                 sight: sees,
                 spaces,
+                // StopClipTravelLeft 0x00A636B0, taken as 0 (INFERRED, #169: the walker's transition clip is not read here).
+                stop_left: 0.0,
             };
             let arrived = state.approach.ranged_over(run, || {
                 ranged_goal(
@@ -909,7 +911,7 @@ impl Abilities<'_> {
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
                 look_ahead,
             };
-            match walk(&mut state.approach, cx, goal, state.melee, true) {
+            match walk(&mut state.approach, cx, goal, true) {
                 Walk::Ended(status) => {
                     self.end(object, &state, status, body);
                     return (None, None);

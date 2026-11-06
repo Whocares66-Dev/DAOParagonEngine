@@ -54,7 +54,8 @@ impl Functions<'_> {
         self.data.and_then(|d| d.string(strref as i32)).unwrap_or_default()
     }
 
-    /// The board `id`, built from the tables and the plots; none if the board's row or the plots table is missing (the
+    /// The board `id`, built from the tables and the plots (each entry as `ChanterBoard::AddEntry` 0x006F3370 makes it: the
+    /// plot's visible flag set, its name, the flag's journal text, the plot reference and the accepted flag); none if the board's row or the plots table is missing (the
     /// movie then shows no quests: the board is empty).
     pub fn build_chanter_board(&mut self, id: i32) -> ChanterBoard {
         let mut board = ChanterBoard {

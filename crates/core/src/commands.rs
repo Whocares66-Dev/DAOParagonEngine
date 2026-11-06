@@ -37,6 +37,7 @@ pub const MOVE_TO_POINTS: i32 = 22;
 pub const USE_ABILITY: i32 = 25;
 pub const USE_OBJECT: i32 = 31;
 pub const INTERACT: i32 = 37;
+/// `CCObject::IsNotDeathblowing` (0x006953C0) is the current command's type not being this.
 pub const DEATHBLOW: i32 = 38;
 pub const SHEATHING: i32 = 39;
 pub const SWITCH_WEAPON_SETS: i32 = 40;

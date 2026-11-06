@@ -755,10 +755,12 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
             acted.position = Some(position_at(actor, x, t, ctx.stage));
             acted.velocity = track_velocity(x, t);
         }
+        // ActionRotate::Update (0x007D3460): yaw, pitch and roll from curves 0 to 2, turned by the actor's base.
         ORIENTATION => {
             acted.orientation = Some(orientation_at(actor, x, t, ctx.stage));
             acted.roll = sample(x, 2, t);
         }
+        // ActionCameraFOV::Update (0x007D3500): the camera's field of view is curve 0.
         CAMERA_FOV => acted.fov = Some(sample(x, 0, t)),
         // The heading of the velocity a track stored, kept as the actor's turn (storeBase 1; 0x007CFD60).
         ORIENTATION_FOLLOWS_CURVE => acted.orientation = Some(heading_turn(acted.velocity, ctx.stage)),
@@ -1275,6 +1277,8 @@ impl Playing {
                 // or its base, the one named Time the action's own time (SetFloat 0x0045ED90, unclamped; a vector's
                 // element by the curve's number). Enabled while its actor is the cut's master or the active camera
                 // (actor +0x24, player +0x1D8; 0x007D4536).
+                // The effect is in force only while the action is live, so there is no registration to take back as
+                // ActionFrameBufferEffect::Reset (0x007D4800) does from the exe's effect list.
                 if x.kind_type != FRAME_BUFFER_EFFECT || x.start - NEAR > t || t >= x.stop {
                     continue;
                 }
@@ -2423,7 +2427,8 @@ fn skip(
     }
     if playing.seek_marker() {
         // The clock moved forward past a jump target: StopActions runs on every actor (0x007E3D30, DAOLib
-        // dev/CUTSCENES.md "When Stop and Reset run"), cutting short a voice (its face with it), a sound and a movie.
+        // dev/CUTSCENES.md "When Stop and Reset run"), cutting short a voice (its face with it: ActionSpeakLine::Stop
+        // 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie.
         hush.write(crate::audio::Hush(if line {
             crate::audio::VoiceSlot::Conversation
         } else {

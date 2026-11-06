@@ -355,7 +355,7 @@ pub(super) fn move_weapons(mut world: ResMut<ScriptWorld>, mut creatures: Query<
 }
 
 /// A creature's weapon models hung by its hands' drawn bytes (`CCCombatData` +0x08 and +0x09): each model on its drawn node when its
-/// hand's byte is set, else on its sheathed one (`HandleEquipAnimationEvent`'s `AttachWeaponPart`, which every change of a byte
+/// hand's byte is set, else on its sheathed one (`HandleEquipAnimationEvent`'s `AttachWeaponPart` 0x006A1350, which every change of a byte
 /// but the no-clip sheathing's goes with). The bytes change at the events of a draw or sheathing clip (`move_weapons`), at
 /// an equip (`refresh_wielded_weapons`) and at the creature's load, so a figure built or redrawn is hung by them too. A cut
 /// that acts the creature hangs them itself (cutscene.rs `drive_weapons`) and by the bytes when it lets go.

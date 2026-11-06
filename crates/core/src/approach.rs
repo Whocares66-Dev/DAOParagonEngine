@@ -22,15 +22,13 @@ use crate::world::{ObjectType, World};
 /// `COMMAND_FAILED_TIMEOUT`.
 pub const TIMEOUT: i32 = -10;
 
-/// How far the target may move from where the approach was walking before a new path is found.
-const REPATH: f32 = 0.5;
-/// A melee approach is found again when its place has moved: by any amount while the place is within
-/// this far of the walker, else by more than `PLACE_FAR_MOVE` (the exe's `0x007A50F0`, floats
-/// `0x00C0F6BC` and `0x00C0F6C0`; DAOLib dev/TURN_BASED.md, "An approach"). The 0.05 m of "any amount" is
-/// ours, against the floating point's noise.
-const PLACE_NEAR: f32 = 4.0;
-const PLACE_FAR_MOVE: f32 = 1.5;
-const PLACE_NOISE: f32 = 0.05;
+/// `ApproachGoalMoved`'s near range (`s_approachRepathNearRange`, the float at 0x00C0F6BC): a walker no farther than this from
+/// where it was sent re-goals on any move of the goal ([`goal_moved`]).
+const REPATH_NEAR: f32 = 4.0;
+/// `ApproachGoalMoved`'s tolerance beyond the near range (`s_approachRepathFarTolerance`, 0x00C0F6C0).
+const REPATH_FAR_TOLERANCE: f32 = 1.5;
+/// `ApproachGoalMoved`'s floor on the walker's distance (the float at 0x00B21168): at the place itself nothing re-goals.
+const REPATH_EPSILON: f32 = 1e-6;
 
 /// Whether the approach's standing limit is the one second (`Stall::stood`'s `quick`): the combat data's first dword, the
 /// combat state (`CCCreature::SetCombatState` 0x006AE0A0 stores it there), and the byte at +0xCFC both set, else doubled
@@ -49,19 +47,24 @@ pub fn fighting(world: &World, object: u32) -> bool {
         .is_some_and(|s| *s != 0)
 }
 
-/// Whether the path to `goal` is to be found again for a goal now at `now`.
-pub fn goal_moved(goal: Option<[f32; 2]>, here: [f32; 2], now: [f32; 2], melee: bool) -> bool {
-    let Some(goal) = goal else {
+/// `CSSubActionHandler::ApproachGoalMoved` (0x007A50F0, read whole), the re-goal test of `ApproachRanged` (0x007AA200, each
+/// later run unless flag 5) and of `ApproachMelee` to a creature (0x007AA560, at 0x007AA90C): whether the goal now at `now`
+/// (vector 0: the target's place, or the ring place given this run) has moved from `sent`, where the walk was last sent
+/// (vector 3: the target's place, or the ring place, when the goal was last chosen; none yet: moved). `d` is the walker's
+/// flat distance to `sent` less `stop_left`, the stop clip's travel still to come (`MovementController::StopClipTravelLeft`
+/// 0x00A636B0, 0 unless a transition clip or the stop plays). At most 1e-6 nothing has moved; up to 4 m any move does (the
+/// band's own 0.05 m slack, `WithinBand` 0x007A3090 with most 0); beyond, a move of more than 1.55 m. So a walker near its
+/// goal re-goals on every update its target moves, and far off once each 1.55 m.
+pub fn goal_moved(sent: Option<[f32; 2]>, here: [f32; 2], now: [f32; 2], stop_left: f32) -> bool {
+    let Some(sent) = sent else {
         return true;
     };
-    let moved = flat(goal, now);
-    if !melee {
-        moved > REPATH
-    } else if flat(here, now) < PLACE_NEAR {
-        moved > PLACE_NOISE
-    } else {
-        moved > PLACE_FAR_MOVE
+    let d = flat(here, sent) - stop_left;
+    if d <= REPATH_EPSILON {
+        return false;
     }
+    let tolerance = if d > REPATH_NEAR { REPATH_FAR_TOLERANCE } else { 0.0 };
+    !crate::within_band(sent, now, tolerance, 0.0)
 }
 
 fn flat(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -148,6 +151,8 @@ pub struct Ranged {
     pub least: f32,
     pub sight: bool,
     pub spaces: f32,
+    /// The stop clip's travel still to come ([`goal_moved`]'s `stop_left`).
+    pub stop_left: f32,
 }
 
 /// An approach under way.
@@ -196,9 +201,11 @@ impl Approach {
 
     /// Flag 3 of the update: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged approach's
     /// and a moved target's), taken (cleared) as the update's search block takes it; else whether the goal has moved
-    /// ([`goal_moved`], `melee` its kind of goal).
-    pub fn goal_chosen(&mut self, here: [f32; 2], goal: [f32; 2], melee: bool) -> bool {
-        std::mem::take(&mut self.regoaled) || goal_moved(self.goal, here, goal, melee)
+    /// ([`goal_moved`]) from where the walk was last sent (vector 3: the goal of a search under way, else of the path walked;
+    /// none yet on the first run). `stop_left` is [`goal_moved`]'s.
+    pub fn goal_chosen(&mut self, here: [f32; 2], goal: [f32; 2], stop_left: f32) -> bool {
+        let sent = self.search.map(|(g, _)| g).or(self.goal);
+        std::mem::take(&mut self.regoaled) || goal_moved(sent, here, goal, stop_left)
     }
 
     /// A ranged approach's run before its walk (sub-action 15, 0x007AA200, then the band of the move update 0x007A9130): says
@@ -216,10 +223,11 @@ impl Approach {
             least,
             sight,
             spaces,
+            stop_left,
         } = run;
         let mut band = match self.band {
             Some(mut band) => {
-                if goal_moved(Some(self.seen), here, target, false) {
+                if goal_moved(Some(self.seen), here, target, stop_left) {
                     band.goal = regoal();
                     self.seen = target;
                     self.regoaled = true;
@@ -358,7 +366,25 @@ mod tests {
             least: 1.0,
             sight,
             spaces: 1.0,
+            stop_left: 0.0,
         }
+    }
+
+    /// `ApproachGoalMoved` 0x007A50F0: a walker within 4 m of where it was sent follows every move of its goal (a target
+    /// running past keeps re-goaling it each update), one farther off only a move past 1.55 m, and one on the spot none.
+    #[test]
+    fn a_near_walker_follows_every_move_of_its_goal_and_a_far_one_only_large_ones() {
+        let sent = Some([0.0, 0.0]);
+        assert!(goal_moved(sent, [3.0, 0.0], [0.1, 0.0], 0.0));
+        assert!(!goal_moved(sent, [3.0, 0.0], [0.0, 0.04], 0.0));
+        assert!(!goal_moved(sent, [10.0, 0.0], [1.5, 0.0], 0.0));
+        assert!(goal_moved(sent, [10.0, 0.0], [1.6, 0.0], 0.0));
+        assert!(!goal_moved(sent, [0.0, 0.0], [3.0, 0.0], 0.0));
+        // The stop clip's travel still to come counts as distance covered: 4.5 m with 0.6 m of stop to play is near.
+        assert!(goal_moved(sent, [4.5, 0.0], [0.5, 0.0], 0.6));
+        assert!(!goal_moved(sent, [4.5, 0.0], [0.5, 0.0], 0.0));
+        // No goal sent yet: the first is chosen.
+        assert!(goal_moved(None, [4.5, 0.0], [0.5, 0.0], 0.0));
     }
 
     #[test]

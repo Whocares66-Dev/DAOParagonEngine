@@ -69,6 +69,20 @@ impl AreaSlots {
         }))
     }
 
+    /// `CCCreature::ReleaseAreaSlot` (0x006A0D40): the creature's slot let go.
+    pub fn release(&mut self, creature: u32) {
+        self.held.remove(&creature);
+    }
+
+    /// `CCParty::RemoveMembersAreaEntries` (0x006300B0): the slot of each member of the active party let go.
+    pub fn release_party(&mut self, world: &World) {
+        for id in world.ids() {
+            if crate::party::in_party(world, id) {
+                self.release(id);
+            }
+        }
+    }
+
     /// The slots held now, by creature.
     pub fn held(&self) -> impl Iterator<Item = (u32, Slot)> + '_ {
         self.held.iter().map(|(&c, &s)| (c, s))
@@ -111,6 +125,9 @@ mod tests {
         order(&mut w, hero, [5.0, 2.0, 0.0], true);
         let moved = slots.update(&w, hero).unwrap();
         assert_ne!(moved.serial, first.serial);
+        // Dialogue mode's enter lets a member's slot go (`RemoveMembersAreaEntries` 0x006300B0); its next update reserves anew.
+        slots.release_party(&w);
+        assert_ne!(slots.update(&w, hero).unwrap().serial, moved.serial);
         w.get_mut(hero).unwrap().commands.clear();
         assert_eq!(slots.update(&w, hero), None);
     }

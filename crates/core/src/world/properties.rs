@@ -411,6 +411,13 @@ pub fn property_ids(world: &World) -> Vec<i32> {
         .unwrap_or_default()
 }
 
+/// An `ApplyAnimationTree(kind, name, 0)` a creature's abilities asked for (kind 0 apply, 2 remove).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeOrder {
+    pub kind: i32,
+    pub name: String,
+}
+
 impl Functions<'_> {
     /// properties.gda's rows, read once from the data tables and kept on the world; none where
     /// there are no tables (then `row`'s stand-ins).
@@ -537,6 +544,42 @@ impl Functions<'_> {
         }
     }
 
+    /// The animation tree an ability wants: abi_base's `GUIType` (0xDE32796D) names a row of guitypes (table 111) whose
+    /// `BlendTree` (0x70F463FA) it is; a missing cell reads as row 0 and an empty name (`CRules::GetInt` and `GetString` leave their
+    /// out values), as in `AddAbility` (0x0071EAC0) and `RemoveAbility` (0x0071EF00).
+    fn ability_tree(&self, ability: i32) -> String {
+        let Some(data) = self.data else { return String::new() };
+        let row = data.m2da_int(1, "GUIType", ability, "").unwrap_or(0);
+        data.m2da_string(111, "BlendTree", row, "").unwrap_or_default()
+    }
+
+    /// An ability gained (`AddAbility` 0x0071EAC0, at 0x0071EC2E): its tree is applied, kind 0, if no ability held wants it
+    /// already, and counted.
+    fn acquire_ability_tree(&mut self, creature: u32, ability: i32) {
+        let name = self.ability_tree(ability);
+        let Some(o) = self.world.get_mut(creature) else { return };
+        let count = o.creature.tree_counts.entry(name.clone()).or_insert(0);
+        *count += 1;
+        if *count == 1 {
+            o.creature.tree_orders.push(TreeOrder { kind: 0, name });
+        }
+    }
+
+    /// An ability lost (`RemoveAbility` 0x0071EF00, at 0x0071EFE4): its tree counted down if it was counted, and removed, kind 2,
+    /// with the last that wanted it.
+    fn release_ability_tree(&mut self, creature: u32, ability: i32) {
+        let name = self.ability_tree(ability);
+        let Some(o) = self.world.get_mut(creature) else { return };
+        let Some(count) = o.creature.tree_counts.get_mut(&name) else {
+            return;
+        };
+        *count -= 1;
+        if *count == 0 {
+            o.creature.tree_counts.remove(&name);
+            o.creature.tree_orders.push(TreeOrder { kind: 2, name });
+        }
+    }
+
     /// An applied passive taken off again (`ApplyPassive(ability, condition, 0)`): what it gave.
     fn remove_passive(&mut self, creature: u32, ability: i32) {
         let given = self
@@ -583,9 +626,11 @@ impl Functions<'_> {
         new.sort_unstable();
         for ability in gone {
             self.remove_passive(creature, ability);
+            self.release_ability_tree(creature, ability);
         }
         for ability in new {
             self.apply_passive(creature, ability);
+            self.acquire_ability_tree(creature, ability);
         }
     }
 
@@ -1088,6 +1133,8 @@ mod tests {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
                 (TABLE_ABILITIES, "Passive_ID", 90103) => Some(17),
+                // Two abilities that want the same animation tree (guitypes row 5).
+                (TABLE_ABILITIES, "GUIType", 90103 | 90200) => Some(5),
                 (TABLE_ABILITIES, "Passive_ID", 7000) => Some(5200),
                 (TABLE_ABILITIES, "Passive_ID", 200254) => Some(0),
                 (TABLE_PASSIVES, "Prop1", 17) => Some(11),
@@ -1130,8 +1177,8 @@ mod tests {
                 _ => None,
             }
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 111 && column == "BlendTree" && row == 5).then(|| "tree_a".to_owned())
         }
         fn item_template(&self, resref: &str) -> Option<crate::items::ItemTemplate> {
             let base_item = match resref {
@@ -1244,6 +1291,32 @@ mod tests {
         run(&mut w, 253, vec![O(c), I(90200), I(0)]);
         assert_eq!(modifier(&w, 11), 10.0);
         assert_eq!(modifier(&w, 9), 11.0);
+    }
+
+    /// An animation tree is applied for the first ability that wants it and removed with the last (`AddAbility` 0x0071EAC0 and
+    /// `RemoveAbility` 0x0071EF00 count them by name), so abilities sharing one never apply or drop it twice.
+    #[test]
+    fn a_shared_animation_tree_is_applied_once_and_removed_with_the_last_ability() {
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let orders = |w: &World| -> Vec<(i32, String)> {
+            w.get(c)
+                .unwrap()
+                .creature
+                .tree_orders
+                .iter()
+                .filter(|t| t.name == "tree_a")
+                .map(|t| (t.kind, t.name.clone()))
+                .collect()
+        };
+        run(&mut w, 253, vec![O(c), I(90103), I(0)]);
+        run(&mut w, 253, vec![O(c), I(90200), I(0)]);
+        assert_eq!(orders(&w), [(0, "tree_a".to_owned())], "applied once for two abilities");
+        run(&mut w, 254, vec![O(c), I(90103)]);
+        assert_eq!(orders(&w).len(), 1, "still wanted by the other");
+        run(&mut w, 254, vec![O(c), I(90200)]);
+        assert_eq!(orders(&w), [(0, "tree_a".to_owned()), (2, "tree_a".to_owned())]);
     }
 
     #[test]

@@ -652,7 +652,8 @@ fn conjuring_to_world(
 /// The world's clock to the game's (held in a cutscene: `World::tick`), and every event due delivered.
 pub(crate) fn run_scripts(
     time: Res<Time>,
-    clock: Res<Time<Virtual>>,
+    mut clock: ResMut<Time<Virtual>>,
+    mut dialog_pause: Local<paragon_core::screens::DialogPause>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
@@ -662,6 +663,13 @@ pub(crate) fn run_scripts(
     mut door_kinds: Local<HashMap<(i32, i32), Option<bool>>>,
 ) {
     world.0.tick(time.elapsed_secs_f64());
+    // Dialogue mode unpauses the game and pauses it again as it ends if it was paused (GameModeDialog::Enter 0x0068FE40,
+    // Leave 0x006910D0).
+    match dialog_pause.step(world.0.interface.game_mode, clock.is_paused()) {
+        Some(true) => clock.pause(),
+        Some(false) => clock.unpause(),
+        None => {}
+    }
     world.0.set_paused(clock.is_paused());
     // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).
     if world.0.interface.game_mode.is_explore_or_combat() {

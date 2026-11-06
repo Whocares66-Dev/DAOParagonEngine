@@ -116,6 +116,29 @@ pub fn filter_move_result(world: &World, data: Option<&dyn crate::world::game::D
 }
 
 impl World {
+    /// `CCCreatureStats::RemoveQueuedAbilityCommands` (0x0071E0D0), which `RemoveAbility` (0x0071EF00, at 0x0071F12C) runs
+    /// whenever the creature held the ability: the queue (+0x2CC, not the command under way) is walked from its last command back,
+    /// the ids of each USE_ABILITY command whose int 0 is the ability are kept, then each is removed as `RemoveCommand` removes a
+    /// queued one (`ForScript_RemoveCommand`, 0x0073C9E0), silently. Returns the ids, in the order removed.
+    pub(crate) fn remove_queued_ability_commands(&mut self, creature: u32, ability: i32) -> Vec<u64> {
+        let Some(o) = self.get_mut(creature) else {
+            return Vec::new();
+        };
+        let ids: Vec<u64> = o
+            .commands
+            .iter()
+            .rev()
+            .filter(|c| c.kind == USE_ABILITY && c.ints.first() == Some(&ability))
+            .map(|c| c.id)
+            .collect();
+        for id in &ids {
+            if let Some(i) = o.commands.iter().position(|q| q.id == *id) {
+                o.commands.remove(i);
+            }
+        }
+        ids
+    }
+
     /// The object's current command, its queue's first taken as current if it had none: what
     /// the host is to carry out. None while the current command's sub-actions are done
     /// (`finished`): it waits for the object's next step to end it, and nothing is begun behind it
@@ -124,6 +147,8 @@ impl World {
     /// start adds no sub-action for the object (`starts_empty`) is made current with none, so it
     /// ends with COMMAND_SUCCESSFUL at the next step (DAOLib dev/script_commands/commands.md, "A start
     /// handler that adds no sub-actions"), and None is answered.
+    /// The command made current is `CSCommandHandler::Start`'s (0x00742DA0): it files the command as the object's first, tells the
+    /// object its type, and runs the type's start handler.
     pub fn start_next(&mut self, object: u32) -> Option<&CommandData> {
         // An end whose event was not delivered yet lets go its records before the next command writes its own.
         self.finish_ends(object);
@@ -443,6 +468,7 @@ impl World {
     /// events::dispatch); commands other scripts give it in between are kept, as they would come
     /// after the exe's deactivation. On a clear the exe queues the event and deactivates first, as
     /// here; whether it delivers that event to the creature now inactive is not read (here it is).
+    /// `CSCommandHandler::End` (0x00742190) keeps the result and the extra and runs the type's end handler.
     pub(crate) fn command_ended(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
         let pending =
             matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS) && self.get(object).is_some_and(|o| o.deactivating);
