@@ -510,27 +510,18 @@ pub fn angles(eye: [f32; 3], facing: f32, p: [f32; 3]) -> (f32, f32) {
     (yaw, f32::atan2(d[2], d[0].hypot(d[1])))
 }
 
-/// The target angles a look-at is given: both clamped to a quarter turn; none is neutral.
-pub fn target_of(aim: Option<(f32, f32)>) -> (f32, f32) {
-    aim.map_or((0.0, 0.0), |(yaw, pitch)| {
-        (yaw.clamp(-FRAC_PI_2, FRAC_PI_2), pitch.clamp(-FRAC_PI_2, FRAC_PI_2))
-    })
-}
-
 /// The four candidate slots in order (attack target, 1, player-select, glance), the first whose object is under its slot's squared
 /// distance limit ([`Globals::slot_limits`], tested strictly) and in front of the creature (a positive dot with its forward
-/// axis, 0x008D8B60): each slot with its object's eyes (none for an empty slot). The angles to it from `eye`, with the creature's
-/// `facing`. INFERRED: that the forward axis is the horizontal facing, so the test is |yaw| under a quarter turn.
-pub fn aim(eye: [f32; 3], facing: f32, slots: [Option<[f32; 3]>; 4], limits: [f32; 4]) -> Option<(f32, f32)> {
-    slots
-        .into_iter()
-        .zip(limits)
-        .filter_map(|(place, limit)| {
-            let p = place?;
-            let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-            ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < limit).then(|| angles(eye, facing, p))
-        })
-        .find(|(yaw, _)| yaw.abs() < FRAC_PI_2)
+/// axis, 0x008D8B60): each slot with its object's eyes (none for an empty slot). The place of the one chosen, which the look-at
+/// is given as its target (`SetTargetPosition` 0x006CA100); [`Aim::recompute`] makes the angles. INFERRED: that the forward axis
+/// is the horizontal facing, so the test is |yaw| under a quarter turn.
+pub fn pick(eye: [f32; 3], facing: f32, slots: [Option<[f32; 3]>; 4], limits: [f32; 4]) -> Option<[f32; 3]> {
+    slots.into_iter().zip(limits).find_map(|(place, limit)| {
+        let p = place?;
+        let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+        let near = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < limit;
+        (near && angles(eye, facing, p).0.abs() < FRAC_PI_2).then_some(p)
+    })
 }
 
 /// What a look-at is doing (`LookAt` +0xDC): the mode `RecomputeTargetRotation` reads.
@@ -547,7 +538,7 @@ pub enum Mode {
 
 /// The look-at's aim: the quaternion its three controllers are given (`LookAt` +0x15C), and what it is rebuilt from.
 /// `LookAt::InitState` (0x006C9F80): mode off, no target, the neutral the identity (the constructors, 0x006CA690 and 0x006CA800),
-/// the aim dirty and the look-at enabled.
+/// the aim dirty, the look-at enabled and the eye offset not kept.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aim {
     pub mode: Mode,
@@ -561,6 +552,19 @@ pub struct Aim {
     rotation: Quat,
     /// +0x16C.
     pub enabled: bool,
+    /// +0xE0: the creature's eyes (`SetEyePlacement` 0x006CA040).
+    eye: Vec3,
+    /// +0x100: the creature's orientation there, +0x110: the eye offset rotation, and +0xF0 their product, which the aim is taken
+    /// from (the target is turned by its inverse).
+    orientation: Quat,
+    offset: Quat,
+    reference: Quat,
+    /// +0x16D: the offset is kept as it is, and not taken from the model's eye placement each update (`LookAt::Update`
+    /// 0x006CAD80 passes none for it then). `GameModeDialog::ShowLine` (0x0068E6A0, 0x0068E6E4) sets it for a line's
+    /// speaker and listener after clearing the offset; a conversation's end clears both (0x007F1071, 0x007F1083).
+    keep_offset: bool,
+    /// `CCCreature` +0x76C: the creature updates its look-at (`UpdateLookAt` 0x0069EAF0; `SetLookAtEnabled` 0x0069EA50).
+    updating: bool,
 }
 
 impl Default for Aim {
@@ -572,6 +576,13 @@ impl Default for Aim {
             dirty: true,
             rotation: Quat::IDENTITY,
             enabled: true,
+            eye: [0.0; 3],
+            orientation: Quat::IDENTITY,
+            offset: Quat::IDENTITY,
+            reference: Quat::IDENTITY,
+            keep_offset: false,
+            // INFERRED: that the creature's constructor (0x006BA385 writes the byte) starts it on.
+            updating: true,
         }
     }
 }
@@ -603,25 +614,96 @@ impl Aim {
         self.dirty
     }
 
-    /// `RecomputeTargetRotation` (0x006CA250), when the aim is dirty: in automatic mode with a target, the direction from `eye`
-    /// to it as a yaw and a pitch, each clamped to a quarter turn either way (0x00B10B8C, 0x00B00618), as one quaternion times
-    /// the inverse of the creature's `facing`; with no target the neutral; in any other mode the identity. Clears the dirty
-    /// byte and returns the aim.
-    pub fn recompute(&mut self, eye: Vec3, facing: Quat) -> Quat {
+    /// `SetEyePlacement` (0x006CA040): each given part is stored (the eyes, the creature's orientation there, the eye offset
+    /// rotation), the reference is the orientation times the offset, and the aim is to be rebuilt.
+    pub fn set_eye_placement(&mut self, eye: Option<Vec3>, orientation: Option<Quat>, offset: Option<Quat>) {
+        self.eye = eye.unwrap_or(self.eye);
+        self.orientation = orientation.unwrap_or(self.orientation);
+        self.offset = offset.unwrap_or(self.offset);
+        self.reference = self.orientation * self.offset;
+        self.dirty = true;
+    }
+
+    /// `ClearEyeOffsetRotation` (0x006CA130): `SetEyePlacement(null, null, UnitW)`, the offset put to no turn.
+    pub fn clear_eye_offset_rotation(&mut self) {
+        self.set_eye_placement(None, None, Some(Quat::IDENTITY));
+    }
+
+    /// The placement `LookAt::Update` (0x006CAD80) gives each frame from the creature's model (`GetObjectEyePlacement`
+    /// 0x006CABF0): its eyes and orientation, and the offset the model's eye hook gives (`model_offset`; the identity where the
+    /// hook gives none), which a kept offset does not take.
+    pub fn place(&mut self, eye: Vec3, orientation: Quat, model_offset: Quat) {
+        let offset = (!self.keep_offset).then_some(model_offset);
+        self.set_eye_placement(Some(eye), Some(orientation), offset);
+    }
+
+    /// A line's speaker or listener (`GameModeDialog::ShowLine` 0x0068E694 to 0x0068E6E4): the offset cleared and kept so.
+    pub fn hold_clear_offset(&mut self) {
+        self.clear_eye_offset_rotation();
+        self.keep_offset = true;
+    }
+
+    /// A conversation's end for a participant (`Conversation::~Conversation` 0x007F1071, 0x007F1083): the offset cleared and
+    /// no longer kept.
+    pub fn release_offset(&mut self) {
+        self.clear_eye_offset_rotation();
+        self.keep_offset = false;
+    }
+
+    /// `RecomputeTargetRotation` (0x006CA250), when the aim is dirty: in automatic mode with a target, the direction from the
+    /// eyes to it as a yaw and a pitch (as one quaternion), times the inverse of the reference; that product's yaw and pitch
+    /// each held to a quarter turn either way (0x00B10B8C, 0x00B00618), and made a quaternion again; with no target the neutral;
+    /// in any other mode the identity. Clears the dirty byte and returns the aim.
+    pub fn recompute(&mut self) -> Quat {
         if !self.dirty {
             return self.rotation;
         }
         self.rotation = match (self.mode, self.target) {
             (Mode::Automatic, Some(t)) => {
+                let eye = self.eye;
                 let d = normalize_or_zero([t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]]);
-                let (yaw, pitch) = target_of(Some((f32::atan2(-d[0], d[1]), f32::atan2(d[2], d[0].hypot(d[1])))));
-                turn_of((yaw, pitch)) * facing.inverse()
+                let to = turn_of((f32::atan2(-d[0], d[1]), f32::atan2(d[2], d[0].hypot(d[1]))));
+                let (yaw, pitch, _) = (to * self.reference.inverse()).normalize().to_euler_zxy();
+                turn_of((yaw.clamp(-FRAC_PI_2, FRAC_PI_2), pitch.clamp(-FRAC_PI_2, FRAC_PI_2)))
             }
             (Mode::Automatic, None) => self.neutral,
             _ => Quat::IDENTITY,
         };
         self.dirty = false;
         self.rotation
+    }
+
+    /// `ResetToNeutral` (0x006CAB90): when the look-at is on, the mode is Returning and the aim dirty; one Apply with the aim
+    /// as that gives and a dt of 9999 s snaps every part to neutral; the mode goes off and the parts' turns are forgotten; and an
+    /// automatic look-at is made automatic again (`Enable` 0x006CAB00, INFERRED: the mode 1 and a dirty aim).
+    pub fn reset_to_neutral(&mut self, parts: &mut Parts) {
+        let was = self.mode;
+        if was != Mode::Off {
+            self.mode = Mode::Returning;
+            self.dirty = true;
+        }
+        parts.apply(self.recompute(), 9999.0);
+        parts.reset();
+        self.mode = Mode::Off;
+        if was == Mode::Automatic {
+            self.mode = Mode::Automatic;
+            self.dirty = true;
+        }
+    }
+
+    /// `CCCreature::SetLookAtEnabled` (0x0069EA50): turning it off, from on, returns the look-at to neutral; the byte is then
+    /// set either way. While it is off the look-at is not updated at all (`UpdateLookAt` 0x0069EAF0), and turning it on does
+    /// nothing else.
+    pub fn set_updating(&mut self, on: bool, parts: &mut Parts) {
+        if self.updating && !on {
+            self.reset_to_neutral(parts);
+        }
+        self.updating = on;
+    }
+
+    /// Whether the creature updates its look-at (`UpdateLookAt` 0x0069EAF0).
+    pub fn is_updating(&self) -> bool {
+        self.updating
     }
 }
 
@@ -858,8 +940,9 @@ mod tests {
         assert!((c.pose().weights[2] - 5.0 / 45.0).abs() < 1e-3);
     }
 
-    /// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn), and
-    /// losing it falls back to the neutral offset, never to the last target (`RecomputeTargetRotation` 0x006CA250).
+    /// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn, taken against
+    /// the reference: the creature's orientation times the eye offset), and losing it falls back to the neutral offset, never to
+    /// the last target (`RecomputeTargetRotation` 0x006CA250).
     #[test]
     fn an_aim_follows_its_target_and_falls_back_to_the_neutral() {
         let mut aim = Aim {
@@ -867,18 +950,75 @@ mod tests {
             ..Aim::default()
         };
         aim.set_target_position(Some([0.0, 5.0, 0.0]));
-        assert_eq!(aim.recompute([0.0; 3], Quat::IDENTITY), Quat::IDENTITY);
+        assert_eq!(aim.recompute(), Quat::IDENTITY);
         // Behind the creature: the yaw is held at a quarter turn, not the half turn.
         aim.set_target_position(Some([0.0, -5.0, 0.0]));
-        let q = aim.recompute([0.0; 3], Quat::IDENTITY);
+        let q = aim.recompute();
         assert!(angle_of(q) <= FRAC_PI_2 + 1e-3);
         aim.set_neutral_offset(0.3, 0.0);
         aim.set_target_position(None);
-        assert_eq!(aim.recompute([0.0; 3], Quat::IDENTITY), Quat::from_yaw_pitch(0.3, 0.0));
+        assert_eq!(aim.recompute(), Quat::from_yaw_pitch(0.3, 0.0));
         assert!(!aim.is_dirty());
         aim.mode = Mode::Off;
         aim.set_neutral_offset(0.0, 0.0);
-        assert_eq!(aim.recompute([0.0; 3], Quat::IDENTITY), Quat::IDENTITY);
+        assert_eq!(aim.recompute(), Quat::IDENTITY);
+    }
+
+    /// The target is turned by the creature's orientation, so a creature facing its target has no turn to make, and one turned
+    /// 0.5 rad from it has that turn; the eye offset turns the reference too, and clearing it (a line's start) puts it back.
+    #[test]
+    fn the_aim_is_taken_against_the_orientation_and_the_eye_offset() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        // Facing 0.5 rad to the left of the target straight ahead (+y): the aim turns back 0.5.
+        aim.place([0.0; 3], Quat::from_yaw_pitch(0.5, 0.0), Quat::IDENTITY);
+        aim.set_target_position(Some([0.0, 5.0, 0.0]));
+        let (yaw, pitch, _) = aim.recompute().to_euler_zxy();
+        assert!((yaw + 0.5).abs() < 1e-4 && pitch.abs() < 1e-4);
+        // An offset of 0.2 the same way adds to the reference.
+        aim.place([0.0; 3], Quat::from_yaw_pitch(0.5, 0.0), Quat::from_yaw_pitch(0.2, 0.0));
+        let (yaw, _, _) = aim.recompute().to_euler_zxy();
+        assert!((yaw + 0.7).abs() < 1e-4);
+        // A line's start clears it and keeps it: the model's offset is then not taken.
+        aim.hold_clear_offset();
+        aim.place([0.0; 3], Quat::from_yaw_pitch(0.5, 0.0), Quat::from_yaw_pitch(0.2, 0.0));
+        let (yaw, _, _) = aim.recompute().to_euler_zxy();
+        assert!((yaw + 0.5).abs() < 1e-4);
+        // The conversation's end lets the model's offset in again.
+        aim.release_offset();
+        aim.place([0.0; 3], Quat::from_yaw_pitch(0.5, 0.0), Quat::from_yaw_pitch(0.2, 0.0));
+        let (yaw, _, _) = aim.recompute().to_euler_zxy();
+        assert!((yaw + 0.7).abs() < 1e-4);
+    }
+
+    /// Turning the look-at off from on returns it to neutral (the parts snap there, the mode goes on as it was) and stops its
+    /// update; turning it on touches nothing; turning it off twice resets once (`SetLookAtEnabled` 0x0069EA50, `ResetToNeutral`
+    /// 0x006CAB90).
+    #[test]
+    fn turning_the_look_at_off_returns_it_to_neutral() {
+        let mut p = parts([true; 3]);
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        run(&mut p, (0.6, 0.0), 1.0);
+        assert!(angle_of(p.head.current()) > 0.1);
+        aim.set_updating(false, &mut p);
+        assert!(!aim.is_updating());
+        assert!(angle_of(p.head.current()) < 1e-6 && angle_of(p.eyes.current()) < 1e-6);
+        assert_eq!(aim.mode, Mode::Automatic);
+        // Off again: no reset, so what is turned afterwards stays turned.
+        run(&mut p, (0.6, 0.0), 1.0);
+        aim.set_updating(false, &mut p);
+        assert!(angle_of(p.head.current()) > 0.1);
+        aim.set_updating(true, &mut p);
+        assert!(aim.is_updating() && angle_of(p.head.current()) > 0.1);
+        // A look-at that was off stays off.
+        let mut off = Aim::default();
+        off.set_updating(false, &mut p);
+        assert_eq!(off.mode, Mode::Off);
     }
 
     /// A point ahead is yaw 0, one to the creature's left (the game's +x negative: facing 0 is along +y) is positive about
@@ -892,26 +1032,27 @@ mod tests {
         assert!((yaw - FRAC_PI_2).abs() < 1e-5);
         let limits = Globals::shipped().slot_limits();
         // Slot 1 behind, slot 3 in front and near: slot 3.
-        let found = aim(
+        let found = pick(
             eye,
             0.0,
             [None, Some([0.0, -2.0, 1.6]), None, Some([0.0, 3.0, 1.6])],
             limits,
         );
-        assert!(found.is_some_and(|(yaw, _)| yaw.abs() < 1e-5));
+        assert_eq!(found, Some([0.0, 3.0, 1.6]));
         // Slot 3 at 6 m is past its 5 m; slot 2 (the player-select's) takes 25 m.
-        assert!(aim(eye, 0.0, [None, None, None, Some([0.0, 6.0, 1.6])], limits).is_none());
-        assert!(aim(eye, 0.0, [None, None, Some([0.0, 6.0, 1.6]), None], limits).is_some());
+        assert!(pick(eye, 0.0, [None, None, None, Some([0.0, 6.0, 1.6])], limits).is_none());
+        assert!(pick(eye, 0.0, [None, None, Some([0.0, 6.0, 1.6]), None], limits).is_some());
         // Slot 0 is first when in range.
-        let first = aim(
+        // Slot 0 is first when in range (straight to the left sits on the quarter turn the test is made at).
+        let first = pick(
             eye,
             0.0,
             [Some([-3.0, 0.0, 1.6]), None, None, Some([0.0, 3.0, 1.6])],
             limits,
         );
-        assert!(first.is_some_and(|(yaw, _)| (yaw - FRAC_PI_2).abs() < 1e-5));
-        assert_eq!(target_of(None), (0.0, 0.0));
-        assert_eq!(target_of(Some((3.0, -3.0))), (FRAC_PI_2, -FRAC_PI_2));
+        assert_eq!(first, Some([-3.0, 0.0, 1.6]));
+        let slanted = pick(eye, 0.0, [Some([-3.0, 3.0, 1.6]), None, None, None], limits);
+        assert_eq!(slanted, Some([-3.0, 3.0, 1.6]));
     }
 
     /// The eyes are the model's crust hook 5, else 6, else 1; a model with none has its object's own place.

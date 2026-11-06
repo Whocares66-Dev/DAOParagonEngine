@@ -197,7 +197,7 @@ pub fn start_offset(install: &daolib_sys::Index, file: &str) -> f32 {
 pub use paragon_core::performing::DRAWS;
 
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
-/// in seconds and id, by time.
+/// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
 pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)> {
     let _phase = daolib_sys::profile::phase("weapon_events");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
@@ -207,7 +207,7 @@ pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)>
         .and_then(|b| daolib_sys::clip_events(&b).ok())
         .unwrap_or_default()
         .into_iter()
-        .filter(|e| (3..=6).contains(&e.id))
+        .filter(|e| (3..=6).contains(&e.id) || e.id == paragon_core::performing::EVENT_BLEND_START as u32)
         .map(|e| (e.time as f32, e.id as i32))
         .collect();
     events.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -345,6 +345,9 @@ pub(super) fn move_weapons(
         let due = paragon_core::performing::events_due(&events, fired, seen);
         fired += due.len();
         for &(_, id) in due {
+            if !(3..=6).contains(&id) {
+                continue;
+            }
             for w in weapons.iter().flat_map(|w| &w.0) {
                 if w.right != paragon_core::performing::event_right_hand(id) {
                     continue;
@@ -429,7 +432,19 @@ pub(super) fn additive_animations(
                 // The weight rises over the blend it was played at, and holds to the clip's end: an override row is State 1
                 // or 2, whose Done is `FadeOutFinishedAnimation` (0x00694E90): weight 0 at once (blend -1.0, `SetImmediate`)
                 // and the clip stopped, so there is no fall (the clip stopping above).
-                let weight = paragon_core::performing::layer_weight(t, slot != 0);
+                // The equip overlay's BlendStart (event 11 of its `.evt`) fades it out (`CCObject::OnAnimEventBlendStart`
+                // 0x00696BD0: weight 1e-6 at a 3.0 blend, for a state 1 or 2 row); the flinch's clip is not read for one.
+                let blend_start = (slot != 0)
+                    .then(|| performer.drawing.map(|d| d.1))
+                    .flatten()
+                    .and_then(|row| performer.events.get(&row))
+                    .and_then(|events| {
+                        events
+                            .iter()
+                            .find(|e| e.1 == paragon_core::performing::EVENT_BLEND_START)
+                            .map(|e| e.0)
+                    });
+                let weight = paragon_core::performing::layer_weight_fading(t, slot != 0, blend_start);
                 if performer.additive.contains(&node) {
                     // An additive clip (the mabari's `dmg_v1`) goes on at its weight, not in the base's ratio.
                     if let Some(active) = player.animation_mut(node) {

@@ -261,6 +261,29 @@ pub fn layer_weight(t: f32, upper: bool) -> f32 {
     OVERRIDE_WEIGHT * (t / if upper { UPPER_RISE } else { OVERRIDE_RISE }).min(1.0)
 }
 
+/// The event id of a clip's BlendStart (`SweepEvents` 0x00815990 makes id 0xB at the clip's end less the notify time; the
+/// shipped draw and sheathe clips carry it in their `.evt`).
+pub const EVENT_BLEND_START: i32 = 11;
+
+/// The weight a blend of 3.0 (`CCObject::OnAnimEventBlendStart` 0x00696BD0: `SetWeightById(id, 1e-6, 3.0)`) leaves a layer at.
+pub const BLEND_START_WEIGHT: f32 = 1e-6;
+
+/// A layer's weight `t` seconds after it began as [`layer_weight`] gives it, and once its BlendStart has come (at
+/// `blend_start`, seconds from the clip's start; `None` for a clip with none) falling from what it had then at the 3.0 blend's
+/// rate, as the rise runs (the rate is the blend a second, INFERRED from the rise), to [`BLEND_START_WEIGHT`]. Only an override
+/// or additive row (animation state 1 or 2, `AnimBase::GetAnimationState` 0x00A5E8A0) fades; any other clip's BlendStart is the
+/// object's slot 52, which no object here has a rule for.
+pub fn layer_weight_fading(t: f32, upper: bool, blend_start: Option<f32>) -> f32 {
+    let weight = layer_weight(t, upper);
+    match blend_start {
+        Some(b) if t >= b => {
+            let from = layer_weight(b, upper);
+            (from - (t - b) / UPPER_RISE).max(BLEND_START_WEIGHT)
+        }
+        _ => weight,
+    }
+}
+
 /// The next of a small generator (xorshift), for the picks the engine makes with rand().
 pub fn xorshift(state: &mut u32) -> u32 {
     *state ^= *state << 13;
@@ -674,5 +697,18 @@ mod tests {
     fn a_draws_step_is_its_clip_less_a_fifth() {
         assert!((stance_step(1.13333) - 0.907).abs() < 1e-4);
         assert!((stance_step(1.0) - 0.8).abs() < 1e-6);
+    }
+
+    /// A BlendStart takes a layer's weight down at the 3.0 blend (a third of a second from full), to the floor and no lower; a
+    /// clip with none holds to its end.
+    #[test]
+    fn a_blend_start_fades_the_layer_out() {
+        assert_eq!(layer_weight_fading(0.8, true, None), 1.0);
+        assert_eq!(layer_weight_fading(0.8, true, Some(0.9)), 1.0);
+        assert!((layer_weight_fading(1.0, true, Some(0.7)) - 0.1).abs() < 1e-5);
+        assert_eq!(layer_weight_fading(1.2, true, Some(0.7)), BLEND_START_WEIGHT);
+        // Fired while still rising: it falls from where it was.
+        let w = layer_weight_fading(0.2, true, Some(0.1));
+        assert_eq!(w, BLEND_START_WEIGHT);
     }
 }
