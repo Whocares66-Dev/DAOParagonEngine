@@ -4865,3 +4865,502 @@ gog,decision,note
 0x00ad8970,not-needed,atexit destructor of the animation manager's singleton
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x005657d0,not-needed,GraphicsStructures::ExportValue::ExportValue: constructor: plumbing
+0x00565a00,not-needed,GraphicsStructures::ExportValue::ExportValue: constructor: plumbing
+0x00565a30,not-needed,GraphicsStructures::ExportValue::ExportValue: constructor: plumbing
+0x00565a50,not-needed,GraphicsStructures::ExportValue::ExportValue: constructor: plumbing
+0x00565a70,not-needed,GraphicsStructures::ExportValue::ExportValue: constructor: plumbing
+0x00565d60,not-needed,GraphicsStructures::ExportValue::operator<: the model exporter's export values (editor tag); the game does not use them at run time
+0x00565e50,not-needed,GraphicsStructures::ExportValue::ExportValue: constructor: plumbing
+0x00565e90,not-needed,GraphicsStructures::ExportValue::ExportValue: constructor: plumbing
+0x00565ed0,not-needed,GraphicsStructures::ExportValue::ExportValue: constructor: plumbing
+0x005665b0,not-needed,GraphicsStructures::ObjectBlueprint::BuildExportValues: the model exporter's export values (editor tag); the game does not use them at run time
+0x00567a50,replaced,"GraphicsStructures::SortVector<?>: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x00567be0,replaced,GraphicsStructures::ObjectBlueprint::FindNodeByName: a blueprint's node found by name: the model's node lookup by name (daolib-sys Model nodes; attach points in creature/ and world/level.rs)
+0x0056af20,replaced,"stdext::hash_map<std::wstring,GraphicsStructures::Morph::NodeInfo>::operator[]: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x0056b1c0,not-needed,"Gff4::FlatFile::AddBlob16: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x0056b500,not-needed,"GraphicsStructures::Morph::NodeInfo::WriteXML: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x0056c5f0,not-needed,"Gff4::FlatRef::SetStringElement: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x0056cef0,not-needed,"GraphicsStructures::Morph::NodeInfo::Write: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x0056de00,replaced,"StringMap<std::vector<Math::Vector4f>>::StringMap: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x0056e940,replaced,"StringMap<std::pair<Multithreading::SynchSafePointer<?>,StringMap<?>>>::StringMap: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x0056ea70,replaced,"StringMap<std::vector<Math::Vector4f>>::Insert: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x0056f1b0,not-needed,"GraphicsStructures::Morph::AddNodeTemplates: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x0056fff0,replaced,"StringMap<std::pair<Multithreading::SynchSafePointer<?>,StringMap<?>>>::Insert: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x00570aa0,replaced,"stdext::hash_map<std::wstring,?>::insert: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x00572830,replaced,"GraphicsStructures::Array<Math::Vector4f>::PushBack: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x005728c0,replaced,"GraphicsStructures::Array<Math::Vector4f>::operator=: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x00572980,replaced,"GraphicsStructures::Array<Math::Vector4f>::SetCapacity: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x00572b40,not-needed,GraphicsStructures::ConstructCrustObjectTask::~ConstructCrustObjectTask: destructor or scalar deleting destructor: Rust ownership
+0x00574dd0,not-needed,"Renderer::LightStatePool::Release: LightState memory pool (acquire, release, grow under a lock): Rust allocates; per-draw light sets are Bevy's lights"
+0x00574ef0,not-needed,"Renderer::LightStatePool::ReleaseAll: LightState memory pool (acquire, release, grow under a lock): Rust allocates; per-draw light sets are Bevy's lights"
+0x00576a60,not-needed,GraphicsStructures::ObjectParams::~ObjectParams: destructor or scalar deleting destructor: Rust ownership
+0x00577ed0,replaced,"stdext::_Hash<?>::_Hash: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x00577fc0,not-needed,"Renderer::LightStatePool::Grow: LightState memory pool (acquire, release, grow under a lock): Rust allocates; per-draw light sets are Bevy's lights"
+0x00578080,not-needed,"Renderer::LightStatePool::Acquire: LightState memory pool (acquire, release, grow under a lock): Rust allocates; per-draw light sets are Bevy's lights"
+0x00578170,not-needed,GraphicsStructures::ObjectParams::ObjectParams: constructor: plumbing
+0x0057bdf0,replaced,Vector3::NormalizedPair: two vectors normalized with rsqrtps: glam's normalize (the estimate's error is far below a pixel)
+0x0057e3e0,replaced,GraphicsStructures::MeshChunk::GetVertexDataSize: buffer byte sizes of a mesh chunk: Bevy's mesh buffers are sized by their own attributes and index type
+0x0057e3f0,replaced,GraphicsStructures::MeshChunk::GetIndexDataSize: buffer byte sizes of a mesh chunk: Bevy's mesh buffers are sized by their own attributes and index type
+0x0057e410,not-needed,GraphicsStructures::MeshChunk::MeshChunk: constructor: plumbing
+0x0057e6a0,replaced,"Gff4::StructReader::ReadStructById: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x0057e6e0,replaced,"Gff4::StructReader::ReadFloatVector4: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x0057e750,replaced,"Gff4::StructReader::GetListReaderById: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x0057e790,replaced,"Gff4::StructReader::ReadFloatVector4ById: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x0057e7d0,replaced,"GraphicsStructures::ReadMeshChunk: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0057f9b0,replaced,"Gff4::FlatRef::GetFieldRefById: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x00580260,not-needed,"Gff4::FlatFile::AppendByteArray: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x00580410,replaced,"GraphicsStructures::ParseVertexD3DColor: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005805a0,replaced,"GraphicsStructures::ParseVertexUDec3: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00580720,replaced,"GraphicsStructures::ParseVertexFloat16: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00580890,replaced,"GraphicsStructures::ParseVertexInt16: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005809f0,replaced,"GraphicsStructures::ParseVertexByte4: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00585940,replaced,"GraphicsStructures::ObjectNodeEmitterSpriteLinked<GraphicsStructures::PhysicsSpriteParticle>::Fill: render/vfx/emitter/fill.rs: the linked (ribbon) sprite fill, once per update (ribbon state at render/vfx.rs, ObjectNodeEmitterSpriteLinked 0x00586090)"
+0x005863e0,replaced,GraphicsStructures::ClothWindChannel::Reset: ClothWind reset of its gust channels: render/cloth.rs GustTrain holds the gust state (as the ClothWind setters and Update rows)
+0x005864e0,replaced,GraphicsStructures::ClothWind::Reset: ClothWind reset of its gust channels: render/cloth.rs GustTrain holds the gust state (as the ClothWind setters and Update rows)
+0x0058c600,replaced,"Gff4::ReadUInt16At: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x0058c850,replaced,"GraphicsStructures::ModelHierarchyReader::VisitMeshNode: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058c940,replaced,"GraphicsStructures::ModelHierarchyReader::VisitLightProbeNode: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058cb40,replaced,"GraphicsStructures::ReadNodeTranslation: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058cbd0,replaced,"GraphicsStructures::ModelHierarchyReader::VisitNodeChildren: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058cf60,replaced,"GraphicsStructures::ReadNodeRotation: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058cfb0,replaced,"GraphicsStructures::ReadNodeScale: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058d2f0,replaced,"GraphicsStructures::ReadNodeBoundingBox: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058e2b0,replaced,"GraphicsStructures::AssignUIntVectorFromArray: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058e460,not-needed,GraphicsStructures::ClothDescription::ClothDescription: constructor: plumbing
+0x0058e5d0,replaced,"GraphicsStructures::ReadLightProbeEnvMapNode: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058e6b0,replaced,"GraphicsStructures::ReadLightProbeIrradianceNode: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058e8f0,replaced,"GraphicsStructures::ReadEmitterAttachments: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058eb90,replaced,"GraphicsStructures::ReadNodeAgeMaps: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058ece0,replaced,"GraphicsStructures::ReadClothMeshGroup: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058f3e0,replaced,"GraphicsStructures::ReadClothAttachment: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x0058f690,replaced,"GraphicsStructures::ReadExport: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005902d0,replaced,"GraphicsStructures::ReadEmitterSplatParams: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00590b90,replaced,"GraphicsStructures::ReadClothAttachmentList: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005946f0,replaced,"GraphicsStructures::ReadPointLightBlueprint: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596540,replaced,"GraphicsStructures::ModelHierarchyReader::FinishBlueprint: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596820,replaced,"GraphicsStructures::ModelHierarchyReader::FinishOwnBlueprint: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596c20,replaced,"GraphicsStructures::ParseCollisionObjectType: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596c60,replaced,"GraphicsStructures::ParseShapeType: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596cf0,replaced,"GraphicsStructures::ParseJointType: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596df0,replaced,"GraphicsStructures::ParseClothAttachmentType: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00596e40,replaced,"GraphicsStructures::ParseCollisionGroup: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00597170,not-needed,"GraphicsStructures::ReadXMLVertexData: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00597220,not-needed,"GraphicsStructures::ReadXMLIndexData: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00597a20,not-needed,"Gff4::FlatRef::SetStructRefFieldById: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x00597a60,not-needed,"Gff4::FlatRef::SetDword4Field: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x00597ad0,not-needed,"Gff4::FlatRef::SetFloat4Field: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x00597b20,replaced,"GraphicsStructures::ObjectNodeClothBlueprint::CookClothMesh: PhysX mesh cooking for cloth and collision shapes: Paragon's own physics and cloth (dev/PHYSX.md, render/cloth.rs) work from the same vertices without cooking"
+0x00597f60,not-needed,"GraphicsStructures::ReadXMLAgeMap: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00598010,not-needed,"GraphicsStructures::ReadXMLAgeMapElement: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005982a0,not-needed,"GraphicsStructures::ReadXMLSpawnVolume: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005988f0,not-needed,"GraphicsStructures::ReadXMLTranslation: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005989a0,not-needed,"GraphicsStructures::ReadXMLRotation: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00598a50,not-needed,"GraphicsStructures::ReadXMLScale: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00598af0,not-needed,"GraphicsStructures::ReadXMLVertexMasses: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00598bd0,not-needed,"GraphicsStructures::ReadXMLVertexFlags: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00598cb0,not-needed,"GraphicsStructures::ReadXMLCollisionObject: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00598ed0,not-needed,"GraphicsStructures::WriteVertexDeclaratorElement: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00598fd0,not-needed,"GraphicsStructures::ReadXMLShapeBox: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00599130,not-needed,"GraphicsStructures::ReadXMLShapeCapsule: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00599300,not-needed,"GraphicsStructures::ReadXMLShapeSphere: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00599400,not-needed,"GraphicsStructures::ReadXMLJointDistance: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005996e0,replaced,"GraphicsStructures::CookPHYMeshShape: PhysX mesh cooking for cloth and collision shapes: Paragon's own physics and cloth (dev/PHYSX.md, render/cloth.rs) work from the same vertices without cooking"
+0x00599e80,not-needed,"GraphicsStructures::XMLToGff4Converter::GetCurrentNodeType: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x00599e90,not-needed,GraphicsStructures::StreamData::~StreamData: destructor or scalar deleting destructor: Rust ownership
+0x00599f00,not-needed,"GraphicsStructures::XMLToGff4Converter::PopNodeType: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059a2e0,not-needed,"GraphicsStructures::ReadXMLBoundingBox: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059a400,not-needed,"GraphicsStructures::ReadXMLJointD6: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059bb60,not-needed,"GraphicsStructures::ReadXMLJointPulley: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059c110,not-needed,"GraphicsStructures::ReadXMLJointRevolute: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059c740,not-needed,"GraphicsStructures::ReadXMLJointSpherical: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059d260,not-needed,"GraphicsStructures::DeleteAllStreamData: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059d380,not-needed,"GraphicsStructures::XMLToGff4Converter::PushNodeType: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059d3b0,not-needed,"WStringMap<Gff4::FlatRef>::WStringMap: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x0059d4a0,not-needed,"Gff4::FlatFile::AppendUShortArray: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x0059d500,not-needed,"Gff4::FlatFile::AppendVector4Array: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
+0x005a4770,not-needed,"GraphicsStructures::ReadXMLClothAttachment: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a4ad0,not-needed,"GraphicsStructures::ReadXMLShape: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a5620,not-needed,"GraphicsStructures::ReadXMLJoint: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a62b0,not-needed,"GraphicsStructures::ReadXMLModelNodes: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a7090,not-needed,"GraphicsStructures::ReadXMLPhysicsNodes: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005a7900,not-needed,"GraphicsStructures::XMLToGff4Converter::DefineMMHTemplates: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005aa420,not-needed,"GraphicsStructures::XMLToGff4Converter::DefinePHYTemplates: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005ac340,replaced,"stdext::hash_map<const wchar_t *,?>::operator[]: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x005b3af0,replaced,"GraphicsStructures::ParseVertexSemantic: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005b3c40,replaced,"GraphicsStructures::ParseVertexElementType: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005b3dd0,replaced,"GraphicsStructures::ParsePrimitiveType: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005b3df0,replaced,"GraphicsStructures::ParseIndexType: DAOLib core reads the format (Model.cpp, Morph.cpp, Effect.cpp, Gff4); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x005b3e30,not-needed,"GraphicsStructures::ReadByteFromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b3fc0,not-needed,GraphicsStructures::StreamData::StreamData: constructor: plumbing
+0x005b4060,not-needed,"GraphicsStructures::ReadVector3FromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b40a0,not-needed,"GraphicsStructures::ReadVector4FromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b40e0,not-needed,"GraphicsStructures::ReadMatrix4FromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4120,not-needed,"GraphicsStructures::ReadIntAndVector3FromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4160,not-needed,"GraphicsStructures::ReadIntListFromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4200,not-needed,"GraphicsStructures::ReadFloatListFromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b42a0,not-needed,"GraphicsStructures::ReadUShortListFromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4340,not-needed,"GraphicsStructures::ReadFloatFromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4360,not-needed,"GraphicsStructures::ParseVector3Text: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4400,not-needed,"GraphicsStructures::ParseVector4Text: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b44a0,not-needed,"GraphicsStructures::ParseMatrix4Text: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4540,not-needed,"GraphicsStructures::ParseIntListText: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b45e0,not-needed,"GraphicsStructures::ParseFloatText: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4680,not-needed,"GraphicsStructures::ParseFloatListText: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b4720,not-needed,"GraphicsStructures::ParseIntAndVector3Text: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b47c0,not-needed,"GraphicsStructures::ReadFloatsFromStream: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b47f0,not-needed,"GraphicsStructures::ParseFloatsText: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x005b48a0,not-needed,"GraphicsStructures::ReadXMLStreamData: the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0067a1d0,replaced,Renderer::FrameBufferEffect::SetFloatParameter: a named float of the frame-buffer effect VM: the three known effects are fixed Bevy passes with their own parameters (as the FBEffect rows)
+0x0079d3c0,not-needed,LoadVFXTask::~LoadVFXTask: destructor or scalar deleting destructor: Rust ownership
+0x0079d780,replaced,"VfxManager::Find: an effect found by its id among the manager's list: an effect is an entity (render/vfx/start.rs), looked up by component"
+0x0079e460,replaced,VfxManager::ReleaseListedEffects: returns the listed effects to the pool: effects despawn when finished (render/vfx/playing.rs); no pool
+0x007eae90,not-needed,VisualEffectCache::VisualEffectEntry::~VisualEffectEntry: destructor or scalar deleting destructor: Rust ownership
+0x00865210,not-needed,Graphics::GraphicsCapabilitiesDriverManager::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00865230,not-needed,"D3DDriver::GetFormatColorBits: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008652b0,not-needed,"D3DDriver::GetFormatDepthBits: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00865310,not-needed,"D3DDriver::GetFormatStencilBits: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00865370,not-needed,"D3DDriver::D3DGraphicsDriverManager::Shutdown: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008653b0,not-needed,"Graphics::GetCurrentDriver: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x008653c0,not-needed,"D3DDriver::D3DGraphicsDriverManager::Initialize: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00865410,not-needed,"D3DDriver::D3DGraphicsDriverManager::ReleaseDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00865420,replaced,"D3DDriver::D3DGraphicsDriverManager::ApplyCreationParameterDefaults: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x008655b0,replaced,"D3DDriver::IsShaderModel2Capable: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00865610,replaced,"D3DDriver::ChooseBehaviorFlags: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00865660,replaced,"D3DDriver::D3DGraphicsDriverManager::QueryVideoMemory: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00865830,not-needed,"D3DDriver::D3DGraphicsDriverManager::DestroyDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00865850,not-needed,IExternalDeviceCaps::~IExternalDeviceCaps: destructor or scalar deleting destructor: Rust ownership
+0x00865860,not-needed,"D3DDriver::D3DGraphicsDriverManager::AcquireGraphicsDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00865b00,replaced,"D3DDriver::D3DGraphicsDriverManager::GetEnumeration: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00865f20,replaced,"D3DDriver::D3DGraphicsDriverManager::FindBestCreationParameters: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00866250,replaced,"D3DDriver::D3DGraphicsDriverManager::FindClosestDisplayResolution: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00866410,replaced,"D3DDriver::D3DGraphicsDriverManager::ScoreModeAgainstRequest: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x008667d0,replaced,"D3DDriver::D3DGraphicsDriverManager::ModeSatisfiesRequest: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00866b80,not-needed,Graphics::ExternalDeviceCaps::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00866bc0,not-needed,Graphics::GraphicsDriverManager::~GraphicsDriverManager: destructor or scalar deleting destructor: Rust ownership
+0x00866bf0,not-needed,Graphics::GraphicsDriverManager::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00866c30,not-needed,D3DDriver::D3DGraphicsDriverManager::~D3DGraphicsDriverManager: destructor or scalar deleting destructor: Rust ownership
+0x00866ca0,not-needed,Stub::GetDword_0x8C: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x00866cb0,not-needed,D3DDriver::D3DGraphicsDriverManager::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00866e00,replaced,"D3DDriver::D3DGraphicsDriverManager::FitCreationParametersToMode: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00867740,not-needed,"Core::VectorClear<?>: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x00867830,not-needed,Graphics::ExternalDeviceCaps::ExternalDeviceCaps: constructor: plumbing
+0x008678a0,not-needed,"D3DDriver::D3DGraphicsDriverManager::D3DGraphicsDriverManager: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008678e0,not-needed,"D3DDriver::D3DGraphicsDriverManager::BuildExternalDeviceCaps: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00867f40,not-needed,Stub::SetDword_0x0: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x00867f50,replaced,Graphics::VertexStreamMask::SetColors: which vertex streams a node has: the Bevy mesh attributes present on the mesh (material.rs picks the shader family by them)
+0x00867f60,replaced,Graphics::VertexStreamMask::HasUsage: which vertex streams a node has: the Bevy mesh attributes present on the mesh (material.rs picks the shader family by them)
+0x00867f80,not-needed,Graphics::GraphicsCapabilitiesDriver::~GraphicsCapabilitiesDriver: destructor or scalar deleting destructor: Rust ownership
+0x00867f90,not-needed,Graphics::GraphicsCapabilitiesDriver::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00867fb0,not-needed,"D3DDriver::D3DGraphicsCapabilitiesDriver::D3DGraphicsCapabilitiesDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868040,not-needed,Stub::TailCallVirtual_0xC: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x00868050,not-needed,"D3DDriver::D3DResetable::IsLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868060,not-needed,D3DDriver::D3DGraphicsCapabilitiesDriver::~D3DGraphicsCapabilitiesDriver: destructor or scalar deleting destructor: Rust ownership
+0x008680c0,not-needed,D3DDriver::D3DGraphicsCapabilitiesDriver::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008680e0,not-needed,"D3DDriver::GetPrimitiveCount: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868140,not-needed,Graphics::GraphicsDriver::GraphicsDriver: constructor: plumbing
+0x00868150,not-needed,"Graphics::GraphicsDriver::LoadMeshFromXFile: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x00868160,not-needed,Graphics::GraphicsDriver::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00868180,not-needed,Graphics::SwapChain::~SwapChain: destructor or scalar deleting destructor: Rust ownership
+0x00868190,not-needed,Graphics::SwapChain::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008681b0,not-needed,"D3DDriver::D3DGraphicsDriver::ClearStateValueTables: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868390,not-needed,"D3DDriver::D3DGraphicsDriver::SetDevice: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868400,not-needed,"D3DDriver::D3DGraphicsDriver::Present: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868420,replaced,"D3DDriver::D3DGraphicsDriver::GetDisplaySettings: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00868550,not-needed,"D3DDriver::D3DGraphicsDriver::GetClearColor: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008685b0,not-needed,"D3DDriver::D3DGraphicsDriver::SetClearDepth: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008685c0,not-needed,"D3DDriver::D3DGraphicsDriver::SetClearStencil: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008685d0,not-needed,"D3DDriver::D3DGraphicsDriver::SetScissorRect: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008685f0,not-needed,"D3DDriver::D3DGraphicsDriver::Clear: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008686c0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateViewport: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868730,not-needed,"D3DDriver::D3DGraphicsDriver::BeginScene: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868760,not-needed,"D3DDriver::D3DGraphicsDriver::EndScene: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008687a0,not-needed,"D3DDriver::D3DGraphicsDriver::IsInScene: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008687b0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateVertexStream: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008688c0,not-needed,"D3DDriver::D3DGraphicsDriver::DestroyStream: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008688e0,not-needed,"D3DDriver::D3DGraphicsDriver::DrawBatch: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008689a0,not-needed,"D3DDriver::D3DGraphicsDriver::DrawBatchRange: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008689e0,not-needed,"D3DDriver::D3DGraphicsDriver::DrawBatchIndexedRange: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868a20,not-needed,"D3DDriver::D3DGraphicsDriver::CreatePixelShaderFromBytecode: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868ab0,not-needed,"D3DDriver::D3DGraphicsDriver::CreatePixelShaderFromSource: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868b40,not-needed,"D3DDriver::D3DGraphicsDriver::CreateEffectFromMemory: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868bd0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateVertexShaderFromBytecode: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868c60,not-needed,"D3DDriver::D3DGraphicsDriver::CreateVertexShaderFromSource: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868cf0,not-needed,"D3DDriver::D3DGraphicsDriver::SetPixelShader: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868d10,not-needed,"D3DDriver::D3DGraphicsDriver::SetVertexShader: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868d30,not-needed,"D3DDriver::D3DGraphicsDriver::DestroyShader: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868d80,not-needed,"D3DDriver::D3DGraphicsDriver::SetVertexShaderConstantsInt: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868db0,not-needed,"D3DDriver::D3DGraphicsDriver::SetPixelShaderConstantsFloat: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868de0,not-needed,"D3DDriver::D3DGraphicsDriver::SetPixelShaderConstantsInt: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868e10,not-needed,"D3DDriver::D3DGraphicsDriver::SetShaderConstants: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00868fb0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateTexture2D: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008690f0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateVolumeTextureFromMemory: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008693c0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateTextureCubeMap: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008694d0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateVolumeTexture: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008695d0,not-needed,"D3DDriver::D3DGraphicsDriver::DestroyTexture: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00869610,not-needed,"D3DDriver::D3DGraphicsDriver::CreateBackBufferRenderTarget: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008696e0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateTextureRenderTarget: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00869840,not-needed,"D3DDriver::D3DGraphicsDriver::StretchRect: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008698c0,not-needed,"D3DDriver::D3DGraphicsDriver::UpdateTexture: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00869900,not-needed,"D3DDriver::D3DGraphicsDriver::CopyBackBufferToSurface: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00869960,not-needed,Stub::DeleteObject: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x00869980,not-needed,"D3DDriver::D3DGraphicsDriver::UnbindRenderTarget: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008699a0,not-needed,Graphics::RenderStream::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x008699b0,not-needed,Graphics::RenderStream::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008699e0,not-needed,"D3DDriver::GetVertexElementTypeSize: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008699f0,not-needed,"D3DDriver::D3DGraphicsDriver::PackColor: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00869a60,replaced,"D3DDriver::D3DGraphicsDriver::HasDisplaySettingsChanged: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00869a90,replaced,"D3DDriver::D3DGraphicsDriver::ToggleFullscreen: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00869b90,replaced,"D3DDriver::D3DGraphicsDriver::SetDisplaySettings: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00869bd0,replaced,"D3DDriver::D3DGraphicsDriver::ApplyWindowStyle: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00869cc0,replaced,"D3DDriver::D3DGraphicsDriver::GetUmbraRenderer: Umbra occlusion renderer and its debug lines: Bevy frustum visibility plus the room graph (world/rooms.rs), as the other Umbra rows"
+0x00869d40,replaced,"D3DDriver::D3DGraphicsDriver::DestroyUmbraRenderer: Umbra occlusion renderer and its debug lines: Bevy frustum visibility plus the room graph (world/rooms.rs), as the other Umbra rows"
+0x00869d70,replaced,"D3DDriver::D3DGraphicsDriver::FlushUmbraLines: Umbra occlusion renderer and its debug lines: Bevy frustum visibility plus the room graph (world/rooms.rs), as the other Umbra rows"
+0x00869d90,not-needed,D3DDriver::D3DGraphicsCapabilitiesDriver::`scalar deleting destructor'`adjustor{28}': destructor or scalar deleting destructor: Rust ownership
+0x00869da0,not-needed,"D3DDriver::D3DSwapChain::D3DSwapChain: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00869e50,not-needed,D3DDriver::D3DSwapChain::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00869e60,not-needed,D3DDriver::D3DSwapChain::~D3DSwapChain: destructor or scalar deleting destructor: Rust ownership
+0x00869f00,not-needed,D3DDriver::D3DSwapChain::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00869f20,not-needed,"D3DDriver::GetVertexElementTypeSize: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00869f30,not-needed,"D3DDriver::D3DGraphicsDriver::CreateSwapChain: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086a0c0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateDefaultSwapChain: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086a180,replaced,"GraphicsStructures::Array<Math::Vector4f>::PushBack: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x0086a210,not-needed,Stub::GetDword_0x1C: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x0086a220,not-needed,"D3DDriver::D3DIndexStreamDriver::D3DIndexStreamDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086a310,not-needed,D3DDriver::D3DIndexStreamDriver::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x0086a320,not-needed,D3DDriver::D3DIndexStreamDriver::`scalar deleting destructor'`adjustor{36}': destructor or scalar deleting destructor: Rust ownership
+0x0086a330,not-needed,D3DDriver::D3DIndexStreamDriver::~D3DIndexStreamDriver: destructor or scalar deleting destructor: Rust ownership
+0x0086a3d0,not-needed,D3DDriver::D3DIndexStreamDriver::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x0086a3f0,not-needed,"D3DDriver::D3DGraphicsDriver::CreateIndexStream: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086a710,not-needed,"D3DDriver::D3DGraphicsDriver::CreateBatch: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086a950,not-needed,"D3DDriver::D3DGraphicsDriver::CreateBatchWithPrimitive: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086ab90,not-needed,"D3DDriver::D3DGraphicsDriver::CreateIndexedBatch: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086af30,not-needed,"D3DDriver::D3DGraphicsDriver::ReleaseResetables: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086b220,replaced,"GraphicsStructures::Array<GraphicsStructures::Array<Math::Vector4f>>::PushBack: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
+0x0086b330,not-needed,"D3DDriver::D3DGraphicsDriver::UnregisterResetable: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086b360,not-needed,D3DDriver::D3DStateCache::~D3DStateCache: destructor or scalar deleting destructor: Rust ownership
+0x0086b370,not-needed,D3DDriver::D3DGraphicsDriver::~D3DGraphicsDriver: destructor or scalar deleting destructor: Rust ownership
+0x0086b4b0,not-needed,"D3DDriver::D3DGraphicsDriver::SetResetFailed: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086b4c0,not-needed,Stub::GetByte_0x16C: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x0086b4d0,not-needed,Stub::GetDword_0x168: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x0086b4e0,not-needed,"D3DDriver::D3DGraphicsDriver::SetTextureLoadSize: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086b500,not-needed,"D3DDriver::D3DGraphicsDriver::GetDevice: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086b540,not-needed,D3DDriver::D3DGraphicsDriver::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x0086b560,not-needed,"D3DDriver::D3DGraphicsDriver::QueryTextureFilterSupport: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086b610,not-needed,"D3DDriver::D3DGraphicsDriver::LoadMeshFromXFile: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086ba80,not-needed,"D3DDriver::D3DGraphicsDriver::D3DGraphicsDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086bc90,not-needed,"D3DDriver::D3DGraphicsDriver::RegisterResetable: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086dc80,not-needed,"CD3DEnumeration::EnumerateAdapters: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x0086dfd0,not-needed,"D3DDriver::D3DResetable::D3DResetable: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086e000,not-needed,D3DDriver::D3DResetable::~D3DResetable: destructor or scalar deleting destructor: Rust ownership
+0x0086e020,not-needed,"D3DDriver::NvapiStatusIsError: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086e070,not-needed,"D3DDriver::D3DGraphicsCapabilitiesDriver::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086e0f0,not-needed,Stub::GetDword_0xC0: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x0086e100,not-needed,Stub::GetDword_0x94: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x0086e110,not-needed,"D3DDriver::D3DGraphicsCapabilitiesDriver::Initialize: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086e610,not-needed,"D3DDriver::D3DStateCache::SetDevice: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086f440,not-needed,"D3DDriver::D3DStateCache::DrawPrimitive: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086f470,not-needed,"D3DDriver::D3DStateCache::DrawIndexedPrimitive: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086f4b0,not-needed,"D3DDriver::D3DDeviceStateCache::DrawPrimitiveUP: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086f4e0,not-needed,"D3DDriver::D3DDeviceStateCache::DrawIndexedPrimitiveUP: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086fe10,not-needed,"D3DDriver::D3DViewport::Apply: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086fe50,not-needed,"D3DDriver::D3DViewport::Set: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086fe80,not-needed,"D3DDriver::D3DViewport::D3DViewport: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086feb0,not-needed,D3DDriver::D3DViewport::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x0086fed0,not-needed,"D3DDriver::D3DVertexStreamDriver::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086ff60,not-needed,"D3DDriver::D3DResetable::OnDeviceLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086ff90,not-needed,"D3DDriver::D3DIndexStreamDriver::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870020,not-needed,"D3DDriver::D3DVertexStreamDriver::Lock: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008700a0,not-needed,"D3DDriver::D3DVertexStreamDriver::Unlock: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008700c0,not-needed,"D3DDriver::D3DIndexStreamDriver::Lock: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870130,not-needed,"D3DDriver::D3DIndexStreamDriver::Unlock: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870150,not-needed,"D3DDriver::D3DVertexStreamDriver::BindStream: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008701c0,not-needed,"D3DDriver::D3DVertexStreamDriver::ResetFrequency: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008701e0,not-needed,"D3DDriver::D3DVertexStreamDriver::GetMemoryUsage: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870210,not-needed,"D3DDriver::D3DIndexStreamDriver::GetMemoryUsage: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870240,not-needed,Graphics::RenderStream::~RenderStream: destructor or scalar deleting destructor: Rust ownership
+0x00870260,not-needed,D3DDriver::D3DVertexStreamDriver::~D3DVertexStreamDriver: destructor or scalar deleting destructor: Rust ownership
+0x00870300,not-needed,Stub::GetDword_0x38: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x00870310,not-needed,D3DDriver::D3DVertexStreamDriver::`scalar deleting destructor'`adjustor{32}': destructor or scalar deleting destructor: Rust ownership
+0x00870320,not-needed,D3DDriver::D3DVertexStreamDriver::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00870330,not-needed,"D3DDriver::D3DVertexStreamDriver::D3DVertexStreamDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870440,not-needed,D3DDriver::D3DVertexStreamDriver::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008707a0,not-needed,"Graphics::MemoryFootprintTally::Add: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x00870810,not-needed,"D3DDriver::D3DVertexStreamDriver::CollectResourceFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870830,not-needed,"D3DDriver::D3DIndexStreamDriver::CollectResourceFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870850,not-needed,"D3DDriver::D3DBatch::SetElementCount: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870870,not-needed,"D3DDriver::D3DBatch::SetFirstVertex: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870880,not-needed,"D3DDriver::D3DBatchIndex::GetVertexCount: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870890,not-needed,Graphics::Batch::Batch: constructor: plumbing
+0x00870910,not-needed,Graphics::Batch::~Batch: destructor or scalar deleting destructor: Rust ownership
+0x00870980,not-needed,Graphics::Batch::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008709a0,not-needed,Graphics::Batch::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x008709b0,not-needed,"D3DDriver::D3DBatch::GetVertexStreamBuffer: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870a00,not-needed,"D3DDriver::D3DBatch::GetVertexStreamStride: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870a40,not-needed,"D3DDriver::D3DBatch::GetMemoryFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870ae0,not-needed,"D3DDriver::D3DBatch::CollectResourceFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870b50,not-needed,"D3DDriver::D3DBatch::BindVertexStreams: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870c90,not-needed,"D3DDriver::D3DBatchIndex::UnbindStreams: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870d40,not-needed,"D3DDriver::D3DBatch::Draw: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870d90,not-needed,"D3DDriver::D3DBatch::DrawRange: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870de0,not-needed,"D3DDriver::D3DBatchIndex::Draw: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870e70,not-needed,"D3DDriver::D3DBatchIndex::DrawRange: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870f00,not-needed,"D3DDriver::D3DBatchIndex::GetMemoryFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870f20,not-needed,"D3DDriver::D3DBatchIndex::CollectResourceFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00870f40,not-needed,D3DDriver::D3DBatch::~D3DBatch: destructor or scalar deleting destructor: Rust ownership
+0x00870fd0,not-needed,D3DDriver::D3DBatch::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00870fe0,not-needed,D3DDriver::D3DBatchIndex::~D3DBatchIndex: destructor or scalar deleting destructor: Rust ownership
+0x00871000,not-needed,D3DDriver::D3DBatchIndex::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00871010,not-needed,D3DDriver::D3DBatch::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00871030,not-needed,D3DDriver::D3DBatchIndex::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00871050,not-needed,"D3DDriver::D3DBatch::D3DBatch: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871110,not-needed,"D3DDriver::D3DBatch::AddVertexStream: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871170,not-needed,"D3DDriver::D3DBatchIndex::D3DBatchIndex: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008711c0,not-needed,"D3DDriver::ShaderParameter::PackMember: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008713d0,not-needed,"D3DDriver::D3DPixelShader::OnDeviceLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871400,not-needed,"D3DDriver::D3DPixelShader::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871430,not-needed,"D3DDriver::D3DPixelShader::GetParameterRegister: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871450,not-needed,"D3DDriver::D3DPixelShader::GetParameterRegisterByName: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871470,not-needed,"D3DDriver::D3DPixelShader::SetBoolConstant: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008714b0,not-needed,"D3DDriver::D3DPixelShader::GetConstants: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008714f0,not-needed,"D3DDriver::D3DPixelShader::SetParameterBool: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871690,not-needed,"D3DDriver::ShaderParameter::PackData: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871790,not-needed,"D3DDriver::D3DPixelShader::SetFloatConstant: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008717f0,not-needed,"D3DDriver::D3DPixelShader::SetIntConstant: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871880,not-needed,"D3DDriver::D3DPixelShader::SetParameterScalar: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008718a0,not-needed,"D3DDriver::D3DPixelShader::SetParameterData: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871900,not-needed,"D3DDriver::D3DPixelShader::SetParameterVector: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00871920,not-needed,"D3DDriver::D3DPixelShader::SetParameterMatrix: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00872820,not-needed,"Graphics::Shader::GetMemoryFootprint: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x00873330,not-needed,D3DDriver::D3DPixelShader::~D3DPixelShader: destructor or scalar deleting destructor: Rust ownership
+0x00873460,not-needed,D3DDriver::D3DPixelShader::`scalar deleting destructor'`adjustor{8}': destructor or scalar deleting destructor: Rust ownership
+0x00873470,not-needed,D3DDriver::D3DPixelShader::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008739b0,not-needed,"D3DDriver::D3DPixelShader::D3DPixelShader: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00873e40,not-needed,"D3DDriver::D3DPixelShader::D3DPixelShader: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00873fb0,not-needed,Graphics::RenderFX::~RenderFX: destructor or scalar deleting destructor: Rust ownership
+0x00873fc0,not-needed,Graphics::RenderFX::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00873fe0,not-needed,"D3DDriver::D3DRenderFX::D3DRenderFX: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874020,not-needed,D3DDriver::D3DRenderFX::~D3DRenderFX: destructor or scalar deleting destructor: Rust ownership
+0x00874080,not-needed,D3DDriver::D3DRenderFX::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008740a0,not-needed,"Graphics::Shader::GetParameterByName: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x008740b0,not-needed,"Graphics::Shader::IsValid: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x008740d0,not-needed,"D3DDriver::D3DVertexShader::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874100,not-needed,"D3DDriver::D3DVertexShader::SetFloatConstant: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874150,not-needed,"D3DDriver::D3DVertexShader::SetIntConstant: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008741a0,not-needed,"D3DDriver::D3DVertexShader::SetBoolConstant: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008741f0,not-needed,"D3DDriver::D3DVertexShader::SetParameterScalar: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874210,not-needed,"D3DDriver::D3DVertexShader::SetParameterBool: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874230,not-needed,"D3DDriver::D3DVertexShader::SetParameterData: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874290,not-needed,"D3DDriver::D3DVertexShader::SetParameterVector: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008742b0,not-needed,"D3DDriver::D3DVertexShader::SetParameterMatrix: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008742d0,not-needed,D3DDriver::D3DVertexShader::~D3DVertexShader: destructor or scalar deleting destructor: Rust ownership
+0x008743d0,not-needed,D3DDriver::D3DVertexShader::`scalar deleting destructor'`adjustor{8}': destructor or scalar deleting destructor: Rust ownership
+0x008743e0,not-needed,D3DDriver::D3DVertexShader::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00874400,not-needed,"D3DDriver::D3DVertexShader::D3DVertexShader: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874870,not-needed,"D3DDriver::D3DVertexShader::D3DVertexShader: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008749c0,not-needed,"D3DDriver::D3DTextureMixIn::D3DTextureMixIn: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008749d0,not-needed,"D3DDriver::D3DTexture2D::BindToStage: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874a00,not-needed,"Graphics::TextureInternal::BindToStage: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x00874a30,not-needed,"D3DDriver::D3DTexture2D::BindToStageIfValid: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874a60,not-needed,"Graphics::TextureInternal::BindToStageIfValid: Direct3D 9 abstract driver, device capabilities, shader, texture, batch and render-target wrappers, memory tallies: wgpu and Bevy own device objects"
+0x00874a90,not-needed,"D3DDriver::D3DTextureVolume::Lock: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874af0,not-needed,"D3DDriver::D3DTextureVolume::Unlock: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874b10,not-needed,"D3DDriver::D3DTexture2D::OnDeviceLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874b30,not-needed,"D3DDriver::D3DTexture2D::ReleaseForReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874b40,not-needed,"D3DDriver::D3DTexture2D::CreateDeviceTexture: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874b90,not-needed,"D3DDriver::D3DTextureCubeMap::CreateDeviceTexture: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874bd0,not-needed,"D3DDriver::D3DTextureCubeMap::D3DTextureCubeMap: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874ca0,not-needed,D3DDriver::D3DTextureCubeMap::~D3DTextureCubeMap: destructor or scalar deleting destructor: Rust ownership
+0x00874d40,not-needed,"D3DDriver::D3DTextureCubeMap::OnDeviceLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874d60,not-needed,"D3DDriver::D3DTexture2D::D3DTexture2D: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874e40,not-needed,Stub::GetDword_0x5C: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x00874e50,not-needed,"D3DDriver::D3DTexture2D::HasDeviceTexture: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874e60,not-needed,D3DDriver::D3DTexture2D::~D3DTexture2D: destructor or scalar deleting destructor: Rust ownership
+0x00874f00,not-needed,"D3DDriver::D3DTexture2D::GetMemoryFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00874fe0,not-needed,"D3DDriver::D3DTextureCubeMap::GetMemoryFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008750a0,not-needed,"D3DDriver::D3DTextureVolume::GetMemoryFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00875140,not-needed,"D3DDriver::D3DTextureVolume::D3DTextureVolume: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00875230,not-needed,"D3DDriver::D3DTextureVolume::HasDeviceTexture: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00875240,not-needed,D3DDriver::D3DTextureVolume::~D3DTextureVolume: destructor or scalar deleting destructor: Rust ownership
+0x008752e0,not-needed,"D3DDriver::D3DTextureVolume::OnDeviceLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00875300,not-needed,"D3DDriver::ScratchTextureKey::operator<: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008753f0,not-needed,D3DDriver::D3DTextureCubeMap::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00875400,not-needed,D3DDriver::D3DTextureCubeMap::`scalar deleting destructor'`adjustor{36}': destructor or scalar deleting destructor: Rust ownership
+0x00875410,not-needed,D3DDriver::D3DTexture2D::`scalar deleting destructor'`adjustor{56}': destructor or scalar deleting destructor: Rust ownership
+0x00875420,not-needed,D3DDriver::D3DTexture2D::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00875430,not-needed,D3DDriver::D3DTextureCubeMap::`scalar deleting destructor'`adjustor{48}': destructor or scalar deleting destructor: Rust ownership
+0x00875440,not-needed,D3DDriver::D3DTextureVolume::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00875450,not-needed,D3DDriver::D3DTextureVolume::`scalar deleting destructor'`adjustor{36}': destructor or scalar deleting destructor: Rust ownership
+0x00875460,not-needed,D3DDriver::D3DTexture2D::`scalar deleting destructor'`adjustor{44}': destructor or scalar deleting destructor: Rust ownership
+0x00875470,not-needed,D3DDriver::D3DTextureVolume::`scalar deleting destructor'`adjustor{48}': destructor or scalar deleting destructor: Rust ownership
+0x00875480,not-needed,D3DDriver::D3DTextureCubeMap::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008754a0,not-needed,D3DDriver::D3DTexture2D::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008754c0,not-needed,D3DDriver::D3DTextureVolume::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x008760e0,not-needed,"D3DDriver::D3DTexture2D::CollectResourceFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876120,not-needed,"D3DDriver::D3DTextureCubeMap::CollectResourceFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876160,not-needed,"D3DDriver::D3DTextureVolume::CollectResourceFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008761a0,not-needed,"D3DDriver::GetScratchTexture: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876250,not-needed,"D3DDriver::D3DTexture2D::LockLevel: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876350,not-needed,"D3DDriver::D3DTextureCubeMap::LockFace: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876450,not-needed,"D3DDriver::D3DTexture2D::UnlockLevel: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876530,not-needed,"D3DDriver::D3DTextureCubeMap::UnlockFace: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876630,not-needed,Graphics::RenderTarget::~RenderTarget: destructor or scalar deleting destructor: Rust ownership
+0x00876650,not-needed,Graphics::RenderTarget::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00876680,replaced,D3DDriver::ToD3DXImageFileFormat: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
+0x008766c0,not-needed,"D3DDriver::D3DRenderTarget::D3DRenderTarget: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876880,not-needed,"D3DDriver::D3DRenderTarget::D3DRenderTarget: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876a50,not-needed,D3DDriver::D3DRenderTarget::~D3DRenderTarget: destructor or scalar deleting destructor: Rust ownership
+0x00876b00,not-needed,"D3DDriver::D3DRenderTarget::OnDeviceLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876b50,not-needed,"D3DDriver::D3DRenderTarget::CreateTexture2DTarget: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876d40,not-needed,"D3DDriver::D3DRenderTarget::CreateCubeFaceTarget: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876de0,not-needed,"D3DDriver::D3DRenderTarget::BindAsRenderTarget: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876e80,not-needed,"D3DDriver::D3DRenderTarget::MarkUnbound: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876e90,not-needed,"D3DDriver::D3DRenderTarget::GetMemoryFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00876ee0,not-needed,Graphics::RenderTarget::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00876ef0,not-needed,D3DDriver::D3DRenderTarget::`scalar deleting destructor'`adjustor{32}': destructor or scalar deleting destructor: Rust ownership
+0x00876f00,not-needed,D3DDriver::D3DRenderTarget::`scalar deleting destructor'`adjustor{4}': destructor or scalar deleting destructor: Rust ownership
+0x00876f10,not-needed,D3DDriver::D3DRenderTarget::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00876f30,not-needed,"D3DDriver::D3DRenderTarget::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00877030,replaced,D3DDriver::D3DRenderTarget::SaveToFile: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
+0x00879150,replaced,D3DDriver::D3DSaveSurfaceTask::Initialize: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
+0x00879180,not-needed,"D3DDriver::D3DSwapChain::Present: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008791a0,not-needed,"D3DDriver::D3DSwapChain::PresentSurfaceRect: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879210,not-needed,"D3DDriver::D3DSwapChain::BindSwapSurface: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879260,not-needed,"D3DDriver::D3DSwapChain::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008793f0,not-needed,"D3DDriver::D3DSwapChain::OnDeviceLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879430,not-needed,"D3DDriver::NextPowerOfTwo: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x008794a0,replaced,D3DDriver::D3DSaveSurfaceTask::D3DSaveSurfaceTask: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
+0x00879510,not-needed,D3DDriver::D3DSaveSurfaceTask::~D3DSaveSurfaceTask: destructor or scalar deleting destructor: Rust ownership
+0x00879560,not-needed,D3DDriver::D3DSaveSurfaceTask::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x00879580,replaced,D3DDriver::D3DSaveSurfaceTask::Execute: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
+0x00879750,replaced,D3DDriver::D3DSwapChain::SaveToFile: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
+0x00879d70,replaced,D3DDriver::D3DSaveSurfaceTask::ReleaseAndDelete: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
+0x00879dc0,not-needed,"D3DDriver::D3DVertexDeclaration::Bind: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879de0,not-needed,"D3DDriver::D3DVertexDeclaration::CreateDeviceDeclaration: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879ec0,not-needed,"D3DDriver::D3DVertexDeclaration::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879ef0,not-needed,"D3DDriver::D3DVertexDeclaration::GetMemoryFootprint: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879f30,not-needed,"D3DDriver::D3DVertexDeclaration::D3DVertexDeclaration: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879fb0,not-needed,"D3DDriver::D3DVertexDeclaration::OnDeviceLost: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00879fd0,not-needed,D3DDriver::D3DVertexDeclaration::`scalar deleting destructor'`adjustor{12}': destructor or scalar deleting destructor: Rust ownership
+0x00879fe0,not-needed,D3DDriver::D3DVertexDeclaration::~D3DVertexDeclaration: destructor or scalar deleting destructor: Rust ownership
+0x0087a060,not-needed,D3DDriver::D3DVertexDeclaration::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
+0x0087a0a0,not-needed,"D3DDriver::ShaderConstantTable::FindParameterByName: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0087b450,not-needed,"D3DDriver::ShaderConstantTable::ReadParameters: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x00a225e0,not-needed,Renderer::ThreadedGraphicsDriver::DestroyTexture: the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23cc0,not-needed,Renderer::ThreadedGraphicsDriver::SaveToFile: the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23e20,not-needed,Renderer::ThreadedGraphicsDriver::SaveToFileOther: the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a2a5e0,not-needed,Stub::StorePair: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
+0x00a2aeb0,replaced,"Gff4::FlatFile::GetRefAtOffset: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x00ad54c0,not-needed,`dynamic atexit destructor for 'Renderer::SetDepthPassColorWrite::s_stateNames'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5950,not-needed,`dynamic atexit destructor for 'Graphics::MaterialStateOverride::SetOpacity::s_opacityMultiplierName'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5960,not-needed,`dynamic atexit destructor for 'Graphics::MaterialStateOverride::End::s_opacityMultiplierName'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad59c0,not-needed,`dynamic atexit destructor for 'Graphics::MaterialObjectManager::Get::s_instance'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad59f0,not-needed,`dynamic atexit destructor for 'Graphics::MaterialManager::Get::s_instance'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5a50,not-needed,`dynamic atexit destructor for 'Graphics::MaterialStateManager::Get::s_instance'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5aa0,not-needed,`dynamic atexit destructor for 'Graphics::MaterialShaderManager::Get::s_instance'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5b20,not-needed,`dynamic atexit destructor for 'Graphics::MaterialParameterNames::GetName::s_emptyName'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5b30,not-needed,`dynamic atexit destructor for 'Graphics::MaterialParameterNames::Get::s_instance'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5d60,not-needed,`dynamic atexit destructor for 'SpeedTree::GetInstanceWindMatrices::s_windMatrices'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5f10,not-needed,`dynamic atexit destructor for 'GraphicsStructures::Morph::ApplyMaterialParameters::s_nullTexture'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad8b80,not-needed,`dynamic atexit destructor for 'TexManager::TextureManager::Load::s_extensions'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad8c00,not-needed,: unnamed function in the atexit destructor run (0x00ad5000-0x00ad9000): a C++ static destructor; Rust statics and Drop replace it
