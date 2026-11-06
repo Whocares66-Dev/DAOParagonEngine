@@ -447,7 +447,29 @@ pub(crate) fn format_number(decimals: i32, text: &str) -> String {
     out
 }
 
+/// What `HandleMessage_ToggleMainInterfaceMessage` (0x00606720) calls on the GUI system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudCall {
+    /// Vtable slot 0x6C, `ShowHud` (0x00606CA0): `ShowScene` (slot 0x34) of 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C.
+    Show,
+    /// Vtable slot 0x74, `HideHud` (0x00606D50): the context menu closed (slot 0xA4, 0x006108D0, `CloseScene(3)`), then
+    /// `HideScene` (slot 0x3C, 0x006066F0, the scene's hide-keep, 0x00A55990) of the same seven.
+    Hide,
+}
+
 impl Tree {
+    /// The handler's whole body: the byte at +0x1F8 (the interface is shown; set to 1 by the constructor, 0x00613CD6) picks the
+    /// call, 0 `ShowHud` and 1 `HideHud`, and is then flipped. The byte is kept as its opposite, `interface_hidden`.
+    pub fn toggle_main_interface(&mut self) -> HudCall {
+        let call = if self.interface_hidden {
+            HudCall::Show
+        } else {
+            HudCall::Hide
+        };
+        self.interface_hidden = !self.interface_hidden;
+        call
+    }
+
     /// Whether a book screen is up (the loot panel or a full-screen one): the book is drawn, the world blurred.
     pub fn book_up(&self) -> bool {
         self.front_end == 2 && (self.container.is_some() || self.screen.book())
@@ -1513,6 +1535,19 @@ impl Tree {
 
 #[cfg(test)]
 mod tests {
+    /// The interface key hides the main interface on its first press (the constructor leaves +0x1F8 at 1) and shows it on the next;
+    /// every press alternates, whatever the screens do.
+    #[test]
+    fn the_interface_key_alternates_hide_and_show_from_shown() {
+        let mut tree = Tree::default();
+        assert!(!tree.interface_hidden);
+        assert_eq!(tree.toggle_main_interface(), HudCall::Hide);
+        assert!(tree.interface_hidden);
+        assert_eq!(tree.toggle_main_interface(), HudCall::Show);
+        assert!(!tree.interface_hidden);
+        assert_eq!(tree.toggle_main_interface(), HudCall::Hide);
+    }
+
     use super::*;
 
     /// FormatFloat is GetNumberFormatW's: half away from zero on the decimal text, thousands grouped.

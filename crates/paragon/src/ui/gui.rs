@@ -698,8 +698,10 @@ const HIDDEN_NOT_CLOSED: [&str; 9] = [
 ];
 
 /// The scenes `ToggleMainInterfaceMessage` takes down and puts back (`DragonAgeGUISystem::HandleMessage` 0x00606720:
-/// with +0x1F8 clear `ShowHud` 0x00606CA0 shows 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C by slot 0x34, ShowScene;
-/// else `HideHud` 0x00606D50 hides them by slot 0x3C, HideScene, after its slot 0xA4, not read).
+/// with +0x1F8 clear (vtable 0x00B03504's slot 0x6C) `ShowHud` 0x00606CA0 shows 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C by
+/// slot 0x34, ShowScene; else (slot 0x74) `HideHud` 0x00606D50 hides them by slot 0x3C, HideScene (the scene's hide-keep,
+/// `GUIScene::Hide` 0x00A55990), after its slot 0xA4, `CloseContextMenu` 0x006108D0 = `CloseScene(3)`: the context menu
+/// (scene 3), which this host has no movie for; see [`Tree::toggle_main_interface`]).
 const MAIN_INTERFACE: [&str; 7] = [
     "floatylayer",
     "navbar",
@@ -3983,8 +3985,7 @@ fn screen_message(
         // Party.HoldPositions true, the second button false; party +0xA4, as H toggles it, 0x0062F1F0).
         // `HideMainInterface` (V, Alt+Z; keymap.rs): the HUD's scenes down, or back (0x00606720 flips +0x1F8).
         "ToggleMainInterfaceMessage" => {
-            let mut tree = tree.0.lock().unwrap();
-            tree.interface_hidden = !tree.interface_hidden;
+            tree.0.lock().unwrap().toggle_main_interface();
         }
         "Party.HoldPositions" => {
             world.0.party_state.hold = matches!(args.trim(), "true" | "1");

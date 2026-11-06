@@ -603,6 +603,16 @@ pub fn due_blend_tree_changes(o: &mut Object) -> Vec<(String, bool)> {
     due
 }
 
+/// The animation trees a creature's abilities asked for (`CreatureData::tree_orders`: `ApplyAnimationTree(kind, name, 0)` 0x006B5B30 from
+/// `AddAbility` 0x0071EAC0 and `RemoveAbility` 0x0071EF00), taken in order for the host to apply. `ApplyAnimationTree` does nothing for an
+/// empty name (0x006B5B3E), so those are dropped here: every guitypes row of the install has an empty `BlendTree`, which makes an
+/// ability's order empty unless an add-in gives one.
+pub fn due_tree_orders(o: &mut Object) -> Vec<crate::world::properties::TreeOrder> {
+    let mut orders = std::mem::take(&mut o.creature.tree_orders);
+    orders.retain(|t| !t.name.is_empty());
+    orders
+}
+
 /// A creature with no figure has nothing to show and its blend tree changes are dropped: every object not in `drawn`.
 pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
     for id in world.ids() {
@@ -610,6 +620,7 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
             && let Some(o) = world.get_mut(id)
         {
             o.creature.blend_tree_changes.clear();
+            o.creature.tree_orders.clear();
         }
     }
 }
@@ -629,6 +640,27 @@ mod tests {
         for style in [0, 1, 3] {
             assert_eq!(swing_hand_mask(style, [false, true]), 3);
         }
+    }
+
+    /// An ability's tree order with no name asks nothing (0x006B5B3E), the others come out in order and once; a creature with no
+    /// figure drops what it asked.
+    #[test]
+    fn tree_orders_with_no_name_are_dropped() {
+        use crate::world::{ObjectType, properties::TreeOrder};
+        let mut world = World::default();
+        let module = world.module();
+        let c = world.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let order = |kind, name: &str| TreeOrder {
+            kind,
+            name: name.into(),
+        };
+        world.get_mut(c).unwrap().creature.tree_orders = vec![order(0, ""), order(0, "a"), order(2, "a")];
+        let due = due_tree_orders(world.get_mut(c).unwrap());
+        assert_eq!(due, [order(0, "a"), order(2, "a")]);
+        assert!(due_tree_orders(world.get_mut(c).unwrap()).is_empty());
+        world.get_mut(c).unwrap().creature.tree_orders = vec![order(0, "a")];
+        drop_undrawn_blend_trees(&mut world, &HashSet::new());
+        assert!(world.get(c).unwrap().creature.tree_orders.is_empty());
     }
 
     fn command(kind: i32, run: bool) -> CommandData {

@@ -37,10 +37,12 @@ pub struct Performer {
     /// played from it, not from the creature's own trees (`load_row`).
     borrowed: Option<String>,
     borrowed_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
-    /// The blend tree its sustained mode puts on it (`ApplyAnimationTree(creature, 2, tree, 0)` 0x006B5B30, slot 2, as
-    /// `Engine_SetModalAbilityGUI` 0x0071DA90 and `SwitchModalAbilityOff` 0x006B9970 ask), and its clips by row, searched after
-    /// the lent tree's and before the weapon set's (the order between them inferred, #169).
-    pub(super) mode_tree: Option<String>,
+    /// The trees `ApplyAnimationTree` (0x006B5B30) has put on it, an ability's `BlendTree` (`AddAbility` 0x0071EAC0,
+    /// `RemoveAbility` 0x0071EF00: kind 0 applies, 2 removes) or a sustained mode's (`Engine_SetModalAbilityGUI` 0x0071DA90 and
+    /// `SwitchModalAbilityOff` 0x006B9970, as the same two kinds, inferred), in the order the animation set adds them
+    /// (`creature::tree_set`), and their clips by row, searched after the lent tree's and before the weapon set's (the order
+    /// between them inferred, #169: the exe's list puts a tree added after the creature's own last).
+    pub(super) applied: crate::creature::tree_set::TreeSet,
     mode_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
     /// Its walk cycle and the rate it plays at (its walking speed over the cycle's).
     pub walk: Option<(AnimationNodeIndex, f32)>,
@@ -814,26 +816,76 @@ pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate
     walker.heading = None;
 }
 
-/// The blend trees the sustained modes asked for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`): a mode's
-/// tree is put on its creature in slot 2 (`ApplyAnimationTree(creature, 2, tree, 0)` 0x006B5B30), and taken off with it. The
-/// exe queues a play-animation sub-action (0x88 on, 0x89 off) when the change is queued, which runs after the commands before
-/// it, so a queued change waits here until the creature has no command under way or queued (inferred, #169: the sub-action's
-/// own record is unread); a direct one is applied at once. A creature with no figure has nothing to show and its queue is
-/// dropped.
-pub(super) fn apply_mode_trees(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &mut Performer)>) {
+/// Whether a tree of the applied set, named without its `.anb`, has a node for the animation row.
+fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> bool {
+    install.anim_clip_in_tree(&format!("{tree}.anb"), row).is_some()
+}
+
+impl Performer {
+    /// The clip file of a row in the first applied tree that has it.
+    fn applied_clip(&self, install: &daolib_sys::Index, row: i32) -> Option<String> {
+        self.applied
+            .names()
+            .find_map(|tree| install.anim_clip_in_tree(&format!("{tree}.anb"), row))
+    }
+}
+
+/// What the script world asked of a creature's animation set: the trees its abilities hold (`creature.tree_orders`, as
+/// `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility` and `RemoveAbility`) and the blend trees its sustained modes asked
+/// for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`: on is kind 0, off kind 2; inferred, #169, as the
+/// sub-action 0x88/0x89's own record is unread). The set's effect is `TreeSet::apply`, which also says when the removed tree was
+/// the playing clip's: that clip is played again (kind 2's tail, `CCCreature::Play` 0x006AA7E0 at speed 1.0, blend -2.0), the
+/// same row if it loops, else the pause, by a [`PlayRow`] (the playing row taken as the last the performer began, inferred).
+///
+/// The exe queues a play-animation sub-action when a mode's change is queued, which runs after the commands before it, so a queued
+/// change waits here until the creature has no command under way or queued (inferred, #169); a direct one, and an ability's, is
+/// applied at once. A creature with no figure has nothing to show and its orders are dropped.
+pub(super) fn apply_mode_trees(
+    install: Option<Res<crate::world::level::Install>>,
+    mut world: ResMut<ScriptWorld>,
+    mut rows: MessageWriter<PlayRow>,
+    mut creatures: Query<(&ScriptObject, &mut Performer)>,
+) {
     let mut drawn = std::collections::HashSet::new();
     for (object, mut performer) in &mut creatures {
         drawn.insert(object.0);
         let Some(o) = world.0.get_mut(object.0) else { continue };
-        for (tree, on) in paragon_core::performing::due_blend_tree_changes(o) {
-            let now = on.then_some(tree.clone());
-            if now.is_some() || performer.mode_tree.as_deref() == Some(tree.as_str()) {
-                performer.mode_tree = now;
-                performer.mode_clips.clear();
+        let mut orders: Vec<(i32, String)> = paragon_core::performing::due_tree_orders(o)
+            .into_iter()
+            .map(|t| (t.kind, t.name))
+            .collect();
+        orders.extend(
+            paragon_core::performing::due_blend_tree_changes(o)
+                .into_iter()
+                .map(|(tree, on)| (if on { APPLY_TREE } else { REMOVE_TREE }, tree)),
+        );
+        for (kind, name) in orders {
+            let replay = match install.as_deref() {
+                Some(install) => apply_tree(&install.0, &mut performer, kind, &name),
+                None => performer.applied.apply(kind, &name, None),
+            };
+            performer.mode_clips.clear();
+            if let Some(row) = replay {
+                rows.write(PlayRow { object: object.0, row });
             }
         }
     }
     paragon_core::performing::drop_undrawn_blend_trees(&mut world.0, &drawn);
+}
+
+use crate::creature::tree_set::{APPLY as APPLY_TREE, REMOVE as REMOVE_TREE};
+
+/// `ApplyAnimationTree`'s kind and name applied to the performer's set, the row to play again.
+fn apply_tree(install: &daolib_sys::Index, performer: &mut Performer, kind: i32, name: &str) -> Option<i32> {
+    let data = InstallData::new(install, None);
+    let row = performer.last_row;
+    let has = |tree: &str, row: i32| tree_has(install, tree, row);
+    let playing = row.map(|row| crate::creature::tree_set::Playing {
+        row,
+        loops: row_loops(&data, row),
+        has: &has,
+    });
+    performer.applied.apply(kind, name, playing)
 }
 
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
@@ -1107,7 +1159,7 @@ impl Performer {
             clips: ClipCache::new(clips),
             borrowed: None,
             borrowed_clips: HashMap::default(),
-            mode_tree: None,
+            applied: Default::default(),
             mode_clips: HashMap::default(),
             walk: None,
             until: None,
@@ -1720,10 +1772,7 @@ pub(crate) fn row_file(
     if let Some(file) = borrowed {
         return Some((file, Tree::Lent));
     }
-    let mode = performer
-        .mode_tree
-        .as_deref()
-        .and_then(|name| install.anim_clip_in_tree(name, row));
+    let mode = performer.applied_clip(install, row);
     if let Some(file) = mode {
         return Some((file, Tree::Mode));
     }
@@ -1803,14 +1852,14 @@ pub(super) fn step_animation(
         .get(object)
         .map_or((0, 1), |o| (o.appearance, o.state.get("gender").copied().unwrap_or(1)));
     let borrowed = body.performer.borrowed.as_deref();
-    let mode = body.performer.mode_tree.as_deref();
+    let applied = &body.performer.applied;
     // The clip played may be a Replacement's (core's lookup, for the picture), but the step is timed by the creature's own
     // node (0x00A5F7A0 takes no Replacement): one its trees lack has the length -1 s (`MISSING_NODE_MS`), so the step is
     // untimed and the command ends at its next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its
     // trees lack) ends in 0.05 s (#213).
     let own = |a: i32| {
         borrowed.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
-            || mode.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
+            || applied.names().any(|tree| tree_has(install, tree, a))
             || has_own_node(
                 install,
                 &crate::world::level::ClipTree {

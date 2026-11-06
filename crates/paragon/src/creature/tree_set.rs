@@ -12,6 +12,31 @@
 //!   time 0.0, weight 0.0, flags 0 or length -1.0 without one (0x00546F93, 0x005471FE, 0x00547210): no setter or getter
 //!   is ported, for none of the per-node weights, speeds and seeks is Paragon's (Bevy's graph holds them; #385).
 
+/// What `ApplyAnimationTree` (`CCCreature`, 0x006B5B30) does with a tree name and its kind (`ApplyAnimationTree`'s fields: kind 0 adds the
+/// tree, kind 1 adds it and puts it first, kind 2 removes it; any other kind does nothing but the look-at clips' restart).
+/// An empty name does nothing at all (0x006B5B3E: the name's length at +0x14 is tested first).
+///
+/// - Kinds 0 and 1 call the animation set's slot 0x8C, `AnimBase::AddTree` (0x00A61B10, `(name, 0xF)`: the name's `.anb`, `.cub` or
+///   `.dlb` cut off, pushed last unless the list already has it), and kind 1 then `MoveTreeToPosition(name, 0)` (0x00A60810).
+/// - Kind 2 reads the playing animation's root tree before the tree is gone (`GetClipRootTreeName` 0x00A5F440 over
+///   `FindTreeNameForClip` 0x00A5E730: the first tree of the list that has the clip), calls slot 0x94, `AnimBase::RemoveTree`
+///   (0x00A62030), and if the playing clip's tree was the one removed, plays it again with `CCCreature::Play` (slot 0xB0, 0x006AA7E0)
+///   at speed 1.0 and blend -2.0 (0x00AFF63C), the same animation if it loops, else animation 1, the pause.
+pub const APPLY: i32 = 0;
+pub const APPLY_FIRST: i32 = 1;
+pub const REMOVE: i32 = 2;
+
+/// The animation playing when a tree is removed: its row, whether it loops (`IsAnimationLooping`), and whether a tree has a
+/// node for it (the root tree is the first of the set that has).
+pub struct Playing<'a> {
+    pub row: i32,
+    pub loops: bool,
+    pub has: &'a dyn Fn(&str, i32) -> bool,
+}
+
+/// The row `ApplyAnimationTree` plays again, if it does.
+pub type Replay = Option<i32>;
+
 /// Where `MoveTree` puts a tree last (0x00A608E1): the lowest priority.
 pub const LAST: i32 = i32::MAX;
 
@@ -33,6 +58,38 @@ impl TreeSet {
     /// A tree added after the others, as the set is built, its name as given.
     pub fn add(&mut self, name: &str) {
         self.names.push(name.to_owned());
+    }
+
+    /// `ApplyAnimationTree`'s effect on the set (see [`APPLY`]), and the row it plays again, if any, for the caller to play with a
+    /// blend of -2.0 at speed 1.0. A tree the set already has is not added twice (`AnimBase::AddTree` tests the list, 0x00A61B7F).
+    /// INFERRED: the name compared without case, as `index_of` does; the exe's `StringList::Contains` was not read for it.
+    pub fn apply(&mut self, kind: i32, name: &str, playing: Option<Playing<'_>>) -> Replay {
+        if name.is_empty() {
+            return None;
+        }
+        match kind {
+            APPLY | APPLY_FIRST => {
+                if self.index_of(name).is_none() {
+                    self.names.push(bare(name).to_owned());
+                }
+                if kind == APPLY_FIRST {
+                    self.move_tree(name, 0);
+                }
+                None
+            }
+            REMOVE => {
+                let root = playing
+                    .as_ref()
+                    .and_then(|p| self.names().find(|t| (p.has)(t, p.row)).map(str::to_owned));
+                if let Some(at) = self.index_of(name) {
+                    self.names.remove(at);
+                }
+                let playing = playing?;
+                root.filter(|r| r.eq_ignore_ascii_case(bare(name)))
+                    .map(|_| if playing.loops { playing.row } else { 1 })
+            }
+            _ => None,
+        }
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
@@ -110,6 +167,55 @@ mod tests {
         s.move_tree("b", 0);
         s.move_tree("zz", 0);
         assert_eq!(order(&s), ["b", "d", "a.anb", "c"]);
+    }
+
+    fn has_in(trees: &'static [(&'static str, i32)]) -> impl Fn(&str, i32) -> bool {
+        move |t, row| trees.contains(&(t, row))
+    }
+
+    #[test]
+    fn applying_adds_once_at_the_end_and_kind_one_puts_it_first() {
+        let mut s = set(&["own"]);
+        assert_eq!(s.apply(APPLY, "Stance.anb", None), None);
+        assert_eq!(s.apply(APPLY, "stance", None), None);
+        assert_eq!(order(&s), ["own", "Stance"], "the .anb cut off, not added twice");
+        s.apply(APPLY_FIRST, "other.anb", None);
+        assert_eq!(order(&s), ["other", "own", "Stance"]);
+        // An empty name, or an unknown kind, changes nothing.
+        s.apply(APPLY, "", None);
+        s.apply(7, "x", None);
+        assert_eq!(s.names().count(), 3);
+    }
+
+    #[test]
+    fn removing_the_tree_the_playing_clip_is_from_plays_it_again() {
+        let has = has_in(&[("stance", 5), ("stance", 1)]);
+        let playing = |loops| Playing {
+            row: 5,
+            loops,
+            has: &has,
+        };
+        // A looping clip is played again as the same animation, from whatever tree has it now.
+        let mut s = set(&["stance"]);
+        assert_eq!(s.apply(REMOVE, "stance.anb", Some(playing(true))), Some(5));
+        assert_eq!(s.names().count(), 0);
+        // A one-shot goes to the pause.
+        let mut s = set(&["stance"]);
+        assert_eq!(s.apply(REMOVE, "stance", Some(playing(false))), Some(1));
+        // The playing clip is from another tree first: no replay, the tree still goes.
+        let mut s = set(&["other", "stance"]);
+        let has = has_in(&[("other", 5), ("stance", 5)]);
+        let playing = Playing {
+            row: 5,
+            loops: true,
+            has: &has,
+        };
+        assert_eq!(s.apply(REMOVE, "stance", Some(playing)), None);
+        assert_eq!(order(&s), ["other"]);
+        // Nothing playing, or a tree the set lacks: nothing.
+        let mut s = set(&["a"]);
+        assert_eq!(s.apply(REMOVE, "zz", None), None);
+        assert_eq!(order(&s), ["a"]);
     }
 
     #[test]
