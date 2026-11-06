@@ -2384,7 +2384,7 @@ fn drive(
     if size.0 == 0 || size.1 == 0 {
         return;
     }
-    // The interface's dt is at most 0.1 s a frame (0x0052A4B5; limits 0x00AE7D70, 0x00AE7BD8): after a long frame its
+    // The interface's dt is at most 0.1 s a frame (IGraphicsInternal::UpdateFrame 0x0052A470, at 0x0052A4B5; limits 0x00AE7D70, 0x00AE7BD8): after a long frame its
     // animation runs slower than real time rather than jumping.
     let dt = time.delta_secs().min(0.1);
     // The views are the interface's rectangle (ResizeView 0x005111B0); the data the movies observe stays the window's.

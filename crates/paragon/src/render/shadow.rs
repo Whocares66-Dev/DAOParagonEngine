@@ -2,6 +2,9 @@
 //! (GOG; Renderer::ShadowMaps and the functions about it, 0x00451790 to 0x00455800) and in the
 //! listings DAOElgaraShaders keeps (build/scratch/materials/listings):
 //!
+//! - The frame's order is `ShadowMaps::Update` 0x00453900 (the sun's way, `UpdateSplits`, `ResetMatrices`, the blur width reset to 0.35),
+//!   then per map `StartPartition` 0x00453440 (the eased fit), `Partition::BeginFrame` 0x00453710 and `ComputeLightSpaceBounds`
+//!   0x004534A0 (the slice's box in the sun's frame, which the caster box is clamped to), each below.
 //! - Two maps of the sun, `kShadowMaps_SetPartitions` (0x00455580 asks Renderer::ShadowMaps::
 //!   SetPartitions, 0x00455420): a near one for the view from the camera's near plane to 10 m and
 //!   a far one from 10 m to 30 m (sqrt of the 900 at 0x00BF20B4), 512 a side at graphics detail 1

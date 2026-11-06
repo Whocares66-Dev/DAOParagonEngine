@@ -13,7 +13,7 @@
 //!   mode the display stretches, when that is over 5 per cent from 1 and `DisableAspectRatioCorrection` is 0. Paragon has no
 //!   stretched fullscreen, so [`PixelAspect`] is 1.0 and the camera's projection is Bevy's own; the factor is applied
 //!   where Paragon casts the game's pick, and the tree culler (which reads the plain aspect, 0x00A24404) needs none.
-//! - **The pick is a segment** (`UnprojectScreenPoint` 0x00A262D0): a pixel to `nx = 2x / w - 1`, `ny = 1 - 2y / h`, the
+//! - **The pick is a segment** (`SceneCamera::ScreenPointToRay` 0x00537870, thunk of `UnprojectScreenPoint` 0x00A262D0): a pixel to `nx = 2x / w - 1`, `ny = 1 - 2y / h`, the
 //!   near point at `(nx, ny)` scaled by `d tan(fov / 2)` (x also by the aspect and the factor) at `d` = the near plane,
 //!   z = -d, and the far one likewise at the far plane, each through the camera's world matrix. A near or far of exactly 0
 //!   is replaced by 0.1 (0x00A2635B-0x00A26395). The area's near and far are 0.15 and 4000 (render-30), so nothing
@@ -21,7 +21,9 @@
 
 use bevy::prelude::*;
 
-/// The area camera's near and far planes (`SceneCamera` creation, 0x0040AE60).
+/// The area camera's near and far planes (`SceneCamera` creation, 0x0040AE60, through `SceneCamera::SetNearFar` 0x00537780
+/// and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750, `GetFar` 0x00465760 and `SceneCamera::GetFar`
+/// 0x005377C0).
 pub const AREA_NEAR: f32 = 0.15;
 pub const AREA_FAR: f32 = 4000.0;
 
@@ -53,7 +55,7 @@ fn plane(d: f32) -> f32 {
     if d == 0.0 { 0.1 } else { d }
 }
 
-/// The game's projection matrix (`0x004D3A60`, column vectors: `clip = M * (x, y, z, 1)`), for a vertical angle `fov`
+/// The game's projection matrix (`ICameraInternal::GetProjectionMatrix` 0x00465AA0 rebuilds it when its near/far/field changed; `0x004D3A60`, column vectors: `clip = M * (x, y, z, 1)`), for a vertical angle `fov`
 /// (radians), the viewport's `aspect`, the pixel-aspect `factor`, and the planes.
 #[cfg_attr(not(test), allow(dead_code))] // the game's matrix, for the maths that is not Bevy's
 pub fn projection(fov: f32, aspect: f32, factor: f32, near: f32, far: f32) -> Mat4 {

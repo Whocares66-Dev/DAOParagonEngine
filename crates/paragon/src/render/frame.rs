@@ -266,7 +266,7 @@ impl Instance {
         self.float_at(name).map_or(0.0, |at| self.floats[at].current())
     }
 
-    /// FBFloat32Resource::BlendFrom 0x0045EDC0: from the other's current value to this one's, where they differ.
+    /// FBFloat32Resource::BlendFrom 0x0045EDC0 (FrameBufferEffect::BlendFrom 0x0045F8A0 walks the resources): from the other's current value to this one's, where they differ.
     fn blend_from(&mut self, other: &Instance, duration: f32) {
         for (at, resource) in self.program.floats.iter().enumerate() {
             let Some(there) = other.float_at(&resource.name) else {
@@ -336,7 +336,7 @@ impl Default for FrameEffects {
     }
 }
 
-/// The game's sort of a list by layer (MSVC's insertion sort at 32 or fewer, 0x00456900): an element not greater than the
+/// The game's sort of a list by layer (FrameBufferEffects::Sort 0x00457250: MSVC's insertion sort at 32 or fewer, 0x00456900): an element not greater than the
 /// first goes to the front, else back past every element it is not greater than, so ties come out reversed.
 fn sort_by_layer<T>(list: &mut [T], layer: impl Fn(&T) -> i32) {
     for i in 1..list.len() {
@@ -901,7 +901,8 @@ impl FrameEffects {
     }
 }
 
-/// A 256 by 1 colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`), as stored.
+/// A 256 by 1 colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`), as stored: the area's
+/// (`FrameBufferEffects::SetAreaColorCurve` 0x00458990, cleared by `ClearAreaColorCurve` 0x00458A10, the default when none).
 fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
     let read = install
         .read_shipped(&format!("{name}.dds"))
