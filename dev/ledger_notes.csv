@@ -17,6 +17,8 @@ gog,decision,note
 0x0050fc90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00533030,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00533040,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00533060,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00534c60,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x00537d70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0053a7a0,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
 0x0053a7b0,not-needed,"a forward to the global driver's present slot; Bevy presents its own surface, the display gamma ramp applied before present is render/display_gamma.rs"
@@ -40,22 +42,275 @@ gog,decision,note
 0x0053ac50,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
 0x0053ac70,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
 0x0053acd0,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
+0x0053ad40,replaced,Umbra occlusion culling: Bevy's frustum visibility (creature/pose_gate.rs notes the frustum-only choice)
+0x0053ae30,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0053cbb0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0053cbc0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0053cbd0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0053cbe0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0053cbf0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0053cc00,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0053cc20,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0053d9a0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0053dca0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005422d0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00542660,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00542680,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005426a0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x005426c0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x005426e0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00542700,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00542720,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x00542770,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x005427b0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00542810,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00542860,replaced,emitter nodes: the effect player (render/vfx/)
+0x005428b0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x005428d0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x005428f0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x00542920,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x00542950,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
+0x00542960,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x00542970,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00542980,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x005429e0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x00542aa0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00542fc0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00542fe0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00543410,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00543440,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00543470,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00543590,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x005435d0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00543660,replaced,emitter nodes: the effect player (render/vfx/)
+0x00543910,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
+0x00543ad0,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
+0x00543b40,replaced,Umbra occlusion culling: Bevy's frustum visibility (creature/pose_gate.rs notes the frustum-only choice)
+0x00543cc0,replaced,emitter nodes: the effect player (render/vfx/)
+0x00543d70,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x00543dc0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00543de0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00543df0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00543e00,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00543e10,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x00543e30,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
+0x00543eb0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00545830,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
+0x00545a90,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00545c20,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
+0x00545c90,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x00545d20,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00545d90,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00545e30,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00545fd0,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
+0x00546070,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
+0x00546210,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x00546280,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x005462f0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005465f0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005469c0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00546a70,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00546c50,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00546d10,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00546de0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00546e20,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x00546f00,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00546f40,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00546f90,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00546fd0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00547090,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005470e0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00547130,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00547170,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005471c0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005472e0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005473c0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005474a0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005476a0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00547780,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x00547880,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x00547910,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00547ae0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00547c10,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00547d60,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00548000,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
+0x005482c0,replaced,emitter nodes: the effect player (render/vfx/)
+0x005483b0,replaced,emitter nodes: the effect player (render/vfx/)
+0x005485e0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00548650,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005486c0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00548730,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00548d50,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00548dd0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00548e50,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x005494f0,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
+0x00549580,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00549600,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x00549690,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x00549740,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00549b80,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00549d80,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054a1a0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054a280,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054a2b0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054a2e0,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
+0x0054b4a0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054b600,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054b6c0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054bcc0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054c170,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x0054cc40,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054cca0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054cd90,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054ce30,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
+0x0054d230,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054d320,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054d4a0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054d4b0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054d730,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054d790,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054d7c0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054d7f0,replaced,emitter nodes: the effect player (render/vfx/)
+0x0054dac0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054db60,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
+0x0054dca0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054dcc0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054e0c0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054e180,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
+0x0054e880,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054ea50,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054eb20,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
+0x0054eca0,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
+0x0054ee40,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
+0x0054f230,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f5f0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054f600,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054f610,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054f620,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054f630,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054f650,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f660,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f670,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054f690,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054f6d0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f6e0,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
+0x0054f6f0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0054f720,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0054f760,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
+0x0054f770,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0054f780,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
+0x0054f790,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f7a0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x0054f7b0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0054f7c0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f7e0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f7f0,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
+0x0054f800,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0054f810,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0054f820,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0054f830,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f840,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0054f860,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0054f880,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0054f890,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0054f8a0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0054f8c0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f8d0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f8e0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f8f0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f900,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f910,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f920,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f930,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f940,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054f960,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f970,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0054f990,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
+0x0054fe20,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
+0x00550040,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00550090,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x00554620,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00555280,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005552b0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005552c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00559d60,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00559d70,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00559d80,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x00559dd0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x00559ea0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x00559eb0,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
+0x00559ef0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00559f20,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00559f50,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00559f80,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00559fa0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x0055a360,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x0055a370,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x0055a390,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055a450,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055a6d0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055a7c0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x0055a900,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
+0x0055aa50,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x0055ad80,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055afa0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x0055b180,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x0055b280,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0055b3d0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0055b3e0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0055b3f0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0055b400,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0055b410,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x0055b420,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0055b430,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055b440,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055b450,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0055b470,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0055b480,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0055b520,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0055b860,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
 0x0055cbd0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0055d760,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
+0x0055dae0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055db10,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055db50,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0055db70,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0055dba0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0055dcb0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x0055dcf0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x0055dd70,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x0055dde0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055de20,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055de60,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055dfb0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055e000,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0055e040,replaced,Umbra occlusion culling: Bevy's frustum visibility (creature/pose_gate.rs notes the frustum-only choice)
+0x0055e100,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055e140,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055e160,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0055e280,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055e310,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0055e3d0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0055e470,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0055e4e0,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
+0x0055e5b0,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
+0x0055e6c0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055e730,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
+0x0055e860,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055e8d0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055e8e0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055e900,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055e950,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0055ec80,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
+0x0055ed20,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
+0x0055ef20,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x0055f060,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0055f080,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x0055f140,replaced,emitter nodes: the effect player (render/vfx/)
 0x00560070,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00563790,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
+0x00564950,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00568270,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x00569390,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005693a0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00571500,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -65,12 +320,27 @@ gog,decision,note
 0x0057bd90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdd0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0057cb20,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
 0x0057f620,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057f630,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00586420,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005b06d0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x005b06e0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x005b06f0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x005b0700,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
+0x005b0cb0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005b0ee0,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
 0x005b0ef0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005b0f00,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
 0x005b0f20,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005b1e90,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005b1ec0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005b1ef0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005b1f20,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005b2260,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x005b2430,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b2450,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005b2480,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b2490,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00616f80,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00616f90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"

@@ -38,6 +38,7 @@ pub mod performing;
 pub mod random;
 pub use items::clear_newly_acquired;
 pub use items::runes;
+pub mod scene_object;
 pub mod screens;
 pub mod staging;
 pub mod store;
