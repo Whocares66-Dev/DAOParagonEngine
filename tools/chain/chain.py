@@ -1,17 +1,28 @@
 """chain.py: a deterministic orchestrator that walks the exe's call graph and makes agents audit it one function at a
 time, against Paragon's code, until nothing is left.
 
-The script decides what exists (Ghidra's callees, resolved vtable targets) and whether an answer is complete; the agent
-only reads one function and fills a fixed JSON answer (schema.json). An incomplete answer is sent back with what is
-missing, up to --retries times, then marked failed. State lives in <run>/state.json, so a stopped run resumes.
+The script decides everything an agent would cut short: what exists (Ghidra's callees, callers, branches, indirect
+sites), which callees are plumbing (by name) or trivial (by size), what an indirect call reaches (it reads the vtable
+slots the agent names), what Paragon code may do the work (it greps the snapshot), whether an answer is complete, and
+what an inference waits for (it queues the function and asks again with its audit attached). The agent only reads one
+function and fills a fixed JSON answer (schema.json). By default two blind readings are taken and diffed; each reader
+is sent the other's disagreements once, and a node whose readings stay apart fails. State lives in <run>/state.json,
+so a stopped run resumes.
 
-    python chain.py new  <run> <addr> [<addr>...] [--scope Subsystem,...] [--paragon <commit>]
-    python chain.py run  <run> [--workers 3] [--model opus] [--limit N]
+    python chain.py new    <run> <addr> [<addr>...] [--purpose port|triage] [--stop Rendering,...] [--paragon <commit>]
+    python chain.py run    <run> [--workers 3] [--limit N] [--retries 3] [--readings N] [--model sonnet]
+                                 [--big-model opus] [--opus-over 150] [--max-turns 80]
     python chain.py status <run>
-    python chain.py report <run>          # writes <run>/report.md: every difference, ranked; coverage counts
+    python chain.py report <run>            # <run>/report.md
+    python chain.py spec   <run> [--root-order]  # <run>/spec/<addr>.md, the porter's brief per function
+    python chain.py fields <run>            # <run>/fields.md, every field by (object, offset): names, readers, writers
+    python chain.py ledger <run>            # <run>/audited.csv, each function's audit for tools/coverage.py
+    python chain.py verify <run> <patch> [--note <file>] [--tree <worktree>] [--no-tests]
+    python chain.py rerun  <run> --paragon <commit> [--out <run2>] [run's options]
 
-Paragon is read from a read-only snapshot of crates/ and native/ at a commit (git archive), so the answer's
-file:line can be checked. The ledger (dev/exe_ledger.csv of that commit) gives each function's subsystem for --scope.
+Paragon is read from a read-only snapshot (git archive) of crates/, native/ and the ledger at a commit, with DAOLib's
+src/dao/core at DAOLIB_DIR's HEAD under daolib/. The exe's facts are cached by address and answers by (address,
+Paragon commit, DAOLib commit) outside any run (ghidra_mcp.CACHE), so a function shared by chains is read once.
 """
 import argparse
 import concurrent.futures
@@ -20,6 +31,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -27,70 +39,112 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from ghidra_mcp import CACHE, Exe  # noqa: E402
+
 # The repository is two folders up (tools/chain/); the siblings sit beside it, as CLAUDE.md lays them out.
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
 SIBLINGS = os.path.dirname(REPO)
-DAOLIB_DEV = os.path.join(os.environ.get("DAOLIB_DIR") or os.path.join(SIBLINGS, "DAOLib"), "dev")
+DAOLIB = os.environ.get("DAOLIB_DIR") or os.path.join(SIBLINGS, "DAOLib")
+DAOLIB_DEV = os.path.join(DAOLIB, "dev")
 ADDRLIB = os.path.join(os.environ.get("ADDRLIB_DIR") or os.path.join(SIBLINGS, "DAOAddressLibrary"), "tools", "addrlib.py")
+ELGARA = os.environ.get("ELGARA_DIR") or os.path.join(SIBLINGS, "DAOElgaraShaders")
 SCHEMA = os.path.join(HERE, "schema.json")
 MCP = os.path.join(HERE, "ghidra-only.mcp.json")
 LOCK = threading.Lock()
 
-# Plumbing never worth an agent: the script marks these library without asking.
+# Plumbing never worth an agent: the script marks these library by name, before the prompt.
 LIBRARY = re.compile(r"^(operator_|_|std::|ECString::|ECBase::|SmartData::|General::SafePointer|Stub::|CDataArrays::(Get|Set)|"
-                     r"Clock::|memset|memcpy|strlen|wcs|__)")
+                     r"Core::Vector|Clock::|memset|memcpy|memmove|strlen|wcs|__)")
+# Trivial by size: at most this many instructions, no conditional branch, no indirect call, no call outside LIBRARY.
+TRIVIAL_INSTRUCTIONS = 12
+# Subsystems (dev/exe_ledger.csv) a chain does not descend into; everything else is followed, `unknown` and no row too.
+DEFAULT_STOP = "Rendering,Online,Network,Video,Tools,Compiler"
+TERMINAL = ("done", "failed", "stopped")
+MAX_REASKS = 2  # how many times a node may wait for the functions its inferences name
+CODE_CUT = 60000
+
+LAZY = re.compile(r"\b(did ?n[o']t|not (read|descend|dump|decompil|follow|check|look|open|resolv)\w*|was not (read|examined)|"
+                  r"no time|out of scope|beyond (the )?scope|for brevity|skipp(ed|ing))\b", re.I)
+NOFIX = re.compile(r"\b(no (fix|change|port)s? (is |are )?(needed|required)|nothing to (fix|port|change)|none needed|no action|"
+                   r"structural(ly)? only|purely structural|not observable|no observable|unobservable|cosmetic|same (observable )?behaviou?r|"
+                   r"behaviou?r(ally)? (is )?(the same|identical|equivalent))\b", re.I)
+NO_CALLER = re.compile(r"\b(no callers?|never called|nothing (calls|reads)|dead code|unused|unreachable)\b", re.I)
+ADDR8 = re.compile(r"0x[0-9A-Fa-f]{8}\b")
 
 
 def hexaddr(a):
-    return "0x%08X" % int(str(a), 16)
+    return "0x%08X" % int(str(a).strip(), 16)
 
 
-# ---------------------------------------------------------------- ghidra facts (deterministic)
-
-def ghidra():
-    sys.path.insert(0, HERE)
-    from ghidra_mcp import Ghidra
-    return Ghidra()
+def is_addr(s):
+    return bool(re.fullmatch(r"\s*0x[0-9A-Fa-f]{8}\s*", s or ""))
 
 
-FACTS = r"""
-from ghidra.util.task import TaskMonitor
-fm = currentProgram.getFunctionManager()
-f = fm.getFunctionAt(toAddr(%r))
-out = []
-if f is None:
-    out.append('NOFUNC')
-else:
-    out.append('NAME\t' + f.getName(True))
-    for c in sorted(f.getCalledFunctions(TaskMonitor.DUMMY), key=lambda x: x.getEntryPoint().getOffset()):
-        out.append('CALLEE\t0x%%08X\t%%s' %% (c.getEntryPoint().getOffset(), c.getName(True)))
-    listing = currentProgram.getListing()
-    for ins in listing.getInstructions(f.getBody(), True):
-        if ins.getFlowType().isCall() and ins.getFlowType().isComputed():
-            out.append('INDIRECT\t0x%%08X\t%%s' %% (ins.getAddress().getOffset(), ins.toString()))
-print('\n'.join(out))
-"""
+def hexint(s):
+    m = re.search(r"0x([0-9A-Fa-f]+)|(\d+)", s or "")
+    if not m:
+        return None
+    return int(m.group(1), 16) if m.group(1) else int(m.group(2))
 
 
-def facts(g, addr):
-    text = g.call("eval_python", script=FACTS % addr, timeout_seconds=300)
-    name, callees, indirect = None, [], []
-    for line in text.splitlines():
-        parts = line.split("\t")
-        if parts[0] == "NAME":
-            name = parts[1]
-        elif parts[0] == "CALLEE":
-            callees.append({"address": parts[1], "name": parts[2]})
-        elif parts[0] == "INDIRECT":
-            indirect.append({"site": parts[1], "ins": parts[2]})
-        elif line.strip() == "NOFUNC":
-            return None
-    decomp = g.call("get_code", function=addr, format="decompiler")
-    disasm = g.call("get_code", function=addr, format="disassembly")
-    return {"name": name, "callees": callees, "indirect": indirect, "decompile": decomp, "disassembly": disasm}
+_EXE = threading.local()
 
 
-# ---------------------------------------------------------------- state
+def exe():
+    if not hasattr(_EXE, "x"):
+        _EXE.x = Exe()
+    return _EXE.x
+
+
+def disposition(c):
+    """library, trivial or audit: the script's decision for a callee, from its name and its size."""
+    if c.get("external") or LIBRARY.match(c["name"]):
+        return "library"
+    outside = [n for n in c.get("calls", []) if not LIBRARY.match(n)]
+    if c["instructions"] <= TRIVIAL_INSTRUCTIONS and not c["conditional"] and not c["indirect"] and not outside:
+        return "trivial"
+    return "audit"
+
+
+def slot_hint(site):
+    """The vtable slot an indirect call reads, from its instruction or the MOV that loaded its register."""
+    m = re.search(r"\[(E\w\w)(?: \+ (0x[0-9a-fA-F]+))?\]", site["ins"])
+    if m and site["ins"].split()[0] in ("CALL", "JMP"):
+        return int(m.group(2) or "0", 16), m.group(1)
+    m = re.match(r"(?:CALL|JMP) (E\w\w)$", site["ins"])
+    if not m:
+        return None, None
+    reg = m.group(1)
+    for p in site.get("prev", []):
+        if re.match(r"\w+ %s," % reg, p):
+            m2 = re.match(r"MOV %s,dword ptr \[(E\w\w)(?: \+ (0x[0-9a-fA-F]+))?\]" % reg, p)
+            return (int(m2.group(2) or "0", 16), m2.group(1)) if m2 else (None, None)
+    return None, None
+
+
+def needed_sites(facts):
+    """Indirect sites the agent must resolve: not those Ghidra already resolves to functions or imports."""
+    out = []
+    for s in facts["indirect"]:
+        known = s.get("known") or []
+        if known and all(k[0] in ("function", "external") for k in known):
+            continue
+        out.append(s)
+    return out
+
+
+def script_targets(facts):
+    return {s["site"]: sorted({k[1] for k in s.get("known") or [] if k[0] == "function"}) for s in facts["indirect"]
+            if s.get("known") and all(k[0] in ("function", "external") for k in s["known"])}
+
+
+def in_body(facts, a):
+    v = int(a, 16)
+    return any(int(lo, 16) <= v <= int(hi, 16) for lo, hi in facts["ranges"])
+
+
+# ---------------------------------------------------------------- state, snapshot, ledger
 
 def load(run):
     with open(os.path.join(run, "state.json"), encoding="utf-8") as f:
@@ -105,77 +159,211 @@ def save(run, state):
     os.replace(tmp, path)
 
 
-def ledger_subsystems(snapshot):
-    path = os.path.join(snapshot, "dev", "exe_ledger.csv")
-    out = {}
-    if os.path.exists(path):
-        for r in csv.DictReader(open(path, encoding="utf-8")):
-            out[hexaddr(r["gog"])] = r["subsystem"]
-    return out
+def git(*args, cwd=REPO):
+    return subprocess.run(["git", "-C", cwd, *args], check=True, capture_output=True).stdout
 
 
-def snapshot_paragon(run, commit):
+def snapshot(run, commit, daolib_commit):
     dest = os.path.join(run, "paragon")
     if os.path.isdir(dest):
         return dest
-    data = subprocess.run(["git", "-C", REPO, "archive", "--format=tar", commit, "crates", "native", "dev/exe_ledger.csv",
-                           "dev/ledger_notes.csv"], check=True, capture_output=True).stdout
+    data = git("archive", "--format=tar", commit, "crates", "native", "dev/exe_ledger.csv", "dev/ledger_notes.csv")
     with tarfile.open(fileobj=io.BytesIO(data)) as t:
         t.extractall(dest)
+    if daolib_commit:
+        data = git("archive", "--format=tar", "--prefix=daolib/", daolib_commit, "src/dao/core", cwd=DAOLIB)
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            t.extractall(dest)
     return dest
+
+
+_LEDGERS, _SOURCES, _CACHE_LOCK = {}, {}, threading.Lock()
+
+
+def ledger(snap):
+    """gog -> the ledger's row with its note (dev/exe_ledger.csv and dev/ledger_notes.csv of the snapshot), read once."""
+    with _CACHE_LOCK:
+        if snap not in _LEDGERS:
+            out = {}
+            path = os.path.join(snap, "dev", "exe_ledger.csv")
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    for r in csv.DictReader(f):
+                        out[hexaddr(r["gog"])] = dict(r)
+            path = os.path.join(snap, "dev", "ledger_notes.csv")
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    for r in csv.DictReader(f):
+                        out.setdefault(hexaddr(r["gog"]), {}).update(decision=r["decision"], decision_note=r["note"])
+            _LEDGERS[snap] = out
+        return _LEDGERS[snap]
+
+
+def sources(snap):
+    """The snapshot's code files (.rs, .cpp, .h), as (path relative to the snapshot, lines), read once."""
+    with _CACHE_LOCK:
+        if snap not in _SOURCES:
+            out = []
+            for root, _, files in os.walk(snap):
+                for fn in files:
+                    if fn.endswith((".rs", ".cpp", ".h", ".hpp")):
+                        p = os.path.join(root, fn)
+                        with open(p, encoding="utf-8", errors="replace") as f:
+                            out.append((os.path.relpath(p, snap).replace(os.sep, "/"), f.read().splitlines()))
+            _SOURCES[snap] = out
+        return _SOURCES[snap]
+
+
+def candidates(snap, addr, name, limit=40):
+    """Where the snapshot cites the function: its address in either form, then its name."""
+    by_addr = re.compile(r"0x0*%x\b" % int(addr, 16), re.I)
+    names = [name] if name else []
+    method = (name or "").split("::")[-1]
+    if len(method) >= 10 and method != name:
+        names.append(method)
+    by_name = re.compile("|".join(r"\b%s\b" % re.escape(n) for n in names)) if names else None
+    hits, seen = [], set()
+    for pat in [by_addr] + ([by_name] if by_name else []):
+        for path, lines in sources(snap):
+            for i, line in enumerate(lines, 1):
+                if (path, i) not in seen and pat.search(line):
+                    seen.add((path, i))
+                    hits.append("%s:%d: %s" % (path, i, line.strip()[:160]))
+                    if len(hits) >= limit:
+                        return hits
+    return hits
+
+
+def is_code_line(line):
+    s = line.strip()
+    return bool(s) and not s.startswith(("//", "/*", "*", "#[doc"))
 
 
 # ---------------------------------------------------------------- the agent
 
 PROMPT = """You audit ONE function of Dragon Age: Origins' exe (DAOrigins.exe, GOG 1.05) against Paragon, its Rust port.
+You are one of {readings} independent readers of this function; your answer is diffed against the other's, branch by
+branch, field by field, target by target and verdict, whatever the verdict ("equivalent" is read twice too).
 
-Function: {addr} {name}
+Function: {addr} {name}, {instructions} instructions, {ncallers} callers.
 
 1. Read it whole: its decompile and disassembly are below. Trust the disassembly where they disagree (wrong calling
    conventions, swapped parameters, and unnamed offset_0xN fields 4 bytes short have all fooled readers before). Use
-   ghidra-dao (get_code, get_data_at, xrefs; get_task_status fetches an async result) for callees' bodies and for
-   vtables. Read only; never rename or change anything in Ghidra.
-2. Record every branch and condition, every field read or written (object, offset, name), in order.
-3. Account for EVERY direct callee listed below in "callees" (descend / trivial / library, with a note). Do not skip one.
-4. For every indirect call (listed below by site), resolve the slot from the vtables and give the target functions.
-5. Find where Paragon does this function's work, in the snapshot at {snap} (crates/core is the rules, crates/paragon/src
-   the app, native/ the C++ shim). Give file (relative to that folder) and line. Use Grep and Read. Paragon cites exe
-   addresses in comments: grep for the address ({addr_lower}, and without leading zeros) and the name first.
-6. Verdict: same / different / missing / not-needed. "same" only if conditions, order, data and timing all match.
-   Every difference: what, vanilla (with address), Paragon (file:line), impact, fix.
-7. "inferred" only for what the exe truly cannot tell you, each with what you tried. Reading more is always preferred.
+   ghidra-dao (get_code, get_data_at, xrefs; get_task_status fetches an async result) for callees' bodies and vtables.
+   Read only; never rename or change anything in Ghidra.
+2. Branches: answer EVERY conditional jump and switch listed below, by its address, with the comparison under which
+   the jump is taken, its operands in the schema's forms, and its effect.
+3. Fields: every field read or written, by the class (never "this") and the real byte offset.
+4. Callees: answer every callee listed under "audited" and "trivial": when it is reached (cite the branch) and what the
+   call does here. The script has already decided which are audited on their own; do not judge that.
+5. Indirect sites: for each, give every vtable the object can have there (its address, a Class::vftable label; derived
+   classes too) and the slot's byte offset: the script reads the slot and checks it is a function. A stored function
+   pointer goes in targets. Only if no vtable or pointer can be found, say in unresolved which you looked for (address).
+6. Paragon: find where Paragon (crates/core is the rules, crates/paragon/src the app, native/ the shim) or DAOLib's core
+   (daolib/src/dao/core, which Paragon calls through the shim) does this function's work, in the snapshot at {snap}.
+   Cite code lines (.rs, .cpp, .h), not comments. The script's grep of the snapshot is below; start there.
+7. Verdict, judged by what a player or a state diff of the two games would see:
+   - equivalent: every observable the same; the structure may differ (an idiomatic port is expected to);
+   - different: a condition, value, order of effects or timing that would be seen differs;
+   - missing: Paragon does not do it;  not-needed: nothing observable depends on it;
+   - daolib: the work belongs in DAOLib core; give core's file:line, or what core lacks, in daolib_handoff;
+   - shader: the work is a draw call whose shader decides it; name the shader family and pass in shader_handoff (the
+     shader is judged against its decompiled listing elsewhere: do not decompile shaders). Any draw call this
+     function makes names its family and pass in shader_handoff, whatever the verdict.
+   A difference names its observable and the instruction in this function (vanilla_address). A structural difference
+   with no observable is not a difference: leave it out.
+8. inferred only for what the exe truly cannot tell you. Name the function, vtable or data it hinges on by address:
+   the script will audit a function first and ask you again with its audit, or attach the data. "Did not read" is not
+   an inference; read it.
+
+The ledger's row for this function (dev/exe_ledger.csv, dev/ledger_notes.csv): {ledger}
+
+Called from (Ghidra's callers): {callers}
+Reached in this chain from: {via}
 
 DAOLib's notes ({daolib}) may help but have been wrong; the exe is the authority. Look names up with
 `python {addrlib} lookup <addr|name>` if you need them.
 
-Direct callees (from Ghidra; account for each):
-{callees}
+The snapshot's lines citing this function (by address, then by name):
+{candidates}
 
-Indirect call sites (resolve each):
+Conditional jumps and switches (answer each by address):
+{branches}
+
+Callees, audited on their own (answer each):
+{audited}
+
+Callees, trivial (whole listing given; answer each):
+{trivial}
+
+Callees, library plumbing (not asked): {library}
+
+Indirect sites (resolve each):
 {indirect}
-
-Decompile:
+{context}
+Decompile{dcut}:
 {decompile}
 
-Disassembly:
+Disassembly{acut}:
 {disassembly}
 {retry}
 Answer with the JSON object only."""
 
 
-def ask(addr, node, snap, model, retry_text):
-    callees = "\n".join("- %s %s" % (c["address"], c["name"]) for c in node["facts"]["callees"]) or "(none)"
-    indirect = "\n".join("- %s %s" % (i["site"], i["ins"]) for i in node["facts"]["indirect"]) or "(none)"
-    prompt = PROMPT.format(addr=addr, name=node["name"], snap=snap, addr_lower=addr.lower(), daolib=DAOLIB_DEV,
-                           addrlib=ADDRLIB, callees=callees, indirect=indirect, retry=retry_text,
-                           decompile=node["facts"].get("decompile", "")[:60000],
-                           disassembly=node["facts"].get("disassembly", "")[:60000])
-    cmd = ["claude", "-p", "--output-format", "json", "--model", model,
+def digest(node):
+    """A finished node as context for another's prompt."""
+    a = node.get("answer") or {}
+    if node["status"] != "done":
+        return {"name": node.get("name"), "status": node["status"], "error": node.get("error")}
+    return {"name": node.get("name"), "verdict": a.get("verdict"), "summary": a.get("summary"),
+            "branches": [{"address": b["address"], "condition": b["condition"], "effect": b["effect"]}
+                         for b in a.get("branches", [])],
+            "indirect": node.get("targets")}
+
+
+def build_prompt(addr, facts, info, retry_text):
+    cut = lambda s: s[:CODE_CUT]  # noqa: E731
+    note = lambda s: " (cut at %d of %d characters: read the rest with get_code)" % (CODE_CUT, len(s)) if len(s) > CODE_CUT else ""  # noqa: E731
+    by = {"audit": [], "trivial": [], "library": []}
+    for c in facts["callees"]:
+        by[disposition(c)].append(c)
+    audited = "\n".join("- %s %s (%d instructions, %d conditional, %d indirect, calls %s)"
+                        % (c["address"], c["name"], c["instructions"], c["conditional"], c["indirect"],
+                           ", ".join(c["calls"][:8]) or "nothing") for c in by["audit"]) or "(none)"
+    trivial = "\n".join("- %s %s:\n    %s" % (c["address"], c["name"], "\n    ".join(c["listing"])) for c in by["trivial"]) or "(none)"
+    library = ", ".join("%s %s" % (c["address"], c["name"]) for c in by["library"]) or "(none)"
+    indirect = []
+    for s in needed_sites(facts):
+        slot, base = slot_hint(s)
+        hint = " reads slot 0x%X of the vtable at [%s]" % (slot, base) if slot is not None else ""
+        indirect.append("- %s %s (%s)%s; before it: %s" % (s["site"], s["ins"], s["kind"], hint, " / ".join(s["prev"][:4])))
+    vt = info.get("vtables")
+    if vt:
+        indirect.append("  The function's own class's vtables: " + ", ".join("%s %s" % (n, a) for n, a in vt))
+    branches = "\n".join("- %s %s (%s)" % (b["address"], b["ins"], b["kind"]) for b in facts["branches"]) or "(none)"
+    context = ""
+    if info.get("context"):
+        context = ("\nThe functions your earlier reading inferred about have now been audited; their audits are here. "
+                   "Replace each inference with what they show:\n" + json.dumps(info["context"], indent=1)[:40000] + "\n")
+    return PROMPT.format(
+        readings=info["readings"], addr=addr, name=facts["name"], instructions=facts["instructions"],
+        ncallers=len(facts["callers"]), snap=info["snap"], ledger=json.dumps(info["ledger"]) if info["ledger"] else "(no row)",
+        callers=", ".join("%s %s" % (c["address"], c["name"]) for c in facts["callers"][:30]) or "(none in Ghidra)",
+        via="; ".join("%s %s when %s" % (v["parent"], v.get("parent_name") or "", v.get("when") or "?") for v in info["via"]) or "(a root)",
+        daolib=DAOLIB_DEV, addrlib=ADDRLIB, candidates="\n".join(info["candidates"]) or "(no line cites it)",
+        branches=branches, audited=audited, trivial=trivial, library=library, indirect="\n".join(indirect) or "(none)",
+        context=context, dcut=note(facts["decompile"]), acut=note(facts["disassembly"]),
+        decompile=cut(facts["decompile"]), disassembly=cut(facts["disassembly"]), retry=retry_text)
+
+
+def ask(prompt, snap, model, max_turns):
+    cmd = ["claude", "-p", "--output-format", "json", "--model", model, "--max-turns", str(max_turns),
            "--json-schema", open(SCHEMA, encoding="utf-8").read(),
            "--mcp-config", MCP, "--strict-mcp-config",
            "--allowedTools", "mcp__ghidra-dao__get_code", "mcp__ghidra-dao__get_task_status",
            "mcp__ghidra-dao__xrefs", "mcp__ghidra-dao__get_data_at", "mcp__ghidra-dao__get_function_signature",
-           "mcp__ghidra-dao__search_functions_by_name", "Read", "Grep", "Glob", "Bash(python " + ADDRLIB.replace("\\", "/") + ":*)",
+           "mcp__ghidra-dao__search_functions_by_name", "Read", "Grep", "Glob",
+           "Bash(python " + ADDRLIB.replace("\\", "/") + ":*)",
            "--add-dir", snap, DAOLIB_DEV]
     p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=3600)
     if p.returncode != 0:
@@ -184,218 +372,872 @@ def ask(addr, node, snap, model, retry_text):
     result = out.get("structured_output") or out.get("result")
     if isinstance(result, str):
         result = json.loads(result)
-    return result
+    return result, float(out.get("total_cost_usd") or 0)
 
 
 # ---------------------------------------------------------------- the mechanical check
 
-def check(addr, node, answer, snap):
-    errors = []
-    given = {c["address"].upper() for c in node["facts"]["callees"]}
-    got = {hexaddr(c["address"]) .upper() for c in answer.get("callees", []) if re.match(r"0x[0-9a-fA-F]+$", c["address"])}
-    missing = sorted(given - got)
-    if missing:
-        errors.append("These direct callees are not accounted for: " + ", ".join(missing))
-    sites = {i["site"].upper() for i in node["facts"]["indirect"]}
-    got_sites = {hexaddr(i["site"]).upper() for i in answer.get("indirect_calls", []) if re.match(r"0x[0-9a-fA-F]+$", i["site"])}
-    if sites - got_sites:
-        errors.append("These indirect call sites are not resolved: " + ", ".join(sorted(sites - got_sites)))
+def check(addr, facts, answer, info, dumped):
+    """The answer's errors, and what the script derives from it: indirect targets, unresolved sites, inference waits."""
+    errors, derived = [], {"targets": script_targets(facts), "unresolved": [], "waits": []}
+    snap = info["snap"]
+    if not is_addr(answer.get("address", "")) or hexaddr(answer["address"]) != addr:
+        errors.append("The answer's address must be %s." % addr)
+    # Branches: every conditional jump and switch, by address, and nothing else.
+    need = {b["address"] for b in facts["branches"]}
+    got = {}
+    for b in answer.get("branches", []):
+        if not is_addr(b["address"]):
+            errors.append("Branch '%s': its address must be the jump's, 0x%%08X." % b["condition"][:60])
+            continue
+        got[hexaddr(b["address"])] = b
+    if need - set(got):
+        errors.append("These conditional jumps or switches are not answered: " + ", ".join(sorted(need - set(got))))
+    if set(got) - need:
+        errors.append("These are not conditional jumps of this function: " + ", ".join(sorted(set(got) - need)))
+    for f in answer.get("fields", []):
+        if hexint(f["offset"]) is None:
+            errors.append("Field '%s': its offset '%s' is not a number." % (f["name"][:40], f["offset"]))
+        if f["object"].strip().lower() in ("this", "self", "*this"):
+            errors.append("Field '%s': name the class, not 'this'." % f["name"][:40])
+    # Callees: every audited and trivial one, and no invented ones.
+    names = {c["address"]: c for c in facts["callees"]}
+    need = {a for a, c in names.items() if disposition(c) != "library"}
+    got = set()
+    for c in answer.get("callees", []):
+        if not is_addr(c["address"]) or hexaddr(c["address"]) not in names:
+            errors.append("Callee %s is not a direct callee of this function in Ghidra; answer only the listed ones." % c["address"])
+            continue
+        got.add(hexaddr(c["address"]))
+        if len(c.get("reached_when", "").strip()) < 5:
+            errors.append("Callee %s: say when it is reached ('always', or the branch)." % c["address"])
+    if need - got:
+        errors.append("These callees are not answered: " + ", ".join(sorted(need - got)))
+    # Indirect sites: resolved by the script from the vtables and slots the agent names.
+    sites = {s["site"]: s for s in needed_sites(facts)}
+    answered = {}
     for i in answer.get("indirect_calls", []):
-        if not i["targets"]:
-            errors.append("Indirect call %s has no targets; resolve the slot from the vtables." % i["site"])
+        if is_addr(i["site"]) and hexaddr(i["site"]) in sites:
+            answered[hexaddr(i["site"])] = i
+        else:
+            errors.append("Indirect site %s is not one of the listed sites." % i["site"])
+    if set(sites) - set(answered):
+        errors.append("These indirect sites are not answered: " + ", ".join(sorted(set(sites) - set(answered))))
+    pairs = []
+    for site, i in answered.items():
+        hint, _ = slot_hint(sites[site])
+        for r in i["resolutions"]:
+            slot = hexint(r["slot"])
+            if not is_addr(r["vtable"]) or slot is None:
+                errors.append("Site %s: a resolution needs the vtable's address (0x%%08X) and the slot's offset." % site)
+                continue
+            if hint is not None and slot != hint:
+                errors.append("Site %s reads slot 0x%X (%s); you gave 0x%X." % (site, hint, sites[site]["prev"][:1], slot))
+                continue
+            pairs.append((site, hexaddr(r["vtable"]), slot))
+        for t in i["targets"]:
+            if not is_addr(t):
+                errors.append("Site %s: target '%s' is not an address; give functions as 0x%%08X." % (site, t[:60]))
+    slots = exe().slots([(v, s) for _, v, s in pairs]) if pairs else {}
+    funcs = exe().funcs([hexaddr(t) for i in answered.values() for t in i["targets"] if is_addr(t)])
+    for site, i in answered.items():
+        tg = set()
+        for s2, v, s in pairs:
+            if s2 != site:
+                continue
+            r = slots[(v, s)]
+            if r.get("function"):
+                tg.add(r["function"])
+            else:
+                errors.append("Site %s: slot 0x%X of %s (label '%s') holds %s, which is not a function: that is not a "
+                              "vtable of the object here." % (site, s, v, r.get("label"), r.get("pointer")))
+        for t in i["targets"]:
+            if is_addr(t):
+                if funcs[hexaddr(t)].get("function"):
+                    tg.add(hexaddr(t))
+                else:
+                    errors.append("Site %s: %s is not a function's entry in Ghidra." % (site, hexaddr(t)))
+        if tg:
+            derived["targets"][site] = sorted(tg)
+        elif not i["resolutions"] and not i["targets"]:
+            u = i.get("unresolved", "")
+            if len(u) < 30 or not ADDR8.search(u) or LAZY.search(u):
+                errors.append("Site %s is unresolved: name the vtable or pointer you looked for by address, and what it "
+                              "held; better, give the vtable and slot." % site)
+            else:
+                derived["unresolved"].append({"site": site, "looked_for": u})
+    # Paragon's lines: code in the snapshot.
     for p in answer.get("paragon", []):
+        if not p["file"].endswith((".rs", ".cpp", ".h", ".hpp")):
+            errors.append("Paragon citation %s is not code (.rs, .cpp, .h)." % p["file"])
+            continue
         path = os.path.join(snap, p["file"].replace("/", os.sep))
         if not os.path.isfile(path):
             errors.append("Paragon file %s does not exist in the snapshot." % p["file"])
             continue
-        n = sum(1 for _ in open(path, encoding="utf-8", errors="replace"))
-        if not 1 <= p["line"] <= n:
-            errors.append("%s has %d lines; line %d does not exist." % (p["file"], n, p["line"]))
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        if not 1 <= p["line"] <= len(lines):
+            errors.append("%s has %d lines; line %d does not exist." % (p["file"], len(lines), p["line"]))
+        elif not is_code_line(lines[p["line"] - 1]):
+            errors.append("%s:%d is a comment or blank; cite the code that does the work." % (p["file"], p["line"]))
     if re.search(r"not audited|could not be read|couldn.t read|unable to (read|decompile)", answer.get("summary", ""), re.I):
         errors.append("The summary says the function was not read. Read it: the decompile and disassembly are in the prompt.")
-    v = answer.get("verdict")
-    if v == "different" and not answer.get("differences"):
+    # The verdict.
+    v, diffs = answer.get("verdict"), answer.get("differences", [])
+    if v == "different" and not diffs:
         errors.append("Verdict 'different' with no differences listed.")
-    if v in ("same", "different") and not answer.get("paragon"):
-        errors.append("Verdict '%s' needs the Paragon file:line that does the work." % v)
-    if v in ("same", "not-needed") and answer.get("differences"):
-        errors.append("Verdict '%s' but differences are listed: if any part differs, the verdict is 'different'." % v)
-    if v == "not-needed" and not answer.get("paragon") and not re.search(r"\b(no caller|never called|nothing (calls|reads))\b",
-                                                                        answer.get("summary", ""), re.I):
-        errors.append("Verdict 'not-needed' needs evidence: the Paragon file:line that replaces it, or the summary showing "
-                      "that nothing calls it (xrefs).")
-    for d in answer.get("differences", []):
-        if not re.search(r"0x[0-9a-fA-F]{6,8}", d["vanilla"]):
-            errors.append("Difference '%s': its vanilla side cites no exe address." % d["what"][:60])
+    if v in ("equivalent", "not-needed") and diffs:
+        errors.append("Verdict '%s' but differences are listed: if an observable differs, the verdict is 'different'." % v)
+    if v in ("equivalent", "different") and not answer.get("paragon"):
+        errors.append("Verdict '%s' needs the code line that does the work." % v)
+    if v == "daolib":
+        h = answer.get("daolib_handoff") or {}
+        m = re.match(r"(daolib/.+):(\d+)$", h.get("core", "").strip())
+        if m:
+            path = os.path.join(snap, m.group(1).replace("/", os.sep))
+            if not os.path.isfile(path):
+                errors.append("daolib_handoff.core %s does not exist in the snapshot." % m.group(1))
+        elif len(h.get("lacks", "")) < 20:
+            errors.append("Verdict 'daolib' needs daolib_handoff: core's daolib/src/dao/core/...:LINE, or what core lacks.")
+    if v == "shader":
+        h = answer.get("shader_handoff") or {}
+        if len(h.get("family", "").strip()) < 3 or not h.get("pass", "").strip():
+            errors.append("Verdict 'shader' needs shader_handoff: the shader family (as shaders.erf names it) and the pass.")
+    ncallers = len(facts["callers"])
+    text = " ".join([answer.get("summary", "")] + [d.get("what", "") for d in diffs])
+    if v == "not-needed" and NO_CALLER.search(text) and ncallers:
+        errors.append("'Not needed, no caller' but Ghidra lists %d callers: %s." % (
+            ncallers, ", ".join(c["address"] + " " + c["name"] for c in facts["callers"][:10])))
+    if v == "not-needed" and not answer.get("paragon") and ncallers and (info["ledger"] or {}).get("state") != "not-needed":
+        errors.append("Verdict 'not-needed' for a function with %d callers needs the Paragon code that makes it so." % ncallers)
+    for d in diffs:
+        if not is_addr(d["vanilla_address"]) or not in_body(facts, d["vanilla_address"]):
+            errors.append("Difference '%s': vanilla_address %s is not an instruction of this function." % (d["what"][:60], d["vanilla_address"]))
+        if len(d["observable"].strip()) < 15:
+            errors.append("Difference '%s': say what a player or a state diff would see." % d["what"][:60])
+        if any(NOFIX.search(d[k]) for k in ("what", "observable", "fix")):
+            errors.append("Difference '%s' says nothing observable differs or no fix is needed: then it is not a difference; "
+                          "drop it." % d["what"][:60])
+        if v == "different" and not re.search(r"\.(rs|cpp|h)(:\d+)?", d["paragon"]) and not re.search(r"\b(absent|missing|nothing)\b", d["paragon"], re.I):
+            errors.append("Difference '%s': its Paragon side cites no file:line." % d["what"][:60])
+    # Inferences: no admissions of not reading; an address named becomes a wait or an attachment.
+    context = set(info.get("context") or {})
     for i in answer.get("inferred", []):
-        if len(i.get("tried", "")) < 20:
-            errors.append("Inferred '%s' says nothing of what was tried; read it instead." % i["what"][:60])
-    for c in answer.get("callees", []):
-        if c["disposition"] in ("trivial", "library") and len(c["note"]) < 8:
-            errors.append("Callee %s marked %s with no note of what it does." % (c["address"], c["disposition"]))
-    return errors
+        if len(i.get("tried", "")) < 20 or LAZY.search(i["tried"]) or LAZY.search(i["what"]):
+            errors.append("Inferred '%s': not reading is not an inference; read it (the tools are there)." % i["what"][:60])
+            continue
+        addrs = [hexaddr(i["address"])] if is_addr(i.get("address", "")) else []
+        addrs += [hexaddr(a) for a in ADDR8.findall(i["what"]) if hexaddr(a) not in addrs]
+        known = exe().funcs([a for a in addrs if a != addr]) if addrs else {}
+        for a, f in known.items():
+            if a in context:
+                errors.append("Inferred '%s' names %s, whose audit is attached above: use it." % (i["what"][:60], a))
+            elif f.get("function"):
+                d = disposition(f)
+                if d == "trivial" and a in names:
+                    errors.append("Inferred '%s' names %s, a trivial callee whose whole listing is in the prompt." % (i["what"][:60], a))
+                elif d == "audit":
+                    derived["waits"].append(f["address"] or a)
+            elif a not in dumped:
+                dumped.add(a)
+                dump = exe().dump(a)
+                errors.append("Inferred '%s' names %s; here is what is stored there (label '%s'), read it: %s" % (
+                    i["what"][:60], a, dump["label"], json.dumps(dump["rows"])))
+    return errors, derived
 
 
-# ---------------------------------------------------------------- commands
+# ---------------------------------------------------------------- two readings, diffed
 
-def cmd_new(a):
-    os.makedirs(a.run, exist_ok=True)
-    commit = subprocess.run(["git", "-C", REPO, "rev-parse", a.paragon], check=True, capture_output=True, text=True).stdout.strip()
-    snap = snapshot_paragon(a.run, commit)
-    state = {"commit": commit, "snapshot": snap, "scope": a.scope.split(",") if a.scope else [],
-             "roots": [hexaddr(x) for x in a.roots], "nodes": {}}
-    for r in state["roots"]:
-        state["nodes"][r] = {"status": "queued", "depth": 0, "parent": None, "attempts": 0}
-    save(a.run, state)
-    print("new run", a.run, "at", commit, "roots", state["roots"])
+def views(answer, derived):
+    def op(s):
+        # "CGameEffect+0x28" and "+0x28" are one field: the class is how a reader named the object, not the operand.
+        s = re.sub(r"0x0*([0-9a-f]+)", r"0x\1", re.sub(r"\s+", "", s.lower()))
+        return re.sub(r"^[a-z_][\w:]*(?=\+0x)", "", s)
+
+    def branch(b):
+        # "x != 0" is "x nonzero", "x == 0" is "x zero": one comparison written two ways.
+        ops = {op(o) for o in b["operands"]}
+        zero = {"const:0", "const:0x0", "0", "const:null", "const:false"}
+        oper = b["operator"]
+        if oper in ("!=", "==") and ops & zero:
+            oper, ops = {"!=": "nonzero", "==": "zero"}[oper], ops - zero
+        return oper, tuple(sorted(ops))
+    return {
+        "verdict": answer["verdict"],
+        "branches": {hexaddr(b["address"]): branch(b) for b in answer["branches"]},
+        "fields": {(f["object"].strip().lower() == "global", hexint(f["offset"]), f["access"]) for f in answer["fields"]},
+        "targets": {k: tuple(v) for k, v in derived["targets"].items()},
+    }
 
 
-def in_scope(state, subs, addr):
-    if not state["scope"]:
-        return True
-    return subs.get(addr) in state["scope"]
+def disagreements(a, b):
+    """Each point two readings differ on: (what, reading A's, reading B's)."""
+    va, vb = views(*a), views(*b)
+    out = []
+    if va["verdict"] != vb["verdict"]:
+        out.append(("verdict", va["verdict"], vb["verdict"]))
+    # A branch agrees when the operator is the same and one reading's operands contain the other's: a reader who
+    # names more of what a compared value is computed from is not contradicting the other.
+    for k in sorted(set(va["branches"]) | set(vb["branches"])):
+        x, y = va["branches"].get(k), vb["branches"].get(k)
+        if x is None or y is None or x[0] != y[0] or not (set(x[1]) <= set(y[1]) or set(y[1]) <= set(x[1])):
+            out.append(("branch %s (operator, operands)" % k, x, y))
+    fa, fb = va["fields"], vb["fields"]
+    for g, off, acc in sorted((fa ^ fb), key=lambda t: (t[0], t[1] or 0, t[2])):
+        out.append(("field %s 0x%X %s" % ("global" if g else "+", off or 0, acc), "yes" if (g, off, acc) in fa else "no",
+                    "yes" if (g, off, acc) in fb else "no"))
+    # Targets the same way: each is a function the script confirmed in a slot, so a reader who found one more derived
+    # class's vtable adds to the other; the union is kept. Disjoint sets are a disagreement.
+    for k in sorted(set(va["targets"]) | set(vb["targets"])):
+        x, y = set(va["targets"].get(k, ())), set(vb["targets"].get(k, ()))
+        if not (x <= y or y <= x):
+            out.append(("indirect targets at %s" % k, sorted(x), sorted(y)))
+    return out
 
 
-def work(run, addr, model, retries):
-    g = ghidra()
-    with LOCK:
-        state = load(run)
-        node = state["nodes"][addr]
-        snap = state["snapshot"]
-    if "facts" not in node:
-        f = facts(g, addr)
-        if f is None:
-            with LOCK:
-                state = load(run)
-                state["nodes"][addr].update(status="failed", error="no function at this address in Ghidra")
-                save(run, state)
-            return addr, "failed"
-        node["facts"] = f
-        node["name"] = f["name"]
-    retry_text, answer, errors = "", None, []
-    for attempt in range(retries + 1):
+def union_targets(d1, d2):
+    return {k: sorted(set(d1.get(k, [])) | set(d2.get(k, []))) for k in set(d1) | set(d2)}
+
+
+def merge(a, b, facts):
+    """Reading A, with the differences and inferences reading B adds (by basic block and by text)."""
+    out = json.loads(json.dumps(a))
+    have = {block_of(facts, d["vanilla_address"]) for d in out["differences"]}
+    out["differences"] += [d for d in b["differences"] if block_of(facts, d["vanilla_address"]) not in have]
+    have = {i["what"] for i in out["inferred"]}
+    out["inferred"] += [i for i in b["inferred"] if i["what"] not in have]
+    return out
+
+
+# ---------------------------------------------------------------- one node
+
+def answers_path(state, addr):
+    d = os.path.join(CACHE, "answers", "%s-%s" % (state["commit"][:12], (state.get("daolib_commit") or "none")[:12]))
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, addr + ".json")
+
+
+def reading(addr, facts, info, opts, start_text=""):
+    """One reader: asked, checked and sent back until the answer is complete or the retries are spent."""
+    dumped, retry_text, answer, errors, derived, cost = set(), start_text, None, [], None, 0.0
+    attempt = 0
+    for attempt in range(opts["retries"] + 1):
         try:
-            answer = ask(addr, node, snap, model, retry_text)
-            errors = check(addr, node, answer, snap)
+            answer, c = ask(build_prompt(addr, facts, info, retry_text), info["snap"], info["model"], opts["max_turns"])
+            cost += c
+            errors, derived = check(addr, facts, answer, info, dumped)
         except Exception as e:  # a crash is an error to retry, not a pass
             errors = ["The run failed: %s" % e]
         if not errors:
             break
-        retry_text = "\nYOUR PREVIOUS ANSWER WAS INCOMPLETE. Fix all of these and answer again in full:\n- " + "\n- ".join(errors) + "\n"
+        retry_text = ("\nYOUR PREVIOUS ANSWER (below) WAS INCOMPLETE. Fix all of these and answer again in full:\n- "
+                      + "\n- ".join(errors) + "\n\nYour previous answer:\n" + json.dumps(answer, indent=1)[:40000] + "\n")
+    return {"answer": answer, "errors": errors, "derived": derived, "attempts": attempt + 1, "cost": cost,
+            "retried_with_answer": attempt > 0}
+
+
+def work(run, addr, opts):
     with LOCK:
         state = load(run)
-        subs = ledger_subsystems(state["snapshot"])
+        node = json.loads(json.dumps(state["nodes"][addr]))
+    snap, n = state["snapshot"], state.get("readings", 2) if opts["readings"] is None else opts["readings"]
+    facts = exe().facts(addr)
+    if facts is None:
+        return finish(run, addr, status="failed", error=["no function at this address in Ghidra"])
+    node["name"] = facts["name"]
+    cache = answers_path(state, addr)
+    if os.path.isfile(cache) and not node.get("context"):
+        with open(cache, encoding="utf-8") as f:
+            hit = json.load(f)
+        if hit["readings"] >= n:
+            return finish(run, addr, status="done", name=facts["name"], answer=hit["answer"], readings=hit["readings_answers"],
+                          targets=hit["targets"], unresolved=hit["unresolved"], cached=True, facts=facts)
+    cls = facts["name"].rsplit("::", 1)[0] if "::" in facts["name"] else None
+    info = {"snap": snap, "readings": n, "ledger": ledger(snap).get(addr), "via": node.get("via", []),
+            "candidates": candidates(snap, addr, facts["name"]), "context": node.get("context"),
+            "vtables": exe().vtables([cls]).get(cls) if cls and needed_sites(facts) else None,
+            "model": opts["big_model"] if facts["instructions"] > opts["opus_over"] else opts["model"]}
+    drafts = node.get("drafts") or [None] * n
+    start = ["\nYour earlier answer, to be revised with the audits above:\n" + json.dumps(d, indent=1)[:40000] + "\n" if d else ""
+             for d in drafts] + [""] * n
+    with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
+        rs = list(pool.map(lambda k: reading(addr, facts, info, opts, start[k]), range(n)))
+    cost = sum(r["cost"] for r in rs)
+    attempts = [r["attempts"] for r in rs]
+    retried = any(r["retried_with_answer"] for r in rs)
+    if any(r["errors"] for r in rs):
+        return finish(run, addr, status="failed", name=facts["name"], error=[e for r in rs for e in r["errors"]],
+                      readings=[r["answer"] for r in rs], cost=cost, attempts=attempts, model=info["model"], retried=retried)
+    waits = sorted({w for r in rs for w in r["derived"]["waits"]} - set(info.get("context") or {}) - {addr})
+    if waits and node.get("reasks", 0) < MAX_REASKS:
+        return finish(run, addr, status="pending", name=facts["name"], waits_on=waits, drafts=[r["answer"] for r in rs],
+                      cost=cost, attempts=attempts, model=info["model"], retried=retried, facts=facts)
+    rec = None
+    if n == 2:
+        dis = disagreements((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]))
+        if dis:
+            rec = {"first": [list(map(str, d)) for d in dis]}
+
+            def again(k):
+                lines = ["- %s: yours %s; the other reading's %s" % (w, (x, y)[k], (y, x)[k]) for w, x, y in dis]
+                text = ("\nAN INDEPENDENT READING OF THIS FUNCTION DISAGREES WITH YOURS on these points. Re-read those "
+                        "instructions in the disassembly; keep yours where the exe supports it, change it where it does not, "
+                        "and answer again in full:\n" + "\n".join(lines) + "\n\nYour answer:\n"
+                        + json.dumps(rs[k]["answer"], indent=1)[:40000] + "\n")
+                return reading(addr, facts, info, opts, text)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                rs2 = list(pool.map(again, range(2)))
+            cost += sum(r["cost"] for r in rs2)
+            attempts += [r["attempts"] for r in rs2]
+            if any(r["errors"] for r in rs2):
+                return finish(run, addr, status="failed", name=facts["name"], error=[e for r in rs2 for e in r["errors"]],
+                              readings=[r["answer"] for r in rs2], cost=cost, attempts=attempts, reconcile=rec, model=info["model"])
+            dis = disagreements((rs2[0]["answer"], rs2[0]["derived"]), (rs2[1]["answer"], rs2[1]["derived"]))
+            rec["after"] = [list(map(str, d)) for d in dis]
+            if dis:
+                return finish(run, addr, status="failed", name=facts["name"], readings=[r["answer"] for r in rs2],
+                              error=["The two readings still disagree: " + "; ".join("%s: %s / %s" % d for d in dis)],
+                              cost=cost, attempts=attempts, reconcile=rec, model=info["model"])
+            rs = rs2
+    answer = merge(rs[0]["answer"], rs[1]["answer"], facts) if n == 2 else rs[0]["answer"]
+    targets = union_targets(rs[0]["derived"]["targets"], rs[-1]["derived"]["targets"])
+    resolved = {s for s, t in targets.items() if t}
+    unresolved = list({u["site"]: u for r in rs for u in r["derived"]["unresolved"] if u["site"] not in resolved}.values())
+    with open(cache + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"readings": n, "answer": answer, "readings_answers": [r["answer"] for r in rs], "targets": targets,
+                   "unresolved": unresolved}, f)
+    os.replace(cache + ".tmp", cache)
+    return finish(run, addr, status="done", name=facts["name"], answer=answer, readings=[r["answer"] for r in rs],
+                  targets=targets, unresolved=unresolved, cost=cost, attempts=attempts, reconcile=rec, model=info["model"],
+                  retried=retried, facts=facts)
+
+
+def add_child(state, child, parent, when, forced=False):
+    nodes = state["nodes"]
+    via = {"parent": parent, "parent_name": nodes[parent].get("name"), "when": when}
+    if child in nodes:
+        if parent not in [v["parent"] for v in nodes[child].setdefault("via", [])]:
+            nodes[child]["via"].append(via)
+        if forced and nodes[child]["status"] == "stopped":
+            nodes[child]["status"] = "queued"
+        return
+    sub = (ledger(state["snapshot"]).get(child) or {}).get("subsystem")
+    status = "stopped" if sub in state["stop"] and not forced else "queued"
+    nodes[child] = {"status": status, "depth": nodes[parent].get("depth", 0) + 1, "via": [via], "subsystem": sub,
+                    "attempts": []}
+
+
+def finish(run, addr, status, facts=None, **kw):
+    """Writes a node's outcome and, when done, queues what it reaches; or, when pending, what it waits for."""
+    with LOCK:
+        state = load(run)
         n = state["nodes"][addr]
-        n.update(facts=node["facts"], name=node["name"], attempts=n.get("attempts", 0) + attempt + 1)
-        if errors:
-            n.update(status="failed", error=errors, answer=answer)
-        else:
-            n.update(status="done", answer=answer)
-            nxt = []
-            names = {c["address"].upper(): c["name"] for c in node["facts"]["callees"]}
-            for c in answer["callees"]:
-                ca = hexaddr(c["address"])
-                if c["disposition"] == "descend" and not LIBRARY.match(names.get(ca.upper(), "")):
-                    nxt.append(ca)
-            for i in answer["indirect_calls"]:
-                nxt.extend(hexaddr(t) for t in i["targets"] if re.match(r"0x[0-9a-fA-F]+$", t))
-            for ca in nxt:
-                if ca not in state["nodes"] and in_scope(state, subs, ca):
-                    state["nodes"][ca] = {"status": "queued", "depth": n.get("depth", 0) + 1, "parent": addr, "attempts": 0}
-                elif ca not in state["nodes"]:
-                    state["nodes"][ca] = {"status": "out-of-scope", "depth": n.get("depth", 0) + 1, "parent": addr,
-                                          "subsystem": subs.get(ca)}
+        prev_attempts = n.get("attempts") or []
+        n.update(kw)
+        n["status"] = status
+        n["attempts"] = prev_attempts + [kw.get("attempts", [])]
+        n["cost_total"] = n.get("cost_total", 0.0) + kw.get("cost", 0.0)
+        if status == "pending":
+            for w in kw["waits_on"]:
+                add_child(state, w, addr, "an inference of this function names it", forced=True)
+        if status == "done":
+            n.pop("drafts", None)
+            if not state.get("no_expand"):
+                when = {hexaddr(c["address"]): c["reached_when"] for c in kw["answer"]["callees"] if is_addr(c["address"])}
+                for c in facts["callees"]:
+                    if disposition(c) == "audit":
+                        add_child(state, c["address"], addr, when.get(c["address"], "?"))
+                tg = sorted({t for ts in kw["targets"].values() for t in ts})
+                fs = exe().funcs(tg) if tg else {}
+                for site, ts in kw["targets"].items():
+                    for t in ts:
+                        if fs[t].get("function") and disposition(fs[t]) == "audit":
+                            add_child(state, t, addr, "through the indirect call at %s" % site)
         save(run, state)
-    return addr, "failed" if errors else "done"
+    return addr, status
+
+
+# ---------------------------------------------------------------- the scheduler
+
+def promote(state):
+    """Pending nodes whose waits are all finished go back in the queue, with those audits attached."""
+    nodes = state["nodes"]
+    for k, v in nodes.items():
+        if v["status"] == "pending" and all(nodes[w]["status"] in TERMINAL for w in v["waits_on"]):
+            v.setdefault("context", {}).update({w: digest(nodes[w]) for w in v["waits_on"]})
+            v["status"], v["reasks"] = "queued", v.get("reasks", 0) + 1
+
+
+def break_cycle(state):
+    """Nothing runs or waits in the queue, yet nodes wait on each other: ask them again with what there is."""
+    nodes = state["nodes"]
+    for k, v in nodes.items():
+        if v["status"] == "pending":
+            v.setdefault("context", {}).update({w: digest(nodes[w]) if nodes[w]["status"] != "pending" else
+                                                {"name": nodes[w].get("name"), "status": "pending (a cycle)",
+                                                 "draft": (nodes[w].get("drafts") or [None])[0]} for w in v["waits_on"]})
+            v["status"], v["reasks"], v["cycle"] = "queued", v.get("reasks", 0) + 1, True
+
+
+def opts_of(a):
+    return {"readings": a.readings, "retries": a.retries, "model": a.model, "big_model": a.big_model,
+            "opus_over": a.opus_over, "max_turns": a.max_turns}
 
 
 def cmd_run(a):
-    done = 0
+    opts = opts_of(a)
+    with LOCK:
+        state = load(a.run)
+        for v in state["nodes"].values():
+            if v["status"] == "running" or (a.retry_failed and v["status"] == "failed"):  # a stopped run's are asked again
+                v["status"] = "queued"
+        promote(state)
+        save(a.run, state)
+    started = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.workers) as pool:
         running = {}
         while True:
             with LOCK:
                 state = load(a.run)
-                queued = sorted((k for k, v in state["nodes"].items() if v["status"] == "queued" and k not in running),
-                                key=lambda k: (state["nodes"][k]["depth"], k))
-            while queued and len(running) < a.workers and (a.limit is None or done + len(running) < a.limit):
+                promote(state)
+                nodes = state["nodes"]
+                awaited = {w for v in nodes.values() if v["status"] == "pending" for w in v["waits_on"]}
+                queued = sorted((k for k, v in nodes.items() if v["status"] == "queued" and k not in running),
+                                key=lambda k: (k not in awaited, nodes[k].get("reasks", 0) == 0, nodes[k]["depth"], k))
+                if not queued and not running and any(v["status"] == "pending" for v in nodes.values()) \
+                        and (a.limit is None or started < a.limit):
+                    break_cycle(state)
+                    queued = sorted(k for k, v in nodes.items() if v["status"] == "queued")
+                save(a.run, state)
+            while queued and len(running) < a.workers and (a.limit is None or started < a.limit or nodes[queued[0]].get("reasks")):
                 k = queued.pop(0)
                 with LOCK:
                     state = load(a.run)
                     state["nodes"][k]["status"] = "running"
                     save(a.run, state)
-                running[k] = pool.submit(work, a.run, k, a.model, a.retries)
+                running[k] = pool.submit(work, a.run, k, opts)
+                started += 1
             if not running:
                 break
             finished, _ = concurrent.futures.wait(running.values(), return_when=concurrent.futures.FIRST_COMPLETED)
             for k in [k for k, f in running.items() if f in finished]:
                 f = running.pop(k)
                 try:
-                    addr, status = f.result()
+                    _, status = f.result()
                 except Exception as e:
                     with LOCK:
                         state = load(a.run)
-                        state["nodes"][k].update(status="failed", error=[str(e)])
+                        state["nodes"][k].update(status="failed", error=[repr(e)])
                         save(a.run, state)
                     status = "failed"
-                done += 1
                 print(time.strftime("%H:%M:%S"), k, status, flush=True)
     cmd_status(a)
 
 
+def counts(state):
+    out = {}
+    for v in state["nodes"].values():
+        out[v["status"]] = out.get(v["status"], 0) + 1
+    return out
+
+
 def cmd_status(a):
     state = load(a.run)
-    counts = {}
-    for v in state["nodes"].values():
-        counts[v["status"]] = counts.get(v["status"], 0) + 1
-    print(json.dumps(counts))
+    c = counts(state)
+    c["cost_usd"] = round(sum(v.get("cost_total", 0.0) for v in state["nodes"].values()), 2)
+    print(json.dumps(c))
+
+
+# ---------------------------------------------------------------- new and rerun
+
+def resolve_commit(rev):
+    return git("rev-parse", rev).decode().strip()
+
+
+def daolib_head():
+    try:
+        return git("rev-parse", "HEAD", cwd=DAOLIB).decode().strip()
+    except Exception:
+        return None
+
+
+def cmd_new(a):
+    os.makedirs(a.run, exist_ok=True)
+    commit, dl = resolve_commit(a.paragon), daolib_head()
+    snap = snapshot(a.run, commit, dl)
+    readings = {"port": 2, "triage": 1}[a.purpose]
+    state = {"commit": commit, "daolib_commit": dl, "snapshot": snap, "purpose": a.purpose, "readings": readings,
+             "stop": [s for s in a.stop.split(",") if s], "roots": [hexaddr(x) for x in a.roots], "nodes": {}}
+    for r in state["roots"]:
+        state["nodes"][r] = {"status": "queued", "depth": 0, "via": [], "attempts": []}
+    save(a.run, state)
+    print("new run", a.run, "at", commit[:10], "DAOLib", (dl or "none")[:10], "roots", state["roots"], a.purpose, readings, "readings")
+
+
+def cmd_rerun(a):
+    """The same functions asked again at another Paragon commit; the report then diffs it with the first run."""
+    old = load(a.run)
+    commit, dl = resolve_commit(a.paragon), daolib_head()
+    out = a.out or "%s-%s" % (a.run.rstrip("\\/"), commit[:8])
+    if os.path.exists(os.path.join(out, "state.json")):
+        print("resuming", out)
+    else:
+        os.makedirs(out, exist_ok=True)
+        snap = snapshot(out, commit, dl)
+        nodes = {k: {"status": "queued", "depth": v["depth"], "via": v.get("via", []), "attempts": []}
+                 for k, v in old["nodes"].items() if v["status"] == "done"}
+        save(out, {"commit": commit, "daolib_commit": dl, "snapshot": snap, "purpose": old.get("purpose", "port"),
+                   "readings": old.get("readings", 2), "stop": old["stop"], "roots": old["roots"], "nodes": nodes,
+                   "no_expand": True, "previous": os.path.abspath(a.run)})
+        print("rerun", out, "at", commit[:10], len(nodes), "functions")
+    a.run = out
+    cmd_run(a)
+    cmd_report(a)
+
+
+# ---------------------------------------------------------------- outputs
+
+AGREE = {"ported": {"equivalent", "different", "daolib", "shader"}, "replaced": {"equivalent", "different", "daolib", "shader"},
+         "not-needed": {"not-needed", "equivalent"}, "read": {"missing", "not-needed", "daolib"},
+         "unread": {"missing", "not-needed", "daolib"}}
+
+
+def diff_ids(addr, answer):
+    return [("%s#%d" % (addr, i + 1), d) for i, d in enumerate(answer.get("differences", []))]
+
+
+def block_of(facts, a):
+    """The basic block an instruction is in: two readers citing neighbouring instructions cite one place."""
+    if not is_addr(a):
+        return a
+    v, start = int(a, 16), a
+    for b in facts.get("blocks", []):
+        if int(b, 16) <= v:
+            start = b
+        else:
+            break
+    return start
+
+
+def compare_runs(prev, cur):
+    """Per function: the verdict then and now; differences by basic block: stayed, new, gone."""
+    rows = []
+    for k, v in sorted(cur["nodes"].items()):
+        p = prev["nodes"].get(k)
+        if v["status"] != "done" or not p or p["status"] != "done":
+            continue
+        facts = exe().facts(k)
+        old = {block_of(facts, d["vanilla_address"]) for d in p["answer"]["differences"]}
+        new = {block_of(facts, d["vanilla_address"]) for d in v["answer"]["differences"]}
+        rows.append({"addr": k, "name": v.get("name"), "before": p["answer"]["verdict"], "after": v["answer"]["verdict"],
+                     "stayed": [d for d in v["answer"]["differences"] if block_of(facts, d["vanilla_address"]) in old],
+                     "new": [d for d in v["answer"]["differences"] if block_of(facts, d["vanilla_address"]) not in old],
+                     "gone": [d for d in p["answer"]["differences"] if block_of(facts, d["vanilla_address"]) not in new]})
+    return rows
 
 
 def cmd_report(a):
     state = load(a.run)
-    rank = {"high": 0, "medium": 1, "low": 2}
-    rows, missing, inferred, failed = [], [], [], []
-    for k, v in sorted(state["nodes"].items()):
-        ans = v.get("answer") or {}
-        if v["status"] == "failed":
-            failed.append((k, v.get("name"), v.get("error")))
-        if v["status"] != "done":
-            continue
-        for d in ans.get("differences", []):
-            rows.append((rank.get(d["impact"], 3), k, v.get("name"), d))
-        if ans.get("verdict") == "missing":
-            missing.append((k, v.get("name"), ans.get("summary", "")))
-        for i in ans.get("inferred", []):
-            inferred.append((k, v.get("name"), i))
-    rows.sort(key=lambda r: (r[0], r[1]))
-    counts = {}
-    for v in state["nodes"].values():
-        counts[v["status"]] = counts.get(v["status"], 0) + 1
-    out = ["# chain report: roots %s, Paragon %s" % (", ".join(state["roots"]), state["commit"][:10]), "",
-           "Coverage: " + ", ".join("%s %d" % kv for kv in sorted(counts.items())), "",
-           "## Differences (%d)" % len(rows), "", "| impact | function | what | vanilla | Paragon | fix |", "|---|---|---|---|---|---|"]
-    for _, k, name, d in rows:
-        out.append("| %s | %s %s | %s | %s | %s | %s |" % (d["impact"], k, name, d["what"], d["vanilla"], d["paragon"], d["fix"]))
-    out += ["", "## Missing in Paragon (%d)" % len(missing), ""] + ["- %s %s: %s" % m for m in missing]
-    out += ["", "## Inferred (%d)" % len(inferred), ""] + ["- %s %s: %s (tried: %s)" % (k, n, i["what"], i["tried"]) for k, n, i in inferred]
-    out += ["", "## Failed (%d)" % len(failed), ""] + ["- %s %s: %s" % f for f in failed]
+    nodes = state["nodes"]
+    led = ledger(state["snapshot"])
+    c = counts(state)
+    cost = sum(v.get("cost_total", 0.0) for v in nodes.values())
+    out = ["# chain report: roots %s, Paragon %s, DAOLib %s, %s (%d readings)" % (
+        ", ".join(state["roots"]), state["commit"][:10], (state.get("daolib_commit") or "none")[:10],
+        state.get("purpose", "port"), state.get("readings", 2)), "",
+        "Coverage: " + ", ".join("%s %d" % kv for kv in sorted(c.items())) + "; agents' cost $%.2f" % cost, ""]
+    done = [(k, v) for k, v in sorted(nodes.items()) if v["status"] == "done"]
+    if state.get("previous"):
+        prev = load(state["previous"])
+        rows = compare_runs(prev, state)
+        bad = sum(len(r["stayed"]) + len(r["new"]) for r in rows)
+        out += ["## Against the previous run (%s at %s): %s" % (state["previous"], prev["commit"][:10],
+                "the port FAILS: %d differences stay or are new" % bad if bad else "every difference is gone"), "",
+                "| function | verdict before | after | stayed | new | gone |", "|---|---|---|---|---|---|"]
+        for r in rows:
+            out.append("| %s %s | %s | %s | %d | %d | %d |" % (r["addr"], r["name"], r["before"], r["after"], len(r["stayed"]),
+                                                            len(r["new"]), len(r["gone"])))
+        for r in rows:
+            for kind in ("stayed", "new"):
+                for d in r[kind]:
+                    out.append("- %s %s %s: %s (%s)" % (kind.upper(), r["addr"], d["vanilla_address"], d["what"], d["observable"]))
+        out.append("")
+    diffs = [(i, k, v, d) for k, v in done for i, d in diff_ids(k, v["answer"])]
+    out += ["## Differences (%d)" % len(diffs), "", "| id | function | what | observable | vanilla | Paragon | fix |",
+            "|---|---|---|---|---|---|---|"]
+    for i, k, v, d in diffs:
+        out.append("| %s | %s | %s | %s | %s %s | %s | %s |" % (i, v.get("name"), d["what"], d["observable"], d["vanilla_address"],
+                                                              d["vanilla"], d["paragon"], d["fix"]))
+    sect = lambda title, items: ["", "## %s (%d)" % (title, len(items)), ""] + items  # noqa: E731
+    out += sect("Missing in Paragon", ["- %s %s: %s" % (k, v.get("name"), v["answer"]["summary"]) for k, v in done
+                                       if v["answer"]["verdict"] == "missing"])
+    out += sect("Hand-offs to DAOLib (lib-agent)", ["- %s %s: %s" % (k, v.get("name"), v["answer"]["daolib_handoff"]["core"] or
+                                                                    "core lacks it: " + v["answer"]["daolib_handoff"]["lacks"])
+                                                    for k, v in done if v["answer"]["verdict"] == "daolib"])
+    out += sect("Hand-offs to the shader listings (elgara-agent)", [
+        "- %s %s: %s, pass %s (verdict %s)" % (k, v.get("name"), v["answer"]["shader_handoff"]["family"],
+                                               v["answer"]["shader_handoff"]["pass"], v["answer"]["verdict"])
+        for k, v in done if (v["answer"].get("shader_handoff") or {}).get("family")])
+    dis = []
+    for k, v in done:
+        row = led.get(k)
+        if row and row.get("state") in AGREE and v["answer"]["verdict"] not in AGREE[row["state"]]:
+            dis.append("- %s %s: chain says %s, ledger says %s (%s)" % (k, v.get("name"), v["answer"]["verdict"], row["state"],
+                                                                         (row.get("note") or row.get("decision_note") or "")[:160]))
+    out += sect("Verdicts the ledger disagrees with", dis)
+    out += sect("Inferred", ["- %s %s: %s [%s] (tried: %s)" % (k, v.get("name"), i["what"], i["address"], i["tried"])
+                             for k, v in done for i in v["answer"]["inferred"]])
+    out += sect("Indirect sites unresolved", ["- %s %s %s: looked for %s" % (k, v.get("name"), u["site"], u["looked_for"])
+                                              for k, v in done for u in v.get("unresolved", [])])
+    out += sect("Stopped (subsystem on the stop-list)", ["- %s (%s), needed by %s" % (k, v.get("subsystem"), ", ".join(
+        "%s %s" % (x["parent"], x.get("parent_name") or "") for x in v.get("via", []))) for k, v in sorted(nodes.items())
+        if v["status"] == "stopped"])
+    out += sect("Pending (waiting for)", ["- %s %s: %s" % (k, v.get("name"), ", ".join(v["waits_on"])) for k, v in sorted(nodes.items())
+                                          if v["status"] == "pending"])
+    out += sect("Failed", ["- %s %s: %s" % (k, v.get("name"), v.get("error")) for k, v in sorted(nodes.items()) if v["status"] == "failed"])
     path = os.path.join(a.run, "report.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
-    print(path, len(rows), "differences")
+    print(path, len(diffs), "differences")
+
+
+def roots_of(nodes, k, seen=None):
+    seen = seen or set()
+    if k in seen:
+        return set()
+    seen.add(k)
+    via = nodes[k].get("via") or []
+    if not via:
+        return {k}
+    return set().union(*(roots_of(nodes, v["parent"], seen) for v in via if v["parent"] in nodes))
+
+
+def cmd_spec(a):
+    """One markdown per audited function: the porter's brief, from the reading itself."""
+    state = load(a.run)
+    nodes = state["nodes"]
+    led = ledger(state["snapshot"])
+    d = os.path.join(a.run, "spec")
+    os.makedirs(d, exist_ok=True)
+    orders = {}
+    if a.root_order:
+        for r in state["roots"]:
+            p = os.path.join(d, "order-%s.md" % r)
+            if not os.path.exists(p):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write("## Order of effects from the root %s %s\n\n(paste the order-of-effects table here)\n"
+                            % (r, nodes[r].get("name") or ""))
+            with open(p, encoding="utf-8") as f:
+                orders[r] = f.read()
+    n = 0
+    for k, v in sorted(nodes.items()):
+        if v["status"] != "done":
+            continue
+        ans = v["answer"]
+        facts = exe().facts(k)
+        disp = {c["address"]: disposition(c) for c in facts["callees"]}
+        row = led.get(k) or {}
+        o = ["# %s %s" % (k, v.get("name")), "",
+             "Chain %s at Paragon %s; verdict **%s**; ledger: %s %s." % (os.path.basename(a.run.rstrip("\\/")), state["commit"][:10],
+                                                                           ans["verdict"], row.get("state", "no row"), row.get("cited_in", "")),
+             "", "Called from: " + (", ".join("%s %s" % (c["address"], c["name"]) for c in facts["callers"]) or "nothing in Ghidra"), "",
+             "## What it does", "", ans["summary"], "", "## Branches (each one a test)", "", "| at | taken when | operands | condition | effect |",
+             "|---|---|---|---|---|"]
+        o += ["| %s | %s | %s | %s | %s |" % (b["address"], b["operator"], ", ".join(b["operands"]), b["condition"], b["effect"])
+              for b in ans["branches"]]
+        o += ["", "## Fields", "", "| object | offset | name | access |", "|---|---|---|---|"]
+        o += ["| %s | %s | %s | %s |" % (f["object"], f["offset"], f["name"], f["access"]) for f in ans["fields"]]
+        o += ["", "## Callees", "", "| callee | script's decision | reached when | what it does here |", "|---|---|---|---|"]
+        names = {c["address"]: c["name"] for c in facts["callees"]}
+        o += ["| %s %s | %s | %s | %s |" % (c["address"], names.get(hexaddr(c["address"]), ""), disp.get(hexaddr(c["address"])),
+                                             c["reached_when"], c["note"]) for c in ans["callees"]]
+        o += ["| %s %s | library | | |" % (c["address"], c["name"]) for c in facts["callees"] if disp[c["address"]] == "library"]
+        if v.get("targets"):
+            o += ["", "## Indirect calls", ""] + ["- %s reaches %s" % (s, ", ".join(t)) for s, t in sorted(v["targets"].items())]
+        if v.get("unresolved"):
+            o += [""] + ["- %s unresolved: %s" % (u["site"], u["looked_for"]) for u in v["unresolved"]]
+        o += ["", "## Paragon", ""] + ["- %s:%d: %s" % (p["file"], p["line"], p["what"]) for p in ans["paragon"]]
+        if ans["verdict"] == "daolib":
+            o += ["", "Hand-off to DAOLib: %s" % (ans["daolib_handoff"]["core"] or "core lacks " + ans["daolib_handoff"]["lacks"])]
+        sh = ans.get("shader_handoff") or {}
+        if sh.get("family"):
+            o += ["", "Draw call: shader family %s, pass %s. Judge it against the decompiled listing: %s (tools/shader_hlsl.py "
+                  "over the family's fxc /dumpbin from shaders.erf; CLAUDE.md, the shader rule)." % (sh["family"], sh["pass"], ELGARA)]
+        o += ["", "## Differences to port", ""]
+        o += ["- **%s** at %s: %s. Observable: %s. Vanilla: %s. Paragon: %s. Fix: %s." % (i, d["vanilla_address"], d["what"],
+              d["observable"], d["vanilla"], d["paragon"], d["fix"]) for i, d in diff_ids(k, ans)] or ["(none)"]
+        if ans["inferred"]:
+            o += ["", "## Inferred", ""] + ["- %s [%s] (tried: %s)" % (i["what"], i["address"], i["tried"]) for i in ans["inferred"]]
+        for r in sorted(roots_of(nodes, k)):
+            if r in orders:
+                o += ["", orders[r].rstrip()]
+        with open(os.path.join(d, "%s.md" % k), "w", encoding="utf-8") as f:
+            f.write("\n".join(o) + "\n")
+        n += 1
+    print(d, n, "specs")
+
+
+def cmd_fields(a):
+    """Every field the run's answers read or write, by (object, offset): a struct layout, with disagreeing names flagged."""
+    state = load(a.run)
+    agg = {}
+    for k, v in state["nodes"].items():
+        if v["status"] != "done":
+            continue
+        for ans in [v["answer"]] + (v.get("readings") or [])[1:]:
+            for f in ans["fields"]:
+                key = (f["object"].strip(), hexint(f["offset"]) or 0)
+                e = agg.setdefault(key, {"names": {}, "readers": set(), "writers": set()})
+                e["names"][f["name"].strip()] = e["names"].get(f["name"].strip(), 0) + 1
+                who = "%s %s" % (k, v.get("name") or "")
+                if "read" in f["access"]:
+                    e["readers"].add(who)
+                if "write" in f["access"]:
+                    e["writers"].add(who)
+    # Names agree when every two share a word: "object id attribute" and "SmartData attribute (object ID)" do;
+    # "decay clock" and "pool reference" do not.
+    stop = {"the", "of", "and", "for", "this", "ptr", "pointer", "field", "flag", "value", "byte", "int", "dword"}
+    words = lambda s: {w for w in re.findall(r"[a-z0-9]{3,}", s.lower()) if w not in stop}  # noqa: E731
+    o = ["# Fields read and written in %s" % os.path.basename(a.run.rstrip("\\/")), "",
+         "| object | offset | names (count) | names agree | readers | writers |", "|---|---|---|---|---|---|"]
+    flagged = 0
+    for (obj, off), e in sorted(agg.items(), key=lambda kv: (kv[0][0].lower(), kv[0][1])):
+        ws = [words(n) for n in e["names"]]
+        agree = all(x & y for i, x in enumerate(ws) for y in ws[i + 1:])
+        flagged += not agree
+        o.append("| %s | 0x%X | %s | %s | %s | %s |" % (obj, off, "; ".join("%s (%d)" % kv for kv in sorted(e["names"].items())),
+                                                       "yes" if agree else "**NO**", "<br>".join(sorted(e["readers"])),
+                                                       "<br>".join(sorted(e["writers"]))))
+    path = os.path.join(a.run, "fields.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(o) + "\n")
+    print(path, len(agg), "fields,", flagged, "with disagreeing names")
+
+
+def cmd_ledger(a):
+    """Each audited function's audit, for tools/coverage.py: gog, id, name, audit, run, commit, DAOLib, differences."""
+    state = load(a.run)
+    led = ledger(state["snapshot"])
+    path = os.path.join(a.run, "audited.csv")
+    n = 0
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["gog", "id", "name", "audit", "run", "commit", "daolib_commit", "readings", "differences"])
+        for k, v in sorted(state["nodes"].items()):
+            if v["status"] != "done":
+                continue
+            w.writerow([k.lower(), (led.get(k) or {}).get("id", ""), v.get("name"), "audited-" + v["answer"]["verdict"],
+                        os.path.basename(a.run.rstrip("\\/")), state["commit"], state.get("daolib_commit") or "",
+                        len(v.get("readings") or [1]), len(v["answer"]["differences"])])
+            n += 1
+    print(path, n, "functions")
+
+
+def cmd_verify(a):
+    """A patch against the run: each difference's instruction cited on an added line (or left, in the porter's note),
+    and each ported function's branches cited by address in its tests."""
+    sys.path.insert(0, HERE)
+    from lint import files, test_start
+    state = load(a.run)
+    added, added_tests = [], []
+    starts = {}
+    for f, n, is_added, text, _, in_test in files(a.patch, all_ext=True):
+        if f not in starts:
+            starts[f] = test_start(a.tree, f)
+        if starts[f] is not None and n >= starts[f]:
+            in_test = True
+        if is_added:
+            (added_tests if in_test else added).append(text)
+    code, tests = "\n".join(added), "\n".join(added_tests)
+    if a.tree:  # the tree's test code counts too: a branch may be tested by a test already there
+        for root, _, fs in os.walk(os.path.join(a.tree, "crates")):
+            for fn in fs:
+                if fn.endswith(".rs"):
+                    p = os.path.join(root, fn)
+                    with open(p, encoding="utf-8", errors="replace") as fh:
+                        text = fh.read()
+                    i = text.find("#[cfg(test)]")
+                    if "tests" in p.replace(os.sep, "/").split("/") or fn == "tests.rs":
+                        tests += "\n" + text
+                    elif i >= 0:
+                        tests += "\n" + text[i:]
+    note = open(a.note, encoding="utf-8").read() if a.note else ""
+    cites = lambda text, addr: re.search(r"0x0*%x\b" % int(addr, 16), text, re.I) is not None  # noqa: E731
+    rows, bad, untested = [], 0, []
+    for k, v in sorted(state["nodes"].items()):
+        if v["status"] != "done":
+            continue
+        for i, d in diff_ids(k, v["answer"]):
+            m = re.search(r"^.*%s\b\s*[:\-]\s*(\S.{9,})$" % re.escape(i), note, re.M)
+            if cites(code, d["vanilla_address"]):
+                st = "OK"
+            elif m:
+                st = "LEFT"
+            elif cites(code, k):
+                st = "WEAK (only the function's address)"
+                bad += 1
+            else:
+                st = "MISSING"
+                bad += 1
+            rows.append("%s\t%s\t%s\t%s" % (i, st, d["vanilla_address"], d["what"][:100]))
+        if not a.no_tests and cites(code, k):
+            miss = [b["address"] for b in v["answer"]["branches"] if not cites(tests, b["address"])]
+            if miss:
+                untested.append("%s %s: %d of %d branches untested: %s" % (k, v.get("name"), len(miss), len(v["answer"]["branches"]),
+                                                                          ", ".join(miss)))
+    print("\n".join(rows))
+    print("%d differences, %d not cited on an added line nor left in the note" % (len(rows), bad))
+    if untested:
+        print("Branches no test cites by address (the spec's branch table is the test list):")
+        print("\n".join("- " + u for u in untested))
+    sys.exit(1 if bad or untested else 0)
+
+
+def run_args(r):
+    r.add_argument("--workers", type=int, default=3)
+    r.add_argument("--model", default="sonnet")
+    r.add_argument("--big-model", default="opus")
+    r.add_argument("--opus-over", type=int, default=150, help="instructions above which a function goes to --big-model")
+    r.add_argument("--limit", type=int)
+    r.add_argument("--retries", type=int, default=3)
+    r.add_argument("--readings", type=int, choices=(1, 2), help="override the run's purpose (port 2, triage 1)")
+    r.add_argument("--max-turns", type=int, default=80)
+    r.add_argument("--retry-failed", action="store_true", help="ask the failed nodes again")
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
-    n = sp.add_parser("new"); n.add_argument("run"); n.add_argument("roots", nargs="+")
-    n.add_argument("--scope", default=""); n.add_argument("--paragon", default="origin/master")
-    r = sp.add_parser("run"); r.add_argument("run"); r.add_argument("--workers", type=int, default=3)
-    r.add_argument("--model", default="sonnet"); r.add_argument("--limit", type=int); r.add_argument("--retries", type=int, default=3)
-    s = sp.add_parser("status"); s.add_argument("run")
-    p = sp.add_parser("report"); p.add_argument("run")
+    n = sp.add_parser("new")
+    n.add_argument("run")
+    n.add_argument("roots", nargs="+")
+    n.add_argument("--stop", default=DEFAULT_STOP, help="subsystems not descended into (comma-separated)")
+    n.add_argument("--paragon", default="origin/master")
+    n.add_argument("--purpose", choices=("port", "triage"), default="port", help="port: two readings; triage: one")
+    r = sp.add_parser("run")
+    r.add_argument("run")
+    run_args(r)
+    rr = sp.add_parser("rerun")
+    rr.add_argument("run")
+    rr.add_argument("--paragon", required=True)
+    rr.add_argument("--out")
+    run_args(rr)
+    for name in ("status", "report", "fields", "ledger"):
+        sp.add_parser(name).add_argument("run")
+    s = sp.add_parser("spec")
+    s.add_argument("run")
+    s.add_argument("--root-order", action="store_true", help="include spec/order-<root>.md (a stub, written once) in each spec")
+    v = sp.add_parser("verify")
+    v.add_argument("run")
+    v.add_argument("patch")
+    v.add_argument("--note", help="the porter's note: lines '<id>: why it was left'")
+    v.add_argument("--tree", help="the patched worktree: finds test modules, and counts its tests")
+    v.add_argument("--no-tests", action="store_true")
     a = ap.parse_args()
-    {"new": cmd_new, "run": cmd_run, "status": cmd_status, "report": cmd_report}[a.cmd](a)
+    {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
+     "fields": cmd_fields, "ledger": cmd_ledger, "verify": cmd_verify}[a.cmd](a)
 
 
 if __name__ == "__main__":

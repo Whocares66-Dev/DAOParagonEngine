@@ -1,28 +1,41 @@
 """lint.py: a mechanical check of a patch's added Rust lines for the shortcuts we keep making.
 
-    python lint.py <patch> [--all] [--tree <worktree>]   # exit 1 if anything is flagged; --tree finds test modules
+    python lint.py <patch> [--all] [--tree <worktree>] [--no-ghidra]   # exit 1 if anything is flagged
 
 Flags, on added lines of .rs files:
-- GUESS: a guess marker (INFERRED, TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned,
-  guess, fudge, hack, workaround, temporary, not read).
-- NUMBER: a literal number other than 0, 1, 2, -1 (or 0.0, 0.5, 1.0, 2.0) in code, with no exe address (0x00XXXXXX)
-  on the same line or in the comment lines just above it. Test code (#[cfg(test)] modules, tests.rs, tests/) is skipped.
-- TABLE: a const or static named like a table row or column (ROW, COLUMN, _GDA, _2DA, ADD_BEHAVIOUR) with a literal
-  value: the game reads those from data.
-Each flag prints file:line, the kind and the line. The lint cannot prove a port right; it catches the known shortcuts.
+- GUESS: a guess word (INFERRED, TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned,
+  guess, fudge, hack, workaround, temporary, not read). There is no exemption: a comment describing the exe says what
+  the exe does ("the exe requires the slot set", not "assumes it"), and an inference is read, not reworded away.
+- NUMBER: a literal number other than 0, 1, -1 (0.0, 1.0, -1.0) in code, with no exe address (0x00XXXXXX) on the
+  line or in the comment lines just above it (for a multi-line const or static, above its first line; it counts once).
+- NUMBER-NOT-IN-FUNCTION: a number with an address above it that the exe does not hold there: none of the cited
+  functions' instructions has it as an immediate or reads it as a constant (int, float, double), and no cited data
+  address stores it. Read from Ghidra (ghidra-dao, read only) and cached by address; --no-ghidra skips the check, and
+  an unreachable Ghidra makes the numbers NUMBER-UNCHECKED (printed, not failed).
+- TABLE: a const or static whose name has a table's row or column as a word (ROW, COLUMN, GDA, 2DA, ADD_BEHAVIOUR)
+  with a literal value: the game reads those from data, whatever address is cited above. A table's id (TABLE_X) is
+  the exe's own immediate and is not flagged, nor is "ARROW" a row.
+Test code (#[cfg(test)] modules, tests.rs, tests/) is skipped for NUMBER and TABLE, not for GUESS. Each flag prints
+file:line, the kind and the line. The lint cannot prove a port right; it catches the known shortcuts.
 """
+import os
 import re
+import struct
 import sys
 
-GUESS = re.compile(r"\b(INFERRED|TODO|FIXME|assum(e|ed|ing)|approximat\w*|for now|placeholder|stand-in|fitted|tuned|"
+HERE = os.path.dirname(os.path.abspath(__file__))
+GUESS = re.compile(r"\b(INFERRED|TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\w*|for now|placeholder|stand-in|fitted|tuned|"
                    r"guess\w*|fudge|hack|workaround|temporar\w*|not read)\b", re.I)
+GUESS_HINT = "rephrase as what the exe does ('the exe requires X', not 'assumes'), or read it; never strip the reading"
 ADDR = re.compile(r"0x00[0-9A-Fa-f]{6}\b")
-NUM = re.compile(r"(?<![\w.])(-?\d+\.\d+|-?\d+)(_?[fiu](8|16|32|64|size))?(?![\w.])")
-OK_NUMS = {"0", "1", "2", "-1", "0.0", "0.5", "1.0", "2.0", "-1.0"}
-TABLE = re.compile(r"\b(const|static)\s+[A-Z0-9_]*(ROW|COLUMN|_GDA|_2DA|ADD_BEHAVIOU?R)[A-Z0-9_]*\s*:\s*[^=]+=\s*[-\d]")
+NUM = re.compile(r"(?<![\w.])(-?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE]-?\d+)?)(_?[fiu](8|16|32|64|size))?(?![\w.])")
+OK_NUMS = {"0", "1", "-1", "0.0", "1.0", "-1.0"}
+TABLE = re.compile(r"\b(const|static)\s+([A-Z0-9_]*_)?(ROWS?|COLUMNS?|GDA|2DA|ADD_BEHAVIOU?R)(_[A-Z0-9_]*)?\s*:\s*[^=]+=\s*-?\d")
+ITEM = re.compile(r"^\s*(pub(\([\w:]+\))?\s+)?(const|static)\s+\w+\s*:")
 
 
-def files(patch):
+def files(patch, all_ext=False):
+    """(file, line, added, text, comment lines above, in test code) for each new-side line of the patch."""
     cur, line, comments, in_test = None, 0, [], False
     for raw in open(patch, encoding="utf-8", errors="replace"):
         raw = raw.rstrip("\n").rstrip("\r")
@@ -35,9 +48,7 @@ def files(patch):
             m = re.search(r"\+(\d+)", raw)
             line = int(m.group(1)) - 1 if m else 0
             continue
-        if cur is None or not cur.endswith(".rs"):
-            continue
-        if raw.startswith("-"):
+        if cur is None or (not all_ext and not cur.endswith(".rs")) or raw.startswith(("-", "diff ", "index ", "--- ")):
             continue
         line += 1
         text = raw[1:] if raw[:1] in "+ " else raw
@@ -53,7 +64,6 @@ def files(patch):
 
 def test_start(tree, f):
     """The first line of a file's #[cfg(test)] module in the patched tree, if the tree is given."""
-    import os
     if not tree:
         return None
     path = os.path.join(tree, f)
@@ -65,38 +75,124 @@ def test_start(tree, f):
     return None
 
 
-def lint(patch, all_lines=False, tree=None):
-    flags = []
-    starts = {}
+def value(lit):
+    return float(lit.replace("_", ""))
+
+
+def same(v, c):
+    if c is None:
+        return False
+    try:
+        c = float(c)
+    except (TypeError, ValueError):
+        return False
+    if abs(abs(c) - abs(v)) <= 1e-9 * max(1.0, abs(v)):
+        return True
+    try:  # an f32 in the exe against the literal rounded to f32
+        return struct.pack("<f", abs(c)) == struct.pack("<f", abs(v))
+    except (OverflowError, struct.error):
+        return False
+
+
+class Consts:
+    """The numbers each cited address holds, from Ghidra through the cache; None when Ghidra cannot be reached."""
+
+    def __init__(self, enabled):
+        self.enabled, self.exe, self.down = enabled, None, False
+
+    def get(self, addrs):
+        if not self.enabled or self.down:
+            return None
+        try:
+            if self.exe is None:
+                sys.path.insert(0, HERE)
+                from ghidra_mcp import Exe
+                self.exe = Exe()
+            return self.exe.consts(["0x%08X" % int(a, 16) for a in addrs])
+        except Exception as e:  # Ghidra down: the numbers stay unchecked, and say so
+            print("lint: Ghidra unreachable (%s); numbers with an address are NUMBER-UNCHECKED" % e, file=sys.stderr)
+            self.down = True
+            return None
+
+
+def items(patch, all_lines, tree):
+    """Logical items: a line, or a multi-line const/static as one, with its context (comments above, its addresses)."""
+    starts, item = {}, None
     for f, n, added, text, above, in_test in files(patch):
         if f not in starts:
             starts[f] = test_start(tree, f)
         if starts[f] is not None and n >= starts[f]:
             in_test = True
-        if not added and not all_lines:
+        code = text.split("//")[0]
+        if item and item["file"] == f and item["depth"] > 0:
+            item["lines"].append((n, added, text))
+            item["depth"] += code.count("[") + code.count("(") + code.count("{") - code.count("]") - code.count(")") - code.count("}")
+            if item["depth"] <= 0:
+                yield item
+                item = None
             continue
-        s = text.strip()
-        if GUESS.search(s):
-            flags.append((f, n, "GUESS", s))
-        if in_test or "assert" in s:
+        if item:
+            yield item
+            item = None
+        it = {"file": f, "first": n, "above": above, "test": in_test, "lines": [(n, added, text)], "depth": 0}
+        if ITEM.match(code):
+            it["depth"] = code.count("[") + code.count("(") + code.count("{") - code.count("]") - code.count(")") - code.count("}")
+            if it["depth"] > 0:
+                item = it
+                continue
+        yield it
+    if item:
+        yield item
+
+
+def lint(patch, all_lines=False, tree=None, ghidra=True):
+    flags = []
+    consts = Consts(ghidra)
+    for it in items(patch, all_lines, tree):
+        f = it["file"]
+        added = [(n, t) for n, a, t in it["lines"] if a or all_lines]
+        if not added:
             continue
-        code = s.split("//")[0]
-        if TABLE.search(code):
-            flags.append((f, n, "TABLE", s))
-        if not code or code.startswith(("#[", "use ", "///", "//")):
+        for n, t in added:
+            if GUESS.search(t):
+                flags.append((f, n, "GUESS", t.strip() + "   <- " + GUESS_HINT))
+        if it["test"]:
             continue
-        context = " ".join(above) + " " + s
-        nums = [m.group(1) for m in NUM.finditer(re.sub(r'"[^"]*"', '""', code))]
-        bad = [x for x in nums if x not in OK_NUMS and not re.match(r"0x", x)]
-        if bad and not ADDR.search(context):
-            flags.append((f, n, "NUMBER", s))
+        first = it["lines"][0][2].split("//")[0]
+        if TABLE.search(first):
+            flags.append((f, it["first"], "TABLE", it["lines"][0][2].strip()))
+        bad = []
+        for n, t in added:
+            code = t.strip().split("//")[0]
+            if not code or code.startswith(("#[", "use ")):
+                continue
+            code = re.sub(r";\s*\d+\s*\]", "]", re.sub(r'"[^"]*"', '""', code))  # an array type's length is not a value
+            bad += [(n, m.group(1)) for m in NUM.finditer(code) if m.group(1) not in OK_NUMS]
+        if not bad:
+            continue
+        context = " ".join(it["above"] + [t for _, _, t in it["lines"]])
+        addrs = sorted({a.lower() for a in ADDR.findall(context)})
+        n0, text0 = bad[0][0], dict((n, t) for n, _, t in it["lines"])[bad[0][0]].strip()
+        if not addrs:
+            flags.append((f, n0, "NUMBER", text0))
+            continue
+        held = consts.get(addrs)
+        if held is None:
+            if ghidra:
+                flags.append((f, n0, "NUMBER-UNCHECKED", text0))
+            continue
+        absent = sorted({lit for _, lit in bad if not any(same(value(lit), c) for a in addrs for c in held.get("0x%08X" % int(a, 16), {}).get("values", []))})
+        if absent:
+            flags.append((f, n0, "NUMBER-NOT-IN-FUNCTION", "%s   <- %s not held by %s" % (text0, ", ".join(absent), ", ".join(addrs))))
     return flags
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     tree = sys.argv[sys.argv.index("--tree") + 1] if "--tree" in sys.argv else None
-    flags = lint(sys.argv[1], "--all" in sys.argv, tree)
+    flags = lint(sys.argv[1], "--all" in sys.argv, tree, "--no-ghidra" not in sys.argv)
     for f, n, kind, s in flags:
-        print("%s:%d\t%s\t%s" % (f, n, kind, s[:160]))
-    print("%d flagged" % len(flags))
-    sys.exit(1 if flags else 0)
+        print("%s:%d\t%s\t%s" % (f, n, kind, s[:240]))
+    failing = [x for x in flags if x[2] != "NUMBER-UNCHECKED"]
+    print("%d flagged" % len(failing) + (", %d unchecked" % (len(flags) - len(failing)) if len(flags) > len(failing) else ""))
+    sys.exit(1 if failing else 0)
