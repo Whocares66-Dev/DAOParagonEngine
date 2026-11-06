@@ -46,7 +46,9 @@ impl SineFade {
         (s + 1.0) * 0.5 * (to - from) + from
     }
 
-    /// A new target: the fade starts again from the level it has reached (INFERRED: the setter is unread).
+    /// A new target (`CRoom::StartDarknessFade` 0x005D2150: the fade starts again from the level it has reached, over 0.7 s, or at
+    /// once when asked to be immediate or while the game loads, mode 9: the call site's `settled`). The exe restarts it even to the
+    /// same target; here that is no change but for a fade interrupted half way.
     pub fn retarget(&mut self, to: f32) {
         if self.to != to {
             *self = Self {
@@ -58,7 +60,8 @@ impl SineFade {
         }
     }
 
-    /// Advance by `dt` seconds (0x005CC4D0): nothing once the elapsed has reached the length.
+    /// Advance by `dt` seconds (0x005CC4D0, as `CRoom::UpdateDarkness` 0x005D2DF0 does each frame for a loaded room): nothing once
+    /// the elapsed has reached the length.
     pub fn advance(&mut self, dt: f32) {
         if self.elapsed < FADE_SECONDS {
             self.elapsed = (self.elapsed + dt).min(FADE_SECONDS);

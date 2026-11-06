@@ -647,6 +647,8 @@ impl Functions<'_> {
                 }
             }
             123 => {
+                // EnablevEvent: the object's set (0x00698C00), the module's (`CCModule::SetEventEnabled` 0x00601610, tested by
+                // `IsEventEnabled` 0x005FFE90) insert the type when bEnable is 0 and erase it otherwise (the area's, 0x00681750, not read: the same).
                 let object = m.pop_object()?;
                 let enable = m.pop_int()? != 0;
                 let kind = m.pop_int()?;
@@ -659,7 +661,9 @@ impl Functions<'_> {
                 }
             }
             124 | 125 => {
-                // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md) ignores
+                // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md; the area's 0x00682930 and the module's
+                // 0x00601D00 find or make the record of the type in a list kept sorted by type, FindEventListener 0x005FE8A0, and append
+                // the listener; the area's UnregisterEventListener 0x0067FAF0 removes it) ignores
                 // EVENT_TYPE_LISTENER (21) and any type from 105 up (a signed compare: negative
                 // types are taken), so the scripts' own events (1000 up) cannot be listened to;
                 // the listener is not looked up. UnregisterEventListener (0x00658F20) has no such

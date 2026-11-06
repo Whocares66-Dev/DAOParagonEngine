@@ -513,7 +513,8 @@ impl Functions<'_> {
         }
         if command == 858 {
             // SetPartyPickerStage (0x0065F8F0, DAOLib dev/script_commands/plotman.md): the stage
-            // area's name, then the table's, into the module, unchecked. The party picker's GUI
+            // area's name, then the table's, into the module, unchecked (`CCModule::SetSharedCharAreaName` 0x00652370 and
+            // `SetSharedChar2DAName` 0x006523D0; the picker reads the table back by `GetPartyPicker` 0x0062EE20). The party picker's GUI
             // and stage are the host's.
             let area = m.pop_string()?.to_string();
             let table = m.pop_string()?.to_string();

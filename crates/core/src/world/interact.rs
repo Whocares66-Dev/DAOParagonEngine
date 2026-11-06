@@ -19,6 +19,45 @@ pub fn inside<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> bool {
     odd
 }
 
+/// The unsigned angle between two vectors in the plane (`Vector3::AngleBetweenRadians` 0x004D4C20: both taken with z 0 and
+/// normalised, a vector too short to normalise (squared length below 1e-6, `Vector3::Normalized`) becoming (1, 0); then
+/// `AngleBetweenUnit`: acos of the dot, 0 or pi when its magnitude is 1 or more).
+fn angle_between(a: [f32; 2], b: [f32; 2]) -> f32 {
+    fn unit(v: [f32; 2]) -> [f32; 2] {
+        let l2 = v[0] * v[0] + v[1] * v[1];
+        if l2 < 1e-6 {
+            return [1.0, 0.0];
+        }
+        let k = 1.0 / l2.sqrt();
+        [k * v[0], k * v[1]]
+    }
+    let (a, b) = (unit(a), unit(b));
+    let dot = a[0] * b[0] + a[1] * b[1];
+    if dot.abs() >= 1.0 {
+        return if dot < 0.0 { std::f32::consts::PI } else { 0.0 };
+    }
+    dot.acos()
+}
+
+/// Whether a point is inside a polygon by the angles it subtends (`Geometry::PointInPolygon2D` 0x004EB100): the angles between
+/// the vectors from the point to each pair of successive vertices (the last to the first) are summed, and the point is inside
+/// when the sum reaches pi. The angles are unsigned (acos), so the sum is the angle round the point for a point inside a convex
+/// polygon (2 pi) and twice the polygon's width as seen from outside it (below pi only for a point far enough away: one close outside is taken for inside). Under three vertices: outside. Its only caller is
+/// `CCPlaceable::Covers` 0x0074DC40 (0x0074DF66); a trigger's outline is tested by the crossing rule, [`inside`].
+pub fn point_in_polygon_2d(point: [f32; 2], polygon: &[[f32; 2]]) -> bool {
+    let n = polygon.len();
+    if n < 3 {
+        return false;
+    }
+    let sum: f32 = (0..n)
+        .map(|i| {
+            let (a, b) = (polygon[i], polygon[(i + 1) % n]);
+            angle_between([a[0] - point[0], a[1] - point[1]], [b[0] - point[0], b[1] - point[1]])
+        })
+        .sum();
+    sum.abs() >= std::f32::consts::PI
+}
+
 /// Whether an object can be used or selected: SetObjectInteractive (676) off makes it neither, as
 /// a placeable's state with no actions does (a door's Dead row), but leaves it drawn (lib-agent-2,
 /// SetPlaceableState at 0x0074F9D0).
@@ -85,6 +124,21 @@ mod tests {
         assert!(inside([1.0, 5.0], &notch));
         assert!(!inside([3.0, 5.0], &notch));
         assert!(!inside([1.0, 1.0], &[] as &[[f32; 2]]));
+    }
+
+    /// `Geometry::PointInPolygon2D` 0x004EB100: a point in a convex polygon is inside, one out of it is not, a polygon under three
+    /// vertices holds nothing.
+    #[test]
+    fn a_point_is_in_a_convex_polygon_by_the_angles_it_subtends() {
+        let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        assert!(point_in_polygon_2d([2.0, 2.0], &square));
+        assert!(point_in_polygon_2d([0.5, 3.5], &square));
+        assert!(!point_in_polygon_2d([50.0, 2.0], &square));
+        assert!(!point_in_polygon_2d([-30.0, -30.0], &square));
+        // The angles are unsigned, so a point close outside sees more than a half turn go there and back: the exe's test
+        // holds it too (the sum of the angles, not their winding).
+        assert!(point_in_polygon_2d([5.0, 2.0], &square));
+        assert!(!point_in_polygon_2d([2.0, 2.0], &square[..2]));
     }
 
     #[test]

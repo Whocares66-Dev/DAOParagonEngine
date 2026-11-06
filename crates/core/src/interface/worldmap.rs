@@ -188,7 +188,7 @@ pub struct WorldMap {
     /// Whether the screen is to be up (OpenPrimaryWorldMap, ClosePrimaryWorldMap).
     pub open: bool,
     pub travel: Travel,
-    /// `WorldMap` +0x100: set by the PreTransition handler (0x00700B90), cleared only by `WorldMapClosed` (0x00700610). While it
+    /// `WorldMap` +0x100 (`IsTravelInProgress` 0x006FFB20): set by the PreTransition handler (0x00700B90), cleared only by `WorldMapClosed` (0x00700610). While it
     /// is set every area load raises POSTTRANSITION (103).
     pub travelling: bool,
     /// The screen's movie is travelling its route (`GetTravelling`, asked by 0x0072EDC0): the area's load holds before its
@@ -230,17 +230,20 @@ impl Default for WorldMap {
 }
 
 impl WorldMap {
-    /// The map of a tag.
+    /// The map of a tag (`WorldMap::FindMapByName` 0x00700EB0, the first match; the saved primary and secondary are such names,
+    /// `WorldMap::WriteToSave` 0x00700FE0, put back by `ApplyLoadedMaps` 0x00701120 as [`World::restore_world_map`] does).
     pub fn map_tagged(&self, tag: &str) -> Option<u32> {
         self.maps.iter().find(|(_, m)| m.tag == tag).map(|(id, _)| *id)
     }
 
-    /// The pin of a tag on a map.
+    /// The pin of a tag on a map (`MapObject::FindPinByTag` 0x007C6110: the loop does not stop at a match, so of two pins with
+    /// the tag it is the last).
     pub fn pin_tagged(&self, map: u32, tag: &str) -> Option<u32> {
         self.maps
             .get(&map)?
             .pins
             .iter()
+            .rev()
             .copied()
             .find(|p| self.pins.get(p).is_some_and(|p| p.def.tag == tag))
     }
@@ -606,7 +609,8 @@ impl World {
         }
     }
 
-    /// The movie's `WorldMapPreTransitionMessage` (0x00700B90), which the screen sends at the click, as the route's animation
+    /// The movie's `WorldMapPreTransitionMessage` (0x00700B90; the module's event is `WorldMap::RaisePreTransitionEvent` 0x00700830:
+    /// a code 92 event, delivered at once, creator and target the module), which the screen sends at the click, as the route's animation
     /// begins (arrays.md): it sets `WorldMap` +0x100 (`travelling`); state 1 asks for the area transition to the encounter, state 2
     /// raises `EVENT_TYPE_WORLDMAP_PRETRANSITION` to the module. There is no wait before it. True where it did; the screen then holds
     /// the load with `set_world_map_animating` while its movie animates, and closes (`world_map_closed`) after the load.

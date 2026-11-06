@@ -349,6 +349,41 @@ pub enum EngineData {
 /// dev/SAVES.md; the constructor 0x00A35F30, through `SetMinutesPerHour` 0x00A35E50). One game hour is 5 minutes.
 pub const DAY_MS: i64 = 7_200_000;
 
+/// A day of the world timer in seconds: the minutes an hour has (5, `SetMinutesPerHour` 0x00A35E50) times 1,440 (`WorldTimer`
+/// +0x50, the float the two conversions below divide by).
+pub const DAY_SECONDS: f32 = 7_200.0;
+
+/// The milliseconds into a day that `seconds` come to (`EC::WorldTimer::SecondsToDayMilliseconds` 0x00A35CF0): none for a
+/// negative count, the count less whole days taken off one at a time otherwise, times 1,000 and truncated. A count of exactly
+/// one day is not reduced (the test before the loop is strict, 0x00A35D1A), so it answers a full day of milliseconds.
+pub fn seconds_to_day_milliseconds(seconds: f32) -> i32 {
+    if seconds < 0.0 || seconds.is_nan() {
+        return 0;
+    }
+    let mut rest = seconds;
+    if DAY_SECONDS < rest {
+        while DAY_SECONDS <= rest {
+            rest -= DAY_SECONDS;
+        }
+    }
+    (f64::from(rest) * 1000.0) as i32
+}
+
+/// The whole days in `seconds` (`EC::WorldTimer::SecondsToDays` 0x00A35D80): days taken off one at a time while a day is not
+/// above what is left, none for a count that is not above one day, so exactly one day's seconds is no day (the same strict
+/// test as [`seconds_to_day_milliseconds`]).
+pub fn seconds_to_days(seconds: f32) -> i32 {
+    let mut days = 0;
+    let mut rest = seconds;
+    if DAY_SECONDS < rest {
+        while DAY_SECONDS <= rest {
+            rest -= DAY_SECONDS;
+            days += 1;
+        }
+    }
+    days
+}
+
 /// The timer a new game starts at: the constructor's `SetDate` (year 1340, month 6, day 1, 23:59:56), which `WorldTime`
 /// reads as day 450,381 and 3,296,000 ms.
 const NEW_GAME_TIMER_MS: f64 = (450_381 * DAY_MS + 3_296_000) as f64;
@@ -377,7 +412,8 @@ pub struct Dying {
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
-    next: u32,
+    /// The world database's id pools (`WorldDatabase`, DAOLib dev/SAVES.md): every object's id comes from them.
+    ids: area_index::WorldIds,
     module: u32,
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
@@ -385,6 +421,9 @@ pub struct World {
     /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`]. A load sets it (`SetTime`, 0xA35A80: the
     /// offsets, the running total, which is the host's `now`, left alone). A new game's is the constructor's date.
     pub timer_offset_ms: f64,
+    /// The world timer's frozen reading, (day, milliseconds), while it is frozen (`WorldTimer::Freeze` 0x00A35DE0 saves
+    /// `WorldTime` at +0x38/+0x3C and sets the flag; `SetWorldTime` 0x00A35A80 keeps it up to date while frozen).
+    timer_frozen: Option<(i32, i32)>,
     /// What `now` was when the play time read 0: a load puts the play time to the seconds played the save kept.
     pub play_zero: f64,
     /// What `now` was at the last perception update, for the stealth countdowns' milliseconds (perception.rs).
@@ -579,7 +618,7 @@ pub struct World {
     pub current_list: Option<String>,
     /// The add-in scripts the current area list runs once (list_scripts.rs: `CSAreaList` +0xCC/+0xDC).
     pub list_scripts: crate::vm::list_scripts::ListScripts,
-    /// The module's name, `CCModule::ForScript_GetName` (module +0x230): the start menu's LoadModule argument,
+    /// The module's name, `CCModule::ForScript_GetName` 0x0051B370 (module +0x230): the start menu's LoadModule argument,
     /// "single player", which the host gives. The list scripts' runner tests it without case (0x006FBC3C, 0x004C0350).
     pub module_name: String,
     /// The engine's global inventory flags (0x00C371B4) as an add runs under them: 0x2 no INVENTORY_ADDED, 0x4 no
@@ -632,7 +671,13 @@ impl Default for World {
     fn default() -> Self {
         let mut world = Self {
             objects: HashMap::new(),
-            next: 2,
+            // The script compiler's constants OBJECT_SELF and OBJECT_INVALID are 0 and 1 (NWN's; the VM's `Value`s), so an object
+            // is never given 1 (the exe's pool begins at 1; what Dragon Age's own constants are is not read: INFERRED).
+            ids: {
+                let mut ids = area_index::WorldIds::default();
+                ids.reserve(1);
+                ids
+            },
             module: OBJECT_INVALID,
             now: 0.0,
             timer_offset_ms: NEW_GAME_TIMER_MS,
@@ -643,6 +688,7 @@ impl Default for World {
             random: Randoms::default(),
             queue: Vec::new(),
             held: false,
+            timer_frozen: None,
             paused: false,
             held_for: 0.0,
             engines: HashMap::new(),
@@ -756,8 +802,9 @@ impl World {
         self.add_as(None, kind, tag, resref, area, position)
     }
 
-    /// Adds an object under the id a save kept for it (issue #20), else the next free one: the
-    /// counter moves past it, so what is made later never takes a saved id.
+    /// Adds an object under the id a save kept for it (issue #20), else the next free one (`WorldDatabase::AddObject` 0x004D6760,
+    /// `AddObjectWithId` 0x004D6610: [`area_index::WorldIds::take`]): the pool's cursor moves up to a saved id, so what is made
+    /// later never takes it.
     pub fn add_as(
         &mut self,
         wanted: Option<u32>,
@@ -767,15 +814,9 @@ impl World {
         area: u32,
         position: [f32; 3],
     ) -> u32 {
-        let id = match wanted.filter(|w| *w > 1 && !self.objects.contains_key(w)) {
-            Some(w) => {
-                self.next = self.next.max(w + 1);
-                w
-            }
-            None => {
-                self.next += 1;
-                self.next - 1
-            }
+        let objects = &self.objects;
+        let Some(id) = self.ids.take(wanted, |i| objects.contains_key(&i)) else {
+            return OBJECT_INVALID;
         };
         self.registrations += 1;
         let list = if kind == ObjectType::Area {
@@ -891,7 +932,7 @@ impl World {
         };
         o.id = new;
         self.objects.insert(new, o);
-        self.next = self.next.max(new + 1);
+        self.ids.reserve(new);
         for slot in [&mut self.hero, &mut self.module, &mut self.party] {
             if *slot == old {
                 *slot = new;
@@ -913,9 +954,19 @@ impl World {
         }
     }
 
-    /// Moves the id counter past `id` (the save's counter, where the game numbered its next object).
+    /// Puts the first id pool's cursor to the save's, where the game numbered its last object (`IdPool::Load` 0x004D5CD0).
     pub fn number_from(&mut self, id: u32) {
-        self.next = self.next.max(id);
+        self.ids.load(0, id.saturating_sub(1));
+    }
+
+    /// The id pools' cursors as a save writes them (`WorldDatabase::WriteToSave` 0x004D5AD0), pools 0 to 2.
+    pub fn id_cursors(&self) -> [u32; 3] {
+        self.ids.cursors()
+    }
+
+    /// A save's id pool put back (`WorldDatabase::ReadFromSave` 0x004D5D00).
+    pub fn load_id_pool(&mut self, pool: u32, cursor: u32) {
+        self.ids.load(pool, cursor);
     }
 
     /// Every plot's stored words by its key (its GUID, lowercase, or the name it was asked by): what a save's plot
@@ -1465,7 +1516,7 @@ impl World {
         }
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
-        self.held = mode == GameMode::Cutscene;
+        self.set_held(mode == GameMode::Cutscene);
         self.interface.tutorials.mode_changed(old, mode);
         if self.module == OBJECT_INVALID {
             return;
@@ -1537,6 +1588,20 @@ impl World {
         }
     }
 
+    /// The world held or let go (`CClientExoApp::HoldWorld` 0x005D5540): holding freezes the world timer (`WorldTimer::Freeze`
+    /// 0x00A35DE0, which keeps the reading it stands at, and does nothing if it is frozen already), letting go unfreezes it
+    /// (`Unfreeze` 0x00A35E20: when frozen, the timer is set to the kept day and milliseconds, and thawed).
+    pub fn set_held(&mut self, held: bool) {
+        self.held = held;
+        if held {
+            if self.timer_frozen.is_none() {
+                self.timer_frozen = Some(self.world_timer());
+            }
+        } else if let Some((day, ms)) = self.timer_frozen.take() {
+            self.set_timer(day, ms);
+        }
+    }
+
     /// Whether the world is held: a script's cutscene plays (`held`).
     pub fn world_held(&self) -> bool {
         self.held
@@ -1582,8 +1647,17 @@ impl World {
     /// 0x00A36010: 16701, 16702, then `SetTime`, `SetWorldTime` 0x00A35A80: the offsets are the loaded time less the running total;
     /// the total moves on by `Advance`, 0x00A35A10, which the host's clock does), the play time at the seconds played.
     pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
-        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - self.now * 1000.0;
+        self.set_timer(day, time_ms);
         self.play_zero = self.now - played;
+    }
+
+    /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's kept
+    /// reading is the given time too.
+    fn set_timer(&mut self, day: i32, time_ms: i32) {
+        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - self.now * 1000.0;
+        if self.timer_frozen.is_some() {
+            self.timer_frozen = Some((day, time_ms));
+        }
     }
 
     /// The world timer as a save writes it (`WorldTimer::Save`, 0x00A35FD0, writes `WorldTime`, 0xA35AF0): the day and the milliseconds into it,
@@ -2050,6 +2124,53 @@ mod clock_tests {
         }
         w.destroy_due();
         assert!(w.get(star).is_some() && w.get(other).is_none());
+    }
+
+    /// A day's seconds into the timer's day and whole days (`WorldTimer::SecondsToDayMilliseconds` 0x00A35CF0, `SecondsToDays`
+    /// 0x00A35D80): the two split a count so that days times a day plus the milliseconds is the count.
+    #[test]
+    fn seconds_split_into_days_and_milliseconds() {
+        for seconds in [0.0_f32, 1.5, 7_199.0, 7_200.5, 20_000.0, 72_100.25] {
+            let (d, ms) = (seconds_to_days(seconds), seconds_to_day_milliseconds(seconds));
+            assert!((0..DAY_MS as i32).contains(&ms), "{seconds}");
+            let back = f64::from(d) * DAY_MS as f64 + f64::from(ms);
+            assert!(
+                (back - f64::from(seconds) * 1000.0).abs() < 1.0,
+                "{seconds}: {d} days {ms} ms"
+            );
+        }
+        assert_eq!(seconds_to_day_milliseconds(-3.0), 0, "a negative count is none");
+        assert_eq!(
+            seconds_to_days(7_200.0),
+            0,
+            "the test is strict: one day's seconds is the exe's no day"
+        );
+        assert_eq!(
+            seconds_to_day_milliseconds(7_200.0),
+            DAY_MS as i32,
+            "and a full day of milliseconds"
+        );
+    }
+
+    /// A held world's timer stands and is the same when let go (Freeze 0x00A35DE0, Unfreeze 0x00A35E20); a time set while it is
+    /// frozen (a load) is what it is let go at.
+    #[test]
+    fn a_held_timer_is_let_go_where_it_was_frozen() {
+        let mut w = World {
+            now: 120.0,
+            ..World::default()
+        };
+        w.set_clocks(450_280, 5_610_030, 10.0);
+        w.set_held(true);
+        let at = w.world_timer();
+        w.tick(w.now + 50.0);
+        assert_eq!(w.world_timer(), at);
+        w.set_held(false);
+        assert_eq!(w.world_timer(), at, "let go where it was frozen");
+        w.set_held(true);
+        w.set_clocks(450_300, 100, 10.0);
+        w.set_held(false);
+        assert_eq!(w.world_timer(), (450_300, 100), "a time set while frozen is kept");
     }
 
     /// A load puts the world timer and the time played to the save's whatever the host's clock says, and the clocks

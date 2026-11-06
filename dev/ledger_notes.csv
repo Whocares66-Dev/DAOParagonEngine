@@ -4038,3 +4038,116 @@ gog,decision,note
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x004c5380,not-needed,WorldDatabase::Get: global accessor of the world database
+0x004d5eb0,replaced,WorldDatabase::FindObject: World::get over a HashMap (the proxy's reference count is Rust's ownership)
+0x004d5f00,replaced,WorldDatabase::GetObjectIds: World::ids
+0x004d6570,not-needed,WorldDatabase::DefineSaveStruct: declares the save struct of the id pools (DAOLib's writer owns the schema)
+0x004d66a0,not-needed,WorldDatabase::DeleteAllObjects: deletes every object (World is dropped or rebuilt)
+0x004d6700,not-needed,WorldDatabase::Reset: resets the world database (a new World)
+0x004d67e0,replaced,WorldDatabase::ReleaseObjectById: World::destroy removes an object; the proxy reference count is Rust's ownership
+0x004d68b0,replaced,WorldDatabase::ReleaseObjectPtr: World::destroy removes an object; the proxy reference count is Rust's ownership
+0x005c82c0,not-needed,EC::ChunkManager::LoadLayoutChunk: streams the exterior layout chunk (the exe pauses the game while it loads; Paragon loads an area whole)
+0x005c88e0,replaced,EC::ChunkManager::LoadSkydome: the sky is render/ (the skydome object)
+0x005c89b0,replaced,EC::ChunkManager::LoadTrees: trees are render/trees.rs from the baked .spt
+0x005c9690,not-needed,EC::ChunkManager::Initialize: starts the chunk manager's streaming of rooms or exterior chunks
+0x005c97f0,not-needed,EC::ChunkManager::SetViewer: the streaming viewer (it pauses the game on a jump of 30 m)
+0x005ca1b0,not-needed,"EC::ChunkManager::Update: per-frame chunk streaming, room states and the loading pause"
+0x005ca590,replaced,EC::ChunkManager::LoadStatic: world/level.rs loads the level's static parts
+0x005cfbd0,replaced,EC::ChunkManager::ResetAtmosphere: the area's atmosphere is render/ (sky and fog from the area)
+0x005d2800,replaced,CRoom::ApplyDarknessLevel: the room's darkness is applied to its materials by world/rooms.rs's render side
+0x005d2970,not-needed,CRoom::TakeInObjects: places the room's model objects into the scene as the room streams in
+0x005d30e0,not-needed,CRoom::Unload: unloads the room's scene objects and rim
+0x005fe470,replaced,"CCModule::CurrentArea: the current area is the controlled creature's area (World::enter, hero's area)"
+0x005fe800,replaced,CCModule::Update: the area's update and the army cooldowns run in Bevy's schedule (party/army)
+0x005fe900,replaced,CCModule::OnGameLoaded: the restore after a load is save/savegame.rs; the exe's OnExit call sets the module's loaded flag
+0x005feb00,replaced,CCModule::RunEventScripts: vm/events.rs dispatch runs the module's script; the add-ins' extra scripts are not run yet (add-ins last)
+0x005ff010,replaced,"CCModule::ReadScriptVariablesFromCifs: daolib-sys Campaign.variables, DAOLib's campaign reader"
+0x005ff850,replaced,"CCModule::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the module's scripts)"
+0x005ff8b0,replaced,"CCModule::ReadFromSave: save/savegame.rs restores the module's entry, variables, hostility, journal, world map and army from the save"
+0x00600bd0,replaced,"CCModule::GetAreaRowByTag: daolib-sys CampaignArea (resref, tag, list) by tag"
+0x00601e40,replaced,"CCModule::LoadModuleIFO: daolib-sys Campaign (entry area and place, script, variables, enabled events) from DAOLib's reader"
+0x00602780,replaced,CCModule::PreloadCifResources: the add-ins' campaign files are read by DAOLib's add-in dump (PARAGON_ADDINS)
+0x00603090,replaced,CCModule::OpenCampaignCif: daolib-sys Campaign::open reads the module's campaign file
+0x006048b0,replaced,"CCModule::ReadCifAreaLists: daolib-sys Campaign.areas, DAOLib's reader"
+0x00604e30,replaced,"CCModule::LoadCampaignCif: daolib-sys Campaign (entry area, place, script, variables, areas)"
+0x00652600,replaced,MapLocation::SetLocName: interface/worldmap.rs PinDef's name
+0x0067a080,replaced,CCArea::ApplyReverbPreset: audio/ambience.rs reverb_preset_at gives the region's preset to the mixer; the engine's SoundManager call is the host's
+0x0067a260,replaced,"CCArea::ClearCreatureTreeRoot: combat/perception.rs rebuilds the creature trees every frame, so none is cleared by hand"
+0x0067a5e0,not-needed,CCArea::GetClassInfo: class registration (type information for the engine's casts)
+0x0067a690,replaced,CCTrigger::Create: area kinds come from DAOLib's reader (AreaTrigger kind) and world/area.rs add_trigger makes the object
+0x0067aa80,replaced,"CCArea::ApplyEffectsAfterLoad: the area's saved effects are restored as the save is read (save/savegame.rs, effects)"
+0x0067ab40,replaced,CCArea::CreateVisualForEffect: an effect's visual is made by render/vfx.rs from the effect list
+0x0067aed0,not-needed,CCArea::GetDebugString: debug string
+0x0067b200,not-needed,"CCArea::UpdateLayout: calls ChunkManager::Update, the exterior chunk streaming Paragon does not have (a level loads whole)"
+0x0067b210,replaced,"CCArea::LoadStaticPhysicsFile: the level's collision comes from DAOLib's reader and the physics host (#306), not the .bin read at load"
+0x0067b4b0,replaced,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
+0x0067c0d0,replaced,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
+0x0067c130,replaced,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
+0x0067c160,replaced,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
+0x0067c230,replaced,CCArea::ActivateSoundByTag: audio/ambience.rs Ambience::set_active(tag)
+0x0067c2e0,replaced,CCArea::SetMusicVolumeStateByTag: audio/music.rs MusicCommand for SetMusicVolumeStateByTag (0x0065D1B0)
+0x0067c3b0,replaced,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it
+0x0067cba0,replaced,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
+0x0067cc00,replaced,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
+0x0067cc80,replaced,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
+0x0067d0f0,replaced,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
+0x0067d110,replaced,CCArea::StopVfxByKey: render/vfx.rs ends an effect's visual with the effect
+0x0067d6d0,replaced,CCArea::RunAreaEventScript: vm/events.rs dispatch runs the area's script
+0x0067d6f0,replaced,CCArea::LoadPathfindExport: the walk grid is movement/walkgrid.rs over core's navigation::GridOf
+0x0067d850,replaced,CCArea::LoadLevelPhysics: the level's collision comes from DAOLib's reader and the physics host (#306)
+0x0067da40,replaced,CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo) and audio/ambience.rs places it
+0x0067e0d0,replaced,CCArea::ReadAreaEffectList: DAOLib's reader gives the area's effects (world/area.rs) and the save's effect list is restored in save/savegame.rs
+0x0067e350,replaced,CCArea::SelectFrameBufferEffects: the area's colour grade is render/ (the vanilla path's grade); the 2 s blend between lists is the renderer's
+0x0067f180,replaced,"CCArea::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the area's script)"
+0x0067f290,replaced,"CCArea::LoadLayout: world/level.rs loads the level; the rim, the pathfind export and the physics are DAOLib's reads"
+0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
+0x0067f5c0,not-needed,CCArea::SetFocusObject: sets the render scene's focus object
+0x0067f5f0,replaced,CCArea::DestroyOwnedObjects: an area's owned objects are destroyed with it by World::destroy
+0x0067f9e0,not-needed,CCArea::RegisterMessageHandlers: registers the area's message handlers (the engine's message dispatch is Bevy messages)
+0x0067fb20,replaced,CCArea::DestroyMobileObject: World::destroy removes the object from its area
+0x0067fb70,replaced,CCArea::RemoveFromStaticObjectList: World::destroy and the index filter over the objects (in_index)
+0x0067fb90,replaced,CCArea::DestroyAllMobileObjects: World::destroy of every mobile object on an area's unload
+0x0067fbf0,replaced,CCArea::RemoveFromMobileObjectList: World::destroy and the index filter over the objects (in_index)
+0x0067fc10,replaced,CCArea::RemoveFromObjectLists: World::destroy and the index filter over the objects (in_index)
+0x00681f50,replaced,CCArea::ReadSavedAreaMap: the saved explored map is read by DAOLib's save reader and kept as interface/panels/fog.rs
+0x00682020,replaced,CCArea::UpdateTriggersAtListener: audio/music.rs and audio/ambience.rs enter and leave the regions as the listener crosses them
+0x006823f0,replaced,CCArea::AddToStaticObjectList: an area's objects are the world's objects of that area (in_index)
+0x006825e0,replaced,CCModule::GetLinkAreaMiniMaps: interface/functions.rs LinkAreaMiniMaps keeps the pairs in interface.minimap_links
+0x00683380,replaced,CCArea::ReadPlaceableList: DAOLib's reader gives the placeables (AreaObject) and world/area.rs places them
+0x00684760,replaced,CCArea::DestroyContents: an area's unload (world/level.rs unload) frees what the area made
+0x00685a60,not-needed,CCArea::AllocCreatureTreeNode: allocates a node of the creature KD tree from a pool
+0x00685e50,replaced,CCArea::PlacePooledVfx: render/vfx.rs places an effect's visual; the pool of reusable ones is the engine's
+0x00686490,not-needed,CCArea::BuildSaveTemplate: declares the area's save template (DAOLib's save writer owns the schema)
+0x006866a0,not-needed,CCArea::RebuildReverbPresetList: builds the list of reverb presets the sound engine preloads; the mixer takes the preset at the listener
+0x00687ac0,replaced,CCArea::ReadTriggerList: DAOLib's reader gives the triggers (AreaTrigger) and world/area.rs add_trigger makes them
+0x006880e0,replaced,"CCArea::SetCurrent: the area switch is World::enter and world/level.rs show; the explored map, portraits and reverb follow it"
+0x006898c0,not-needed,CCArea::GetMessageReceiverClass: message receiver class lookup
+0x006898f0,not-needed,CCArea::AsEffectsHolder: cast to the effects holder
+0x00689bf0,not-needed,CCArea::InitMessageReceiver: message receiver set-up
+0x0068ca40,not-needed,CCArea::CloneArea: copy of the engine structure (the shared character stage's clone)
+0x0068cac0,not-needed,CCArea::Clone: copy of the engine structure (the shared character stage's clone)
+0x006fa660,replaced,CSAreaList::RestoreStateOnAreas: save/savegame.rs restores each area's objects as the save is read
+0x006fa910,replaced,"CSAreaList::FindArea: World::by_tag and the area list lookup (world.rs, list_named)"
+0x006faaf0,not-needed,CSAreaList::FindAreaIndexById: index of an area in the list's entry vector
+0x00700e60,replaced,WorldMap::ResolveMapConnections: interface/worldmap.rs add_world_maps connects the routes as the maps load
+0x00700fe0,replaced,"WorldMap::WriteToSave: save/capture.rs writes the primary and secondary map, the pins and the routes"
+0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow
+0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
+0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
+0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
+0x00798de0,replaced,CCTrigger::GetNearestPointOnOutline: audio/ambience.rs heard_from takes the sound's place from the region (its only caller is CCSoundObjectPannable::AIUpdate)
+0x00799010,replaced,CCTrigger::GetBoundingBox: audio/ambience.rs reverb_preset_at (its only caller is GetReverbPresetAtPoint)
+0x00799c80,replaced,CCTrigger::LoadTemplate: DAOLib's reader gives the template's fields; world/area.rs add_trigger
+0x00799e10,replaced,CCTrigger::SaveToStruct: save/capture.rs writes the trigger's outline as offsets from its place
+0x0079a1d0,replaced,CCTrigger::Load: DAOLib's reader and world/area.rs add_trigger
+0x0079a480,replaced,CCTrigger::Load: folded thunk of the same Load
+0x0079a7e0,replaced,CCTrigger::LoadFromStruct: DAOLib's save reader gives the outline (offsets added to the place) and save/savegame.rs restores it
+0x0079b0b0,not-needed,CCTrigger::CCTrigger: constructor
+0x0079b840,not-needed,CCTrigger::DefineSaveStruct: declares the trigger's save struct
+0x0079ba40,not-needed,CCTrigger::RegisterSaveStruct: registers the trigger's save struct
+0x007c5510,not-needed,MapObject::VectorAtOrEmpty<MapTrail>: container accessor
+0x007c68e0,replaced,MapObject::SetPlayerLocationByPinId: interface/worldmap.rs sets a map's player pin (refresh_player_pins and the travel code)
+0x007c7cb0,not-needed,MapObject::SaveTemplate: declares the map object's save template
+0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
+0x007f6c60,replaced,MapLocation::GetConnection: interface/worldmap.rs PinDef's connections
+0x007f82c0,replaced,MapLocation::AddConnection: interface/worldmap.rs PinDef's connections

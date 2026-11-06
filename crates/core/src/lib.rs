@@ -201,4 +201,7 @@ pub use world::properties::{
 };
 pub use world::rooms as room_rules;
 pub use world::transition;
-pub use world::{CHAR_TYPE, ConversationGlobals, DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};
+pub use world::{
+    CHAR_TYPE, ConversationGlobals, DAY_MS, DAY_SECONDS, Journal, JournalEntry, Locals, Object, ObjectType, World,
+    seconds_to_day_milliseconds, seconds_to_days,
+};

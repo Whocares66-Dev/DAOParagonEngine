@@ -116,6 +116,77 @@ pub fn importance_filter_matches(importance: i32, area_min_importance: i32, mode
     }
 }
 
+/// Which creatures an area takes from its file and from a save (`CCArea::ReadCreatureList` 0x00683820): the area's minimum
+/// importance (+0x23C) is 1 when the difficulty option (`GameOptions.DifficultyLevel`, client options +0x4F0) is 2 or more, else 0,
+/// and a creature of importance 1 is one the harder difficulties add (an area at 0 takes only importance 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreatureSelection {
+    /// The filter of the creatures a save keeps, as (area minimum, mode) for [`importance_filter_matches`]; none where the save
+    /// holds no creature list. A saved creature with no importance of its own passes.
+    pub saved: Option<(i32, i32)>,
+    /// The filter of the creatures the area's file adds (those with an importance: one without is not made); none where the file
+    /// is not read.
+    pub file: Option<(i32, i32)>,
+    /// The area's minimum importance afterwards (+0x23C, which a save writes as `AreaMinImportance`, 16020).
+    pub area_min: i32,
+}
+
+impl CreatureSelection {
+    /// The rule for an area loaded with the difficulty option `difficulty`; `saved` is the save's area, if the area comes from one:
+    /// the save's `AreaMinImportance` (none where the field is missing or unset). A new area (no save) reads its file with the area's
+    /// minimum; a save made with no minimum, or at -1, keeps every creature it holds and reads no file; one made at 1 keeps what the
+    /// area's minimum lets by and reads no file; one made at 0 (importance 0 only) keeps those, and where the difficulty is now one
+    /// that adds creatures (1) reads the file for the importance-1 creatures it lacks. Any other value keeps nothing and reads the
+    /// file as a new area does.
+    pub fn of(difficulty: i32, saved: Option<Option<i32>>) -> Self {
+        let min = i32::from(difficulty >= 2);
+        let new_area = Self {
+            saved: None,
+            file: Some((min, 0)),
+            area_min: min,
+        };
+        let Some(marker) = saved else { return new_area };
+        match marker {
+            None | Some(-1) => Self {
+                saved: Some((1, 0)),
+                file: None,
+                area_min: -1,
+            },
+            Some(1) => Self {
+                saved: Some((min, 0)),
+                file: None,
+                area_min: min,
+            },
+            Some(0) => Self {
+                saved: Some((0, 0)),
+                file: (min == 1).then_some((1, 1)),
+                area_min: min,
+            },
+            Some(_) => Self {
+                saved: Some((-1, -1)),
+                ..new_area
+            },
+        }
+    }
+
+    /// Whether a saved creature is kept (a creature with no importance field always is).
+    pub fn keeps_saved(&self, importance: Option<i32>) -> bool {
+        match (self.saved, importance) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some((min, mode)), Some(i)) => importance_filter_matches(i, min, mode),
+        }
+    }
+
+    /// Whether a creature of the area's file is made (one with no importance field is not).
+    pub fn makes_from_file(&self, importance: Option<i32>) -> bool {
+        match (self.file, importance) {
+            (Some((min, mode)), Some(i)) => importance_filter_matches(i, min, mode),
+            _ => false,
+        }
+    }
+}
+
 /// An area's team maps, one per object type: a team number to the objects on it (`CCArea::GetTeamMapForType` 0x006863C0,
 /// `AddObjectToTeam` 0x00687980, `RemoveObjectFromTeam` 0x00687A50). Team -1 is none and is never kept.
 #[derive(Default, Debug)]
@@ -173,7 +244,7 @@ impl DoorPairs {
     }
 }
 
-/// One of a world database's id pools (`WorldDatabase::TakeNextId` 0x004D5DC0; the pool is `IdPool`, saved by 0x004D64C0 and
+/// One of a world database's id pools (`WorldDatabase::TakeNextId` 0x004D5DC0; the pool is `IdPool`, saved by 0x004D5A20 (its fields declared by 0x004D64C0) and
 /// loaded by 0x004D5CD0): ids run from `base` up to `limit`; after the limit the pool has wrapped, and from then on each id is
 /// looked up and the next free one taken, none (-1) after a full circle.
 #[derive(Clone, Copy, Debug)]
@@ -216,6 +287,96 @@ impl IdPool {
             self.cursor = id;
         }
         Some(id)
+    }
+
+    /// An id asked for (`WorldDatabase::TakeId` 0x004D5E60): refused when the world already has an object under it (checked
+    /// while the id is not above the cursor or the pool has wrapped, the only times one can be there), else granted, the
+    /// cursor moved up to it when it is beyond.
+    pub fn take_id(&mut self, id: u32, exists: impl Fn(u32) -> bool) -> bool {
+        if (id <= self.cursor || self.wrapped) && exists(id) {
+            return false;
+        }
+        if self.cursor < id {
+            self.cursor = id;
+        }
+        true
+    }
+
+    /// A save's cursor put back (`IdPool::Load` 0x004D5CD0): kept only when it lies in the pool's range.
+    pub fn load(&mut self, saved: u32) {
+        if self.base <= saved && saved < self.limit {
+            self.cursor = saved;
+        }
+    }
+}
+
+/// The world database's three id pools (`WorldDatabase::CreateIdPools` 0x004D59A0: 1 to 0x3FFFFFFF, 0x40000000 to 0x7FFFFFFF and
+/// 0x80000000 to 0xFFFFFFFE), which an object takes its id from.
+#[derive(Clone, Copy, Debug)]
+pub struct WorldIds {
+    pools: [IdPool; 3],
+}
+
+impl Default for WorldIds {
+    fn default() -> Self {
+        Self {
+            pools: [
+                IdPool::new(1, 0x3FFF_FFFF),
+                IdPool::new(0x4000_0000, 0x7FFF_FFFF),
+                IdPool::new(0x8000_0000, 0xFFFF_FFFE),
+            ],
+        }
+    }
+}
+
+impl WorldIds {
+    /// The pool an id asked for belongs to (`WorldDatabase::AddObjectWithId` 0x004D6610): the first's range, else the third's,
+    /// else the second.
+    pub fn pool_of(&self, id: u32) -> usize {
+        let within = |p: &IdPool| p.base <= id && id <= p.limit;
+        if within(&self.pools[0]) {
+            0
+        } else if within(&self.pools[2]) {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// The id a new object is given (`AddObjectWithId`, `AddObject` 0x004D6760): the one asked for when its pool grants it
+    /// (`TakeId`), else the pool's next free one (`TakeNextId` 0x004D5DC0); an unasked one takes the first pool's next. `None`
+    /// when the pool is full (the exe's -1).
+    pub fn take(&mut self, asked: Option<u32>, exists: impl Fn(u32) -> bool) -> Option<u32> {
+        let pool = match asked {
+            Some(id) => {
+                let pool = self.pool_of(id);
+                if self.pools[pool].take_id(id, &exists) {
+                    return Some(id);
+                }
+                pool
+            }
+            None => 0,
+        };
+        self.pools[pool].take_next(exists)
+    }
+
+    /// An id that exists already, made known to its pool (what `take` does for one asked for, with the world's check left out).
+    pub fn reserve(&mut self, id: u32) {
+        let pool = self.pool_of(id);
+        self.pools[pool].take_id(id, |_| false);
+    }
+
+    /// A save's pool put back (`WorldDatabase::ReadFromSave` 0x004D5D00: the entry's pool number 0 to 2, its cursor
+    /// `IdPool::Load`); another pool number is ignored.
+    pub fn load(&mut self, pool: u32, saved: u32) {
+        if let Some(p) = self.pools.get_mut(pool as usize) {
+            p.load(saved);
+        }
+    }
+
+    /// The cursors a save writes (`WriteToSave` 0x004D5AD0, `IdPool::Save` 0x004D5A20): the pools in order 0, 1, 2.
+    pub fn cursors(&self) -> [u32; 3] {
+        self.pools.map(|p| p.cursor)
     }
 }
 
@@ -281,6 +442,29 @@ mod tests {
         assert!(!importance_filter_matches(2, 1, 0) && !importance_filter_matches(0, 0, 1));
     }
 
+    // The harder difficulties add the importance-1 creatures: a new area makes them only there, and a save made on an easier
+    // one gets them from the file on a harder one, without making the importance-0 ones twice.
+    #[test]
+    fn importance_one_creatures_are_the_harder_difficultys_and_a_save_never_doubles_the_rest() {
+        let normal = CreatureSelection::of(1, None);
+        let hard = CreatureSelection::of(2, None);
+        assert!(normal.makes_from_file(Some(0)) && !normal.makes_from_file(Some(1)));
+        assert!(hard.makes_from_file(Some(0)) && hard.makes_from_file(Some(1)));
+        assert!(!hard.makes_from_file(None), "a creature with no importance is not made");
+        // Saved on normal (0), loaded on hard: the saved ones are kept and only importance 1 comes from the file.
+        let up = CreatureSelection::of(2, Some(Some(0)));
+        assert!(up.keeps_saved(Some(0)) && !up.keeps_saved(Some(1)) && up.keeps_saved(None));
+        assert!(up.makes_from_file(Some(1)) && !up.makes_from_file(Some(0)));
+        // Saved on normal, loaded on normal: no file at all.
+        assert!(CreatureSelection::of(1, Some(Some(0))).file.is_none());
+        // Saved on hard (1), loaded on normal: the extras are dropped.
+        let down = CreatureSelection::of(1, Some(Some(1)));
+        assert!(down.keeps_saved(Some(0)) && !down.keeps_saved(Some(1)) && down.file.is_none());
+        // A save with no marker keeps everything and reads no file.
+        let old = CreatureSelection::of(1, Some(None));
+        assert!(old.keeps_saved(Some(1)) && old.file.is_none() && old.area_min == -1);
+    }
+
     #[test]
     fn team_left_empty_is_dropped_and_none_is_never_kept() {
         let mut t = TeamMaps::default();
@@ -315,5 +499,32 @@ mod tests {
         let free = p.take_next(|id| used.contains(&id)).unwrap();
         assert!(p.wrapped && !used.contains(&free));
         assert_eq!(p.take_next(|_| true), None);
+    }
+
+    // An id asked for is kept unless the world has it; then the pool's next takes its place. A save's cursor puts new ids after it.
+    #[test]
+    fn world_ids_grant_an_asked_id_else_the_next_free_and_resume_from_a_save() {
+        let mut ids = WorldIds::default();
+        let taken = std::cell::RefCell::new(vec![]);
+        let take = |ids: &mut WorldIds, asked| {
+            let id = ids.take(asked, |i| taken.borrow().contains(&i)).unwrap();
+            taken.borrow_mut().push(id);
+            id
+        };
+        assert_eq!(take(&mut ids, None), 1);
+        assert_eq!(take(&mut ids, Some(500)), 500);
+        assert_eq!(take(&mut ids, None), 501, "the cursor moved up to the id asked for");
+        assert_eq!(take(&mut ids, Some(500)), 502, "an id the world has is not given twice");
+        assert_eq!(take(&mut ids, Some(0x4000_0010)), 0x4000_0010);
+        assert_eq!(ids.pool_of(0x9000_0000), 2);
+        assert_eq!(ids.pool_of(0x4000_0000), 1);
+        ids.load(0, 9_000);
+        assert_eq!(take(&mut ids, None), 9_001);
+        ids.load(0, 0x4000_0000);
+        assert_eq!(
+            ids.cursors()[0],
+            9_001,
+            "a cursor outside the pool's range is not taken"
+        );
     }
 }

@@ -95,7 +95,9 @@ pub const LISTENER: i32 = 21;
 const ENGINE_EVENTS: i32 = 114;
 
 /// Whether an object has switched an event type off (`EnablevEvent`: the gate 0x00698490 over its
-/// disabled set, DAOLib dev/script_commands/events.md).
+/// disabled set, DAOLib dev/script_commands/events.md). The module's own is the same set at +0x178 (`CCModule::IsEventEnabled`
+/// 0x005FFE90: enabled when the type is not in it; `SetEventEnabled` 0x00601610, whose second argument is `bEnable`, inserts the
+/// type when it is 0 and erases it otherwise, as 0x00600E40 and 0x006010C0 do for the object's).
 pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
     world.get(object).is_some_and(|o| o.disabled_events.contains(&kind))
 }

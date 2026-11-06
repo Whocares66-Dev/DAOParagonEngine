@@ -13,7 +13,8 @@ pub fn is_current_area(current: Option<&str>, target: &str) -> bool {
     current.is_some_and(|a| a.eq_ignore_ascii_case(target))
 }
 
-/// The waypoint a request names among an area's, by tag: none for an empty tag or one no waypoint has. Then the point is the origin,
+/// The waypoint a request names among an area's, by tag, without case (`CCModule::GetWaypointIdByTag` 0x005FF890 over `GetObjectIdByTag`
+/// 0x005FF580: the first of the type with the tag in the module's tag index): none for an empty tag or one no waypoint has. Then the point is the origin,
 /// facing +y (0x006C7080, 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md,
 /// "An arrival at an empty or unknown waypoint"; #72), and the party is placed about it as about a waypoint (0x006C73C0).
 pub fn find_waypoint<'a, T: Copy>(waypoints: impl IntoIterator<Item = (&'a str, T)>, waypoint: &str) -> Option<T> {
