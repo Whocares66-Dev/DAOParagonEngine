@@ -4217,6 +4217,8 @@ struct Assembly {
     parameters: HashMap<String, daolib_sys::MorphParameters>,
     /// The items' own tints by the model they colour, in lower case (character.rs).
     item_tints: HashMap<String, [Vec4; 10]>,
+    /// The appearance slot an item's tint block is, by model, where it names one mesh (ApplyMaterialOverrides 0x00A5DEC0).
+    item_slots: HashMap<String, usize>,
     /// A weapon's heraldry texture, mml_tHeraldryMap on its materials (ApplyHeraldry 0x006A1290 -> 0x00A675D0).
     heraldry: Option<String>,
     /// The skin's tint (the template's `skin_tints` row), whose alpha slot every part's tint takes: its Character.mat
@@ -4475,7 +4477,16 @@ fn spawn_model_tree(
             materials.vanilla = Vanilla::Character(tinted.1);
             materials.enhanced = tinted.0;
         } else if let Vanilla::Character(made) = &materials.vanilla
-            && let item = assembly.item_tints.get(&file.to_ascii_lowercase())
+            && let item = assembly.item_tints.get(&file.to_ascii_lowercase()).filter(|_| {
+                // A tint block names one mesh (ApplyMaterialOverrides 0x00A5DEC0): the item's slot's, the chest's being the first
+                // of ArmorM1, RobeM1 and ClothesM1 the model has. A model with none of its candidates keeps the whole part's tint
+                // (inferred: the nodes' names in a part's file are unchecked for every item).
+                assembly.item_slots.get(&file.to_ascii_lowercase()).is_none_or(|slot| {
+                    let has = |n: &str| nodes.iter().any(|x| x.name.eq_ignore_ascii_case(n));
+                    paragon_core::animation::character::tinted_node(*slot, has)
+                        .is_none_or(|named| named.eq_ignore_ascii_case(&node.name))
+                })
+            })
             && let skin = if takes_morph_skin(&node.name) {
                 assembly.morph_skin.or(assembly.skin)
             } else {
@@ -6092,9 +6103,12 @@ fn spawn_creature(
         match parts {
             Ok(parts) => {
                 info!("{file}: {parts:?}");
-                for (model, tint) in &parts.tints {
+                for (model, tint, slot) in &parts.tints {
                     if let Ok(read) = install.read(tint).and_then(|b| convert::tint(&b)) {
                         assembly.item_tints.insert(model.to_ascii_lowercase(), read);
+                        if let Some(slot) = slot {
+                            assembly.item_slots.insert(model.to_ascii_lowercase(), *slot);
+                        }
                     }
                 }
                 appearance = parts.appearance;
@@ -6217,6 +6231,9 @@ fn spawn_creature(
             let file = crate::creature::character::lod_file(install, model, lod);
             if files.iter().any(|(f, _)| *f == file) || !lod_drawable(loader, &file) {
                 continue;
+            }
+            if let Some(slot) = assembly.item_slots.get(&model.to_ascii_lowercase()).copied() {
+                assembly.item_slots.insert(file.to_ascii_lowercase(), slot);
             }
             for tints in [&mut assembly.item_tints, &mut assembly.tints] {
                 if let Some(tint) = tints.get(&model.to_ascii_lowercase()).copied() {

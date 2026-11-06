@@ -32,8 +32,10 @@ pub struct CharacterParts {
     pub head_tints: Vec<String>,
     /// The body's and helmet's items' own tints by model: their material's row of materialtypes (lib-agent-2,
     /// from the exe: the item's MaterialType), its TintFile, or the item's tint override's where it has one. A weapon
-    /// carries its own ([`WeaponPart::tint`]).
-    pub tints: Vec<(String, String)>,
+    /// carries its own ([`WeaponPart::tint`]). The third is the appearance slot whose tint block it is (0 chest, 1 gloves, 2 boots,
+    /// 5 helmet), which names the one mesh of the model it tints (`paragon_core::animation::character::tinted_node`); none for
+    /// a whole body's.
+    pub tints: Vec<(String, String, Option<usize>)>,
     /// What could not be resolved, for the log.
     pub notes: Vec<String>,
 }
@@ -292,7 +294,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         if let Some(model) = &parts.skeleton
             && resolved.tints[5].to_ascii_lowercase().ends_with(".tnt")
         {
-            parts.tints.push((model.clone(), resolved.tints[5].clone()));
+            parts.tints.push((model.clone(), resolved.tints[5].clone(), None));
         }
     }
     // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in
@@ -308,17 +310,20 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     // The helmet takes its item's tint as a body part does (DAOLib #214; issue #102: a templar sentinel's helmet
     // drew white without it).
     let helmet = (!resolved.helmet.is_empty()).then_some((&resolved.helmet, &resolved.helmet_item));
-    for (name, item) in resolved
+    // Each item's slot: the body's are 0 to 2 in order (a chest clothing draws the chest alone), the helmet's 5 (BodyModels 0x0074B8D0).
+    for (slot, (name, item)) in resolved
         .body
         .iter()
         .zip(&resolved.body_items)
         .chain(helmet)
         .filter(|_| resolved.parts)
+        .enumerate()
+        .map(|(i, part)| (if i < resolved.body.len() { i } else { 5 }, part))
     {
         if let Some((material, tint_override)) = item
             && let (Some(found), Some(tint)) = (model_file(install, name), tint_of(*material, *tint_override))
         {
-            parts.tints.push((found, tint));
+            parts.tints.push((found, tint, Some(slot)));
         }
     }
     if resolved.parts {

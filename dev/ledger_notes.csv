@@ -4823,7 +4823,7 @@ gog,decision,note
 0x0080f780,replaced,"Animation::AnimationManager::FindAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
 0x0080f8b0,replaced,"Animation::AnimationManager::GetAnimation: the animation manager's name registry and clip cache: the creature's trees and clips are read through DAOLib (Anb, Clip) and held by creature/tree_set.rs and Bevy's asset handles, so no global registry is kept"
 0x0080f980,not-needed,AnimationManager::GetTree: a lookup in the manager's tree table; Paragon holds trees in the creature's tree set
-0x0080fc50,not-needed,"Animation::AnimationManager::CreateTreeFromXml: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read"
+0x0080fc50,not-needed,"Animation::AnimationManager::CreateTreeFromXml: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read; checked with ghilana 2026-11-05: the install holds no XML animation tree (its .xml resources are .mat, .sta, .ffx, .sub, .fnt, texture atlas lists and configs only)"
 0x0080fdf0,replaced,"Animation::AnimationManager::GetAnimationLength: a clip's length by name: daolib-sys Clip/Gad length (the .gad's AnimationAnimLength, creature/root_motion.rs GadTotals)"
 0x00810210,not-needed,Animation::AnimationManager::AnimationManager: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
 0x00810300,replaced,SetPaused: the game's pause is Bevy's virtual time pause (the animation systems run on it)
@@ -6669,7 +6669,7 @@ gog,decision,note
 0x00a5d9b0,replaced,The model's placement: the creature entity's Transform
 0x00a5da20,replaced,"AnimBase::Unload: unloads the creature's animation: stops the voice, resets the model's level list and the names: the creature entity is despawned (Drop)"
 0x00a5dd20,replaced,"AnimBase::RemoveAllTrees: removes every tree of the creature, last first, then the transition map: the creature's graph is dropped with its entity (creature/tree_set.rs)"
-0x00a5dec0,replaced,"AnimBase::ApplyMaterialOverrides: applies each tint block of an equipped item to the mesh it names ('<chest>' being the first of ArmorM1, RobeM1 and ClothesM1 the model has): creature/character.rs tints each part by its tint file and the item's override; a block naming one mesh of a part tints the whole part (a difference where a part has several meshes)"
+0x00a5dec0,replaced,"AnimBase::ApplyMaterialOverrides: applies each tint block of an equipped item to the one mesh it names ('<chest>' being the first of ArmorM1, RobeM1 and ClothesM1 the model has): matched, core animation/character.rs tinted_node picks the node and level.rs tints only it (a model with none of the slot's candidates keeps the whole part's tint, inferred)"
 0x00a5e090,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a5e150,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a5e670,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
@@ -6841,3 +6841,7 @@ gog,decision,note
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00a5f250,replaced,"AnimBase::FadeInTreeIfSilent: fades a tree to weight 1 when GetWeight of the node named like the tree is 0 or below, before a play; Paragon keeps no per-tree weight (the only writer that zeroes them is MovementAnimController::HardStop 0x00A6BE10) and every play weights its own clip (creature/clipset.rs), so a silenced tree cannot be left silent; whether a shipped tree has a node of its own name is unchecked (inferred)"
+0x00a61500,not-needed,"AnimBase::SetMeshes28: sets mesh +0x28 on the flagged (0x4000) meshes, or all when the model has flag 0x10000; reached only through SetFlaggedMeshValue, a virtual slot (+0x38 of the AnimBase vtables) with no caller in the exe (every CALL [reg+0x38] and MOV/CALL pair scanned in Ghidra)"
+0x00a61920,not-needed,"AnimBase::SetFlaggedMeshValue: forwards to SetMeshes28; slot 14 of the AnimBase vtables, never called in the exe"
+0x00a67180,not-needed,"AnimBaseWield::SetFlaggedMeshValue: SetMeshes28 on both weapon models, then the base; slot 14 of the AnimBaseWield vtables, never called in the exe"

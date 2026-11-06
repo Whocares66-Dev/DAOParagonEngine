@@ -21,6 +21,25 @@ pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
     inventory & bit != 0
 }
 
+/// The mesh nodes a model's chest slot is drawn by, in the order the exe tries them: `<chest>` is the first of these the model has
+/// (`s_chestNodeNames`, three 28-byte names; ApplyMaterialOverrides 0x00A5DEC0, RemoveEquipmentPart, MML 0x006B7400).
+pub const CHEST_NODES: [&str; 3] = ["ArmorM1", "RobeM1", "ClothesM1"];
+
+/// The mesh node an appearance slot's tint block names (CAppearance::EquipmentPartName 0x00748120's table 0xC36D18: 0 `<chest>`, 1
+/// GlovesM1, 2 BootsM1, 5 HelmetM1, 6 CloakM1), resolved against the model: a block names one mesh and ApplyMaterialOverrides
+/// (0x00A5DEC0) tints that mesh alone, the chest's being the first of [`CHEST_NODES`] the model has. `None` where the slot names no
+/// mesh or the model has none of its candidates (the exe tints nothing then).
+pub fn tinted_node(slot: usize, has_node: impl Fn(&str) -> bool) -> Option<&'static str> {
+    match slot {
+        0 => CHEST_NODES.into_iter().find(|n| has_node(n)),
+        1 => Some("GlovesM1").filter(|n| has_node(n)),
+        2 => Some("BootsM1").filter(|n| has_node(n)),
+        5 => Some("HelmetM1").filter(|n| has_node(n)),
+        6 => Some("CloakM1").filter(|n| has_node(n)),
+        _ => None,
+    }
+}
+
 /// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another.
 pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     let race = match race {
@@ -48,6 +67,18 @@ mod tests {
         assert!((0..10).all(|slot| cut_keeps(255, slot)));
         assert!(!cut_keeps(0xFD, 1) && !cut_keeps(0xFD, 2) && cut_keeps(0xFD, 0));
         assert!((0..10).all(|slot| cut_keeps(0, slot) == matches!(slot, 3 | 8 | 9)));
+    }
+
+    /// A chest block tints the first of ArmorM1, RobeM1 and ClothesM1 the model has, and a named piece only its own mesh.
+    #[test]
+    fn a_tint_block_names_one_mesh() {
+        let has = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
+        assert_eq!(tinted_node(0, has(&["RobeM1", "ClothesM1"])), Some("RobeM1"));
+        assert_eq!(tinted_node(0, has(&["ClothesM1", "ArmorM1"])), Some("ArmorM1"));
+        assert_eq!(tinted_node(0, has(&["GlovesM1"])), None);
+        assert_eq!(tinted_node(1, has(&["ArmorM1", "GlovesM1"])), Some("GlovesM1"));
+        assert_eq!(tinted_node(2, has(&["GlovesM1"])), None);
+        assert_eq!(tinted_node(3, has(&["GlovesM1"])), None);
     }
 
     /// The preset is the race's letter and the gender's, empty before a race is chosen.
