@@ -5,12 +5,15 @@ The script decides everything an agent would cut short: what exists (Ghidra's ca
 sites), which callees are plumbing (by name) or trivial (by size), what an indirect call reaches (it reads the vtable
 slots the agent names), what Paragon code may do the work (it greps the snapshot), whether an answer is complete, and
 what an inference waits for (it queues the function and asks again with its audit attached). The agent only reads one
-function and fills a fixed JSON answer (schema.json). By default two blind readings are taken and diffed; each reader
-is sent the other's disagreements once, and a node whose readings stay apart fails. State lives in <run>/state.json,
+function and fills a fixed JSON answer (schema.json). With --readings auto one reading is taken and the script
+decides whether a second blind one is (it is when the function is over the opus threshold, has an indirect call site,
+was read as equivalent or not-needed, or lies under a --critical root; never for a small straight-line one); two
+readings are diffed, each reader is sent the other's disagreements once, and a node whose readings stay apart fails. State lives in <run>/state.json,
 so a stopped run resumes.
 
-    python chain.py new    <run> <addr> [<addr>...] [--purpose port|triage] [--stop Rendering,...] [--paragon <commit>]
-    python chain.py run    <run> [--workers 3] [--limit N] [--retries 3] [--readings N] [--model sonnet]
+    python chain.py new    <run> <addr> [<addr>...] [--purpose port|triage] [--readings auto|1|2] [--critical <addr>,...]
+                                 [--stop Rendering,...] [--paragon <commit>]
+    python chain.py run    <run> [--workers 3] [--limit N] [--retries 3] [--readings auto|1|2] [--model sonnet]
                                  [--big-model opus] [--opus-over 150] [--max-turns 80]
     python chain.py status <run>
     python chain.py report <run>            # <run>/report.md
@@ -18,6 +21,7 @@ so a stopped run resumes.
     python chain.py fields <run>            # <run>/fields.md, every field by (object, offset): names, readers, writers
     python chain.py ledger <run>            # <run>/audited.csv, each function's audit for tools/coverage.py
     python chain.py verify <run> <patch> [--note <file>] [--tree <worktree>] [--no-tests]
+    python chain.py diffaudit <run> <audit.md>   # <run>/diffaudit-<name>.md: the run's differences against a hand audit's
     python chain.py rerun  <run> --paragon <commit> [--out <run2>] [run's options]
 
 Paragon is read from a read-only snapshot (git archive) of crates/, native/ and the ledger at a commit, with DAOLib's
@@ -63,6 +67,8 @@ DEFAULT_STOP = "Rendering,Online,Network,Video,Tools,Compiler"
 TERMINAL = ("done", "failed", "stopped")
 MAX_REASKS = 2  # how many times a node may wait for the functions its inferences name
 CODE_CUT = 60000
+# --readings auto: a function the script judges small and straight-line is never read twice.
+SMALL_INSTRUCTIONS = 40
 
 LAZY = re.compile(r"\b(did ?n[o']t|not (read|descend|dump|decompil|follow|check|look|open|resolv)\w*|was not (read|examined)|"
                   r"no time|out of scope|beyond (the )?scope|for brevity|skipp(ed|ing))\b", re.I)
@@ -612,6 +618,38 @@ def merge(a, b, facts):
 
 # ---------------------------------------------------------------- one node
 
+def under_critical(nodes, k, critical):
+    """The play-critical root k's ancestry reaches, or None: a node is under a root when it is one, or a parent is."""
+    seen, todo = set(), [k]
+    while todo:
+        x = todo.pop()
+        if x in seen or x not in nodes:
+            continue
+        seen.add(x)
+        if x in critical:
+            return x
+        todo += [v["parent"] for v in nodes[x].get("via") or []]
+    return None
+
+
+def double_reasons(facts, first, nodes, addr, critical, opus_over):
+    """Why a second blind reading is taken under --readings auto (empty: it is not), from the facts and the first
+    reading's verdict. A small straight-line function (no conditional branch, no indirect site) never gets one."""
+    if facts["instructions"] <= SMALL_INSTRUCTIONS and not facts["branches"] and not facts["indirect"]:
+        return []
+    why = []
+    if facts["instructions"] > opus_over:
+        why.append("%d instructions, over %d" % (facts["instructions"], opus_over))
+    if facts["indirect"]:
+        why.append("%d indirect call site(s)" % len(facts["indirect"]))
+    if first["verdict"] in ("equivalent", "not-needed"):
+        why.append("first reading says %s" % first["verdict"])
+    root = under_critical(nodes, addr, critical)
+    if root:
+        why.append("under the play-critical root %s" % root)
+    return why
+
+
 def answers_path(state, addr):
     d = os.path.join(CACHE, "answers", "%s-%s" % (state["commit"][:12], (state.get("daolib_commit") or "none")[:12]))
     os.makedirs(d, exist_ok=True)
@@ -641,7 +679,10 @@ def work(run, addr, opts):
     with LOCK:
         state = load(run)
         node = json.loads(json.dumps(state["nodes"][addr]))
-    snap, n = state["snapshot"], state.get("readings", 2) if opts["readings"] is None else opts["readings"]
+    snap = state["snapshot"]
+    mode = state.get("readings", "auto") if opts["readings"] is None else opts["readings"]
+    n = 2 if mode == "auto" else mode  # auto asks for the first reading and decides on the second after it
+    critical = set(state.get("critical") or [])
     facts = exe().facts(addr)
     if facts is None:
         return finish(run, addr, status="failed", error=["no function at this address in Ghidra"])
@@ -650,9 +691,16 @@ def work(run, addr, opts):
     if os.path.isfile(cache) and not node.get("context"):
         with open(cache, encoding="utf-8") as f:
             hit = json.load(f)
-        if hit["readings"] >= n:
+        hit_why = hit.get("double_read")
+        if mode == "auto":
+            hit_why = double_reasons(facts, hit["readings_answers"][0], state["nodes"], addr, critical, opts["opus_over"])
+            usable = hit["readings"] >= 2 or not hit_why
+        else:
+            usable = hit["readings"] >= n
+        if usable:
             return finish(run, addr, status="done", name=facts["name"], answer=hit["answer"], readings=hit["readings_answers"],
-                          targets=hit["targets"], unresolved=hit["unresolved"], cached=True, facts=facts)
+                          targets=hit["targets"], unresolved=hit["unresolved"], cached=True, facts=facts,
+                          double_read=hit_why if hit["readings"] >= 2 else [])
     cls = facts["name"].rsplit("::", 1)[0] if "::" in facts["name"] else None
     info = {"snap": snap, "readings": n, "ledger": ledger(snap).get(addr), "via": node.get("via", []),
             "candidates": candidates(snap, addr, facts["name"]), "context": node.get("context"),
@@ -661,8 +709,17 @@ def work(run, addr, opts):
     drafts = node.get("drafts") or [None] * n
     start = ["\nYour earlier answer, to be revised with the audits above:\n" + json.dumps(d, indent=1)[:40000] + "\n" if d else ""
              for d in drafts] + [""] * n
-    with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
-        rs = list(pool.map(lambda k: reading(addr, facts, info, opts, start[k]), range(n)))
+    why = [] if mode != 2 else ["--readings 2"]
+    if mode == "auto":
+        rs = [reading(addr, facts, info, opts, start[0])]
+        if not rs[0]["errors"]:
+            why = double_reasons(facts, rs[0]["answer"], state["nodes"], addr, critical, opts["opus_over"])
+            if why:
+                rs.append(reading(addr, facts, info, opts, start[1]))
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=n) as pool:
+            rs = list(pool.map(lambda k: reading(addr, facts, info, opts, start[k]), range(n)))
+    n = len(rs)
     cost = sum(r["cost"] for r in rs)
     attempts = [r["attempts"] for r in rs]
     retried = any(r["retried_with_answer"] for r in rs)
@@ -672,7 +729,7 @@ def work(run, addr, opts):
     waits = sorted({w for r in rs for w in r["derived"]["waits"]} - set(info.get("context") or {}) - {addr})
     if waits and node.get("reasks", 0) < MAX_REASKS:
         return finish(run, addr, status="pending", name=facts["name"], waits_on=waits, drafts=[r["answer"] for r in rs],
-                      cost=cost, attempts=attempts, model=info["model"], retried=retried, facts=facts)
+                      cost=cost, attempts=attempts, model=info["model"], retried=retried, facts=facts, double_read=why)
     rec = None
     if n == 2:
         dis = disagreements((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]))
@@ -706,11 +763,11 @@ def work(run, addr, opts):
     unresolved = list({u["site"]: u for r in rs for u in r["derived"]["unresolved"] if u["site"] not in resolved}.values())
     with open(cache + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"readings": n, "answer": answer, "readings_answers": [r["answer"] for r in rs], "targets": targets,
-                   "unresolved": unresolved}, f)
+                   "unresolved": unresolved, "double_read": why if n == 2 else []}, f)
     os.replace(cache + ".tmp", cache)
     return finish(run, addr, status="done", name=facts["name"], answer=answer, readings=[r["answer"] for r in rs],
                   targets=targets, unresolved=unresolved, cost=cost, attempts=attempts, reconcile=rec, model=info["model"],
-                  retried=retried, facts=facts)
+                  retried=retried, facts=facts, double_read=why if n == 2 else [])
 
 
 def add_child(state, child, parent, when, forced=False):
@@ -781,7 +838,8 @@ def break_cycle(state):
 
 
 def opts_of(a):
-    return {"readings": a.readings, "retries": a.retries, "model": a.model, "big_model": a.big_model,
+    readings = None if a.readings is None else a.readings if a.readings == "auto" else int(a.readings)
+    return {"readings": readings, "retries": a.retries, "model": a.model, "big_model": a.big_model,
             "opus_over": a.opus_over, "max_turns": a.max_turns}
 
 
@@ -846,6 +904,7 @@ def cmd_status(a):
     state = load(a.run)
     c = counts(state)
     c["cost_usd"] = round(sum(v.get("cost_total", 0.0) for v in state["nodes"].values()), 2)
+    c["double_read"] = sum(1 for v in state["nodes"].values() if v["status"] == "done" and len(v.get("readings") or []) >= 2)
     print(json.dumps(c))
 
 
@@ -870,8 +929,10 @@ def cmd_new(a):
     os.makedirs(a.run, exist_ok=True)
     commit, dl = resolve_commit(a.paragon), daolib_head()
     snap = snapshot(a.run, commit, dl)
-    readings = {"port": 2, "triage": 1}[a.purpose]
+    readings = {"port": 2, "triage": 1}[a.purpose] if a.readings is None else (
+        a.readings if a.readings == "auto" else int(a.readings))
     state = {"commit": commit, "daolib_commit": dl, "snapshot": snap, "purpose": a.purpose, "readings": readings,
+             "critical": [hexaddr(x) for x in a.critical.split(",") if x.strip()],
              "stop": [s for s in a.stop.split(",") if s], "roots": [hexaddr(x) for x in a.roots], "nodes": {}}
     for r in state["roots"]:
         state["nodes"][r] = {"status": "queued", "depth": 0, "via": [], "attempts": []}
@@ -892,7 +953,7 @@ def cmd_rerun(a):
         nodes = {k: {"status": "queued", "depth": v["depth"], "via": v.get("via", []), "attempts": []}
                  for k, v in old["nodes"].items() if v["status"] == "done"}
         save(out, {"commit": commit, "daolib_commit": dl, "snapshot": snap, "purpose": old.get("purpose", "port"),
-                   "readings": old.get("readings", 2), "stop": old["stop"], "roots": old["roots"], "nodes": nodes,
+                   "readings": old.get("readings", 2), "critical": old.get("critical", []), "stop": old["stop"], "roots": old["roots"], "nodes": nodes,
                    "no_expand": True, "previous": os.path.abspath(a.run)})
         print("rerun", out, "at", commit[:10], len(nodes), "functions")
     a.run = out
@@ -941,16 +1002,36 @@ def compare_runs(prev, cur):
     return rows
 
 
+def reading_summary(nodes):
+    """The share of the finished functions that were read twice, why, and what each kind cost."""
+    done = [v for v in nodes.values() if v["status"] == "done"]
+    two = [v for v in done if len(v.get("readings") or []) >= 2]
+    one = [v for v in done if len(v.get("readings") or []) < 2]
+    why = {}
+    for v in two:
+        for w in v.get("double_read") or ["(not recorded)"]:
+            w = re.sub(r"\d+ instructions, over \d+", "over the opus threshold", re.sub(r"root 0x\w+", "root", w))
+            w = re.sub(r"\d+ indirect call site\(s\)", "an indirect call site", w)
+            why[w] = why.get(w, 0) + 1
+    cost = lambda vs: sum(v.get("cost_total", 0.0) for v in vs)  # noqa: E731
+    return ("Readings: %d of %d done functions read twice (%.0f%%), $%.2f (%s per function); %d read once, $%.2f (%s per function). "
+            "Why twice: %s." % (len(two), len(done), 100.0 * len(two) / len(done) if done else 0, cost(two),
+                                "$%.2f" % (cost(two) / len(two)) if two else "-", len(one), cost(one),
+                                "$%.2f" % (cost(one) / len(one)) if one else "-",
+                                ", ".join("%s %d" % kv for kv in sorted(why.items())) or "-"))
+
+
 def cmd_report(a):
     state = load(a.run)
     nodes = state["nodes"]
     led = ledger(state["snapshot"])
     c = counts(state)
     cost = sum(v.get("cost_total", 0.0) for v in nodes.values())
-    out = ["# chain report: roots %s, Paragon %s, DAOLib %s, %s (%d readings)" % (
+    out = ["# chain report: roots %s, Paragon %s, DAOLib %s, %s (%s readings)" % (
         ", ".join(state["roots"]), state["commit"][:10], (state.get("daolib_commit") or "none")[:10],
         state.get("purpose", "port"), state.get("readings", 2)), "",
-        "Coverage: " + ", ".join("%s %d" % kv for kv in sorted(c.items())) + "; agents' cost $%.2f" % cost, ""]
+        "Coverage: " + ", ".join("%s %d" % kv for kv in sorted(c.items())) + "; agents' cost $%.2f" % cost, "",
+        reading_summary(nodes), ""]
     done = [(k, v) for k, v in sorted(nodes.items()) if v["status"] == "done"]
     if state.get("previous"):
         prev = load(state["previous"])
@@ -1076,6 +1157,9 @@ def cmd_spec(a):
         for r in sorted(roots_of(nodes, k)):
             if r in orders:
                 o += ["", orders[r].rstrip()]
+        # The code itself, from the facts: the porter works from it as the second reading, not from the summary alone.
+        o += ["", "## Decompile (Ghidra; the disassembly wins where they disagree)", "", "```c", facts["decompile"].rstrip(), "```",
+              "", "## Disassembly", "", "```", facts["disassembly"].rstrip(), "```"]
         with open(os.path.join(d, "%s.md" % k), "w", encoding="utf-8") as f:
             f.write("\n".join(o) + "\n")
         n += 1
@@ -1198,6 +1282,102 @@ def cmd_verify(a):
     sys.exit(1 if bad or untested else 0)
 
 
+def audit_rows(path):
+    """The hand audit's difference rows: every row of a table with a 'differs' column (or a 'same?' column, the rows
+    marked no), as {id, line, text, addrs}. addrs are the exe addresses cited in the row's vanilla column (the
+    'Vanilla' or 'step' one), else anywhere in the row."""
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    rows, head = [], None
+    for n, line in enumerate(lines, 1):
+        if not line.lstrip().startswith("|"):
+            head = None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if head is None:
+            head = cells if any(re.search(r"differs|same\?", c, re.I) for c in cells) else False
+            continue
+        if not head or all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
+            continue
+        if len(cells) != len(head):
+            continue
+        same = [c for h, c in zip(head, cells) if re.search(r"same\?", h, re.I)]
+        if same and not re.match(r"\W*no\b", same[0], re.I):
+            continue
+        differs = [c for h, c in zip(head, cells) if re.search(r"differs", h, re.I)]
+        if differs and re.match(r"\W*(same\b|—|-+\W*$)", differs[0], re.I):
+            continue  # a row the audit itself found no difference in
+        van = [c for h, c in zip(head, cells) if re.search(r"vanilla|step|exe", h, re.I)]
+        addrs = {int(a, 16) for a in ADDR8.findall(van[0])} if van else set()
+        addrs = addrs or {int(a, 16) for a in ADDR8.findall(line)}
+        first = cells[0] if re.fullmatch(r"[\w.]{1,4}", cells[0]) else ""
+        rows.append({"id": first or "row@%d" % n, "line": n, "text": " / ".join(cells[:3])[:200], "addrs": addrs})
+    return rows
+
+
+def cmd_diffaudit(a):
+    """A run's differences against a hand audit's table, mechanically: by function (the exe address ranges Ghidra gives
+    each function the run read, and the addresses each audit row cites). No agent calls."""
+    state = load(a.run)
+    nodes = state["nodes"]
+    ranges = {}
+    for k, v in nodes.items():
+        facts = exe().facts(k) if v["status"] in ("done", "failed") else None
+        if facts:
+            ranges[k] = [(int(lo, 16), int(hi, 16)) for lo, hi in facts["ranges"]]
+    where = lambda x: next((k for k, rs in ranges.items() if any(lo <= x <= hi for lo, hi in rs)), None)  # noqa: E731
+    items = {}  # function -> what the run found there
+    for k, v in nodes.items():
+        if v["status"] != "done":
+            continue
+        ans = v["answer"]
+        # (an older run's differences have no vanilla_address or what: the address is the first one its text cites)
+        found = ["%s %s (%s)" % (i, (d.get("what") or d.get("vanilla", ""))[:110],
+                                 d.get("vanilla_address") or (ADDR8.findall(d.get("vanilla", "")) or ["?"])[0])
+                 for i, d in diff_ids(k, ans)]
+        if ans["verdict"] == "missing":
+            found.append("%s missing: %s" % (k, ans["summary"][:110]))
+        if found:
+            items[k] = found
+    rows = audit_rows(a.audit)
+    both, audit_only, matched = [], [], set()
+    for r in rows:
+        fns = sorted({where(x) for x in r["addrs"]} - {None})
+        hit = [f for f in fns if f in items]
+        matched.update(hit)
+        if hit:
+            both.append((r, hit))
+        elif fns:
+            verdicts = sorted({nodes[f]["answer"]["verdict"] for f in fns if nodes[f]["status"] == "done"})
+            audit_only.append((r, "the run read %s and found no difference there (%s)" % (
+                ", ".join("%s %s" % (f, nodes[f].get("name")) for f in fns), ", ".join(verdicts) or "failed")))
+        elif r["addrs"]:
+            audit_only.append((r, "the run has no finished function holding %s" % ", ".join("0x%08X" % x for x in sorted(r["addrs"]))))
+        else:
+            audit_only.append((r, "the row cites no exe address"))
+    run_only = [(k, items[k]) for k in sorted(items) if k not in matched]
+    name = os.path.splitext(os.path.basename(a.audit))[0]
+    done = sum(1 for v in nodes.values() if v["status"] == "done")
+    o = ["# diffaudit: %s against %s" % (os.path.basename(a.run.rstrip("\\/")), os.path.basename(a.audit)), "",
+         "Run: roots %s, Paragon %s, %d functions done, %d with differences. Audit: %d difference rows. Matched by function: "
+         "a row's vanilla addresses fall in the function's body. Each one-sided item is a flag." % (
+             ", ".join(state["roots"]), state["commit"][:10], done, len(items), len(rows)), "",
+         "In both: %d audit rows, %d functions. In the audit only: %d rows. In the run only: %d functions." % (
+             len(both), len(matched), len(audit_only), len(run_only)), "", "## In both", ""]
+    for r, hit in both:
+        o.append("- audit %s (line %d) %s" % (r["id"], r["line"], r["text"]))
+        for f in hit:
+            o.append("  - run %s %s: %s" % (f, nodes[f].get("name"), "; ".join(items[f])))
+    o += ["", "## In the audit, not the run (%d)" % len(audit_only), ""]
+    o += ["- FLAG audit %s (line %d) %s: %s" % (r["id"], r["line"], r["text"], why) for r, why in audit_only]
+    o += ["", "## In the run, not the audit (%d)" % len(run_only), ""]
+    o += ["- FLAG run %s %s: %s" % (k, nodes[k].get("name"), "; ".join(f)) for k, f in run_only]
+    path = os.path.join(a.run, "diffaudit-%s.md" % name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(o) + "\n")
+    print(path, "both %d, audit only %d, run only %d" % (len(both), len(audit_only), len(run_only)))
+
+
 def run_args(r):
     r.add_argument("--workers", type=int, default=3)
     r.add_argument("--model", default="sonnet")
@@ -1205,7 +1385,7 @@ def run_args(r):
     r.add_argument("--opus-over", type=int, default=150, help="instructions above which a function goes to --big-model")
     r.add_argument("--limit", type=int)
     r.add_argument("--retries", type=int, default=3)
-    r.add_argument("--readings", type=int, choices=(1, 2), help="override the run's purpose (port 2, triage 1)")
+    r.add_argument("--readings", choices=("1", "2", "auto"), help="override the run's (port: auto, triage: 1)")
     r.add_argument("--max-turns", type=int, default=80)
     r.add_argument("--retry-failed", action="store_true", help="ask the failed nodes again")
 
@@ -1219,7 +1399,9 @@ def main():
     n.add_argument("roots", nargs="+")
     n.add_argument("--stop", default=DEFAULT_STOP, help="subsystems not descended into (comma-separated)")
     n.add_argument("--paragon", default="origin/master")
-    n.add_argument("--purpose", choices=("port", "triage"), default="port", help="port: two readings; triage: one")
+    n.add_argument("--purpose", choices=("port", "triage"), default="port", help="port: two readings (the user's rule of 2026-10-31); triage: one reading")
+    n.add_argument("--readings", choices=("1", "2", "auto"), help="the run's readings (default: port 2, triage 1; auto only with the user's go-ahead)")
+    n.add_argument("--critical", default="", help="play-critical root addresses, comma-separated: every function under one is read twice")
     r = sp.add_parser("run")
     r.add_argument("run")
     run_args(r)
@@ -1233,6 +1415,9 @@ def main():
     s = sp.add_parser("spec")
     s.add_argument("run")
     s.add_argument("--root-order", action="store_true", help="include spec/order-<root>.md (a stub, written once) in each spec")
+    da = sp.add_parser("diffaudit")
+    da.add_argument("run")
+    da.add_argument("audit", help="a hand audit's markdown: its difference tables cite exe addresses (0x00XXXXXX)")
     v = sp.add_parser("verify")
     v.add_argument("run")
     v.add_argument("patch")
@@ -1241,7 +1426,7 @@ def main():
     v.add_argument("--no-tests", action="store_true")
     a = ap.parse_args()
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
-     "fields": cmd_fields, "ledger": cmd_ledger, "verify": cmd_verify}[a.cmd](a)
+     "fields": cmd_fields, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit}[a.cmd](a)
 
 
 if __name__ == "__main__":

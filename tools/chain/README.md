@@ -18,23 +18,34 @@ What the agent answers (`schema.json`), and what is sent back (with its previous
 - the verdict: `equivalent` (every observable the same), `different` (a condition, value, order or timing that would be seen), `missing`, `not-needed`, `daolib` (a hand-off to DAOLib core: core's file:line or what it lacks) or `shader` (a draw call: the shader family and pass, judged against elgara-agent's decompiled listing, not here);
 - each difference names its observable and the instruction in this function; "no fix needed" is not a difference. "Not needed, no caller" is refused when Ghidra lists callers. The prompt carries the function's ledger row and note; the report flags a verdict the ledger disagrees with.
 
-**Two blind readings** per function with `new --purpose port` (the default), whatever the verdict: equivalents are read twice too. The script diffs them by branch (operator and operands), field (offset and access), indirect targets and verdict; each reader is sent the other's disagreements once, and a node whose readings still differ fails. `--purpose triage` (or `run --readings 1`) takes one reading.
+**Readings: `--readings auto`** (opt-in; `new --purpose port` defaults to two readings, the user's rule of 2026-10-31, and `1` and `2` force one or two on `new` or `run`). The first reading runs; then the script decides whether a second, blind one is taken. It is when any of these holds:
+- the function has more instructions than `--opus-over` (150);
+- it has an indirect call site;
+- the first reading's verdict is `equivalent` or `not-needed` (the verdicts a lazy reader reaches);
+- it lies under a play-critical root given to `new` as `--critical <addr>,...` (stored in the state; under means the node's ancestry through `via` reaches that root, or it is one).
+
+Never for a function the script judges small and straight-line (at most 40 instructions, no conditional branch or switch, no indirect site). Each node records why it was double-read (`double_read` in state.json), and the report's second paragraph gives the double-read share, the reasons and the cost per function of each kind. Two readings are diffed by branch (operator and operands), field (offset and access), indirect targets and verdict; each reader is sent the other's disagreements once, and a node whose readings still differ fails. `--purpose triage` takes one reading.
+
+Using it bends the user's two-readings rule of 2026-10-31, so it needs the user's go-ahead; it exists on cost grounds: about $2 a function with two readings, about $0.55 with one, about $1.1 with auto, as the parity plan records.
 
 Facts are cached by address and answers by (address, Paragon commit, DAOLib commit), outside any run (`$CHAIN_CACHE`, else `%LOCALAPPDATA%\paragon-chain`), so a function shared by chains is read once per commit. State is in `<run>/state.json`: a stopped run resumes, its `running` nodes asked again.
 
 ```
-python tools/chain/chain.py new    <run> <addr> [<addr>...] [--purpose port|triage] [--stop Rendering,...] [--paragon origin/master]
-python tools/chain/chain.py run    <run> [--workers 3] [--limit N] [--retries 3] [--readings 1|2] [--model sonnet] [--big-model opus] [--opus-over 150] [--max-turns 80] [--retry-failed]
+python tools/chain/chain.py new    <run> <addr> [<addr>...] [--purpose port|triage] [--readings auto|1|2] [--critical <addr>,...] [--stop Rendering,...] [--paragon origin/master]
+python tools/chain/chain.py run    <run> [--workers 3] [--limit N] [--retries 3] [--readings auto|1|2] [--model sonnet] [--big-model opus] [--opus-over 150] [--max-turns 80] [--retry-failed]
 python tools/chain/chain.py status <run>
 python tools/chain/chain.py report <run>     # report.md: differences by id, missing, hand-offs (DAOLib, shaders), ledger disagreements, inferences, unresolved sites, stopped, pending, failed
 python tools/chain/chain.py spec   <run> [--root-order]   # spec/<addr>.md per function, the porter's brief; --root-order adds spec/order-<root>.md (a stub, written once) to each
 python tools/chain/chain.py fields <run>     # fields.md: every field by (object, offset), its names, readers and writers; disagreeing names flagged
 python tools/chain/chain.py ledger <run>     # audited.csv: gog, id, name, audited-<verdict>, run, commit, DAOLib commit, readings, differences
 python tools/chain/chain.py verify <run> <patch> [--note <file>] [--tree <worktree>] [--no-tests]
+python tools/chain/chain.py diffaudit <run> <audit.md>   # <run>/diffaudit-<name>.md: the run's differences against a hand audit's table, no agent calls
 python tools/chain/chain.py rerun  <run> --paragon <commit> [--out <run2>] [run's options]
 ```
 
-- **verify:** each difference (`<addr>#<n>`) is ported when its instruction's address is on an added line, or left when the porter's note has a line `<id>: why`. Only the function's address is WEAK and fails. For each function the patch ports, every branch must be cited by address in test code (the patch's, and with `--tree` the tree's): the spec's branch table is the test list.
+- **verify:** each difference (`<addr>#<n>`) is ported when its instruction's address is on an added line, or left when the porter's note has a line `<id>: why`. Only the function's address is WEAK and fails. For each function the patch ports, every branch must be cited by address in test code (the patch's, and with `--tree` the tree's): the spec's branch table is the test list. `verify` exits 1 and names the branches when a port's tests do not cite every one (checked in `cmd_verify`: `untested` fails the run unless `--no-tests`).
+- **diffaudit:** compares a run's differences with a hand audit's table (`scratch-tools/audit/*.md`), mechanically and with no agent call. The audit's rows are those of a table with a "differs" column (or "same?" column, the rows marked no); the addresses a row cites in its vanilla column (else anywhere in the row) are matched by function against the address ranges Ghidra gives each function the run read. Output `<run>/diffaudit-<audit's name>.md`: in both (an audit row with the run's differences in the function), in the audit and not the run, in the run and not the audit. Each one-sided item is a flag: the audit row says whether the run read the function and found nothing, or has no finished function there; the run item is a function with differences or a `missing` verdict that no audit row cites.
+- **spec:** each spec carries the function's decompile and disassembly from the facts (after its branch table, fields, callees and differences), so the porter works from the code as the second reading, not from the summary alone.
 - **rerun:** the same functions at another commit (answers cached for that commit are reused), then the report diffs it with the first run: by function the verdict before and after, by instruction the differences that stayed, are new or are gone. Any that stayed or is new is the port's failure.
 - **audited.csv for tools/coverage.py:** coverage.py does not read it yet. The hook is a reader of `<run>/audited.csv` files (gog in lower case, the ledger's form) that lets `audited-equivalent` mark a function ported-and-audited and `audited-different` keep it open, with the run and commit as the evidence.
 
