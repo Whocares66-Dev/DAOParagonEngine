@@ -19,6 +19,7 @@ pub(crate) mod death;
 pub(crate) mod functions;
 mod hand_items;
 pub(crate) mod manager;
+mod property_vfx;
 
 pub mod holder;
 pub(crate) mod projectiles;
@@ -102,6 +103,8 @@ const VALUE_MODIFIER: i32 = 4;
 /// makes an unknown duration type, and the kinds (with DEATH) the removals leave be.
 const DURATION_PERMANENT: i32 = 3;
 pub(crate) const DURATION_EQUIPPED: i32 = 4;
+/// The `itemprps` id an item holds as its shown property visual when it has none (`CCItem::InitDefaults` 0x00752E90).
+pub(crate) const NO_PROPERTY_VFX: i32 = 200_000;
 /// An effect of what the object is: a creature's crust effect, creature_core's on spawn.
 pub const DURATION_INNATE: i32 = 5;
 
@@ -255,7 +258,8 @@ pub fn apply_visual_effect(
 }
 
 /// Takes off an object's visual effects of a row and ability: a use's end takes its conjure
-/// effect with it, interrupted or not (0x00746BA0).
+/// effect with it, interrupted or not (0x00746BA0, whose matchers are the effect type, the ability and `EffectMatcher::VfxIs`
+/// 0x00742D10: the effect's integer 0 is the row).
 pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i32, ability: i32) {
     functions.remove_effects_where(target, |e| {
         e.kind == TYPE_VISUAL_EFFECT && e.ability == ability && e.ints.first() == Some(&row)

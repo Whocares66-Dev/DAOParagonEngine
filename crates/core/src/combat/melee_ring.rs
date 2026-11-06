@@ -96,6 +96,16 @@ const MOST_OFFSET: f32 = 0.5;
 /// both 1 (0x00C111D0, 0x00C111CC), and its loops run to it inclusive, so two places outward from each end.
 const MARGIN: i32 = 2;
 
+/// The least a ring's radius is before the 0.1 `BuildPlaces` adds (`MeleeRing::ClampRadius` 0x007CACE0, the float 1e-6 at 0x00B23120): a
+/// guard the table's rows never reach (`MeleeRing::ValidateCountIndex` 0x007CAD00 leaves the places' count index at 0, the 40 of 0x00B230F8,
+/// whatever it held).
+const MIN_RADIUS: f32 = 1e-6;
+
+/// A ring's stored radius from its space: clamped (`ClampRadius`), then the 0.1 (`BuildPlaces` 0x007CB400).
+fn ring_radius(space: f32) -> f32 {
+    (space + MELEE_REACH).max(MIN_RADIUS) + (RING_EXTRA - MELEE_REACH)
+}
+
 /// A place's body distance when none stands on it (the float 65505.0 the exe's places start with).
 const NO_BODY: f32 = 65505.0;
 
@@ -304,7 +314,7 @@ pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
                     anchor[1] + forward[1] * data.offset,
                     anchor[2],
                 ],
-                radius: data.space + RING_EXTRA,
+                radius: ring_radius(data.space),
                 data,
             }
         })
@@ -831,32 +841,41 @@ pub fn sweep(world: &mut World) {
     }
 }
 
-/// `GetCreaturesInMeleeRing` (0x006712f0): the creatures holding places on `owner`'s ring `ring` whose
-/// places lie from `start` to `end` degrees **from the owner's facing** (read: the handler adds the
-/// signed angle between the owner's forward vector and +Y, `ForScript_GetAngleBetweenObjects`, to both
-/// ends before asking the ring; so the appearance's `AttackFL` 290 +- 45 is the ogre's front left),
-/// the angles clockwise like the places' bearings (read: 0x004D4CC0's sign, clockwise; dev/TURN_BASED.md); both equal, or 360 or
-/// more apart, is all of the ring. The hostile ones only where asked.
+/// `GetCreaturesInMeleeRing` (0x006712f0): the bodies standing on `owner`'s ring `ring` from `start` to `end` degrees **from the
+/// owner's facing** (the handler adds the signed angle between the owner's forward vector and +Y to both ends, then asks
+/// `MeleeRings::GetBodiesInArc` 0x007CC6E0, which answers nothing for a ring that does not exist). `MeleeRing::GetBodiesInArc`
+/// (0x007CC4F0) wraps both ends to [0, 360) (`WrapAngle` 0x007CAD20), takes `ceil(ArcLength / 9)` places (`ArcLength` 0x007CAD50: the
+/// end less the start, 360 more where the end is below it, so equal ends are no place) from `floor(start / 9)` (`FloorToPlace`
+/// 0x007CAE30, `CeilToPlace` 0x007CAE80, `WrapPlaceIndex` 0x007CAFF0), and lists each place's perceived body (+0x0C, which
+/// [`refresh_bodies`] marks), each once. These are the creatures its owner perceives standing there, not those holding a place
+/// to attack from (DAOLib dev/TURN_BASED.md, "GetCreaturesInMeleeRing"). The angles run clockwise like the places' bearings. The
+/// hostile ones only where asked (`IsObjectHostile`).
 pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostile_only: bool, ring: i32) -> Vec<u32> {
     let Ok(ring) = usize::try_from(ring) else {
         return Vec::new();
     };
-    let all = start == end || (end - start).abs() >= 360.0;
-    let span = (end - start).rem_euclid(360.0);
     let Some(o) = world.get(owner) else {
         return Vec::new();
     };
-    let facing = o.facing.to_radians();
-    let face = bearing(-facing.sin(), facing.cos());
-    let first = start + face;
-    world
-        .melee
-        .holders(owner, ring)
-        .into_iter()
-        .filter(|(_, a)| all || (a - first).rem_euclid(360.0) <= span)
-        .map(|(h, _)| h)
-        .filter(|&h| !hostile_only || hostile_to(world, owner, h))
-        .collect()
+    let Some(ring) = world.melee.by_target.get(&owner).and_then(|r| r.get(ring)) else {
+        return Vec::new();
+    };
+    let face = facing_bearing(o.facing);
+    let (start, end) = ((start + face).rem_euclid(360.0), (end + face).rem_euclid(360.0));
+    let span = if end < start { 360.0 - start + end } else { end - start };
+    let first = (start / STEP).floor() as usize;
+    let count = (span / STEP).ceil() as usize;
+    let mut found: Vec<u32> = Vec::new();
+    for place in first..first + count {
+        let body = ring.body[place % PLACES];
+        if body != OBJECT_INVALID && !found.contains(&body) {
+            found.push(body);
+        }
+    }
+    if hostile_only {
+        found.retain(|&b| hostile_to(world, owner, b));
+    }
+    found
 }
 
 #[cfg(test)]
@@ -1245,14 +1264,13 @@ mod tests {
         }
         sweep(&mut world);
         assert_eq!(world.melee.holders(target, 0).len(), 2);
-        assert_eq!(creatures_in_ring(&world, target, 0.0, 0.0, false, 0).len(), 2);
         world.set_dead_for_test(a, true);
         world.get_mut(b).unwrap().current = None;
         sweep(&mut world);
         assert!(world.melee.holders(target, 0).is_empty());
     }
 
-    /// The angles are from the owner's facing: an attacker straight ahead is in the front arc
+    /// The angles are from the owner's facing: a perceived attacker straight ahead is in the front arc
     /// whichever way the owner faces, and is at its back left (225 +- 35) only when the owner has
     /// turned away from it.
     #[test]
@@ -1260,7 +1278,11 @@ mod tests {
         let mut world = World::default();
         let target = creature(&mut world, [0.0, 0.0, 0.0]);
         let a = creature(&mut world, [0.0, 5.0, 0.0]);
-        spot(&mut world, a, target, &|_| true).unwrap();
+        // It walks to its place, where the owner perceives it standing.
+        let held = spot(&mut world, a, target, &|_| true).unwrap();
+        world.get_mut(a).unwrap().position = [held[0], held[1], 0.0];
+        world.get_mut(target).unwrap().creature.perceived = vec![a];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         let front = |w: &World| creatures_in_ring(w, target, -45.0, 45.0, false, 0).len();
         let back_left = |w: &World| creatures_in_ring(w, target, 225.0 - 35.0, 225.0 + 35.0, false, 0).len();
         // Facing 0 is +Y (the ring code's own reading of the facing).
@@ -1274,6 +1296,24 @@ mod tests {
             turned.1 + creatures_in_ring(&world, target, 90.0, 180.0, false, 0).len(),
             1
         );
+    }
+
+    /// The ring answers with the creatures its owner perceives standing on it, whether or not they attack (0x007CC4F0 reads
+    /// the places' body marks, not their claims); the whole ring is 0 to 359.99 (combat_h.nss), equal ends no place, a ring
+    /// that does not exist nobody, and each body once however many places it covers.
+    #[test]
+    fn the_ring_lists_the_perceived_bodies_on_it_each_once() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let attacker = creature(&mut world, [0.0, 5.0, 0.0]);
+        spot(&mut world, attacker, target, &|_| true).unwrap();
+        // A bystander the target perceives, on its south side, claiming nothing.
+        let bystander = creature(&mut world, [0.0, -1.9, 0.0]);
+        world.get_mut(target).unwrap().creature.perceived = vec![bystander];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        assert_eq!(creatures_in_ring(&world, target, 0.0, 359.99, false, 0), [bystander]);
+        assert!(creatures_in_ring(&world, target, 10.0, 10.0, false, 0).is_empty());
+        assert!(creatures_in_ring(&world, target, 0.0, 359.99, false, 3).is_empty());
     }
 
     /// apr_base rows 1 (a dragon: wholly disabled ring 0) and 2 (a broodmother's arc 75 to -67), and

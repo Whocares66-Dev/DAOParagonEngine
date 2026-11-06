@@ -920,6 +920,7 @@ fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
         props: Default::default(),
         runes: Vec::new(),
         reservations: Vec::new(),
+        property_vfx: Default::default(),
     });
     world.get_mut(holder).unwrap().inventory.push(id);
     id

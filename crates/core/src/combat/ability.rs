@@ -1741,6 +1741,7 @@ mod item_tests {
             props: Default::default(),
             runes: Vec::new(),
             reservations: Vec::new(),
+            property_vfx: Default::default(),
         });
         world.get_mut(hero).unwrap().inventory.push(item);
         (world, hero, item)

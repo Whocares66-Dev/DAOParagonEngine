@@ -13,8 +13,8 @@
 //!   `ApplyGhostVfxToItem` (0x006A6690: row 3007, ability 150004, duration type 4) or `RemoveItemGhostEffect` (0x006BBF10: duration type
 //!   4 and that ability); an item equipped later gets it too (0x006C1889).
 //!
-//! The item's property visual (`CCItem::RemovePropertyVfx` 0x007579F0, `ApplyLastOnHitPropertyVfx`) is not ported: Paragon keeps no
-//! property visuals of items yet, so there is none to take off or restore.
+//! The item's property visual is taken off by the stealth (`CCItem::RemovePropertyVfx` 0x007579F0, `ApplyHandItemStealth`) and put back
+//! when it is cleared (`ApplyLastOnHitPropertyVfx` 0x00759880, `ClearHandItemStealth`): effects/property_vfx.rs.
 //!
 //! Inferred, not read: the exe applies the stealth refresh on the creature's next update; here it is applied where the flag is set
 //! (the update runs before anything is drawn either way).
@@ -65,6 +65,7 @@ impl Functions<'_> {
     /// `ApplyHandItemStealth` (0x006BC360).
     pub(crate) fn apply_hand_item_stealth(&mut self, item: u32) {
         self.remove_hand_item_effect(item, STEALTH_ABILITY);
+        self.remove_property_vfx(item, item);
         self.add_hand_item_effect(item, STEALTH_VFX, STEALTH_ABILITY);
     }
 
@@ -99,7 +100,9 @@ impl Functions<'_> {
             if stealth {
                 self.apply_hand_item_stealth(item);
             } else {
+                // `ClearHandItemStealth` (0x006BC340): the stealth effect off, the property visual back.
                 self.remove_hand_item_effect(item, STEALTH_ABILITY);
+                self.apply_last_on_hit_property_vfx(item, item);
             }
         }
     }

@@ -33,7 +33,7 @@ const DONT_INTERPOLATE: usize = 3;
 /// What the apply allows beyond the row's Distance before it refuses a sync effect (0x007A107A: `Distance + 1.0`).
 const DISTANCE_SLACK: f32 = 1.0;
 
-/// Whether an effect is a sync effect (`0x00A653D0`): a death by its int 0 above 0 (a deathblow's sync death); any
+/// Whether an effect is a sync effect (`0x00A653D0`; its matcher `EffectMatcher::IsSync` 0x0079F2C0 answers this): a death by its int 0 above 0 (a deathblow's sync death); any
 /// other with an ability, a priority above 0 and an animation, whose ability has a `syncabilityanimations` row with
 /// `Percentage` above 0 (column hash 0x414A699C).
 pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {

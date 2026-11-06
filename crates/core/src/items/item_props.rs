@@ -27,8 +27,9 @@
 //!   0x007577A8 and 0x007577D3 inside the template load 0x007572D0, 0x007585D2 in the save load): a duplicate id is
 //!   dropped (`ItemData::of`). C.
 //!
-//! Not done: the item visual effect an IPType-1 or -2 row's `VFX` adds to the item (item visual effects are
-//! kept but not drawn), and how a loaded save restores worn items' effects (a save keeps
+//! The visual effect an IPType-1 or -2 row's `VFX` adds to the item is effects/property_vfx.rs's.
+//!
+//! Not done: how a loaded save restores worn items' effects (a save keeps
 //! the effects and their creators; the engine's is not read).
 
 use super::{ITEM_PROPERTIES, SLOT_CHEST};
@@ -47,7 +48,7 @@ pub(crate) const EVENT_ITEM_ONHIT: i32 = 65;
 
 impl Functions<'_> {
     /// A property row's column; 0 where there is no table or row.
-    fn property_int(&self, id: i32, column: &str) -> i32 {
+    pub(crate) fn property_int(&self, id: i32, column: &str) -> i32 {
         self.data
             .and_then(|d| d.m2da_int(ITEM_PROPERTIES, column, id, ""))
             .unwrap_or(0)
@@ -72,7 +73,7 @@ impl Functions<'_> {
     }
 
     /// The creature wearing an item (in a slot of its active set), if any.
-    pub(super) fn wearer(&self, item: u32) -> Option<u32> {
+    pub(crate) fn wearer(&self, item: u32) -> Option<u32> {
         let owner = self.item(item)?.owner;
         let o = self.world.get(owner)?;
         (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
@@ -141,38 +142,51 @@ impl Functions<'_> {
         Some(e)
     }
 
-    /// Applies one of a worn item's properties to its wearer, keeping the effect's id in the item's list.
-    fn apply_item_property(&mut self, wearer: u32, item: u32, at: usize) {
+    /// Applies one of a worn item's properties to its wearer, keeping the effect's id in the item's list (`ApplyProperty`
+    /// 0x00759190): a passive one's effect and its visual, an on-hit one's visual (effects/property_vfx.rs). `outer` is the
+    /// item that is worn, which a rune's visual belongs to.
+    fn apply_item_property(&mut self, wearer: u32, item: u32, outer: u32, at: usize) {
         let Some((id, power)) = self.item_properties(item).get(at).copied() else {
             return;
         };
-        let Some(e) = self.property_effect(item, id, power) else {
-            return;
-        };
-        let effect_id = e.id;
-        if let Some(i) = self.item_mut(item) {
-            let n = i.props.properties.len();
-            if i.props.property_effects.len() < n {
-                i.props.property_effects.resize(n, -1);
+        match self.property_int(id, "IPType") {
+            IP_PASSIVE => {
+                if let Some(e) = self.property_effect(item, id, power) {
+                    let effect_id = e.id;
+                    if let Some(i) = self.item_mut(item) {
+                        let n = i.props.properties.len();
+                        if i.props.property_effects.len() < n {
+                            i.props.property_effects.resize(n, -1);
+                        }
+                        i.props.property_effects[at] = effect_id;
+                    }
+                    self.apply_effect(wearer, e);
+                }
+                self.apply_passive_property_vfx(item, outer, at, id);
             }
-            i.props.property_effects[at] = effect_id;
+            IP_ON_HIT => self.apply_property_vfx(item, outer, at, id, power),
+            _ => {}
         }
-        self.apply_effect(wearer, e);
     }
 
     /// An item put on: each of its properties applied to the wearer.
     pub(crate) fn apply_item_properties(&mut self, wearer: u32, item: u32) {
+        self.apply_item_properties_in(wearer, item, item);
+    }
+
+    /// `CCItem::ApplyProperties` (0x00759A40): the item's list, then each rune's, `outer` the worn item throughout.
+    fn apply_item_properties_in(&mut self, wearer: u32, item: u32, outer: u32) {
         for at in 0..self.item_properties(item).len() {
-            self.apply_item_property(wearer, item, at);
+            self.apply_item_property(wearer, item, outer, at);
         }
-        // 0x00759A40 does the runes' too (ITEMS.md), each rune the creator of its own (runes.rs).
+        // 0x00759A40 does the runes' too (ITEMS.md), each rune the creator of its own passive effects (runes.rs).
         for rune in self.runes_of(item) {
-            self.apply_item_properties(wearer, rune);
+            self.apply_item_properties_in(wearer, rune, outer);
         }
     }
 
     /// The runes attached to an item (+0x4BC), the empty slots left out.
-    fn runes_of(&self, item: u32) -> Vec<u32> {
+    pub(crate) fn runes_of(&self, item: u32) -> Vec<u32> {
         self.item(item).map_or(Vec::new(), |i| {
             i.runes
                 .iter()
@@ -184,6 +198,12 @@ impl Functions<'_> {
 
     /// An item taken off: the effects it created on the wearer (duration type 4), taken off again (0x00757B90).
     pub(crate) fn unapply_item_properties(&mut self, wearer: u32, item: u32) {
+        self.unapply_item_properties_in(wearer, item, item);
+    }
+
+    fn unapply_item_properties_in(&mut self, wearer: u32, item: u32, outer: u32) {
+        // The item's own holder: what its creator made there, the property visuals, the stealth and ghost ones (0x00757B90).
+        self.remove_created_item_vfx(item, outer);
         if let Some(i) = self.item_mut(item) {
             i.props.property_effects.iter_mut().for_each(|e| *e = -1);
         }
@@ -200,7 +220,7 @@ impl Functions<'_> {
         // 0x00757B90 recurses for each rune in +0x4BC that resolves to an item (ITEMS.md).
         for rune in self.runes_of(item) {
             if self.item(rune).is_some() {
-                self.unapply_item_properties(wearer, rune);
+                self.unapply_item_properties_in(wearer, rune, outer);
             }
         }
     }
@@ -219,7 +239,7 @@ impl Functions<'_> {
         i.props.powers.push(power);
         i.props.property_effects.push(-1);
         if let Some(wearer) = self.wearer(item) {
-            self.apply_item_property(wearer, item, n);
+            self.apply_item_property(wearer, item, item, n);
         }
         true
     }
@@ -230,16 +250,26 @@ impl Functions<'_> {
             return false;
         };
         let wearer = self.wearer(item);
+        // `ForScript_RemoveItemProperty` (0x006B3540): whether it was the property shown, then `RemovePropertyEffects`
+        // (0x00757CF0: its visual off the item), `RemoveProperty` (0x007562E0), and the last on-hit property shown in its
+        // place where it was.
+        let was_shown = self.is_current_vfx_property(item, id);
+        self.remove_property_effect_vfx(item, at);
         let Some(i) = self.item_mut(item) else {
             return false;
         };
         let n = i.props.properties.len();
         i.props.property_effects.resize(n, -1);
+        i.property_vfx.effects.resize(n, -1);
         let effect = i.props.property_effects.remove(at);
+        i.property_vfx.effects.remove(at);
         i.props.properties.remove(at);
         i.props.powers.remove(at);
         if let (Some(wearer), true) = (wearer, effect > 0) {
             self.remove_effect(wearer, effect);
+        }
+        if was_shown {
+            self.apply_last_on_hit_property_vfx(item, item);
         }
         true
     }

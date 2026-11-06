@@ -45,7 +45,7 @@ const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 
 /// The m2da tables items read: bitm_base, materialtypes, itemstatdefines, itemstats,
 /// materialrules, itemprps (DAOLib dev/gda_tables.csv).
-const BITM_BASE: i32 = 6;
+pub(crate) const BITM_BASE: i32 = 6;
 const MATERIAL_TYPES: i32 = 89;
 const ITEM_STAT_DEFINES: i32 = 109;
 const ITEM_STATS: i32 = 110;
@@ -230,6 +230,29 @@ pub struct ItemData {
     /// (`CCItem::AddReservationIfAbsent` 0x007A83C0) and let go at its end (0x006AEC10 and the end handler 0x00746BA0), so that a
     /// stack is not used by more creatures than it has items; not saved.
     pub reservations: Vec<u32>,
+    /// The visual effects its properties put on it (effects/property_vfx.rs); not saved: the effects are in the holder.
+    pub property_vfx: PropertyVfx,
+}
+
+/// The item's property visuals as the engine keeps them (`CCItem` +0x6CC, +0x6D8, +0x6DC): the id of the visual effect each
+/// property put on its holder (parallel to the properties, -1 for none), and the one on-hit property whose visual is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropertyVfx {
+    pub effects: Vec<i32>,
+    /// The `itemprps` row of the property shown (+0x6D8, 200000 for none: the default `InitDefaults` 0x00752E90 gives).
+    pub current: i32,
+    /// Its power (+0x6DC).
+    pub power: i32,
+}
+
+impl Default for PropertyVfx {
+    fn default() -> Self {
+        Self {
+            effects: Vec::new(),
+            current: crate::effects::NO_PROPERTY_VFX,
+            power: 0,
+        }
+    }
 }
 
 /// Where a stored item was: the party's or the follower's id, and for a follower's equipment its slot and weapon set.
@@ -304,6 +327,7 @@ impl ItemData {
             },
             runes: Vec::new(),
             reservations: Vec::new(),
+            property_vfx: Default::default(),
         }
     }
 }

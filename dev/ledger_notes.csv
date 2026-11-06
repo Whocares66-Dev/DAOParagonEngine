@@ -12199,3 +12199,12 @@ gog,decision,note
 0x00ad9390,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetLocalHostAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x007cbf30,not-needed,MeleeRing::MeleeRing: the ring's constructor zeroes its fields and makes its two empty place arrays; Ring::default in combat/melee_ring.rs does it.
+0x007cbfc0,not-needed,MeleeRing::~MeleeRing: frees the ring's place arrays and claimant list; Rust drops them.
+0x007ccc00,not-needed,MeleeRings::MeleeRings: the ring list's constructor (an empty vector); Rings::default in combat/melee_ring.rs.
+0x007ccc10,not-needed,"MeleeRings::DestroyRings: Clear(true), freeing every ring and the list; Rust drops them (Rings::forget in combat/melee_ring.rs)."
+0x007ccc20,not-needed,"MeleeRings::DestroyRings (the second entry of the same code, an adjustor): Clear(true); Rust drops the rings."
+0x007ccd20,not-needed,MeleeRings::~MeleeRings: DestroyRings then the vector's storage; Rust drops the rings.
+0x007ccae0,not-needed,"MeleeRings::Clear: deletes each ring and empties or frees the list; the world's rings (Rings in combat/melee_ring.rs) are dropped as a target leaves or its last claim ends (Rings::forget, Rings::release)."
+0x007ccc30,replaced,"MeleeRings::At: makes rings up to an index on first use; Rings in combat/melee_ring.rs makes a target's rings (ring_geoms, the appearance's and the meleering tables') when it is first claimed, and a ring that does not exist answers nothing (creatures_in_ring)."
+0x007cbc50,replaced,"MeleeRings::ClearBody: clears a creature that UpdatePerception found gone from every ring's places; refresh_bodies in combat/melee_ring.rs builds each ring's bodies afresh every frame from the creatures the owner perceives, so a creature gone from the list is on no place."

@@ -277,7 +277,7 @@ impl Functions<'_> {
                 m.push(Value::Object(target.unwrap_or(OBJECT_INVALID)));
             }
             205 => {
-                // GetCreaturesInMeleeRing: who holds places on the owner's ring (melee_ring.rs).
+                // GetCreaturesInMeleeRing: the perceived bodies standing on the owner's ring (melee_ring.rs).
                 let owner = m.pop_object()?;
                 let start = m.pop_float()?;
                 let end = m.pop_float()?;
