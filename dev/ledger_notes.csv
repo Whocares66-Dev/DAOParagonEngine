@@ -900,6 +900,8 @@ gog,decision,note
 0x0052bba0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052cf60,replaced,"Paragon's trunk bodies are the level's own static physics (movement/ground.rs Ground::read, add_level): the .opf or .arl carries each tree's trunk capsule with the engine's groups mask 0x01001020 (counted: 158 in oth000d, 584 in ost000c), freed with the Ground; no per-instance release"
 0x0052cfd0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x0052D060,not-needed,"SpeedTreeWorld::GetWindByFraction: picks wind[round(N*(fraction-1e-5))] of identical, never-advanced winds"
+0x0052D0E0,not-needed,"WindProxy::UpdateWind: repeats the pick"
 0x0052dd20,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x0052e0d0,not-needed,destructor: Rust ownership
 0x0052e150,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
@@ -908,8 +910,9 @@ gog,decision,note
 0x0052e350,replaced,DetachFromPhysicsScene only calls ReleasePhysics: the Ground's scene is dropped with the area (movement/ground.rs)
 0x0052e490,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
 0x0052e520,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
-0x0052e5a0,replaced,"the tree wind is the DLL's CSpeedWind baked into a table (render/trees.rs, DAOLib dev/TREES.md section 5); the per-frame camera hand-over at most every 1 ms is not needed with a baked table"
-0x0052e630,not-needed,"constructor, copy or assignment: plumbing"
+0x0052E5A0,not-needed,"SpeedTreeWorld::Update: never advances the world wind (g_debugSpeedTreeWorldTime is never written), so the wind instances stay at the .wnd's values"
+0x0052E630,not-needed,"WindProxy ctor: draws rand()/32767 for the pick; the pick changes nothing seen (cloth.rs doc, 'The level's wind a cloth samples')"
+0x0052E680,not-needed,"WindProxy::SetPosition: re-picks the wind by the same fraction; the position is unused by the pick (GetWindByFraction ignores it)"
 0x0052e7e0,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005313a0,not-needed,destructor: Rust ownership
 0x005313c0,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
@@ -920,9 +923,9 @@ gog,decision,note
 0x00531fa0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x005320b0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x005320d0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
-0x005324e0,replaced,"the tree wind is the DLL's CSpeedWind baked into a table (render/trees.rs, DAOLib dev/TREES.md section 5); the per-frame camera hand-over at most every 1 ms is not needed with a baked table"
+0x005324E0,not-needed,"SpeedTreeWorld::UpdateWindProxies: re-picks every proxy on SetWind; identical winds"
 0x00532830,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
-0x005329c0,replaced,"the tree wind is the DLL's CSpeedWind baked into a table (render/trees.rs, DAOLib dev/TREES.md section 5); the per-frame camera hand-over at most every 1 ms is not needed with a baked table"
+0x005329C0,not-needed,"SpeedTreeWorld::SetWind: stores the level's wind object and re-picks; Paragon keeps the .wnd's block in LevelClothWind (render/cloth.rs)"
 0x00532a50,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00532c70,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00532e60,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
@@ -933,6 +936,7 @@ gog,decision,note
 0x00533060,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00533080,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00533140,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x005331C0,not-needed,"SpeedTreeWorld::DestroyWindProxy: frees a proxy; a GustTrain owns no proxy"
 0x00533340,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00533360,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00533da0,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
@@ -951,6 +955,7 @@ gog,decision,note
 0x00536430,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x005364a0,not-needed,"constructor, copy or assignment: plumbing"
 0x00536500,not-needed,destructor: Rust ownership
+0x00536570,not-needed,"SpeedTreeWorld::CreateWindProxy: only consumer is ClothWind::SampleWorldWind; the five world winds are never advanced (g_debugSpeedTreeWorldTime 0xC31668 is never written, SpeedTreeWorld::Update 0x52E5A0 never runs Advance) so every pick answers the .wnd's strength and direction; render/cloth.rs GustTrain::sample takes them from the .wnd directly"
 0x005365c0,not-needed,"constructor, copy or assignment: plumbing"
 0x005369a0,not-needed,destructor: Rust ownership
 0x00536d30,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
@@ -1375,6 +1380,7 @@ gog,decision,note
 0x0055b860,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
 0x0055ba50,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055bb30,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
+0x0055BC10,not-needed,"IObjectNodeMesh::ReplaceMesh: only reached through ReplaceFirstMeshNode; none ship"
 0x0055cac0,not-needed,destructor: Rust ownership
 0x0055cb60,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055cba0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
@@ -1523,6 +1529,7 @@ gog,decision,note
 0x00572530,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00572590,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x005725b0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x005725D0,not-needed,"ReplaceFirstMeshNode: only reached with a scatter instance's mesh; none ship"
 0x00572630,not-needed,"Stub::DestructTwoStrings_0x00_0x2C: Entry point, folded stub or thunk."
 0x00572690,not-needed,"Stub::CopyConstructTwoStrings_0x00_0x2C: Entry point, folded stub or thunk."
 0x00572810,not-needed,"Multithreading::SynchSafePointer<?>::CommitReference: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
@@ -1601,7 +1608,7 @@ gog,decision,note
 0x0057b150,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x0057b250,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x0057b2d0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
-0x0057b370,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
+0x0057B370,not-needed,"CreateObjectDirect's ReplaceFirstMeshNode (ObjectParams +0x44, filled only by World::ReadScatterObject 0x00A288E0 from EnvScatterObjMsiData 3374 of the .rml's EnvScatterInstanceList 3365): the list is empty in all 3,526 shipped .rml, so no mesh is ever replaced"
 0x0057b5a0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x0057bd90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -2620,6 +2627,7 @@ gog,decision,note
 0x0095ba40,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00a21f90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00A288E0,not-needed,"World::ReadScatterObject: reads EnvScatterInstanceList's elements (model 3373, mesh 3374); empty in every shipped .rml"
 0x00a29400,not-needed,IRoomLayout::IRoomLayout: object construction or destruction plumbing; Rust values own their fields
 0x00a299b0,replaced,"stdext::hash_map<std::wstring,Math::Vector4f>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a29e50,replaced,"ResRef::ResRef: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."

@@ -24,7 +24,9 @@ pub fn find_index_by_x(ids: &[u32], x: f32, x_of: impl Fn(u32) -> Option<f32>) -
 /// right while the next object's X is below its own, left while the previous object's is above, and stops at an object the world
 /// no longer has. Nothing if the id is not in the list.
 pub fn resort_by_x(ids: &mut [u32], id: u32, x_of: impl Fn(u32) -> Option<f32>) {
-    let Some(mut at) = ids.iter().position(|&i| i == id) else { return };
+    let Some(mut at) = ids.iter().position(|&i| i == id) else {
+        return;
+    };
     let Some(x) = x_of(id) else { return };
     while at + 1 < ids.len() {
         match x_of(ids[at + 1]) {
@@ -68,8 +70,10 @@ pub fn nearest_objects(
     x_of: impl Fn(u32) -> Option<f32>,
 ) -> Vec<u32> {
     let mut out: Vec<(f32, u32)> = Vec::new();
-    let Some(start) = find_index_by_x(sorted, at[0], x_of) else { return Vec::new() };
-    let consider =|id: u32, out: &mut Vec<(f32, u32)>| -> bool {
+    let Some(start) = find_index_by_x(sorted, at[0], x_of) else {
+        return Vec::new();
+    };
+    let consider = |id: u32, out: &mut Vec<(f32, u32)>| -> bool {
         let Some(s) = info(id) else { return true };
         let dx = s.pos[0] - at[0];
         if count > 0 && out.len() >= count && out[count - 1].0 < dx * dx {

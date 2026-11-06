@@ -18,8 +18,20 @@
 //!
 //! Inferred (#169): which vertices the attachments hold (the game attaches to the physics shapes of the object,
 //! 0x008304F0, and PhysX takes the vertices the shapes overlap: here the top row of the sheet in the game's z); the
-//! solver (stiffness per iteration, damping per step); the wind acceleration applied along each vertex normal; the wind
-//! instance's strength read as the `.wnd`'s `WndStrength`; the generator's seed.
+//! solver (stiffness per iteration, damping per step); the wind acceleration applied along each vertex normal; the
+//! generator's seed.
+//!
+//! The level's wind a cloth samples (settled, #169): `ClothWind::SampleWorldWind` asks the scene's `SpeedTreeWorld` for a
+//! wind proxy (`CreateWindProxy` 0x00536570: `WindProxy` 0x0052E630 draws `rand() / 32767` once, and
+//! `GetWindByFraction` 0x0052D060 takes `wind[round(5 * (fraction - 1e-5))]` of the five `CSpeedTreeWind::WindInstance`s,
+//! re-picked by `UpdateWindProxies` 0x005324E0 when `SetWind` 0x005329C0 gives the world a new wind), and reads that
+//! instance's strength (the smoother's +0x48) and direction (+0x54, +0x64, +0x74). `LoadWnd` 0x00A57680 gives all five
+//! the file's `WndStrength` and `WndDirection` (`SetStrengthAndDirection` 0x00A56450, `all` true, which fills both the
+//! target and the current of each smoother), and nothing advances them afterwards: `SpeedTreeWorld::Update` 0x0052E5A0
+//! calls `Advance` only when `g_debugSpeedTreeWorldTime` (0x00C31668) has grown by 0.001, and nothing in the exe writes
+//! it. So every instance answers the file's strength and direction for ever, the pick changes nothing seen, and
+//! [`GustTrain::sample`] taking them from the block is the exe's. The proxy's `rand()` is the only trace of the pick, one
+//! draw of the C runtime's stream a cloth, which no game rule observes.
 
 use crate::world::level::LevelRoot;
 use bevy::asset::RenderAssetUsages;
