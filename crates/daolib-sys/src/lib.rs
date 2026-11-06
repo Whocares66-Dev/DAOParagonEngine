@@ -2281,7 +2281,7 @@ pub fn set_texture_quality(quality: i32) {
     TEXTURE_QUALITY.store(quality, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The folder of `packages\core	extures` the quality reads: "high" at 2, "medium" otherwise
+/// The folder of `packages\core\textures` the quality reads: "high" at 2, "medium" otherwise
 /// (`ModuleResourceManager::BuildTextureFolders` 0x005FB800).
 pub fn texture_folder() -> &'static str {
     if TEXTURE_QUALITY.load(std::sync::atomic::Ordering::Relaxed) == 2 {

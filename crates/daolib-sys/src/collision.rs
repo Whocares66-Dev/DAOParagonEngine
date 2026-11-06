@@ -322,7 +322,7 @@ impl Collision {
         // SAFETY: a plain C struct of numbers, all zero a valid value.
         let mut hit: ffi::dl_sweep_hit = unsafe { std::mem::zeroed() };
         let met = unsafe { ffi::dl_collision_sweep_static(self.0, centre.as_ptr(), radius, motion.as_ptr(), &mut hit) };
-        (met != 0).then(|| SweepHit {
+        (met != 0).then_some(SweepHit {
             t: hit.t,
             point: hit.point,
             normal: hit.normal,
