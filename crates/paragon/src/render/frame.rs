@@ -14,8 +14,8 @@
 //!   da_fade draw da_fade first, as a frame capture of the Fade saw (#206).
 //! - **An effect runs** (0x00456C10, 0x004600B0) when available or the frame effects are on (byte 0x00C1E8B5,
 //!   VideoOptions.EnableFrameBufferEffects), it is enabled, and its `minlod` is not above the detail setting (0x00BF22C8).
-//! - **Its values**: a float set from an `.arl` is clamped to the file's range (0x0045DDE0), one set by the engine is not
-//!   (SetValue 0x0045ED90). `effect_time` counts real seconds since the effect was switched on, unclamped (0x0045EEE0).
+//! - **Its values**: a float set from an `.arl` is not clamped (LoadFBEffectFromGFF 0x00457DF0 calls SetValue 0x0045ED90, as the engine's
+//!   own sets do); only a file's own `value` is, by a range written before it (SetAttribute 0x0045DDE0). `effect_time` counts real seconds since the effect was switched on, unclamped (0x0045EEE0).
 //!   An area made current eases its effects' floats from the old area's same-named ones over 2 s (0x0067E392,
 //!   BlendValuesFrom 0x00456EE0, 0x00AE1998; the ramp 0x0045E0C0, 0x0045F080), and a ramp moves only while its effect runs.
 //!
@@ -38,6 +38,15 @@
 //!   the scene shaders' oC1 is the distance over the focal plane. Paragon's depth of field reads Bevy's depth texture and
 //!   works the distance out from it (frame_draw.rs, dao_dof.wesl), so nothing of da_depth is driven; the clear colour matters only to a pixel no
 //!   shader wrote.
+//!
+//! The file's reading is core's `ffx::Read` (DAOLib FrameEffect.cpp, through daolib-sys), which holds the engine's
+//! parsers: ParseFBEffectEvent 0x00455980, FBParseCopy 0x00460A40 (its filter word is read and no shipped file copies
+//! across sizes, so a copy here is a same-size texture copy), FBParseBind 0x00460CE0, FBParseDump 0x00461190,
+//! FBParseFilterLine 0x00461570, and the XML builder's StartResourceElement 0x00469980, OnCharacterData 0x00469BA0,
+//! OnEndElement 0x00469CC0, ReadElementAttributes 0x00469E60 and OnStartElement 0x0046A1C0. A target's attributes
+//! (FBRenderTargetResource::ParseAttribute 0x00461640) are `parse_size`'s and the sharing by name below: Create
+//! 0x00461C00 and AdoptShared 0x00461B30 reuse a registered shared target, which every shipped target is. Every shipped
+//! target is A8R8G8B8 (the depth one, R32F, is not driven), so a target's format is the frame's.
 //!
 //! INFERRED (#169): an effect required stays on once loaded (nothing Paragon runs disables its dependents, 0x0045FAE0);
 //! a target's size follows the window where the game bakes `.width` at parse (whether a resize parses again is unread;
@@ -150,8 +159,6 @@ pub(crate) struct TargetSize {
 struct FloatResource {
     name: String,
     value: f32,
-    /// None where the range is absent or narrower than 1e-6, which does not clamp (0x0045DDE0).
-    range: Option<(f32, f32)>,
 }
 
 /// An effect's file made ready.
@@ -246,7 +253,8 @@ impl Instance {
         }
     }
 
-    /// An `.arl`'s value: clamped to the range in the file (0x0045DDE0).
+    /// An `.arl`'s value (LoadFBEffectFromGFF 0x00457DF0 calls SetValue 0x0045ED90): as given, no clamp to the file's range;
+    /// only a file's own `value` attribute is clamped (SetAttribute 0x0045DDE0, see `float_default`).
     fn set_from_layout(&mut self, name: &str, value: f32) {
         if let Some(at) = self
             .program
@@ -254,10 +262,6 @@ impl Instance {
             .iter()
             .position(|f| f.name.eq_ignore_ascii_case(name))
         {
-            let value = match self.program.floats[at].range {
-                Some((low, high)) => value.clamp(low, high),
-                None => value,
-            };
             self.floats[at] = Float { value, ramp: None };
         }
     }
@@ -409,6 +413,31 @@ fn engine_value(name: &str) -> Option<Runtime> {
     }
 }
 
+/// A float resource's value as its file's attributes set it, in the file's order (FBFloat32Resource::SetAttribute
+/// 0x0045DDE0): `range` ("%f %f") when it is read, and `value` clamped to the range as it stands then, unless that is
+/// narrower than 1e-6. A range written after its value, as every shipped file does, clamps nothing.
+fn float_default(attributes: &[(String, String)]) -> f32 {
+    let (mut low, mut high, mut result) = (0.0f32, 0.0f32, 0.0f32);
+    let number = |p: &str| p.parse::<f32>().unwrap_or(0.0);
+    for (name, text) in attributes {
+        if name.eq_ignore_ascii_case("range") {
+            let mut parts = text.split_whitespace();
+            low = parts.next().map_or(low, number);
+            high = parts.next().map_or(high, number);
+        } else if name.eq_ignore_ascii_case("value") {
+            let value = number(text.trim());
+            result = if (low - high).abs() <= 1e-6 {
+                value
+            } else if value <= low {
+                low
+            } else {
+                value.min(high)
+            };
+        }
+    }
+    result
+}
+
 /// An effect's file as a program: its resources, and its `EndFrame` stages' filters in order. A semantic with no ported
 /// shader draws nothing, and is said once here.
 pub(crate) fn compile(file: &FrameEffectFile) -> Program {
@@ -419,12 +448,7 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
         match resource.kind {
             FrameEffectResourceKind::Float => floats.push(FloatResource {
                 name: resource.id.clone(),
-                value: resource.attribute("value").and_then(|v| v.parse().ok()).unwrap_or(0.0),
-                range: resource.attribute("range").and_then(|r| {
-                    let mut parts = r.split_whitespace().map(|p| p.parse::<f32>().unwrap_or(0.0));
-                    let (low, high) = (parts.next()?, parts.next()?);
-                    (high - low >= 1e-6).then_some((low, high))
-                }),
+                value: float_default(&resource.attributes),
             }),
             FrameEffectResourceKind::Vector4f => {
                 let mut parts = resource
@@ -491,8 +515,9 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
                 FrameEffectInstruction::TextureFromResource { parameter, resource } => {
                     // A back buffer resource is the scene's depth (index 1), which the depth of field's shaders read
                     // from the depth buffer.
+                    // BindTargetToFilter 0x0045D2F0: a texture parameter already bound keeps its first target.
                     if let Some(name) = target_named(resource) {
-                        textures.insert(parameter, Texture::Target(name));
+                        textures.entry(parameter.as_str()).or_insert(Texture::Target(name));
                     }
                 }
                 FrameEffectInstruction::Bind { subject, slot, .. } => match subject {
@@ -705,6 +730,7 @@ impl FrameEffects {
         }
     }
 
+    /// The frame effects' switch is SSFBEffectsEnabled::IsEnabled's byte (0x0046F670, 0x00C1E8B5).
     fn runs(on: bool, detail: i32, instance: &Instance) -> bool {
         (on || instance.program.available) && instance.enabled && instance.program.min_lod <= detail
     }
@@ -1050,7 +1076,6 @@ mod tests {
             floats: vec![FloatResource {
                 name: "Value".to_owned(),
                 value: 1.0,
-                range: Some((0.0, 2.0)),
             }],
             vectors: Vec::new(),
             requires: Vec::new(),
@@ -1131,14 +1156,23 @@ mod tests {
         assert!(!run(named("da_bloom", 10, 0, false), true, 2, false));
     }
 
-    /// An `.arl`'s value is clamped to the range, the engine's is not (0x0045DDE0 against 0x0045ED90).
+    /// An `.arl`'s value and the engine's are both set as given (SetValue 0x0045ED90 through LoadFBEffectFromGFF
+    /// 0x00457DF0); only a file's own default is clamped, and only by a range written before it (SetAttribute 0x0045DDE0).
     #[test]
     fn who_clamps() {
         let mut i = Instance::new(named("x", 0, 0, false), Owner::Game);
         i.set_from_layout("value", 20.0);
-        assert_eq!(i.get("Value"), 2.0);
-        i.set("Value", 20.0);
         assert_eq!(i.get("Value"), 20.0);
+        i.set("Value", -3.0);
+        assert_eq!(i.get("Value"), -3.0);
+        let attrs = |list: &[(&str, &str)]| {
+            list.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(float_default(&attrs(&[("value", "9"), ("range", "0 2")])), 9.0);
+        assert_eq!(float_default(&attrs(&[("range", "0 2"), ("value", "9")])), 2.0);
+        assert_eq!(float_default(&attrs(&[("range", "0 2"), ("value", "-9")])), 0.0);
     }
 
     /// An area's floats ease over 2 s from the old list's (0x0067E392), moving only while the effect runs.
@@ -1171,7 +1205,6 @@ mod tests {
             .map(|name| FloatResource {
                 name: name.to_owned(),
                 value: 0.0,
-                range: None,
             })
             .to_vec();
         p.steps.clear();

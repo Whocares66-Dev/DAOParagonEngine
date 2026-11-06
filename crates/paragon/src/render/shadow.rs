@@ -54,8 +54,12 @@
 //! engine's fit; which objects the light's camera reports is Umbra's (occlusion and cells included,
 //! 0x00452E90) and is here every caster whose sphere meets the camera's box (inferred), one sphere a creature, one a mesh for any other model (inferred: the exe takes one an object); a figure's
 //! sphere is the sphere about its meshes' bounds (figure_light.rs takes them; the engine asks the
-//! object, vfunction 0x88, not read); an invisible caster (drawn into the map and not the main
-//! pass, 0x00454E75) is not done: a hidden figure casts nothing here; Bevy's shadow pass culls back
+//! object, vfunction 0x88, not read); an invisible caster (flag 0x10000, drawn into the map and not the main
+//! pass: ADNodeInvisibleShadowCasterAffinity::Matches 0x0046E750) is only a node the main camera does not see
+//! (MarkNodeInPartition 0x00454E75 sets it when the camera's visibility bit 0x20 is clear), which Bevy's shadow pass already draws
+//! from outside the main view. What a script or the engine hides has node flags 0x100 or 0x200, which make the node
+//! invisible to Umbra (SyncUmbraProperties 0x0053AD40), so the sun's camera never reports it and it casts nothing, here as
+//! there. Nothing keeps a hidden node a caster. Bevy's shadow pass culls back
 //! faces, the game's front (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
 //!
 //! The enhanced path keeps Bevy's own shadows: its sun is a cascaded directional light casting
