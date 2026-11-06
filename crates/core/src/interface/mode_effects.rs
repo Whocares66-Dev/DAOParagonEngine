@@ -1,0 +1,614 @@
+//! What the game modes do on entering, leaving and updating, beyond the controller's switch ([`super::game_mode`]): the
+//! loading mode's kinds, phases, failure and acceptance, character creation's pause, the party picker's opening and
+//! closing, the fly camera's clip planes, the screen set under the GUI mode. Read from the GOG exe for the exe ledger
+//! (GameModes, #169): `GameModeLoading` 0x006C51E0 to 0x006C9680, `GameModeCharGen` 0x00719540/0x00719690,
+//! `GameModePartyPicker::Update` 0x0076C720, `GameModeFlyCam` 0x0076D4A0/0x0076D560, `GameModeGUI::SetScreen` 0x007183C0.
+//!
+//! The input groups each mode's enter and leave activate are the app's (`input/contexts.rs`); what the host does at each
+//! step (the load's work, the screens) stays the host's. These are the rules it follows.
+
+use super::game_mode::GameMode;
+
+/// The loading mode's kind (`GameModeLoadingData` +0, `GameModeLoading::GetLoadKind` 0x006C58D0), which is also its state:
+/// `Update` (0x006C9680) runs the routine of the kind, then `GameMode::Update`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum LoadKind {
+    /// A saved game's load (the load request's flag set).
+    GameLoad = 2,
+    /// A save being made (the worker, 0x006C6520).
+    Save = 3,
+    /// An area list swap (0x006C8800).
+    AreaListSwap = 4,
+    /// The light loading (`UpdateLightLoading`).
+    LightLoading = 5,
+    /// The area's load steps (`AreaLoadSteps`, step 5 at 0x006C9186), where a game load ends.
+    AreaLoadSteps = 6,
+    /// An area transition, or character creation's end.
+    AreaTransition = 7,
+    /// A new game's load (the same routine as 2).
+    NewGame = 8,
+}
+
+impl LoadKind {
+    /// A kind from the exe's number; 0 and the numbers no `Update` case takes (1 is the kind `UpdateAreaTransition` sets when the
+    /// arrival point is read, INFERRED: no routine runs for it) are none.
+    pub fn from_i32(n: i32) -> Option<Self> {
+        Some(match n {
+            2 => Self::GameLoad,
+            3 => Self::Save,
+            4 => Self::AreaListSwap,
+            5 => Self::LightLoading,
+            6 => Self::AreaLoadSteps,
+            7 => Self::AreaTransition,
+            8 => Self::NewGame,
+            _ => return None,
+        })
+    }
+
+    /// The routine `GameModeLoading::Update` runs for the kind.
+    pub fn routine(self) -> LoadRoutine {
+        match self {
+            Self::GameLoad | Self::NewGame => LoadRoutine::GameLoad,
+            Self::Save => LoadRoutine::Worker,
+            Self::AreaListSwap => LoadRoutine::AreaListSwap,
+            Self::LightLoading => LoadRoutine::LightLoading,
+            Self::AreaLoadSteps => LoadRoutine::AreaLoadSteps,
+            Self::AreaTransition => LoadRoutine::AreaTransition,
+        }
+    }
+
+    /// The popup string a failed load of this kind shows when its code names none (`FailLoad` 0x006C5A60): a game load's or a
+    /// new game's, an area change's; none for a save and the rest.
+    pub fn failure_string(self) -> u32 {
+        match self {
+            Self::GameLoad | Self::NewGame => 0x609F6,
+            Self::AreaListSwap | Self::LightLoading | Self::AreaTransition => 0x609F8,
+            _ => 0,
+        }
+    }
+}
+
+/// The loading mode's per-kind update routines (0x006C9680).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadRoutine {
+    GameLoad,
+    Worker,
+    AreaListSwap,
+    LightLoading,
+    AreaLoadSteps,
+    AreaTransition,
+}
+
+/// The loading mode's small answers, from its data: `IsFinished` (0x006C51E0) is the state's active byte (+0xAC +4) clear;
+/// `IsInterruptible` (0x006C58C0) is +0xC4, set in [`LoadPhase::NewSave`] for a new game with no start cutscene and cleared in
+/// [`LoadPhase::AreaList`]; `ShouldUpdateLod` (0x006C58E0) is +0xC7 (INFERRED: no writer was read, so the host takes it as off).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoadingFlags {
+    /// The load is under way (the state's byte set by `GameModeLoadingState::Begin` 0x006C50B0, which also clears its fields).
+    pub active: bool,
+    pub interruptible: bool,
+    pub update_lod: bool,
+}
+
+impl LoadingFlags {
+    /// `IsFinished`.
+    pub fn is_finished(&self) -> bool {
+        !self.active
+    }
+}
+
+/// The phases of a game load (`GameModeLoading::UpdateGameLoad` 0x006C76F0 runs one per update, `SetDword_0x64` going on to
+/// the next; the kinds 2 and 8 both). The host does each one's work; this is the order, and what each waits for or asks of
+/// the saved game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum LoadPhase {
+    /// Release the graphics caches, pause the game (`SetPaused(1)`), the play time reset, telemetry.
+    Begin = 1,
+    /// The graphics device's reset.
+    ResetDevice,
+    /// Unload the module, release caches, delete the save's game when it is not a load of one.
+    UnloadModule,
+    /// The world database reset.
+    ResetWorldDatabase,
+    /// A saved game's data parsed (a failure is 0x21, BAD SAVE GAME), the time scale reset, the world database read from the
+    /// save, the effect id counter set from it (else 1).
+    ParseSave,
+    /// The module's resources and the sound projects.
+    ModuleResources,
+    /// The module made and its campaign `.cif` opened.
+    MakeModule,
+    /// The text table's gender set from the saved hero (a new game: the default), then `CCModule::Load`; its failure code is the load's.
+    LoadModule,
+    /// The arrival point: a new game's from the cutscene start or the start area's row, a saved game's from the module's.
+    ArrivalPoint,
+    /// The party made (`CreateParty`, the saved party list's size).
+    CreateParty,
+    /// The saved player loaded (failure 0x23).
+    LoadPlayer,
+    /// A new game's save made and the AI master updated; the load becomes interruptible (a new game, no start cutscene).
+    NewSave,
+    /// Interruptible off; the area row by tag read, the area list made and read (failure 0x12).
+    AreaList,
+    /// The resource tree set to the area.
+    SetResourceTree,
+    /// The resource tree's update, until it is done.
+    UpdateResourceTree,
+    /// A saved game's party loaded.
+    LoadParty,
+    /// The module's areas loaded, until they are (failure the module's code).
+    LoadAreas,
+    /// A saved game's AI master loaded.
+    LoadAi,
+    /// The switch to the arrival area (`SwitchToArrivalArea` 0x006C5C50).
+    SwitchToArrivalArea,
+    /// Waits while any object loads, then `CCModule::OnGameLoaded` (a failure code is the load's).
+    OnGameLoaded,
+    /// The party placed and its selection restored.
+    PlaceParty,
+    /// Every area's +0x234 cleared.
+    ClearAreaMarks,
+    /// The load's end: the area's name kept, the kind becomes [`LoadKind::AreaLoadSteps`], the game unpaused.
+    Finish,
+}
+
+impl LoadPhase {
+    /// The phase after this one, none after the last.
+    pub fn next(self) -> Option<Self> {
+        Self::from_u8(self as u8 + 1)
+    }
+
+    /// A phase by the exe's number (1 to 0x17).
+    pub fn from_u8(n: u8) -> Option<Self> {
+        use LoadPhase::*;
+        const ALL: [LoadPhase; 23] = [
+            Begin,
+            ResetDevice,
+            UnloadModule,
+            ResetWorldDatabase,
+            ParseSave,
+            ModuleResources,
+            MakeModule,
+            LoadModule,
+            ArrivalPoint,
+            CreateParty,
+            LoadPlayer,
+            NewSave,
+            AreaList,
+            SetResourceTree,
+            UpdateResourceTree,
+            LoadParty,
+            LoadAreas,
+            LoadAi,
+            SwitchToArrivalArea,
+            OnGameLoaded,
+            PlaceParty,
+            ClearAreaMarks,
+            Finish,
+        ];
+        ALL.get(usize::from(n.checked_sub(1)?)).copied()
+    }
+
+    /// Whether the phase may stay for further updates before the next (a wait): the resource tree's update, the areas' load,
+    /// the objects still loading.
+    pub fn may_wait(self) -> bool {
+        matches!(self, Self::UpdateResourceTree | Self::LoadAreas | Self::OnGameLoaded)
+    }
+
+    /// Whether the phase works on a saved game's data only (and so does nothing for a new game).
+    pub fn saved_game_only(self) -> bool {
+        matches!(
+            self,
+            Self::ParseSave | Self::LoadParty | Self::LoadAi | Self::LoadPlayer
+        )
+    }
+}
+
+/// A load's failure (`GameModeLoading::FailLoad` 0x006C5A60): the module unloaded and the save deleted, the code kept as the
+/// state, the kind cleared, and the pregame mode (8) entered, with a message box when a string applies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadFailure {
+    /// The log's reason, when the code has one.
+    pub reason: Option<&'static str>,
+    /// The talk-table string of the message box, 0 for none (the pregame mode then gets none).
+    pub string: u32,
+}
+
+/// The failure codes the exe raises.
+pub const FAIL_NO_IFO: i32 = 0x11;
+pub const FAIL_LOAD_AREA: i32 = 0x12;
+pub const FAIL_BAD_SAVE: i32 = 0x21;
+pub const FAIL_VERSION: i32 = 0x22;
+pub const FAIL_CHARACTER: i32 = 0x23;
+
+/// The message box's close event, and its second string (the button).
+pub const FAIL_POPUP_EVENT: &str = "GUI.DialogBoxClosed";
+pub const FAIL_POPUP_BUTTON: u32 = 0x4F76B;
+
+/// What a failure of `code` in a load of `kind` (the loading mode's number, 0 for none) shows.
+pub fn fail_load(kind: i32, code: i32) -> LoadFailure {
+    let mut string = LoadKind::from_i32(kind).map_or(0, LoadKind::failure_string);
+    let reason = match code {
+        FAIL_NO_IFO => Some("COULD NOT LOAD IFO"),
+        FAIL_LOAD_AREA => Some("LOAD AREA FAILED"),
+        FAIL_BAD_SAVE => {
+            string = 0x5B697;
+            Some("BAD SAVE GAME")
+        }
+        FAIL_VERSION => {
+            string = 0x609F7;
+            Some("VERSION MISMATCH")
+        }
+        FAIL_CHARACTER => {
+            string = 0x609F7;
+            Some("FAILED CHARACTER LOAD")
+        }
+        _ => None,
+    };
+    LoadFailure { reason, string }
+}
+
+/// A request for the loading mode as `GameModeLoading::AcceptData` (0x006C6D90) sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadRequest {
+    /// Kind 2 or 8: a saved game's load or a new game's; always taken.
+    Game,
+    /// Kind 3: a save, of this save kind (+0xD4; 3 the post-campaign save).
+    Save { save_kind: i32 },
+    /// Kind 4, 5 or 7: an area change, taken always.
+    Area,
+}
+
+/// Whether the loading mode takes a request. A save is refused while other requests wait on the controller's stack (unless
+/// it is the post-campaign save, kind 3) and while the standing base mode does not allow saving (the mode's +0x69, set only
+/// by explore's constructor: `screens::mode_saving`); everything else is taken.
+pub fn accepts_load_request(request: LoadRequest, base_mode: GameMode, requests_waiting: bool) -> bool {
+    match request {
+        LoadRequest::Save { save_kind } => {
+            if requests_waiting && save_kind != 3 {
+                return false;
+            }
+            base_mode == GameMode::Explore
+        }
+        LoadRequest::Game | LoadRequest::Area => true,
+    }
+}
+
+/// What `UpdateAreaTransition` (0x006C7380) does in one update of an area transition's load kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransitionStep {
+    /// The load is finished or failed already: nothing.
+    Nothing,
+    /// No area was asked for: the load fails with [`FAIL_LOAD_AREA`].
+    Fail,
+    /// The arrival point read: the kind becomes 1.
+    Done,
+    /// The arrival point is not read yet: the next update tries again.
+    Wait,
+}
+
+/// One update of the area transition: `failed` is the load's state (nonzero), `area_asked` whether the request names an area,
+/// `arrival_pending` what `ReadArrivalPoint` answered (true while the point is still to be read).
+pub fn area_transition_step(failed: bool, area_asked: bool, arrival_pending: bool) -> TransitionStep {
+    if failed {
+        TransitionStep::Nothing
+    } else if !area_asked {
+        TransitionStep::Fail
+    } else if arrival_pending {
+        TransitionStep::Wait
+    } else {
+        TransitionStep::Done
+    }
+}
+
+/// Character creation's mode (`GameModeCharGen`): the level-up screen is the same mode with its data's flag (+0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CharGenMode {
+    /// The level-up screen, not creation (+0).
+    pub level_up: bool,
+    /// Whether the game was paused as the mode was entered (+1): its leave unpauses only if it was not.
+    pub was_paused: bool,
+    /// The screens' end has marked the mode finished (+2): `IsFinished` (0x00719250); the enter clears it.
+    pub finished: bool,
+}
+
+/// What the character-generation mode's enter asks of the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharGenEnter {
+    /// The one full-screen screen shown: 1 (creation's) or 0x2E (the level-up's).
+    pub screen: i32,
+    /// The input group's name the enter activates.
+    pub input_group: &'static str,
+}
+
+impl CharGenMode {
+    /// The enter (0x00719540): the game paused (`SetPaused(1)`, remembering whether it was), the selected character the controlled
+    /// one, the camera's collision off.
+    pub fn enter(&mut self, paused: bool) -> CharGenEnter {
+        self.was_paused = paused;
+        self.finished = false;
+        CharGenEnter {
+            screen: if self.level_up { 0x2E } else { 1 },
+            input_group: if self.level_up {
+                "GameModeCharGen_LevelUp"
+            } else {
+                "GameModeCharGen"
+            },
+        }
+    }
+
+    /// The leave (0x00719690): the screen 1 hidden and `GameMode::Leave`; the game unpaused when it is paused now and was not
+    /// as the mode was entered. Answers whether to unpause. The level-up's input group is not taken here (the leave names
+    /// `GameModeCharGen` only).
+    /// `IsInterruptible` (0x00719260): until it is finished.
+    pub fn is_interruptible(&self) -> bool {
+        !self.finished
+    }
+
+    pub fn leave(&self, paused_now: bool) -> bool {
+        paused_now && !self.was_paused
+    }
+}
+
+/// The party picker's opening and closing (`GameModePartyPicker::Update` 0x0076C720), per frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PartyPickerPhase {
+    /// The mode is opening (+0xA0): the entries are not yet built.
+    pub opening: bool,
+    /// The mode is closing (+0xA1).
+    pub closing: bool,
+    /// The mode is finished (+0x98, `IsFinished` 0x0076AAB0): the controller leaves it.
+    pub finished: bool,
+    /// The seconds waited for the cover scene (+0xD4).
+    pub waited: f32,
+}
+
+/// What the picker's update asks of the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickerStep {
+    /// Waiting for the cover.
+    Wait,
+    /// Opened: the module gets PARTYPICKER_INIT (104), the entries are built, sorted, placed and posed, the stage camera set,
+    /// scene 0x1B shown and 0x22 hidden.
+    Open,
+    /// Closed: scene 0x1B hidden; the mode is finished.
+    Close,
+    /// Open: the entry under the cursor, the entries, the camera, the area, are updated.
+    Run,
+}
+
+/// The seconds the picker waits for the cover scene (0x00B1D0E4).
+pub const PICKER_COVER_WAIT: f32 = 2.0;
+
+impl PartyPickerPhase {
+    /// A picker just entered: opening.
+    pub fn entered() -> Self {
+        Self {
+            opening: true,
+            ..Self::default()
+        }
+    }
+
+    /// One frame: `cover_ready` is whether scene 0x22 is absent, or has bit 0 of its flags (+0xA0), or +0xC0 set. The wait
+    /// ends then, or after [`PICKER_COVER_WAIT`] seconds.
+    pub fn update(&mut self, dt: f32, cover_ready: bool) -> PickerStep {
+        if self.opening || self.closing {
+            self.waited += dt;
+            if !(cover_ready || self.waited >= PICKER_COVER_WAIT) {
+                return PickerStep::Wait;
+            }
+            if self.opening {
+                self.opening = false;
+                return PickerStep::Open;
+            }
+            self.closing = false;
+            self.finished = true;
+            return PickerStep::Close;
+        }
+        PickerStep::Run
+    }
+
+    /// The tint of the entry under the cursor (`RedrawMouseOverTint` 0x007658E0): the party picker's own for an entry in state 3
+    /// or 5 (not available), else the common mouse-over tint.
+    pub fn mouse_over_is_unavailable(state: i32) -> bool {
+        matches!(state, 3 | 5)
+    }
+}
+
+/// The picker's sound-set cooldown between a select's and a deselect's play (`s_selectSoundCooldownSeconds`, 0x00C0D718, a float).
+pub const PICKER_SELECT_SOUND_COOLDOWN: f32 = 0.1;
+
+/// Whether a select or deselect plays its sound set now: more than the cooldown since the last (`last` and `now` in the clock's
+/// seconds).
+pub fn picker_sound_due(last: f64, now: f64) -> bool {
+    now - last > f64::from(PICKER_SELECT_SOUND_COOLDOWN)
+}
+
+/// The fly camera's near and far clip planes on entering (`GameModeFlyCam::Enter` 0x0076D4A0) and on leaving (0x0076D560): the
+/// camera is set near 0.01 and far 4000, then near 0.25 and far 4000.
+pub const fn fly_cam_clip(entering: bool) -> (f32, f32) {
+    if entering { (0.01, 4000.0) } else { (0.25, 4000.0) }
+}
+
+/// The distance in the plane from a position to the camera rig's focus point (`GameModes::DistanceToFocus2D` 0x007C4A10): 0
+/// where there is no controller or rig. `focus` is the rig's focus (its vtable +0x30), none for no rig.
+pub fn distance_to_focus_2d(position: [f32; 3], focus: Option<[f32; 3]>) -> f32 {
+    focus.map_or(0.0, |f| (position[0] - f[0]).hypot(position[1] - f[1]))
+}
+
+/// The screen a `GameModeGUI::SetScreen` (0x007183C0) shows: it keeps the screen asked for whatever the mode, and shows it only
+/// while the mode is the GUI mode (3).
+pub fn gui_screen_to_show(current: GameMode, screen: i32) -> Option<i32> {
+    (current == GameMode::Gui).then_some(screen)
+}
+
+/// Whether leaving the mode asks the explore camera to reset (`GameModeController::RequestCameraReset` 0x006949C0, called by the
+/// movie mode's leave 0x006DBE20 and the loading mode's fade, 0x006C60F0, which also re-targets the camera at the controlled creature).
+pub fn leave_resets_camera(mode: GameMode) -> bool {
+    matches!(mode, GameMode::Movie)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_load_kind_runs_its_routine() {
+        let routines: Vec<_> = (1..=9).map(|n| LoadKind::from_i32(n).map(LoadKind::routine)).collect();
+        assert_eq!(
+            routines,
+            [
+                None,
+                Some(LoadRoutine::GameLoad),
+                Some(LoadRoutine::Worker),
+                Some(LoadRoutine::AreaListSwap),
+                Some(LoadRoutine::LightLoading),
+                Some(LoadRoutine::AreaLoadSteps),
+                Some(LoadRoutine::AreaTransition),
+                Some(LoadRoutine::GameLoad),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_game_load_has_23_phases_in_order_ending_at_the_finish() {
+        let mut phase = LoadPhase::from_u8(1);
+        let mut n = 0;
+        let mut last = None;
+        while let Some(p) = phase {
+            n += 1;
+            assert_eq!(p as u8, n);
+            last = Some(p);
+            phase = p.next();
+        }
+        assert_eq!(n, 0x17);
+        assert_eq!(last, Some(LoadPhase::Finish));
+        assert_eq!(LoadPhase::from_u8(0), None);
+        assert_eq!(LoadPhase::from_u8(0x18), None);
+        assert!(LoadPhase::LoadAreas.may_wait() && !LoadPhase::Begin.may_wait());
+        assert!(LoadPhase::ParseSave.saved_game_only() && !LoadPhase::LoadModule.saved_game_only());
+    }
+
+    #[test]
+    fn a_failed_load_names_its_message_by_code_then_kind() {
+        // A bad save: its own string whatever the kind.
+        assert_eq!(
+            fail_load(2, FAIL_BAD_SAVE),
+            LoadFailure {
+                reason: Some("BAD SAVE GAME"),
+                string: 0x5B697
+            }
+        );
+        assert_eq!(fail_load(8, FAIL_VERSION).string, 0x609F7);
+        assert_eq!(fail_load(7, FAIL_CHARACTER).string, 0x609F7);
+        // The area's codes keep the kind's: a game load's or an area change's.
+        assert_eq!(fail_load(2, FAIL_LOAD_AREA).string, 0x609F6);
+        assert_eq!(fail_load(7, FAIL_LOAD_AREA).string, 0x609F8);
+        assert_eq!(fail_load(7, FAIL_NO_IFO).reason, Some("COULD NOT LOAD IFO"));
+        // A save, or no kind, and a code with no reason: no message box.
+        assert_eq!(
+            fail_load(3, 99),
+            LoadFailure {
+                reason: None,
+                string: 0
+            }
+        );
+        assert_eq!(fail_load(0, FAIL_LOAD_AREA).string, 0);
+    }
+
+    #[test]
+    fn a_save_is_taken_only_over_explore_and_an_empty_stack() {
+        let save = |save_kind| LoadRequest::Save { save_kind };
+        assert!(accepts_load_request(save(0), GameMode::Explore, false));
+        assert!(!accepts_load_request(save(0), GameMode::Combat, false));
+        assert!(!accepts_load_request(save(1), GameMode::Explore, true));
+        // The post-campaign save passes the stack's test but not the base mode's.
+        assert!(accepts_load_request(save(3), GameMode::Explore, true));
+        assert!(!accepts_load_request(save(3), GameMode::Dead, true));
+        // Loads and area changes are always taken.
+        assert!(accepts_load_request(LoadRequest::Game, GameMode::Combat, true));
+        assert!(accepts_load_request(LoadRequest::Area, GameMode::Gui, true));
+    }
+
+    #[test]
+    fn an_area_transition_fails_without_an_area_and_waits_for_the_arrival() {
+        assert_eq!(area_transition_step(true, false, true), TransitionStep::Nothing);
+        assert_eq!(area_transition_step(false, false, true), TransitionStep::Fail);
+        assert_eq!(area_transition_step(false, true, true), TransitionStep::Wait);
+        assert_eq!(area_transition_step(false, true, false), TransitionStep::Done);
+    }
+
+    #[test]
+    fn character_creation_pauses_and_unpauses_only_what_it_paused() {
+        let mut creation = CharGenMode::default();
+        let enter = creation.enter(false);
+        assert_eq!((enter.screen, enter.input_group), (1, "GameModeCharGen"));
+        assert!(creation.leave(true));
+        // Entered paused (a menu over the game): the leave leaves it paused. Paused no more: nothing to undo.
+        let mut creation = CharGenMode::default();
+        creation.enter(true);
+        assert!(!creation.leave(true));
+        let mut creation = CharGenMode::default();
+        creation.enter(false);
+        assert!(!creation.leave(false));
+        let mut level_up = CharGenMode {
+            level_up: true,
+            ..Default::default()
+        };
+        let enter = level_up.enter(false);
+        assert_eq!((enter.screen, enter.input_group), (0x2E, "GameModeCharGen_LevelUp"));
+    }
+
+    #[test]
+    fn the_party_picker_opens_when_the_cover_is_ready_or_after_two_seconds() {
+        let mut picker = PartyPickerPhase::entered();
+        assert_eq!(picker.update(0.5, false), PickerStep::Wait);
+        assert_eq!(picker.update(0.5, true), PickerStep::Open);
+        assert_eq!(picker.update(0.016, false), PickerStep::Run);
+        // Closing waits likewise, then finishes the mode.
+        picker.closing = true;
+        picker.waited = 0.0;
+        assert_eq!(picker.update(1.0, false), PickerStep::Wait);
+        assert_eq!(picker.update(1.0, false), PickerStep::Close);
+        assert!(picker.finished && !picker.closing);
+        // A cover that never comes: opened by the time-out.
+        let mut slow = PartyPickerPhase::entered();
+        assert_eq!(slow.update(1.9, false), PickerStep::Wait);
+        assert_eq!(slow.update(0.2, false), PickerStep::Open);
+    }
+
+    #[test]
+    fn the_pickers_sound_has_a_cooldown_and_its_unavailable_tint_two_states() {
+        assert!(!picker_sound_due(10.0, 10.05));
+        assert!(picker_sound_due(10.0, 10.2));
+        assert!(PartyPickerPhase::mouse_over_is_unavailable(3) && PartyPickerPhase::mouse_over_is_unavailable(5));
+        assert!(!PartyPickerPhase::mouse_over_is_unavailable(1) && !PartyPickerPhase::mouse_over_is_unavailable(2));
+    }
+
+    #[test]
+    fn the_loading_flags_and_the_focus_distance() {
+        let mut flags = LoadingFlags::default();
+        assert!(flags.is_finished());
+        flags.active = true;
+        assert!(!flags.is_finished());
+        assert_eq!(distance_to_focus_2d([3.0, 4.0, 9.0], Some([0.0, 0.0, 0.0])), 5.0);
+        assert_eq!(distance_to_focus_2d([3.0, 4.0, 9.0], None), 0.0);
+        let mut creation = CharGenMode::default();
+        assert!(creation.is_interruptible());
+        creation.finished = true;
+        assert!(!creation.is_interruptible());
+        creation.enter(false);
+        assert!(creation.is_interruptible());
+    }
+
+    #[test]
+    fn small_mode_rules() {
+        assert_eq!(fly_cam_clip(true), (0.01, 4000.0));
+        assert_eq!(fly_cam_clip(false), (0.25, 4000.0));
+        assert_eq!(gui_screen_to_show(GameMode::Gui, 5), Some(5));
+        assert_eq!(gui_screen_to_show(GameMode::Explore, 5), None);
+        assert!(leave_resets_camera(GameMode::Movie) && !leave_resets_camera(GameMode::Explore));
+    }
+}

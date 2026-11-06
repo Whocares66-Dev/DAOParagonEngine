@@ -175,7 +175,7 @@ fn clones(
         let mut ids = vec![world.0.hero()];
         let offered = paragon_core::screens::picker_offered(&world.0, &picker.order);
         for o in picker.chosen.iter().copied().chain(offered) {
-            if !ids.contains(&o) {
+            if o != paragon_core::screens::PICKER_FREE && !ids.contains(&o) {
                 ids.push(o);
             }
         }

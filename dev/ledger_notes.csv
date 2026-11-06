@@ -4199,3 +4199,70 @@ gog,decision,note
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006c5200,not-needed,"GameModeLoading::ReleaseGraphicsCaches: Releases D3D texture, animation, material and shader caches and the deferred-delete queue; Bevy's asset handles free by reference."
+0x006c5c50,replaced,"GameModeLoading::SwitchToArrivalArea: Finds the arrival area, takes the waypoint's position and facing (the origin facing +y when it has none) and loads the area's static physics there; world/transition.rs places the party by core's transition::find_waypoint and place_party; the physics file is PhysX's (#306)."
+0x006c5e40,replaced,"GameModeLoading::ResetWorldForLoad: Silences the old area's sounds and music, destroys all effects, clears the ambient dialogs and tells the GUI; the transition despawns the old area's root with its effects and audio, and a load drops conversations (World::drop_conversations)."
+0x006c5ec0,replaced,GameModeLoading::NotifyGuiLoadStarted: One call to the GUI system's load-started handler; ui/loadscreen.rs shows the loading screen on game mode Loading.
+0x006c5ee0,not-needed,GameModeLoading::SendLoadFrameRateTelemetry: Online telemetry of the frame rate during a load.
+0x006c60f0,replaced,"GameModeLoading::BeginFade: Re-targets the explore camera at the controlled creature, asks the camera reset, updates the rig, sets the area's focus object and starts the GUI fade; input/camera.rs follows the controlled creature and ui/loadscreen.rs fades."
+0x006c6ee0,replaced,GameModeLoading::IsAnyObjectLoading: Polls each party creature's and each area's waiting objects until none loads; world/transition.rs and the load's own threads finish the area's objects before the first frame (PARAGON_PROFILE).
+0x006c6fd0,replaced,"GameModeLoading::RegisterAreaToken: Registers the token Area as the controlled creature's area name (views.rs and ui/tree.rs answer it); the journal's plot givers and destinations are rebuilt by core's journal as flags change, not at the load (not read for a difference)."
+0x006c5110,not-needed,GameModeLoadingData::InitDefaults: Zeroes the request's fields; Rust types default.
+0x006c5510,not-needed,"GameModeLoadingData::GameModeLoadingData_load: The load request's constructor (kind, from-save flag, name); Rust request types (World::begin_loading)."
+0x006c55c0,not-needed,GameModeLoadingData::~GameModeLoadingData: Destructor.
+0x006c5640,not-needed,"GameModeLoadingData::GameModeLoadingData_transition: The area transition request's constructor (kind, arrival point); World::area_transition."
+0x006c56f0,not-needed,"GameModeLoadingData::GameModeLoadingData_save: The save request's constructor (kind, save kind, slot, name, description); save/saving.rs."
+0x006c6310,not-needed,GameModeLoadingData::`scalar deleting destructor': Scalar-deleting destructor.
+0x006c50b0,not-needed,GameModeLoadingState::Begin: Clears the load's state record and marks it active; mode_effects::LoadingFlags.
+0x006c5170,not-needed,GameModeLoadingState::~GameModeLoadingState: Destructor.
+0x006c5470,not-needed,GameModeLoadingState::GameModeLoadingState: Constructor.
+0x0063ff40,not-needed,GameModeController::StaticClassInfo: Class-info singleton of the message system.
+0x0063ffa0,not-needed,GameModeController::DestroyModes: Teardown of the 13 mode objects and the controller's token at shutdown; Rust drops.
+0x00640060,replaced,"GameModeController::GetGameMode: The current mode's number, -1 with none: Interface::game_mode, GameMode::Invalid."
+0x00640070,replaced,GameModeController::IsLoading: Whether the mode is 9: game_mode == GameMode::Loading.
+0x006400e0,not-needed,GameModeController::HandleMessage_GUIMessage: Forwards the message to the GUI system; Paragon's ui/ code is called directly.
+0x00640140,not-needed,GameModeController::HandleMessage_LoadGameMessage: Forwards the message to the save proxy; the saves' loads are called directly (save/savegame.rs).
+0x00640360,replaced,GameModeController::HasLoadingRequest: Whether a request for mode 9 waits on the stack: World::area_transition is some (may_autosave) and begin_loading clears the stack.
+0x006407b0,not-needed,GameModeController::RegisterHandler_UserTogglePauseMessage: Message registry registration; input.rs handles the toggle.
+0x006416e0,replaced,"GameModeController::HandleMessage_SetGameModeMessage: SetGameMode(mode, 0, 0): World::set_game_mode(mode, false)."
+0x00641700,replaced,GameModeController::ClearRequests: Frees the stack's requests and their data: mode_requests.clear() in World::begin_loading.
+0x00641870,replaced,"GameModeController::Initialize: Registers inputs, makes the camera rig and explore controller and the 13 modes, switches to mode 0 then the start mode and publishes CurrentGameMode; core's game_mode table, Interface::default and input/ do these, the start mode being the app's."
+0x00642010,not-needed,"GameModeController::Shutdown: Leaves the current mode, clears requests and switches to -1 at exit."
+0x00642ad0,not-needed,"GameModeController::RegisterMessageHandlers: Registers the controller's 14 message handlers (Game, ShutDownToStartMenu, GUI, SetGameMode, TakeScreenshot, OpenConsole, Pause, Unpause, UserTogglePause, SaveGame, LoadGame, SelectNext and Previous Character, RawInput); the app routes each (input.rs, ui/, save/)."
+0x007658e0,replaced,"GameModePartyPicker::RedrawMouseOverTint: Picks one of two tints for the entry under the cursor by its state (3 and 5 unavailable); mode_effects::PartyPickerPhase::mouse_over_is_unavailable gives the rule, the tint values are set at run time by the party picker's stage (ui/picker_stage.rs)."
+0x00769750,not-needed,"GameModePartyPicker::RegisterMessageHandlers: Registers the picker's 7 handlers (SelectPartyMemberUnderCursor, SubmitPartyChanges, ExitPartyPicker, PanCameraLeft and Right, UnselectPartyMember, ClearPartyPicker); ui/party.rs routes them."
+0x0076cc90,replaced,"GameModePartyPicker::GatherStageMarks: Sorts the stage's waypoints whose tag begins char_tall, char_med or char_short or char_ into the Stature lists; ui/picker_stage.rs places each figure on its char_<tag> mark or the next of its Stature's list."
+0x00719200,not-needed,GameModeCharGen::GameModeCharGen: Constructor.
+0x007193c0,replaced,"GameModeCharGen::Update: Updates the AI master, the creation paperdoll and the party's GUI stats, shows a waiting dialog box; the ui/ screens update each frame."
+0x00719490,replaced,GameModeCharGen::RefreshPaperdoll: Refreshes the creation paperdoll's portrait; ui/gui_portrait.rs redraws on change.
+0x00719910,not-needed,"GameModeCharGen::RegisterMessageHandlers: Registers FindAbilityChains, ExitToStartMenu and CharGenGoBack; ui/ routes them."
+0x00717fa0,replaced,"GameModeGUI::Update: Updates the LOD manager, the paperdolls of the record, creation and level-up screens and the party's GUI stats, shows a waiting dialog box; the frame's systems do these."
+0x00718e50,not-needed,"GameModeGUI::RegisterMessageHandlers: Registers 7 handlers (FindAbilityChains, AreaTransition, ExitToStartMenu, PerformAbility, GiftItem, ShowAllGuiLabels, ShowPartyPicker); the app routes them."
+0x0064ca30,replaced,GameModePregame::AcceptData: Keeps the data's popup and scene; Interface::pregame_scene and popups.
+0x0064cf30,replaced,"GameModePregame::Leave: Frees the popup, stops the movie player and, when a load has begun, shows the HUD and hides the start menu; ui/gui.rs moves from the start menu to the HUD on the mode's change."
+0x0064db30,not-needed,GameModePregame::RegisterMessageHandlers: Registers RefreshCreditEntries and ShowCredits; ui/ handles them.
+0x0064caf0,not-needed,GameMode::StaticClassInfo: Class-info singleton.
+0x0064d250,not-needed,GameMode::GetLoadKind: Returns 0 for every mode but loading.
+0x006942a0,not-needed,GameMode::AcceptData: Frees the data and accepts: Rust requests own their data.
+0x006942e0,not-needed,GameMode::SetLodBandEdges: Sets the exe's LOD manager's band edges; Paragon has no LOD manager.
+0x00694640,replaced,"GameMode::Update: Updates the LOD manager, the ambient dialog manager and the module when the mode can acquire; the Bevy schedule runs them (scripting.rs, conversation/)."
+0x006949a0,replaced,GameMode::ProcessGUIRequest: Shows the pending dialog box; Interface::popups is taken by ui/.
+0x00694c20,not-needed,GameMode::RegisterMessageHandlers: Registers NextPage and PrevPage; the screens handle them.
+0x0076d190,not-needed,GameModeFixed::GameModeFixed: Constructor.
+0x0076d1f0,replaced,GameModeFixed::Enter: Activates the GameModeFixed input group: input/contexts.rs mode_group.
+0x0076d270,replaced,GameModeFixed::Leave: Deactivates the group: input/contexts.rs.
+0x0076dfe0,not-needed,GameModeDead::~GameModeDead: Destructor.
+0x0076e0f0,replaced,"GameModeDead::Enter: Sends telemetry (not needed), turns the camera's collision off, refreshes the saves, shows the death screen and activates the GameModeDead group; input/contexts.rs and screens.rs (GM_DEAD)."
+0x0076e550,not-needed,GameModeDead::RegisterMessageHandlers: Registers DeathResurrectParty; screens.rs.
+0x005d4ab0,not-needed,GameModeData::GameModeData: Constructor.
+0x00692230,not-needed,GameModeData::`scalar deleting destructor': Scalar-deleting destructor.
+0x0063ff10,not-needed,GameModeRequest::FreeData: Frees a request's data; Rust drops.
+0x0076e5b0,replaced,"GameModeCombat::Enter: Explore's enter, then the GameModeCombat input group: input/contexts.rs."
+0x0076e630,replaced,"GameModeCombat::Leave: Deactivates the group, then explore's leave: input/contexts.rs."
+0x006dbda0,replaced,GameModeMovie::Enter: Activates the GameModeMovie group: input/contexts.rs.
+0x006dbe20,replaced,GameModeMovie::Leave: Requests the camera reset (mode_effects::leave_resets_camera) and deactivates the group: input/contexts.rs.
+0x006dbef0,replaced,GameModeMovie::StartMovie: Resolves the movie's path and starts it on the graphics movie player: ui/video.rs.
+0x006dc1f0,not-needed,GameModeMovie::RegisterMessageHandlers: Registers SkipMovie; ui/video.rs.
+0x006dc3a0,replaced,GameModeMovie::IsFinished: The mode's active byte clear: MovieMode::active.
+0x0076d3c0,not-needed,GameModeFlyCam::GameModeFlyCam: Constructor.
+0x0076d950,not-needed,"GameModeFlyCam::UpdateAnalogInput: Gamepad analog axes (yaw and pitch rate s_turnRate, move s_moveSpeed) for the fly camera; Paragon has no gamepad, its fly camera is keyboard and mouse (FlyCam)."

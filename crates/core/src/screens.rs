@@ -129,18 +129,32 @@ fn togglable(world: &World, who: u32) -> bool {
     who != world.hero() && matches!(follower_state(world, who), ACTIVE | AVAILABLE)
 }
 
+/// A free slot of the picker's four (the slot array's -1, +0x124): `chosen` keeps a deselected entry's place as this, so the
+/// entries after it do not move and the next selected takes it.
+pub const PICKER_FREE: u32 = u32::MAX;
+
 /// A follower clicked: chosen if not (fewer than four are), unchosen if chosen; the hero and the states 3, 5 and 7 never
 /// toggle; only while the status is USE. The choice is the picker's own copy of the entries' states (the entry's +8): the
 /// click writes only that, never the follower's state (lib-agent-2, DAOLib PARTY.md:421 "A picked member becomes ACTIVE through the party plot's script", and the movie's two messages at :458). True where it changed.
+///
+/// `GameModePartyPicker::SelectEntry` (0x00766040) takes the first free slot of the four, when fewer than four are chosen
+/// (the count, +0xA2); `DeselectEntry` (0x007661B0) writes -1 in the entry's slot and leaves the others where they are
+/// ([`PICKER_FREE`]): the portraits do not close up.
 pub fn picker_toggle(world: &World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
     if status != PP_GUI_STATUS_USE || !togglable(world, who) {
         return false;
     }
-    if chosen.contains(&who) {
-        chosen.retain(|&c| c != who);
+    if let Some(at) = chosen.iter().position(|&c| c == who) {
+        chosen[at] = PICKER_FREE;
+        while chosen.last() == Some(&PICKER_FREE) {
+            chosen.pop();
+        }
         true
-    } else if chosen.len() < PICKER_MOST {
-        chosen.push(who);
+    } else if chosen.iter().filter(|&&c| c != PICKER_FREE).count() < PICKER_MOST {
+        match chosen.iter().position(|&c| c == PICKER_FREE) {
+            Some(at) => chosen[at] = who,
+            None => chosen.push(who),
+        }
         true
     } else {
         false
@@ -150,18 +164,15 @@ pub fn picker_toggle(world: &World, chosen: &mut Vec<u32>, status: i32, who: u32
 /// A portrait's click (UnselectPartyMember `slot`): the one in that slot.
 pub fn picker_unselect_slot(world: &World, chosen: &mut Vec<u32>, status: i32, slot: usize) -> bool {
     match chosen.get(slot).copied() {
-        Some(who) => picker_toggle(world, chosen, status, who),
-        None => false,
+        Some(who) if who != PICKER_FREE => picker_toggle(world, chosen, status, who),
+        _ => false,
     }
 }
 
-/// Remove All: the unselect of slots 0 to 3 in turn; the hero and the locked stay (the portraits close up as one goes).
+/// Remove All: the unselect of slots 0 to 3 in turn; the hero and the locked stay, and the others' slots are left free.
 pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, status: i32) {
-    for _ in 0..PICKER_MOST {
-        let Some(at) = chosen.iter().position(|&c| togglable(world, c)) else {
-            break;
-        };
-        picker_unselect_slot(world, chosen, status, at);
+    for slot in 0..PICKER_MOST {
+        picker_unselect_slot(world, chosen, status, slot);
     }
 }
 
@@ -193,7 +204,7 @@ pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
     }
     let hero = world.hero();
     for &o in chosen {
-        if o == hero || togglable(world, o) {
+        if o != PICKER_FREE && (o == hero || togglable(world, o)) {
             queue_event(world, PARTYMEMBER_ADDED, Some(o));
         }
     }
@@ -341,6 +352,24 @@ mod tests {
         assert!(picker_unselect_slot(&w, &mut chosen, 2, 2));
         picker_clear(&w, &mut chosen, 2);
         assert_eq!(chosen, [hero, alistair]);
+    }
+
+    #[test]
+    fn a_deselected_slot_stays_free_and_the_next_selected_takes_it() {
+        // SelectEntry 0x00766040 takes the first free of four slots; DeselectEntry 0x007661B0 writes -1 and moves nothing.
+        let (w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert_eq!(chosen, [hero, alistair, morrigan]);
+        assert!(picker_toggle(&w, &mut chosen, 2, morrigan));
+        assert!(picker_toggle(&w, &mut chosen, 2, leliana));
+        assert!(picker_toggle(&w, &mut chosen, 2, sten));
+        assert_eq!(chosen, [hero, alistair, leliana, sten]);
+        // Leliana goes: her slot stays, and Morrigan, chosen again, takes it, not the end.
+        assert!(picker_unselect_slot(&w, &mut chosen, 2, 2));
+        assert_eq!(chosen, [hero, alistair, PICKER_FREE, sten]);
+        assert!(!picker_unselect_slot(&w, &mut chosen, 2, 2));
+        assert!(picker_toggle(&w, &mut chosen, 2, morrigan));
+        assert_eq!(chosen, [hero, alistair, morrigan, sten]);
     }
 
     #[test]

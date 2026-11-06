@@ -13,6 +13,7 @@ pub(crate) mod functions;
 mod game_mode;
 pub(crate) mod gui;
 pub(crate) mod levelup;
+pub mod mode_effects;
 pub mod panels;
 pub(crate) mod quickbar;
 pub(crate) mod sound;
