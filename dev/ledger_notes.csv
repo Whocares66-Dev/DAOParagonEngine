@@ -94,6 +94,7 @@ gog,decision,note
 0x00456040,replaced,"render/frame_draw.rs: one full-screen draw per planned step, Bevy's pipeline, no filter quad"
 0x004560f0,replaced,"Core::VectorAtOrEmpty<std::wstring>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00456140,replaced,"Gff4::ReadStringPtrAt: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x00456230,not-needed,"GFF4 files are read by DAOLib's core, not by engine reader classes"
 0x00456260,replaced,"Renderer::ClearAuxRenderTargets: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
 0x00456280,replaced,Whether a file is loaded is the library of programs keyed by file name in FrameEffects (render/frame.rs program()).
 0x00456320,replaced,"Math::Vector4f::GetOrigin: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
@@ -773,6 +774,7 @@ gog,decision,note
 0x004da040,replaced,"Gff4::BlockRef::GetStructListField: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004da130,replaced,"Gff4::BlockRef::GetGenericListField: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004da1c0,replaced,"Gff4::BlockRef::GetGenericListElement: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x004dc150,not-needed,"GFF4 files are read by DAOLib's core, not by engine reader classes"
 0x004dcb70,replaced,"Gff4::File::ConvertToType: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004dcf00,replaced,"Gff4::File::ConvertValue: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004dd730,replaced,"Gff4::BlockRef::ResizeList: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -2669,6 +2671,8 @@ gog,decision,note
 0x005b3a00,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x005b3ad0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x005b4d80,not-needed,"Stub::SetByteArg3Zero_ReturnTrue_12: Entry point, folded stub or thunk."
+0x005b5f00,replaced,stopping a voice: audio/ stops the voice's sink (StopVO 0x00A5D360's path); the manager's call to the sound backend is Bevy's audio
+0x005b65c0,replaced,the voice's playback position: audio's voice position feeds creature/face.rs clock (face_time in core animation/face.rs)
 0x005b8aa0,not-needed,"SoundEmitter::SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b40,not-needed,"SoundProjectMap::SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b50,not-needed,"SoundProjectMap::~SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -2972,12 +2976,14 @@ gog,decision,note
 0x0069bde0,replaced,"Gff4::BlockRef::GetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069be50,replaced,"Gff4::BlockRef::SetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069e550,replaced,"SetLightSubsetIndex stores the index if the visual accepts it, on each position change; figure_light.rs queries the grid each frame (no cache)."
+0x0069f5e0,replaced,an emitter's position and its dirty flag: the sound's world position is the entity's Transform under Bevy's spatial audio (audio/creature_sound.rs)
 0x0069f620,replaced,SetWeightRequest: the weight a slot asks of a clip is creature/clipset.rs's share_weight and override_weight into the graph
 0x0069f780,not-needed,"StringHandlePair::~StringHandlePair: Container, registry or hash helper; Rust's std collections replace it."
 0x0069fab0,not-needed,"StringHandlePair::StringHandlePair(const StringHandlePair&): Container, registry or hash helper; Rust's std collections replace it."
 0x006a0ce0,replaced,CCCreature::ReserveAreaSlot: a move order's marker takes a slot of the area's pooled visuals; core move_marker.rs AreaSlots holds a serial per creature and the host draws vfx 30000 by it (render/vfx/start.rs).
 0x006a0d40,replaced,CCCreature::ReleaseAreaSlot: releasing the pooled marker is dropping the slot from core move_marker.rs AreaSlots; the host's visual is stopped when its key is no longer wanted.
 0x006a1180,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x006a1240,replaced,"loading a weapon into a hand's slot and tinting it: level.rs spawns the held items with the creature (creature/character.rs weapon parts, drive_weapons in conversation/cutscene.rs for cuts)"
 0x006a1470,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x006a43f0,not-needed,"Constructor zeroing the walk hit record (normal up, ids -1); core's Hit and SweepHit carry the same fields with their own defaults."
 0x006a4d50,replaced,"Gff4::Block::ReadUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -3105,8 +3111,10 @@ gog,decision,note
 0x00705e90,replaced,"ScriptVariableTable::ReadFromSave: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00706270,not-needed,"EventListener::EventListener: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00706390,replaced,"SpellRimSlots::WaitUntilLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x007067c0,replaced,the registry of a creature's loaded appearance objects by key (AnimBase::LoadAppearanceModels 0x006A1180): level.rs spawn_creature owns its parts as entities
 0x00706d50,replaced,"RimRefCount::Acquire: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00706d90,replaced,"RimRefCount::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x00706de0,replaced,the registry of a creature's loaded appearance objects by key (AnimBase::LoadAppearanceModels 0x006A1180): level.rs spawn_creature owns its parts as entities
 0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow
 0x0070b280,not-needed,destructor: Rust drops the mode
 0x0070b480,not-needed,scalar deleting destructor: Rust drops the mode
@@ -3320,12 +3328,14 @@ gog,decision,note
 0x007c68e0,replaced,MapObject::SetPlayerLocationByPinId: interface/worldmap.rs sets a map's player pin (refresh_player_pins and the travel code)
 0x007c7cb0,not-needed,MapObject::SaveTemplate: declares the map object's save template
 0x007c89f0,not-needed,MapObject::MapObject: object construction or destruction plumbing; Rust values own their fields
+0x007cd400,replaced,"a facing's forward vector from a quaternion with a dirty flag: the entity's Transform, whose forward Bevy derives"
 0x007cd750,not-needed,"WStringArray::WStringArray: Container, registry or hash helper; Rust's std collections replace it."
 0x007cd860,replaced,GetDoubleAtOffset: a field read at an offset of a record; a Rust struct field.
 0x007cec90,replaced,"Gff4::StructReader::ReadDouble: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x007cece0,not-needed,"WStringArray::Clear: Container, registry or hash helper; Rust's std collections replace it."
 0x007ced20,not-needed,"WStringArray::Resize: Container, registry or hash helper; Rust's std collections replace it."
 0x007cee30,replaced,"ECBase::ECDynArray<EC::Cutscene::Actor::Action*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007cfe70,replaced,"an event key's string (field 3): daolib-sys ClipEvent.text, put into the Bevy clip by creature/node_events.rs add_events and anim.rs"
 0x007d7080,not-needed,"CutscenePlayer::BindRecord::BindRecord: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007d7100,not-needed,"CutscenePlayer::BindRecord::operator=: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007d7ac0,replaced,"ECBase::ECDynArray<Resources>::SwapRemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -3374,11 +3384,14 @@ gog,decision,note
 0x007ee8f0,replaced,"GetCameraPlace feeds the position blend's target, absent in explore: the camera is placed from the orbit, camera/explore.rs place"
 0x007eea40,not-needed,destructor
 0x007eea50,not-needed,scalar deleting destructor
+0x007f4c40,not-needed,"destructor of the weight requests, a vector of requests"
+0x007f4ce0,not-needed,"constructor of engine plumbing with no behaviour of its own (AnimBase +0x208: the body overlay's weight request, id 0x63); the weight rule is the setter 0x007F4D10, not this"
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
 0x007f6c60,replaced,MapLocation::GetConnection: interface/worldmap.rs PinDef's connections
 0x007f82c0,replaced,MapLocation::AddConnection: interface/worldmap.rs PinDef's connections
+0x0080e360,replaced,an event key's id (field 1): daolib-sys ClipEvent.id
 0x0080f980,not-needed,AnimationManager::GetTree: a lookup in the manager's tree table; Paragon holds trees in the creature's tree set
 0x00810300,replaced,SetPaused: the game's pause is Bevy's virtual time pause (the animation systems run on it)
 0x00810d30,replaced,"dispatches a scene object event (1 added, 2 removed) to the sub-manager's add/remove slots (0x00810D30); Bevy ECS spawn/despawn and change detection replace the scene sub-manager registry"
@@ -3409,12 +3422,18 @@ gog,decision,note
 0x00812320,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
 0x00812880,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
 0x00812e80,not-needed,"RefHandle::RefHandle: Container, registry or hash helper; Rust's std collections replace it."
+0x00812e90,not-needed,hash_map operator[]: Rust's HashMap replaces the container
+0x00813720,replaced,finding a node of the animation tree by name: Bevy's AnimationGraph and creature/tree_set.rs find nodes by name
+0x008138d0,not-needed,"a virtual slot only (data reference, no direct caller): sets a tree entry's notify time, whose consumer is the unread BlendStart sweep argument"
 0x00813d10,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
 0x00814260,replaced,ModelAnimationTree::Advance: Bevy's AnimationPlayer advances each node's clip
 0x008143f0,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
 0x00814460,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00814fa0,replaced,appending a cached root node to a tree: the creature's graph is built whole from DAOLib's .anb reading (creature/tree_set.rs)
 0x008155d0,not-needed,Destructor of the light-flicker controller (memory)
 0x00815870,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
+0x00815950,replaced,an event key's target (field 2): read with the clip's events by DAOLib; the app takes id and text
+0x00815990,replaced,"the clip event sweep: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/anim.rs, node_events.rs); Done is clipset.rs's rule (OnAnimEventAnimationDone 0x00696C50). Not ported: the BlendStart (0xB) event at the sweep's blendStart time, whose caller's argument is unread (DAOLib dev/ANIMATION.md)"
 0x00815fb0,replaced,ModelAnimation::Load: the clip is read by core's ClipOf through daolib-sys (creature/anim.rs)
 0x008169f0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
 0x00816ad0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
@@ -3422,6 +3441,7 @@ gog,decision,note
 0x008170b0,replaced,"ECBase::ECHashMap<unsigned int,?>::Find: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00817eb0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
 0x00818490,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00818630,not-needed,"folded stub: an accessor returning this+0x10, shared by many types"
 0x008187e0,replaced,Ported whole: crates/core/src/geodesic.rs (GetGeodesicSphere); the vfx sampler draws its direction from it (render/vfx/emitter/birth.rs sample_shape).
 0x00819550,not-needed,"Deferred release of PhysX objects and the physics manager singleton; plumbing, Rust drops the shim's objects."
 0x008196f0,replaced,PhysX 2.x cloth done another way: render/cloth.rs steps the cloth itself over the model's nclt nodes (DAOLib SCENE.md section 8).
@@ -3668,7 +3688,20 @@ gog,decision,note
 0x0084c490,replaced,"a DDS read and its texture made: DAOLib core Dds.cpp (dds:: reader) and crates/convert (with_mips), uploaded as a Bevy Image"
 0x0084c4c0,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
 0x0084c590,not-needed,"TGA textures: the install has no .tga resource (ghilana, 2026-11-05), so only loose files of mods would use it"
+0x0084caf0,replaced,the manager's per-frame update of every face player: creature/face.rs clock/apply systems run for every FacePlay each frame
+0x0084cb60,replaced,"the manager's locked update entry, forwarding the scene time to UpdatePlayers: the same face.rs systems (the lock is plumbing)"
 0x0084cbf0,replaced,"ECBase::ECList<?>::Advance: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0084cf30,not-needed,hash container erase: Rust's HashMap replaces the container
+0x0084d460,not-needed,hash_map insert: Rust's HashMap replaces the container
+0x0084d4f0,replaced,the blueprint indexes the actor's bone names with the 'default_' prefix removed: DAOLib's FaceActor and creature/face.rs rig order the master bones by the actor
+0x0084dba0,replaced,loading a .fxe into a FaceFX anim set and mounting it on its actors: creature/face.rs set_of reads the line's .fxe through DAOLib's FaceSet and caches it
+0x0084dcb0,not-needed,the face manager's singleton getter
+0x0084dea0,replaced,"loading a line's anim set: the .fxe named by the line (the name lowered, '.fxe' removed), found as a resource: creature/face.rs set_of, line_of"
+0x0084e1e0,replaced,the locked wrapper of LoadAnimSetInternal 0x0084DEA0: creature/face.rs set_of
+0x0084e790,replaced,cancelling a stopped face's fade (+0x68 = -1): creature/face.rs begin ends the FaceFade of a creature given a new face
+0x0084e8b0,replaced,"a face animation's length, max(end, end - start): daolib-sys FaceSet::anim_end, played to by creature/face.rs clock"
+0x0084e9a0,not-needed,copy assignment of a pose entry (22 words)
+0x0084ea30,replaced,"binding an actor bone to a skeleton node by name: creature/face.rs rig binds the master bones' entities; the player's bone level (+0x80, level 0 whole tree, 1 one subtree) is not modelled, every bone is level 0"
 0x00851830,replaced,XMLParser2::ExpatParser::CharacterData: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x00851850,replaced,XMLParser2::ExpatParser::EndElement: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x008519d0,replaced,XMLParser2::ExpatParser::CharacterDataHandler: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
@@ -4065,7 +4098,18 @@ gog,decision,note
 0x00a388f0,replaced,"CExoGFF::CExoGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a38a20,replaced,"Math::Vector4f::Add: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00a38b50,replaced,"Resources::Release`adjustor{8}': Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x00a38b60,replaced,"the next rotation key's address (+0x14): the key arrays are DAOLib's: DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
+0x00a38b70,replaced,"the next vector key's address (+0x10): DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
 0x00a38b80,replaced,"Quaternion::Negate: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x00a38bb0,replaced,"copying a rotation key's value: DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
+0x00a38bd0,replaced,"copying a vector key's value: DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
+0x00a38bf0,replaced,"rotation keys: slerp, the second key negated when the dot is below 0: DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
+0x00a38c60,replaced,"vector keys: a straight blend between two keys: DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
+0x00a38ea0,not-needed,"GFF4 files are read by DAOLib's core, not by engine reader classes"
+0x00a38ed0,replaced,"a clip's length in ms from the .gad's AnimationAnimLength (4009): DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
+0x00a390f0,replaced,"a clip's gob_gobtranslation sampled at a time: DAOLib core gad (DAOLib #287: GadOf, PositionAt, OrientationAt, SummaryOf) through daolib-sys; creature/root_motion.rs"
+0x00a39260,replaced,"the root translation: base + scale x rotate(orientation, gob translation(t)): creature/root_motion.rs RootMotion's update"
+0x00a39430,replaced,"the clip wrapper built from a .gad, taking its start and end translations: GadTotals in creature/root_motion.rs"
 0x00a39600,not-needed,"ECFileAccess::PNGFileAccess::ComputeCrc: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x00a39650,not-needed,"ECFileAccess::PNGFileAccess::WriteDescriptionAndEndChunks: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 0x00a39a80,not-needed,"ECFileAccess::PNGFileAccess::FindTextChunk: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
@@ -4260,9 +4304,45 @@ gog,decision,note
 0x00a65490,replaced,An effect's save record is written from EffectData by the save capture (crates/paragon/src/save/capture.rs effects_of); vanilla's .das is read by DAOLib.
 0x00a656f0,replaced,An effect read back from a save is made by the save loader (crates/paragon/src/save/savegame.rs effect_of) with its saved id and not applied.
 0x00a659c0,replaced,"The save struct definition is DAOLib's reading of SavegameEffectList (daolib-sys save.rs), not Paragon's."
+0x00a65c80,replaced,"RootMotion init: position, base orientation from the facing's yaw, current = base: creature/root_motion.rs RootMotion::start"
+0x00a661e0,replaced,RootMotion rebase: the base placed so the clip's current point meets a position: creature/root_motion.rs
+0x00a66880,not-needed,constructor of engine plumbing with no behaviour of its own
+0x00a66950,replaced,"resetting a hand's weapon model levels: the held items are entities level.rs spawns and drops; creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
+0x00a66b40,replaced,"a hand slot's weapon model: the held item's entity (creature/model_parts.rs PhysicsPart item, level.rs)"
+0x00a66e70,replaced,"detaching a hand's weapon and releasing its dependencies: despawning the held item's entity (level.rs, creature/character.rs)"
+0x00a66ed0,replaced,unloading both hands' weapons: despawning both held items
+0x00a671d0,replaced,"handing the creature's room to the model and weapon models (for light selection): Paragon's lighting finds a creature's light from its position (render/), not a room handed to each model; inferred"
+0x00a672f0,replaced,"loading a weapon model into a hand, giving its meshes the default gore map and applying the gore threshold: level.rs spawn of held items, with creature/gore.rs (ReapplyGoreThreshold 0x006B19B0, mml_tGoreMap = gore_default)"
+0x00a67830,not-needed,constructor of engine plumbing with no behaviour of its own
+0x00a67860,replaced,loading a VFX model by names or by crust: render/vfx.rs spawns an effect's models; the graphics-thread flag is plumbing
+0x00a67a20,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
+0x00a67a90,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
 0x00a67ad0,replaced,"ECResMan::DeleteSourceTask::Execute: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x00a68b30,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
+0x00a68c60,replaced,"creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
+0x00a68d50,replaced,"loading a model onto a crust target: creature/model_lod.rs spawns every level's files with the creature and shows the band's level (level.rs spawn_creature), where the engine loads the level's model"
+0x00a69300,not-needed,"the blend curve of a clip pair from a .tbi: DAOLib dev/ANIMATION.md found no shipped pair's key matching a node, so none fires (inferred, #169)"
+0x00a69770,not-needed,"acquiring a refcounted .tbi: no .tbi pair fires (see FindBlendCurve 0x00A69300; inferred, #169)"
+0x00a698a0,not-needed,"releasing a refcounted .tbi: no .tbi pair fires (see FindBlendCurve 0x00A69300; inferred, #169)"
+0x00a698c0,not-needed,constructor of engine plumbing with no behaviour of its own
+0x00a69960,not-needed,constructor of engine plumbing with no behaviour of its own
+0x00a69a00,not-needed,destructor of the movement anim controller
+0x00a69aa0,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the leaf loops are the cycle clips the walker starts and stops"
+0x00a69ad0,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the leaf loops restart at a phase (+0x64) which Paragon starts at 0: a known difference"
+0x00a69c90,replaced,records the controller's state and arms it: movement/walk.rs Walker::set_state (Motion)
+0x00a69cc0,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
+0x00a69cf0,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
+0x00a69df0,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the settle when the tree's weight has faded"
+0x00a69e30,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
+0x00a69ec0,not-needed,constructor of engine plumbing with no behaviour of its own: the movement anim controller's fields; Paragon's are the Walker's
+0x00a6a830,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs) (the mode 2 enter: Motion 1, Transition 0 at the blend)"
+0x00a6aa70,replaced,"the play rate of the movement leaves: core movement.rs move_rate, called from movement/walk.rs"
+0x00a6b180,replaced,"the controller's per-frame input (position, directions, speed, target speed, distance): the Walker's fields set in movement/walk.rs"
+0x00a6be40,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the combat tree is chosen where the creature has a move target (strafe), as UpdateStrafeWeights 0x00A6B9B0"
+0x00a6bf00,replaced,"the controller's frame (flags, no-motion or motion, weights): movement/walk.rs's walk system, whose parts cite UpdateMotion 0x00A6BD80, UpdateNoMotion 0x00A6BCC0, ComputeMoveFlags 0x00A6A0B0, UpdateMotionWeights 0x00A6B7A0"
 0x00a6d960,not-needed,"AnimModelLod::Entry::Entry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00a6da00,not-needed,"AnimModelLod::AnimModelLod: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00ad8970,not-needed,atexit destructor of the animation manager's singleton
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
