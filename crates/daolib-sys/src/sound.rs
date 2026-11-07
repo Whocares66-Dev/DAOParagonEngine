@@ -31,6 +31,7 @@ mod ffi {
         pub present: i32,
         pub priority: i32,
         pub occludable: i32,
+        pub object_id: i32,
     }
 
     #[repr(C)]
@@ -229,7 +230,10 @@ pub(crate) use ffi::{dl_area_music_trigger, dl_sound_object};
 /// changes the event's own properties (see DAOLib dev/AUDIO.md, "Q5").
 #[derive(Clone, Debug, Default)]
 pub struct AreaSound {
-    /// The ObjectID a save gave it (0 for one of a `.are`, which has none).
+    /// Its object id: the SoundList entry's ObjectId of a `.are` or the ObjectID a save gave it, as `CCArea::ReadSoundList`
+    /// (0x0067DA40) hands it to `CCSoundObject::CCSoundObject` (and so `CCObject`); 0 for an entry of a
+    /// `.are` without one (-1 goes on to `CGameObject`'s constructor, which makes the id; the audio host holds no id counter),
+    /// and for a sounds region's objects.
     pub id: u32,
     pub event: String,
     pub tag: String,
@@ -253,6 +257,12 @@ pub struct AreaSound {
 }
 
 impl AreaSound {
+    /// An object id as `ReadSoundList` reads it (`ReadFieldDWORD` default 0xFFFFFFFF, 0x0067DBF2): the id of an entry that has
+    /// one, 0 for -1.
+    pub(crate) fn id_of(object_id: i32) -> u32 {
+        u32::try_from(object_id).unwrap_or(0)
+    }
+
     pub(crate) fn from_raw(event: String, tag: String, o: &dl_sound_object) -> Self {
         Self {
             id: 0,
@@ -307,8 +317,9 @@ pub(crate) fn area_audio(raw: *const crate::ffi::Area) -> AreaAudio {
     let sounds = (0..unsafe { ffi::dl_area_sound_count(raw) })
         .filter_map(|i| {
             let mut o = dl_sound_object::default();
-            (unsafe { ffi::dl_area_sound(raw, i, &mut o) } != 0).then(|| {
-                AreaSound::from_raw(
+            (unsafe { ffi::dl_area_sound(raw, i, &mut o) } != 0).then(|| AreaSound {
+                id: AreaSound::id_of(o.object_id),
+                ..AreaSound::from_raw(
                     text(unsafe { ffi::dl_area_sound_event(raw, i) }),
                     text(unsafe { ffi::dl_area_sound_tag(raw, i) }),
                     &o,
@@ -783,5 +794,18 @@ impl Fsb {
         }
         out.truncate(frames as usize * s.channels.max(1) as usize);
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AreaSound;
+
+    /// An area's sound object takes the id its SoundList entry carries (`CCArea::ReadSoundList` 0x0067DA40 passes `ObjectId` to the
+    /// object's constructor), so a new game's objects keep their ids; an entry without one (core's -1) has none to give.
+    #[test]
+    fn a_sound_object_keeps_the_id_its_entry_carries() {
+        assert_eq!(AreaSound::id_of(7), 7);
+        assert_eq!(AreaSound::id_of(-1), 0);
     }
 }

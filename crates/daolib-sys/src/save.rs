@@ -2441,3 +2441,20 @@ mod quest_tests {
         assert_eq!(back, q);
     }
 }
+
+#[cfg(test)]
+mod area_tests {
+    use super::SavedArea;
+
+    /// `CCArea::Load` (0x0068B1B0) leaves the area's struct only for an ObjectID of -1; core now reads an absent ObjectID as 0
+    /// (the engine's default, 0x0068B347), so such a struct is taken.
+    #[test]
+    fn a_saved_area_is_taken_unless_its_id_is_minus_one() {
+        let area = |id| SavedArea {
+            id,
+            ..Default::default()
+        };
+        assert!(area(0).used());
+        assert!(!area(u32::MAX).used());
+    }
+}

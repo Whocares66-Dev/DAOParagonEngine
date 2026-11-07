@@ -620,6 +620,25 @@ pub fn send_ambient_continue(world: &mut World, creature: u32) {
 /// with key 1; `ReleaseLookAt` reads key {0, 1} at 0x007F297D), and its ENABLED bit (`test al, 1` at 0x007F298A).
 const AMBIENT_SYSTEM_STATE: &str = "AMBIENT_SYSTEM_STATE";
 const AMBIENT_ENABLED: i32 = 0x01;
+/// `AMBIENT_ANIM_PATTERN`, well-known variable 3 (`ReleaseParticipant` 0x007F0790 writes key {0, 3} at 0x007F0820).
+const AMBIENT_ANIM_PATTERN: &str = "AMBIENT_ANIM_PATTERN";
+
+/// The ambient restore of `Conversation::ReleaseParticipant` (0x007F0790, 0x007F07D3..0x007F0833), run before the release when the
+/// participant record's +0x10 (`ambient`: the cut actor's CutsceneActorAmbientAnim, written by `UpdatePoseTransition` 0x007CE490,
+/// -1 where none) is above 0: the creature's AMBIENT_SYSTEM_STATE gets ENABLED (read as `GetLocalInt` key {0, 1}, 0 where unset,
+/// set back with the bit or-ed in) and its AMBIENT_ANIM_PATTERN is that value (key {0, 3}). Answers whether it restored; it
+/// does nothing for an object the world lacks (`GetGameObjectById` null, 0x007F07C4).
+pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
+    if ambient <= 0 {
+        return false;
+    }
+    let Some(o) = world.get_mut(creature) else {
+        return false;
+    };
+    *o.locals.ints.entry(AMBIENT_SYSTEM_STATE.into()).or_insert(0) |= AMBIENT_ENABLED;
+    o.locals.ints.insert(AMBIENT_ANIM_PATTERN.into(), ambient);
+    true
+}
 
 /// What `Conversation::ReleaseLookAt` (0x007F2800) plays on a creature it lets go, for the host to play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -999,6 +1018,36 @@ pub fn bark_tick(e: &mut BarkEntry, dt: f32, ready: bool, speaker_voice: Option<
 mod tests {
     use super::*;
     use crate::world::ObjectType;
+
+    /// `ReleaseParticipant` (0x007F0790) restores a cut actor's ambient pattern before the release, only when the record's
+    /// value is above 0: the creature is then ENABLED (its other bits kept) with that pattern, so the release hands it back to
+    /// its ambient behaviour; -1 (no record value) and 0 leave it as it was.
+    #[test]
+    fn a_release_restores_the_ambient_pattern_only_above_zero() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, [0.0; 3]);
+        world
+            .get_mut(npc)
+            .unwrap()
+            .locals
+            .ints
+            .insert(AMBIENT_SYSTEM_STATE.into(), 0x02);
+        for none in [-1, 0] {
+            assert!(!restore_ambient(&mut world, npc, none));
+        }
+        let o = world.get(npc).unwrap();
+        assert_eq!(o.locals.ints.get(AMBIENT_SYSTEM_STATE), Some(&0x02));
+        assert!(!o.locals.ints.contains_key(AMBIENT_ANIM_PATTERN));
+        assert!(restore_ambient(&mut world, npc, 4));
+        let o = world.get(npc).unwrap();
+        assert_eq!(o.locals.ints.get(AMBIENT_SYSTEM_STATE), Some(&0x03));
+        assert_eq!(o.locals.ints.get(AMBIENT_ANIM_PATTERN), Some(&4));
+        assert!(
+            !restore_ambient(&mut world, 0xdead_beef, 4),
+            "no such object: nothing to restore"
+        );
+    }
 
     /// `Conversation::ReleaseLookAt` (0x007F2800): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in the party
     /// pool is handed back to its ambient behaviour (AMBIENT_CONTINUE, 1026, to itself); any other, the hero with the bit set

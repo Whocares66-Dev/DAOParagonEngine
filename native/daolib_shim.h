@@ -875,6 +875,7 @@ extern "C"
         uint32_t actions;
         uint8_t inventory;     // CutsceneActorInventory: the slots it keeps on (Actor::ClearUnmaskedSlots)
         uint8_t pose_humanoid; // CutsceneActorPoseHumanoid (5213): 255 or 0, as written
+        int32_t ambient_anim;  // CutsceneActorAmbientAnim (5225): -1 for none
     } dl_cutscene_actor;
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
 
@@ -2492,6 +2493,7 @@ extern "C"
         int32_t present;
         int32_t priority;
         int32_t occludable;
+        int32_t object_id; // the SoundList entry's ObjectId (CCArea::ReadSoundList 0x0067DA40); -1 where it has none
     } dl_sound_object;
 
     typedef struct dl_area_music_trigger

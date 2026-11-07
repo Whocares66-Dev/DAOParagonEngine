@@ -36,6 +36,10 @@ struct Participant {
     id: u32,
     bound: bool,
     marked: bool,
+    /// The record's +0x10: the ambient pattern its cut actor asks the release to restore (CutsceneActorAmbientAnim, written by
+    /// `UpdatePoseTransition` 0x007CE490, see [`Participants::set_ambient`]); -1 from the add, the bind (0x007F1E90) and the
+    /// release (0x007F0790 writes -1 after its restore).
+    ambient: i32,
 }
 
 #[derive(Default, Debug)]
@@ -54,6 +58,7 @@ impl Participants {
                 id,
                 bound: false,
                 marked: false,
+                ambient: -1,
             }),
         }
     }
@@ -64,6 +69,20 @@ impl Participants {
         let Some(p) = self.find(id) else { return false };
         p.marked = false;
         !std::mem::replace(&mut p.bound, true)
+    }
+
+    /// `EC::Cutscene::Actor::UpdatePoseTransition` (0x007CE490, the store at 0x007CE4D6), called once from the end of `Actor::Bind`
+    /// (0x007E3CF4) for an actor of a line's cut: the record of its creature takes the actor's CutsceneActorAmbientAnim (+0x4EC)
+    /// as its +0x10, -1 included. None for a creature without a record.
+    pub fn set_ambient(&mut self, id: u32, ambient: i32) {
+        if let Some(p) = self.find(id) {
+            p.ambient = ambient;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn ambient(&self, id: u32) -> Option<i32> {
+        self.0.iter().find(|p| p.id == id).map(|p| p.ambient)
     }
 
     /// `MarkParticipantForRemoval` (0x007F0770).
@@ -92,9 +111,14 @@ impl Participants {
     /// so still frozen.
     pub fn release(&mut self, id: u32) -> Option<Released> {
         let p = self.find(id).filter(|p| p.bound)?;
+        let ambient = std::mem::replace(&mut p.ambient, -1);
         p.bound = false;
         p.marked = true;
-        Some(Released { id, froze: false })
+        Some(Released {
+            id,
+            froze: false,
+            ambient,
+        })
     }
 
     /// `ReleaseAllParticipants` (0x007F0870), in list order.
@@ -143,6 +167,8 @@ impl Participants {
 pub struct Released {
     pub id: u32,
     pub froze: bool,
+    /// The record's +0x10 as the release found it, for the restore before it (0x007F07D3); -1 for none.
+    pub ambient: i32,
 }
 
 /// `AddParticipant` (0x007F19E0) as the world sees it: listed, so frozen.
@@ -198,6 +224,8 @@ pub fn release_effects(
 ) -> Vec<(u32, paragon_core::conversation::ReleaseShown)> {
     let mut shown = Vec::new();
     for r in released {
+        // ReleaseParticipant (0x007F0790): the ambient restore first (0x007F07D3..0x007F0833), then ReleaseLookAtByObjectId.
+        paragon_core::conversation::restore_ambient(world, r.id, r.ambient);
         let_go(world, r);
         if let Some(s) = scripts.release_look_at(world, r.id) {
             shown.push((r.id, s));
@@ -295,6 +323,36 @@ mod tests {
         );
     }
 
+    /// A cut actor's ambient pattern reaches the participant's release (`UpdatePoseTransition` 0x007CE490 writes the record's
+    /// +0x10; `ReleaseParticipant` 0x007F0790 restores it when above 0, then the record is -1 again): a creature the cut gave a
+    /// pattern is ambient (ENABLED, that pattern) once released; one the cut gave none, or the add and the bind alone, is not
+    /// touched.
+    #[test]
+    fn a_released_participant_takes_back_the_ambient_pattern_its_cut_gave() {
+        let mut world = paragon_core::World::default();
+        let given = world.add(paragon_core::ObjectType::Creature, "g", "g", 0, [0.0; 3]);
+        let none = world.add(paragon_core::ObjectType::Creature, "n", "n", 0, [0.0; 3]);
+        let zero = world.add(paragon_core::ObjectType::Creature, "z", "z", 0, [0.0; 3]);
+        let mut list = Participants::default();
+        for id in [given, none, zero] {
+            list.add(id);
+            assert_eq!(list.ambient(id), Some(-1), "the add gives -1");
+            assert!(list.bind(id));
+            assert_eq!(list.ambient(id), Some(-1), "the bind gives -1");
+        }
+        list.set_ambient(given, 3);
+        list.set_ambient(none, -1);
+        list.set_ambient(zero, 0);
+        release_effects(&mut world, &mut Bare, &list.release_all(false));
+        let ints = |id| world.get(id).unwrap().locals.ints.clone();
+        assert_eq!(ints(given).get("AMBIENT_ANIM_PATTERN"), Some(&3));
+        assert_eq!(ints(given).get("AMBIENT_SYSTEM_STATE").map(|s| s & 1), Some(1));
+        for id in [none, zero] {
+            assert!(!ints(id).contains_key("AMBIENT_ANIM_PATTERN"));
+        }
+        assert_eq!(list.ambient(given), Some(-1), "the release writes -1");
+    }
+
     fn ids(released: &[Released]) -> Vec<u32> {
         released.iter().map(|r| r.id).collect()
     }
@@ -322,7 +380,14 @@ mod tests {
         assert!(list.release(1).is_none(), "added, never bound");
         assert!(list.bind(2));
         let released = list.release(2).expect("bound");
-        assert_eq!(released, Released { id: 2, froze: false });
+        assert_eq!(
+            released,
+            Released {
+                id: 2,
+                froze: false,
+                ambient: -1
+            }
+        );
         assert!(list.ids().contains(&2), "released, still listed: still frozen");
         assert!(list.release(2).is_none(), "released once");
         assert!(list.bind(2), "released, it binds afresh");
@@ -359,6 +424,16 @@ mod tests {
         }
         assert_eq!(ids(&list.release_others(11, 13)), [10, 12]);
         assert!(list.is_bound(11) && list.is_bound(13));
-        assert_eq!(list.remove(11), (Some(Released { id: 11, froze: false }), true));
+        assert_eq!(
+            list.remove(11),
+            (
+                Some(Released {
+                    id: 11,
+                    froze: false,
+                    ambient: -1
+                }),
+                true
+            )
+        );
     }
 }

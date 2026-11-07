@@ -1738,6 +1738,11 @@ fn bind(
             {
                 playing.froze.push(object);
             }
+            // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's
+            // record takes the actor's ambient pattern for the release to restore (0x007F0790).
+            if let Some(p) = participants.as_deref_mut() {
+                p.set_ambient(object, actor.ambient_anim);
+            }
             commands.entity(entity).try_insert(Acting);
             continue;
         }
@@ -1883,6 +1888,7 @@ fn release(
                 &LetGo {
                     id,
                     froze: playing.froze.contains(&id),
+                    ambient: -1,
                 },
             );
         }

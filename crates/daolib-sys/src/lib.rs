@@ -238,6 +238,7 @@ pub mod ffi {
         pub actions: u32,
         pub inventory: u8,
         pub pose_humanoid: u8,
+        pub ambient_anim: i32,
     }
 
     #[repr(C)]
@@ -3979,6 +3980,9 @@ pub struct CutsceneActor {
     /// CutsceneActorPoseHumanoid (5213, written 255 or 0): one of the follower animation hack's tests (ApplyFollowerAniHack
     /// 0x007E33C0, +0x451).
     pub pose_humanoid: bool,
+    /// CutsceneActorAmbientAnim (5225, -1 for none): the AMBIENT_ANIM_PATTERN a conversation's release of the actor restores when
+    /// it is above 0 (`ReleaseParticipant` 0x007F0790; the actor's +0x4EC, read in `EC::Cutscene::Actor::Actor` 0x007DFC60).
+    pub ambient_anim: i32,
     pub actions: Vec<CutsceneAction>,
 }
 
@@ -4212,6 +4216,7 @@ impl Cutscene {
                     scale: f.scale,
                     inventory: f.inventory,
                     pose_humanoid: f.pose_humanoid != 0,
+                    ambient_anim: f.ambient_anim,
                     actions,
                 })
             })

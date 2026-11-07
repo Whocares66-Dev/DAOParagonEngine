@@ -5023,6 +5023,7 @@ extern "C"
         out->actions = static_cast<uint32_t>(a.actions.size());
         out->inventory = a.inventory;
         out->pose_humanoid = a.poseHumanoid;
+        out->ambient_anim = a.ambientAnim;
         return 1;
     }
 
@@ -7888,6 +7889,7 @@ void FillSound(const core::area::Sound &s, dl_sound_object *out)
     out->present = (s.maxDistanceMult ? 1 : 0) | (s.coneInside ? 2 : 0) | (s.coneOutside ? 4 : 0) | (s.coneVolume ? 8 : 0);
     out->priority = s.priority;
     out->occludable = s.occludable ? 1 : 0;
+    out->object_id = s.objectId;
 }
 
 } // namespace
