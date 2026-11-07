@@ -116,6 +116,12 @@ pub struct CreatureData {
     /// the host last placed them. The host writes them as it writes the creature's place; the melee rings 1 to 9
     /// are centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md).
     pub crust_nodes: Vec<(i32, [f32; 3])>,
+    /// The world rotation of each of [`Self::crust_nodes`] (x, y, z, w; the node's slot 0xC, as `GetModelEyePlacement` 0x006CA450
+    /// reads the hook's), in the same order; empty where the host gave none (each is then no turn).
+    pub crust_turns: Vec<[f32; 4]>,
+    /// The model's own world rotation (the object's slot 0x10, which `GetModelEyePlacement` hands out as the eyes' orientation); none
+    /// where the host gave none (no turn).
+    pub model_turn: Option<[f32; 4]>,
     /// Where its model's node `Prop01` (the right hand) is, in the game's space, as the host last posed it: where a plain
     /// ranged attack's arrow is held and leaves from (0x007E80E0, DAOLib dev/COMBAT.md:149); none where it has no such node.
     pub prop01: Option<[f32; 3]>,

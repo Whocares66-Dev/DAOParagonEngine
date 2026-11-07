@@ -309,6 +309,7 @@ impl Plugin for StagePlugin {
             .add_systems(
                 Update,
                 (
+                    switch_stage,
                     end_intro,
                     keep_figure,
                     hide_wielded,
@@ -324,6 +325,22 @@ impl Plugin for StagePlugin {
 
 fn open(tree: &SharedTree) -> bool {
     tree.0.lock().unwrap().front_end == 1
+}
+
+/// The module's shared character stage is switched to while creation or the party picker is up (`0x00707040` sets its byte +0x45C, and
+/// leaving clears it), which `CCModule::CurrentArea` (0x005FE470) answers before the controlled creature's area.
+fn switch_stage(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
+    let up = {
+        let tree = tree.0.lock().unwrap();
+        tree.front_end == 1 || tree.picker.is_some()
+    };
+    let area = up
+        .then(|| world.0.by_tag("char_stage", 0))
+        .flatten()
+        .filter(|&a| world.0.get(a).is_some_and(|o| o.kind == paragon_core::ObjectType::Area));
+    if world.0.stage_area != area {
+        world.0.stage_area = area;
+    }
 }
 
 /// The intro cutscene ended as creation opens (the game's own ends in the screen's opening).

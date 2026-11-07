@@ -184,15 +184,7 @@ const STRINGS: u8 = 0x42;
 const DEGREE: u64 = 0x3F91_DF45_C000_0000;
 const RADIAN: u64 = 0x404C_A5DD_A000_0000;
 
-/// `Vector3::Normalize` (0x00451A30): a vector of squared length 1e-6 or less becomes (1, 0, 0).
-fn normalize(v: [f32; 3]) -> [f32; 3] {
-    let sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    if sq <= 1e-6 {
-        return [1.0, 0.0, 0.0];
-    }
-    let l = sq.sqrt();
-    v.map(|c| c / l)
-}
+use crate::angle::normalized as normalize;
 
 impl Functions<'_> {
     pub(crate) fn string_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {

@@ -2,6 +2,8 @@
 //! the exe measures a look in (yaw about z, then pitch about x, 0x004EE200). The app crate converts to and from Bevy's `Quat`
 //! (`Quat::from_xyzw`, `to_array`), and a test there checks these against glam's.
 
+use crate::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quat {
     pub x: f32,
@@ -65,9 +67,20 @@ impl Quat {
         Self::from_xyzw(0.0, 0.0, s, c)
     }
 
-    /// The rotation about z by `yaw`, then (about the turned x) by `pitch`: the exe's yaw and pitch as one turn (0x004EE200).
+    /// `Quaternion::FromYawPitchRoll` (0x004EE200) of angles in **degrees**: each turned to radians by the double at 0x00AF14C0
+    /// ([`degrees_to_radians`]), then `FromAxisAngle` (0x004CBC40) about unit z (the yaw), x (the pitch) and y (the roll), multiplied
+    /// yaw * pitch first and that by the roll (`Quaternion::Multiply` 0x004CB640, the calls at 0x004EE2EB and 0x004EE2F9).
+    pub fn from_yaw_pitch_roll(yaw: f32, pitch: f32, roll: f32) -> Self {
+        Self::from_rotation_z(degrees_to_radians(yaw))
+            * Self::from_rotation_x(degrees_to_radians(pitch))
+            * Self::from_rotation_y(degrees_to_radians(roll))
+    }
+
+    /// The same turn from a yaw and a pitch in radians (the look-at's own measure): in the exe's degrees, `Quaternion::Yaw` and
+    /// `Pitch` are degrees ([`DEGREES_PER_RADIAN`]), so the turn is `FromYawPitchRoll` of them with no roll.
     pub fn from_yaw_pitch(yaw: f32, pitch: f32) -> Self {
-        Self::from_rotation_z(yaw) * Self::from_rotation_x(pitch)
+        let degrees = |radians: f32| (f64::from(radians) * DEGREES_PER_RADIAN) as f32;
+        Self::from_yaw_pitch_roll(degrees(yaw), degrees(pitch), 0.0)
     }
 
     /// The least rotation taking the unit `from` to the unit `to` (glam's `from_rotation_arc`).
@@ -94,9 +107,18 @@ impl Quat {
         self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w
     }
 
+    /// The unit quaternion, `Quaternion::Normalize` (0x0068CB00): a squared length under 1e-6 (the float at 0x00B0E06C) is the identity
+    /// (0x0068CB63), a case a look-at meets with a zero or tiny aim; a NaN is scaled, as the jump at 0x0068CB5F falls. The exe scales
+    /// by `RSQRTSS` refined with one Newton step (0x0068CB7C to 0x0068CBA0), the processor's estimate and so a few ulps from the exact
+    /// reciprocal; the exact `1 / sqrt` is used, since no state or picture shows those digits.
     pub fn normalize(self) -> Self {
-        let l = self.dot(self).sqrt();
-        Self::from_xyzw(self.x / l, self.y / l, self.z / l, self.w / l)
+        let squared = self.dot(self);
+        // The float at 0x00B0E06C.
+        if squared < 1e-6 {
+            return Self::IDENTITY;
+        }
+        let k = 1.0 / squared.sqrt();
+        Self::from_xyzw(k * self.x, k * self.y, k * self.z, k * self.w)
     }
 
     pub fn conjugate(self) -> Self {
@@ -179,5 +201,42 @@ impl std::ops::Mul for Quat {
             self.w * r.z + self.x * r.y - self.y * r.x + self.z * r.w,
             self.w * r.w - self.x * r.x - self.y * r.y - self.z * r.z,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Quaternion::Normalize` 0x0068CB00: a squared length under 1e-6 is the identity (0x0068CB63), a zero one included; a longer one
+    /// is scaled to unit length.
+    #[test]
+    fn a_tiny_quaternion_normalizes_to_the_identity_and_a_long_one_to_unit_length() {
+        assert_eq!(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0).normalize(), Quat::IDENTITY);
+        assert_eq!(Quat::from_xyzw(0.0, 0.0, 5e-4, 0.0).normalize(), Quat::IDENTITY);
+        let q = Quat::from_xyzw(1.0, 2.0, 3.0, 4.0).normalize();
+        assert!((q.dot(q) - 1.0).abs() < 1e-6);
+        assert!((q.w / q.x - 4.0).abs() < 1e-5);
+        let nan = Quat::from_xyzw(f32::NAN, 0.0, 0.0, 1.0).normalize();
+        assert!(nan.x.is_nan(), "a NaN is scaled, not replaced (0x0068CB5F)");
+    }
+
+    /// `Quaternion::FromYawPitchRoll` 0x004EE200: yaw about z, pitch about x, roll about y, each in degrees turned by the exe's
+    /// factor, multiplied (yaw * pitch) * roll.
+    #[test]
+    fn yaw_pitch_roll_turns_about_z_then_x_then_y_by_the_exes_factor() {
+        let q = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0);
+        let half = degrees_to_radians(90.0) * 0.5;
+        assert_eq!(q, Quat::from_xyzw(0.0, 0.0, half.sin(), half.cos()));
+        let all = Quat::from_yaw_pitch_roll(30.0, 20.0, 10.0);
+        let expected = Quat::from_rotation_z(degrees_to_radians(30.0))
+            * Quat::from_rotation_x(degrees_to_radians(20.0))
+            * Quat::from_rotation_y(degrees_to_radians(10.0));
+        assert_eq!(all, expected);
+        let forward = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0).rotate([0.0, 1.0, 0.0]);
+        assert!(
+            (forward[0] + 1.0).abs() < 1e-5,
+            "+y turned 90 degrees about z points along -x"
+        );
     }
 }

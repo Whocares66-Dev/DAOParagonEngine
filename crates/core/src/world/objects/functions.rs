@@ -501,9 +501,8 @@ impl Functions<'_> {
                 // (1, 0, 0), east. A vertical one has no ground direction here and is left.
                 let [x, y, z] = m.pop_vector()?;
                 if let Some(o) = self.world.get_mut(o) {
-                    if x * x + y * y + z * z <= 1e-6 {
-                        o.facing = facing_along(1.0, 0.0);
-                    } else if x != 0.0 || y != 0.0 {
+                    let [x, y, _] = crate::angle::normalized([x, y, z]);
+                    if x != 0.0 || y != 0.0 {
                         o.facing = facing_along(x, y);
                     }
                 }
@@ -526,13 +525,7 @@ impl Functions<'_> {
                 let angle = match (self.world.get(a), self.world.get(b)) {
                     (Some(a), Some(b)) => {
                         let f = direction(a.facing);
-                        let mut d = [0, 1, 2].map(|i| a.position[i] - b.position[i]);
-                        let sq = d.iter().map(|c| c * c).sum::<f32>();
-                        d = if sq <= 1e-6 {
-                            [1.0, 0.0, 0.0]
-                        } else {
-                            d.map(|c| c / sq.sqrt())
-                        };
+                        let d = crate::angle::normalized(std::array::from_fn(|i| a.position[i] - b.position[i]));
                         // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80).
                         crate::angle::signed_angle_between([f[0], f[1], 0.0], d) + 180.0
                     }
@@ -1209,8 +1202,8 @@ impl World {
     /// area has the visuals of its type 2 effects stopped (`StopEffectVisualsMatching` with the matcher `TypeIs 2`), as the
     /// death effect stops a creature's crust: marked stopped, so the host draws nothing of them. The exe's list is the area's
     /// +0x690 and takes the objects whose slot 0x94 answers true (INFERRED, #169: which they are; an object with no effects
-    /// has nothing to stop, so every object of the area is asked here), in the module's current area (taken as the controlled
-    /// creature's, `controlled_area`).
+    /// has nothing to stop, so every object of the area is asked here), in the module's current area (`CurrentArea` 0x005FE470, the
+    /// caller's: [`crate::party::selection::current_area`]).
     pub(crate) fn stop_type_2_visuals_in_area(&mut self, area: u32) {
         for o in self.objects.values_mut().filter(|o| o.area == area) {
             for e in o.effects.iter_mut().filter(|e| e.kind == 2) {

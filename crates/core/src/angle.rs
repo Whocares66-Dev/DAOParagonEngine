@@ -95,3 +95,86 @@ mod tests {
         assert!((signed_angle_between(x, [-1.0, 0.0, 0.0]).abs() - 180.0).abs() < 1e-3);
     }
 }
+
+/// `Vector3::Normalized` (0x00451A30): the unit vector of `v`, (1, 0, 0) for one whose squared length is 1e-6 (the float at
+/// 0x00AE7094) or less (0x00451A64: the squared length, summed z first then y and x as `FADDP` leaves it, compared with
+/// `FCOM`; a NaN is scaled, as the jump falls). A longer one is scaled by the float reciprocal of its length, `1 / sqrt`
+/// rounded to a float and multiplied in (0x00451AB1 to 0x00451ADA), not divided.
+pub fn normalized(v: [f32; 3]) -> [f32; 3] {
+    let squared = v[2] * v[2] + (v[1] * v[1] + v[0] * v[0]);
+    if squared <= 1e-6 {
+        return [1.0, 0.0, 0.0];
+    }
+    let k = 1.0 / squared.sqrt();
+    [k * v[0], k * v[1], k * v[2]]
+}
+
+/// `Vector3::Elevation` (0x004EE5A0): the angle of `v` above the xy plane in degrees. h is the float square root of
+/// y*y + x*x, each product and the sum rounded to a float; atan2 of (z, h) is taken in double precision and rounded to a
+/// float, then multiplied by the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`]) and rounded to a float again.
+pub fn elevation(v: [f32; 3]) -> f32 {
+    let h = (v[1] * v[1] + v[0] * v[0]).sqrt();
+    let radians = f64::from(v[2]).atan2(f64::from(h)) as f32;
+    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+}
+
+/// `Vector3::ToAngle` (0x004EE570): the bearing of `v` on the ground in degrees, atan2(-x, y) taken in double precision and
+/// rounded to a float, then multiplied by the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`]) and rounded again.
+pub fn to_angle(v: [f32; 3]) -> f32 {
+    let radians = f64::from(-v[0]).atan2(f64::from(v[1])) as f32;
+    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+}
+
+/// The double at 0x00AF14C0 (bytes `00 00 00 C0 45 DF 91 3F`) the exe turns degrees to radians by (`FromYawPitchRoll`
+/// 0x004EE200, `PartConfig::Load` 0x007F5C40): not pi / 180.
+pub const RADIANS_PER_DEGREE: f64 = 0.017_453_279_346_227_646;
+
+/// The double at 0x00AF0E50 (bytes `00 00 00 A0 DD A5 4C 40`) `Vector3::Elevation` turns radians to degrees by.
+pub const DEGREES_PER_RADIAN: f64 = 57.295_825_958_251_95;
+
+/// An angle in degrees turned to radians as `Quaternion::FromYawPitchRoll` (0x004EE200) does: the product with
+/// [`RADIANS_PER_DEGREE`] rounded to a float.
+pub fn degrees_to_radians(degrees: f32) -> f32 {
+    (f64::from(degrees) * RADIANS_PER_DEGREE) as f32
+}
+
+#[cfg(test)]
+mod exe_vector_tests {
+    use super::*;
+
+    /// 0x00451A30: a squared length of 1e-6 or less (zero included) gives (1, 0, 0); longer is scaled to unit length.
+    #[test]
+    fn a_short_vector_normalizes_to_unit_x_and_a_long_one_to_unit_length() {
+        assert_eq!(normalized([0.0; 3]), [1.0, 0.0, 0.0]);
+        assert_eq!(normalized([0.0, 0.0, 5e-4]), [1.0, 0.0, 0.0], "squared length 2.5e-7");
+        assert_eq!(normalized([0.0, 0.0, 1e-2]), [0.0, 0.0, 1.0]);
+        let n = normalized([3.0, 4.0, 0.0]);
+        assert!((n[0] - 0.6).abs() < 1e-6 && (n[1] - 0.8).abs() < 1e-6);
+        let k = 1.0 / 5.0_f32;
+        assert_eq!(
+            n,
+            [k * 3.0, k * 4.0, 0.0],
+            "multiplied by the float reciprocal, not divided (0x00451AB1)"
+        );
+    }
+
+    /// 0x004EE5A0: the elevation is in degrees with the exe's factor 57.295826, not f32's `to_degrees`.
+    #[test]
+    fn the_elevation_uses_the_exes_degrees_factor() {
+        assert_eq!(elevation([1.0, 0.0, 0.0]), 0.0);
+        assert_eq!(
+            elevation([0.0, 0.0, 1.0]),
+            (std::f64::consts::FRAC_PI_2 as f32 as f64 * DEGREES_PER_RADIAN) as f32
+        );
+        assert!((elevation([1.0, 0.0, 1.0]) - 45.0).abs() < 1e-4);
+        assert!((elevation([0.0, 3.0, -3.0]) + 45.0).abs() < 1e-4);
+    }
+
+    /// 0x004EE200: 90 degrees is 90 * 0.01745328 radians, not pi / 2.
+    #[test]
+    fn degrees_turn_to_radians_by_the_exes_factor() {
+        assert_eq!(degrees_to_radians(90.0), (90.0_f64 * RADIANS_PER_DEGREE) as f32);
+        assert_ne!(degrees_to_radians(90.0), 90.0_f32.to_radians());
+        assert_eq!(degrees_to_radians(0.0), 0.0);
+    }
+}

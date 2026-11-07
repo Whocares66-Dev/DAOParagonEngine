@@ -119,6 +119,15 @@ pub fn controlled_area(world: &World) -> u32 {
     world.get(super::controlled(world)).map_or(OBJECT_INVALID, |c| c.area)
 }
 
+/// `CCModule::CurrentArea` (0x005FE470): the module's shared character stage while it is switched to ([`World::stage_area`]: +0x388 set
+/// and its byte +0x45C nonzero, 0x005FE481), else the area of the player's controlled creature (0x005FE49A through slot 0xA0), and 0
+/// (none) with no player or no controlled creature (0x005FE4A7).
+pub fn current_area(world: &World) -> Option<u32> {
+    world
+        .stage_area
+        .or_else(|| world.get(super::controlled(world)).map(|c| c.area))
+}
+
 /// One row of the party picker's list (`PartyPickerEntry`, 0xE4 bytes): the creature (-1 for an empty seat), its tag,
 /// its follower state (the hero's 7, an empty seat's 0).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,6 +309,19 @@ mod tests {
             [a, b],
             "party order, a kept off the box"
         );
+    }
+
+    /// `CCModule::CurrentArea` 0x005FE470: the switched-to character stage first (0x005FE481), else the controlled creature's area.
+    #[test]
+    fn the_current_area_is_the_stage_while_it_is_switched_to_else_the_controlled_creatures() {
+        let (mut w, hero, _, _) = party_of_three();
+        let area = w.get(hero).unwrap().area;
+        assert_eq!(current_area(&w), Some(area));
+        let stage = w.add(crate::ObjectType::Area, "char_stage", "char_stage", 0, [0.0; 3]);
+        w.stage_area = Some(stage);
+        assert_eq!(current_area(&w), Some(stage));
+        w.stage_area = None;
+        assert_eq!(current_area(&w), Some(area));
     }
 
     /// Select all adds the members that can be controlled and are alive, once each, and leaves control where it was.

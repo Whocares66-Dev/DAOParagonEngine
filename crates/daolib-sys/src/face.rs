@@ -45,11 +45,10 @@ impl FaceSet {
         unsafe { ffi::dl_face_set_anim_start(self.0, anim) }
     }
 
-    /// The animation of that name without case, or the first when the set holds one.
+    /// The animation of exactly that name (`FxActorInstance::PlayAnim` 0x00A0C0A0 compares the interned names, equal only for the same
+    /// bytes, 0x00A0C304); none when no animation has it, and then no face plays (0x00A0C30E).
     pub fn find(&self, name: &str) -> Option<u32> {
-        (0..self.anim_count())
-            .find(|&a| self.anim_name(a).eq_ignore_ascii_case(name))
-            .or((self.anim_count() == 1).then_some(0))
+        (0..self.anim_count()).find(|&a| self.anim_name(a) == name)
     }
 }
 

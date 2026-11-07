@@ -150,12 +150,10 @@ pub fn talk_approach(
         };
     }
     // `Vector3::Normalized` of the facing (+0x12C), times (radius + PersonalSpace), from the target's place.
-    let length = facing.iter().map(|v| v * v).sum::<f32>().sqrt();
+    // A facing too short to have a direction is (1, 0, 0) (0x00451A64), not zero.
+    let way = crate::angle::normalized(facing);
     let out = radius + personal_space;
-    let spot: [f32; 3] = std::array::from_fn(|i| {
-        let way = if length > 0.0 { facing[i] / length } else { 0.0 };
-        target[i] + way * out
-    });
+    let spot: [f32; 3] = std::array::from_fn(|i| target[i] + way[i] * out);
     // 0x00745512 `fcompp`, 0x00745516 `test ah, 5; jp 0x007455ae` (no walk): the spot's squared distance to the target
     // below the speaker's walks (sub-action 14, then 0x28).
     let far = |p: [f32; 3]| p.iter().zip(&target).map(|(a, b)| (a - b) * (a - b)).sum::<f32>();

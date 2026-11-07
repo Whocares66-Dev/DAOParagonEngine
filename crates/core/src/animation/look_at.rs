@@ -8,9 +8,10 @@
 //! pitch up positive.
 
 use super::quat::{Quat, Vec3, normalize_or_zero};
+use crate::angle::{elevation, normalized, to_angle};
 use crate::random::Randoms;
 use crate::world::game::Data;
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 
 /// m2da_base's table 229 (`look_at.gda`, the parts' settings) and 105 (`globals.gda`).
 const TABLE_LOOK_AT: i32 = 229;
@@ -463,39 +464,149 @@ impl Globals {
 /// The squared distance of the first two slots (0x477FE100 = 65505.0, about 256 m).
 pub const SLOT_LIMIT: f32 = 65505.0;
 
-/// The eye hooks of a model, in the order `GetModelEyePlacement` (0x006CA450) tries them: crust node 5, else 6, else 1.
+/// What `LookAt::FillAttackTargetSlot` (0x006CACD0) leaves in the `aimInfo` the eye placement functions take: the crust hook to try
+/// first (+0, the front projectile's +0x4A8 when it has a target; 0 as the caller makes it otherwise), and the point to look at
+/// in place of any object's eyes (+4, the projectile's destination when it has no target).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AimInfo {
+    pub hook: u32,
+    pub point: Option<Vec3>,
+}
+
+/// A model as the host last posed it, what `GetModelEyePlacement` (0x006CA450) reads of it: its crust hooks (id, world place,
+/// world rotation; the first of an id is the node `FindCrustHookNode` finds) and its own world rotation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelPose {
+    pub hooks: Vec<(i32, Vec3, Quat)>,
+    pub turn: Quat,
+}
+
+impl ModelPose {
+    /// The pose the host wrote into a creature's data; a hook with no rotation given is no turn.
+    pub fn of(creature: &crate::combat::CreatureData) -> Self {
+        let quat = |[x, y, z, w]: [f32; 4]| Quat::from_xyzw(x, y, z, w);
+        Self {
+            hooks: creature
+                .crust_nodes
+                .iter()
+                .enumerate()
+                .map(|(i, (id, at))| {
+                    (
+                        *id,
+                        *at,
+                        creature.crust_turns.get(i).map_or(Quat::IDENTITY, |q| quat(*q)),
+                    )
+                })
+                .collect(),
+            turn: creature.model_turn.map_or(Quat::IDENTITY, quat),
+        }
+    }
+}
+
+/// What the eye placement functions fill in, each part only where they write it (a part they leave is the caller's own).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EyePlacement {
+    /// outPos: the eyes.
+    pub position: Vec3,
+    /// outRot: the orientation there.
+    pub rotation: Option<Quat>,
+    /// outUp: the eye offset rotation.
+    pub up: Option<Quat>,
+}
+
+/// The rotation `GetModelEyePlacement` turns a hook-5 node by, `s_modelEyeRotation` (0x00C35794), made by the static initializer
+/// 0x00AD1570: `FromYawPitchRoll(yaw -180 (the float at 0x00B10810), pitch 0, roll -90 (0x00B10B8C))`.
+pub fn model_eye_rotation() -> Quat {
+    // The floats at 0x00B10810 (-180) and 0x00B10B8C (-90).
+    Quat::from_yaw_pitch_roll(-180.0, 0.0, -90.0)
+}
+
+/// The crust hooks tried in turn when `aimInfo` names none that the model has (0x006CA4AC to 0x006CA4E6): node 5 (the one
+/// whose rotation the offset is taken from), else 6, else 1.
 pub const EYE_HOOKS: [i32; 3] = [5, 6, 1];
 
-/// Where an object's eyes are (`LookAt::GetObjectEyePlacement` 0x006CABF0 through `GetModelEyePlacementThiscall` 0x006CAAD0, the
-/// thiscall wrapper of `GetModelEyePlacement`): the world place of the
-/// first of its model's crust hooks 5, 6 and 1 that it has, as the host posed it (`CreatureData::crust_nodes`), else the
-/// object's own place (+0x120).
-pub fn eye_place(crust: &[(i32, [f32; 3])], position: [f32; 3]) -> [f32; 3] {
-    EYE_HOOKS
-        .iter()
-        .find_map(|h| crust.iter().find(|(id, _)| id == h).map(|(_, at)| *at))
-        .unwrap_or(position)
+/// `LookAt::GetModelEyePlacement` (0x006CA450), through `GetModelEyePlacementThiscall` (0x006CAAD0). `aim`'s point answers first, for
+/// any model (0x006CA46C: only the place). With no model, none. The node is the model's hook `aim.hook` when `aim` is given and
+/// the model has it (the hook-5 flag stays clear), else hook 5 (flag set), 6, 1; none of them, none. The place is the node's
+/// world place, the rotation the model's own, and the offset (`outUp`): when the hook-5 flag is set and the body part is off or has
+/// no clips (0x006CA568 to 0x006CA597), `conj(model) * ((node * s_modelEyeRotation) * conj(head's rotation))` (0x006CA5BB to
+/// 0x006CA643; the head's is the controller at +0x78), else no turn.
+pub fn model_eye_placement(
+    pose: Option<&ModelPose>,
+    parts: Option<&Parts>,
+    aim: Option<&AimInfo>,
+) -> Option<EyePlacement> {
+    if let Some(point) = aim.and_then(|a| a.point) {
+        return Some(EyePlacement {
+            position: point,
+            rotation: None,
+            up: None,
+        });
+    }
+    let pose = pose?;
+    let find = |id: i32| pose.hooks.iter().find(|(h, _, _)| *h == id);
+    let [five, six, one] = EYE_HOOKS;
+    let (node, hook5) = match aim.and_then(|a| find(a.hook as i32)) {
+        Some(node) => (node, false),
+        None => match find(five) {
+            Some(node) => (node, true),
+            None => (find(six).or_else(|| find(one))?, false),
+        },
+    };
+    let up = match parts {
+        Some(parts) if hook5 && !(parts.switches.in_use()[Which::Body as usize] && parts.body.has_clips()) => {
+            let turned = (node.2 * model_eye_rotation()) * parts.head.current().conjugate();
+            pose.turn.conjugate() * turned
+        }
+        _ => Quat::IDENTITY,
+    };
+    Some(EyePlacement {
+        position: node.1,
+        rotation: Some(pose.turn),
+        up: Some(up),
+    })
 }
 
-/// An object's eyes in the world: [`eye_place`] of its crust nodes and place.
-pub fn eyes_of(world: &crate::world::World, object: u32) -> Option<[f32; 3]> {
+/// `LookAt::GetObjectEyePlacement` (0x006CABF0): the model's placement where it gives one, else (0x006CAC3F) the object's own place
+/// (+0x120), the orientation `FromYawPitchRoll(ToAngle(facing), Elevation(facing), 0)` of its facing vector (+0x130), and no
+/// turn.
+pub fn object_eye_placement(
+    pose: Option<&ModelPose>,
+    position: Vec3,
+    facing: Vec3,
+    parts: Option<&Parts>,
+    aim: Option<&AimInfo>,
+) -> EyePlacement {
+    model_eye_placement(pose, parts, aim).unwrap_or(EyePlacement {
+        position,
+        rotation: Some(Quat::from_yaw_pitch_roll(to_angle(facing), elevation(facing), 0.0)),
+        up: Some(Quat::IDENTITY),
+    })
+}
+
+/// Where another object's eyes are for the candidate slots (`GetObjectEyePlacement` with `aim`, outPos alone): its model's hook, else
+/// its own place.
+pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
     let o = world.get(object)?;
-    Some(eye_place(&o.creature.crust_nodes, o.position))
+    let pose = ModelPose::of(&o.creature);
+    let (sin, cos) = o.facing.to_radians().sin_cos();
+    Some(object_eye_placement(Some(&pose), o.position, [-sin, cos, 0.0], None, aim).position)
 }
 
-/// What the attack-target slot (slot 0) holds (`LookAt::FillAttackTargetSlot` 0x006CACD0): the creature's attack target (the combat
-/// data's +4); but with a loaded shot the front projectile of its queue (+0x158) decides: its target if it has one, else the
-/// slot is the creature itself and the place its eyes are taken to is the projectile's destination point (`AimInfo` +4).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum AttackSlot {
-    None,
-    Object(u32),
-    Point([f32; 3]),
+/// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the object it holds
+/// (the creature's attack target, the combat data's +4, none for -1), and `aim` the `aimInfo` it fills. A loaded shot's front
+/// projectile (+0x158's queue) decides: with a target (its +0x4C0 not -1) the slot is that id, even for an object gone from the
+/// world, and `aim.hook` its +0x4A8; with none the slot is the creature itself and `aim.point` the projectile's destination
+/// (+0x4E0).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AttackSlot {
+    pub slot: Option<u32>,
+    pub aim: AimInfo,
 }
 
 pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
     let Some(o) = world.get(creature) else {
-        return AttackSlot::None;
+        return AttackSlot::default();
     };
     let projectile = o
         .creature
@@ -505,9 +616,24 @@ pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
         .and_then(|&id| world.get(id))
         .and_then(|p| p.projectile.as_ref());
     match projectile {
-        None => o.creature.attack_target.map_or(AttackSlot::None, AttackSlot::Object),
-        Some(p) if world.get(p.target).is_some() => AttackSlot::Object(p.target),
-        Some(p) => AttackSlot::Point(p.point),
+        None => AttackSlot {
+            slot: o.creature.attack_target,
+            aim: AimInfo::default(),
+        },
+        Some(p) if p.target != crate::OBJECT_INVALID => AttackSlot {
+            slot: Some(p.target),
+            aim: AimInfo {
+                hook: p.hook,
+                point: None,
+            },
+        },
+        Some(p) => AttackSlot {
+            slot: Some(creature),
+            aim: AimInfo {
+                hook: 0,
+                point: Some(p.point),
+            },
+        },
     }
 }
 
@@ -519,17 +645,28 @@ pub fn angles(eye: [f32; 3], facing: f32, p: [f32; 3]) -> (f32, f32) {
 }
 
 /// The four candidate slots in order (attack target, 1, player-select, glance), the first whose object is under its slot's squared
-/// distance limit ([`Globals::slot_limits`], tested strictly) and in front of the creature (a positive dot with its forward
-/// axis, 0x008D8B60): each slot with its object's eyes (none for an empty slot). The place of the one chosen, which the look-at
-/// is given as its target (`SetTargetPosition` 0x006CA100); [`Aim::recompute`] makes the angles. INFERRED: that the forward axis
-/// is the horizontal facing, so the test is |yaw| under a quarter turn.
-pub fn pick(eye: [f32; 3], facing: f32, slots: [Option<[f32; 3]>; 4], limits: [f32; 4]) -> Option<[f32; 3]> {
+/// distance limit ([`Globals::slot_limits`], tested strictly) and in front of the creature: the dot product of `forward` (`LookAt::
+/// Update` 0x006CAD80, 0x006CAFBA to 0x006CB0A8: (0, 1, 0) turned by the orientation times the eye offset, [`Aim::place`]) and the
+/// unit direction to the object's eyes (`Vector3::Normalized` 0x00451A30, so a direction under 1 mm is (1, 0, 0)) is above 0. Each
+/// slot comes with its object's eyes (none for an empty slot). The place of the one chosen is what the look-at is given as its
+/// target (`SetTargetPosition` 0x006CA100); [`Aim::recompute`] makes the angles.
+pub fn pick(eye: Vec3, forward: Vec3, slots: [Option<Vec3>; 4], limits: [f32; 4]) -> Option<Vec3> {
     slots.into_iter().zip(limits).find_map(|(place, limit)| {
         let p = place?;
         let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
         let near = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < limit;
-        (near && angles(eye, facing, p).0.abs() < FRAC_PI_2).then_some(p)
+        let way = normalized(d);
+        let ahead = forward.iter().zip(&way).map(|(f, w)| f * w).sum::<f32>() > 0.0;
+        (near && ahead).then_some(p)
     })
+}
+
+/// `Lod::IsModelLevelAtMost2OrNull` (0x007C4970): whether `LookAt::Update` runs in full. `level` is the creature's model level of
+/// detail (`GetModelLodLevel` 0x00695DE0: -1 for a model it has not, the dword at model +0x150 otherwise), none for no object
+/// (a null pointer, 0x007C4973). True for none; false when the level is above 2 (the signed compare at 0x007C4982).
+pub fn model_level_at_most_2_or_null(level: Option<i32>) -> bool {
+    // 0x007C4970: CMP EAX, 2 (at 0x007C4982).
+    level.is_none_or(|level| level <= 2)
 }
 
 /// What a look-at is doing (`LookAt` +0xDC): the mode `RecomputeTargetRotation` reads.
@@ -542,6 +679,21 @@ pub enum Mode {
     Automatic,
     /// 2: returning to neutral (`ResetToNeutral` 0x006CAB90 runs one Apply in it).
     Returning,
+}
+
+/// The limit of the aim's yaw and pitch in degrees (the floats at 0x00B10B8C and 0x00B00618: -90 and 90).
+pub const AIM_LIMIT_DEGREES: f32 = 90.0;
+
+/// An aim angle held to [-90, 90] as `RecomputeTargetRotation` (0x006CA2F9 to 0x006CA38C) holds it: at or under -90, and a NaN
+/// (the unordered compare takes the `<=` branch, 0x006CA343), is -90; at or over 90 is 90.
+pub fn clamp_degrees(degrees: f32) -> f32 {
+    if degrees <= -AIM_LIMIT_DEGREES || degrees.is_nan() {
+        -AIM_LIMIT_DEGREES
+    } else if AIM_LIMIT_DEGREES <= degrees {
+        AIM_LIMIT_DEGREES
+    } else {
+        degrees
+    }
 }
 
 /// The look-at's aim: the quaternion its three controllers are given (`LookAt` +0x15C), and what it is rebuilt from.
@@ -596,16 +748,22 @@ impl Default for Aim {
 }
 
 impl Aim {
-    /// `SetNeutralOffset` (0x006C9FE0; `CCCreature::SetLookAtOffset` 0x0069EAC0 is the creature's call of it on its look-at): the neutral as a yaw and a pitch (roll 0), the aim to be rebuilt.
-    pub fn set_neutral_offset(&mut self, yaw: f32, pitch: f32) {
-        self.neutral = Quat::from_yaw_pitch(yaw, pitch);
+    /// `SetNeutralOffset` (0x006C9FE0; `CCCreature::SetLookAtOffset` 0x0069EAC0 is the creature's call of it on its look-at): the neutral as a yaw
+    /// and a pitch **in degrees** (roll 0), `Quaternion::FromYawPitchRoll` (0x004EE200), the aim to be rebuilt. It only aims while no slot has a
+    /// target.
+    pub fn set_neutral_offset(&mut self, yaw_degrees: f32, pitch_degrees: f32) {
+        self.neutral = Quat::from_yaw_pitch_roll(yaw_degrees, pitch_degrees, 0.0);
         self.dirty = true;
     }
 
-    /// `CCCreature::SetLookAtOffset` (0x0069EAC0, through `LookAt` 0x006C9FE0): the resting offset from a yaw and a pitch **in degrees**
-    /// (`Quaternion::FromYawPitchRoll` 0x004EE200 scales them by pi/180), the aim to be rebuilt. It only aims while no slot has a target.
+    /// `CCCreature::SetLookAtOffset` (0x0069EAC0), the creature's call of [`Self::set_neutral_offset`].
     pub fn set_look_at_offset(&mut self, yaw_degrees: f32, pitch_degrees: f32) {
-        self.set_neutral_offset(yaw_degrees.to_radians(), pitch_degrees.to_radians());
+        self.set_neutral_offset(yaw_degrees, pitch_degrees);
+    }
+
+    /// Whether the aim has a target (+0x130).
+    pub fn is_aimed(&self) -> bool {
+        self.target.is_some()
     }
 
     /// `SetTargetPosition` (0x006CA100): whether there is a target, and where when there is (the place is kept when none is
@@ -644,11 +802,14 @@ impl Aim {
     }
 
     /// The placement `LookAt::Update` (0x006CAD80) gives each frame from the creature's model (`GetObjectEyePlacement`
-    /// 0x006CABF0): its eyes and orientation, and the offset the model's eye hook gives (`model_offset`; the identity where the
-    /// hook gives none), which a kept offset does not take.
-    pub fn place(&mut self, eye: Vec3, orientation: Quat, model_offset: Quat) {
+    /// 0x006CABF0, 0x006CAE34 to 0x006CAE5E): its eyes and orientation, and the offset the model's eye hook gives (`model_offset`;
+    /// the identity where the hook gives none), which a kept offset does not take (the exe passes no offset then and the one it
+    /// keeps is its local identity). Returns the forward the candidates are tested against: (0, 1, 0) turned by the orientation
+    /// times that offset (0x006CAE6B, `Multiply` 0x004CB640 then `RotateVector`).
+    pub fn place(&mut self, eye: Vec3, orientation: Quat, model_offset: Quat) -> Vec3 {
         let offset = (!self.keep_offset).then_some(model_offset);
         self.set_eye_placement(Some(eye), Some(orientation), offset);
+        (orientation * offset.unwrap_or(Quat::IDENTITY)).rotate([0.0, 1.0, 0.0])
     }
 
     /// A line's speaker or listener (`GameModeDialog::ShowLine` 0x0068E694 to 0x0068E6E4): the offset cleared and kept so.
@@ -665,9 +826,11 @@ impl Aim {
     }
 
     /// `RecomputeTargetRotation` (0x006CA250), when the aim is dirty: in automatic mode with a target, the direction from the
-    /// eyes to it as a yaw and a pitch (as one quaternion), times the inverse of the reference; that product's yaw and pitch
-    /// each held to a quarter turn either way (0x00B10B8C, 0x00B00618), and made a quaternion again; with no target the neutral;
-    /// in any other mode the identity. Clears the dirty byte and returns the aim.
+    /// eyes to it (`Vector3::Normalized` 0x00451A30, (1, 0, 0) under 1 mm) as a yaw and a pitch in degrees (`ToAngle`, `Elevation`) made one
+    /// quaternion (`FromYawPitchRoll`), left-multiplied by the conjugate of the reference (0x006CA2D5 to 0x006CA2E6: the reference
+    /// on the left) and normalized (`Quaternion::Normalize` 0x0068CB00); that product's yaw and pitch in degrees each held to
+    /// [-90, 90] ([`clamp_degrees`]), and made a quaternion again; with no target the neutral; in any other mode the identity.
+    /// Clears the dirty byte and returns the aim.
     pub fn recompute(&mut self) -> Quat {
         if !self.dirty {
             return self.rotation;
@@ -675,16 +838,37 @@ impl Aim {
         self.rotation = match (self.mode, self.target) {
             (Mode::Automatic, Some(t)) => {
                 let eye = self.eye;
-                let d = normalize_or_zero([t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]]);
-                let to = turn_of((f32::atan2(-d[0], d[1]), f32::atan2(d[2], d[0].hypot(d[1]))));
-                let (yaw, pitch, _) = (to * self.reference.inverse()).normalize().to_euler_zxy();
-                turn_of((yaw.clamp(-FRAC_PI_2, FRAC_PI_2), pitch.clamp(-FRAC_PI_2, FRAC_PI_2)))
+                let d = normalized(std::array::from_fn(|i| t[i] - eye[i]));
+                let aim = Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0);
+                let turned = (self.reference.conjugate() * aim).normalize();
+                let (yaw, pitch, _) = turned.to_euler_zxy();
+                let degrees = |radians: f32| (f64::from(radians) * crate::angle::DEGREES_PER_RADIAN) as f32;
+                Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0)
             }
             (Mode::Automatic, None) => self.neutral,
             _ => Quat::IDENTITY,
         };
         self.dirty = false;
         self.rotation
+    }
+
+    /// `LookAt::Disable` (0x006C9E60): a look-at that is on (mode not 0) goes to returning (mode 2) and its aim is to be rebuilt, which
+    /// is neutral (`RecomputeTargetRotation` makes the identity of any mode but 1). The next `Apply` turns the parts toward it.
+    pub fn disable(&mut self) {
+        if self.mode != Mode::Off {
+            self.mode = Mode::Returning;
+            self.dirty = true;
+        }
+    }
+
+    /// The tail of `LookAt::Apply` (0x006CA990, 0x006CAA59 to 0x006CAAA7): in returning mode (2), once the aim is at the identity
+    /// (its tests of the quaternion against the doubles 0.0001, 0.9999 and 1.0001 at 0x00B10B98, 0x00AFF3D0 and 0x00B10B90, which the
+    /// identity a returning aim always is passes) the mode is 0, off: the parts stay where that `Apply` left them until the look-at
+    /// is resumed.
+    pub fn finish_apply(&mut self) {
+        if self.mode == Mode::Returning && self.rotation == Quat::IDENTITY {
+            self.mode = Mode::Off;
+        }
     }
 
     /// `ResetToNeutral` (0x006CAB90): when the look-at is on, the mode is Returning and the aim dirty; one Apply with the aim
@@ -733,7 +917,7 @@ pub fn controlled_look_offset(view: Option<[f32; 3]>, facing: [f32; 3], free_loo
         return (0.0, 0.0);
     };
     let to_angle = |v: [f32; 3]| f32::atan2(-v[0], v[1]).to_degrees();
-    let elevation = |v: [f32; 3]| f32::atan2(v[2], v[0].hypot(v[1])).to_degrees();
+    let elevation = crate::angle::elevation;
     let pitch = crate::angle::wrap_degrees(elevation(view) - elevation(facing), -180.0, 180.0);
     let yaw = crate::angle::wrap_degrees(to_angle(view) - to_angle(facing), -180.0, 180.0);
     if yaw.abs() > 120.0 {
@@ -1111,10 +1295,10 @@ mod tests {
         // Behind the creature: the yaw is held at a quarter turn, not the half turn.
         aim.set_target_position(Some([0.0, -5.0, 0.0]));
         let q = aim.recompute();
-        assert!(angle_of(q) <= FRAC_PI_2 + 1e-3);
-        aim.set_neutral_offset(0.3, 0.0);
+        assert!(angle_of(q) <= std::f32::consts::FRAC_PI_2 + 1e-3);
+        aim.set_neutral_offset(17.0, 0.0);
         aim.set_target_position(None);
-        assert_eq!(aim.recompute(), Quat::from_yaw_pitch(0.3, 0.0));
+        assert_eq!(aim.recompute(), Quat::from_yaw_pitch_roll(17.0, 0.0, 0.0));
         assert!(!aim.is_dirty());
         aim.mode = Mode::Off;
         aim.set_neutral_offset(0.0, 0.0);
@@ -1179,53 +1363,137 @@ mod tests {
     }
 
     /// A point ahead is yaw 0, one to the creature's left (the game's +x negative: facing 0 is along +y) is positive about
-    /// the exe's sign; the first of the four slots near enough (strictly under its squared limit) and in front is the aim.
+    /// the exe's sign; the first of the four slots near enough (strictly under its squared limit) and in front (the dot of the forward and
+    /// the unit direction above 0, 0x006CB0A8) is the aim.
     #[test]
     fn the_aim_is_the_first_slot_in_front_and_in_range() {
         let eye = [0.0, 0.0, 1.6];
+        let ahead = [0.0, 1.0, 0.0];
         let (yaw, pitch) = angles(eye, 0.0, [0.0, 3.0, 1.6]);
         assert!(yaw.abs() < 1e-6 && pitch.abs() < 1e-6);
         let (yaw, _) = angles(eye, 0.0, [-3.0, 0.0, 1.6]);
-        assert!((yaw - FRAC_PI_2).abs() < 1e-5);
+        assert!((yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
         let limits = Globals::shipped().slot_limits();
         // Slot 1 behind, slot 3 in front and near: slot 3.
         let found = pick(
             eye,
-            0.0,
+            ahead,
             [None, Some([0.0, -2.0, 1.6]), None, Some([0.0, 3.0, 1.6])],
             limits,
         );
         assert_eq!(found, Some([0.0, 3.0, 1.6]));
         // Slot 3 at 6 m is past its 5 m; slot 2 (the player-select's) takes 25 m.
-        assert!(pick(eye, 0.0, [None, None, None, Some([0.0, 6.0, 1.6])], limits).is_none());
-        assert!(pick(eye, 0.0, [None, None, Some([0.0, 6.0, 1.6]), None], limits).is_some());
-        // Slot 0 is first when in range.
-        // Slot 0 is first when in range (straight to the left sits on the quarter turn the test is made at).
+        assert!(pick(eye, ahead, [None, None, None, Some([0.0, 6.0, 1.6])], limits).is_none());
+        assert!(pick(eye, ahead, [None, None, Some([0.0, 6.0, 1.6]), None], limits).is_some());
+        // Straight to the left the dot is 0, not above it: not in front.
         let first = pick(
             eye,
-            0.0,
+            ahead,
             [Some([-3.0, 0.0, 1.6]), None, None, Some([0.0, 3.0, 1.6])],
             limits,
         );
-        assert_eq!(first, Some([-3.0, 0.0, 1.6]));
-        let slanted = pick(eye, 0.0, [Some([-3.0, 3.0, 1.6]), None, None, None], limits);
+        assert_eq!(first, Some([0.0, 3.0, 1.6]));
+        let slanted = pick(eye, ahead, [Some([-3.0, 3.0, 1.6]), None, None, None], limits);
         assert_eq!(slanted, Some([-3.0, 3.0, 1.6]));
+        // The forward is the aim's, 3-D: a creature looking up sees what is above it, not what is behind that.
+        let up = [0.0, 0.0, 1.0];
+        assert!(pick(eye, up, [Some([0.0, 0.5, 3.6]), None, None, None], limits).is_some());
+        assert!(pick(eye, up, [Some([0.0, 0.5, 0.6]), None, None, None], limits).is_none());
+        // A direction under 1 mm is the normalizer's (1, 0, 0) (0x00451A64): in front of a forward along x, not of one along y.
+        assert!(pick(eye, [1.0, 0.0, 0.0], [Some(eye), None, None, None], limits).is_some());
+        assert!(pick(eye, ahead, [Some(eye), None, None, None], limits).is_none());
     }
 
-    /// The eyes are the model's crust hook 5, else 6, else 1; a model with none has its object's own place.
+    /// The eyes are the model's crust hook 5, else 6, else 1; a model with none has its object's own place (0x006CA4AC to 0x006CA4E6,
+    /// 0x006CAC26 to 0x006CAC3F); the hook `aimInfo` names is tried first, and its point beats any model (0x006CA46C).
     #[test]
     fn the_eyes_are_the_first_eye_hook_the_model_has() {
         let at = |x| [x, 0.0, 1.7];
+        let pose = |ids: &[i32]| ModelPose {
+            hooks: ids.iter().map(|&i| (i, at(i as f32), Quat::IDENTITY)).collect(),
+            turn: Quat::IDENTITY,
+        };
+        let place = |pose: &ModelPose, aim: Option<&AimInfo>| {
+            object_eye_placement(Some(pose), [9.0, 9.0, 0.0], [0.0, 1.0, 0.0], None, aim).position
+        };
+        assert_eq!(place(&pose(&[1, 6, 5]), None), at(5.0));
+        assert_eq!(place(&pose(&[1, 6]), None), at(6.0));
+        assert_eq!(place(&pose(&[1]), None), at(1.0));
+        assert_eq!(place(&pose(&[2]), None), [9.0, 9.0, 0.0]);
+        let named = AimInfo { hook: 6, point: None };
+        assert_eq!(place(&pose(&[1, 6, 5]), Some(&named)), at(6.0));
         assert_eq!(
-            eye_place(&[(1, at(1.0)), (6, at(6.0)), (5, at(5.0))], [0.0; 3]),
-            at(5.0)
+            place(&pose(&[1, 5]), Some(&named)),
+            at(5.0),
+            "a hook the model lacks falls to 5"
         );
-        assert_eq!(eye_place(&[(1, at(1.0)), (6, at(6.0))], [0.0; 3]), at(6.0));
-        assert_eq!(eye_place(&[(1, at(1.0))], [0.0; 3]), at(1.0));
-        assert_eq!(eye_place(&[(2, at(2.0))], [9.0, 9.0, 0.0]), [9.0, 9.0, 0.0]);
+        let point = AimInfo {
+            hook: 6,
+            point: Some([3.0, 3.0, 3.0]),
+        };
+        assert_eq!(place(&pose(&[1, 6, 5]), Some(&point)), [3.0, 3.0, 3.0]);
+        assert_eq!(
+            object_eye_placement(None, [9.0, 9.0, 0.0], [0.0, 1.0, 0.0], None, Some(&point)).position,
+            [3.0, 3.0, 3.0]
+        );
     }
 
-    /// The attack target is slot 0, and a loaded shot's projectile overrides it: its target when it has one, else its point.
+    /// The model's rotation is the eyes' orientation and, from hook 5 with the body part off or clipless, the offset is
+    /// `conj(model) * ((hook * s_modelEyeRotation) * conj(head))` (0x006CA5BB to 0x006CA643); from another hook, or with the body
+    /// part running, none. A model with none posed has the object's facing for its orientation, pitch included (0x006CAC3F).
+    #[test]
+    fn the_eye_offset_comes_from_hook_five_through_the_models_rotation() {
+        let model = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+        let hook = Quat::from_yaw_pitch_roll(10.0, 20.0, 5.0);
+        let pose = |id: i32| ModelPose {
+            hooks: vec![(id, [1.0, 2.0, 3.0], hook)],
+            turn: model,
+        };
+        let mut parts = Parts::new(PartConfig::shipped(), [true, true, false]);
+        parts.head.update(1.0, Quat::from_yaw_pitch_roll(12.0, 0.0, 0.0));
+        let head = parts.head.current();
+        let got = model_eye_placement(Some(&pose(5)), Some(&parts), None).unwrap();
+        assert_eq!(got.position, [1.0, 2.0, 3.0]);
+        assert_eq!(got.rotation, Some(model));
+        let want = model.conjugate() * ((hook * model_eye_rotation()) * head.conjugate());
+        assert_eq!(got.up, Some(want));
+        assert_eq!(
+            model_eye_placement(Some(&pose(6)), Some(&parts), None).unwrap().up,
+            Some(Quat::IDENTITY)
+        );
+        assert_eq!(
+            model_eye_placement(Some(&pose(5)), None, None).unwrap().up,
+            Some(Quat::IDENTITY)
+        );
+        // The body part on with its clips: no offset.
+        let mut body = Parts::new(PartConfig::shipped(), [true, true, true]);
+        body.switches.primary[2] = true;
+        assert_eq!(
+            model_eye_placement(Some(&pose(5)), Some(&body), None).unwrap().up,
+            Some(Quat::IDENTITY)
+        );
+        // On, but with no clips: the offset is taken.
+        let mut clipless = Parts::new(PartConfig::shipped(), [true, true, false]);
+        clipless.switches.primary[2] = true;
+        assert_ne!(
+            model_eye_placement(Some(&pose(5)), Some(&clipless), None).unwrap().up,
+            Some(Quat::IDENTITY)
+        );
+        // The static rotation is yaw -180, roll -90.
+        assert_eq!(model_eye_rotation(), Quat::from_yaw_pitch_roll(-180.0, 0.0, -90.0));
+        // No model: the facing, its elevation too.
+        let tilted = normalized([0.0, 1.0, 1.0]);
+        let fallback = object_eye_placement(None, [4.0, 5.0, 6.0], tilted, None, None);
+        assert_eq!(fallback.position, [4.0, 5.0, 6.0]);
+        assert_eq!(
+            fallback.rotation,
+            Some(Quat::from_yaw_pitch_roll(0.0, elevation(tilted), 0.0))
+        );
+        assert_eq!(fallback.up, Some(Quat::IDENTITY));
+    }
+
+    /// The attack target is slot 0, and a loaded shot's projectile overrides it: its target when it has one (even gone from the world,
+    /// 0x006CAD05 tests only -1), with its hook (+0x4A8) in the aim info; else the creature itself with the projectile's point.
     #[test]
     fn the_attack_slot_is_the_attack_target_or_the_loaded_shots() {
         use crate::combat::attack::Flying;
@@ -1235,9 +1503,9 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let archer = world.add(ObjectType::Creature, "archer", "", area, [0.0; 3]);
         let foe = world.add(ObjectType::Creature, "foe", "", area, [5.0, 0.0, 0.0]);
-        assert_eq!(attack_slot(&world, archer), AttackSlot::None);
+        assert_eq!(attack_slot(&world, archer), AttackSlot::default());
         world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
-        assert_eq!(attack_slot(&world, archer), AttackSlot::Object(foe));
+        assert_eq!(attack_slot(&world, archer).slot, Some(foe));
         let arrow = world.add(
             ObjectType::Projectile,
             "",
@@ -1250,6 +1518,7 @@ mod tests {
             point: [7.0, 7.0, 1.0],
             target,
             crust: 0,
+            hook: 6,
             wide_angle: false,
             event_target: crate::vm::value::OBJECT_INVALID,
             impact: None,
@@ -1261,9 +1530,80 @@ mod tests {
         };
         world.get_mut(arrow).unwrap().projectile = Some(shot(crate::vm::value::OBJECT_INVALID));
         world.get_mut(archer).unwrap().creature.loaded.load(arrow);
-        assert_eq!(attack_slot(&world, archer), AttackSlot::Point([7.0, 7.0, 1.0]));
+        let point = attack_slot(&world, archer);
+        assert_eq!(point.slot, Some(archer));
+        assert_eq!(point.aim.point, Some([7.0, 7.0, 1.0]));
         world.get_mut(arrow).unwrap().projectile = Some(shot(foe));
-        assert_eq!(attack_slot(&world, archer), AttackSlot::Object(foe));
+        let object = attack_slot(&world, archer);
+        assert_eq!((object.slot, object.aim.hook, object.aim.point), (Some(foe), 6, None));
+        // A target gone from the world still fills the slot.
+        world.get_mut(arrow).unwrap().projectile = Some(shot(4_000));
+        assert_eq!(attack_slot(&world, archer).slot, Some(4_000));
+    }
+
+    /// `Lod::IsModelLevelAtMost2OrNull` 0x007C4970: no object and a model not made (-1) are in, levels 0 to 2 are in, above 2 is out.
+    #[test]
+    fn the_look_at_runs_in_full_to_model_level_two() {
+        assert!(model_level_at_most_2_or_null(None));
+        assert!(model_level_at_most_2_or_null(Some(-1)));
+        assert!(model_level_at_most_2_or_null(Some(2)));
+        assert!(!model_level_at_most_2_or_null(Some(3)));
+    }
+
+    /// 0x006CA250: the reference is on the left (conj(reference) * aim), a direction under 1 mm is (1, 0, 0) (yaw -90), and a NaN
+    /// angle is held at -90.
+    #[test]
+    fn the_aim_takes_the_reference_on_the_left_and_the_exes_degenerate_cases() {
+        let reference = Quat::from_yaw_pitch_roll(40.0, 25.0, 10.0);
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_eye_placement(Some([0.0; 3]), Some(reference), Some(Quat::IDENTITY));
+        aim.set_target_position(Some([0.0, 5.0, 2.0]));
+        let d = normalized([0.0, 5.0, 2.0]);
+        let want = (reference.conjugate() * Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0)).normalize();
+        let (yaw, pitch, _) = want.to_euler_zxy();
+        let degrees = |r: f32| (f64::from(r) * crate::angle::DEGREES_PER_RADIAN) as f32;
+        let expected = Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0);
+        assert_eq!(aim.recompute(), expected);
+        let wrong = (Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0) * reference.conjugate()).normalize();
+        assert!(
+            wrong.dot(want).abs() < 0.9999,
+            "the two orders differ for this reference"
+        );
+        // A target on the eyes: the direction is (1, 0, 0), yaw -90 before the reference.
+        let mut at_eyes = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        at_eyes.set_target_position(Some([0.0; 3]));
+        let (yaw, pitch, _) = at_eyes.recompute().to_euler_zxy();
+        assert!((yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5 && pitch.abs() < 1e-5);
+        assert_eq!(clamp_degrees(f32::NAN), -90.0);
+        assert_eq!(
+            (
+                clamp_degrees(-90.0),
+                clamp_degrees(95.0),
+                clamp_degrees(90.0),
+                clamp_degrees(12.0)
+            ),
+            (-90.0, 90.0, 90.0, 12.0)
+        );
+    }
+
+    /// `Update` hands the candidates the forward (0, 1, 0) turned by orientation * the eye offset, and a kept offset is no offset
+    /// there (0x006CAE5E: the exe passes none, and its local one is the identity).
+    #[test]
+    fn placing_the_eyes_gives_the_forward_of_orientation_times_offset() {
+        let mut aim = Aim::default();
+        let orientation = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0);
+        let offset = Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0);
+        let forward = aim.place([0.0; 3], orientation, offset);
+        assert_eq!(forward, (orientation * offset).rotate([0.0, 1.0, 0.0]));
+        aim.hold_clear_offset();
+        let kept = aim.place([0.0; 3], orientation, offset);
+        assert_eq!(kept, orientation.rotate([0.0, 1.0, 0.0]));
     }
 
     /// The decision draws a roll of 100 and the time to the next from the shared stream (38, then 7719 from its launch state): a

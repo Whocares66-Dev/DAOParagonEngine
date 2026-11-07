@@ -438,20 +438,16 @@ impl Functions<'_> {
     }
 
     /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
-    /// direction (`Vector3::Normalized(creature+0xAB0)` negated, the controller's move direction, [`World::move_direction`]),
-    /// with no fallback: a zero vector stays zero and NearestFree then probes only the spot and its lateral row. None for a
+    /// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
+    /// controller's move direction, [`World::move_direction`], flat here), a zero one being the normalizer's (1, 0, 0). None for a
     /// creature that is not moving (0x00A630E0: a movement state, and not held by a scene): GetSafeLocation.
     fn toward(&self, object: u32) -> Option<[f32; 2]> {
         if !self.world.moving.contains(&object) || self.world.is_frozen(object) {
             return None;
         }
         let [x, y] = self.world.move_direction.get(&object).copied().unwrap_or([0.0; 2]);
-        let length = x.hypot(y);
-        Some(if length > 0.0 {
-            [-x / length, -y / length]
-        } else {
-            [0.0; 2]
-        })
+        let [x, y, _] = crate::angle::normalized([x, y, 0.0]);
+        Some([-x, -y])
     }
 
     /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
@@ -629,17 +625,17 @@ mod tests {
         assert!(c.overlaps([0.0; 3], &c, [0.0, 0.0, 0.5]));
     }
 
-    /// 0x006B1790 for a moving creature: minus the normalised movement direction, no facing fallback (a zero stays zero),
-    /// and none for a standing creature or one held by a scene.
+    /// 0x006B1790 for a moving creature: minus the normalised movement direction (`Vector3::Normalized` 0x00451A30, which makes a zero
+    /// direction (1, 0, 0), 0x00451A64), not the facing, and none for a standing creature or one held by a scene.
     #[test]
-    fn nearest_frees_direction_is_minus_the_movement_direction_with_no_fallback() {
+    fn nearest_frees_direction_is_minus_the_movement_direction_and_a_zero_one_is_minus_unit_x() {
         let mut world = crate::World::default();
         let hero = world.hero();
         world.get_mut(hero).unwrap().facing = 33.0;
         assert_eq!(Functions::new(&mut world).toward(hero), None);
         world.moving.insert(hero);
-        // Moving with no direction known: zero, not the facing.
-        assert_eq!(Functions::new(&mut world).toward(hero), Some([0.0, 0.0]));
+        // Moving with no direction known: the normalizer's (1, 0, 0) negated, not the facing.
+        assert_eq!(Functions::new(&mut world).toward(hero), Some([-1.0, 0.0]));
         world.move_direction.insert(hero, [0.0, 4.0]);
         assert_eq!(Functions::new(&mut world).toward(hero), Some([0.0, -1.0]));
         world.frozen.insert(hero);

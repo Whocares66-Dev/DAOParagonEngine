@@ -642,6 +642,9 @@ pub struct World {
     /// Kept here because the walker is a Bevy component that `Functions` cannot reach, and the creature's current command
     /// is not its state (follows, approaches, flee and jumps drive the walker too); written with `bypass_change_detection`,
     /// as `frozen` is kept by the host.
+    /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set, by
+    /// 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470) answers it first.
+    pub stage_area: Option<u32>,
     pub moving: std::collections::HashSet<u32>,
     /// Each moving creature's movement direction in x and y (the controller's +0x80, `creature+0xAB0`, which `SnapToGround`
     /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`World::moving`].
@@ -712,6 +715,9 @@ pub struct World {
     /// (805, 0x0066BE50; enabled resumes, disabled puts it to neutral and off: inferred, #169) and a paralysis
     /// (`SetAnimationPaused` 0x0069F590 disables it, 0x006C9E60); drained by the look-at.
     pub look_at_asked: Vec<(u32, bool)>,
+    /// The creatures whose look-at an idle twitch queued a twitch for this frame (`LookAt::Disable` 0x006C9E60, called at 0x006AB8D7
+    /// by `UpdateIdleTwitch`): the host disables their look-at ([`crate::animation::look_at::Aim::disable`]).
+    pub look_at_disabled: Vec<u32>,
     /// Use-ability commands queued on a creature (the creature, the ability) whose modal check is still to run:
     /// `CCObject::QueueCommand` (0x0073CD10) ends a type-25 command's queueing with the stats' modal check
     /// 0x0071DEE0(0, ability, 0) (0x0073CEF3), which switches off the creature's modal abilities of the same
@@ -813,6 +819,7 @@ impl Default for World {
             keep_out: Default::default(),
             released_walkers: Vec::new(),
             band_pass_due: false,
+            stage_area: None,
             moving: Default::default(),
             move_direction: Default::default(),
             command_ends: Vec::new(),
@@ -836,6 +843,7 @@ impl Default for World {
             held_ends: Vec::new(),
             twitch_resets: Vec::new(),
             look_at_asked: Vec::new(),
+            look_at_disabled: Vec::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),
             camera_shakes: Vec::new(),
@@ -1779,8 +1787,10 @@ impl World {
         }
         // Dialogue's enter and the cutscene's (`GameModeCutscene::Enter` 0x00692980, step 9) have the area's type 2 effects'
         // visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0).
-        if matches!(mode, GameMode::Dialog | GameMode::Cutscene) {
-            self.stop_type_2_visuals_in_area(crate::party::selection::controlled_area(self));
+        if matches!(mode, GameMode::Dialog | GameMode::Cutscene)
+            && let Some(area) = crate::party::selection::current_area(self)
+        {
+            self.stop_type_2_visuals_in_area(area);
         }
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.

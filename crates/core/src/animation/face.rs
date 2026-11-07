@@ -5,16 +5,20 @@
 /// How long a stopped face takes to ease to rest (0x00B2B56C).
 pub const FADE: f32 = 2.0;
 
-/// A playing face's time: the voice's position when it is heard, else the frame clock since it began; held at the animation's
-/// end (`end`) until the voice is stopped.
-pub fn face_time(heard: Option<f32>, now: f32, started: f32, end: f32) -> f32 {
-    heard.unwrap_or(now - started).min(end)
+/// The time a face's curves are evaluated at: its instance's local time ([`Instance::local_time`], which a tick that finds the
+/// animation over leaves at or past its end), held at the end once it has run its length (the pose the finishing tick made is
+/// what the fade then eases out).
+pub fn face_time(local: f32, end: f32) -> f32 {
+    local.min(end)
 }
 
-/// A stopped face's snapshot's weight at `now`, the voice having been stopped at `since` on the frame clock: w = 1 - 0.5 d
-/// (d the seconds since; 0x00B2B56C = 2.0 is [`FADE`]).
+/// A stopped face's snapshot's weight at `now`, the fade having begun at `since` on the frame clock (`Update` 0x00850FB0,
+/// 0x00851005 to 0x00851042): w = 1 - 0.5 d for d, the seconds since, above 0 and under 2.0 (0x00B2B56C is [`FADE`], 0x00AE70F8 the 0.5);
+/// 0 at d <= 0 and from 2.0 on (the weight starts at 0 and only that range sets it).
 pub fn fade_weight(now: f32, since: f32) -> f32 {
-    (1.0 - (now - since) / FADE).clamp(0.0, 1.0)
+    let d = now - since;
+    // 0x00B2B56C (FADE) and the double 0.5 at 0x00AE70F8.
+    if d > 0.0 && d < FADE { 1.0 - d * 0.5 } else { 0.0 }
 }
 
 /// Whether a stopped face's fade has run out.
@@ -33,12 +37,96 @@ pub enum Tick {
     Finished,
 }
 
-/// A face's tick at `t` seconds (its voice's position or its clock), for an animation `end` long, once it has `begun`.
-pub fn tick_of(begun: bool, t: f32, end: f32) -> Tick {
-    match (begun, t >= end) {
-        (false, _) => Tick::NotStarted,
-        (true, true) => Tick::Finished,
-        (true, false) => Tick::Running,
+/// A playing face animation as `OC3Ent::Face::FxActorInstance` keeps it (`PlayAnim` 0x00A0C0A0 starts it, `Tick` 0x00A0BAF0 runs
+/// it each frame the player's `Update` 0x00850FB0 gives it). The instance's clock is its first tick's frame time (+0x20, the
+/// -2^31 sentinel until then), less a lead (+0x2C): the animation's start when that is before 0 (a face whose first key is ahead
+/// of its voice begins that long before it), so its local time (+0x28) begins at that start and reaches 0 once the lead has gone.
+/// Once the sound is heard its position is the local time. The first tick whose local time reaches 0 tells `Update` to start the
+/// voice ([`Tick::NotStarted`], once: +0x30 is then set); one whose local time reaches the animation's end finishes it.
+/// `PlayAnim`'s no-lead byte (+0x31) is 0 for every caller there is (the player's `PlayAnimation` and `Update`'s restart), so it
+/// is not kept.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Instance {
+    anim_start: f32,
+    anim_end: f32,
+    /// +0x20: the clock of the first tick less the lead, none before it.
+    start: Option<f64>,
+    /// +0x2C.
+    lead: f32,
+    /// +0x28.
+    local: f32,
+    /// +0x30: the voice has been told to start.
+    begun: bool,
+    /// State 1 (playing); false is state 2.
+    playing: bool,
+}
+
+impl Instance {
+    /// `PlayAnim` found the animation (0x00A0C312 to 0x00A0C33A): state 1, the clock and the lead not yet taken, not begun. An
+    /// animation not found leaves the instance stopped and plays no face, so no `Instance` is made of it.
+    pub fn play(anim_start: f32, anim_end: f32) -> Self {
+        Self {
+            anim_start,
+            anim_end,
+            start: None,
+            lead: 0.0,
+            local: 0.0,
+            begun: false,
+            playing: true,
+        }
+    }
+
+    /// The face is moved to `to` seconds into its animation at frame time `clock` and goes on from there, as a cut's seek leaves it
+    /// (`SeekAnimation` 0x00850BB0 restarts the instance at that time through `PlayAnimAt`, whose own reading is the seek's): the
+    /// local time is `to` at `clock`, no lead, the voice already told.
+    pub fn seek(&mut self, clock: f64, to: f32) {
+        self.start = Some(clock - f64::from(to));
+        self.lead = 0.0;
+        self.local = to;
+        self.begun = true;
+        self.playing = true;
+    }
+
+    /// Whether the instance is still in state 1.
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    /// The local time (+0x28) the last tick evaluated the curves at; negative while the lead runs.
+    pub fn local_time(&self) -> f32 {
+        self.local
+    }
+
+    /// `FxActorInstance::Tick` (0x00A0BAF0) for a playing instance, at frame time `clock` with the sound's position in seconds or -1
+    /// (`Update` passes -1 where it has none, 0x00AE2E00): the first tick takes the clock and the lead (0x00A0BC91 to 0x00A0BCB9); the
+    /// local time is the position when it is 0 or more (and the clock is rebased to it, 0x00A0BCC8), else the clock since the start
+    /// less the lead; one that reaches the end finishes the instance (0x00A0BD73: state 2, the animation let go) and answers
+    /// [`Tick::Finished`] (a NaN time does not finish); else the first time it is 0 or more answers [`Tick::NotStarted`] once
+    /// (0x00A0BDD2), and every other tick [`Tick::Running`]. A stopped instance is not ticked by `Update`; it answers finished.
+    pub fn tick(&mut self, clock: f64, position: f32) -> Tick {
+        if !self.playing {
+            return Tick::Finished;
+        }
+        if self.start.is_none() {
+            self.start = Some(clock);
+            self.lead = if self.anim_start < 0.0 { -self.anim_start } else { 0.0 };
+        }
+        if position >= 0.0 {
+            self.local = position;
+            self.start = Some(clock - f64::from(position) - f64::from(self.lead));
+        } else {
+            let since = clock - self.start.unwrap_or(clock);
+            self.local = since as f32 - self.lead;
+        }
+        if self.local >= self.anim_end {
+            self.playing = false;
+            return Tick::Finished;
+        }
+        if !self.begun && self.local >= 0.0 {
+            self.begun = true;
+            return Tick::NotStarted;
+        }
+        Tick::Running
     }
 }
 
@@ -58,18 +146,6 @@ pub fn step(tick: Tick, playing: bool, looping: bool, has_voice: bool) -> Step {
         voice_start: tick == Tick::NotStarted && has_voice && playing,
         restart: tick == Tick::Finished && looping,
     }
-}
-
-/// When the face's tick first says "not begun" and so starts the voice, in seconds on the frame clock after the face began
-/// (`FxActorInstance::Tick` 0x00A0BAF0 read 2026-11-06). The instance keeps a local time (+0x28), the frame clock since its
-/// first tick less a lead (+0x2C) that is the animation's start (+0x18, its earliest key) when that is negative, so the
-/// curves begin at that key and the local time reaches 0 after the lead. The tick reports 0 once, on the first tick whose
-/// local time is above 0 (it sets +0x30), and the player's `Update` 0x00850FB0 then calls `SoundEventInstance::Start` (a sound
-/// is attached). With no negative start the first tick after the first. The sound's position replaces the local time once
-/// FMOD reports one (`GetPlaybackPositionMs` 0x005B65C0, true only once the event's channels exist), so until the voice is
-/// heard the face runs on the frame clock; FMOD's own stream open follows the start and is the host's.
-pub fn voice_start_after(anim_start: f32) -> f32 {
-    (-anim_start).max(0.0)
 }
 
 /// A face animation's length as the player reports it (`FacialAnimationPlayer::GetAnimDuration` 0x0084E8B0): the animation's end,
@@ -138,9 +214,14 @@ pub fn fade_started(since: Option<f32>, tick: Tick, now: f32) -> Option<f32> {
     since.or((tick == Tick::Finished).then_some(now))
 }
 
-/// A face's weight: 1 while playing (no fade begun), else the fade's ([`fade_weight`]).
+/// A face's weight: 1 while playing (no fade begun) and on the frame its tick finished it (`Update` applies that frame's pose as the
+/// current face, `ApplyPose` with rest 0, 0x00851195, and the fade it begins there starts from it), else the fade's
+/// ([`fade_weight`]).
 pub fn face_weight(now: f32, since: Option<f32>) -> f32 {
-    since.map_or(1.0, |s| fade_weight(now, s))
+    match since {
+        Some(s) if now != s => fade_weight(now, s),
+        _ => 1.0,
+    }
 }
 
 /// The face's name of a voice clip: its sample's, `36667_m` of `bhm100_jowan/36667_m.wav`.
@@ -160,41 +241,89 @@ mod tests {
         assert_eq!(line_of("179932_f.wav"), "179932_f");
     }
 
-    /// A face follows its voice, else the clock; past its end it holds its last pose; once stopped it eases to rest over 2 s
-    /// and is taken away.
+    /// A face is held at its animation's end and a fade weighs 0 until it has begun, 1 - 0.5 d after, 0 from 2 s on (0x00851005 to
+    /// 0x0085102A); a stopped face is taken away when it has run out.
     #[test]
     fn a_face_holds_its_last_pose_then_eases_to_rest() {
-        assert_eq!(face_time(Some(1.5), 9.0, 0.0, 4.0), 1.5);
-        assert_eq!(face_time(None, 3.0, 1.0, 4.0), 2.0);
-        assert_eq!(face_time(None, 9.0, 0.0, 4.0), 4.0);
-        assert_eq!(face_time(Some(7.0), 9.0, 0.0, 4.0), 4.0);
-        assert_eq!(fade_weight(10.0, 10.0), 1.0);
+        assert_eq!(face_time(1.5, 4.0), 1.5);
+        assert_eq!(face_time(-0.25, 4.0), -0.25, "the lead's time is before the animation");
+        assert_eq!(face_time(7.0, 4.0), 4.0);
+        assert_eq!(fade_weight(10.0, 10.0), 0.0, "d = 0: the weight is 0 (0x0085101B)");
+        assert_eq!(fade_weight(9.0, 10.0), 0.0, "a fade not begun");
         assert_eq!(fade_weight(11.0, 10.0), 0.5);
+        assert_eq!(fade_weight(12.0, 10.0), 0.0, "d = 2.0 and over: 0 (0x0085102A)");
         assert_eq!(fade_weight(13.0, 10.0), 0.0);
         assert!(!fade_done(11.9, 10.0) && fade_done(12.0, 10.0));
+    }
+
+    /// 0x00A0BAF0: the first tick takes the clock and the lead, so the local time begins at the animation's negative start and the
+    /// tick that first reaches 0 says not begun, once (0x00A0BDD2); the animation's end finishes it (0x00A0BD73).
+    #[test]
+    fn a_tick_starts_before_zero_by_the_lead_and_says_not_begun_once() {
+        let mut face = Instance::play(-0.25, 2.0);
+        assert!(face.is_playing());
+        assert_eq!(face.tick(10.0, -1.0), Tick::Running);
+        assert_eq!(face.local_time(), -0.25, "the lead is |start| (0x00A0BC97)");
+        assert_eq!(face.tick(10.125, -1.0), Tick::Running);
+        assert_eq!(face.local_time(), -0.125);
+        assert_eq!(face.tick(10.25, -1.0), Tick::NotStarted);
+        assert_eq!(face.local_time(), 0.0);
+        assert_eq!(face.tick(10.5, -1.0), Tick::Running, "told once");
+        assert_eq!(face.tick(12.25, -1.0), Tick::Finished, "local time 2.0 is the end");
+        assert!(!face.is_playing());
+        assert_eq!(face.tick(12.5, -1.0), Tick::Finished);
+    }
+
+    /// With no negative start the first tick is at local time 0 and says not begun at once; the lead is 0 (0x00A0BC91).
+    #[test]
+    fn an_animation_starting_at_zero_begins_on_the_first_tick() {
+        let mut face = Instance::play(0.0, 2.0);
+        assert_eq!(face.tick(5.0, -1.0), Tick::NotStarted);
+        assert_eq!(face.local_time(), 0.0);
+        let mut later = Instance::play(0.4, 2.0);
+        assert_eq!(later.tick(5.0, -1.0), Tick::NotStarted);
+    }
+
+    /// The sound's position, when it is 0 or more, is the local time and the clock is rebased to it (0x00A0BCC8); a later tick
+    /// without one (-1) goes on from that rebased clock.
+    #[test]
+    fn the_sounds_position_is_the_local_time_and_rebases_the_clock() {
+        let mut face = Instance::play(-0.25, 10.0);
+        assert_eq!(face.tick(1.0, -1.0), Tick::Running);
+        assert_eq!(face.tick(1.5, 0.75), Tick::NotStarted);
+        assert_eq!(face.local_time(), 0.75);
+        assert_eq!(face.tick(2.0, -1.0), Tick::Running);
+        assert!((face.local_time() - 1.25).abs() < 1e-6, "{}", face.local_time());
+        // A voice position of 0 counts (0x00A0BCC8: >= 0).
+        let mut zero = Instance::play(0.0, 1.0);
+        assert_eq!(zero.tick(3.0, 0.0), Tick::NotStarted);
+        assert_eq!(zero.local_time(), 0.0);
+    }
+
+    /// A seek puts the local time at `to`, no lead and the voice told; the face goes on from there and finishes at its end.
+    #[test]
+    fn a_seek_moves_the_local_time() {
+        let mut face = Instance::play(-0.25, 4.0);
+        face.seek(3.0, 1.5);
+        assert_eq!(face.tick(3.5, -1.0), Tick::Running);
+        assert_eq!(face.local_time(), 2.0);
+        assert_eq!(face.tick(5.5, -1.0), Tick::Finished);
     }
 
     /// The face drives its voice's start, and a finished looping face restarts while a non-looping one holds (0x00850FB0).
     #[test]
     fn the_face_starts_the_voice_and_a_looping_face_restarts() {
-        assert_eq!(tick_of(false, 0.0, 3.0), Tick::NotStarted);
-        assert_eq!(tick_of(true, 1.0, 3.0), Tick::Running);
-        assert_eq!(tick_of(true, 3.0, 3.0), Tick::Finished);
         assert!(step(Tick::NotStarted, true, false, true).voice_start);
         assert!(!step(Tick::NotStarted, true, false, false).voice_start);
         assert!(!step(Tick::Running, true, false, true).voice_start);
+        assert!(
+            !step(Tick::NotStarted, false, false, true).voice_start,
+            "a state read as 2 before the tick (0x00851184)"
+        );
         assert!(step(Tick::Finished, true, true, true).restart);
         assert!(!step(Tick::Finished, true, false, true).restart);
         assert_eq!(clock_position(Some(1.0), false), Some(1.0));
         assert_eq!(clock_position(Some(1.0), true), None);
-    }
-
-    /// The voice is started when the face's own time passes 0: after the lead of a negative first key, never before.
-    #[test]
-    fn the_face_starts_the_voice_when_its_time_passes_zero() {
-        assert_eq!(voice_start_after(-0.28), 0.28);
-        assert_eq!(voice_start_after(0.0), 0.0);
-        assert_eq!(voice_start_after(0.1), 0.0);
     }
 
     /// The three passes: Neck's descendants at 0, headBase and below at 1, mouthBase and below at 2; a bone outside them is not
@@ -250,6 +379,11 @@ mod tests {
         assert_eq!(fade_started(None, Tick::Finished, 5.0), Some(5.0));
         assert_eq!(fade_started(Some(5.0), Tick::Finished, 6.0), Some(5.0));
         assert_eq!(face_weight(9.0, None), 1.0);
+        assert_eq!(
+            face_weight(5.0, Some(5.0)),
+            1.0,
+            "the frame the tick finished: the current face at full (0x00851184 ApplyPose rest 0)"
+        );
         assert_eq!(face_weight(6.0, Some(5.0)), 0.5);
         assert_eq!(face_weight(8.0, Some(5.0)), 0.0);
     }

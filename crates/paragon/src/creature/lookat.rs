@@ -47,8 +47,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use paragon_core::animation::look_at::{
-    Aim, AttackSlot, Controller, CursorHover, Glance, Globals, Mode, PartConfig, Parts, Slot2, Which, attack_slot,
-    controlled_look_offset, eyes_of, pick,
+    Aim, Controller, CursorHover, Glance, Globals, Mode, ModelPose, PartConfig, Parts, Slot2, Which, attack_slot,
+    controlled_look_offset, eyes_of, model_level_at_most_2_or_null, object_eye_placement, pick,
 };
 use paragon_core::animation::quat::Quat as CoreQuat;
 
@@ -389,7 +389,11 @@ pub(crate) fn look_at(
     mut world: ResMut<ScriptWorld>,
     dialogue: Option<Res<Dialogue>>,
     cutscenes: Option<Res<Cutscenes>>,
-    mut figures: Query<(&crate::creature::figure::FigureOf, &mut LookAt)>,
+    mut figures: Query<(
+        &crate::creature::figure::FigureOf,
+        &mut LookAt,
+        Option<&crate::creature::model_lod::ModelLods>,
+    )>,
     creatures: Query<(Option<&ScriptObject>, Has<Acting>)>,
     install: Option<Res<crate::world::level::Install>>,
     mut performers: Query<(&mut crate::scripting::performer::Performer, &ClipSet)>,
@@ -420,14 +424,14 @@ pub(crate) fn look_at(
                 let object = creatures.get(t).ok().and_then(|(o, _)| o.map(|o| o.0));
                 Some(
                     object
-                        .and_then(|o| eyes_of(&world.0, o))
+                        .and_then(|o| eyes_of(&world.0, o, None))
                         .map_or(at + Vec3::Z * NO_MODEL_EYES, Vec3::from_array),
                 )
             });
             (entity, (track, eyes))
         })
         .collect();
-    for (of, mut look) in &mut figures {
+    for (of, mut look, lods) in &mut figures {
         // The creature the look-at is the figure's of: its place and facing, its object, whether a cut acts it.
         let entity = of.0;
         let (Ok((object, acting)), Ok(at)) = (creatures.get(entity), bones.get(entity).copied()) else {
@@ -459,11 +463,21 @@ pub(crate) fn look_at(
             resume |= world.0.commands_ended.contains(&o);
         }
         let dead = object.is_some_and(|o| world.0.creature_dead(o));
-        // Its eyes: the place of its model's hook 5, 6 or 1 as the model was last posed, else its own place (0x006CABF0).
-        let eye = object
-            .and_then(|o| eyes_of(&world.0, o))
-            .map_or(at.translation, Vec3::from_array);
         let facing_now = at.rotation.to_euler(EulerRot::ZXY).0;
+        // Its eyes (`GetObjectEyePlacement` 0x006CABF0): its model's hook 5, 6 or 1 as the model was last posed, with the model's
+        // rotation and the offset the hook gives, else its own place and facing.
+        let pose = object
+            .and_then(|o| world.0.get(o))
+            .map(|o| ModelPose::of(&o.creature))
+            .filter(|pose| !pose.hooks.is_empty());
+        let placement = object_eye_placement(
+            pose.as_ref(),
+            at.translation.to_array(),
+            [-facing_now.sin(), facing_now.cos(), 0.0],
+            Some(&look.parts),
+            None,
+        );
+        let eye = Vec3::from_array(placement.position);
         // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
         // (0x007F108A).
         let was_talking = look.talk.is_some();
@@ -488,7 +502,17 @@ pub(crate) fn look_at(
         look.in_conv = in_conv;
         // SetLookAtEnabled (0x0069EA50): off returns it to neutral (ResetToNeutral 0x006CAB90), whatever mode it was in, and
         // the creature then does not update its look-at (UpdateLookAt 0x0069EAF0); on sets the byte and nothing else.
-        look.aim.mode = if look.on { Mode::Automatic } else { Mode::Off };
+        look.aim.mode = match (look.on, look.aim.mode) {
+            (false, _) => Mode::Off,
+            (true, Mode::Returning) => Mode::Returning,
+            (true, _) => Mode::Automatic,
+        };
+        // An idle twitch queued a twitch for it: the look-at is disabled (`LookAt::Disable` 0x006C9E60 at 0x006AB8D7).
+        if let Some(object) = object
+            && world.0.look_at_disabled.contains(&object)
+        {
+            look.aim.disable();
+        }
         if let Some(object) = object {
             for &(_, enabled) in world.0.look_at_asked.iter().filter(|(who, _)| *who == object) {
                 let look = &mut *look;
@@ -523,21 +547,44 @@ pub(crate) fn look_at(
         } else if resume {
             look.on = true;
         }
-        // The frame it turns from, bound or not, is the creature's facing now (0x007D0850 each step of a cut's head
-        // tracking: +0x100 the actor's orientation). The offset the model's eye hook gives (+0x110, GetModelEyePlacement
-        // 0x006CA450's outUp) is INFERRED as no turn: the hook's rotation is not read here; a line's start clears it (above).
-        let facing = facing_now;
-        look.aim.place(
-            eye.to_array(),
-            CoreQuat::from_yaw_pitch(facing, 0.0),
-            CoreQuat::IDENTITY,
-        );
+        // The frame it turns from, bound or not, is the model's orientation now (0x007D0850 each step of a cut's head
+        // tracking: +0x100 the actor's orientation), and the offset the model's eye hook gives (+0x110, `GetModelEyePlacement`
+        // 0x006CA450's outUp); a line's start clears it (above). The placement is made in automatic mode alone
+        // (`LookAt::Update` 0x006CAD80, 0x006CADFD).
+        let level = object.map(|_| lods.map_or(-1, |l| l.level()));
+        let far = !model_level_at_most_2_or_null(level);
+        let mut forward = Vec3::Y.to_array();
+        if look.aim.mode == Mode::Automatic && !dead && !far {
+            forward = look.aim.place(
+                eye.to_array(),
+                placement.rotation.unwrap_or(CoreQuat::IDENTITY),
+                placement.up.unwrap_or(CoreQuat::IDENTITY),
+            );
+        }
         let mut hold = false;
         // A cut's head tracking begins with a Resume (0x007D0D00), whatever the last row disabled.
         if look.bound && acting && tracks.get(&entity).is_some_and(|(t, _)| look.track != Some(t.start)) {
             look.on = true;
         }
-        let target: Option<[f32; 3]> = if !look.aim.is_updating() {
+        // `LookAt::Update` (0x006CAD80): a dead owner returns at once (0x006CADD3: no target, no apply, the parts where they were);
+        // an owner whose model is above level of detail 2 (`Lod::IsModelLevelAtMost2OrNull` 0x007C4970) in automatic mode with a
+        // target has the target cleared and is applied for 9999 s, to neutral (0x006CADE8), else nothing is done.
+        let mut dt = dt;
+        let target: Option<[f32; 3]> = if dead {
+            hold = true;
+            None
+        } else if far {
+            if look.aim.mode == Mode::Automatic && look.aim.is_aimed() {
+                dt = 9999.0;
+            } else {
+                hold = true;
+            }
+            None
+        } else if look.aim.mode == Mode::Returning {
+            // Returning (mode 2, `LookAt::Disable`): `Update` makes no placement, decision or candidate (they are in its
+            // mode 1 block, 0x006CADFD), so no target: the aim is neutral.
+            None
+        } else if !look.aim.is_updating() {
             // SetLookAtEnabled off: UpdateLookAt (0x0069EAF0) does not run the look-at at all, the parts held where the
             // reset left them.
             hold = true;
@@ -564,8 +611,6 @@ pub(crate) fn look_at(
                     None
                 }
             }
-        } else if dead {
-            None
         } else {
             // The glance decision (core: every 1.5 to 4 s, 70 % to look at the player when not looking, half to go on
             // looking when looking; the controlled creature has none), then the slots in order: slot 1 with no limit, slot
@@ -580,20 +625,22 @@ pub(crate) fn look_at(
             );
             // The four slots' objects' eyes: the attack target (or a loaded shot's), a conversation's, the glance's.
             // A candidate that is its own creature's, gone, or a stealthed creature fails (0x006CAD80's loop).
+            // FillAttackTargetSlot (0x006CACD0) fills the aim info every candidate's eyes are asked with (0x006CAD18).
+            let filled = object.map(|me| attack_slot(&world.0, me)).unwrap_or_default();
             let place = |id: Option<u32>| {
-                let id = id.filter(|&t| Some(t) != object)?;
+                let id = id.filter(|&t| t != paragon_core::OBJECT_INVALID)?;
                 let stealthed = world.0.get(id)?.state.get("stealth").is_some_and(|&v| v != 0);
-                (!stealthed).then(|| eyes_of(&world.0, id)).flatten()
+                (!stealthed).then(|| eyes_of(&world.0, id, Some(&filled.aim))).flatten()
             };
-            let attack = object.and_then(|me| match attack_slot(&world.0, me) {
-                AttackSlot::Object(id) => eyes_of(&world.0, id),
-                AttackSlot::Point(p) => Some(p),
-                AttackSlot::None => None,
-            });
             let target = pick(
                 eye.to_array(),
-                facing,
-                [attack, place(look.talk), place(look.slot2), place(look.glance.target)],
+                forward,
+                [
+                    place(filled.slot),
+                    place(look.talk),
+                    place(look.slot2),
+                    place(look.glance.target),
+                ],
                 globals.slot_limits(),
             );
             // The multiplier on the turn speeds, drawn as a target is acquired or lost (globals rows 3 to 6).
@@ -610,10 +657,17 @@ pub(crate) fn look_at(
         if !hold {
             // The target goes to the aim, which makes the rotation (RecomputeTargetRotation 0x006CA250); the parts in the
             // engine's order, the body, the head and the eyes, each handed what the one before left (core's `Parts::apply`).
-            look.aim.mode = Mode::Automatic;
+            if look.aim.mode != Mode::Returning {
+                look.aim.mode = Mode::Automatic;
+            }
             look.aim.set_target_position(target);
             let rotation = look.aim.recompute();
             look.parts.apply(rotation, dt);
+            // Returning ends in off once the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off until resumed.
+            look.aim.finish_apply();
+            if look.aim.mode == Mode::Off {
+                look.on = false;
+            }
         }
         let mut deltas_now = deltas(&look.head, &look.parts.head);
         deltas_now.extend(deltas(&look.eyes, &look.parts.eyes));
@@ -638,6 +692,7 @@ pub(crate) fn look_at(
     asked.0.commands_ended.clear();
     asked.0.walk_drops.clear();
     asked.0.look_at_asked.clear();
+    asked.0.look_at_disabled.clear();
 }
 
 #[cfg(test)]

@@ -1027,16 +1027,15 @@ pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Optio
     ))
 }
 
-/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees: atan2(z, hypot(x, y)), signed.
+/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed ([`crate::angle::elevation`]).
 fn elevation(from: [f32; 3], to: [f32; 3]) -> f32 {
-    let d: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
-    d[2].atan2(d[0].hypot(d[1])).to_degrees()
+    crate::angle::elevation(std::array::from_fn(|i| to[i] - from[i]))
 }
 
 /// The swing's first-run tests after the target is found: striking reach, then the elevation, then the line of sight eye
 /// to eye (`Data::line_of_sight`, `CCArea::LineOfSight` 0x0067C3F0; seen where the host has no collision). The elevation
 /// (0x007A88AF-0x007A88FE) is of the target's position less the attacker's (both +0x120, not the striking point),
-/// normalized (0x00451A30): `Vector::Elevation` (0x004EE5A0) is atan2(z, hypot(x, y)) × 57.2957795 (the double at
+/// normalized (0x00451A30): `Vector::Elevation` (0x004EE5A0) is atan2(z, h) × 57.29582595825195 (the double at
 /// 0x00AF0E50), its FABS compared with 60; more fails.
 fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
     if !in_striking_reach(f, attacker, target) {

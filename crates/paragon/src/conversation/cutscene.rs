@@ -2780,11 +2780,10 @@ fn advance(
                 "line cut {}: voice {} ({:.2} s) at {:.2} s",
                 playing.name, clip.name, clip.seconds, playing.t
             );
-            let after =
-                crate::creature::face::voice_lead_in(&install.0, &clip.name).unwrap_or(crate::audio::VOICE_START_UP);
-            dialogue.cut_voice_until(&key.0, key.1, now + after + clip.seconds);
+            // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none after the start-up delay.
+            dialogue.cut_voice_until(&key.0, key.1, f32::INFINITY);
             speak.write(crate::audio::Speak {
-                after,
+                after: crate::audio::VOICE_START_UP,
                 slot: crate::audio::VoiceSlot::Conversation,
                 clip,
                 speaker,
@@ -2872,13 +2871,10 @@ fn advance(
             }
         }
         // A line's face the cut begins (ActionAnimateFace), in place of whatever face it had.
-        if let Some(&(.., text, start, head_move)) = faces_begun.iter().find(|b| b.0 == i) {
-            let began = time.elapsed_secs() - (playing.t - start);
-            if let Some(face) =
-                crate::creature::face::named(&install.0, &format!("{text}_m"), began, i32::from(head_move))
-            {
-                commands.entity(entity).try_insert(face);
-            }
+        if let Some(&(.., text, _, head_move)) = faces_begun.iter().find(|b| b.0 == i)
+            && let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"), i32::from(head_move))
+        {
+            commands.entity(entity).try_insert(face);
         }
         // A seek moves a cut's face to the cut's time (`SeekAnimation` 0x00850BB0, the action's update while seeking).
         if seeked

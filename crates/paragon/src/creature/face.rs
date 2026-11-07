@@ -6,10 +6,12 @@
 //! line with no `.fxe` plays its voice alone: there is no default flap). The animation's curves drive the actor's face
 //! graph, whose bone targets give each master bone its difference from the reference pose (a turn and a move). The
 //! clock is the voice's position, the frame clock without a sound. A line cut's face begins with its speak-line action (the
-//! probe of #361 has the face player playing from there), on the frame clock until its voice is heard
-//! (the face's first key's lead later: `voice_lead_in`, read in `FxActorInstance::Tick` 0x00A0BAF0, which the player's
-//! `Update` 0x00850FB0 passes the sound's position, or -1 until FMOD has one) and on the voice's position from then.
-//! INFERRED (#169), as DAOLib dev/ANIMATION.md has it: that a position replaces FaceFX's clock.
+//! probe of #361 has the face player playing from there), on the frame clock until its voice is heard and on the voice's
+//! position from then (`FxActorInstance::Tick` 0x00A0BAF0, which the player's `Update` 0x00850FB0 passes the sound's position, or
+//! -1 until FMOD has one: [`Instance`]). The face starts the voice: its first tick whose time has reached 0, a lead after the
+//! face began where the animation's first key is before 0, makes `Update` call `SoundEventInstance::Start` on the sound attached
+//! (the `StartVoice` this system writes, which `audio::speak` answers), and a looping face that finishes stops it and plays again.
+//! A speaker with no face to make starts its voice at once (`PlayVoice` 0x00A5DA60's tail).
 //!
 //! The end (#353; StopAnimation 0x0084EC40, the player's Update 0x00850FB0; DAOLib 69d990e, ANIMATION.md "The face"): the
 //! fade's start (+0x68) is written by a stop (the last frame's time) and by `ApplyPose`'s tail when the face ran its length
@@ -29,7 +31,7 @@
 //! The pose is peeled off before the next frame's look-at, then put on again after it, so a bone nothing animates
 //! (the jaw, the lips) does not gather it up.
 
-use crate::audio::{CancelFadeOut, Hush, Speak, Speaking, VoiceSlot};
+use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speak, Speaking, StartVoice, VoiceSlot};
 use crate::creature::figure::{FigureOf, HasFigure};
 use crate::scripting::ScriptObject;
 use bevy::app::AnimationSystems;
@@ -39,8 +41,8 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::{Face, FaceActor, FaceSet, Gff4, Index};
 use paragon_core::animation::face::{
-    Tick, bind_levels, bone_takes, clock_position, face_duration, face_time, face_weight, fade_done, fade_started,
-    line_of, step, tick_of, voice_start_after,
+    Instance, bind_levels, bone_takes, clock_position, face_duration, face_time, face_weight, fade_done, fade_started,
+    fade_weight, line_of, step,
 };
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -54,7 +56,7 @@ impl Plugin for FacePlugin {
         app.add_systems(
             PostUpdate,
             (
-                (begin, clock).chain(),
+                (begin, clock).chain().before(crate::audio::speak),
                 restore.after(AnimationSystems).before(crate::creature::lookat::look_at),
                 apply
                     .after(crate::creature::lookat::look_at)
@@ -100,9 +102,14 @@ pub struct FacePlay {
     set: Arc<FaceSet>,
     anim: u32,
     slot: Option<VoiceSlot>,
-    /// When it began on the frame clock, for a face with no sound to follow.
-    started: f32,
+    /// The face's instance (`FxActorInstance`): its clock, lead and local time.
+    instance: Instance,
+    /// The animation's end, where the local time is held once it has run its length.
     end: f32,
+    /// A sound is attached and not yet started (+0x10): the face's first tick past local time 0 starts it.
+    voice_pending: bool,
+    /// The frame time of the last update (+0x70), which a stop's fade begins from.
+    last: f32,
     /// The player's bone level (+0x80): `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte.
     level: i32,
     /// When its fade to rest began on the frame clock (+0x68): when it ran its length (`ApplyPose`'s tail, 0x008507A0), if
@@ -111,17 +118,13 @@ pub struct FacePlay {
     /// `PlayAnimation`'s loop argument (+0x7C): `PlayVO` passes 0, so a voice's face never loops.
     looping: bool,
     face: Option<Face>,
-    /// The player's instance is in state 2, finished (`FacialAnimationPlayer::IsPlaying` 0x0084E890 false): its time reached its end.
-    done: bool,
-    /// Seconds into the animation as last evaluated.
-    pub at: f32,
 }
 
 impl FacePlay {
     /// Whether it is a conversation's voice and still playing: what `AnimBase::IsVoiceFinished` (0x00A5D440) asks of the speaker's
     /// face player.
     pub fn plays_conversation_voice(&self) -> bool {
-        self.slot == Some(VoiceSlot::Conversation) && !self.done
+        self.slot == Some(VoiceSlot::Conversation) && self.instance.is_playing()
     }
 
     /// Whether a cut's action plays it, not a voice.
@@ -132,7 +135,7 @@ impl FacePlay {
     /// `SeekAnimation` (0x00850BB0): the face moved to `to` seconds into the animation at frame time `now`, as a cut
     /// seeks. A face that had finished plays again from there.
     pub fn seek(&mut self, now: f32, to: f32) {
-        self.started = now - to;
+        self.instance.seek(f64::from(now), to);
         self.fade = None;
     }
 
@@ -243,21 +246,9 @@ fn set_of(install: &Index, line: &str) -> Option<Arc<FaceSet>> {
     })
 }
 
-/// How long after a line's face begins its voice is started: the face player starts the voice on the face's first tick
-/// past time 0, which is the lead of its first key (`voice_start_after`, `FxActorInstance::Tick` 0x00A0BAF0). None when
-/// the line has no `.fxe`.
-pub fn voice_lead_in(install: &Index, voice: &str) -> Option<f32> {
-    let name = line_of(voice);
-    let set = set_of(install, name)?;
-    let anim = set.find(name).or((set.anim_count() > 0).then_some(0))?;
-    Some(voice_start_after(set.anim_start(anim)))
-}
-
 /// What a speaker's face player will do with a line's voice.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceTiming {
-    /// The seconds after the face begins that the face player starts the voice (`voice_start_after`).
-    pub lead: f32,
     /// The face animation's duration (`FacialAnimationPlayer::GetAnimDuration` 0x0084E8B0), the line's length while it plays.
     pub duration: f32,
 }
@@ -272,7 +263,7 @@ pub struct FaceLookup<'w, 's> {
 
 impl FaceLookup<'_, '_> {
     /// The face a voice clip of this speaker gets, as `begin` would start it: none for a speaker with no face rig or a line with
-    /// no `.fxe` animation of its name (the voice then sounds at once and is the line's length).
+    /// no `.fxe` animation of its exact name (the voice then sounds at once and is the line's length).
     pub fn timing(&self, speaker: u32, clip_name: &str) -> Option<FaceTiming> {
         self.speakers
             .iter()
@@ -280,33 +271,31 @@ impl FaceLookup<'_, '_> {
         let line = line_of(clip_name);
         let set = set_of(&self.install.0, line)?;
         let anim = set.find(line)?;
-        let start = set.anim_start(anim);
         Some(FaceTiming {
-            lead: voice_start_after(start),
-            duration: face_duration(start, set.anim_end(anim)),
+            duration: face_duration(set.anim_start(anim), set.anim_end(anim)),
         })
     }
 }
 
-/// A face animation by the name of its `.fxe`, begun at `started` on the frame clock, at the player's `level`: a cut's
-/// ActionAnimateFace (its name is the line's, cutscene.rs's ANIMATE_FACE; its level the `FaHeadMove` byte, 0 or 1; it
-/// never loops); with no such `.fxe` nothing plays.
-pub fn named(install: &Index, name: &str, started: f32, level: i32) -> Option<FacePlay> {
+/// A face animation by the name of its `.fxe`, at the player's `level`: a cut's ActionAnimateFace (its name is the line's,
+/// cutscene.rs's ANIMATE_FACE; its level the `FaHeadMove` byte, 0 or 1; it never loops), whose clock is its first update's; with no
+/// such `.fxe`, or none of that exact name (`PlayAnim` 0x00A0C0A0 compares the names as they are, 0x00A0C304), nothing plays.
+pub fn named(install: &Index, name: &str, level: i32) -> Option<FacePlay> {
     let name = name.strip_suffix(".fxe").unwrap_or(name);
     let set = set_of(install, name)?;
-    let anim = set.find(name).or((set.anim_count() > 0).then_some(0))?;
+    let anim = set.find(name)?;
     Some(FacePlay {
+        instance: Instance::play(set.anim_start(anim), set.anim_end(anim)),
         end: set.anim_end(anim),
+        voice_pending: false,
+        last: 0.0,
         set,
         anim,
         slot: None,
-        started,
         level,
         fade: None,
         looping: false,
         face: None,
-        done: false,
-        at: 0.0,
     })
 }
 
@@ -318,6 +307,7 @@ fn begin(
     mut speaks: MessageReader<Speak>,
     mut hushes: MessageReader<Hush>,
     mut cancels: MessageReader<CancelFadeOut>,
+    mut starts: MessageWriter<StartVoice>,
     speakers: Query<(Entity, &ScriptObject, &HasFigure)>,
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
@@ -336,7 +326,7 @@ fn begin(
             entity.insert(FaceFade {
                 face,
                 // One already fading goes on from its start, not back to full weight.
-                since: p.fade.unwrap_or(now),
+                since: p.fade.unwrap_or(p.last),
                 level: p.level,
             });
         }
@@ -354,40 +344,45 @@ fn begin(
                 stop(&mut commands, e, p);
             }
         }
+        // A speaker with no face to play starts its voice at once (or after its own delay: `StartVoice`'s faceless).
         let Some(speaker) = s.speaker else { continue };
-        let Some((entity, ..)) = speakers
+        let line = line_of(&s.clip.name);
+        let face = speakers
             .iter()
             .find(|(_, o, figure)| o.0 == speaker && rigs.contains(figure.entity()))
-        else {
-            let drawn = speakers.iter().any(|(_, o, _)| o.0 == speaker);
-            debug!("face: speaker {speaker} has no face rig (drawn with a figure: {drawn})");
+            .and_then(|(entity, ..)| {
+                let set = set_of(&install.0, line)?;
+                let anim = set.find(line)?;
+                Some((entity, set, anim))
+            });
+        let Some((entity, set, anim)) = face else {
+            debug!("face {line}: speaker {speaker} has no face or the line no animation, the voice alone");
+            starts.write(StartVoice {
+                slot: s.slot,
+                faceless: true,
+            });
             continue;
         };
-        let line = line_of(&s.clip.name);
-        let Some(set) = set_of(&install.0, line) else {
-            debug!("face {line}: no animation, the voice alone");
-            continue;
-        };
-        let Some(anim) = set.find(line) else { continue };
         info!("face {line}: {:.1} s", set.anim_end(anim));
         commands.entity(entity).remove::<FaceFade>().insert(FacePlay {
+            instance: Instance::play(set.anim_start(anim), set.anim_end(anim)),
             end: set.anim_end(anim),
+            voice_pending: true,
+            last: now,
             set,
             anim,
             slot: Some(s.slot),
-            started: time.elapsed_secs(),
             level: 0,
             fade: None,
             looping: false,
             face: None,
-            done: false,
-            at: 0.0,
         });
     }
 }
 
-/// Each face at its time: the voice's position, else the frame clock; past its end, its last pose held until its voice
-/// is stopped (`begin`). A fade run out is taken away.
+/// Each face at its time (`FacialAnimationPlayer::Update` 0x00850FB0): the voice's position once it is heard, else the frame clock
+/// less the lead; its first tick past 0 starts the voice; past its end, its last pose held until its voice is stopped
+/// (`begin`). A fade run out is taken away.
 fn clock(
     mut commands: Commands,
     time: Res<Time>,
@@ -395,32 +390,53 @@ fn clock(
     voices: Query<(&Speaking, Option<&AudioSink>)>,
     rigs: crate::creature::figure::Figured<&FaceRig>,
     mut playing: Query<(Entity, &mut FacePlay)>,
+    mut starts: MessageWriter<StartVoice>,
+    mut restarts: MessageWriter<RestartVoice>,
 ) {
+    let now = time.elapsed_secs();
     for (entity, mut play) in &mut playing {
-        let Some(rig) = rigs.of(entity) else { continue };
-        let heard = play
-            .slot
-            .and_then(|slot| voices.iter().find(|(s, _)| s.0 == slot))
-            .and_then(|(_, sink)| sink.map(|s| s.position().as_secs_f32()));
-        // The voice's position is the clock unless the manager's ignore flag (0x0084D370) is set, which only the
-        // `capturemovie` option does: never here.
-        let heard = clock_position(heard, false);
-        let now = time.elapsed_secs();
-        let t = face_time(heard, now, play.started, play.end);
-        play.at = t;
-        // A finished face with the loop flag plays again (the player's Update 0x00850FB0). The voice it stops there is
-        // not restarted: a voice's face never loops, so only a cut's face does. PARTIAL: the face does not start the voice
-        // (it follows the voice, `audio::VOICE_START_UP`).
-        let tick = tick_of(true, heard.unwrap_or(now - play.started), play.end);
-        play.done = tick == Tick::Finished;
-        if tick == Tick::Finished && step(tick, true, play.looping, false).restart {
-            play.started = now;
-            play.fade = None;
-        } else {
-            // A face that ran its length begins its fade (ApplyPose's tail, 0x008507A0, with tick == 2).
-            play.fade = fade_started(play.fade, tick, now);
+        let Some(rig) = rigs.of(entity) else {
+            // No face player to start the voice it waits for.
+            if let (true, Some(slot)) = (play.voice_pending, play.slot) {
+                play.voice_pending = false;
+                starts.write(StartVoice { slot, faceless: true });
+            }
+            continue;
+        };
+        // The tick of an instance still playing; a finished one is only faded (0x008510AA).
+        let was_playing = play.instance.is_playing();
+        if was_playing {
+            let heard = play
+                .slot
+                .and_then(|slot| voices.iter().find(|(s, _)| s.0 == slot))
+                .and_then(|(_, sink)| sink.map(|s| s.position().as_secs_f32()));
+            // The voice's position is the clock unless the manager's ignore flag (0x0084D370) is set, which only the
+            // `capturemovie` option does: never here.
+            let position = clock_position(heard, false).unwrap_or(-1.0);
+            let tick = play.instance.tick(time.elapsed_secs_f64(), position);
+            let acts = step(tick, true, play.looping, play.voice_pending);
+            if acts.voice_start
+                && let Some(slot) = play.slot
+            {
+                play.voice_pending = false;
+                starts.write(StartVoice { slot, faceless: false });
+            }
+            if acts.restart {
+                // 0x008511D2: the voice stopped and the animation played again (PlayAnim), which starts the voice anew.
+                if let Some(slot) = play.slot {
+                    restarts.write(RestartVoice(slot));
+                }
+                play.instance = Instance::play(play.set.anim_start(play.anim), play.end);
+                play.voice_pending = play.slot.is_some();
+                play.fade = None;
+            } else {
+                // A face that ran its length begins its fade (ApplyPose's tail, 0x008507A0, with tick == 2).
+                play.fade = fade_started(play.fade, tick, now);
+            }
         }
+        let t = face_time(play.instance.local_time(), play.end);
         play.face = rig.actor.evaluate(&play.set, play.anim, t);
+        play.last = now;
     }
     for (entity, fade) in &fades {
         if fade_done(time.elapsed_secs(), fade.since) {
@@ -461,7 +477,7 @@ fn apply(
             .and_then(|p| p.face.as_ref().map(|f| (f, p.level, face_weight(now, p.fade))));
         let (face, weight, level) = match (playing, fades.get(of.0)) {
             (Some((face, level, weight)), _) => (face, weight, level),
-            (None, Ok(fade)) => (&fade.face, face_weight(now, Some(fade.since)), fade.level),
+            (None, Ok(fade)) => (&fade.face, fade_weight(now, fade.since), fade.level),
             _ => continue,
         };
         let mut applied = Vec::new();

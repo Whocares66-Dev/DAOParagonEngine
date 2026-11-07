@@ -70,6 +70,11 @@ pub fn has_blend_tree_ability(modal: &[i32], blend_tree: impl Fn(i32) -> Option<
     modal.iter().any(|&a| blend_tree(a).is_some_and(|t| !t.is_empty()))
 }
 
+/// Whether `PickPauseTwitchAnimation` (0x006A01E0) gives a twitch: in the explore, combat and GUI modes, 0 (none) in any other.
+pub fn picks_twitch(mode: GameMode) -> bool {
+    matches!(mode, GameMode::Explore | GameMode::Combat | GameMode::Gui)
+}
+
 /// What an expired countdown queues for a creature that passes `UpdateIdleTwitch`'s tests (0x006AB7E2 to 0x006AB8C5), at
 /// the back of its queue, in order:
 /// - while the combat trees are on (the mover's byte +0xF9, creature +0xB29, which `SetCombatTrees` sets through
@@ -90,7 +95,7 @@ pub fn queued_commands(combat_trees: bool, mode: GameMode, pick: u32) -> Vec<Com
             ..CommandData::default()
         });
     }
-    if matches!(mode, GameMode::Explore | GameMode::Combat | GameMode::Gui) {
+    if picks_twitch(mode) {
         let mut flags = vec![false; 8];
         flags[crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG] = true;
         queued.push(CommandData {
@@ -214,6 +219,11 @@ pub fn update(
     let pick = world.random.crt_rand();
     for command in queued_commands(frame.combat_trees, party.mode, pick) {
         world.add_command(object, command);
+    }
+    // A queued twitch disables the creature's look-at (0x006AB8CC `GetLookAt`, 0x006AB8D7 `LookAt::Disable`): it goes back to
+    // neutral for the twitch.
+    if picks_twitch(party.mode) {
+        world.look_at_disabled.push(object);
     }
 }
 

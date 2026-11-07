@@ -364,6 +364,14 @@ impl Dialogue {
         }
     }
 
+    /// The conversation's voice began, `seconds` long, at `now`: where the line's voice was pending ([`Self::cut_voice_until`] or a
+    /// line's own) it ends then.
+    pub fn voice_began(&mut self, now: f32, seconds: f32) {
+        if let Some(p) = self.0.as_mut().filter(|p| p.voice_until == Some(f32::INFINITY)) {
+            p.voice_until = Some(now + seconds);
+        }
+    }
+
     /// A line cut with no voice of its own, its speak-line actions being all the voice it has (DAOLib dev/PLOTS.md, "the
     /// line's own voice isn't played"): the line is not voiced after all, and what waits on its voice goes on.
     pub fn cut_is_silent(&mut self, file: &str, line: u32, now: f32) {
@@ -940,13 +948,21 @@ impl Plugin for DialoguePlugin {
             )
             .add_systems(
                 Update,
-                (choose, voice_line, show, bark_on, bark_place)
+                (choose, voice_began, voice_line, show, bark_on, bark_place)
                     .chain()
                     .in_set(DialogueSystems)
                     .in_set(DialogueUpdate)
                     .after(DialogueEntry)
                     .after(crate::scripting::run_scripts),
             );
+    }
+}
+
+/// A conversation's voice began to sound (its speaker's face started it, 0x00850FB0, or no face did): the line's voice ends its
+/// length after, where the line was waiting for it to begin.
+fn voice_began(mut began: MessageReader<crate::audio::VoiceBegan>, mut dialogue: ResMut<Dialogue>, time: Res<Time>) {
+    for b in began.read().filter(|b| b.slot == VoiceSlot::Conversation) {
+        dialogue.voice_began(time.elapsed_secs(), b.seconds);
     }
 }
 
@@ -2006,7 +2022,6 @@ fn choose(
 /// The voice of the conversation's line shown, asked for once as the line comes; stopped when the
 /// conversation ends.
 fn voice_line(
-    time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     voices: Res<Voices>,
     faces: crate::creature::face::FaceLookup,
@@ -2067,7 +2082,6 @@ fn voice_line(
     }
     let voice =
         line(&playing.conversation, playing.line).and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
-    let now = time.elapsed_secs();
     // A line's cut has the voice, from its speak-line action (cutscene.rs `advance`), and the line's own isn't played; a Skip
     // line's cut never plays (DAOLib dev/PLOTS.md, "A line's cut"). Until then the last line's stops.
     let by_cut = line(&playing.conversation, playing.line).is_some_and(|l| l.cutscene && !l.skip);
@@ -2083,11 +2097,11 @@ fn voice_line(
         .filter(|_| !by_cut)
         .zip(speaker)
         .and_then(|(v, s)| faces.timing(s, &v.name));
-    let lead = timing.map_or(0.0, |t| t.lead);
+    // The voice sounds when its speaker's face starts it (`voice_began` sets the end then); until then it is pending.
     playing.voice_until = if by_cut {
         None
     } else {
-        voice.as_ref().map(|v| now + lead + v.seconds)
+        voice.as_ref().map(|_| f32::INFINITY)
     };
     playing.voice_over = false;
     // The line's timer (ShowLine 0x0068E250): the voice's length, or 1.0 (0x00C01814) for a NoVOIngame line, less 0.3
@@ -2103,9 +2117,9 @@ fn voice_line(
     }
     match voice.filter(|_| !by_cut) {
         Some(clip) => {
-            info!("voice {} ({:.1} s, heard after {lead:.2} s)", clip.name, clip.seconds);
+            info!("voice {} ({:.1} s)", clip.name, clip.seconds);
             speak.write(Speak {
-                after: lead,
+                after: 0.0,
                 slot: VoiceSlot::Conversation,
                 clip,
                 speaker,

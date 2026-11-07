@@ -1641,7 +1641,12 @@ pub(super) fn places_to_world(
     for (node, hook, global) in &hooks {
         if let Some(object) = owner(node) {
             let at = to_level.transform_point3(global.translation()).to_array();
-            nodes.entry(object).or_default().crust.push((i32::from(hook.0), at));
+            let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+            nodes
+                .entry(object)
+                .or_default()
+                .crust
+                .push((i32::from(hook.0), at, turn.to_array()));
         }
     }
     for (node, name, global) in &named {
@@ -1679,8 +1684,11 @@ pub(super) fn places_to_world(
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
         // a hook by its id).
-        crust.sort_by_key(|(id, _)| *id);
-        o.creature.crust_nodes = crust;
+        crust.sort_by_key(|(id, ..)| *id);
+        o.creature.crust_nodes = crust.iter().map(|(id, at, _)| (*id, *at)).collect();
+        // Their world rotations and the model's own, which the look-at's eye placement reads (`GetModelEyePlacement` 0x006CA450).
+        o.creature.crust_turns = crust.iter().map(|(_, _, turn)| *turn).collect();
+        o.creature.model_turn = Some(at.rotation.to_array());
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
         o.creature.head = head.map(|h| h.z - at.translation.z);
         // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::render::vfx::hold_point` finds it, crust 0).
@@ -1729,7 +1737,8 @@ pub(super) fn place_early(
 /// The places of an object's model's nodes that `places_to_world` gives the script world, in the level's space.
 #[derive(Default)]
 struct ModelPlaces {
-    crust: Vec<(i32, [f32; 3])>,
+    /// Each crust node: its id, its world place and its world rotation (x, y, z, w).
+    crust: Vec<(i32, [f32; 3], [f32; 4])>,
     head: Option<Vec3>,
     prop01: Option<Vec3>,
 }

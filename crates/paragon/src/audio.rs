@@ -292,11 +292,11 @@ pub enum VoiceSlot {
     Bark(Entity),
 }
 
-/// How long after a line cut's speak-line action starts its voice is heard when the line has no face (`.fxe`): INFERRED
-/// (#169). With a face it is the lead of the face's first key (creature/face.rs `voice_lead_in`: the face player starts
-/// the voice on its first tick past time 0, `FxActorInstance::Tick` 0x00A0BAF0, `Update` 0x00850FB0; 126 lines of
-/// 36400..36700 lead by 0.255 to 0.302 s, median 0.272, plus a frame: this constant's measured 0.291 was that, not FMOD
-/// opening the stream). What a line with no face does is unread. The measurement: the start of ActionSpeakLine's update (0x007CF840) to
+/// How long after a line cut's speak-line action starts its voice is heard when the speaker has no face to start it: a
+/// measured delay, not a read one (#169). With a face the voice starts when the face's own time passes 0 (creature/face.rs: `FacialAnimationPlayer::Update`
+/// 0x00850FB0 starts it as `FxActorInstance::Tick` 0x00A0BAF0 first says not begun; 126 lines of 36400..36700 lead by 0.255 to
+/// 0.302 s, median 0.272, plus a frame: this constant's measured 0.291 was that, not FMOD opening the stream). What a line with
+/// no face does is unread. The measurement: the start of ActionSpeakLine's update (0x007CF840) to
 /// SoundEventInstance::IsPlaying(1) (0x005B6560) going true was 288 to 322 ms, median 291, over 17 lines of Wynne's
 /// conversation in the running game (Lyna/Slot_10, the line probe on DAOLib 73729eb; #361). The voice then sounds its whole
 /// length, and LineFinished (0x0068CC60, from 0x007CFC69) comes within a frame or two of its end.
@@ -307,11 +307,33 @@ pub const VOICE_START_UP: f32 = 0.291;
 pub struct Speak {
     pub slot: VoiceSlot,
     pub clip: VoiceClip,
-    /// The script object that speaks it, whose face moves with it (face.rs), where it has one.
+    /// The script object that speaks it, whose face moves with it (face.rs), where it has one. A voice with a speaker waits for
+    /// its speaker's face to start it ([`StartVoice`]), as `FacialAnimationPlayer::Update` 0x00850FB0 starts the voice it has
+    /// attached; one with none is heard at once or after `after`.
     pub speaker: Option<u32>,
-    /// Seconds until it is heard: the slot's voice stops and the face begins now, the sound after this. `VOICE_START_UP`
+    /// Seconds until it is heard where no face starts it: the slot's voice stops now, the sound after this. `VOICE_START_UP`
     /// for a line cut's, 0 for the others.
     pub after: f32,
+}
+
+/// The face player starts the voice parked for a slot (`SoundEventInstance::Start` from `Update` 0x00850FB0, on the face's first
+/// tick that is past local time 0), or, with `faceless`, no face was made for it and it goes by its own `after`.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct StartVoice {
+    pub slot: VoiceSlot,
+    pub faceless: bool,
+}
+
+/// A looping face finished and begins again: its voice is stopped (`SoundEventInstance::Stop`, 0x008511D2) and is started once more
+/// by the face's next first tick past time 0.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct RestartVoice(pub VoiceSlot);
+
+/// A voice began to sound in its slot, `seconds` long.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct VoiceBegan {
+    pub slot: VoiceSlot,
+    pub seconds: f32,
 }
 
 /// Stops the voice of a slot.
@@ -354,6 +376,9 @@ impl Plugin for SoundPlugin {
             .add_message::<Speak>()
             .add_message::<Hush>()
             .add_message::<CancelFadeOut>()
+            .add_message::<StartVoice>()
+            .add_message::<RestartVoice>()
+            .add_message::<VoiceBegan>()
             .add_systems(
                 PostUpdate,
                 (
@@ -366,10 +391,16 @@ impl Plugin for SoundPlugin {
     }
 }
 
-fn speak(
+pub(crate) fn speak(
     mut commands: Commands,
     mut hushes: MessageReader<Hush>,
     mut speaks: MessageReader<Speak>,
+    (mut starts, mut restarts, mut began): (
+        MessageReader<StartVoice>,
+        MessageReader<RestartVoice>,
+        MessageWriter<VoiceBegan>,
+    ),
+    (mut parked, mut sounding): (Local<Vec<Speak>>, Local<Vec<Speak>>),
     playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
     mut encoded: ResMut<Assets<AudioSource>>,
     mut pcm: ResMut<Assets<Pcm>>,
@@ -408,21 +439,51 @@ fn speak(
     for Hush(slot) in hushes.read() {
         stop(*slot, &mut voices, &mut commands, &mut mixer);
         waiting.retain(|(_, w)| w.slot != *slot);
+        parked.retain(|p| p.slot != *slot);
+        sounding.retain(|p| p.slot != *slot);
     }
     let now = time.elapsed_secs();
+    // What has stopped sounding is not restarted.
+    sounding.retain(|p| voices.iter().any(|(s, ..)| *s == p.slot));
     let mut due = Vec::new();
     for s in speaks.read() {
         stop(s.slot, &mut voices, &mut commands, &mut mixer);
         waiting.retain(|(_, w)| w.slot != s.slot);
-        if s.after > 0.0 {
+        parked.retain(|p| p.slot != s.slot);
+        sounding.retain(|p| p.slot != s.slot);
+        if s.speaker.is_some() {
+            parked.push(s.clone());
+        } else if s.after > 0.0 {
             waiting.push((now + s.after, s.clone()));
         } else {
             due.push(s.clone());
         }
     }
+    for RestartVoice(slot) in restarts.read() {
+        stop(*slot, &mut voices, &mut commands, &mut mixer);
+        if let Some(i) = sounding.iter().position(|p| p.slot == *slot) {
+            parked.push(sounding.remove(i));
+        }
+    }
+    for start in starts.read() {
+        if let Some(i) = parked.iter().position(|p| p.slot == start.slot) {
+            let s = parked.remove(i);
+            if start.faceless && s.after > 0.0 {
+                waiting.push((now + s.after, s));
+            } else {
+                due.push(s);
+            }
+        }
+    }
     let heard = take_due(&mut waiting, now);
     for s in due.iter().chain(&heard) {
         debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
+        began.write(VoiceBegan {
+            slot: s.slot,
+            seconds: s.clip.seconds,
+        });
+        sounding.retain(|p| p.slot != s.slot);
+        sounding.push(s.clone());
         // The line's event, played by the mixer: 3-D at its speaker where the event is, with the event's volume and category.
         // A line with no event of its name (the tone, a bank the projects lack) is played as a sound apart.
         if let (Some(mixer), Some(listener), Some(path)) =

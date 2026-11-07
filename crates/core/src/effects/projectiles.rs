@@ -41,6 +41,7 @@ impl Functions<'_> {
                 point,
                 target,
                 crust,
+                hook: 0,
                 wide_angle,
                 event_target,
                 impact: None,
@@ -69,6 +70,9 @@ pub struct Projectile {
     pub point: [f32; 3],
     pub target: u32,
     pub crust: i32,
+    /// The crust hook it sticks to (+0x4A8): 0 as the constructor leaves it (0x007E8522, EBX zeroed at 0x007E847C), written when its
+    /// load ends with a target (`projectile_manager::start_hook`, 0x00679B10); the look-at tries it first (0x006CAD18).
+    pub hook: u32,
     pub wide_angle: bool,
     pub event_target: u32,
     pub impact: Option<EventData>,

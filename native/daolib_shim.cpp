@@ -650,11 +650,14 @@ Vec3 Minus(const Vec3 &a, const Vec3 &b) { return {a[0] - b[0], a[1] - b[1], a[2
 Vec3 Plus(const Vec3 &a, const Vec3 &b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 Vec3 Times(const Vec3 &a, float k) { return {a[0] * k, a[1] * k, a[2] * k}; }
 float Dot(const Vec3 &a, const Vec3 &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-// Vector4::Normalized 0x00451A30: a zero vector stays zero (inferred).
+// Vector3::Normalized 0x00451A30: a squared length of 1e-6 (the float at 0x00AE7094) or less, zero included, gives (1, 0, 0)
+// (0x00451A64); a longer vector is multiplied by the float reciprocal of its length (0x00451AB1 to 0x00451ADA).
 Vec3 Unit(const Vec3 &a)
 {
-    const float n = std::sqrt(Dot(a, a));
-    return n > 0 ? Times(a, 1.0F / n) : a;
+    const float squared = a[2] * a[2] + (a[1] * a[1] + a[0] * a[0]);
+    if (squared <= 1e-6F)
+        return {1.0F, 0.0F, 0.0F};
+    return Times(a, 1.0F / std::sqrt(squared));
 }
 // Vector::AngleBetweenUnitDegrees: the arc cosine of the dot product, in degrees (inferred from its name).
 float AngleBetweenUnitDegrees(const Vec3 &a, const Vec3 &b)

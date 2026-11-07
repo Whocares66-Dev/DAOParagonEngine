@@ -593,7 +593,11 @@ impl Ground {
     /// segment's end is its target, so 0x00685790's done test holds after the first pass, answering 1.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
         const LIFT: f32 = 0.5;
-        let side = (to - from).truncate().normalize_or_zero().perp() * radius / 2.0;
+        let side = {
+            let [x, y, _] = paragon_core::angle::normalized([to.x - from.x, to.y - from.y, 0.0]);
+            // Divided by the 2.0 at 0x00AE1998 (0x004D47E0).
+            Vec2::new(x, y).perp() * radius / 2.0
+        };
         [Vec2::ZERO, side, -side].into_iter().all(|o| {
             let (a, b) = (from + o.extend(0.0), to + o.extend(0.0));
             let start = a.z + LIFT;
