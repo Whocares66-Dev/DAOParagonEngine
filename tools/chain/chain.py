@@ -241,6 +241,41 @@ def candidates(snap, addr, name, limit=40):
     return hits
 
 
+CALLEE_CUT, CALLEES_CUT, AROUND, AROUND_CUT = 12000, 60000, 20, 30000
+
+
+def callee_code(facts):
+    """The audited callees' decompiles (from the facts cache, which the callee's own audit reuses), each and all cut."""
+    out, total = [], 0
+    for c in facts["callees"]:
+        if disposition(c) != "audit" or total >= CALLEES_CUT:
+            continue
+        f = exe().facts(c["address"]) or {}
+        code = (f.get("decompile") or "")[:CALLEE_CUT]
+        if code:
+            out.append("### %s %s%s\n%s" % (c["address"], c["name"], " (cut)" if len(f.get("decompile") or "") > CALLEE_CUT
+                                                                         else "", code))
+            total += len(code)
+    return "\n\n".join(out) or "(none)"
+
+
+def around(snap, hits):
+    """The snapshot's lines around each citation the grep found, so the Paragon side is read, not searched for."""
+    files = dict(sources(snap))
+    out, total = [], 0
+    for h in hits:
+        path, line = h.split(":", 2)[:2]
+        lines = files.get(path)
+        if not lines or total >= AROUND_CUT:
+            continue
+        i = int(line)
+        lo, hi = max(1, i - AROUND), min(len(lines), i + AROUND)
+        block = "\n".join("%d: %s" % (n, lines[n - 1]) for n in range(lo, hi + 1))
+        out.append("### %s:%d-%d\n%s" % (path, lo, hi, block))
+        total += len(block)
+    return "\n\n".join(out) or "(none)"
+
+
 def is_code_line(line):
     s = line.strip()
     return bool(s) and not s.startswith(("//", "/*", "*", "#[doc"))
@@ -313,6 +348,12 @@ Callees, library plumbing (not asked): {library}
 Indirect sites (resolve each):
 {indirect}
 {context}
+The audited callees' decompiles (the script fetched them; use get_code only for what is cut or not here):
+{callee_code}
+
+The snapshot's code around each citation above (Read or Grep only for what is not here):
+{around}
+
 Decompile{dcut}:
 {decompile}
 
@@ -364,6 +405,7 @@ def build_prompt(addr, facts, info, retry_text):
         callers=", ".join("%s %s" % (c["address"], c["name"]) for c in facts["callers"][:30]) or "(none in Ghidra)",
         via="; ".join("%s %s when %s" % (v["parent"], v.get("parent_name") or "", v.get("when") or "?") for v in info["via"]) or "(a root)",
         candidates="\n".join(info["candidates"]) or "(no line cites it)",
+        callee_code=callee_code(facts), around=around(info["snap"], info["candidates"]),
         branches=branches, audited=audited, trivial=trivial, library=library, indirect="\n".join(indirect) or "(none)",
         context=context, dcut=note(facts["decompile"]), acut=note(facts["disassembly"]),
         decompile=cut(facts["decompile"]), disassembly=cut(facts["disassembly"]), retry=retry_text)
