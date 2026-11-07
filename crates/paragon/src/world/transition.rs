@@ -145,13 +145,13 @@ fn change_area(world: &mut World) {
     // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,
     // 0x00600B90; DAOLib dev/LOAD_EVENTS.md "A request's kind").
     world.resource_mut::<ScriptWorld>().0.begin_loading(7);
-    // The creatures the difficulty chooses (CCArea::ReadCreatureList 0x00683820).
-    let difficulty = world.resource::<ScriptWorld>().0.interface.game_difficulty;
+    // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
+    let detail = world.resource::<ScriptWorld>().0.interface.graphics_detail_level;
     if let Some(saved) = world.resource::<crate::save::savegame::SaveTree>().area(&area.tag) {
-        crate::save::savegame::overlay_area(&mut area, &saved, difficulty);
+        crate::save::savegame::overlay_area(&mut area, &saved, detail);
         info!("area {} built from the save tree", area.tag);
     } else {
-        area.select_creatures(difficulty);
+        area.select_creatures(detail);
     }
     // The area left: its level and everything placed under it, and any drawing of the hero left
     // outside it (one spawned for the area as its root went is left without a parent).

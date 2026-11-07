@@ -1213,14 +1213,19 @@ fn template_name(saved: &str) -> &str {
 /// (`Save::area` gives none for one whose ObjectID is -1, `CCArea::Load` 0x0068B1B0).
 ///
 /// The creatures are chosen as `CCArea::ReadCreatureList` (0x00683820) does, by core's `CreatureSelection` of the save's
-/// AreaMinImportance (16020) and the game's `difficulty`: the save's creatures it keeps, and the file's creatures it adds
-/// (those of importance 1 a save made at 0 lacks, when the difficulty now adds them).
+/// AreaMinImportance (16020) and the graphics detail `detail` (VideoOptions.GraphicsDetailLevel, #438): the save's creatures
+/// it keeps, and the file's creatures it adds (those of importance 1 a save made at 0 lacks, when the detail now adds them).
+///
+/// A saved creature's or placeable's tag is the save's, and where the save wrote "" its template's resref as saved
+/// (`CCObject::LoadFromStruct` 0x00698ED0: 0x00699366 `JNZ` past 0x00699377, which copies field 3 TemplateResRef over the
+/// empty 16222, then `SetTag` 0x00696590 at 0x0069939D; core's `area_rules::names`). Never a tag of the .are's: a wolf saved
+/// without one is `pre200cr_wolf`, not the `pre200cr_wolf_t11` the file's first wolf has (#438).
 ///
 /// A save of Paragon's from before its lists were whole (`SavedArea::whole` false) kept the file's triggers alone, and from
 /// adf4a692 its sound objects and its regions' audio: the file's triggers are kept where the save kept them, with their audio
 /// laid over, so that one destroyed is not made again here either (`older_triggers`); its sound objects where it has some.
-pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, difficulty: i32) {
-    let sel = paragon_core::area_index::CreatureSelection::of(difficulty, Some(saved.min_creature_importance));
+pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail: i32) {
+    let sel = paragon_core::area_index::CreatureSelection::of(detail, Some(saved.min_creature_importance));
     area.saved_id = Some(saved.id);
     // The rooms it had seen (SavegameAreaRoomsViewed), for rooms.rs when the level is read.
     crate::world::rooms::set_pending(&area.layout, &saved.rooms_viewed);
@@ -1237,9 +1242,6 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
     if saved.whole || !saved.sound_objects.is_empty() {
         area.sounds = saved.sound_objects.iter().map(|s| area_sound(s, None)).collect();
     }
-    let tags_of = |placed: &[Placed], template: &str| -> Option<String> {
-        placed.iter().find(|p| p.template == template).map(|p| p.tag.clone())
-    };
     let from_file: Vec<Placed> = area
         .creatures
         .iter()
@@ -1251,11 +1253,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
         .iter()
         .filter(|c| sel.keeps_saved(Some(c.importance)))
         .map(|c| Placed {
-            tag: if c.tag.is_empty() {
-                tags_of(&area.creatures, template_name(&c.template)).unwrap_or_else(|| c.template.clone())
-            } else {
-                c.tag.clone()
-            },
+            tag: paragon_core::area_rules::names(&c.template, &c.tag).1,
             template: template_name(&c.template).to_owned(),
             at: Vec3::from_array(c.position),
             turn: turn_of(c.orientation),
@@ -1276,11 +1274,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
         .placeables
         .iter()
         .map(|p| Placed {
-            tag: if p.tag.is_empty() {
-                tags_of(&area.placeables, template_name(&p.template)).unwrap_or_else(|| p.template.clone())
-            } else {
-                p.tag.clone()
-            },
+            tag: paragon_core::area_rules::names(&p.template, &p.tag).1,
             template: template_name(&p.template).to_owned(),
             at: Vec3::from_array(p.position),
             turn: turn_of(p.orientation),
@@ -1533,15 +1527,16 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     let install = world.resource::<Install>().0.clone();
     let game = world.resource::<GameDir>().0.clone();
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
-    let difficulty = world
+    // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
+    let detail = world
         .resource::<crate::scripting::ScriptWorld>()
         .0
         .interface
-        .game_difficulty;
+        .graphics_detail_level;
     if let Some(saved) = save.area(&area.tag) {
-        overlay_area(&mut area, &saved, difficulty);
+        overlay_area(&mut area, &saved, detail);
     } else {
-        area.select_creatures(difficulty);
+        area.select_creatures(detail);
     }
     // The conversation under way and its line's cut let go, with the world they belong to.
     world.resource_scope(|world, mut dialogue: Mut<crate::conversation::dialogue::Dialogue>| {

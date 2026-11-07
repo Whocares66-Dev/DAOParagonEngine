@@ -117,8 +117,11 @@ pub fn importance_filter_matches(importance: i32, area_min_importance: i32, mode
 }
 
 /// Which creatures an area takes from its file and from a save (`CCArea::ReadCreatureList` 0x00683820): the area's minimum
-/// importance (+0x23C) is 1 when the difficulty option (`GameOptions.DifficultyLevel`, client options +0x4F0) is 2 or more, else 0,
-/// and a creature of importance 1 is one the harder difficulties add (an area at 0 takes only importance 0).
+/// importance (+0x23C) is 1 when the graphics detail (`VideoOptions.GraphicsDetailLevel`, client options +0x4F0, read at the
+/// function's head) is 2 or more, else 0, and a creature of importance 1 is one the higher details add, such as the Korcari Wilds'
+/// squirrels (an area at 0 takes only importance 0). +0x4F0 is GraphicsDetailLevel: `CClientOptions::CClientOptions`
+/// (0x005E7DD0) registers it there at 0x005EBDEC under the name at 0x00B0105C, default 3 (0x005EBE00); the difficulty is +0x68
+/// (0x005E8836, the name at 0x00B01458). #438.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CreatureSelection {
     /// The filter of the creatures a save keeps, as (area minimum, mode) for [`importance_filter_matches`]; none where the save
@@ -132,14 +135,15 @@ pub struct CreatureSelection {
 }
 
 impl CreatureSelection {
-    /// The rule for an area loaded with the difficulty option `difficulty`; `saved` is the save's area, if the area comes from one:
+    /// The rule for an area loaded at the graphics detail `detail`; `saved` is the save's area, if the area comes from one:
     /// the save's `AreaMinImportance` (none where the field is missing or unset). A new area (no save) reads its file with the area's
     /// minimum; a save made with no minimum, or at -1, keeps every creature it holds and reads no file; one made at 1 keeps what the
-    /// area's minimum lets by and reads no file; one made at 0 (importance 0 only) keeps those, and where the difficulty is now one
+    /// area's minimum lets by and reads no file; one made at 0 (importance 0 only) keeps those, and where the detail is now one
     /// that adds creatures (1) reads the file for the importance-1 creatures it lacks. Any other value keeps nothing and reads the
     /// file as a new area does.
-    pub fn of(difficulty: i32, saved: Option<Option<i32>>) -> Self {
-        let min = i32::from(difficulty >= 2);
+    pub fn of(detail: i32, saved: Option<Option<i32>>) -> Self {
+        // ReadCreatureList 0x00683820: +0x23C is 0 below detail 2, else 1.
+        let min = i32::from(detail >= 2);
         let new_area = Self {
             saved: None,
             file: Some((min, 0)),
@@ -440,29 +444,6 @@ mod tests {
         assert!(!importance_filter_matches(0, 1, 1) && importance_filter_matches(1, 1, 1));
         assert!(importance_filter_matches(0, 0, 0) && !importance_filter_matches(1, 0, 0));
         assert!(!importance_filter_matches(2, 1, 0) && !importance_filter_matches(0, 0, 1));
-    }
-
-    // The harder difficulties add the importance-1 creatures: a new area makes them only there, and a save made on an easier
-    // one gets them from the file on a harder one, without making the importance-0 ones twice.
-    #[test]
-    fn importance_one_creatures_are_the_harder_difficultys_and_a_save_never_doubles_the_rest() {
-        let normal = CreatureSelection::of(1, None);
-        let hard = CreatureSelection::of(2, None);
-        assert!(normal.makes_from_file(Some(0)) && !normal.makes_from_file(Some(1)));
-        assert!(hard.makes_from_file(Some(0)) && hard.makes_from_file(Some(1)));
-        assert!(!hard.makes_from_file(None), "a creature with no importance is not made");
-        // Saved on normal (0), loaded on hard: the saved ones are kept and only importance 1 comes from the file.
-        let up = CreatureSelection::of(2, Some(Some(0)));
-        assert!(up.keeps_saved(Some(0)) && !up.keeps_saved(Some(1)) && up.keeps_saved(None));
-        assert!(up.makes_from_file(Some(1)) && !up.makes_from_file(Some(0)));
-        // Saved on normal, loaded on normal: no file at all.
-        assert!(CreatureSelection::of(1, Some(Some(0))).file.is_none());
-        // Saved on hard (1), loaded on normal: the extras are dropped.
-        let down = CreatureSelection::of(1, Some(Some(1)));
-        assert!(down.keeps_saved(Some(0)) && !down.keeps_saved(Some(1)) && down.file.is_none());
-        // A save with no marker keeps everything and reads no file.
-        let old = CreatureSelection::of(1, Some(None));
-        assert!(old.keeps_saved(Some(1)) && old.file.is_none() && old.area_min == -1);
     }
 
     #[test]

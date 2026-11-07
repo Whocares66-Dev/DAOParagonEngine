@@ -180,11 +180,11 @@ impl From<&daolib_sys::AreaObject> for Placed {
 }
 
 impl Area {
-    /// A new area's creatures as the difficulty chooses them (`CCArea::ReadCreatureList` 0x00683820, core's
-    /// `CreatureSelection`): one of Importance 1 is made only at difficulty 2 or more. `difficulty` is the game's
-    /// (`GameOptions.DifficultyLevel`, the interface's `game_difficulty`).
-    pub fn select_creatures(&mut self, difficulty: i32) {
-        let sel = paragon_core::area_index::CreatureSelection::of(difficulty, None);
+    /// A new area's creatures as the graphics detail chooses them (`CCArea::ReadCreatureList` 0x00683820, core's
+    /// `CreatureSelection`): one of Importance 1 is made only at detail 2 or more. `detail` is the player's
+    /// (`VideoOptions.GraphicsDetailLevel`, ClientOptions +0x4F0, the interface's `graphics_detail_level`; #438).
+    pub fn select_creatures(&mut self, detail: i32) {
+        let sel = paragon_core::area_index::CreatureSelection::of(detail, None);
         self.creatures.retain(|c| sel.makes_from_file(c.importance));
     }
 
@@ -528,19 +528,20 @@ mod tests {
         }
     }
 
-    /// A creature of Importance 1 is made only at difficulty 2 or more (CCArea::ReadCreatureList 0x00683820).
+    /// A creature of Importance 1 is made only at graphics detail 2 or more (CCArea::ReadCreatureList 0x00683820).
     #[test]
-    fn the_difficulty_chooses_the_creatures() {
-        let area = |difficulty| {
+    fn the_graphics_detail_chooses_the_creatures() {
+        let area = |detail| {
             let mut a = Area {
-                creatures: vec![creature("always", 0), creature("hard_only", 1)],
+                creatures: vec![creature("always", 0), creature("detail_only", 1)],
                 ..Area::default()
             };
-            a.select_creatures(difficulty);
+            a.select_creatures(detail);
             a.creatures.into_iter().map(|c| c.template).collect::<Vec<_>>()
         };
         assert_eq!(area(1), ["always"]);
-        assert_eq!(area(2), ["always", "hard_only"]);
+        // Detail 2, the lowest ReadCreatureList (0x00683820) adds the importance-1 creatures at.
+        assert_eq!(area(2), ["always", "detail_only"]);
     }
 
     #[test]

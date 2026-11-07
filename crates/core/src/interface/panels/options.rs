@@ -51,7 +51,8 @@ pub const DEFAULTS: &[(i32, &str, &str)] = &[
     (4, "VideoOptions.UseVSync", "1"),
     (4, "VideoOptions.Gamma", "0.5"),
     (4, "VideoOptions.TexturePack", "2"),
-    (4, "VideoOptions.GraphicsDetailLevel", "2"),
+    // The constructor's 3 (`CClientOptions::CClientOptions` 0x005E7DD0 stores it into +0x4F0 at 0x005EBE00; #438).
+    (4, "VideoOptions.GraphicsDetailLevel", "3"),
     (4, "VideoOptions.AntialiasingLevel", "0"),
     (4, "VideoOptions.EnableFrameBufferEffects", "1"),
     (4, "VideoOptions.ForceLowSettings", "0"),
@@ -425,6 +426,16 @@ mod tests {
             loaded: true,
             window: (0, 0),
         }
+    }
+
+    /// With no line in the file the graphics detail is the constructor's 3 (0x005EBE00), so an area keeps its detail creatures.
+    #[test]
+    fn the_graphics_detail_starts_at_the_constructors_3() {
+        assert_eq!(
+            Options::from_texts(None, None).number("VideoOptions.GraphicsDetailLevel"),
+            // The value `CClientOptions::CClientOptions` (0x005E7DD0) stores at 0x005EBE00.
+            3.0
+        );
     }
 
     /// `[Movies] FirstRun` is set unless the file says 0 (`CClientOptions::CClientOptions` writes 1 before the ini is read,
