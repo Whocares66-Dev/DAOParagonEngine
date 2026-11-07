@@ -12,7 +12,6 @@ pub(crate) mod frame_draw;
 pub(crate) mod frame_space;
 pub(crate) mod glow;
 pub(crate) mod grade;
-pub(crate) mod irradiance;
 pub(crate) mod lamp_flicker;
 pub(crate) mod material;
 pub(crate) mod material_fade;

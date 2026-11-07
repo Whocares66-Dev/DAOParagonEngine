@@ -692,7 +692,7 @@ fn make(
     if clip.is_none() {
         warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
     }
-    // For the enhanced path's materials, which Bevy lights: a light from the camera, on the camera's layer alone.
+    // For the materials Bevy lights (the stand-ins): a light from the camera, on the camera's layer alone.
     let light = commands
         .spawn((
             DirectionalLight {

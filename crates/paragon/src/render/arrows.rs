@@ -334,21 +334,12 @@ fn fade_arrows(
         Has<crate::scripting::death::Fading>,
     )>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
 ) {
     for (entity, landed) in &arrows {
         let Some(alpha) = landed.alpha() else { continue };
         for part in children.iter_descendants(entity) {
             if let Ok((mut materials, fading)) = meshes.get_mut(part) {
-                crate::scripting::death::fade_part(
-                    &mut commands,
-                    part,
-                    &mut materials,
-                    fading,
-                    alpha,
-                    &mut characters,
-                    &mut standard,
-                );
+                crate::scripting::death::fade_part(&mut commands, part, &mut materials, fading, alpha, &mut characters);
             }
         }
     }

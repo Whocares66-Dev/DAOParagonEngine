@@ -12,12 +12,8 @@
 //! unbatchable (`NoAutomaticBatching`: one bin each, in the phase's last list, `unbatchable_meshes`, which the draw walks
 //! after every batchable bin), and that list is stably ordered by stage after Bevy's own sort and before the batches are
 //! built from it. The world's bins keep Bevy's order, as the game's `sort by material` is a speed measure, not a rule.
-//!
-//! The same marks serve both render paths: the enhanced path's figures (StandardMaterial) are marked from their vanilla
-//! material, so a ring there is drawn after the world and before the figures as well.
 
 use crate::render::material::{DaoCharacter, DaoVfxMesh};
-use crate::render::render_path::{PathMaterials, Vanilla};
 use bevy::core_pipeline::core_3d::Opaque3d;
 use bevy::prelude::*;
 use bevy::render::batching::{NoAutomaticBatching, sort_binned_render_phase};
@@ -50,8 +46,7 @@ impl Plugin for DrawOrderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(ExtractComponentPlugin::<DrawStage>::default())
             .add_observer(mark_ring)
-            .add_observer(mark_character)
-            .add_observer(mark_character_path);
+            .add_observer(mark_character);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
@@ -88,18 +83,6 @@ fn mark_character(insert: On<Insert<MeshMaterial3d<DaoCharacter>>>, mut commands
     commands
         .entity(insert.entity)
         .insert((DrawStage::Characters, NoAutomaticBatching));
-}
-
-/// The same from the vanilla material of a part drawn with another (the enhanced path's StandardMaterial).
-fn mark_character_path(insert: On<Insert<PathMaterials>>, mut commands: Commands, paths: Query<&PathMaterials>) {
-    if paths
-        .get(insert.entity)
-        .is_ok_and(|p| matches!(p.vanilla, Vanilla::Character(_)))
-    {
-        commands
-            .entity(insert.entity)
-            .insert((DrawStage::Characters, NoAutomaticBatching));
-    }
 }
 
 /// Orders each view's `Opaque3d` unbatchable bins by stage, stably, so that the rings come after the world's and before

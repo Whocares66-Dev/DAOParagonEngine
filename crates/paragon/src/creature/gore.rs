@@ -24,9 +24,7 @@
 //! **What Paragon does.** The threshold of each creature is a component of the render, not a parameter of a material (the game
 //! gives each model's materials the creature's own; Paragon's materials are shared between creatures): it is written, as the
 //! two depths above packed in a [`MeshTag`](bevy::mesh::MeshTag), on every mesh of the creature's figure and of what hangs on it
-//! that is drawn by the character shader, and `dao_character.wesl` reads it from the instance. The vanilla path only: the
-//! enhanced path draws a creature with Bevy's `StandardMaterial`, which has no volume lookup to give it; a flat tint on its base
-//! colour would not be the game's blood, so it has none (#408).
+//! that is drawn by the character shader, and `dao_character.wesl` reads it from the instance.
 //!
 //! INFERRED (#169): the map's sampler (the shader's `smpGore` is named by no pass state read yet; D3D9's unnamed sampler is wrap and
 //! linear, taken here, so a depth under 1/8 mixes the first and last slices); that the model's flag-4 second list, which this does

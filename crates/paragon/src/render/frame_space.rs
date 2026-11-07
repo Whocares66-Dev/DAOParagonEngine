@@ -10,7 +10,6 @@
 //! 7. Bevy's blit, which turns the frame linear once for the sRGB swap chain.
 //!
 //! This file is step 1 and the format of the whole; grade.rs is a matrix and a curve of step 2, display_gamma.rs step 6.
-//! The enhanced path's frame is linear and display-referred after Bevy's tonemapping: it takes steps 4 to 7 only.
 //!
 //! The game draws into an 8-bit A8R8G8B8 back buffer with no sRGB conversion: its blend units add
 //! and lerp the stored gamma values, and clamp to [0, 1] after every blend. So the vanilla camera's

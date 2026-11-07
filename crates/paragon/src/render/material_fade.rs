@@ -28,12 +28,10 @@ impl CameraFaded {
 pub(crate) struct FadeAssets<'w> {
     statics: ResMut<'w, Assets<DaoStatic>>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
-    standard: ResMut<'w, Assets<StandardMaterial>>,
 }
 
 impl FadeAssets<'_> {
-    /// One mesh at `alpha`: its own copies made at the first fade, the opacity and the enhanced alpha the original's
-    /// times `alpha`, blended and under the render state `mode` (the caller's) overrides; at 1 its materials given back
+    /// One mesh at `alpha`: its own copies made at the first fade, the opacity the original's times `alpha`, blended and under the render state `mode` (the caller's) overrides; at 1 its materials given back
     /// (or, where something else has since given it others, those set back to the original's opacity and blending).
     pub(crate) fn set(
         &mut self,
@@ -73,11 +71,6 @@ impl FadeAssets<'_> {
                         other => other.clone(),
                     },
                     instance: original.instance,
-                    enhanced: self
-                        .standard
-                        .get(&original.enhanced)
-                        .cloned()
-                        .map_or(original.enhanced.clone(), |m| self.standard.add(m)),
                 };
                 *materials = own.clone();
                 commands.entity(entity).try_insert(CameraFaded {
@@ -113,26 +106,14 @@ impl FadeAssets<'_> {
             }
             _ => {}
         }
-        let Some((base, mode)) = self
-            .standard
-            .get(&original.enhanced)
-            .map(|m| (m.base_color.alpha(), m.alpha_mode))
-        else {
-            return;
-        };
-        if let Some(mut m) = self.standard.get_mut(&materials.enhanced) {
-            m.base_color.set_alpha(base * alpha);
-            m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
-        }
     }
 }
 
 /// Whether two meshes' materials are the same handles.
 fn same(a: &PathMaterials, b: &PathMaterials) -> bool {
-    let vanilla = match (&a.vanilla, &b.vanilla) {
+    match (&a.vanilla, &b.vanilla) {
         (Vanilla::Static(x), Vanilla::Static(y)) => x == y,
         (Vanilla::Character(x), Vanilla::Character(y)) => x == y,
         _ => true,
-    };
-    vanilla && a.enhanced == b.enhanced
+    }
 }

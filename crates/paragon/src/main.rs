@@ -57,25 +57,20 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
             daolib_sys::profile::take_report()
         );
         // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake shared
-        // with another figure's counted as often as it was asked for (world::level::REUSED_BAKES). The enhanced path's own pictures
-        // held while the vanilla path is shown are not made yet: left out (world::level::report_pictures counts them when made).
-        let held = world::level::held_ids();
+        // with another figure's counted as often as it was asked for (world::level::REUSED_BAKES).
         let reused: Vec<&Image> = std::mem::take(&mut *world::level::REUSED_BAKES.lock().unwrap())
             .into_iter()
-            .filter(|id| !held.contains(id))
             .filter_map(|id| images.get(id))
             .collect();
         let sum = images
             .iter()
-            .filter(|(id, _)| !held.contains(id))
             .map(|(_, image)| image)
             .chain(reused.iter().copied())
             .fold(0u64, |sum, image| sum.wrapping_add(world::level::picture_hash(image)));
         info!(
-            "{} pictures ({} of them shared bakes asked again), hash {sum:016x}; {} of the enhanced path's own held",
-            images.len() - held.len() + reused.len(),
-            reused.len(),
-            held.len()
+            "{} pictures ({} of them shared bakes asked again), hash {sum:016x}",
+            images.len() + reused.len(),
+            reused.len()
         );
         world::level::report_pictures("at the first frame");
     } else if time.delta_secs() > 0.25 && at < 120.0 {

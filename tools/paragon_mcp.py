@@ -100,8 +100,6 @@ def launch(args):
     env["PARAGON_REMOTE"] = str(port)
     for key, value in (args.get("env") or {}).items():
         env[key] = str(value)
-    if args.get("path"):
-        env["PARAGON_PATH"] = args["path"]
     scratch_defaults(env, root, name)
     log_name = "paragon_remote.log" if name == "main" else f"paragon_remote_{name}.log"
     os.makedirs(os.path.join(root, "scratch"), exist_ok=True)
@@ -205,13 +203,12 @@ TOOLS = {
     "paragon_launch": (
         launch,
         "Start Paragon (built with --features remote) on an area, with its remote control on. "
-        "area: an area or level (default bhm100ar_tower_level_1); path: vanilla|enhanced; env: more "
+        "area: an area or level (default bhm100ar_tower_level_1); env: more "
         "PARAGON_* switches; waitSeconds; exe, or worktree (its target/debug/paragon.exe), for another "
         "build; port (default 15702; refused if anything answers there); instance, its name (default "
         "main), which the other tools take to choose among several.",
         {
             "area": "string",
-            "path": "string",
             "env": "object",
             "waitSeconds": "number",
             "exe": "string",

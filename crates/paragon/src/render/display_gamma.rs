@@ -13,11 +13,8 @@
 //! Here (frame_space.rs has the whole order of the frame): after Bevy's UI pass (the Bink movies and the stand-ins are its
 //! nodes), after the interface's movies (gui.rs, which orders itself between them) and before the blit to the window, a
 //! fullscreen pass over the camera's frame. On the vanilla path the frame is the 8-bit gamma-space one, and the shader does
-//! what the device does: byte `i` becomes `ramp[i] >> 8`. On the enhanced path the frame holds display-referred linear
-//! values: the ramp is applied to their sRGB encoding, without the truncation. The option is the player's, not part of the
-//! vanilla look, so both paths have it.
+//! what the device does: byte `i` becomes `ramp[i] >> 8`. The option is the player's, not part of the vanilla look.
 
-use crate::render::frame::GameFrameEffects;
 use crate::render::render_path::PathCamera;
 use bevy::core_pipeline::fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -44,8 +41,6 @@ impl Default for GammaOption {
 pub struct DisplayGamma {
     /// 1 / gamma.
     pub inverse_gamma: f32,
-    /// 1 where the frame holds linear values (the enhanced path), 0 where it holds the game's gamma values.
-    pub linear: u32,
 }
 
 impl FullscreenMaterial for DisplayGamma {
@@ -78,16 +73,15 @@ impl Plugin for DisplayGammaPlugin {
     }
 }
 
-/// The ramp on the game's camera, on either path, while the gamma is not 1.
+/// The ramp on the game's camera, while the gamma is not 1.
 fn give_cameras_the_ramp(
     option: Res<GammaOption>,
-    cameras: Query<(Entity, Has<GameFrameEffects>, Option<&DisplayGamma>), With<PathCamera>>,
+    cameras: Query<(Entity, Option<&DisplayGamma>), With<PathCamera>>,
     mut commands: Commands,
 ) {
-    for (camera, vanilla, have) in &cameras {
+    for (camera, have) in &cameras {
         let want = ((option.0 - 1.0).abs() > 1e-6 && option.0 > 0.0).then(|| DisplayGamma {
             inverse_gamma: 1.0 / option.0,
-            linear: u32::from(!vanilla),
         });
         match (want, have.copied()) {
             (Some(want), have) if have != Some(want) => {

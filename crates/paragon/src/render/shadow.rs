@@ -63,11 +63,7 @@
 //! invisible to Umbra (SyncUmbraProperties 0x0053AD40), so the sun's camera never reports it and it casts nothing, here as
 //! there. Nothing keeps a hidden node a caster. Bevy's shadow pass culls back
 //! faces, the game's front (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
-//!
-//! The enhanced path keeps Bevy's own shadows: its sun is a cascaded directional light casting
-//! from every mesh, with the PBR materials.
 
-use crate::render::render_path::RenderPath;
 use crate::world::level::{DrawnAs, LevelRoot, Player};
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
@@ -196,7 +192,7 @@ pub struct CastsShadow;
 #[derive(Component)]
 struct Sorted;
 
-/// A mesh of the sky dome, which casts on neither path (it is about the eye, and would shade the world).
+/// A mesh of the sky dome, which casts none (it is about the eye, and would shade the world).
 #[derive(Component)]
 struct Dome;
 
@@ -281,7 +277,7 @@ pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
     )
 }
 
-/// Sorts each new mesh: the sky dome's meshes cast on neither path.
+/// Sorts each new mesh: the sky dome's meshes cast none.
 fn classify(
     mut commands: Commands,
     meshes: Query<Entity, (With<Mesh3d>, Without<Sorted>)>,
@@ -297,17 +293,14 @@ fn classify(
     }
 }
 
-/// On the vanilla path only a mesh with [`CastsShadow`] casts, and the maps are the options' size (or there are
-/// none); on the enhanced, everything casts.
+/// Only a mesh with [`CastsShadow`] casts, and the maps are the options' size (or there are none).
 fn apply(
     mut commands: Commands,
-    path: Res<RenderPath>,
     quality: Res<Quality>,
     library: Res<ShadowLibrary>,
     mut shaders: ResMut<Assets<Shader>>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut suns: Query<(&mut DirectionalLight, Ref<VanillaSun>)>,
-    all: Query<(Entity, Has<CastsShadow>), (With<Sorted>, Without<Dome>)>,
     added: Query<(Entity, Has<CastsShadow>), (Added<Sorted>, Without<Dome>)>,
 ) {
     let maps = quality.maps();
@@ -322,23 +315,16 @@ fn apply(
         let blur = maps.is_some_and(|m| m.near_blurred);
         shader.shader_defs = vec![ShaderDefVal::Bool(NEAR_BLUR.into(), blur)];
     }
-    if path.is_changed() || quality.is_changed() {
-        map.size = match *path {
-            // 512 is the side with no maps (0x00455580), as the level 1 and 2 give.
-            RenderPath::Vanilla => maps.map_or(512, |m| m.size),
-            RenderPath::Enhanced => 2048,
-        };
+    if quality.is_changed() {
+        // 512 is the side with no maps (0x00455580), as the level 1 and 2 give.
+        map.size = maps.map_or(512, |m| m.size);
     }
-    let targets: Vec<(Entity, bool)> = if path.is_changed() {
-        all.iter().collect()
-    } else {
-        added.iter().collect()
-    };
-    for (entity, casts) in targets {
-        match *path {
-            RenderPath::Vanilla if !casts => commands.entity(entity).insert(NotShadowCaster),
-            _ => commands.entity(entity).remove::<NotShadowCaster>(),
-        };
+    for (entity, casts) in &added {
+        if casts {
+            commands.entity(entity).remove::<NotShadowCaster>();
+        } else {
+            commands.entity(entity).insert(NotShadowCaster);
+        }
     }
 }
 

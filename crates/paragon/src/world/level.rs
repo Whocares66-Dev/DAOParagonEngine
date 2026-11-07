@@ -1,21 +1,19 @@
 //! A level from the game's files: every room of `env/<level>`, each room's
 //! placed models, each model's node tree, its meshes, materials and lightmaps.
 //!
-//! Every mesh gets both render paths' materials (`render_path.rs`): vanilla, the
-//! game's own shader where its family is ported (`material.rs`) and Bevy's
-//! StandardMaterial as a stand-in otherwise; and enhanced, a StandardMaterial over
-//! the game's textures in Bevy's conventions (`convert.rs`). Both are lit by the
-//! game's lightmaps, the enhanced through Bevy's Lightmap.
+//! Every mesh gets its material (`render_path.rs`): the game's own shader where its
+//! family is ported (`material.rs`) and Bevy's StandardMaterial as a stand-in
+//! otherwise, lit by the game's lightmaps.
 //!
 //! The game's world is Z up; Bevy's is Y up. Everything read is spawned under
 //! one root turned -90° about X, so every transform below is the file's own.
 
 use crate::convert;
-use crate::render::lamp_flicker::{LampFlicker, LampSlot, SteadyLumens};
+use crate::render::lamp_flicker::{LampFlicker, LampSlot};
 use crate::render::material::{
     DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, StaticVariant, vector,
 };
-use crate::render::render_path::{AreaLight, AreaLook, PathLight, PathMaterials, Vanilla};
+use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::math::Rect;
@@ -575,21 +573,13 @@ struct Cache {
     /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
     unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     images: HashMap<(String, bool, Addressing), Option<Handle<Image>>>,
-    /// The enhanced path's: a material per material object, and the textures made for it.
-    enhanced: HashMap<String, Handle<StandardMaterial>>,
-    normal_maps: HashMap<String, Option<Handle<Image>>>,
-    speculars: HashMap<String, Option<(Handle<Image>, Handle<Image>)>>,
     definitions: HashMap<String, usize>,
     /// How many material objects of the level each of the game's pixel shaders draws.
     pixel_shaders: HashMap<String, usize>,
     missing: Vec<String>,
-    /// A face's, hair's or eye's bake (its sRGB picture and the one as stored) by what it is baked from and its look: the
-    /// figures of an area that share a head and its colours share their bakes (issue #93).
-    bakes: HashMap<String, (Handle<Image>, Handle<Image>)>,
-    /// Whether the pictures asked for now are the enhanced path's own (its materials' and its bakes').
-    for_enhanced: bool,
-    /// The enhanced path's own pictures whose work is held until that path is shown ([`HELD`]).
-    held: std::collections::HashSet<AssetId<Image>>,
+    /// A face's, hair's or eye's bake (its picture as stored) by what it is baked from and its look: the figures of an area
+    /// that share a head and its colours share their bakes (issue #93).
+    bakes: HashMap<String, Handle<Image>>,
     /// The creatures' files made ready on the pool ahead of their drawing ([`Loader::prepare_creatures`]).
     prepared: Prepared,
 }
@@ -724,7 +714,6 @@ pub static REUSED_BAKES: std::sync::Mutex<Vec<AssetId<Image>>> = std::sync::Mute
 #[derive(Clone, Debug)]
 enum Bake {
     Hair(String),
-    Eye(String, String),
     Face {
         diffuse: String,
         mask: String,
@@ -741,7 +730,6 @@ fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image,
     let read = |file: &str| install.read(file).map_err(|e| e.to_string());
     match kind {
         Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &look.tint),
-        Bake::Eye(diffuse, mask) => convert::tinted_eye(&read(&diffuse)?, &read(&mask)?, &look.tint),
         Bake::Face {
             diffuse,
             mask,
@@ -780,12 +768,10 @@ struct Pending {
 /// What makes a load's pictures (from the install).
 type PictureWork = Box<dyn FnOnce() -> Result<Vec<Image>, String> + Send>;
 
-/// A picture's work, on the pool or (PARAGON_LOAD_SYNC, for comparing) done at once; or the enhanced path's own, held
-/// while the vanilla path is shown.
+/// A picture's work, on the pool or (PARAGON_LOAD_SYNC, for comparing) done at once.
 enum Work {
     Pool(crate::world::pool::Waiting<Result<Vec<Image>, String>>),
     Done(Result<Vec<Image>, String>),
-    Held(PictureWork),
 }
 
 impl Work {
@@ -798,54 +784,13 @@ impl Work {
         }
     }
 
-    /// What it made (none for held work).
-    fn made(self) -> Option<Result<Vec<Image>, String>> {
+    /// What it made.
+    fn made(self) -> Result<Vec<Image>, String> {
         match self {
-            Work::Pool(task) => Some(task.wait().unwrap_or_else(|| Err("its work failed".into()))),
-            Work::Done(made) => Some(made),
-            Work::Held(_) => None,
+            Work::Pool(task) => task.wait().unwrap_or_else(|| Err("its work failed".into())),
+            Work::Done(made) => made,
         }
     }
-}
-
-/// The enhanced path's own pictures, whose work waits while the vanilla path is shown (issue #93): its sRGB diffuse
-/// textures, normal maps and specular masks made over in Bevy's conventions, and the sRGB copies of the figures' bakes,
-/// more than half of an area's picture bytes, which would otherwise be made and sent to the GPU for a path not drawn.
-/// Each handle has a one-pixel picture meanwhile; [`show_held`] makes them when the enhanced path is first shown.
-pub static HELD: std::sync::Mutex<Vec<HeldWork>> = std::sync::Mutex::new(Vec::new());
-
-/// A held picture's work, and the pictures it gives (by id: the handles are the materials', so a held picture of an area
-/// left is dropped with them).
-pub struct HeldWork {
-    ids: Vec<AssetId<Image>>,
-    work: PictureWork,
-}
-
-/// The pictures held now, by id.
-pub fn held_ids() -> std::collections::HashSet<AssetId<Image>> {
-    HELD.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .iter()
-        .flat_map(|h| h.ids.iter().copied())
-        .collect()
-}
-
-/// Whether the vanilla path is shown, so that the enhanced path's own pictures are held.
-static HOLDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Keeps [`HOLDING`] to the path shown.
-pub fn note_path(path: Res<crate::render::render_path::RenderPath>) {
-    if path.is_changed() {
-        hold_for(*path);
-    }
-}
-
-/// [`HOLDING`] for a path shown.
-pub fn hold_for(path: crate::render::render_path::RenderPath) {
-    HOLDING.store(
-        path == crate::render::render_path::RenderPath::Vanilla,
-        std::sync::atomic::Ordering::Relaxed,
-    );
 }
 
 /// Puts what a picture's work made into the assets under its handles; a failed one leaves a black pixel and a warning.
@@ -865,8 +810,7 @@ pub fn picture_hash(image: &Image) -> u64 {
 
 /// PARAGON_PROFILE: the pictures the loads' work has made so far (issue #93), counted as each is put into the assets:
 /// how many, and the sum of their hashes. Unlike the first frame's hash of the assets, it does not depend on which of
-/// the first frame's systems ran before the report, and it counts the enhanced path's held pictures once they are made,
-/// so a run that holds them and one that does not give the same once both have made them.
+/// the first frame's systems ran before the report.
 static PICTURES_MADE: std::sync::Mutex<(usize, u64)> = std::sync::Mutex::new((0, 0));
 
 /// PARAGON_PROFILE: logs [`PICTURES_MADE`].
@@ -903,34 +847,6 @@ fn put_pictures(images: &mut Assets<Image>, ids: &[AssetId<Image>], made: Result
             }
         }
     }
-}
-
-/// Once the enhanced path is shown: the held pictures made (on the pool) in place of their one-pixel stand-ins, and every
-/// StandardMaterial prepared again over them (a material's bind group keeps the texture it was made with). In
-/// PostUpdate, so that the frame the path is first drawn in has them.
-pub fn show_held(
-    path: Res<crate::render::render_path::RenderPath>,
-    mut images: ResMut<Assets<Image>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
-) {
-    if *path != crate::render::render_path::RenderPath::Enhanced {
-        return;
-    }
-    let mut held = std::mem::take(&mut *HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    // What was held for an area since left: its handles are gone.
-    held.retain(|h| h.ids.iter().any(|&id| images.contains(id)));
-    if held.is_empty() {
-        return;
-    }
-    let _phase = daolib_sys::profile::phase("show_held");
-    let started: Vec<_> = held.into_iter().map(|h| (h.ids, Work::start(h.work))).collect();
-    for (ids, work) in started {
-        if let Some(made) = work.made() {
-            put_pictures(&mut images, &ids, made);
-        }
-    }
-    for _ in standard.iter_mut() {}
-    report_pictures("once the enhanced path's held pictures are made");
 }
 
 struct Loader<'a> {
@@ -980,52 +896,19 @@ impl Loader<'_> {
         let handles: Vec<Handle<Image>> = (0..count).map(|_| self.images.reserve_handle()).collect();
         let install = self.shared.clone();
         let work: PictureWork = Box::new(move || work(&install));
-        let task = if self.cache.for_enhanced && HOLDING.load(std::sync::atomic::Ordering::Relaxed) {
-            self.cache.held.extend(handles.iter().map(Handle::id));
-            Work::Held(work)
-        } else {
-            Work::start(work)
-        };
         self.pending.push(Pending {
             handles: handles.clone(),
-            task,
+            task: Work::start(work),
         });
         handles
     }
 
     /// Waits for the pool's work and puts its pictures in the assets; a failed one leaves a black pixel and a warning.
-    /// Held work goes to [`HELD`], its handles given a one-pixel picture until it is made.
     fn finish(&mut self) {
         let _phase = daolib_sys::profile::phase("waiting for the pool's pictures");
-        let mut held = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        // What was held for an area since left: its handles are gone.
-        held.retain(|h| h.ids.iter().any(|&id| self.images.contains(id)));
         for Pending { handles, task } in std::mem::take(&mut self.pending) {
             let ids: Vec<AssetId<Image>> = handles.iter().map(Handle::id).collect();
-            match task {
-                Work::Held(work) => {
-                    for &id in &ids {
-                        let _ = self.images.insert(id, Image::default());
-                    }
-                    held.push(HeldWork { ids, work });
-                }
-                task => put_pictures(self.images, &ids, task.made().unwrap_or_else(|| Err("held".into()))),
-            }
-        }
-    }
-
-    /// A picture asked for by what is not the enhanced path's alone: its work, if held, begun now.
-    fn not_held(&mut self, handle: &Option<Handle<Image>>) {
-        let Some(handle) = handle else { return };
-        if self.cache.for_enhanced || !self.cache.held.remove(&handle.id()) {
-            return;
-        }
-        if let Some(pending) = self.pending.iter_mut().find(|p| p.handles.contains(handle)) {
-            let task = std::mem::replace(&mut pending.task, Work::Done(Err(String::new())));
-            pending.task = match task {
-                Work::Held(work) => Work::start(work),
-                other => other,
-            };
+            put_pictures(self.images, &ids, task.made());
         }
     }
 
@@ -1153,9 +1036,7 @@ impl Loader<'_> {
     /// [`Self::image`] with the sampler's addressing its pass's state names (`SamplerName`'s ADDRESSU and ADDRESSV): the
     /// Image holds the sampler in Bevy, so the addressing is part of the cache's key.
     fn image_addressed(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
-        let found = self.find_image(name, srgb, addressing);
-        self.not_held(&found);
-        found
+        self.find_image(name, srgb, addressing)
     }
 
     fn find_image(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
@@ -1177,9 +1058,7 @@ impl Loader<'_> {
     /// A texture, or none where the install has no copy of it: what Paragon names itself (a room's lightmap atlas),
     /// whose absence it answers with its own default.
     fn image_or_none(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
-        let found = self.find_image_or_none(name, srgb, addressing);
-        self.not_held(&found);
-        found
+        self.find_image_or_none(name, srgb, addressing)
     }
 
     fn find_image_or_none(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
@@ -1462,7 +1341,7 @@ impl Loader<'_> {
         choose_lightmap(&placed.parts, &placed.instance_id, &mesh.part, requests)
     }
 
-    /// A mesh node's materials, both paths'.
+    /// A mesh node's material.
     fn materials(&mut self, name: &str, part: Option<&LightmapPart>, lighting: &ObjectLighting) -> PathMaterials {
         let _phase = daolib_sys::profile::phase("materials");
         let lower = name.to_ascii_lowercase();
@@ -1472,10 +1351,8 @@ impl Loader<'_> {
         let vanilla = match &object {
             // Not spawned at the mesh sites (`Loader::is_drawn`); a character part is given this stand-in.
             Some(object) if !object.drawn => {
-                let nothing = self.nothing_material();
                 return PathMaterials {
-                    vanilla: Vanilla::Standard(nothing.clone()),
-                    enhanced: nothing,
+                    vanilla: Vanilla::Standard(self.nothing_material()),
                     instance: None,
                 };
             }
@@ -1515,51 +1392,7 @@ impl Loader<'_> {
             Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material()),
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
         };
-        let enhanced = self.enhanced_material(&key, object.as_deref());
-        PathMaterials {
-            vanilla,
-            enhanced,
-            instance,
-        }
-    }
-
-    /// A normal map made over in Bevy's conventions (convert.rs) on the pool, once per texture.
-    fn converted_normal(&mut self, name: &str) -> Option<Handle<Image>> {
-        let file = Self::dds(name);
-        if let Some(found) = self.cache.normal_maps.get(&file) {
-            return found.clone();
-        }
-        let made = self.present(&file).map(|from| {
-            self.later(1, move |install| {
-                let _phase = daolib_sys::profile::phase("converted normal map (pool)");
-                let bytes = install.read(&from).map_err(|e| e.to_string())?;
-                convert::normal_map(&bytes).map(|i| vec![i]).map_err(|e| e.to_string())
-            })
-            .remove(0)
-        });
-        self.cache.normal_maps.insert(file, made.clone());
-        made
-    }
-
-    /// A specular mask made over into a roughness map and a tint (convert.rs) on the pool, once per texture.
-    fn converted_specular(&mut self, name: &str) -> Option<(Handle<Image>, Handle<Image>)> {
-        let file = Self::dds(name);
-        if let Some(found) = self.cache.speculars.get(&file) {
-            return found.clone();
-        }
-        let made = self.present(&file).map(|from| {
-            let mut pair = self.later(2, move |install| {
-                let _phase = daolib_sys::profile::phase("converted specular mask (pool)");
-                let bytes = install.read(&from).map_err(|e| e.to_string())?;
-                convert::specular(&bytes)
-                    .map(|(roughness, tint)| vec![roughness, tint])
-                    .map_err(|e| e.to_string())
-            });
-            let tint = pair.remove(1);
-            (pair.remove(0), tint)
-        });
-        self.cache.speculars.insert(file, made.clone());
-        made
+        PathMaterials { vanilla, instance }
     }
 
     /// A texture's file name in lower case, with its extension.
@@ -1569,75 +1402,6 @@ impl Loader<'_> {
             file.push_str(".dds");
         }
         file
-    }
-
-    /// The texture to convert for a name a material object gives: itself, or where the install has no copy of it
-    /// the game's `default_missing.dds`, as [`Self::image`] takes it.
-    fn present(&mut self, file: &str) -> Option<String> {
-        if self.install.has(file) {
-            return Some(file.to_owned());
-        }
-        self.cache
-            .missing
-            .push(format!("{file}: no resource {file} (default_missing.dds drawn)"));
-        self.install.has(MISSING_TEXTURE).then(|| MISSING_TEXTURE.to_owned())
-    }
-
-    /// The enhanced path's material: Bevy's StandardMaterial over the game's diffuse texture, its
-    /// normal map and its specular mask made over in Bevy's conventions. The lightmap is the
-    /// mesh's own (Bevy's Lightmap), so one material serves every placing of it.
-    fn enhanced_material(&mut self, key: &str, object: Option<&MaterialObject>) -> Handle<StandardMaterial> {
-        let _phase = daolib_sys::profile::phase("enhanced_material");
-        if let Some(found) = self.cache.enhanced.get(key) {
-            return found.clone();
-        }
-        // Its textures are its own: held while the vanilla path is shown.
-        let was = std::mem::replace(&mut self.cache.for_enhanced, true);
-        let mut material = StandardMaterial {
-            // The maps give roughness and metalness; the factors leave them as they are.
-            perceptual_roughness: 1.0,
-            metallic: 1.0,
-            double_sided: true,
-            cull_mode: None,
-            ..default()
-        };
-        match object {
-            // Black.psh: what backs a window or a door's opening, black and unlit.
-            Some(object) if object.static_variant() == Some(StaticVariant::Black) => {
-                material.base_color = Color::BLACK;
-                material.unlit = true;
-            }
-            Some(object) => {
-                if object.is_cut_out() {
-                    material.alpha_mode = AlphaMode::Mask(0.5);
-                }
-                if let Some(diffuse) = object.texture("mml_tdiffuse").or_else(|| object.texture("lowlodmap")) {
-                    material.base_color_texture = self.image(diffuse, true);
-                }
-                if let Some(normal) = object.texture("mml_tnormalmap") {
-                    material.normal_map_texture = self.converted_normal(normal);
-                }
-                match object
-                    .texture("mml_tspecularmask")
-                    .and_then(|mask| self.converted_specular(mask))
-                {
-                    Some((roughness, tint)) => {
-                        material.metallic_roughness_texture = Some(roughness);
-                        material.specular_tint_texture = Some(tint);
-                    }
-                    // No mask: the game's default gives no highlight; a rough, plain surface.
-                    None => {
-                        material.metallic = 0.0;
-                        material.reflectance = 0.0;
-                    }
-                }
-            }
-            None => material.base_color = Color::srgb(1.0, 0.0, 1.0),
-        }
-        self.cache.for_enhanced = was;
-        let handle = self.standard.add(material);
-        self.cache.enhanced.insert(key.to_owned(), handle.clone());
-        handle
     }
 
     fn static_material(
@@ -2028,35 +1792,15 @@ impl Loader<'_> {
         params
     }
 
-    /// A tinted bake made on the pool: its sRGB picture and the same pixels as stored. While the vanilla path is shown
-    /// the sRGB picture is the enhanced path's own, held ([`HELD`]): baked again, the same, when that path is shown.
-    fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> (Handle<Image>, Handle<Image>) {
-        if !HOLDING.load(std::sync::atomic::Ordering::Relaxed) {
-            let look = look.clone();
-            let mut baked = self.later(2, move |install| {
-                let image = baked(install, kind, &look)?;
-                let mut stored = image.clone();
-                stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-                Ok(vec![image, stored])
-            });
-            let (stored, image) = (baked.remove(1), baked.remove(0));
-            return (image, stored);
-        }
-        let (again, look_again) = (kind.clone(), look.clone());
+    /// A tinted bake made on the pool, its pixels as stored (the character shader works in the game's gamma space).
+    fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> Handle<Image> {
         let look = look.clone();
-        let stored = self
-            .later(1, move |install| {
-                let mut stored = baked(install, kind, &look)?;
-                stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-                Ok(vec![stored])
-            })
-            .remove(0);
-        let was = std::mem::replace(&mut self.cache.for_enhanced, true);
-        let image = self
-            .later(1, move |install| Ok(vec![baked(install, again, &look_again)?]))
-            .remove(0);
-        self.cache.for_enhanced = was;
-        (image, stored)
+        self.later(1, move |install| {
+            let mut stored = baked(install, kind, &look)?;
+            stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+            Ok(vec![stored])
+        })
+        .remove(0)
     }
 
     /// A material tinted as its family colours it, baked (convert.rs): HairAlpha.mat's hair cards
@@ -2069,7 +1813,7 @@ impl Loader<'_> {
         look: &convert::FaceLook,
         textures: &[(String, String)],
         lighting: &ObjectLighting,
-    ) -> Option<(Handle<StandardMaterial>, Handle<crate::render::material::DaoCharacter>)> {
+    ) -> Option<Handle<crate::render::material::DaoCharacter>> {
         let _phase = daolib_sys::profile::phase("tinted_material");
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
@@ -2090,32 +1834,31 @@ impl Loader<'_> {
             })
         };
         let wanted = |slot: &str| file_of(slot).filter(|f| self.install.has(f));
-        let (kind, alpha_mode) = match object.definition.as_str() {
-            "hairalpha.mat" => (Bake::Hair(wanted("mml_tpackedtexture")?), AlphaMode::Mask(0.5)),
-            "eye.mat" if object.pixel_shader == "eye0.psh" => (
-                Bake::Eye(wanted("mml_tdiffuse")?, wanted("mml_ttintmask")?),
-                AlphaMode::Opaque,
-            ),
-            "face.mat" => (
-                Bake::Face {
-                    diffuse: wanted("mml_tdiffuse")?,
-                    mask: wanted("mml_ttintmask")?,
-                    age: wanted("mml_tagediffusemap"),
-                    stubble: wanted("mml_tbrowstubble"),
-                    emotions: [wanted("mml_temotionsmask0"), wanted("mml_temotionsmask1")],
-                    tattoo: wanted("mml_ttattoomask"),
-                },
-                AlphaMode::Opaque,
-            ),
+        let kind = match object.definition.as_str() {
+            "hairalpha.mat" => Bake::Hair(wanted("mml_tpackedtexture")?),
+            "eye.mat" if object.pixel_shader == "eye0.psh" => {
+                // The eyeball by Eye0.psh's own port, its textures as stored; nothing is baked.
+                wanted("mml_tdiffuse")?;
+                wanted("mml_ttintmask")?;
+                return Some(self.eye_material(&object, textures, Some(look.tint), lighting));
+            }
+            "face.mat" => Bake::Face {
+                diffuse: wanted("mml_tdiffuse")?,
+                mask: wanted("mml_ttintmask")?,
+                age: wanted("mml_tagediffusemap"),
+                stubble: wanted("mml_tbrowstubble"),
+                emotions: [wanted("mml_temotionsmask0"), wanted("mml_temotionsmask1")],
+                tattoo: wanted("mml_ttattoomask"),
+            },
             _ => return None,
         };
-        // Baked once for the figures alike (issue #93), on the pool: the colour in sRGB for the stand-in material, and as
-        // stored for the character shader (the shader works in the game's gamma space).
+        // Baked once for the figures alike (issue #93), on the pool, as stored for the character shader (the shader works
+        // in the game's gamma space).
         let key = format!("{kind:?} {look:?}");
-        let (image, stored) = match self.cache.bakes.get(&key) {
+        let stored = match self.cache.bakes.get(&key) {
             Some(made) => {
                 if daolib_sys::profile::enabled() {
-                    REUSED_BAKES.lock().unwrap().extend([made.0.id(), made.1.id()]);
+                    REUSED_BAKES.lock().unwrap().push(made.id());
                 }
                 made.clone()
             }
@@ -2125,22 +1868,6 @@ impl Loader<'_> {
                 made
             }
         };
-        let stand_in = |standard: &mut Assets<StandardMaterial>, alpha_mode| {
-            standard.add(StandardMaterial {
-                base_color_texture: Some(image.clone()),
-                perceptual_roughness: 0.7,
-                reflectance: 0.2,
-                alpha_mode,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            })
-        };
-        if object.definition == "eye.mat" {
-            // The eyeball by Eye0.psh's own port, its textures as stored; the bake is the enhanced path's.
-            let character = self.eye_material(&object, textures, Some(look.tint), lighting);
-            return Some((stand_in(self.standard, alpha_mode), character));
-        }
         let normal_map = textures
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case("mml_tnormalmap"))
@@ -2168,11 +1895,7 @@ impl Loader<'_> {
         {
             params.face.y = base;
         }
-        params.variant.y = if matches!(alpha_mode, AlphaMode::Mask(_)) {
-            1.0
-        } else {
-            0.0
-        };
+        params.variant.y = 0.0;
         let mut decal = stored;
         let mut noise = self.defaults.black.clone();
         let mut tint_mask = self.defaults.black.clone();
@@ -2225,16 +1948,13 @@ impl Loader<'_> {
         }
         // A hair card is drawn by Hair0.psh's own port (variant 3): its packed texture as stored,
         // its tint noise, the tint and the hair parameters.
-        let mut alpha_mode = alpha_mode;
         if object.definition == "hairalpha.mat" {
             params.variant.x = f32::from(crate::render::material::HAIR_VARIANT);
             // Passes 1 and 2, the cards' solid cores (the shader cuts the rest); the edges are `hair_edges`' draw.
             params.variant.y = 0.0;
-            alpha_mode = AlphaMode::Mask(1.0);
             if object.pixel_shader == "hair2.psh" {
                 // HairAlpha.mat's LOD2 and LOD3: Hair2.psh in one pass by Character.sta, opaque and untested.
                 params.variant.x = f32::from(crate::render::material::HAIR2_VARIANT);
-                alpha_mode = AlphaMode::Opaque;
             }
             params.tint_mask = look.tint;
             if let Some(hair) = object.parameters.get("mml_vhairparameters").and_then(|v| vector(v)) {
@@ -2279,7 +1999,7 @@ impl Loader<'_> {
             order: self.order(&object),
             after_opaque: false,
         });
-        Some((stand_in(self.standard, alpha_mode), character))
+        Some(character)
     }
 
     /// A terrain tile's ground (Terrain1, `shaders/dao_terrain.wesl`): the level's palette and
@@ -3218,8 +2938,8 @@ fn room_lights(
 }
 
 /// What a level's layout says of its look: its sun (where its colour is not black), its fog (the
-/// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0), its
-/// glow (da_bloom's GlowIntensity) and its frame effects.
+/// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0) and its
+/// sky and water.
 fn area_look(layout: &LevelLayout) -> AreaLook {
     // The sun as the engine's LightManager gives it (GetSun 0x004625D0, which `BeginUpdate` 0x00462800 calls each frame;
     // lib-agent-2, #78): a chunked
@@ -3244,10 +2964,6 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         )),
         _ => None,
     };
-    let glow = layout
-        .effect("da_bloom")
-        .and_then(|e| e.parameter("GlowIntensity"))
-        .unwrap_or(0.0);
     // mml_vWaterFogParams (lib-agent-2, 0x005D03A0): AtmoFogWaterIntensity squared and one less
     // AtmoFogWaterCap, each the plain fog's where the file lacks it.
     let first = |name: &str| layout.atmosphere(name).and_then(|v| v.first().copied());
@@ -3267,25 +2983,10 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         sun,
         sun_char,
         fog,
-        glow,
         sky,
         clouds,
         water_sky,
         water_fog,
-    }
-}
-
-/// The level's sun as Bevy's directional light, for the enhanced path: as bright on a surface
-/// facing it as the game's (its colour by N.L on the albedo; Bevy's, the albedo over pi times the
-/// illuminance), casting Bevy's cascaded shadows where the game has its two maps.
-fn sun_light(colour: Vec3) -> DirectionalLight {
-    let peak = colour.max_element().max(1e-4);
-    let hue = colour / peak;
-    DirectionalLight {
-        color: Color::srgb(hue.x, hue.y, hue.z),
-        illuminance: std::f32::consts::PI * peak,
-        shadow_maps_enabled: true,
-        ..default()
     }
 }
 
@@ -3296,27 +2997,6 @@ fn lamp_flicker(
     seed: &mut crate::render::lamp_flicker::RandomWaveSeed,
 ) -> Option<LampFlicker> {
     LampFlicker::of(slot, lamp.variation, lamp.period, lamp.period_delta, seed)
-}
-
-/// A lamp as Bevy's point light, for the enhanced path: as bright, at half its reach, as the
-/// game's is there (its cos² fall-off gives half the colour at half the reach, by N.L, on the
-/// albedo; Bevy's light is the albedo over pi times the illuminance, I / d²), and fading out at
-/// its reach as the game's does. Its colour is the game's, its brightness carried by the intensity.
-fn point_light(lamp: &LevelLamp) -> PointLight {
-    let peak = lamp.colour.max_element().max(1e-4);
-    let half = lamp.radius * 0.5;
-    // Luminous intensity I = pi * 0.5 * peak * half², in candela; lumens are 4 pi I.
-    let lumens = 4.0 * std::f32::consts::PI * (std::f32::consts::PI * 0.5 * peak * half * half);
-    let hue = lamp.colour / peak;
-    PointLight {
-        color: Color::srgb(hue.x, hue.y, hue.z),
-        intensity: lumens,
-        range: lamp.radius,
-        radius: 0.05,
-        // A cube of shadow maps a lamp: the larger lamps cast them, the candles do not.
-        shadow_maps_enabled: lamp.radius >= 4.0,
-        ..default()
-    }
 }
 
 /// The ambient light a flagged object takes, from the level's ambient lights (one per room layout): `ChooseForLevel`
@@ -3563,15 +3243,8 @@ pub fn spawn_level(
     if !override_ambient {
         area.ambient = commonest;
     }
-    if let Some((direction, colour)) = loader.look.sun {
-        commands.spawn((
-            Name::new("sun"),
-            sun_light(colour),
-            Transform::default().looking_to(direction.normalize_or(Vec3::NEG_Z), Vec3::Z),
-            PathLight,
-            ChildOf(world),
-        ));
-        // PARAGON_NO_SUN_SHADOWS: the vanilla path with none, for comparing.
+    if let Some((direction, _)) = loader.look.sun {
+        // PARAGON_NO_SUN_SHADOWS: none, for comparing.
         if std::env::var_os("PARAGON_NO_SUN_SHADOWS").is_none() {
             commands.spawn((crate::render::shadow::vanilla_sun(direction), ChildOf(world)));
         }
@@ -3584,20 +3257,16 @@ pub fn spawn_level(
         // here (the flags at 0x00C1E7E4 are unread).
         commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
     }
-    // A lamp with an IntensityVariation above 0 flickers (render/lamp_flicker.rs): its entity holds the one factor both
-    // paths read, the enhanced path's point light and the vanilla path's registers.
+    // A lamp with an IntensityVariation above 0 flickers (render/lamp_flicker.rs): its entity holds the one factor the
+    // shaders' registers read.
     for (i, lamp) in loader.lamps.iter().enumerate() {
-        let light = point_light(lamp);
-        let mut entity = commands.spawn((
-            Name::new(format!("lamp {}", lamp.name)),
-            SteadyLumens(light.intensity),
-            light,
-            Transform::from_translation(lamp.at),
-            PathLight,
-            ChildOf(world),
-        ));
         if let Some(flicker) = lamp_flicker(LampSlot::Lamp(i), lamp, &mut wave_seed) {
-            entity.insert(flicker);
+            commands.spawn((
+                Name::new(format!("lamp {}", lamp.name)),
+                Transform::from_translation(lamp.at),
+                flicker,
+                ChildOf(world),
+            ));
         }
     }
     for (i, fill) in fills.iter().enumerate() {
@@ -3794,7 +3463,6 @@ pub fn spawn_level(
                     }
                     if let Some(distortion) = distortion.filter(|_| spawned) {
                         info!("{}: {} drawn with its distortion pass too", node.name, mesh.material);
-                        let nothing = loader.nothing_material();
                         let parent = entity.id();
                         let mut over = commands.spawn((
                             Name::new(format!("{} distortion", node.name)),
@@ -3804,7 +3472,6 @@ pub fn spawn_level(
                             Mesh3d(handle),
                             PathMaterials {
                                 vanilla: Vanilla::Distortion(distortion),
-                                enhanced: nothing,
                                 instance: None,
                             },
                         ));
@@ -3827,8 +3494,7 @@ pub fn spawn_level(
                     if cut_away {
                         entity.insert(crate::camera::cutoff::CutAway);
                     }
-                    // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader
-                    // reads its own.
+                    // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
                     let _phase = daolib_sys::profile::phase("mesh node lightmap");
                     if let Some(part) = &part
                         && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
@@ -3872,7 +3538,6 @@ pub fn spawn_level(
         let install: &Index = loader.install;
         let Loader {
             meshes,
-            standard,
             images,
             defaults,
             look,
@@ -3901,7 +3566,6 @@ pub fn spawn_level(
             look,
             crate::render::trees::TreeAssets {
                 meshes,
-                standard,
                 trees: &mut tree_materials,
                 image: &mut image,
                 flat_normal: defaults.flat_normal.clone(),
@@ -3915,38 +3579,6 @@ pub fn spawn_level(
 
     if placed_count > 0 {
         *bounds = LevelBounds { min: low, max: high };
-    }
-    // The probes as an irradiance volume, over the placed models and the probes, for what has no lightmap
-    // (irradiance.rs); the lightmapped level is left to its lightmaps.
-    // Not the probes never baked (all zero): the volume is for what the vanilla choice's rule does not reach, and a black
-    // probe would darken the voxels round it (the vanilla choice keeps them, 0x0058E725).
-    let baked = |p: &&LevelProbe| p.irradiance.iter().any(|v| *v != 0.0);
-    let probe_points = loader
-        .probes
-        .iter()
-        .filter(baked)
-        .map(|p| Vec3::new(p.at.x, p.at.z, -p.at.y));
-    let (box_low, box_high) = probe_points.fold((low, high), |(l, h), p| (l.min(p), h.max(p)));
-    // The enhanced path's volume, the probes alone (irradiance.rs); the vanilla path's figures take the game's registers.
-    let volume = {
-        let _phase = daolib_sys::profile::phase("irradiance::volume");
-        crate::render::irradiance::volume(
-            loader.probes.iter().filter(baked).map(|p| (p.at, &p.irradiance)),
-            box_low - Vec3::splat(2.0),
-            box_high + Vec3::splat(2.0),
-        )
-    };
-    if let Some((volume, place)) = volume {
-        info!(
-            "irradiance volume from {} probes over {:?}",
-            loader.probes.len(),
-            place.scale
-        );
-        commands.spawn((
-            Name::new("Probes"),
-            place,
-            crate::render::render_path::PathVolume(loader.images.add(volume)),
-        ));
     }
     let probe_cubes = (0..loader.probes.len())
         .map(|i| {
@@ -3985,7 +3617,7 @@ pub fn spawn_level(
         ported,
         cache.models.len(),
         cache.chunks.len(),
-        cache.standard.len() + cache.statics.len() + cache.enhanced.len(),
+        cache.standard.len() + cache.statics.len(),
         cache.images.len(),
         started.elapsed().as_secs_f32()
     );
@@ -4139,15 +3771,6 @@ pub(crate) fn spawn_stage_set(
             ChildOf(root),
         ))
         .id();
-    for lamp in &local_lamps {
-        commands.spawn((
-            Name::new(format!("lamp {}", lamp.name)),
-            point_light(lamp),
-            Transform::from_translation(lamp.at),
-            PathLight,
-            ChildOf(set),
-        ));
-    }
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     for (room_name, room) in rooms.iter() {
         let room_id = id_of(room_name);
@@ -4571,8 +4194,7 @@ fn spawn_model_tree(
                 lighting,
             )
         {
-            materials.vanilla = Vanilla::Character(tinted.1);
-            materials.enhanced = tinted.0;
+            materials.vanilla = Vanilla::Character(tinted);
         } else if let Vanilla::Character(made) = &materials.vanilla
             && let item = assembly.item_tints.get(&file.to_ascii_lowercase()).filter(|_| {
                 // A tint block names one mesh (ApplyMaterialOverrides 0x00A5DEC0): the item's slot's, the chest's being the first
@@ -4661,7 +4283,6 @@ fn spawn_model_tree(
             .into_iter()
             .enumerate()
             .map(|(at, pass)| {
-                let nothing = loader.nothing_material();
                 let mut over = commands.spawn((
                     Name::new(format!("{} pass {}", node.name, at + 2)),
                     Transform::default(),
@@ -4670,7 +4291,6 @@ fn spawn_model_tree(
                     Mesh3d(handle.clone()),
                     PathMaterials {
                         vanilla: Vanilla::Character(pass),
-                        enhanced: nothing,
                         instance: None,
                     },
                 ));
@@ -7959,61 +7579,6 @@ mod hero_redraw_tests {
         );
         assert!(hero_needs_redraw(Some(&made), Some(&look(16))), "a shape taken");
         assert!(!hero_needs_redraw(None, None), "no scripts, no looks");
-    }
-}
-
-#[cfg(test)]
-mod held_picture_tests {
-    use super::{HELD, HeldWork, show_held};
-    use crate::render::render_path::RenderPath;
-    use bevy::ecs::system::RunSystemOnce;
-    use bevy::prelude::*;
-
-    fn picture(value: u8) -> Image {
-        Image {
-            data: Some(vec![value; 4]),
-            ..Image::default()
-        }
-    }
-
-    /// #93: the enhanced path's held pictures stay one-pixel stand-ins while the vanilla path is shown, and are made in
-    /// their place, under the same handles, once the enhanced path is; a held picture of a handle since dropped is not
-    /// made again.
-    #[test]
-    fn held_pictures_are_made_when_the_enhanced_path_is_shown() {
-        let mut world = World::new();
-        world.insert_resource(Assets::<Image>::default());
-        world.insert_resource(Assets::<StandardMaterial>::default());
-        world.insert_resource(RenderPath::Vanilla);
-        let (kept, dropped) = {
-            let mut images = world.resource_mut::<Assets<Image>>();
-            (images.add(Image::default()), images.add(Image::default()))
-        };
-        let dropped_id = dropped.id();
-        world.resource_mut::<Assets<Image>>().remove(dropped_id);
-        HELD.lock().unwrap().extend([
-            HeldWork {
-                ids: vec![kept.id()],
-                work: Box::new(|| Ok(vec![picture(7)])),
-            },
-            HeldWork {
-                ids: vec![dropped_id],
-                work: Box::new(|| Ok(vec![picture(9)])),
-            },
-        ]);
-        world.run_system_once(show_held).unwrap();
-        assert_eq!(
-            world.resource::<Assets<Image>>().get(&kept).unwrap().data,
-            Image::default().data
-        );
-        assert_eq!(HELD.lock().unwrap().len(), 2, "held while the vanilla path is shown");
-
-        *world.resource_mut::<RenderPath>() = RenderPath::Enhanced;
-        world.run_system_once(show_held).unwrap();
-        let images = world.resource::<Assets<Image>>();
-        assert_eq!(images.get(&kept).unwrap().data, Some(vec![7; 4]));
-        assert!(!images.contains(dropped_id));
-        assert!(HELD.lock().unwrap().is_empty());
     }
 }
 

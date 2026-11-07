@@ -1,4 +1,4 @@
-//! A lamp's flicker: the one model of a lamp's intensity factor, on both render paths.
+//! A lamp's flicker: the one model of a lamp's intensity factor.
 //!
 //! The engine's point light node keeps a flicker multiplier at +0x1BC (1.0 from the constructor, 0x0053CCB4-0x0053CD09), and
 //! the light state multiplies the colour register's rgb by `flicker * intensity (+0x1B4) * fade` (`LightState::Fill`,
@@ -143,10 +143,6 @@ impl LampFlicker {
     }
 }
 
-/// The enhanced path's light of a lamp is Bevy's `PointLight`; its steady intensity, which the factor multiplies.
-#[derive(Component, Clone, Copy)]
-pub(crate) struct SteadyLumens(pub f32);
-
 /// The factors of the lamps that flicker; one that is missing is steady, 1.0.
 #[derive(Default)]
 pub(crate) struct Factors(HashMap<LampSlot, f32>);
@@ -169,7 +165,7 @@ impl Plugin for LampFlickerPlugin {
             .add_systems(Update, advance)
             .add_systems(
                 PostUpdate,
-                (enhanced_lights, vanilla_statics).before(bevy::light::SimulationLightSystems::CheckLightVisibility),
+                vanilla_statics.before(bevy::light::SimulationLightSystems::CheckLightVisibility),
             );
     }
 }
@@ -182,14 +178,7 @@ fn advance(time: Res<Time>, mut seed: ResMut<RandomWaveSeed>, mut lamps: Query<&
     }
 }
 
-/// The enhanced path: the factor on the point light's intensity.
-fn enhanced_lights(mut lamps: Query<(&LampFlicker, &SteadyLumens, &mut PointLight), Changed<LampFlicker>>) {
-    for (flicker, steady, mut light) in &mut lamps {
-        light.intensity = steady.0 * flicker.factor;
-    }
-}
-
-/// The vanilla path: the factor on the colour registers of the level's static meshes that a flickering lamp feeds (their
+/// The factor on the colour registers of the level's static meshes that a flickering lamp feeds (their
 /// rows of the instance buffer, the lamps of their registers in order). The figures' are set where they are chosen
 /// (figure_light.rs).
 fn vanilla_statics(

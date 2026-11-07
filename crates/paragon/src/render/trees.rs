@@ -13,8 +13,7 @@
 //! Every instance of a tree shares its mesh (the seed is fixed, 1), so Bevy batches them.
 //!
 //! Drawn: the branches, the fronds and the leaf cards, and the 360° billboard, by the game's
-//! SpeedTree shaders on the vanilla path (material.rs's DaoTree) and by StandardMaterial on the
-//! enhanced (the cards and billboards there stand still, and nothing fades: a stand-in). Each
+//! SpeedTree shaders (material.rs's DaoTree). Each
 //! instance's level of detail is the engine's ([`tree_levels`]): its near and far (0x0052E260), its
 //! level from the eye's distance (0x00536010), and what SpeedTree's GetLodValues gives at that level
 //! (0x0052CD60), which the baker asked the DLL for: the geometry's level per part, the fronds' and
@@ -77,7 +76,7 @@ fn cache_dir() -> PathBuf {
 
 /// The alpha reference of a tree's fronds and leaves at full detail, 84 of 255 (the model's +0x4C, set in
 /// the SpeedTree model's constructor), and the billboards' (SPT_Billboards.sta). The vanilla path takes each
-/// instance's own as GetLodValues gives it ([`tree_levels`]); the enhanced path cuts by this one.
+/// instance's own as GetLodValues gives it ([`tree_levels`]); the leaf cards are cut by this one.
 const OPAQUE_ALPHA: f32 = 84.0 / 255.0;
 
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
@@ -596,8 +595,7 @@ fn card_right(normal: Vec3) -> Vec3 {
 }
 
 /// A level of detail's leaf cards as a mesh: four corners each, placed still about the leaf's
-/// centre (for the enhanced path), with the corner's right and up in UV_1 for the vanilla path's
-/// shader to turn to the eye.
+/// centre, with the corner's right and up in UV_1 for the shader to turn to the eye.
 fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
     let leaves = baked.leaves.get(level).filter(|l| !l.centres.is_empty())?;
     let n = leaves.centres.len();
@@ -649,8 +647,8 @@ fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
 
 /// A level of detail's leaf meshes (the leaves whose card is a mesh) as one Bevy mesh: the exe's mode-8 vertices
 /// (0x0052C8E0) -- the mesh's vertex, its normal in the leaf's frame, the frame's three axes (corner 0), the leaf's
-/// centre, its angle index and wind. The position is placed about the centre in the frame for the enhanced path; the
-/// vanilla shader takes the mesh's own back (dot with the axes) to rock it.
+/// centre, its angle index and wind. The position is placed about the centre in the frame; the
+/// shader takes the mesh's own back (dot with the axes) to rock it.
 fn leaf_solid_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
     let leaves = baked.leaves.get(level).filter(|l| !l.centres.is_empty())?;
     let (mut positions, mut normals, mut uv, mut tangents) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -702,7 +700,6 @@ fn leaf_solid_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
 /// What the trees are drawn with.
 pub struct TreeAssets<'a> {
     pub meshes: &'a mut Assets<Mesh>,
-    pub standard: &'a mut Assets<StandardMaterial>,
     pub trees: &'a mut Assets<DaoTree>,
     /// A texture as stored (`false`) or decoded as sRGB (`true`), by name.
     pub image: &'a mut dyn FnMut(&str, bool) -> Option<Handle<Image>>,
@@ -712,8 +709,7 @@ pub struct TreeAssets<'a> {
 }
 
 /// The billboard as a mesh: a quad from the tree's foot, its corners' right and up in UV_1 for the
-/// vanilla path's shader to turn about Z to the eye; and, standing still for the enhanced path, two
-/// quads crossed, showing the first image (a stand-in).
+/// shader to turn about Z to the eye.
 fn billboard_mesh(billboard: &Billboard) -> Mesh {
     let (w, h) = (billboard.width * 0.5, billboard.height);
     let image = billboard.images[0];
@@ -1049,7 +1045,6 @@ fn tree_cut_fade(
     added: Query<(), Added<TreeLod>>,
     trees: Query<(&TreeLod, &PathMaterials)>,
     mut vanilla: ResMut<Assets<DaoTree>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
 ) {
     if !cutoff.is_changed() && added.is_empty() {
         return;
@@ -1064,18 +1059,6 @@ fn tree_cut_fade(
             && let Some(mut m) = vanilla.get_mut(handle)
         {
             m.params.variant.w = alpha;
-        }
-        if standard
-            .get(&materials.enhanced)
-            .is_some_and(|m| m.base_color.alpha() != alpha)
-            && let Some(mut m) = standard.get_mut(&materials.enhanced)
-        {
-            m.base_color.set_alpha(alpha);
-            m.alpha_mode = if alpha < 1.0 {
-                AlphaMode::Blend
-            } else {
-                AlphaMode::Mask(OPAQUE_ALPHA)
-            };
         }
     }
 }
@@ -1372,7 +1355,7 @@ pub fn spawn(
     actors
 }
 
-/// Both paths' materials of a tree's part with a tint.
+/// The material of a tree's part with a tint.
 fn tree_materials(
     part: TreePart,
     diffuse: &str,
@@ -1388,7 +1371,6 @@ fn tree_materials(
     let mut image = |name: &str, srgb: bool| (!name.is_empty()).then(|| (assets.image)(name, srgb)).flatten();
     let stored = image(diffuse, false).unwrap_or_default();
     let normal_stored = image(normal, false).unwrap_or_else(|| assets.flat_normal.clone());
-    let srgb = image(diffuse, true);
     let mut params = DaoTreeParams {
         color_multiplier: tint,
         variant: Vec4::new(part as u8 as f32, cut, OPAQUE_ALPHA, 1.0),
@@ -1418,33 +1400,11 @@ fn tree_materials(
     let vanilla = assets.trees.add(DaoTree {
         params,
         diffuse: stored,
-        normal_map: normal_stored.clone(),
+        normal_map: normal_stored,
         wind: assets.wind.clone(),
-    });
-    // The enhanced path: the same textures in Bevy's conventions, the tint as the base colour.
-    let two_sided = part != TreePart::Branch;
-    let normal_used = matches!(part, TreePart::Branch | TreePart::Billboard) && !normal.is_empty();
-    let enhanced = assets.standard.add(StandardMaterial {
-        base_color: Color::srgba(tint.x, tint.y, tint.z, 1.0),
-        base_color_texture: srgb,
-        normal_map_texture: normal_used.then_some(normal_stored),
-        perceptual_roughness: 0.9,
-        alpha_mode: if cut > 0.0 {
-            AlphaMode::Mask(cut)
-        } else {
-            AlphaMode::Opaque
-        },
-        double_sided: two_sided,
-        cull_mode: if two_sided {
-            None
-        } else {
-            Some(bevy::render::render_resource::Face::Back)
-        },
-        ..default()
     });
     PathMaterials {
         vanilla: Vanilla::Tree(vanilla),
-        enhanced,
         instance: None,
     }
 }

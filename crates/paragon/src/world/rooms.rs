@@ -451,8 +451,6 @@ fn apply_rooms(
             }
             _ => {}
         }
-        let enhanced = materials.enhanced.clone();
-        materials.enhanced = standard_copy(&mut look, &mut standards, room, &enhanced);
         commands.entity(entity).insert(RoomCloned);
         touched.insert(room);
     }

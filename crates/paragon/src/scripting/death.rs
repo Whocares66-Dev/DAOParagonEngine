@@ -20,14 +20,13 @@ use crate::creature::clipset::{ClipSet, Next};
 use bevy::prelude::*;
 use paragon_core::DeathPlay;
 
-/// A figure's mesh while its corpse fades (`fade_corpses`): its enhanced material made its own.
+/// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own.
 #[derive(Component)]
 pub(crate) struct Fading;
 
 /// A decaying corpse's fade (decay.rs, the creature's alpha at +0x190, 1 to 0 over its last 2 s): drawn as the game's
 /// mml_fOpacityMultiplier over its character materials, which blend while it is below 1 (the corpse is destroyed when
-/// the fade ends, so nothing is put back). The vanilla path's character materials are the figure's own (level.rs makes
-/// one per part); the enhanced path's are shared by key, so a fading mesh is given its own copy first.
+/// the fade ends, so nothing is put back). The character materials are the figure's own (level.rs makes one per part).
 pub(super) fn fade_corpses(
     mut commands: Commands,
     world: Res<ScriptWorld>,
@@ -35,7 +34,6 @@ pub(super) fn fade_corpses(
     children: Query<&Children>,
     mut meshes: Query<(&mut crate::render::render_path::PathMaterials, Has<Fading>)>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
 ) {
     for (entity, object) in &creatures {
         // `ApplyFade` (0x00695080) gives the model the fade (`SetFade`'s alpha: 0 at the end, with its flag clear,
@@ -47,23 +45,15 @@ pub(super) fn fade_corpses(
         };
         for part in children.iter_descendants(entity) {
             if let Ok((mut materials, fading)) = meshes.get_mut(part) {
-                fade_part(
-                    &mut commands,
-                    part,
-                    &mut materials,
-                    fading,
-                    alpha,
-                    &mut characters,
-                    &mut standard,
-                );
+                fade_part(&mut commands, part, &mut materials, fading, alpha, &mut characters);
             }
         }
     }
 }
 
-/// One mesh faded to `alpha`: mml_fOpacityMultiplier on its vanilla character material and the enhanced material's
-/// alpha, both blended. The first fade makes the materials its own (`Fading`), as the enhanced path's are shared by key,
-/// and a model drawn at run time (an arrow, arrows.rs) shares its vanilla ones with those drawn with it.
+/// One mesh faded to `alpha`: mml_fOpacityMultiplier on its character material, blended. The first fade makes the
+/// material its own (`Fading`), as a model drawn at run time (an arrow, arrows.rs) shares its materials with those drawn
+/// with it.
 pub(crate) fn fade_part(
     commands: &mut Commands,
     part: Entity,
@@ -71,16 +61,12 @@ pub(crate) fn fade_part(
     fading: bool,
     alpha: f32,
     characters: &mut Assets<crate::render::material::DaoCharacter>,
-    standard: &mut Assets<StandardMaterial>,
 ) {
     if !fading {
         if let crate::render::render_path::Vanilla::Character(handle) = &materials.vanilla
             && let Some(own) = characters.get(handle).cloned()
         {
             materials.vanilla = crate::render::render_path::Vanilla::Character(characters.add(own));
-        }
-        if let Some(own) = standard.get(&materials.enhanced).cloned() {
-            materials.enhanced = standard.add(own);
         }
         commands.entity(part).insert(Fading);
     }
@@ -90,10 +76,6 @@ pub(crate) fn fade_part(
         m.params.misc.x = alpha;
         // AnimBase::ApplyModelOpacity (0x00A61280): the model's opacity blends the pass over its own state.
         m.state = m.state.faded(crate::render::state::FadeMode::Model);
-    }
-    if let Some(mut m) = standard.get_mut(&materials.enhanced) {
-        m.base_color.set_alpha(alpha);
-        m.alpha_mode = AlphaMode::Blend;
     }
 }
 

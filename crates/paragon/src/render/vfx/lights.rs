@@ -1,5 +1,5 @@
-//! The effects' lights: a node's point light ("nplt") as it runs, the enhanced path's light for it, and the best
-//! effect light each mesh takes as its dynamic light.
+//! The effects' lights: a node's point light ("nplt") as it runs, and the best effect light each mesh takes as its
+//! dynamic light.
 
 use crate::render::lamp_flicker::{RandomWave, RandomWaveSeed};
 use crate::render::vfx::playing::{VisualEffect, node_of};
@@ -7,7 +7,7 @@ use bevy::prelude::*;
 
 /// A point light of an effect ("nplt") as it runs: its live colour and radius (its clips' tags 24
 /// and 25 write them, 0x0053C890), whom it lights (MMHNodeLightAffectDomain: 1 the figures, 0 or
-/// 2 the level and its props), and the enhanced path's light for it.
+/// 2 the level and its props).
 pub(crate) struct LightSim {
     pub(crate) item: usize,
     /// Which copy of a crust hook's subtree it is (see `EmitterSim::copy`).
@@ -17,7 +17,6 @@ pub(crate) struct LightSim {
     pub(crate) domain: u32,
     /// The effect's tint where the light takes it (`ObjectNodeLight::Color`, 0x0053CD90), else 1.
     pub(crate) tint: Vec4,
-    pub(crate) enhanced: Option<Entity>,
     /// IntensityVariation, period and period delta (bp+0x148, +0x14C, +0x150), and the flicker (+0x1BC) with its
     /// controller, made on the first tick (`Instantiate`, 0x0055FAC0-0x0055FC5B; the layout lamps' maker too).
     pub(crate) wave: (f32, f32, f32),
@@ -71,22 +70,6 @@ impl LightSim {
     }
 }
 
-/// An effect light as the enhanced path's: the level lamps' conversion (level.rs), the colour's
-/// peak the intensity, its hue the colour.
-pub(crate) fn enhanced_light(colour: Vec4, radius: f32) -> PointLight {
-    let peak = colour.truncate().max_element().max(1e-4);
-    let half = radius * 0.5;
-    let lumens = 4.0 * std::f32::consts::PI * (std::f32::consts::PI * 0.5 * peak * half * half);
-    let hue = colour.truncate() / peak;
-    PointLight {
-        color: Color::srgb(hue.x, hue.y, hue.z),
-        intensity: lumens,
-        range: radius.max(0.01),
-        radius: 0.05,
-        ..default()
-    }
-}
-
 /// A mesh lit by an effect's light: its own copy of its material while lit, and the shared one it
 /// had, put back when no effect light reaches it.
 #[derive(Component)]
@@ -109,10 +92,9 @@ struct Lamp {
 /// ([9]/[11], `LightList::ChooseFor`, 0x00463E40; lib-agent-2's reading): of the lights of its
 /// domain (the figures' for a character, the level's for a level mesh or prop), the best by
 /// version 0's score, |intensity| (reach - d) with reach the light's radius plus the object's
-/// bounding radius, none past its reach. The shaders read the one ([9]/[11]). The enhanced path's
-/// lights follow the live colour and radius, times the flicker factor (`flicker * intensity * fade`,
-/// 0x0046B482-0x0046B4E2; the choice reads the intensity alone, so does not flicker). Not yet: the 0.25 s fade in and
-/// out, CanBeOccluded's room test.
+/// bounding radius, none past its reach. The shaders read the one ([9]/[11]). The light's
+/// colour is the live one times the flicker factor (`flicker * intensity * fade`, 0x0046B482-0x0046B4E2; the choice reads
+/// the intensity alone, so does not flicker). Not yet: the 0.25 s fade in and out, CanBeOccluded's room test.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn light_meshes(
     mut commands: Commands,
@@ -121,7 +103,6 @@ pub(crate) fn light_meshes(
     mut effects: Query<&mut VisualEffect>,
     cut: Query<&CutLight>,
     globals: Query<&GlobalTransform>,
-    mut enhanced: Query<&mut PointLight>,
     statics: Query<(
         Entity,
         &MeshMaterial3d<crate::render::material::DaoStatic>,
@@ -165,12 +146,6 @@ pub(crate) fn light_meshes(
             } else {
                 level.push(lamp);
             }
-            if let Some(mut light) = l.enhanced.and_then(|e| enhanced.get_mut(e).ok()) {
-                let made = enhanced_light(l.colour * Vec4::new(factor, factor, factor, 1.0), l.radius);
-                if light.intensity != made.intensity || light.range != made.range || light.color != made.color {
-                    *light = made;
-                }
-            }
         }
     }
     light_kind(&mut commands, &statics, &mut static_materials, &level);
@@ -192,7 +167,7 @@ fn light_kind<M: crate::render::material::TakesDynamicLight>(
     lamps: &[Lamp],
 ) {
     for (entity, material, global, aabb, lit) in meshes {
-        // A copy put aside by the render path's swap (F2) is let go.
+        // A copy put aside by another change of the mesh's material is let go.
         let lit = match lit {
             Some(lit) if lit.own == material.0 => Some(lit),
             Some(lit) => {
@@ -262,7 +237,6 @@ mod tests {
             radius: 5.0,
             domain: 0,
             tint: Vec4::ONE,
-            enhanced: None,
             wave: (variation, 0.075, 0.025),
             flicker: None,
             intensity: 1.0,

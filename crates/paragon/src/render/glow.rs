@@ -35,7 +35,7 @@
 //! room's darkness or the fade) kept. INFERRED (#169): +0x238/+0x428 and the slot 28 taken as the object active and
 //! interactive, 0x006A7D30 and +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
 //! creature's `combat_state`, a bag's +0x600 as its being lootable, +0x23C as the object not hidden. The aimed ability's area (+0x42E) is
-//! aim.rs's (#340). Not ported: the enhanced path, and the families with no tint here (trees, water).
+//! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
 
 use crate::input::controls::UnderCursor;
 use crate::render::render_path::{PathMaterials, Vanilla};

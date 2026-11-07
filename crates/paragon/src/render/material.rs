@@ -1596,7 +1596,7 @@ pub fn pass_draw(definitions: &daolib_sys::Materials, file: &str) -> Draw {
 /// VFX.mat's sprite families (`shaders/dao_vfx.wesl` says which shaders): a particle emitter's
 /// quads, built each frame in the level's space, drawn under their pass's render state (the families' states: no
 /// culling, depth tested and not written, SRCALPHA over INVSRCALPHA or ONE), sorted with the transparent geometry. One
-/// for both render paths: the game's effects are their own light.
+/// the game's effects are their own light.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 #[bind_group_data(Draw)]
 pub struct DaoVfx {

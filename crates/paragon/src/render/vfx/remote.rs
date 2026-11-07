@@ -17,7 +17,7 @@ pub(crate) struct RemoteOn;
 /// lays it on every material of the target that takes it, in the creature's own pass (0x00546350, 0x004F8F50; lib-agent-2's
 /// ghost-remote note, 2026-10-20), and takes it off when the effect is gone (0x00546490). Here its two vectors are
 /// set on the figure's character materials while the effect plays, and put back to none after: on each mesh, the one
-/// bound, its render path's own (which a mesh lit by an effect's light, `light_meshes`, gets back when the light goes)
+/// bound, its own (which a mesh lit by an effect's light, `light_meshes`, gets back when the light goes)
 /// and, for a mesh the camera has faded, the one it had before the fade (#237: the level-up flash's light gave the
 /// hero's meshes copies for its 5 s, and the reset reached only those, so the materials they got back stayed red).
 pub(crate) fn remote_materials(

@@ -7,7 +7,7 @@ use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::{EmitterSim, Live};
-use crate::render::vfx::lights::{LightSim, enhanced_light};
+use crate::render::vfx::lights::LightSim;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{
     DURATION, VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop,
@@ -718,24 +718,11 @@ pub(crate) fn spawn_effect(
             ));
         }
     }
-    // Its lights; on the enhanced path the level's (domain 0 or 2) as Bevy's lights too, which
-    // light everything, so the figures' twin is left to the vanilla path alone.
+    // Its lights.
     let mut lights = Vec::new();
     for (i, item) in asset.effect.items.iter().enumerate() {
         let Some(light) = item.light.as_ref() else { continue };
         for copy in 0..counts[i] {
-            let node = node_of(&nodes, &extra_nodes, i, copy).unwrap_or(root);
-            let enhanced = (light.affect_domain != 1).then(|| {
-                commands
-                    .spawn((
-                        Name::new(format!("light {}", item.name)),
-                        enhanced_light(Vec4::from_array(light.colour), light.radius),
-                        crate::render::render_path::PathLight,
-                        Transform::IDENTITY,
-                        ChildOf(node),
-                    ))
-                    .id()
-            });
             lights.push(LightSim {
                 item: i,
                 copy,
@@ -743,7 +730,6 @@ pub(crate) fn spawn_effect(
                 radius: light.radius,
                 domain: light.affect_domain,
                 tint: asset.tint.filter(|_| light.use_variation_tint).unwrap_or(Vec4::ONE),
-                enhanced,
                 wave: (
                     light.intensity_variation,
                     light.intensity_period,

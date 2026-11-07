@@ -495,7 +495,7 @@ fn finish_layers(shared: Res<Shared>) {
 }
 
 /// Whether the movies are drawn over the game's frame this frame (#179): with the vanilla path's view up, whose frame is
-/// the game's 8-bit gamma back buffer (frame_space.rs). Else (the enhanced path, or no view) each movie is laid over the frame
+/// the game's 8-bit gamma back buffer (frame_space.rs). Else (no view) each movie is laid over the frame
 /// by its node.
 fn over_frame(
     shared: Res<Shared>,

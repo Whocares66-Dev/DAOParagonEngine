@@ -1,22 +1,8 @@
-//! The game's textures turned into Bevy's conventions, for the enhanced path's
-//! StandardMaterial: the game's material inputs mean the same things there, laid
-//! out as Bevy expects, so the path needs no shader of its own.
+//! The game's textures turned into Bevy images and baked: a picture with a box-filtered mip chain, the tints of the
+//! game's tint files, and the faces', hair and eyes' tinted bakes.
 //!
-//! - A normal map: the game keeps x in alpha and y in green (Static1.psh's
-//!   `r1.xy = r1.wy * 2 - 1`); core's `dds::Normals` decodes it to x, y, z in
-//!   red, green and blue, which is Bevy's tangent-space layout, the game's
-//!   binormal being Bevy's bitangent (both cross(normal, tangent) times the
-//!   tangent's w).
-//! - A specular mask: its alpha is a Blinn-Phong exponent (alpha * 255 + 1) and
-//!   its colour scales the highlight. The exponent becomes GGX roughness by the
-//!   usual match of the two lobes, alpha = sqrt(2 / (n + 2)), perceptual
-//!   roughness its square root, in the green of a metallic-roughness map (blue,
-//!   metalness, 0 until materials are classified); the colour becomes the
-//!   specular tint.
-//!
-//! The pictures are kept uncompressed with a box-filtered mip chain. Compressing
-//! them again (BC5, BC7) and keeping them on disk, through Bevy's asset processor,
-//! is a later step: memory, not looks.
+//! The pictures are kept uncompressed with a box-filtered mip chain. Compressing them again (BC5, BC7) and keeping them
+//! on disk, through Bevy's asset processor, is a later step: memory, not looks.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
@@ -83,48 +69,6 @@ pub fn with_mips(picture: &Picture, format: TextureFormat, fix: impl Fn(&mut [u8
     image
 }
 
-fn renormalise(rgba: &mut [u8]) {
-    for px in rgba.as_chunks_mut::<4>().0 {
-        let v = Vec3::new(px[0] as f32, px[1] as f32, px[2] as f32) / 127.5 - Vec3::ONE;
-        let v = v.normalize_or(Vec3::Z);
-        px[0] = ((v.x + 1.0) * 127.5).round() as u8;
-        px[1] = ((v.y + 1.0) * 127.5).round() as u8;
-        px[2] = ((v.z + 1.0) * 127.5).round() as u8;
-    }
-}
-
-/// A game normal map's DDS as a Bevy tangent-space normal map.
-pub fn normal_map(dds: &[u8]) -> daolib_sys::Result<Image> {
-    let picture = Picture::decode(dds, true)?;
-    Ok(with_mips(&picture, TextureFormat::Rgba8Unorm, renormalise))
-}
-
-/// A game specular mask's DDS as Bevy's metallic-roughness map and specular tint.
-pub fn specular(dds: &[u8]) -> daolib_sys::Result<(Image, Image)> {
-    let mask = Picture::decode(dds, false)?;
-    let mut roughness = mask.clone();
-    let mut tint = mask.clone();
-    for (r, t) in roughness
-        .rgba
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(tint.rgba.as_chunks_mut::<4>().0)
-    {
-        let exponent = f32::from(r[3]) + 1.0; // alpha * 255 + 1
-        let perceptual = (2.0 / (exponent + 2.0)).sqrt().sqrt().clamp(0.089, 1.0);
-        r[0] = 255; // unused (occlusion is a texture of its own)
-        r[1] = (perceptual * 255.0).round() as u8;
-        r[2] = 0; // metalness
-        r[3] = 255;
-        t[3] = 255;
-    }
-    Ok((
-        with_mips(&roughness, TextureFormat::Rgba8Unorm, |_| {}),
-        with_mips(&tint, TextureFormat::Rgba8UnormSrgb, |_| {}),
-    ))
-}
-
 /// A tint (`.tnt`, GFF4 in tints.erf) as the material's mml_vTintMaskColours: the two opacities,
 /// then a diffuse and a specular colour for each of the tint mask's channels, red, green, blue and
 /// alpha. The file's labels are 14000 to 14002 the diffuse red, green and blue, 14003 to 14005 the
@@ -171,32 +115,6 @@ pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image
             colour.z.round() as u8,
             alpha,
         ];
-    }
-    Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
-}
-
-/// An eye's colour baked as Eye0.psh makes it before lighting (elgara-agent's decompilation): the
-/// tint mask's red, green and blue times the diffuse opacity weigh C[2], C[4] and C[6], and their
-/// sum is how far the diffuse texture goes to that colour (the iris). The alpha stays the
-/// texture's (the cornea's highlight is scaled by it in the game). The enhanced path's stand-in: the vanilla path
-/// draws Eye0.psh's own port (`dao_character.wesl`'s `eye`).
-pub fn tinted_eye(diffuse: &[u8], mask: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image> {
-    let mut picture = Picture::decode(diffuse, false)?;
-    let mask = Picture::decode(mask, false)?;
-    let (width, height) = (picture.width as f32, picture.height as f32);
-    for (i, px) in picture.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (u, v) = (
-            ((i as u32 % picture.width) as f32 + 0.5) / width,
-            ((i as u32 / picture.width) as f32 + 0.5) / height,
-        );
-        let w = texel(&mask, u, v).truncate() * tint[0].truncate();
-        let iris = tint[2].truncate() * w.x + tint[4].truncate() * w.y + tint[6].truncate() * w.z;
-        let base = Vec3::new(f32::from(px[0]), f32::from(px[1]), f32::from(px[2])) / 255.0;
-        let out = base
-            .lerp(iris, (w.x + w.y + w.z).clamp(0.0, 1.0))
-            .clamp(Vec3::ZERO, Vec3::ONE)
-            * 255.0;
-        *px = [out.x.round() as u8, out.y.round() as u8, out.z.round() as u8, px[3]];
     }
     Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
 }
