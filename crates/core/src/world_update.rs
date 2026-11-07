@@ -407,10 +407,13 @@ mod tests {
     }
 
     /// The order is the slice's lists, never a hash map's: the same world updates its creatures in the same order every run.
+    /// The slice's clock stands still, so no level's budget (Clock::Microseconds 0x004BFFF0) ends a pass early on a loaded
+    /// machine: only the order is pinned here; the budget's cut has its own tests over a fake clock.
     #[test]
     fn the_order_is_the_same_every_run() {
         let run = || {
             let mut w = World::default();
+            w.slice.set_clock(|| 0);
             for (i, level) in [1, 4, 2, 1, 3, 0, 2].into_iter().enumerate() {
                 creature(&mut w, &format!("c{i}"), level);
             }
