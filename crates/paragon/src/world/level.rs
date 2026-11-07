@@ -237,6 +237,22 @@ impl Walker {
         self.desired.filter(|_| self.driven)
     }
 
+    /// The creature's movement state byte (+0xB20) as `UpdateMovementSoundState` (0x006AD8F0) reads it: 0 standing, 1 walking,
+    /// 2 running, 3 stopping, 4 a standing turn (DAOLib dev/AUDIO.md and PATHFINDING.md: "1 (walk) or 2 (run)", 0x006A3BDA). A
+    /// walk with a way to go but no step yet counts as under way, as `SetMoving` makes it at once.
+    pub fn sound_state(&self) -> u8 {
+        use crate::movement::transition::Motion;
+        // The states 0 to 4 of 0x006AD8F0's switch.
+        match self.motion {
+            Motion::Idle if !self.is_walking() => 0,
+            Motion::Idle | Motion::Moving => 1 + u8::from(self.running),
+            // The controller's state 3 (`SetState` 0x00A63800; 0x006AD8F0's case 3 takes the gait to 0).
+            Motion::Stopping => 3,
+            // 0x006AD8F0's case 4.
+            Motion::Turning => 4,
+        }
+    }
+
     /// Whether it has a way to go: a path left, or a drive.
     pub fn is_walking(&self) -> bool {
         self.next < self.path.len() || self.driving().is_some()
@@ -6676,8 +6692,9 @@ pub fn spawn_area(
     };
     shown_area.0 = Some(area_object);
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
-    // for a new game, MODULE_START (19), to the module. Its script is the campaign's, not read yet
-    // (the .cif, asked of lib-agent), so they reach none for now.
+    // for a new game, MODULE_START (19), to the module (area_rules::send_module_events queues them with the module as the
+    // target and no script of their own, so the queue's drain runs the target's event script). That script is the campaign's
+    // (singleplayer.cif through core's CampaignOf, scripting::world_of_campaign: sp_module), so they reach it.
     // The hero's event script is default_player.utc's, given when the world is made
     // (scripting::world_of_campaign).
     let hero = world.0.hero();

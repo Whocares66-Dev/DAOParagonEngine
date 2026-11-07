@@ -8,11 +8,11 @@
 //! on its user, the caster's attack target, or aimed). Not the game's look (its Scaleform movies, #19), nor yet its
 //! icons, tooltips, cooldowns shown or the party's portraits.
 //!
-//! Stand-in, marked: a bar's maximum is the highest value seen, until the script crate gives the
-//! properties' totals to the host.
+//! A bar's fill is the property's current value over its total, as the game's movies read `Attributes.<id>.Current` and
+//! `.Total` (gui.rs's member view; the total is worked out on every read, CreatureProperties::GetTotal 0x006435C0,
+//! properties.rs), so a health or mana maximum that grows with a level or an item shows at once.
 
 use crate::scripting::{ScriptObject, ScriptWorld};
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 /// The creature the player has selected, by its object.
@@ -193,9 +193,22 @@ fn setup(mut commands: Commands, real: Option<Res<RealHud>>) {
         });
 }
 
-/// An object's property value (properties.gda's row, value type 3 the current); none where unset.
-fn value(o: &paragon_core::Object, property: i32, kind: i32) -> Option<f32> {
-    o.properties.get(&(property, kind)).copied()
+/// A bar's current value, its total and how full it is: the current over the total (a total that is not above 0 gives an
+/// empty bar). The values are properties.gda's value types 3 (current) and 1 (total) through the engine's own answer.
+fn bar_value(world: &paragon_core::World, id: u32, property: i32) -> (f32, f32) {
+    // GetCurrent 0x006437A0 and GetTotal 0x006435C0.
+    let now = paragon_core::property_current(world, id, property);
+    let total = paragon_core::property_total(world, id, property);
+    (now, fill_of(now, total))
+}
+
+/// The fraction of a bar: `current / total`, 0 where the total is not above 0, within 0 and 1.
+fn fill_of(current: f32, total: f32) -> f32 {
+    if total > 0.0 {
+        (current / total).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// One slot of the quickbar shown: its slot on the bar, the ability, its name, and the item it is used from
@@ -385,6 +398,7 @@ fn quickbar_keys(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     mut targeting: ResMut<crate::input::aim::AbilityTargeting>,
+    inputs: Res<crate::input::Inputs>,
 ) {
     let Some(n) = messages.read().find_map(|m| match *m {
         crate::input::KeyMessage::ActivateQuickslot(n) => Some(n),
@@ -414,6 +428,7 @@ fn quickbar_keys(
         caster,
         s.item,
         conjuring,
+        inputs.down(crate::input::NumberedInput::ForceSelfTarget),
     );
 }
 
@@ -471,7 +486,6 @@ fn update(
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     selected: Res<Selected>,
-    mut highest: Local<HashMap<(u32, i32), f32>>,
     mut texts: ParamSet<(
         Query<&mut Text, With<HudText>>,
         Query<&mut Text, With<QuickbarText>>,
@@ -482,18 +496,13 @@ fn update(
     let w = &world.0;
     let hero_id = w.hero();
     let Some(hero) = w.get(hero_id) else { return };
-    // A bar's fill: the current value over the highest seen (a stand-in for the total).
-    let mut fill = |id: u32, o: &paragon_core::Object, property: i32| -> (f32, f32) {
-        let now = value(o, property, 3).unwrap_or(0.0);
-        let top = highest.entry((id, property)).or_insert(now);
-        *top = top.max(now);
-        (now, if *top > 0.0 { now / *top } else { 0.0 })
-    };
-    let (health, health_fill) = fill(hero_id, hero, 7);
-    let (mana, mana_fill) = fill(hero_id, hero, 8);
+    // The health and the mana or stamina properties (the bars of the party movie's `Attributes.<id>`, 0x0071E300).
+    let (health, health_fill) = bar_value(w, hero_id, paragon_core::HEALTH);
+    let (mana, mana_fill) = bar_value(w, hero_id, paragon_core::MANA_STAMINA);
     let name = hero.strings.get("name").cloned().unwrap_or_else(|| "Hero".into());
     let target = selected.0.and_then(|t| w.get(t).map(|o| (t, o)));
-    let target_fill = target.map(|(t, o)| fill(t, o, 7));
+    // The target's health, property 7 as above (0x0071E300).
+    let target_fill = target.map(|(t, _)| bar_value(w, t, paragon_core::HEALTH));
     if let Ok(mut text) = texts.p0().single_mut() {
         let shown = format!("{name}   {health:.0} health   {mana:.0} mana");
         if text.0 != shown {
@@ -538,6 +547,14 @@ fn update(
 
 #[cfg(test)]
 mod selection_tests {
+    /// A bar is the current over the total; a total of nothing is an empty bar; a current over the total is a full one.
+    #[test]
+    fn a_bar_is_the_current_over_the_total() {
+        assert_eq!(super::fill_of(50.0, 200.0), 0.25);
+        assert_eq!(super::fill_of(10.0, 0.0), 0.0);
+        assert_eq!(super::fill_of(300.0, 200.0), 1.0);
+    }
+
     use super::*;
 
     /// A selection of a creature gone from the world is dropped before anything acts on it.

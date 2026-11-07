@@ -52,7 +52,9 @@
 //!
 //! Stand-ins: the maps are Bevy's cascades of a shadow-only sun, their matrices replaced by the
 //! engine's fit; which objects the light's camera reports is Umbra's (occlusion and cells included,
-//! 0x00452E90) and is here every caster whose sphere meets the camera's box (inferred), one sphere a creature, one a mesh for any other model (inferred: the exe takes one an object); a figure's
+//! 0x00452E90) and is here every caster whose sphere meets the camera's box (own design, standing in for Umbra, whose query is
+//! closed: the box is the one `SetUpLightCamera` 0x00452F90 builds, the spheres are those of the objects the exe marks with `MarkObjectInPartition`
+//! 0x00454BD0, one a creature and one a mesh for any other model); a figure's
 //! sphere is the sphere about its meshes' bounds (figure_light.rs takes them; the engine asks the
 //! object, vfunction 0x88, not read); an invisible caster (flag 0x10000, drawn into the map and not the main
 //! pass: ADNodeInvisibleShadowCasterAffinity::Matches 0x0046E750) is only a node the main camera does not see
@@ -88,7 +90,7 @@ const STEEPEST: f32 = 0.6;
 const LIGHT_CAMERA_LEAST: f32 = 80.0;
 /// The slice's depth in the sun's frame that a caster may pass it by on the light's side (0x00453DD5).
 const NEAR_MARGIN: f32 = 3.0;
-/// The least thickness of the caster box in x and y (0x00452824), in metres.
+/// The least thickness of the caster box in x and y (the literal 1.0 at the end of `AddSphere`, 0x00452570, from 0x00452824), in metres.
 const LEAST_THICKNESS: f32 = 1.0;
 /// The share of the way a map's bounds move to the frame's each frame (0x00BF2088).
 const EASE: f32 = 0.35;
@@ -373,7 +375,7 @@ const EMPTY: Bounds = Bounds {
 
 /// `Partition::AddSphere` (0x00452570): a sphere (centre, radius, in the sun's frame) into the casters'
 /// box, x and y held in the slice's `hull`, z's light side (the sun's, +z here) allowed `margin` past
-/// it, the far side held in it, then x and y at least `LEAST_THICKNESS` thick.
+/// it, the far side held in it, then x and y at least `LEAST_THICKNESS` thick, grown on the min side.
 fn add_sphere(casters: &mut Bounds, hull: &Bounds, margin: f32, c: Vec3, r: f32) {
     casters.min.x = hull.min.x.max(casters.min.x.min(c.x - r));
     casters.max.x = hull.max.x.min(casters.max.x.max(c.x + r));
@@ -381,14 +383,12 @@ fn add_sphere(casters: &mut Bounds, hull: &Bounds, margin: f32, c: Vec3, r: f32)
     casters.max.y = hull.max.y.min(casters.max.y.max(c.y + r));
     casters.max.z = (hull.max.z + margin).min(casters.max.z.max(c.z + r));
     casters.min.z = hull.min.z.max(casters.min.z.min(c.z - r));
-    // How a box thinner than 1 grows is not read (0x00452824): about its middle, inferred.
+    // The end of AddSphere (0x00452570, from 0x00452824): in x and y, min = min(min, max - 1), then max = max(max, min + 1),
+    // so a thin box (or an inverted one, a sphere outside the hull) grows on its min side only. z's two lines of the same
+    // shape leave it as it is (max(z, z + 1) written with its arguments crossed).
     for axis in 0..2 {
-        let thin = LEAST_THICKNESS - (casters.max[axis] - casters.min[axis]);
-        // An inverted box (the sphere outside the hull) is left as it is (inferred).
-        if thin > 0.0 && casters.max[axis] >= casters.min[axis] {
-            casters.min[axis] -= 0.5 * thin;
-            casters.max[axis] += 0.5 * thin;
-        }
+        casters.min[axis] = casters.min[axis].min(casters.max[axis] - LEAST_THICKNESS);
+        casters.max[axis] = casters.max[axis].max(casters.min[axis] + LEAST_THICKNESS);
     }
 }
 
@@ -589,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thin_box_grows_to_a_metre() {
+    fn a_thin_box_grows_to_a_metre_on_its_min_side() {
         let hull = Bounds {
             min: Vec3::splat(-9.0),
             max: Vec3::splat(9.0),
@@ -598,6 +598,8 @@ mod tests {
         add_sphere(&mut box_, &hull, 0.0, Vec3::ZERO, 0.1);
         assert!((box_.max.x - box_.min.x - 1.0).abs() < 1e-6);
         assert!((box_.max.y - box_.min.y - 1.0).abs() < 1e-6);
+        // 0x00452570's tail: max stays the sphere's far side (0.1), min goes to max - 1.
+        assert!((box_.max.x - 0.1).abs() < 1e-6 && (box_.min.x + 0.9).abs() < 1e-6);
     }
 
     #[test]

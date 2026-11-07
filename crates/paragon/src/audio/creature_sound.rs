@@ -8,10 +8,11 @@
 //! the Bevy clip, which raises them as it plays at whatever rate, looped or not, and [`ClipSound`]
 //! carries each to the one system here.
 //!
-//! Inferred, not read: the walk/run parameter's switch between walking and running is taken from
-//! how fast the creature moves (the engine ramps it by its movement state), the weapon emitter is
-//! the creature's body (the engine's is the wield slot's place), and the hit of an ability cast
-//! (`|PlayHit`) takes the creature's attack target.
+//! The walk/run parameter is ramped by the creature's movement state (`UpdateMovementSoundState` 0x006AD8F0, read from the
+//! creature's controller: [`crate::world::level::Walker::sound_state`]), not from its speed.
+//!
+//! Here the weapon emitter is the creature's body, where the engine's is the wield slot's place, and the hit of an ability
+//! cast (`|PlayHit`) takes the creature's attack target.
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec, to_game};
 use crate::audio::soundbank::parts;
@@ -306,9 +307,9 @@ pub fn start_event(
 /// Each creature's state for its sounds.
 #[derive(Default)]
 struct Voice {
-    /// The last step of each foot (right, left), wall-clock seconds.
-    last_foot: [f32; 2],
-    last_foley: f32,
+    /// The last step of each foot (right, left) and the last foley that played, in the wall clock's milliseconds.
+    last_foot: [u32; 2],
+    last_foley: u32,
     /// The sound instances the footsteps and the foley keep, a slot each (CCCreature +0x948 and +0x94C the left and right
     /// foot, +0x95C and +0x960 the foley's two, 0x006B6290): a sound started in a slot stops the one that was in it
     /// (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`).
@@ -335,14 +336,19 @@ struct Voices(HashMap<Entity, Voice>);
 /// `Event::stop`; `sound_settings` row 6).
 const CLIP_RELEASE_FADE: f32 = 0.4;
 
-/// The speed above which a creature is running (the walks are 1.5 to 2 m/s, the runs 3.6 and up).
-const RUN_SPEED: f32 = 2.6;
-/// `sound_settings` row 0, "Stealth Ducking" (the manager's +0x28): the volume of a stealthed creature's movement sounds, dB.
-const STEALTH_DB: f32 = -12.0;
-/// A foot's steps are at least this far apart in wall-clock time (sound_settings row 3, hard-coded).
-const STEP_GAP: f32 = 0.56;
-/// The foley's, at least (row 4).
-const FOLEY_GAP: f32 = 0.26;
+/// A foot's steps are more than this many milliseconds apart by `GetTickCount` (the creature's animation-event handler
+/// 0x006B6290, event 0xD: `last < now - 0x230` for each of the two timestamps +0x940, +0x944, set only when the sound
+/// played). It is a literal of the exe: `sound_settings` rows 3 (560) and 4 (260) say the same and are never read ("NOT
+/// IMPLEMENTED YET", Settings::Load 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 only).
+const STEP_GAP_MS: u32 = 0x230;
+/// The foley's (event 0x10, timestamp +0x964: `last < now - 0x104`; the slot toggle +0x968 flips with the stamp).
+const FOLEY_GAP_MS: u32 = 0x104;
+
+/// The handler's gate (0x006B6290): a sound is let through when its last was before `now - gap`, in `GetTickCount`'s
+/// wrapping milliseconds (the unsigned compare: a clock below the gap wraps and lets it through).
+fn gap_passed(last: u32, now: u32, gap: u32) -> bool {
+    last < now.wrapping_sub(gap)
+}
 
 pub struct CreatureSoundPlugin;
 
@@ -380,30 +386,27 @@ fn gait_and_vegetation(
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(Entity, &GlobalTransform, &ScriptObject)>,
+    creatures: Query<(
+        Entity,
+        &GlobalTransform,
+        &ScriptObject,
+        Option<&crate::world::level::Walker>,
+    )>,
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::gait_and_vegetation");
     let dt = time.delta_secs();
     if dt <= 0.0 || !listener.placed {
         return;
     }
-    for (entity, g, so) in &creatures {
+    for (entity, g, so, walker) in &creatures {
         let at = game_at(g);
         let v = voices.0.entry(entity).or_default();
         let moved = v.was.map_or(0.0, |w| (at - w).truncate().length());
         v.was = Some(at);
         let speed = moved / dt;
-        let running = speed > RUN_SPEED;
         let moving = speed > 0.3;
-        // `UpdateMovementSoundState` (0x006AD8F0) by the mover's state, here from the speed: 2 running, 1 walking, 0 still
-        // (INFERRED, as the core says: which movement each state is is unread).
-        let state = if running {
-            2
-        } else if moving {
-            1
-        } else {
-            0
-        };
+        // `UpdateMovementSoundState` (0x006AD8F0) by the mover's state byte (+0xB20): the controller's, 0 for a creature with none.
+        let state = walker.map_or(0, crate::world::level::Walker::sound_state);
         v.gait = paragon_core::movement_sound_gait(state, v.gait, dt);
         if !moving || at.distance(listener.at) > 40.0 {
             continue;
@@ -494,7 +497,7 @@ fn clip_sounds(
     names: Query<&Name>,
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::clip_sounds");
-    let now = real.elapsed_secs();
+    let now = real.elapsed().as_millis() as u32;
     let install = &install.0;
     for ev in events.read() {
         if ev.weight < 0.01 || mixer.off {
@@ -539,6 +542,8 @@ fn clip_sounds(
         let stealthed = w
             .get(so.0)
             .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0);
+        // `sound_settings` row 0, through the manager's settings (audio/mixer.rs): none where the table lacks it.
+        let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
         let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
             Some(p) => {
                 let voices = start_event(&mut mixer, &listener, &p, at, !controlled, false, values, what);
@@ -547,7 +552,7 @@ fn clip_sounds(
                 // (ids 14 and 17); that a sound started after the change keeps the volume is inferred.
                 if stealthed && matches!(ev.id, 14 | 17) {
                     for &v in &voices {
-                        mixer.add_decibels(v, STEALTH_DB);
+                        mixer.add_decibels(v, stealth_db);
                     }
                 }
                 *started.borrow_mut() = voices;
@@ -575,10 +580,9 @@ fn clip_sounds(
         match ev.id {
             14 => {
                 let foot = usize::from(left);
-                if now - state.last_foot[foot] < STEP_GAP {
+                if !gap_passed(state.last_foot[foot], now, STEP_GAP_MS) {
                     continue;
                 }
-                state.last_foot[foot] = now;
                 let path = if ev.text.contains("|Scuff") {
                     cell_text(install, "sound_movement_scuffing.gda", surface, "ScuffingSound")
                 } else {
@@ -587,13 +591,15 @@ fn clip_sounds(
                 let walk_run = state.gait;
                 started.borrow_mut().clear();
                 play(path, &[("walk/run", walk_run)], "footstep");
-                keep(&mut state.feet[foot], &mut state.attached);
+                // The stamp is taken only when a sound started (`PlayMovementSoundInstance`'s answer, 0x006B6290).
+                if keep(&mut state.feet[foot], &mut state.attached) {
+                    state.last_foot[foot] = now;
+                }
             }
             17 => {
-                if now - state.last_foley < FOLEY_GAP || ev.text.trim().is_empty() {
+                if !gap_passed(state.last_foley, now, FOLEY_GAP_MS) || ev.text.trim().is_empty() {
                     continue;
                 }
-                state.last_foley = now;
                 let walk_run = state.gait;
                 started.borrow_mut().clear();
                 play(
@@ -604,6 +610,7 @@ fn clip_sounds(
                 // The two slots take it in turn, the turn passing when the sound played (0x006B6290).
                 let slot = usize::from(state.foley_flip);
                 if keep(&mut state.foley[slot], &mut state.attached) {
+                    state.last_foley = now;
                     state.foley_flip = !state.foley_flip;
                 }
             }
@@ -791,6 +798,35 @@ fn projectile_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x006B6290: a step passes when the foot's last was before now - 560 ms (foley 260); a clock below the gap wraps and
+    /// lets the first through; a step 560 ms after the last is not past it (the compare is strict).
+    #[test]
+    fn a_step_and_a_foley_are_gated_by_the_exes_literal_gaps() {
+        assert_eq!((STEP_GAP_MS, FOLEY_GAP_MS), (560, 260));
+        assert!(gap_passed(0, 100, STEP_GAP_MS));
+        assert!(!gap_passed(1000, 1560, STEP_GAP_MS));
+        assert!(gap_passed(1000, 1561, STEP_GAP_MS));
+        assert!(!gap_passed(1000, 1260, FOLEY_GAP_MS));
+        assert!(gap_passed(1000, 1261, FOLEY_GAP_MS));
+    }
+
+    /// The movement state byte the walk/run parameter ramps by (0x006AD8F0): 1 walking, 2 running, 0 standing.
+    #[test]
+    fn the_sound_state_is_the_controllers() {
+        use crate::movement::transition::Motion;
+        use crate::world::level::Walker;
+        let mut w = Walker::default();
+        assert_eq!(w.sound_state(), 0);
+        w.motion = Motion::Moving;
+        assert_eq!(w.sound_state(), 1);
+        w.running = true;
+        assert_eq!(w.sound_state(), 2);
+        w.motion = Motion::Stopping;
+        assert_eq!(w.sound_state(), 3);
+        w.motion = Motion::Turning;
+        assert_eq!(w.sound_state(), 4);
+    }
 
     #[test]
     fn an_armour_material_the_tables_have_no_row_for_is_flesh() {

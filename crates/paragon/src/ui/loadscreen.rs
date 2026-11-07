@@ -32,11 +32,14 @@ use paragon_core::GameMode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The least time the screen stays, in seconds (the movie's intro is not cut short), and the most: a load that never
-/// settles is shown anyway.
+/// Paragon's own gates, not the exe's: the exe has no time or frame count here. `GameModeLoading::SetLoadKind` (0x006C63F0,
+/// decompiled) only chooses the scene and begins the load's state machine; the screen leaves when that is done (the
+/// `!loading` test below, the engine's own condition) and the movie plays its Outro. What these three add is for this port's
+/// pipeline compiles, which run in the background after the load is done (Bevy compiles pipelines on its own threads): the
+/// least time the screen stays, in seconds (the movie's intro is not cut short), the most (a load that never settles is shown
+/// anyway), and the frames in a row with nothing compiling before the area counts as ready to draw.
 const SHOWN_LEAST: f32 = 0.6;
 const SHOWN_MOST: f32 = 40.0;
-/// Frames in a row with nothing compiling before the area counts as ready.
 const CALM_FRAMES: u32 = 10;
 
 /// Which scene: Loading 0x0E (the `load_town` movie, with the hint), LightLoading 0x21 (`load_light`, the word alone), or the

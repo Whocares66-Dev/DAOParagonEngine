@@ -26,9 +26,6 @@ use bevy::prelude::*;
 use daolib_sys::AreaSound;
 use paragon_core::audio::{EventProperties, SoundObjectFields, SoundObjectState};
 
-/// The most objects sounding at once.
-const MAX_PLAYING: usize = 28;
-
 struct Run {
     part: Part,
     voice: Option<VoiceId>,
@@ -377,7 +374,15 @@ fn play_sounds(
             // AIUpdate (0x007C2150) starts an active object whose playing flag is clear, and waits out a load; the range
             // gate above stands for FMOD's own distance. One whose flag is set has an event already (a script's play, or
             // the tick's earlier start) that FMOD sounds again on the listener's return.
-            if playing >= MAX_PLAYING {
+            // The exe's sound-object tick has no count of its own (AIUpdate 0x007C2150 starts any active object whose flag is
+            // clear); the bound is FMOD's: `internal_soundsettings` row 1, "Virtual Channels", the event system's
+            // maxchannels (Settings::Load 0x005B5F20 into +0x44, `EventSystem::init`), which every sounding object takes
+            // at least one of. None where the table lacks the row.
+            if mixer
+                .settings
+                .virtual_channels
+                .is_some_and(|channels| playing >= channels)
+            {
                 continue;
             }
             if !o.started {

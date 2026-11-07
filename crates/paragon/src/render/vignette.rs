@@ -16,8 +16,12 @@
 //!   grade's HSLMatrix draw and before the first Scaleform draw; still drawn with the HUD hidden
 //!   by `ToggleMainInterfaceMessage`.
 //!
-//! INFERRED: drawn on every vanilla frame. The game leaves it out while the GUI system's byte is
-//! clear, which only 0x00523900 sets, and who calls that was not found (#169).
+//! Drawn on every vanilla frame, as the exe does (read, #169 settled): the byte +0x7C is cleared only by
+//! `GUISystem::SetGuiVisible` 0x00523900 (slot 11 of the system's table, so no direct caller), and the one call of that slot
+//! is `EclipseGame::CreateGUISystem` 0x004063B0, `(**(vtable + 0x2C))(0)` when the game object's byte +0x250 is set. That
+//! byte is set in one place, `EclipseGame::ProcessCommandLineOption` 0x00404B10, by the `capturemovie` option (with the
+//! capture's folder, the renderer's flag and the console's), a developer's recording start, not a player's. Paragon has no such
+//! start, so the interface is always visible and the vignette is drawn.
 
 use crate::render::frame::GameFrameEffects;
 use bevy::asset::embedded_asset;

@@ -351,6 +351,16 @@ pub(crate) fn update(rows: &Rows, o: &mut Object, property: i32, kind: i32, delt
     }
 }
 
+/// A creature's current value of a property (GetCurrent 0x006437A0), for the host's bars.
+pub fn property_current(world: &World, object: u32, property_id: i32) -> f32 {
+    property(world, object, property_id, CURRENT)
+}
+
+/// A creature's total of a property (GetTotal 0x006435C0), worked out on every read, for the host's bars.
+pub fn property_total(world: &World, object: u32, property_id: i32) -> f32 {
+    property(world, object, property_id, TOTAL)
+}
+
 /// An object's property as `GetCreatureProperty` answers it, for the host (a HUD's bars): over
 /// properties.gda's rows as read so far (`World.property_rows`, read on the scripts' first use);
 /// 0 for no object.
@@ -382,6 +392,13 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
     } else {
         world.interface.can_level_up.remove(&creature);
     }
+}
+
+/// `CreatureProperties::LoadDefinitions` (0x007964F0, and the heroic tables' 0x007966D0): properties.gda's rows read when the
+/// engine starts, not at a script's first use, so a host's reading of a creature's properties (the HUD's, the movies') sees
+/// the kinds, the limits and the engine links from the first frame. Reads them once; none where there are no tables.
+pub fn load_property_rows(f: &mut Functions<'_>) {
+    f.property_rows();
 }
 
 /// A property's kind as GetCreaturePropertyType answers it (attribute 1, simple 2, depletable 3; 0 for a property the

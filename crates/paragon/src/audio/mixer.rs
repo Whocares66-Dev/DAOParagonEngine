@@ -335,6 +335,8 @@ pub struct Mixer {
     /// The voices of the ambient VO categories counted at the end of the last frame (the manager's +0x58, recounted by
     /// 0x005BD880 each frame), which the start of another is judged against ([`Mixer::refuses_ambient_vo`]).
     pub ambient_vo: usize,
+    /// The sound settings table's rows the mixer applies.
+    pub settings: SoundSettings,
     /// The three reverb instances' buses, which every voice's wet send goes to (reverb.rs).
     pub buses: Arc<ReverbBuses>,
 }
@@ -344,8 +346,54 @@ pub const MIN_FADE_OUT: f32 = 0.034;
 
 /// The categories whose voices `sound_settings` row 1 limits (the manager's recount; lower case).
 const AMBIENT_VO: [&str; 3] = ["voambient", "voambient_ss", "crambient_ss"];
-/// `sound_settings` row 1, "Max ambient Soundset VO playback" (its `Value`, 5; the manager's +0x34).
-pub const AMBIENT_VO_LIMIT: usize = 5;
+
+/// The sound settings the manager reads from `sound_settings.gda` (table 273, column `Value`) at its start: `Settings::Load`
+/// 0x005B5F20 reads rows 0, 1, 9, 14, 15, 17 and 20 into the manager's +0x28 block and no others (DAOLib dev/AUDIO.md section
+/// 4: rows 2 to 4 and 7 to 9 are marked "NOT IMPLEMENTED" and never read). Those this mixer uses are kept; a row the table
+/// lacks is none, as no setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SoundSettings {
+    /// Row 0, "Stealth Ducking" (the manager's +0x28): a stealthed creature's footsteps and movement foley, in dB
+    /// (`SetStealthEnabled` 0x006A2400 sets the creature's four movement emitters' volume to it).
+    pub stealth_db: Option<f32>,
+    /// Row 1, "Max ambient Soundset VO playback" (+0x34, as an int by `ftol`): the resolver (0x005BA66C..0x005BA691) applies it
+    /// only when it is 0 or more.
+    pub ambient_vo_limit: Option<usize>,
+    /// `internal_soundsettings.gda` (table 274) row 1, "Virtual Channels" (+0x44, read by the same loader): the event system's
+    /// maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
+    pub virtual_channels: Option<usize>,
+}
+
+impl SoundSettings {
+    /// The rows' `Value`s (`stealth_row`, `vo_row`) as the loader takes them.
+    pub fn from_values(stealth_row: Option<f64>, vo_row: Option<f64>, virtual_channels_row: Option<f64>) -> Self {
+        Self {
+            virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
+            stealth_db: stealth_row.map(|v| v as f32),
+            ambient_vo_limit: vo_row.map(|v| v as i32).and_then(|n| usize::try_from(n).ok()),
+        }
+    }
+
+    /// The settings of an install's `sound_settings` table.
+    pub fn read(install: &daolib_sys::Index) -> Self {
+        // Settings::Load 0x005B5F20 reads sound_settings (table 273, rows 0 and 1 here).
+        const TABLE: i32 = 273;
+        // 0x005B5F20's second table.
+        const INTERNAL_TABLE: i32 = 274;
+        let value = |row: i32| {
+            install
+                .worksheet_cell(TABLE, row, "Value")
+                .ok()
+                .and_then(|c| c.number())
+        };
+        // Row 1, the virtual channels (0x005B5F20).
+        let channels = install
+            .worksheet_cell(INTERNAL_TABLE, 1, "Value")
+            .ok()
+            .and_then(|c| c.number());
+        Self::from_values(value(0), value(1), channels)
+    }
+}
 
 impl Mixer {
     pub fn new(bank: Arc<SoundBank>) -> Self {
@@ -357,6 +405,7 @@ impl Mixer {
             off,
             ducks: Default::default(),
             ambient_vo: 0,
+            settings: SoundSettings::default(),
             buses: Arc::default(),
         }
     }
@@ -368,7 +417,14 @@ impl Mixer {
     pub fn refuses_ambient_vo(&self, path: &str, category: &str, others: usize) -> bool {
         path.contains("/VO/")
             && AMBIENT_VO.iter().any(|c| c.eq_ignore_ascii_case(category))
-            && self.ambient_vo + others >= AMBIENT_VO_LIMIT
+            && self.ambient_vo_full(others)
+    }
+
+    /// Whether the ambient VO playing (the voices counted last frame and `others`) has reached row 1's limit.
+    pub fn ambient_vo_full(&self, others: usize) -> bool {
+        self.settings
+            .ambient_vo_limit
+            .is_some_and(|limit| self.ambient_vo + others >= limit)
     }
 
     /// Every sounding spatial voice with its occlusion (occlusion.rs).
@@ -830,6 +886,23 @@ fn reverb_buses(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings::Load (0x005B5F20) rows 0 and 1: the stealth volume as read; the ambient VO limit as an int, applied only
+    /// from 0 up; no row, no setting (so no limit).
+    #[test]
+    fn the_sound_settings_are_the_tables_rows() {
+        let s = SoundSettings::from_values(Some(-12.0), Some(5.0), Some(384.0));
+        assert_eq!((s.stealth_db, s.ambient_vo_limit), (Some(-12.0), Some(5)));
+        assert_eq!(s.virtual_channels, Some(384));
+        assert_eq!(
+            SoundSettings::from_values(None, Some(-1.0), None),
+            SoundSettings::default()
+        );
+        assert_eq!(
+            SoundSettings::from_values(None, Some(4.9), None).ambient_vo_limit,
+            Some(4)
+        );
+    }
 
     #[test]
     fn a_slider_is_three_decibels_a_step_silent_at_its_foot() {

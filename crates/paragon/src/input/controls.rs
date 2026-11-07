@@ -197,7 +197,8 @@ pub fn update_cursor(
     ),
     install: Res<crate::world::level::Install>,
     scene: PickScene,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
     mut under: ResMut<UnderCursor>,
 ) {
     *countdown -= time.delta_secs();
@@ -205,6 +206,12 @@ pub fn update_cursor(
         return;
     }
     *countdown = 1.0 / 15.0;
+    // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other creatures'
+    // controllers). Read through the script functions, which borrow the world mutably; nothing in it changes.
+    let controlled = paragon_core::controlled(&world.0);
+    let probe = crate::scripting::with_functions(world.bypass_change_detection(), &install.0, &mut cache, None, |f| {
+        f.safe_probe(controlled, false)
+    });
     let w = &world.0;
     let found = 'pick: {
         if let Some(id) = over.targeted_player.filter(|id| w.get(*id).is_some()) {
@@ -228,10 +235,15 @@ pub fn update_cursor(
         if let Some(collision) = scene.ground.as_deref() {
             break 'pick match cursor_pick(w, &install.0, cast, controlled, collision, &scene, &creatures) {
                 Picked::Object(target) => UnderCursor::Object(target),
-                // INFERRED (#169): CanMoveTo (0x0070C840) taken as the record's walkable byte alone, not read.
                 Picked::Ground { walkable, at } => UnderCursor::Ground {
                     at: Vec3::from(at),
-                    walkable,
+                    walkable: can_move_to(
+                        walkable,
+                        w.get(controlled).is_some(),
+                        at,
+                        &probe,
+                        scene.grid.as_ref().map(|g| &g.0),
+                    ),
                 },
                 Picked::Nothing => UnderCursor::Nothing,
             };
@@ -272,6 +284,21 @@ pub fn update_cursor(
     if *under != found {
         *under = found;
     }
+}
+
+/// `GameModeExplore::CanMoveTo` (0x0070C840) for the pick's ground record: the record is ground (kind 1) and its walkable byte
+/// (+0x18) set, the party and a controlled creature with its area and movement exist, and `CCArea::IsLocationSafe`
+/// (0x0073DE70, creatureCheck 0) passes for the controlled creature's movement: the grid's IsFree at the point
+/// ([`crate::movement::walk::location_safe`], the mover's radius half its movement parameters' +4) and the ray across its
+/// footprint over the level's shapes and the other creatures' controllers. A level with no walk grid has no IsFree to fail.
+fn can_move_to(
+    walkable_byte: bool,
+    mover_exists: bool,
+    at: [f32; 3],
+    probe: &paragon_core::SafeProbe,
+    grid: Option<&crate::movement::walkgrid::WalkGrid>,
+) -> bool {
+    walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::location_safe(g, at, probe))
 }
 
 /// The act button: its press arms, its travel latches the orbit, its release acts on what is under the cursor
@@ -1153,6 +1180,26 @@ mod tests {
         );
     }
     use paragon_core::{ObjectType, World};
+
+    /// CanMoveTo (0x0070C840): ground with its walkable byte, a mover, and IsLocationSafe: a spot on a blocked cell (kind 9) is
+    /// refused though the record's byte is set; a free spot is taken; no mover or no byte refuses.
+    #[test]
+    fn can_move_to_adds_the_movers_safe_location_to_the_walkable_byte() {
+        let mut bytes = vec![0u8; 100];
+        bytes[5 * 10 + 5] = 9;
+        let grid = crate::movement::walkgrid::WalkGrid::test_grid(bytes, 10);
+        let probe = paragon_core::SafeProbe {
+            half: 0.35,
+            ..Default::default()
+        };
+        let free = [1.25, 1.25, 0.0];
+        let blocked = [2.75, 2.75, 0.0];
+        assert!(can_move_to(true, true, free, &probe, Some(&grid)));
+        assert!(!can_move_to(true, true, blocked, &probe, Some(&grid)));
+        assert!(!can_move_to(false, true, free, &probe, Some(&grid)));
+        assert!(!can_move_to(true, false, free, &probe, Some(&grid)));
+        assert!(can_move_to(true, true, blocked, &probe, None));
+    }
 
     fn with_hero() -> (World, u32, u32) {
         let mut w = World::default();

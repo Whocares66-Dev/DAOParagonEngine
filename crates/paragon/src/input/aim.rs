@@ -54,12 +54,16 @@
 //! creature, by its position and its size (apr_base `PerSpace`, its slot 39). A circle takes what its disc meets on the
 //! ground (0x004EB340); a cone what is within its length and between its two edges, or meets either edge (0x004EB3B0).
 //!
-//! INFERRED (#169): input 0x2F `ForceSelfTarget` taken as never held (no key found bound to it); `g_selectedTarget`
-//! taken as none (Paragon has no target-cycling keys); BeginTargeting's option test (ClientOptions +0x614, which shows
+//! Input 0x2F `ForceSelfTarget` is `Input::IsDown` (0x00892340) at the order (0x00711B50): bound to Alt alone (tables.rs's
+//! registration of 0x10400000, read in the exe's table), so Alt held with a self bit in `TargetType` uses the ability on the
+//! caster (`perform_ability`'s `force_self`).
+//!
+//! Open on #169: `g_selectedTarget` taken as none (Paragon has no target-cycling keys); BeginTargeting's option test (ClientOptions +0x614, which shows
 //! "Target Required" instead) taken as off; 0x0071A1A0's answer taken as the creature's switched-on modes
 //! (`creature.modal`); +0x4E8 as hostile to the controlled creature and slot 0x1D0 as dead, as glow.rs takes them; the
 //! pick's point on an object taken as the object's position; 0x004EB240 taken as a segment meeting a circle; the cone's
-//! point brought within range along the 3-D line to the caster (0x00451A30 not read); the room's creature query taken as
+//! point brought within range along the 3-D line to the caster (0x00451A30 is `Vector3::Normalized`, read: the line's direction
+//! is that of the two points); the room's creature query taken as
 //! every creature of the area within the radius and 5 m; the explore context's `Pre_Selection` (0x4B) taken as not held
 //! while aiming, so the aim's own `_pressed` shapes show (cursor.rs).
 
@@ -237,7 +241,8 @@ pub fn valid_target(w: &paragon_core::World, id: u32, target_type: i32) -> bool 
 
 /// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): used at once on whatever the row allows,
 /// or the aim begun. `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
-/// conjuring (scripting/abilities.rs `conjuring_of`), for CanUseAbility.
+/// conjuring (scripting/abilities.rs `conjuring_of`), for CanUseAbility; `force_self` whether input 0x2F `ForceSelfTarget` is
+/// held now (`Input::IsDown`, 0x00711B50).
 #[allow(clippy::too_many_arguments)]
 pub fn perform_ability(
     world: &mut ScriptWorld,
@@ -249,6 +254,7 @@ pub fn perform_ability(
     caster: u32,
     item: u32,
     conjuring: Option<i32>,
+    force_self: bool,
 ) {
     let row = |column: &str| number(install, ABILITIES, ability, column).map_or(0, |n| n as i32);
     let target_type = row("TargetType");
@@ -269,7 +275,7 @@ pub fn perform_ability(
     }
     let w = &world.0;
     let mode_on = w.get(caster).is_some_and(|o| o.creature.modal.contains(&ability));
-    let on_caster = target_type == TARGET_SELF || (row("UseType") == USE_MODE && mode_on);
+    let on_caster = on_caster(target_type, force_self, row("UseType") == USE_MODE && mode_on);
     let auto = (row("AutoTarget") != 0)
         .then(|| {
             w.get(caster)
@@ -289,6 +295,12 @@ pub fn perform_ability(
     } else {
         begin_targeting(install, targeting, ability, caster, item, target_type);
     }
+}
+
+/// Whether the order is for the caster itself (0x00711B50): the ability's `TargetType` is the self bit alone, or
+/// `ForceSelfTarget` is held and the self bit is among them, or it is a mode the caster has on.
+fn on_caster(target_type: i32, force_self: bool, mode_on: bool) -> bool {
+    target_type == TARGET_SELF || (force_self && target_type & TARGET_SELF != 0) || mode_on
 }
 
 /// `BeginTargeting` (0x0070BA30) and the shape and area the order then sets (0x00711E0D, `UpdateAim`'s numbers).
@@ -547,11 +559,12 @@ fn end_checks(
     let left = std::mem::replace(&mut targeting.was_running, running) && !running;
     let Some(aim) = targeting.aim.as_ref() else { return };
     let data = InstallData::new(&install.0, talks.as_deref());
-    // A script's has no ability to lose its caster's use of (INFERRED: 0x00711E80's test is of the ability, which is 0 there).
+    // `CheckTargeting` (0x00711E80) does nothing for an aim with no ability (a script's: `g_abilityTargeting_ability` 0), and
+    // else ends it when the controlled creature is not its caster or the caster's `CanUseAbility(ability, 0, 0)` is false.
     let ends = left
         || !(running || mode == paragon_core::GameMode::Gui)
         || (running
-            && aim.script.is_none()
+            && aim.ability != 0
             && (paragon_core::controlled(w) != aim.caster
                 || w.get(aim.caster).is_none()
                 || paragon_core::usable(w, Some(&data), aim.caster, aim.ability).is_err()));
@@ -861,6 +874,17 @@ pub fn cursor_name(
 
 #[cfg(test)]
 mod tests {
+    /// 0x00711B50: the self bit alone is the caster; ForceSelfTarget held takes any target type with the self bit (here
+    /// self and friendly, 0x03) to the caster, and does nothing for one without it (hostile, 0x04); a mode on is the caster's.
+    #[test]
+    fn force_self_target_takes_an_ability_with_the_self_bit_to_the_caster() {
+        assert!(super::on_caster(0x01, false, false));
+        assert!(!super::on_caster(0x03, false, false));
+        assert!(super::on_caster(0x03, true, false));
+        assert!(!super::on_caster(0x04, true, false));
+        assert!(super::on_caster(0x04, false, true));
+    }
+
     use super::*;
 
     /// A disc meets a circle across the ground (0x004EB340): the sum of the radii.

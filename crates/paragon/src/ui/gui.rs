@@ -1339,7 +1339,8 @@ fn refresh_tree(
                 1 => (0.0, value(2), value(4)),
                 3 => (value(3), 0.0, value(4)),
                 2 => (0.0, 0.0, 0.0),
-                // The rows not read yet (no script has asked for a property): the getters' own answers.
+                // A property with no row in properties.gda (the rows are read at the world's start, as
+                // `CreatureProperties::LoadDefinitions` 0x007964F0 reads them): the getters' own answers.
                 _ => (value(3), value(2), value(4)),
             };
             attributes.insert(p, (current, total));
@@ -1937,8 +1938,8 @@ impl Host for Hook {
                 Some(ExternalValue::Number(value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)).into())
             }
             // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName` 0x0047A610:
-            // the name exact, its record's +0x10C; a name not listed is false). Paragon's list is the script world's; the
-            // profile's own unlocks are not read (see `specialisation_open`).
+            // the name exact, its record's +0x10C; a name not listed is false). Paragon's list is the script world's, which
+            // starts from the player's profile (scripting.rs `seed_achievements`; see `specialisation_open`).
             "HasAchievement" => {
                 let has = self.tree.lock().unwrap().achievements.contains(args);
                 Some(ExternalValue::Bool(has).into())
@@ -3914,7 +3915,8 @@ fn screen_message(
                 run_chargen(world, install, cache, talks, creature, 24, vec![]);
             }
         }
-        // `GoToItem <item>` (handler 0x00606A70): the Inventory full screen; the item is not read.
+        // `GoToItem <item>` (handler 0x00606A70): the Inventory full screen: the handler (decompiled) builds `SetFullScreenGUIMessage "Inventory"` and sends it, and reads nothing
+        // of the message, the item included.
         "GoToItem" => return screen_message("SetFullScreenGUI Inventory", tree, world, install, cache, talks),
         // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
         // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60, `screen_pause`).
@@ -4891,6 +4893,7 @@ fn actions(
     mut job: ResMut<crate::ui::saves::SaveJob>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut logged: Local<std::collections::HashSet<String>>,
+    inputs: Res<crate::input::Inputs>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     let was_finished = tree.0.lock().unwrap().finished;
@@ -4937,6 +4940,7 @@ fn actions(
                 caster,
                 item,
                 conjuring,
+                inputs.down(crate::input::NumberedInput::ForceSelfTarget),
             );
             // `GameModeGUI::PerformAbility` (0x00718110): in the GUI mode the order goes to the base mode, and where that then
             // aims (`IsInTargetingMode`, the slot it is asked by, 0x64: INFERRED), the screen's selected character is selected

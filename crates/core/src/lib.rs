@@ -233,6 +233,7 @@ pub use world::area_index;
 // The game modes' enter, leave and load rules (GameModes triage, second pass): the app's mode hosts call them.
 pub use interface::mode_effects;
 
+pub use combat::{HEALTH, MANA_STAMINA};
 pub use world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
 pub use world::creature::{
     DEFAULT_SOUND_SET, DrawnHand, Recheck, SOUND_SET, TEMPLATE_DRAWN, WEAPON_RECORD, equip_animation_event, hand_drawn,
@@ -256,10 +257,11 @@ pub use world::placement::{Contact, Controller, Disc, Placed, RAY_LIFT, SafeProb
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
 pub use world::properties::{
-    health_of, party_properties_saved, property, property_ids, property_kind, regenerate, regeneration_of,
-    restore_dead, restore_party_property, restore_passives, restore_property, restore_regeneration, saved_modifier,
-    update_can_level_up,
+    health_of, load_property_rows, party_properties_saved, property, property_ids, property_kind, regenerate,
+    regeneration_of, restore_dead, restore_party_property, restore_passives, restore_property, restore_regeneration,
+    saved_modifier, update_can_level_up,
 };
+pub use world::properties::{property_current, property_total};
 pub use world::rooms as room_rules;
 pub use world::rooms::RoomMask;
 pub use world::transition;

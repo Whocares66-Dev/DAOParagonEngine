@@ -17,6 +17,11 @@ use std::sync::Arc;
 
 pub struct GameSoundPlugin(pub PathBuf);
 
+/// The manager's settings (`sound_settings.gda`, `Settings::Load` 0x005B5F20), read once the install is open.
+fn read_sound_settings(install: Res<crate::world::level::Install>, mut mixer: ResMut<Mixer>) {
+    mixer.settings = crate::audio::mixer::SoundSettings::read(&install.0);
+}
+
 impl Plugin for GameSoundPlugin {
     fn build(&self, app: &mut App) {
         let mixer = Mixer::new(Arc::new(SoundBank::new(&self.0)));
@@ -25,6 +30,7 @@ impl Plugin for GameSoundPlugin {
             .add_message::<crate::audio::creature_sound::ClipSound>()
             .init_resource::<Started>()
             .init_resource::<InterfaceSounds>()
+            .add_systems(Startup, read_sound_settings)
             .add_plugins(MixerPlugin);
         if off {
             info!("sound: PARAGON_SOUND=off");
@@ -403,7 +409,7 @@ fn script_requests(
                     .iter()
                     .filter(|s| matches!(s.0, crate::audio::VoiceSlot::Bark(_)))
                     .count();
-                if live + mixer.ambient_vo >= crate::audio::mixer::AMBIENT_VO_LIMIT {
+                if mixer.ambient_vo_full(live) {
                     continue;
                 }
                 let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
