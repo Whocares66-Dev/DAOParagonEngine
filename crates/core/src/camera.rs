@@ -159,14 +159,32 @@ pub fn orbit_direction(yaw: f32, pitch: f32) -> [f32; 3] {
     [pitch.sin() * yaw.cos(), pitch.sin() * yaw.sin(), pitch.cos()]
 }
 
-/// The orbit's lag over the frame (at most the manager's 0.15 s) in substeps of at most 15 ms: v += (60 rate - 20 v) h, then
+/// The double the frame's substep length is compared with and taken off by (0x00B10818: `CameraRig::Update` 0x006C4CDB).
+const SUBSTEP_DOUBLE: f64 = 0.015;
+
+/// The lengths of the substeps `CameraRig::Update` (0x006C4C60) cuts a frame of `dt` seconds (already at most the manager's step)
+/// into: 1 + trunc(dt / 0.015) of them (0x006C4CB2: `1 - ftol(dt / -0.015)`, the double at 0x00B10820), each the time left if that
+/// is under 0.015 (0x006C4CDB), else the float 0.015 (0x00B107E8), the time left falling by 0.015 after each (0x006C4DE0). On a
+/// whole multiple of 0.015 the last one is of no length. Every record's updater (blends, orbit) is given the same lengths.
+pub fn substeps(dt: f32) -> impl Iterator<Item = f32> {
+    let count = 1 - (f64::from(dt) / -SUBSTEP_DOUBLE) as i32;
+    let mut left = dt;
+    (0..count.max(0)).map(move |_| {
+        let step = if f64::from(left) < SUBSTEP_DOUBLE {
+            left
+        } else {
+            SUBSTEP
+        };
+        left = (f64::from(left) - SUBSTEP_DOUBLE) as f32;
+        step
+    })
+}
+
+/// The orbit's lag over the frame (at most the manager's 0.15 s) in the frame's [`substeps`]: v += (60 rate - 20 v) h, then
 /// the angle by v h; the angle's change back.
 pub fn lag(speed: &mut f32, rate: f32, dt: f32) -> f32 {
-    let dt = dt.min(MANAGER_STEP);
-    let steps = (dt / SUBSTEP).ceil().max(1.0);
-    let h = dt / steps;
     let mut moved = 0.0;
-    for _ in 0..steps as u32 {
+    for h in substeps(dt.min(MANAGER_STEP)) {
         *speed += (ORBIT_GAIN * rate - ORBIT_DAMP * *speed) * h;
         moved += *speed * h;
     }
@@ -219,12 +237,9 @@ pub fn wheel_notch(notch: f32, zoom_in_held: bool) -> f32 {
 }
 
 /// The scene's zoom eased toward the setting over the frame (the orbit, 0x006C2DB5-0x006C2E9A: at most the manager's 0.15 s,
-/// in substeps of at most 15 ms): spd = min(spd + 20 |d| h, 2), s by min(spd h, |d|). On the -1 to 1 scale: s = (z + 1) / 2.
+/// in the frame's [`substeps`]): spd = min(spd + 20 |d| h, 2), s by min(spd h, |d|). On the -1 to 1 scale: s = (z + 1) / 2.
 pub fn ease_zoom(zoom: &mut f32, speed: &mut f32, goal: f32, dt: f32) {
-    let dt = dt.min(MANAGER_STEP);
-    let steps = (dt / SUBSTEP).ceil().max(1.0);
-    let h = dt / steps;
-    for _ in 0..steps as u32 {
+    for h in substeps(dt.min(MANAGER_STEP)) {
         let d = (goal - *zoom) / 2.0;
         if d.abs() < 1e-6 {
             *zoom = goal;
@@ -1225,8 +1240,10 @@ impl CameraShake {
 
     /// `CameraRigShake::Update` (0x006C2440): while the time is short of the length, the offset is `sin(f_x p) a_x (1 - p)` and
     /// `cos(f_y p) a_y (1 - p)` for the progress `p`, so it dies away; at the end the time is set to the length and the offset
-    /// to zero. After the end nothing changes.
+    /// to zero. After the end nothing changes. It is given the frame's time as `CameraRig::Update` (0x006C4C60) does, at most the
+    /// manager's step (0x006C4C82: the cap that update takes at its start, 0x00C038F4; the shake is stepped last, 0x006C4E90), so a long frame does not run it faster.
     pub fn update(&mut self, dt: f32) {
+        let dt = dt.min(MANAGER_STEP);
         if !self.running() {
             return;
         }

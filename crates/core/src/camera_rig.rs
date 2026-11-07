@@ -17,6 +17,7 @@
 //! camera's field of view (`UpdateFieldOfView` 0x0076F120) and the free camera passes 0 seconds, so the camera is set at once;
 //! the timed ones are the paperdoll's (`GUIPaperdoll` 0x007B2430, 0x007B38A0, 0x007B4BB0).
 
+use crate::angle::{elevation, normalized, to_angle};
 use crate::animation::quat::Quat;
 
 /// The sine ease's table size less one: the table has 1001 entries (0x00AF16A8).
@@ -24,10 +25,20 @@ const TABLE_STEPS: usize = 1000;
 
 /// `Math::SineEaseLookup` (0x004EDF40): the table entry at `trunc(t x 1000)`, clamped to 0..=1000 (a negative t is entry 0,
 /// above 1 is entry 1000). The exe's table is 1001 floats of (1 - cos(pi i / 1000)) / 2, computed here rather than copied: it
-/// agrees with the exe's to 3e-8 (21 of the 1001 differ in the last bit; the table is baked in the exe's .rdata by a
-/// computation not identified, `get_data_at` 0x00AF16A8 read against the closed form).
+/// agrees with the exe's to 3e-8 at most (read from 0x00AF16A8: 21 of the 1001 differ in the last bit or, near 0, by up to 31
+/// ulps of a value under 1e-4; no float formula was found that gives the table's bits). That is 3e-8 of a blend's way, no
+/// picture, script or state shows it, so the closed form stands. The float to int conversion is the exe's (0x004EDF4E
+/// `CVTTSS2SI`): a NaN or a value past the int range is the indefinite 0x80000000, a negative index, which is entry 0
+/// (0x004EDF59).
 pub fn sine_ease_lookup(t: f32) -> f32 {
-    let index = ((t * 1000.0) as i64).clamp(0, TABLE_STEPS as i64) as usize;
+    // The double 1000 at 0x00AEBC00.
+    let scaled = t * 1000.0;
+    let converted = if scaled.is_nan() || !(-2_147_483_648.0..2_147_483_648.0).contains(&scaled) {
+        i32::MIN
+    } else {
+        scaled as i32
+    };
+    let index = converted.clamp(0, TABLE_STEPS as i32) as usize;
     (1.0 - (std::f64::consts::PI * index as f64 / TABLE_STEPS as f64).cos()) as f32 * 0.5
 }
 
@@ -135,8 +146,9 @@ impl Default for Rig {
     }
 }
 
+/// `Vector3::Lerp` (0x006C2663): (1 - t) a + t b in floats, each lane.
 fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
-    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+    std::array::from_fn(|i| (1.0 - t) * a[i] + t * b[i])
 }
 
 impl Rig {
@@ -288,29 +300,44 @@ impl Rig {
     /// that answer true (their blend is over) taken out of the list. The orbit, look-at and cutscene camera records are left
     /// to their own updaters, and the pull-in that moves the final place from the blended one is camera.rs's.
     pub fn update_blends(&mut self, dt: f32) {
-        use crate::camera::{MANAGER_STEP, SUBSTEP};
+        self.update(dt, &|_| None);
+    }
+
+    /// [`Self::update`] with the world's objects as the look-at finds them: `CameraRig::FindObject` (0x006C2850, called at
+    /// 0x006C3027 of `UpdateLookAt` 0x006C3010) takes `CClientExoApp::GetGameObjectById` (0x005D5840) and its virtual +0x18
+    /// (the object itself, none for the module, an area or the party: [`World::object`]), and the look-at reads that
+    /// object's place (+0x120, [`crate::world::Object::position`]; the fourth lane is not used by the aim).
+    pub fn update_in_world(&mut self, dt: f32, world: &crate::world::World) {
+        self.update(dt, &|id| {
+            world.object(id).map(|o| {
+                let [x, y, z] = o.position;
+                [x, y, z, 0.0]
+            })
+        });
+    }
+
+    /// [`Self::update_blends`] with the places of the objects a look-at can be on (`FindObject` 0x006C2850, the place at +0x120
+    /// of the object): `find` answers an object's place by its id, or none when it is not there.
+    pub fn update(&mut self, dt: f32, find: &dyn Fn(u32) -> Option<[f32; 4]>) {
+        use crate::camera::{MANAGER_STEP, substeps};
         let dt = dt.min(MANAGER_STEP);
         self.blended = self.place;
-        let mut left = dt;
-        let steps = (dt / SUBSTEP).ceil().max(1.0) as usize;
-        for _ in 0..steps {
-            let step = left.min(SUBSTEP);
+        for step in substeps(dt) {
             let mut index = 0;
             while index < self.behaviours.len() {
-                if self.step_blend(index, step) {
+                if self.step_blend(index, step, find) {
                     self.behaviours.remove(index);
                 } else {
                     index += 1;
                 }
             }
-            left -= SUBSTEP;
         }
         // Where no pull-in works the final place is the blended one (0x006C4E1F: + the pull-in's distance along a direction).
         self.place = self.blended;
     }
 
     /// One record's step: whether it is over.
-    fn step_blend(&mut self, index: usize, dt: f32) -> bool {
+    fn step_blend(&mut self, index: usize, dt: f32, find: &dyn Fn(u32) -> Option<[f32; 4]>) -> bool {
         let mut b = self.behaviours[index];
         let over = match &mut b.data {
             Data::Position {
@@ -374,7 +401,17 @@ impl Rig {
                     true
                 }
             }
-            Data::Other | Data::LookAt(_) => false,
+            Data::LookAt(look) => {
+                // 0x006C3010 (the step's length unused): the unit direction from the rig's blended place to the object's
+                // place (else the record's focus) plus the offset, (1, 0, 0) when it is of no length (`normalized`), turns the
+                // rig: yaw its bearing, pitch its elevation, no roll, the quaternion normalized (0x006C309E). Never over.
+                let at = find(look.object).unwrap_or(look.focus);
+                let aim: [f32; 3] = std::array::from_fn(|i| at[i] + look.offset[i] - self.blended[i]);
+                let unit = normalized(aim);
+                self.orientation = Quat::from_yaw_pitch_roll(to_angle(unit), elevation(unit), 0.0).normalize();
+                false
+            }
+            Data::Other => false,
         };
         self.behaviours[index] = b;
         over
