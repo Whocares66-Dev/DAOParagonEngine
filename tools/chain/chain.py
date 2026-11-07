@@ -248,11 +248,12 @@ def is_code_line(line):
 
 # ---------------------------------------------------------------- the agent
 
-PROMPT = """You audit ONE function of Dragon Age: Origins' exe (DAOrigins.exe, GOG 1.05) against Paragon, its Rust port.
-You are one of {readings} independent readers of this function; your answer is diffed against the other's, branch by
-branch, field by field, target by target and verdict, whatever the verdict ("equivalent" is read twice too).
-
-Function: {addr} {name}, {instructions} instructions, {ncallers} callers.
+# The fixed instructions go in the system prompt, byte-identical across every call of a run (the snapshot path is the
+# run's), so the prompt cache reads them instead of writing them per call; only the function's facts are the message.
+SYSTEM = """You audit ONE function of Dragon Age: Origins' exe (DAOrigins.exe, GOG 1.05) against Paragon, its Rust port.
+You are one of several independent readers of the function named in the message; your answer is diffed against the
+others', branch by branch, field by field, target by target and verdict, whatever the verdict ("equivalent" is read
+by every reader too).
 
 1. Read it whole: its decompile and disassembly are below. Trust the disassembly where they disagree (wrong calling
    conventions, swapped parameters, and unnamed offset_0xN fields 4 bytes short have all fooled readers before). Use
@@ -283,13 +284,17 @@ Function: {addr} {name}, {instructions} instructions, {ncallers} callers.
    the script will audit a function first and ask you again with its audit, or attach the data. "Did not read" is not
    an inference; read it.
 
+DAOLib's notes ({daolib}) may help but have been wrong; the exe is the authority. Look names up with
+`python {addrlib} lookup <addr|name>` if you need them.
+
+Answer with the JSON object only."""
+
+PROMPT = """Function: {addr} {name}, {instructions} instructions, {ncallers} callers; {readings} readers.
+
 The ledger's row for this function (dev/exe_ledger.csv, dev/ledger_notes.csv): {ledger}
 
 Called from (Ghidra's callers): {callers}
 Reached in this chain from: {via}
-
-DAOLib's notes ({daolib}) may help but have been wrong; the exe is the authority. Look names up with
-`python {addrlib} lookup <addr|name>` if you need them.
 
 The snapshot's lines citing this function (by address, then by name):
 {candidates}
@@ -352,19 +357,22 @@ def build_prompt(addr, facts, info, retry_text):
     if info.get("context"):
         context = ("\nThe functions your earlier reading inferred about have now been audited; their audits are here. "
                    "Replace each inference with what they show:\n" + json.dumps(info["context"], indent=1)[:40000] + "\n")
-    return PROMPT.format(
+    system = SYSTEM.format(snap=info["snap"], daolib=DAOLIB_DEV, addrlib=ADDRLIB)
+    return system, PROMPT.format(
         readings=info["readings"], addr=addr, name=facts["name"], instructions=facts["instructions"],
         ncallers=len(facts["callers"]), snap=info["snap"], ledger=json.dumps(info["ledger"]) if info["ledger"] else "(no row)",
         callers=", ".join("%s %s" % (c["address"], c["name"]) for c in facts["callers"][:30]) or "(none in Ghidra)",
         via="; ".join("%s %s when %s" % (v["parent"], v.get("parent_name") or "", v.get("when") or "?") for v in info["via"]) or "(a root)",
-        daolib=DAOLIB_DEV, addrlib=ADDRLIB, candidates="\n".join(info["candidates"]) or "(no line cites it)",
+        candidates="\n".join(info["candidates"]) or "(no line cites it)",
         branches=branches, audited=audited, trivial=trivial, library=library, indirect="\n".join(indirect) or "(none)",
         context=context, dcut=note(facts["decompile"]), acut=note(facts["disassembly"]),
         decompile=cut(facts["decompile"]), disassembly=cut(facts["disassembly"]), retry=retry_text)
 
 
-def ask(prompt, snap, model, max_turns):
+def ask(prompt, snap, model, max_turns, addr=None):
+    system, prompt = prompt
     cmd = ["claude", "-p", "--output-format", "json", "--model", model, "--max-turns", str(max_turns),
+           "--append-system-prompt", system,
            "--json-schema", open(SCHEMA, encoding="utf-8").read(),
            "--mcp-config", MCP, "--strict-mcp-config",
            "--allowedTools", "mcp__ghidra-dao__get_code", "mcp__ghidra-dao__get_task_status",
@@ -372,7 +380,9 @@ def ask(prompt, snap, model, max_turns):
            "mcp__ghidra-dao__search_functions_by_name", "Read", "Grep", "Glob",
            "Bash(python " + ADDRLIB.replace("\\", "/") + ":*)",
            "--add-dir", snap, DAOLIB_DEV]
-    p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=3600)
+    home = os.path.join(CACHE, "agent-cwd")  # empty: no project instructions, memory or git status in the prompt
+    os.makedirs(home, exist_ok=True)
+    p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=3600, cwd=home)
     if p.returncode != 0:
         raise RuntimeError("claude exit %d: %s" % (p.returncode, (p.stderr or p.stdout)[-2000:]))
     out = json.loads(p.stdout)
@@ -380,7 +390,7 @@ def ask(prompt, snap, model, max_turns):
     if isinstance(result, str):
         result = json.loads(result)
     with open(os.path.join(CACHE, "usage.jsonl"), "a", encoding="utf-8") as f:  # where the money goes, per call
-        f.write(json.dumps({"t": time.time(), "model": model, "prompt_chars": len(prompt), "turns": out.get("num_turns"),
+        f.write(json.dumps({"t": time.time(), "addr": addr, "model": model, "prompt_chars": len(prompt), "system_chars": len(system), "turns": out.get("num_turns"),
                             "usage": out.get("usage"), "cost": out.get("total_cost_usd")}) + chr(10))
     return result, float(out.get("total_cost_usd") or 0)
 
@@ -622,7 +632,7 @@ def reading(addr, facts, info, opts, start_text=""):
     attempt = 0
     for attempt in range(opts["retries"] + 1):
         try:
-            answer, c = ask(build_prompt(addr, facts, info, retry_text), info["snap"], info["model"], opts["max_turns"])
+            answer, c = ask(build_prompt(addr, facts, info, retry_text), info["snap"], info["model"], opts["max_turns"], addr)
             cost += c
             errors, derived = check(addr, facts, answer, info, dumped)
         except Exception as e:  # a crash is an error to retry, not a pass
@@ -1135,6 +1145,33 @@ def blocked_by(nodes):
             out.setdefault(x, []).append(k)
             todo += [y["parent"] for y in nodes[x].get("via") or []]
     return out
+
+
+def cmd_usage(a):
+    """usage.jsonl summarised: per call the turns, the input split into fresh, cache-written and cache-read, the output."""
+    rows = []
+    with open(os.path.join(CACHE, "usage.jsonl"), encoding="utf-8") as f:
+        for line in f:
+            r = json.loads(line)
+            if r.get("t", 0) >= time.time() - a.hours * 3600:
+                rows.append(r)
+    if not rows:
+        return print("no calls in the last %g hours" % a.hours)
+    tot = {k: sum((r.get("usage") or {}).get(k) or 0 for r in rows) for k in
+           ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")}
+    inp = tot["input_tokens"] + tot["cache_creation_input_tokens"] + tot["cache_read_input_tokens"]
+    turns = [r.get("turns") or 0 for r in rows]
+    cost = sum(r.get("cost") or 0 for r in rows)
+    print("%d calls, $%.2f ($%.2f per call), %.1f turns per call (max %d)" % (len(rows), cost, cost / len(rows),
+                                                                             sum(turns) / len(rows), max(turns)))
+    print("input %d tokens: fresh %.0f%%, cache written %.0f%%, cache read %.0f%%; output %d tokens" % (
+        inp, 100.0 * tot["input_tokens"] / (inp or 1), 100.0 * tot["cache_creation_input_tokens"] / (inp or 1),
+        100.0 * tot["cache_read_input_tokens"] / (inp or 1), tot["output_tokens"]))
+    for r in sorted(rows, key=lambda r: -(r.get("cost") or 0))[:a.top]:
+        u = r.get("usage") or {}
+        print("  $%.2f %s %s turns %s, prompt %d chars, written %s read %s out %s" % (
+            r.get("cost") or 0, r.get("addr"), r.get("model"), r.get("turns"), r.get("prompt_chars", 0),
+            u.get("cache_creation_input_tokens"), u.get("cache_read_input_tokens"), u.get("output_tokens")))
 
 
 def cmd_report(a):
@@ -1671,6 +1708,9 @@ def main():
     da = sp.add_parser("diffaudit")
     da.add_argument("run")
     da.add_argument("audit", help="a hand audit's markdown: its difference tables cite exe addresses (0x00XXXXXX)")
+    u = sp.add_parser("usage")
+    u.add_argument("--hours", type=float, default=24)
+    u.add_argument("--top", type=int, default=10)
     v = sp.add_parser("verify")
     v.add_argument("run")
     v.add_argument("patch")
@@ -1679,7 +1719,7 @@ def main():
     v.add_argument("--no-tests", action="store_true")
     a = ap.parse_args()
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
-     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit}[a.cmd](a)
+     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage}[a.cmd](a)
 
 
 if __name__ == "__main__":
