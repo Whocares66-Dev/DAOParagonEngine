@@ -69,6 +69,7 @@ pub(crate) fn effect_sounds(
             at,
             true,
             effect.phase == DURATION,
+            false,
             &[],
             what,
         );

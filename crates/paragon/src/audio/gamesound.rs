@@ -116,6 +116,7 @@ fn interface_sounds(
                     listener.at,
                     false,
                     true,
+                    false,
                     &[],
                     "interface",
                 );
@@ -145,6 +146,7 @@ fn interface_sounds(
             listener.at,
             false,
             true,
+            false,
             &[],
             "interface",
         );
@@ -263,9 +265,9 @@ struct CutsceneVoices(Vec<(VoiceId, bool)>);
 /// A cutscene's sound actions (cutscene.rs, ACSP): the event played as the cut started it (0x005BAC80 with the
 /// cutscene's scale 1), 3-D at its actor where the event is 3-D, its `#music:` order given to the music (the cuts'
 /// switch events, `music/cutscene/arl220_connor_intro_swt`, have no sound of their own), played out to its end; a loop
-/// is let go with its cut (inferred: what 0x005BAF30's pin does to a looping event was not read). Not
-/// done: the action's curves on the event's parameters, the `cutscene` parameter at 1, `sound_settings` row 14's
-/// widening of the custom rolloff (x1.8), and pausing with the cut (0x007CD2F0).
+/// is let go with its cut (what 0x005BAF30's pin does to a looping event is unread). The start's cutscene
+/// block is the event's (`start_event`: the `cutscene` parameter at 1 and `sound_settings` row 14's widening of the custom
+/// rolloff, 0x005BAC80). Not done: the action's curves on the event's parameters, and pausing with the cut (0x007CD2F0).
 fn cutscene_sounds(
     mut asked: MessageReader<crate::conversation::cutscene::CutsceneSound>,
     mut mixer: ResMut<Mixer>,
@@ -305,6 +307,7 @@ fn cutscene_sounds(
                     path,
                     at,
                     at != listener.at,
+                    true,
                     true,
                     &[],
                     "cutscene",
@@ -369,12 +372,16 @@ fn script_requests(
                         max,
                         envelope: part.distance_envelope().cloned(),
                         occludable: crate::audio::occlusion::occludable_category(&spec.category),
+                        scale: 1.0,
+                        custom_rolloff: e.event().mode & 0x0400_0000 != 0,
+                        relative: e.event().mode & 0x0004_0000 != 0,
                     });
                     let id = mixer.play(spec);
                     started.0.push((event.clone(), id));
                     ids.push(id);
                 }
                 ducking.push(&ids, &e);
+                mixer.start_pauses(&ids, &e);
             }
             SoundRequest::Stop { event } => stop_started(&mut mixer, &started, &event),
             SoundRequest::MusicIntensity(n) => {

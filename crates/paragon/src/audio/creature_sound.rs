@@ -231,11 +231,13 @@ pub fn play_event(
     values: &[(&str, f32)],
     what: &str,
 ) {
-    start_event(mixer, listener, path, at, attenuated, false, values, what);
+    start_event(mixer, listener, path, at, attenuated, false, false, values, what);
 }
 
 /// [`play_event`] for an event that is kept: its looping parts loop (an effect's duration sound)
-/// until the caller stops the voices returned.
+/// until the caller stops the voices returned. `cutscene_scale` is `SoundEventInstance::Start`'s second argument (0x005BAC80):
+/// asked, a sound started in a conversation or a cutscene has its custom rolloff widened and its `cutscene` parameter at 1
+/// ([`paragon_core::audio::cutscene_start`]).
 #[allow(clippy::too_many_arguments)]
 pub fn start_event(
     mixer: &mut Mixer,
@@ -244,6 +246,7 @@ pub fn start_event(
     at: Vec3,
     attenuated: bool,
     keep: bool,
+    cutscene_scale: bool,
     values: &[(&str, f32)],
     what: &str,
 ) -> Vec<VoiceId> {
@@ -266,13 +269,24 @@ pub fn start_event(
     // event's own curve out to its farthest distance, any other kind (log, linear) by the usual law
     // from the nearest, which fades but does not end (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
     let attenuated = attenuated && event.event().mode & 0x10 != 0;
-    let max = if event.event().mode & 0x0400_0000 != 0 {
+    let custom_rolloff = event.event().mode & 0x0400_0000 != 0;
+    let max = if custom_rolloff {
         event.event().max_distance
     } else {
         f32::MAX
     };
+    // The start's cutscene block (0x005BAD48..0x005BADF9), on the category as the event names it.
+    let block = paragon_core::audio::cutscene_start(
+        cutscene_scale,
+        mixer.mode,
+        &event.event().category,
+        1.0,
+        mixer.settings.conversation_scale,
+    );
+    let scale = block.and_then(|b| b.scale).unwrap_or(1.0);
+    let reach = if custom_rolloff { max * scale } else { max };
     let distance = if listener.placed { at.distance(listener.at) } else { 0.0 };
-    if attenuated && distance > max.max(1.0) {
+    if attenuated && distance > reach.max(1.0) {
         debug!(
             "sound: {what} {path} out of earshot ({:.0} m, event reaches {max:.0} m)",
             at.distance(listener.at)
@@ -283,6 +297,9 @@ pub fn start_event(
     // layers of a weapon's swish fade in over it.
     let mut values = values.to_vec();
     values.push(("(distance)", distance));
+    if block.is_some_and(|b| b.cutscene_parameter) {
+        values.push(("cutscene", 1.0));
+    }
     let mut started = Vec::new();
     for part in parts(&event, &values) {
         let Some(i) = part.pick(None) else { continue };
@@ -290,7 +307,10 @@ pub fn start_event(
         let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
         spec.category = event.event().category.to_ascii_lowercase();
-        spec.fade_out = (event.event().fade_out_ms as f32 / 1000.0).max(crate::audio::mixer::MIN_FADE_OUT);
+        // The fade-out property is in ms (`Load` 0x005BAB36 raises it to at least 34).
+        spec.fade_out = std::time::Duration::from_millis(u64::from(event.event().fade_out_ms))
+            .as_secs_f32()
+            .max(crate::audio::mixer::MIN_FADE_OUT);
         spec.looping = keep && part.repeat == crate::audio::soundbank::Repeat::Loop;
         spec.spatial = attenuated.then(|| Spatial {
             at,
@@ -298,11 +318,67 @@ pub fn start_event(
             max,
             envelope: part.distance_envelope().cloned(),
             occludable: crate::audio::occlusion::occludable_category(&spec.category),
+            scale,
+            custom_rolloff,
+            relative: event.event().mode & HEAD_RELATIVE != 0,
         });
         started.push(mixer.play(spec));
     }
+    mixer.start_pauses(&started, &event);
     started
 }
+
+/// The metres above a speaker's position that its voice's emitter sits (`PlayVO` 0x00A5DA60 places it at the object's position
+/// plus (0, 0, 1.8), the double at 0x00AFEBA0, again whenever the position changes: 0x00A5CD50, 0x00A5CDF0).
+pub const VOICE_EMITTER_HEIGHT: f32 = 1.8;
+
+/// A line's voice as `PlayVO` plays it (0x00A5DA60): the voice event `path` (`<bank>/VO/<strref>_m`) through the mixer, at
+/// `at` when the event is 3-D (VOconversation and VOambient: mode 0x04080010; VOnarration, 0x00180008, is 2-D), with the
+/// event's own volume, category, fade-out and rolloff. The start passes no cutscene scale (0x00A5DCFB: 0), and nothing refuses
+/// a voice for its distance: the line is timed by its clip. None where there is no such event, or the mixer is off.
+pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3) -> Option<Vec<VoiceId>> {
+    if mixer.off {
+        return None;
+    }
+    let event = mixer.bank.event(path)?;
+    let mode = event.event().mode;
+    let custom_rolloff = mode & 0x0400_0000 != 0;
+    let spatial = mode & 0x10 != 0;
+    let distance = if listener.placed { at.distance(listener.at) } else { 0.0 };
+    let mut started = Vec::new();
+    for part in parts(&event, &[("(distance)", distance)]) {
+        let Some(i) = part.pick(None) else { continue };
+        let (wave, _, file) = &part.entries[i];
+        let mut spec = VoiceSpec::new(format!("voice {path} [{file}]"), wave.clone(), part.gain);
+        spec.pitch = part.pitch;
+        spec.category = event.event().category.to_ascii_lowercase();
+        // The fade-out property is in ms (`Load` 0x005BAB36 raises it to at least 34).
+        spec.fade_out = std::time::Duration::from_millis(u64::from(event.event().fade_out_ms))
+            .as_secs_f32()
+            .max(crate::audio::mixer::MIN_FADE_OUT);
+        spec.spatial = spatial.then(|| Spatial {
+            at,
+            min: event.event().min_distance.max(1.0),
+            max: if custom_rolloff {
+                event.event().max_distance
+            } else {
+                f32::MAX
+            },
+            envelope: part.distance_envelope().cloned(),
+            occludable: crate::audio::occlusion::occludable_category(&spec.category),
+            scale: 1.0,
+            custom_rolloff,
+            relative: mode & HEAD_RELATIVE != 0,
+        });
+        started.push(mixer.play(spec));
+    }
+    mixer.start_pauses(&started, &event);
+    (!started.is_empty()).then_some(started)
+}
+
+/// `FMOD_3D_HEADRELATIVE`, in an event's mode (`GetEventProperties` 0x005BE8E0 tests property 19 for 0x40000): its position
+/// is an offset from the listener.
+const HEAD_RELATIVE: u32 = 0x0004_0000;
 
 /// Each creature's state for its sounds.
 #[derive(Default)]
@@ -549,7 +625,8 @@ fn clip_sounds(
         let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
         let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
             Some(p) => {
-                let voices = start_event(&mut mixer, &listener, &p, at, !controlled, false, values, what);
+                // 0x006B6290 passes the cutscene scale on (DAOLib dev/AUDIO.md, row 14's callers).
+                let voices = start_event(&mut mixer, &listener, &p, at, !controlled, false, true, values, what);
                 // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
                 // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters play
                 // (ids 14 and 17); that a sound started after the change keeps the volume is inferred.
@@ -726,7 +803,7 @@ fn projectile_sounds(
         match ev.phase {
             ProjectilePhase::Launched { from, to, seconds } => {
                 let voices = prj_text(ev.row, "SoundFlying").map_or_else(Vec::new, |path| {
-                    start_event(&mut mixer, &listener, &path, from, true, true, &[], "projectile")
+                    start_event(&mut mixer, &listener, &path, from, true, true, false, &[], "projectile")
                 });
                 flights.0.push(InFlight {
                     shooter: ev.shooter,

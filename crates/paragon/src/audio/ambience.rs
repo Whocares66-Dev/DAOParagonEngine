@@ -471,8 +471,13 @@ fn play_sounds(
                 max,
                 envelope: r.part.distance_envelope().cloned(),
                 occludable: o.sound.occludable,
+                scale: 1.0,
+                custom_rolloff: event.event().mode & 0x0400_0000 != 0,
+                relative: event.event().mode & 0x0004_0000 != 0,
             });
-            r.voice = Some(mixer.play(spec));
+            let voice = mixer.play(spec);
+            mixer.start_pauses(&[voice], &event);
+            r.voice = Some(voice);
             r.next_at = None;
         }
     }

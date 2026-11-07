@@ -332,6 +332,20 @@ pub struct Speaking(pub VoiceSlot);
 #[derive(Component, Clone, Debug)]
 pub struct SpokenClip(pub String);
 
+/// A voice played by the mixer as its event (`<bank>/VO/<strref>_m`), 3-D at its speaker where the event is: its voices, and
+/// the script object whose emitter it follows.
+#[derive(Component, Clone, Debug)]
+pub struct MixerVoice {
+    pub voices: Vec<crate::audio::mixer::VoiceId>,
+    pub speaker: Option<u32>,
+}
+
+/// The voice event of a clip, `<bank>/VO/<line>` for the clip `<bank>/<line>.wav`.
+fn voice_event_path(clip: &str) -> Option<String> {
+    let (bank, line) = clip.trim_end_matches(".wav").split_once('/')?;
+    Some(format!("{bank}/VO/{line}"))
+}
+
 pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
@@ -340,7 +354,15 @@ impl Plugin for SoundPlugin {
             .add_message::<Speak>()
             .add_message::<Hush>()
             .add_message::<CancelFadeOut>()
-            .add_systems(PostUpdate, (speak, hush_orphans));
+            .add_systems(
+                PostUpdate,
+                (
+                    speak,
+                    hush_orphans,
+                    follow_speakers.before(crate::audio::mixer::DriveSet),
+                    reap_mixer_voices.after(crate::audio::mixer::DriveSet),
+                ),
+            );
     }
 }
 
@@ -348,33 +370,49 @@ fn speak(
     mut commands: Commands,
     mut hushes: MessageReader<Hush>,
     mut speaks: MessageReader<Speak>,
-    playing: Query<(Entity, &Speaking)>,
+    playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
     mut encoded: ResMut<Assets<AudioSource>>,
     mut pcm: ResMut<Assets<Pcm>>,
     volumes: Option<Res<crate::audio::mixer::Volumes>>,
+    mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
+    listener: Option<Res<crate::audio::mixer::Listener>>,
+    speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
     time: Res<Time>,
     mut waiting: Local<Vec<(f32, Speak)>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");
     let dialog = volumes.map_or(1.0, |v| v.dialog);
     // The voices of each slot, those spawned this frame too (not yet in the query).
-    let mut voices: Vec<(VoiceSlot, Entity)> = playing.iter().map(|(e, s)| (s.0, e)).collect();
-    let stop = |slot: VoiceSlot, voices: &mut Vec<(VoiceSlot, Entity)>, commands: &mut Commands| {
-        voices.retain(|&(s, e)| {
-            if s == slot {
-                commands.entity(e).despawn();
+    let mut voices: Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)> = playing
+        .iter()
+        .map(|(e, s, m)| (s.0, e, m.map(|m| m.voices.clone()).unwrap_or_default()))
+        .collect();
+    // A voice stopped is stopped as its event is (`StopVO` 0x00A5D360 deletes the content, which stops the event by its own
+    // fade-out): the mixer's voices of it fade out, the others end with their entity.
+    let stop = |slot: VoiceSlot,
+                voices: &mut Vec<(VoiceSlot, Entity, Vec<crate::audio::mixer::VoiceId>)>,
+                commands: &mut Commands,
+                mixer: &mut Option<ResMut<crate::audio::mixer::Mixer>>| {
+        voices.retain(|(s, e, ids)| {
+            if *s == slot {
+                commands.entity(*e).despawn();
+                if let Some(mixer) = mixer.as_mut() {
+                    for &v in ids {
+                        mixer.stop_event(v);
+                    }
+                }
             }
-            s != slot
+            *s != slot
         });
     };
     for Hush(slot) in hushes.read() {
-        stop(*slot, &mut voices, &mut commands);
+        stop(*slot, &mut voices, &mut commands, &mut mixer);
         waiting.retain(|(_, w)| w.slot != *slot);
     }
     let now = time.elapsed_secs();
     let mut due = Vec::new();
     for s in speaks.read() {
-        stop(s.slot, &mut voices, &mut commands);
+        stop(s.slot, &mut voices, &mut commands, &mut mixer);
         waiting.retain(|(_, w)| w.slot != s.slot);
         if s.after > 0.0 {
             waiting.push((now + s.after, s.clone()));
@@ -385,6 +423,30 @@ fn speak(
     let heard = take_due(&mut waiting, now);
     for s in due.iter().chain(&heard) {
         debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
+        // The line's event, played by the mixer: 3-D at its speaker where the event is, with the event's volume and category.
+        // A line with no event of its name (the tone, a bank the projects lack) is played as a sound apart.
+        if let (Some(mixer), Some(listener), Some(path)) =
+            (mixer.as_mut(), listener.as_ref(), voice_event_path(&s.clip.name))
+        {
+            let at = s
+                .speaker
+                .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))
+                .map_or(listener.at, |(_, g)| {
+                    emitter_at(crate::audio::mixer::to_game(g.translation()))
+                });
+            if let Some(ids) = crate::audio::creature_sound::start_voice(mixer, listener, &path, at) {
+                let entity = commands.spawn((
+                    Speaking(s.slot),
+                    SpokenClip(s.clip.name.clone()),
+                    MixerVoice {
+                        voices: ids.clone(),
+                        speaker: s.speaker,
+                    },
+                ));
+                voices.push((s.slot, entity.id(), ids));
+                continue;
+            }
+        }
         let mut entity = commands.spawn((
             Speaking(s.slot),
             SpokenClip(s.clip.name.clone()),
@@ -400,7 +462,46 @@ fn speak(
                 entity.insert(AudioPlayer::<Pcm>(pcm.add(p.clone())));
             }
         }
-        voices.push((s.slot, entity.id()));
+        voices.push((s.slot, entity.id(), Vec::new()));
+    }
+}
+
+/// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05).
+fn emitter_at(position: Vec3) -> Vec3 {
+    position + Vec3::Z * crate::audio::creature_sound::VOICE_EMITTER_HEIGHT
+}
+
+/// The emitter follows its speaker: `AnimBase`'s position setters (0x00A5CD50, 0x00A5CDF0) store the object's position plus
+/// 1.8 in z into the emitter whenever it changes.
+fn follow_speakers(
+    voices: Query<&MixerVoice>,
+    speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
+    mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
+) {
+    let Some(mut mixer) = mixer else { return };
+    for voice in &voices {
+        let Some(object) = voice.speaker else { continue };
+        let Some((_, g)) = speakers.iter().find(|(so, _)| so.0 == object) else {
+            continue;
+        };
+        let at = emitter_at(crate::audio::mixer::to_game(g.translation()));
+        for &v in &voice.voices {
+            mixer.set_at(v, at);
+        }
+    }
+}
+
+/// A voice of the mixer that has ended ends its entity, as the sink's end does a voice of the other kind.
+fn reap_mixer_voices(
+    mut commands: Commands,
+    voices: Query<(Entity, &MixerVoice)>,
+    mixer: Option<Res<crate::audio::mixer::Mixer>>,
+) {
+    let Some(mixer) = mixer else { return };
+    for (e, v) in &voices {
+        if v.voices.iter().all(|id| !mixer.alive(*id)) {
+            commands.entity(e).despawn();
+        }
     }
 }
 
@@ -418,13 +519,24 @@ fn take_due(waiting: &mut Vec<(f32, Speak)>, now: f32) -> Vec<Speak> {
 }
 
 /// A bark's voice outlives no bark: stopped once its entity is gone.
-fn hush_orphans(mut commands: Commands, playing: Query<(Entity, &Speaking)>, alive: Query<()>) {
+fn hush_orphans(
+    mut commands: Commands,
+    playing: Query<(Entity, &Speaking, Option<&MixerVoice>)>,
+    alive: Query<()>,
+    mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
+) {
     let _phase = daolib_sys::profile::phase("sys audio::hush_orphans");
-    for (e, s) in &playing {
+    let mut mixer = mixer;
+    for (e, s, m) in &playing {
         if let VoiceSlot::Bark(owner) = s.0
             && alive.get(owner).is_err()
         {
             commands.entity(e).despawn();
+            if let (Some(mixer), Some(m)) = (mixer.as_mut(), m) {
+                for &v in &m.voices {
+                    mixer.stop_event(v);
+                }
+            }
         }
     }
 }
@@ -451,6 +563,22 @@ mod tests {
         let due = take_due(&mut waiting, 1.0);
         assert_eq!(due.iter().map(|s| s.clip.name.as_str()).collect::<Vec<_>>(), ["a"]);
         assert_eq!(waiting.len(), 1);
+    }
+
+    // PlayVO 0x00A5DA60 plays the event `<bank>/VO/<strref>_m` of a clip `<bank>/<strref>_m.wav`.
+    #[test]
+    fn a_clips_voice_event_is_its_banks_vo_group() {
+        assert_eq!(
+            voice_event_path("bhm100_jowan/36451_m.wav").as_deref(),
+            Some("bhm100_jowan/VO/36451_m")
+        );
+        assert_eq!(voice_event_path("36667_m (tone)"), None);
+    }
+
+    // PlayVO 0x00A5DC05: the emitter is 1.8 m above the speaker (the double at 0x00AFEBA0), in the game's z.
+    #[test]
+    fn a_voices_emitter_sits_1_8_metres_above_its_speaker() {
+        assert_eq!(emitter_at(Vec3::new(1.0, 2.0, 3.0)), Vec3::new(1.0, 2.0, 4.8));
     }
 
     #[test]

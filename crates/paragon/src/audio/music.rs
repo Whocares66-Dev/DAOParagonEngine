@@ -216,14 +216,21 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
                 name,
                 return_to_main,
                 delay,
-            } => {
-                info!("music: track {name} asked, after {delay} s");
-                music.pending = Some((name.clone(), *delay, *return_to_main));
-            }
+            } => match play_track(music.theme.is_some(), *delay) {
+                PlayTrack::Refused => info!("music: track {name} asked and refused, no theme is set"),
+                PlayTrack::Now => {
+                    info!("music: track {name} asked, at once");
+                    music.set_track(name, *return_to_main, false);
+                }
+                PlayTrack::After => {
+                    info!("music: track {name} asked, after {delay} s");
+                    music.pending = Some((name.clone(), *delay, *return_to_main));
+                }
+            },
             MusicCommand::ReturnToMain => {
                 if music.playing.as_ref().is_some_and(|p| p.return_to_main) {
                     info!("music: back to main");
-                    music.set_track("main", false);
+                    music.set_track("main", false, true);
                 }
             }
         }
@@ -288,6 +295,38 @@ fn regions(
     music.inside = now;
 }
 
+/// What `MusicController::PlayTrack` (0x005B70C0) does with a track asked for by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlayTrack {
+    /// There is no theme (+0x58 null, 0x005B70C8): nothing is stored or played.
+    Refused,
+    /// A delay of 0 or less (0x005B70D9): `SetTrack` at once.
+    Now,
+    /// A delay above 0: the name, the delay and the hand-back byte are stored (+0x5C, +0x7C, +0x78) for the controller's update.
+    After,
+}
+
+fn play_track(theme: bool, delay: f32) -> PlayTrack {
+    if !theme {
+        PlayTrack::Refused
+    } else if delay <= 0.0 {
+        PlayTrack::Now
+    } else {
+        PlayTrack::After
+    }
+}
+
+/// The guard of `SetTrack` (0x005BFDF0): nothing is asked for yet (+0xD8 empty), the track playing is the one named (+0xA0,
+/// compared as written) and its state is 8, playing (+0x128).
+fn is_repeat(asked_for: bool, current: Option<&str>, playing: bool, name: &str) -> bool {
+    !asked_for && current == Some(name) && playing
+}
+
+/// `SetTrack` clears the hand-back flag (+0x15C) when it is forced or the track is `death` (0x005BFE3F).
+fn clears_hand_back(force: bool, name: &str) -> bool {
+    force || name == "death"
+}
+
 /// The track by the game mode (section 3).
 fn mode_track(world: Res<ScriptWorld>, mut music: ResMut<Music>) {
     if music.theme.is_none() {
@@ -319,7 +358,7 @@ fn mode_track(world: Res<ScriptWorld>, mut music: ResMut<Music>) {
         _ => None,
     };
     if let Some(t) = track {
-        music.set_track(t, false);
+        music.set_track(t, false, false);
     }
 }
 
@@ -330,7 +369,7 @@ fn pending_track(time: Res<Time>, mut music: ResMut<Music>) {
     };
     left -= time.delta_secs();
     if left <= 0.0 {
-        music.set_track(&name, back);
+        music.set_track(&name, back, false);
     } else {
         music.pending = Some((name, left, back));
     }
@@ -386,14 +425,28 @@ impl Music {
         self.mode_seen = GameMode::Invalid;
     }
 
-    /// Switches to a track of the theme (section 4): the old fades out over its own fade, a stinger
-    /// plays on a change between `main` and `combat`, and the new starts where the old was.
-    fn set_track(&mut self, name: &str, return_to_main: bool) {
+    /// `CMusicThemeContent_FMOD::SetTrack` (0x005BFDF0): the track is asked for, and `follow_state` switches to it. A repeat of
+    /// the track playing, with none other asked for, changes nothing (0x005BFE26); else the playing track's hand-back flag
+    /// (+0x15C) is cleared when the request is forced or is `death` (0x005BFE3F), and the track asked for, with its own flag
+    /// (+0x15D), replaces any asked for before (0x005BFE5C).
+    fn set_track(&mut self, name: &str, return_to_main: bool, force: bool) {
         // The mixer is the system's; this only notes the wish, which `follow_state` acts on.
-        if self.playing.as_ref().is_some_and(|p| p.name.eq_ignore_ascii_case(name)) {
+        let current = self.playing.as_ref().map(|p| p.name.as_str());
+        if is_repeat(self.wanted.is_some(), current, self.sounding_a_track(), name) {
             return;
         }
+        if clears_hand_back(force, name)
+            && let Some(p) = &mut self.playing
+        {
+            p.return_to_main = false;
+        }
         self.wanted = Some((name.to_owned(), return_to_main));
+    }
+
+    /// Whether the track playing is in the state the exe calls 8, playing (0x005BFE26: `+0x128 == 8`): this machine switches
+    /// at once, so it is one that has begun and is not over (a track that ended, which plays nothing more, is the exe's state 1).
+    fn sounding_a_track(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.key != Some((usize::MAX, 0)))
     }
 }
 
@@ -455,6 +508,7 @@ fn follow_state(
                             let v = mixer.play(spec);
                             music.stinger = Some(v);
                             ducking.push(&[v], &ev);
+                            mixer.start_pauses(&[v], &ev);
                         }
                     }
                 }
@@ -538,7 +592,62 @@ fn follow_state(
     spec.fade_in = p.event.event().fade_in_ms as f32 / 1000.0;
     spec.pitch = part.pitch;
     spec.sync = music.sync_from.take();
-    p.voice = Some(mixer.play(spec));
+    let voice = mixer.play(spec);
+    mixer.start_pauses(&[voice], &p.event);
+    p.voice = Some(voice);
     p.started = now;
     p.respawn_at = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // MusicController::PlayTrack 0x005B70C0: no theme (0x005B70C8) refuses; a delay of 0 or less (0x005B70D9) is at once;
+    // above 0 it waits.
+    #[test]
+    fn a_track_asked_for_is_refused_without_a_theme_at_once_without_a_delay_else_after_it() {
+        assert_eq!(play_track(false, 0.0), PlayTrack::Refused);
+        assert_eq!(play_track(false, 5.0), PlayTrack::Refused);
+        assert_eq!(play_track(true, 0.0), PlayTrack::Now);
+        assert_eq!(play_track(true, -1.0), PlayTrack::Now);
+        assert_eq!(play_track(true, 0.5), PlayTrack::After);
+    }
+
+    // SetTrack 0x005BFDF0: 0x005BFE0D nothing asked for (the pending name is empty), 0x005BFE1D the same track (compared as
+    // written), 0x005BFE26 state 8: it returns only with all three.
+    #[test]
+    fn a_repeat_of_the_playing_track_is_ignored_only_with_nothing_else_asked_for() {
+        assert!(is_repeat(false, Some("main"), true, "main"));
+        // Another track is asked for: the repeat replaces it.
+        assert!(!is_repeat(true, Some("main"), true, "main"));
+        // The state is not 8.
+        assert!(!is_repeat(false, Some("main"), false, "main"));
+        // A different track, none playing, a name differing in case.
+        assert!(!is_repeat(false, Some("main"), true, "combat"));
+        assert!(!is_repeat(false, None, true, "main"));
+        assert!(!is_repeat(false, Some("main"), true, "Main"));
+    }
+
+    // SetTrack 0x005BFE2D and 0x005BFE3D then 0x005BFE3F: the hand-back flag is cleared when forced or for `death`.
+    #[test]
+    fn the_hand_back_flag_is_cleared_by_force_and_by_death() {
+        assert!(clears_hand_back(true, "main"));
+        assert!(clears_hand_back(false, "death"));
+        assert!(!clears_hand_back(false, "main"));
+        assert!(!clears_hand_back(false, "Death"));
+    }
+
+    // 0x005BFE5C: a track asked for replaces the one asked for before, with its own flag (+0x15D); and with no theme the
+    // controller's PlayTrack never reached it.
+    #[test]
+    fn a_track_asked_for_replaces_the_one_asked_for_before() {
+        let mut m = Music::default();
+        m.set_track("combat", false, false);
+        m.set_track("bhm_mage_end", true, false);
+        assert_eq!(m.wanted, Some(("bhm_mage_end".to_owned(), true)));
+        // Forced and `death` change which flag the playing track has, not what is asked for.
+        m.set_track("death", false, false);
+        assert_eq!(m.wanted, Some(("death".to_owned(), false)));
+    }
 }

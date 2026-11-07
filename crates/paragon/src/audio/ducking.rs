@@ -4,8 +4,9 @@
 //! A duck is an order in an event's parameter names, `#duck:<category>,<attack ms>,<hold ms>,<release ms>,<dB>`, taken
 //! as the event's instance is made; while the event plays its category's gain goes down to 10^(dB/20) over the attack
 //! (1 - (1 - G)·t/A), holds there while the event plays and for the hold after it stops, then comes back over the
-//! release (G + (1 - G)·t/R); starting the event again starts the attack from 0. Of several ducks on a category the
-//! smallest gain wins (0x005C3A80).
+//! release (G + (1 - G)·t/R); starting the event again (`SoundDuck::OnStart` 0x005B6240) goes back to the attack from 0
+//! only from the release or the end: in the attack it goes on, in the hold it holds on from 0. Of several ducks on a
+//! category the smallest gain wins (0x005C3A80).
 //!
 //! The events that duck, here:
 //! - the engine's own in `audio_categories/ducking`, by the game mode (0x005BD220): `OnCutscene` in a conversation or
@@ -17,8 +18,7 @@
 //!   actions (`arl100cs_sunset`'s own score ducks the music by 60 dB and the ambience by 45), the scripts' PlaySound.
 //!
 //! Not done: a category's children taking its duck (the category tree is not read through the shim: a duck reaches
-//! the voices of exactly its category), the duck's pitch (the sixth field), `#pause:` (the categories paused), the
-//! voices of conversations (audio.rs plays them outside the mixer, so ducks on the VO categories do nothing), the
+//! the voices of exactly its category), the duck's pitch (the sixth field), the
 //! `CategoryDucking` events by their counts, and the ducks of the other events (effects', creatures', ambience's).
 
 use crate::audio::mixer::{Mixer, VoiceId};
@@ -72,6 +72,8 @@ enum Stage {
     /// The event has stopped: the hold counted down.
     After,
     Release,
+    /// Released (the exe's stage 4): over until the event starts again.
+    Finished,
 }
 
 /// An order's envelope (0x005B6270).
@@ -89,6 +91,19 @@ impl Envelope {
             stage: Stage::Attack,
             t: 0.0,
         }
+    }
+
+    /// `SoundDuck::OnStart` (0x005B6240): the stopped flag is cleared and the timer zeroed unless it is attacking (0x005B624A); a
+    /// release or a finished duck goes to the attack (0x005B6254, 0x005B6258, 0x005B625D), a hold stays a hold.
+    fn restart(&mut self) {
+        if self.stage != Stage::Attack {
+            self.t = 0.0;
+        }
+        self.stage = match self.stage {
+            Stage::Attack => Stage::Attack,
+            Stage::Hold | Stage::After => Stage::Hold,
+            Stage::Release | Stage::Finished => Stage::Attack,
+        };
     }
 
     /// Steps it by dt with the event playing or not; its gain now, or none once released.
@@ -110,14 +125,21 @@ impl Envelope {
                     self.t -= o.hold;
                     self.stage = Stage::Release;
                 }
-                Stage::Release if self.t >= o.release => return None,
+                Stage::Release if self.t >= o.release => {
+                    self.stage = Stage::Finished;
+                    return None;
+                }
                 _ => break,
             }
+        }
+        if self.stage == Stage::Finished {
+            return None;
         }
         Some(match self.stage {
             Stage::Attack => 1.0 - (1.0 - o.gain) * self.t / o.attack.max(f32::EPSILON),
             Stage::Hold | Stage::After => o.gain,
             Stage::Release => o.gain + (1.0 - o.gain) * self.t / o.release.max(f32::EPSILON),
+            Stage::Finished => 1.0,
         })
     }
 }
@@ -232,10 +254,14 @@ fn duck(
             Source::Engine(path) => mixer.bank.event(path),
             _ => None,
         });
+        // A duck the event already made is restarted by `OnStart`; the orders are made as the instance is.
         let envelopes: Vec<Envelope> = match (event, ducking.running.remove(source)) {
+            (_, Some((_, mut old))) if !old.is_empty() => {
+                old.iter_mut().for_each(Envelope::restart);
+                old
+            }
             (Some(e), _) => orders(&e).into_iter().map(Envelope::new).collect(),
-            (None, Some((_, old))) => old.into_iter().map(|e| Envelope::new(e.order)).collect(),
-            (None, None) => Vec::new(),
+            _ => Vec::new(),
         };
         if !envelopes.is_empty() {
             debug!("ducking: {source:?} on, {} orders", envelopes.len());
@@ -246,15 +272,14 @@ fn duck(
     ducking.running.retain(|source, (playing, envelopes)| {
         *playing = on.iter().any(|(s, _)| s == source);
         let still = *playing;
-        envelopes.retain_mut(|e| match e.step(dt, still) {
-            Some(g) => {
+        // A released duck stays (its stage 4) for the event's next start to revive.
+        for e in envelopes.iter_mut() {
+            if let Some(g) = e.step(dt, still) {
                 let slot = gains.entry(e.order.category.clone()).or_insert(1.0);
                 *slot = slot.min(g);
-                true
             }
-            None => false,
-        });
-        still || !envelopes.is_empty()
+        }
+        still || envelopes.iter().any(|e| e.stage != Stage::Finished)
     });
     mixer.ducks = gains;
 }
@@ -285,6 +310,42 @@ mod tests {
         assert_eq!(e.step(0.25, false), Some(0.0));
         assert!((e.step(0.5, false).unwrap() - 0.25).abs() < 1e-5);
         assert_eq!(e.step(0.8, false), None);
+    }
+
+    // SoundDuck::OnStart 0x005B6240: 0x005B624A the timer is kept in the attack and zeroed otherwise; 0x005B6254 a release,
+    // 0x005B6258 an idle and 0x005B625D a finished duck go to the attack; a hold stays a hold.
+    #[test]
+    fn a_restart_goes_back_to_the_attack_only_from_the_release_or_the_end() {
+        let mut e = Envelope::new(parse("#duck:music,1000,500,1000,-60").unwrap());
+        // In the attack: the timer and the level go on.
+        e.step(0.5, true);
+        e.restart();
+        assert_eq!((e.stage, e.t), (Stage::Attack, 0.5));
+        assert!((e.step(0.0, true).unwrap() - 0.5).abs() < 1e-5);
+        // In the hold: held at the ducked level, the timer zeroed, not back up to 1.
+        e.step(1.0, true);
+        assert_eq!(e.stage, Stage::Hold);
+        e.step(0.25, true);
+        e.restart();
+        assert_eq!((e.stage, e.t), (Stage::Hold, 0.0));
+        assert_eq!(e.step(0.0, true), Some(0.0));
+        // In the hold after it stopped (the stopped flag set): the flag is cleared, so it holds while the event plays.
+        e.step(0.25, false);
+        assert_eq!(e.stage, Stage::After);
+        e.restart();
+        assert_eq!((e.stage, e.t), (Stage::Hold, 0.0));
+        // In the release: the timer is zeroed and the attack begins again.
+        e.step(0.0, false);
+        e.step(0.6, false);
+        assert_eq!(e.stage, Stage::Release);
+        e.restart();
+        assert_eq!((e.stage, e.t), (Stage::Attack, 0.0));
+        // Finished: the attack again.
+        e.step(10.0, false);
+        assert_eq!(e.step(10.0, false), None);
+        assert_eq!(e.stage, Stage::Finished);
+        e.restart();
+        assert_eq!((e.stage, e.t), (Stage::Attack, 0.0));
     }
 
     #[test]

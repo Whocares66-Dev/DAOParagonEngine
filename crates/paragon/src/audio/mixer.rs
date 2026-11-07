@@ -22,14 +22,17 @@
 use crate::audio::audio_device::AddDeviceAudio;
 use crate::audio::occlusion::OcclusionState;
 use crate::audio::reverb::{BusOut, NO_SEND, ReverbBuses, ReverbInstance, ReverbPresets, SendTap};
+use crate::audio::soundbank::EventRef;
 use crate::audio::soundbank::{PcmData, SoundBank, Wave};
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
+use paragon_core::GameMode;
+use paragon_core::audio::scale_after_cutscene;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 /// The gains a voice's source reads each few hundred samples.
@@ -40,6 +43,8 @@ pub struct Controls {
     /// and the reverb instance it goes to ([`NO_SEND`] for none).
     wet: [AtomicU32; 2],
     send: AtomicU32,
+    /// The voice is held where it is (`Event::setPaused`): its source plays silence and does not move on.
+    paused: AtomicBool,
 }
 
 impl Default for Controls {
@@ -48,11 +53,20 @@ impl Default for Controls {
             gain: Default::default(),
             wet: Default::default(),
             send: AtomicU32::new(NO_SEND),
+            paused: AtomicBool::new(false),
         }
     }
 }
 
 impl Controls {
+    fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
     fn set_wet(&self, left: f32, right: f32, send: u32) {
         self.wet[0].store(left.to_bits(), Ordering::Relaxed);
         self.wet[1].store(right.to_bits(), Ordering::Relaxed);
@@ -113,6 +127,7 @@ pub struct ClipDecoder {
     wet_target: [f32; 2],
     send: u32,
     out: Option<BusOut>,
+    paused: bool,
 }
 
 impl ClipDecoder {
@@ -137,6 +152,7 @@ impl ClipDecoder {
             wet_target: [0.0; 2],
             send: NO_SEND,
             out: clip.bus.clone().map(BusOut::new),
+            paused: false,
         }
     }
 
@@ -174,11 +190,13 @@ impl Iterator for ClipDecoder {
             return Some(out.next_sample());
         }
         if self.phase == 0 {
-            self.pair = self.next_pair()?;
             if self.since == 0 {
                 self.target = self.clip.controls.get();
                 (self.wet_target, self.send) = self.clip.controls.get_wet();
+                self.paused = self.clip.controls.is_paused();
             }
+            // A paused voice holds its place and sounds nothing.
+            self.pair = if self.paused { [0.0; 2] } else { self.next_pair()? };
             self.since = (self.since + 1) % 256;
             for i in 0..2 {
                 self.current[i] += (self.target[i] - self.current[i]) * self.ramp.min(1.0);
@@ -232,6 +250,33 @@ pub struct Spatial {
     /// Whether the occlusion test applies (the instance's +0xBD: a sound object's `Occludable`; set for every event but
     /// the conversation and narration voices, which `Load` 0x005BAB98 clears).
     pub occludable: bool,
+    /// The instance's max-distance scale (+0x34): 1.0, or `sound_settings` row 14 while a cutscene's sound is widened
+    /// (`SoundEventInstance::Start` 0x005BAC80, undone by `SoundManager::Update` 0x005BD970).
+    pub scale: f32,
+    /// The event's rolloff is its own curve (the mode's 0x04000000), the only kind `ApplyMaxDistanceScale` (0x005B6AF0)
+    /// widens: the scale times the max distance is then what the curve is laid along.
+    pub custom_rolloff: bool,
+    /// The position is already relative to the listener (the instance's +0x1C, the mode's head-relative 0x40000).
+    pub relative: bool,
+}
+
+impl Spatial {
+    /// The distance the rolloff runs out at: the max distance, widened by the scale for a custom rolloff
+    /// (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers whether that took, 0x005B6B13;
+    /// without a content, 0x005B6AF7, it does nothing).
+    pub fn reach(&self) -> f32 {
+        if self.custom_rolloff {
+            self.max * self.scale
+        } else {
+            self.max
+        }
+    }
+
+    /// The listener's offset to the sound, as FMOD takes it: the position itself when it is head-relative (the occlusion test's
+    /// start distance is the position's length then, 0x005B7273).
+    pub fn offset(&self, listener: &Listener) -> Vec3 {
+        if self.relative { self.at } else { self.at - listener.at }
+    }
 }
 
 /// What to play.
@@ -317,6 +362,8 @@ enum State {
 struct Entry {
     spec: VoiceSpec,
     occlusion: OcclusionState,
+    /// The categories the event pauses while it sounds (its `#pause:` orders, the instance's +0x88), given back as it ends.
+    pauses: Vec<String>,
     state: State,
     /// A fade asked for while it loaded.
     stop_after: Option<f32>,
@@ -339,6 +386,30 @@ pub struct Mixer {
     pub settings: SoundSettings,
     /// The three reverb instances' buses, which every voice's wet send goes to (reverb.rs).
     pub buses: Arc<ReverbBuses>,
+    /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice of one
+    /// does not move on, whether it began before the pause or after.
+    paused_categories: std::collections::HashSet<String>,
+    /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
+    pub mode: GameMode,
+}
+
+/// The categories an event's `#pause:<category>[,...]` parameters name, the first field of each, once each
+/// (`ParseEventParameters`: added once to the instance's list at +0x88; DAOLib dev/AUDIO.md).
+pub fn pause_orders(event: &EventRef) -> Vec<String> {
+    pause_names(event.event().parameters.iter().map(|p| p.name.as_str()))
+}
+
+fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in parameters {
+        if let Some(order) = name.strip_prefix("#pause:") {
+            let category = order.split(',').next().unwrap_or("").trim();
+            if !category.is_empty() && !out.iter().any(|c| c == category) {
+                out.push(category.to_owned());
+            }
+        }
+    }
+    out
 }
 
 /// The least fade-out of any event (`sound_settings` row 5, "force minimum fadeout", hard-coded as 34 ms in `Load`).
@@ -362,12 +433,21 @@ pub struct SoundSettings {
     /// `internal_soundsettings.gda` (table 274) row 1, "Virtual Channels" (+0x44, read by the same loader): the event system's
     /// maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
     pub virtual_channels: Option<usize>,
+    /// Row 14, "Sound radius multiplier for conversations" (+0x2C): what a cutscene's sound's max distance is widened by
+    /// (`SoundEventInstance::Start` 0x005BAC80, [`paragon_core::audio::cutscene_start`]).
+    pub conversation_scale: Option<f32>,
 }
 
 impl SoundSettings {
     /// The rows' `Value`s (`stealth_row`, `vo_row`) as the loader takes them.
-    pub fn from_values(stealth_row: Option<f64>, vo_row: Option<f64>, virtual_channels_row: Option<f64>) -> Self {
+    pub fn from_values(
+        stealth_row: Option<f64>,
+        vo_row: Option<f64>,
+        virtual_channels_row: Option<f64>,
+        conversation_row: Option<f64>,
+    ) -> Self {
         Self {
+            conversation_scale: conversation_row.map(|v| v as f32),
             virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
             stealth_db: stealth_row.map(|v| v as f32),
             ambient_vo_limit: vo_row.map(|v| v as i32).and_then(|n| usize::try_from(n).ok()),
@@ -391,7 +471,8 @@ impl SoundSettings {
             .worksheet_cell(INTERNAL_TABLE, 1, "Value")
             .ok()
             .and_then(|c| c.number());
-        Self::from_values(value(0), value(1), channels)
+        // Row 14 (0x005B5F20, into +0x2C).
+        Self::from_values(value(0), value(1), channels, value(14))
     }
 }
 
@@ -407,6 +488,90 @@ impl Mixer {
             ambient_vo: 0,
             settings: SoundSettings::default(),
             buses: Arc::default(),
+            paused_categories: Default::default(),
+            mode: GameMode::default(),
+        }
+    }
+
+    /// `SoundManager::SetCategoryPaused` (0x005B7540): with the backend up (+0x90, 0x005B7583) the category is held or let go.
+    /// The exe does it twice: the backend's category (`EventCategory::setPaused`, 0x005B7684, 0x005C1A70) always, and, for the
+    /// names `ambient` (0x005B75A7), `vfxamb_combat` (0x005B75B7) and those starting `VO` (0x005B75BB), each of its instances
+    /// whose category is the name (0x005B763C: `Pause` or `Resume`, 0x005B7645). Both reach the voices of that name, so the
+    /// gate's effect cannot be heard here: one set of held names gives what is heard, looked up per voice instead of walking
+    /// the instances. A voice sounds while its category is not in the set, whether it began before the pause or after.
+    ///
+    /// This mixer's own design where FMOD's is closed: the shim gives no category tree, so a pause reaches exactly the voices
+    /// of the category's own name, not of the categories below it.
+    pub fn set_category_paused(&mut self, category: &str, paused: bool) {
+        if self.off {
+            return;
+        }
+        let lower = category.to_ascii_lowercase();
+        if paused {
+            self.paused_categories.insert(lower);
+        } else {
+            self.paused_categories.remove(&lower);
+        }
+    }
+
+    /// `SoundEventInstance::OnStart` (0x005B9170), the `#pause:` half: each of the event's categories is paused as it starts
+    /// (0x005B9235: `SetCategoryPaused(category, true)`), and given back as its instance ends (`OnStop` 0x005B9250, from
+    /// 0x005BD880's sweep). The event's first voice stands for its instance.
+    pub fn start_pauses(&mut self, voices: &[VoiceId], event: &EventRef) {
+        self.begin_pauses(voices, pause_orders(event));
+    }
+
+    fn begin_pauses(&mut self, voices: &[VoiceId], categories: Vec<String>) {
+        let Some(entry) = voices.first().and_then(|v| self.voices.get_mut(v)) else {
+            return;
+        };
+        entry.pauses.clone_from(&categories);
+        for c in &categories {
+            self.set_category_paused(c, true);
+        }
+    }
+
+    /// A voice's instance ends: `SoundEventInstance::OnStop` (0x005B9250) resumes each category its event paused
+    /// (0x005B930F: `SetCategoryPaused(category, false)`), the list is then cleared with the instance.
+    fn end_voice(&mut self, id: VoiceId) {
+        if let Some(entry) = self.voices.remove(&id) {
+            for category in entry.pauses {
+                self.set_category_paused(&category, false);
+            }
+        }
+    }
+
+    /// Where a voice is, in ms, as `GetChannelGroupPositionMs` (0x005BF2C0) answers for an event's channel group: the position of
+    /// the first channel that gives one (`paragon_core::audio::channel_group_position_ms`). A voice here is the one channel of
+    /// its group, so its own position is the answer, with no group built (a loop's wrapped); none before it sounds, as a group
+    /// with no channel yet gives none.
+    pub fn position_ms(&self, id: VoiceId) -> Option<u32> {
+        let State::Live(l) = &self.voices.get(&id)?.state else {
+            return None;
+        };
+        let at = (l.age + l.start - l.lead).max(0.0);
+        let at = if l.seconds > 0.0 { at % l.seconds } else { at };
+        // `Channel::getPosition(.., FMOD_TIMEUNIT_MS)` (0x005BF2FE) answers milliseconds.
+        Some(Duration::from_secs_f32(at).as_millis() as u32)
+    }
+
+    /// Whether the voice's category is held (tests).
+    #[cfg(test)]
+    fn is_held(&self, id: VoiceId) -> bool {
+        self.voices
+            .get(&id)
+            .is_some_and(|e| self.paused_categories.contains(&e.spec.category))
+    }
+
+    /// `SoundManager::Update`'s restore (0x005BD970): once the mode is neither a conversation nor a cutscene, a voice left
+    /// widened by its start goes back to the scale 1.0, and `ApplyMaxDistanceScale` (0x005B6AF0) is run again, which here is
+    /// [`Spatial::reach`] reading the scale.
+    fn restore_scales(&mut self) {
+        let mode = self.mode;
+        for s in self.voices.values_mut().filter_map(|e| e.spec.spatial.as_mut()) {
+            if let Some(scale) = scale_after_cutscene(mode, s.scale) {
+                s.scale = scale;
+            }
         }
     }
 
@@ -427,11 +592,14 @@ impl Mixer {
             .is_some_and(|limit| self.ambient_vo + others >= limit)
     }
 
-    /// Every sounding spatial voice with its occlusion (occlusion.rs).
-    pub fn each_spatial(&mut self, mut f: impl FnMut(&Spatial, &mut OcclusionState)) {
+    /// Every sounding spatial voice with its occlusion and the gain it has before distance and occlusion: its volume, its
+    /// fade, its category's options volume and duck (occlusion.rs).
+    pub fn each_spatial(&mut self, volumes: &Volumes, mut f: impl FnMut(&Spatial, &mut OcclusionState, f32)) {
         for e in self.voices.values_mut() {
-            if let (State::Live(_), Some(s)) = (&e.state, &e.spec.spatial) {
-                f(s, &mut e.occlusion);
+            if let (State::Live(l), Some(s)) = (&e.state, &e.spec.spatial) {
+                let category = volumes.of(e.spec.music, &e.spec.category)
+                    * self.ducks.get(&e.spec.category).copied().unwrap_or(1.0);
+                f(s, &mut e.occlusion, e.spec.gain * l.fade * category);
             }
         }
     }
@@ -451,6 +619,7 @@ impl Mixer {
             Entry {
                 spec,
                 occlusion: OcclusionState::default(),
+                pauses: Vec::new(),
                 state: State::Loading(task),
                 stop_after: None,
             },
@@ -532,19 +701,36 @@ pub fn to_game(p: Vec3) -> Vec3 {
     crate::coords::to_game(p)
 }
 
-/// The left and right gains of a voice heard from `at`, and its distance.
-pub fn spatial_gains(listener: &Listener, s: &Spatial) -> (f32, f32, f32) {
-    let to = s.at - listener.at;
-    let d = to.length();
-    let level = if let Some(env) = &s.envelope {
-        if d >= s.max { 0.0 } else { env.at(d / s.max.max(1e-3)) }
-    } else if d >= s.max {
+/// The level a voice's distance gives it: its own curve over the distance, or FMOD's rolloff.
+fn rolloff(s: &Spatial, d: f32) -> f32 {
+    let max = s.reach();
+    if let Some(env) = &s.envelope {
+        if d >= max {
+            0.0
+        } else {
+            env.at(d / max.max(f32::EPSILON))
+        }
+    } else if d >= max {
         0.0
     } else if d <= s.min.max(1e-3) {
         1.0
     } else {
         s.min.max(1e-3) / d
-    };
+    }
+}
+
+/// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9): its gain before distance, the
+/// rolloff at its distance and what its occlusion lets through; 0 beyond its reach or fully occluded. This mixer's design:
+/// FMOD's own is closed.
+pub fn audibility(s: &Spatial, listener: &Listener, gain: f32, occlusion: f32) -> f32 {
+    gain * rolloff(s, s.offset(listener).length()) * (1.0 - occlusion)
+}
+
+/// The left and right gains of a voice heard from `at`, and its distance.
+pub fn spatial_gains(listener: &Listener, s: &Spatial) -> (f32, f32, f32) {
+    let to = s.offset(listener);
+    let d = to.length();
+    let level = rolloff(s, d);
     // Pan by the side the voice is on, less as it comes near (a voice at the listener is centred).
     let flat = Vec3::new(to.x, to.y, 0.0);
     let side = if flat.length() > 1e-3 {
@@ -568,10 +754,18 @@ impl Plugin for MixerPlugin {
             .init_resource::<Listener>()
             .insert_resource(Volumes::from_options(&crate::ui::options::load()))
             .init_resource::<ReverbPresets>()
+            .add_systems(PreUpdate, track_mode)
             .add_systems(
                 PostUpdate,
                 (place_listener, drive.in_set(DriveSet), reverb_buses).chain(),
             );
+    }
+}
+
+/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given.
+fn track_mode(world: Option<Res<crate::scripting::ScriptWorld>>, mut mixer: ResMut<Mixer>) {
+    if let Some(world) = world {
+        mixer.mode = world.0.interface.game_mode;
     }
 }
 
@@ -687,16 +881,20 @@ fn drive(
     let dt = time.delta_secs();
     let mut ended = Vec::new();
     // Where the live voices are, for a voice that starts on a marker of one.
-    let positions: std::collections::HashMap<VoiceId, (f32, f32)> = mixer
+    // The sync reads each voice's place as `GetChannelGroupPositionMs` gives it (0x005BF2C0), in ms, taken to seconds.
+    let positions: std::collections::HashMap<VoiceId, f32> = mixer
         .voices
-        .iter()
-        .filter_map(|(&id, e)| match &e.state {
-            State::Live(l) => Some((id, (l.age + l.start - l.lead, l.seconds))),
-            State::Loading(_) => None,
+        .keys()
+        .filter_map(|&id| {
+            mixer
+                .position_ms(id)
+                .map(|ms| (id, Duration::from_millis(u64::from(ms)).as_secs_f32()))
         })
         .collect();
     let ids: Vec<VoiceId> = mixer.voices.keys().copied().collect();
     let ducks = mixer.ducks.clone();
+    let paused_categories = mixer.paused_categories.clone();
+    mixer.restore_scales();
     for id in ids {
         let Some(entry) = mixer.voices.get_mut(&id) else {
             continue;
@@ -717,8 +915,7 @@ fn drive(
                     controls.set(0.0, 0.0);
                     let rate = pcm.rate.max(1) as f32;
                     let (mut start, mut lead) = (spec.start, spec.lead);
-                    if let Some(&(pos, len)) = spec.sync.and_then(|o| positions.get(&o)) {
-                        let p = if len > 0.0 { pos % len } else { pos };
+                    if let Some(&p) = spec.sync.and_then(|o| positions.get(&o)) {
                         let target = p + SYNC_LEAD;
                         let marker = pcm
                             .markers
@@ -776,12 +973,17 @@ fn drive(
             }
         }
         let State::Live(live) = &mut entry.state else { continue };
-        live.age += dt;
-        live.fade = if live.fade < live.target {
-            (live.fade + live.rate * dt).min(live.target)
-        } else {
-            (live.fade - live.rate * dt).max(live.target)
-        };
+        // A paused voice holds its time and its fade; one being stopped is not held (it ends).
+        let held = paused_categories.contains(&entry.spec.category) && !live.stopping;
+        live.controls.set_paused(held);
+        if !held {
+            live.age += dt;
+            live.fade = if live.fade < live.target {
+                (live.fade + live.rate * dt).min(live.target)
+            } else {
+                (live.fade - live.rate * dt).max(live.target)
+            };
+        }
         let spec = &entry.spec;
         let category = volumes.of(spec.music, &spec.category) * ducks.get(&spec.category).copied().unwrap_or(1.0);
         let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
@@ -808,7 +1010,7 @@ fn drive(
         }
     }
     for id in ended {
-        mixer.voices.remove(&id);
+        mixer.end_voice(id);
     }
     // The manager's recount of the ambient VO voices (0x005BD880), for the next frame's starts.
     mixer.ambient_vo = mixer
@@ -891,15 +1093,16 @@ mod tests {
     /// from 0 up; no row, no setting (so no limit).
     #[test]
     fn the_sound_settings_are_the_tables_rows() {
-        let s = SoundSettings::from_values(Some(-12.0), Some(5.0), Some(384.0));
+        let s = SoundSettings::from_values(Some(-12.0), Some(5.0), Some(384.0), Some(1.8));
+        assert_eq!(s.conversation_scale, Some(1.8));
         assert_eq!((s.stealth_db, s.ambient_vo_limit), (Some(-12.0), Some(5)));
         assert_eq!(s.virtual_channels, Some(384));
         assert_eq!(
-            SoundSettings::from_values(None, Some(-1.0), None),
+            SoundSettings::from_values(None, Some(-1.0), None, None),
             SoundSettings::default()
         );
         assert_eq!(
-            SoundSettings::from_values(None, Some(4.9), None).ambient_vo_limit,
+            SoundSettings::from_values(None, Some(4.9), None, None).ambient_vo_limit,
             Some(4)
         );
     }
@@ -966,6 +1169,241 @@ mod tests {
         assert_eq!(send_of("audio_cat/duck", "", false, &g), NO_SEND);
     }
 
+    fn test_mixer() -> Mixer {
+        AsyncComputeTaskPool::get_or_init(Default::default);
+        let mut m = Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("."))));
+        m.off = false;
+        m
+    }
+
+    fn test_voice(m: &mut Mixer, category: &str) -> VoiceId {
+        let mut spec = VoiceSpec::new(
+            "test",
+            Wave {
+                bank: "none".into(),
+                index: 0,
+            },
+            1.0,
+        );
+        spec.category = category.into();
+        m.play(spec)
+    }
+
+    // SetCategoryPaused 0x005B7540: 0x005B7583 no backend does nothing; 0x005B75A7 ambient, 0x005B75B7 vfxamb_combat and
+    // 0x005B75BB a name starting VO reach the manager's instances (0x005B75C9, 0x005B75DE, 0x005B75EC, 0x005B75FB, 0x005B760D
+    // walk the list; 0x005B763C picks the instances of the name; 0x005B7645 pauses or resumes; 0x005B7669 ends the walk); the
+    // backend's category is always asked.
+    #[test]
+    fn a_category_pause_holds_the_instances_it_reaches_and_the_backends_category() {
+        let mut m = test_mixer();
+        // 0x005B75C9 and 0x005B75DE: no instances to walk.
+        m.set_category_paused("ambient", true);
+        m.set_category_paused("ambient", false);
+        let ambient = test_voice(&mut m, "ambient");
+        let other = test_voice(&mut m, "voambient");
+        let steps = test_voice(&mut m, "footsteps");
+        // 0x005B75A7 and 0x005B763C: the instances of that category only; 0x005B7645: paused.
+        m.set_category_paused("ambient", true);
+        assert!(m.is_held(ambient) && !m.is_held(other) && !m.is_held(steps));
+        // 0x005B75B7 and 0x005B75BB: vfxamb_combat and names with VO at their start reach instances.
+        m.set_category_paused("VOambient", true);
+        assert!(m.is_held(other));
+        // The backend is always asked: footsteps reaches no instance, but the category is held (it holds voices begun later).
+        m.set_category_paused("footsteps", true);
+        assert!(m.is_held(steps));
+        // 0x005B7645: resumed.
+        m.set_category_paused("ambient", false);
+        m.set_category_paused("VOambient", false);
+        m.set_category_paused("footsteps", false);
+        assert!(!m.is_held(ambient) && !m.is_held(other));
+        assert!(m.paused_categories.is_empty());
+        // 0x005B7583: with no backend nothing is done.
+        m.off = true;
+        m.set_category_paused("ambient", true);
+        assert!(!m.is_held(ambient) && m.paused_categories.is_empty());
+    }
+
+    // OnStart 0x005B9170 pauses each category of its #pause: orders; OnStop 0x005B9250 resumes them and clears the list.
+    // OnStart: 0x005B917A and 0x005B918F (the duck list, none or empty: the pauses follow), 0x005B9196 and 0x005B91A5 (the
+    // walk's bounds, Rust's slices), 0x005B91BF (the next duck); then 0x005B91C9 and 0x005B91EE (no categories: return),
+    // 0x005B91FB and 0x005B921A (bounds), 0x005B9242 (the next category). OnStop: the same at 0x005B925A, 0x005B926F,
+    // 0x005B9276, 0x005B9285, 0x005B929F (ducks) and 0x005B92AF, 0x005B92D1, 0x005B92DB, 0x005B92F7, 0x005B931C (categories).
+    // The ducks' half is ducking.rs's, where a duck restarts per envelope; an event with no `#pause:` order has no category
+    // to walk and starts and ends with nothing paused.
+    #[test]
+    fn an_event_pauses_its_categories_as_it_starts_and_gives_them_back_as_it_ends() {
+        let names = [
+            "music_state",
+            "#pause:movement",
+            "#pause:VOambient_ss, 33,0,33,-6",
+            "#pause:movement",
+            "#duck:music,1,1,1,-6",
+        ];
+        let orders = pause_names(names.into_iter());
+        assert_eq!(orders, ["movement", "VOambient_ss"], "once each, the first field");
+        let mut m = test_mixer();
+        let quiet = test_voice(&mut m, "voambient_ss");
+        let event_voice = test_voice(&mut m, "cutscene");
+        m.begin_pauses(&[event_voice], orders);
+        assert!(
+            m.is_held(quiet),
+            "0x005B9235: SetCategoryPaused(category, true) for each"
+        );
+        assert!(m.paused_categories.contains("movement"));
+        m.end_voice(event_voice);
+        assert!(!m.is_held(quiet), "0x005B930F: resumed as the instance stops");
+        assert!(m.paused_categories.is_empty());
+        assert!(!m.alive(event_voice));
+        // No orders: no category is walked.
+        let plain = test_voice(&mut m, "cutscene");
+        m.begin_pauses(&[plain], Vec::new());
+        assert!(m.paused_categories.is_empty());
+        m.end_voice(plain);
+        assert!(m.paused_categories.is_empty());
+    }
+
+    // TestOcclusion 0x005B72E8: an event that is not there has no occlusion test; here only a voice that sounds is visited. And
+    // the start's distance 0x005B7273 is the position itself for a head-relative voice (`Spatial::offset`, tested above).
+    #[test]
+    fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
+        let mut m = test_mixer();
+        let id = test_voice(&mut m, "vfx");
+        m.voices.get_mut(&id).unwrap().spec.spatial = Some(Spatial {
+            at: Vec3::ZERO,
+            min: 1.0,
+            max: 10.0,
+            envelope: None,
+            occludable: true,
+            scale: 1.0,
+            custom_rolloff: true,
+            relative: false,
+        });
+        let mut seen = 0;
+        m.each_spatial(&Volumes::default(), |_, _, _| seen += 1);
+        assert_eq!(seen, 0, "still loading: no event to test (0x005B72E8)");
+        let live = State::Live(Live {
+            entity: World::new().spawn_empty().id(),
+            start: 0.0,
+            lead: 0.0,
+            controls: Arc::new(Controls::default()),
+            seconds: 4.0,
+            age: 0.0,
+            fade: 0.5,
+            target: 1.0,
+            rate: 1.0,
+            stopping: false,
+        });
+        m.voices.get_mut(&id).unwrap().state = live;
+        m.each_spatial(&Volumes::default(), |_, _, gain| {
+            seen += 1;
+            assert_eq!(gain, 0.5, "the volume times the fade");
+        });
+        assert_eq!(seen, 1);
+    }
+
+    // SoundEventInstance::Start 0x005BAC80: 0x005BACB7 and 0x005BAD27: an event that does not load starts nothing;
+    // 0x005BACDE and 0x005BACEC: a music order of the event goes to the music controller (gamesound.rs's `#music:` orders, which
+    // `PlayTrack` refuses without a theme); 0x005BAE2A: this mixer's play always takes the voice; 0x005BAE5C and 0x005BAE90 (the
+    // category's count of instances), 0x005BAEBD (the length of the event) and 0x005BAEEC (the result) have no part in what is
+    // heard here.
+    #[test]
+    fn a_voice_event_that_does_not_exist_starts_nothing() {
+        let mut m = test_mixer();
+        let l = Listener::default();
+        assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO).is_none());
+        m.off = true;
+        assert!(crate::audio::creature_sound::start_voice(&mut m, &l, "none/VO/1_m", Vec3::ZERO).is_none());
+    }
+
+    // GetChannelGroupPositionMs 0x005BF2C0 for this mixer's one-channel group; none before the voice sounds (no channel).
+    #[test]
+    fn a_voice_answers_its_position_in_ms_wrapped_in_its_wave() {
+        let mut m = test_mixer();
+        let id = test_voice(&mut m, "music");
+        assert_eq!(m.position_ms(id), None);
+        let live = |age| {
+            State::Live(Live {
+                entity: World::new().spawn_empty().id(),
+                start: 1.0,
+                lead: 0.0,
+                controls: Arc::new(Controls::default()),
+                seconds: 4.0,
+                age,
+                fade: 1.0,
+                target: 1.0,
+                rate: 1.0,
+                stopping: false,
+            })
+        };
+        m.voices.get_mut(&id).unwrap().state = live(0.5);
+        assert_eq!(m.position_ms(id), Some(1500));
+        m.voices.get_mut(&id).unwrap().state = live(3.5);
+        assert_eq!(m.position_ms(id), Some(500), "wrapped");
+    }
+
+    // SoundManager::Update 0x005BD970: out of a conversation or cutscene a widened sound goes back to the scale 1.
+    #[test]
+    fn a_widened_sound_goes_back_to_its_own_reach_after_the_conversation() {
+        let mut m = test_mixer();
+        let id = test_voice(&mut m, "vfx");
+        m.voices.get_mut(&id).unwrap().spec.spatial = Some(Spatial {
+            at: Vec3::ZERO,
+            min: 1.0,
+            max: 10.0,
+            envelope: None,
+            occludable: true,
+            scale: 1.8,
+            custom_rolloff: true,
+            relative: false,
+        });
+        let reach = |m: &Mixer| m.voices[&id].spec.spatial.as_ref().unwrap().reach();
+        m.mode = GameMode::Dialog;
+        m.restore_scales();
+        assert!((reach(&m) - 18.0).abs() < 1e-5);
+        m.mode = GameMode::Explore;
+        m.restore_scales();
+        assert_eq!(reach(&m), 10.0);
+    }
+
+    // ApplyMaxDistanceScale 0x005B6AF0: the scale widens a custom rolloff only; a head-relative position is the offset itself.
+    // 0x005B6AF7: a voice with no event is not widened (the voice's spatial part is absent); 0x005B6B17: the call took here, as
+    // the scale is read by the next rolloff.
+    #[test]
+    fn the_scale_widens_a_custom_rolloff_and_a_relative_position_is_the_offset() {
+        let l = Listener {
+            at: Vec3::new(100.0, 0.0, 0.0),
+            right: Vec3::X,
+            placed: true,
+        };
+        let mut s = Spatial {
+            at: Vec3::new(105.0, 0.0, 0.0),
+            min: 1.0,
+            max: 10.0,
+            envelope: None,
+            occludable: true,
+            scale: 1.8,
+            custom_rolloff: false,
+            relative: false,
+        };
+        assert_eq!(s.reach(), 10.0);
+        s.custom_rolloff = true;
+        assert!((s.reach() - 18.0).abs() < 1e-5);
+        assert_eq!(s.offset(&l), Vec3::new(5.0, 0.0, 0.0));
+        s.relative = true;
+        assert_eq!(s.offset(&l), Vec3::new(105.0, 0.0, 0.0));
+    }
+
+    // A paused voice sounds nothing and keeps its place.
+    #[test]
+    fn a_paused_clip_plays_silence_and_does_not_move_on() {
+        let c = clip(vec![i16::MAX; 8], 1, 0, 0, false);
+        c.controls.set_paused(true);
+        let mut d = c.decoder();
+        let out: Vec<f32> = (&mut d).take(6).collect();
+        assert!(out.iter().all(|s| *s == 0.0));
+        assert_eq!(d.frame, 0);
+    }
+
     #[test]
     fn a_mono_clip_plays_to_both_sides_by_their_gains_and_ends() {
         let c = clip(vec![i16::MAX, i16::MAX], 1, 0, 0, false);
@@ -997,6 +1435,9 @@ mod tests {
             max: 20.0,
             envelope: None,
             occludable: true,
+            scale: 1.0,
+            custom_rolloff: true,
+            relative: false,
         };
         let (nl, nr, _) = spatial_gains(&l, &at(2.0));
         let (fl, fr, _) = spatial_gains(&l, &at(10.0));
