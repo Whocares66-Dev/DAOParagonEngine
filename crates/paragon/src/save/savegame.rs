@@ -708,6 +708,12 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
             if let Some(o) = f.world.get_mut(id) {
                 o.active = t.active;
                 set_vars(&mut o.locals, &t.vars);
+                // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0 reads
+                // 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP + 0x48],0x0; JZ
+                // 0x006991b0` (an empty one is left) and 0x0069919B `JZ 0x006991b0` (one equal to the script it has, +0x26C, is left).
+                if !t.event_script.is_empty() {
+                    o.script = t.event_script.clone();
+                }
             }
             crate::save::savecommand::restore_commands(
                 f.world,
@@ -1127,24 +1133,36 @@ fn template_name(saved: &str) -> &str {
     }
 }
 
-/// The area the save was made in, read from the install and made the area the save left: the
-/// creatures and placeables as saved (a creature the scripts made is there, one destroyed is
-/// not), the triggers and waypoints of the file with what the save kept of each.
+/// The area the save was made in, read from the install and made the area the save left. With a saved struct the engine's load
+/// takes each list from the save, none from the .are (`CCArea::ReadFromSave` 0x006882C0: waypoints `ReadWaypointList`
+/// 0x0067DE40, placeables `ReadPlaceableList` 0x00683380, triggers `ReadTriggerList` 0x00687AC0, creatures, sounds
+/// `ReadSoundList` 0x0067DA40, stores `ReadStoreList` 0x0067AC00, areas of effect `ReadAreaEffectList` 0x0067E0D0): an object the scripts
+/// destroyed is not made again, a one-shot trigger among them. The .are's own lists are read only when the area has no struct
+/// (`Save::area` gives none for one whose ObjectID is -1, `CCArea::Load` 0x0068B1B0).
 ///
 /// The creatures are chosen as `CCArea::ReadCreatureList` (0x00683820) does, by core's `CreatureSelection` of the save's
 /// AreaMinImportance (16020) and the game's `difficulty`: the save's creatures it keeps, and the file's creatures it adds
 /// (those of importance 1 a save made at 0 lacks, when the difficulty now adds them).
+///
+/// A save of Paragon's from before its lists were whole (`SavedArea::whole` false) kept the file's triggers alone, and from
+/// adf4a692 its sound objects and its regions' audio: the file's triggers are kept where the save kept them, with their audio
+/// laid over, so that one destroyed is not made again here either (`older_triggers`); its sound objects where it has some.
 pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, difficulty: i32) {
     let sel = paragon_core::area_index::CreatureSelection::of(difficulty, Some(saved.min_creature_importance));
     area.saved_id = Some(saved.id);
     // The rooms it had seen (SavegameAreaRoomsViewed), for rooms.rs when the level is read.
     crate::world::rooms::set_pending(&area.layout, &saved.rooms_viewed);
     area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));
+    // The areas of effect (`CCArea::ReadAreaEffectList` 0x0067E0D0): the save's, an original's too. With a struct the reader
+    // takes its list (0x0067E12C `CMP dword ptr [ECX],EBP; JZ 0x0067e22a` passes, 0x0067E157 `JZ 0x0067e22a` passes on the
+    // field) and leaves at 0x0067E225 `JMP 0x0067e31d`, never reaching the .are's AreaEffectList.
     area.saved_aoes = saved.aoe_objects.clone();
     // The sound list (CCArea's sound-list load 0x0067DA40, DAOLib dev/AUDIO.md Q5): an area with a saved struct takes its sound
     // objects from the save alone, each made by CCSoundObject::LoadFromSaveStruct 0x007C2BE0, which keeps Active as saved
     // (the `.are`'s load goes through SetActive). A save of Paragon's from before they were kept has none: the file's stay.
-    if !saved.sound_objects.is_empty() {
+    // A whole save's list is taken as it is, an empty one too: with a struct and its field 0x0067DAC7 `JZ 0x0067db8c` passes
+    // and 0x0067DB87 `JMP 0x0067dc81` skips the .are's SoundList.
+    if saved.whole || !saved.sound_objects.is_empty() {
         area.sounds = saved.sound_objects.iter().map(|s| area_sound(s, None)).collect();
     }
     let tags_of = |placed: &[Placed], template: &str| -> Option<String> {
@@ -1201,16 +1219,11 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
             importance: None,
             weapons_drawn: false,
             state: p.state.max(0),
-            // The area file's placeable of the template nearest it (a save keeps no RoomIDs).
-            rooms: area
-                .placeables
-                .iter()
-                .filter(|f| f.template == template_name(&p.template))
-                .min_by(|a, b| {
-                    a.at.distance(Vec3::from_array(p.position))
-                        .total_cmp(&b.at.distance(Vec3::from_array(p.position)))
-                })
-                .map_or((-1, -1), |f| f.rooms),
+            // A save keeps no RoomIDs: the file's placeable at its X and Y gives them (core's `saved_placeable_rooms`).
+            rooms: paragon_core::area_rules::saved_placeable_rooms(
+                [p.position[0], p.position[1]],
+                area.placeables.iter().map(|f| ([f.at.x, f.at.y], f.rooms)),
+            ),
             map_note: None,
             fields: Default::default(),
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
@@ -1221,9 +1234,9 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
     area.placeables = placeables;
     // The stores as saved (the area's load takes the save's list, 0x0067AC00), each built from its template and then
     // given what the save kept; a tag the save wrote "" is the template's resref. A save has no Active for a store: the
-    // file's store of that template gives it. A save with none (one of Paragon's from before #154 kept no stores) leaves
-    // the file's, as their templates have them.
-    if !saved.stores.is_empty() {
+    // file's store of that template gives it. A save of Paragon's from before #154 kept a count, read as none: the file's
+    // stay, as their templates have them.
+    if saved.whole || !saved.stores.is_empty() {
         area.stores = saved
             .stores
             .iter()
@@ -1256,37 +1269,125 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
             })
             .collect();
     }
-    // A trigger or waypoint of the file takes the save's of the same tag, nearest it.
-    let near = |a: Vec3, b: [f32; 3]| a.distance(Vec3::from_array(b));
-    for t in &mut area.triggers {
-        let mut best: Option<(f32, &SavedTrigger)> = None;
-        for s in saved.triggers.iter().filter(|s| {
-            s.tag.eq_ignore_ascii_case(&t.placed.tag) || s.template.eq_ignore_ascii_case(&t.placed.template)
-        }) {
-            let d = near(t.placed.at, s.position);
-            if best.is_none_or(|(b, _)| d < b) {
-                best = Some((d, s));
+    // The triggers (0x00687AC0): the save's alone. 0x00687AE7 `CMP dword ptr [ESI],EBP` / 0x00687B10 `JZ 0x00687d1a` goes to
+    // the .are's TriggerList only with no struct; with one, each trigger of the field 16012 is made by its class (16112,
+    // `PUSH 0x3ef0` at 0x00687C26) and the branch leaves at 0x00687D15 `JMP 0x00687e98`, so a trigger the save lacks is not
+    // made: no fallback, an empty list too. Its outline is the saved points plus its place (`CCTrigger::LoadFromStruct`
+    // 0x0079A7E0).
+    area.triggers = if saved.whole {
+        saved.triggers.iter().map(|s| saved_trigger(s)).collect()
+    } else {
+        older_triggers(&area.triggers, &saved.triggers)
+    };
+    // The waypoints (0x0067DE40): the save's, each with its map note (`CCWayPoint::Load` 0x007C4520). 0x0067DE9C `JZ
+    // 0x0067df9a` (no struct) and 0x0067DEC7 `JZ 0x0067df9a` (no field 16015) are the only ways to the .are's WaypointList;
+    // the save's branch ends at 0x0067DF95 `JMP 0x0067e0aa`. Paragon's saves have kept every waypoint of the area since their
+    // first (b7af59b8, capture.rs `area_of`).
+    area.waypoints = saved.waypoints.iter().map(saved_waypoint).collect();
+}
+
+/// A placed object of a save's, with nothing of the file's: no VarTable of its own (the save's variables go over its
+/// template's, `apply_saved`) and no instance fields.
+fn placed_of(template: String, tag: String, at: [f32; 3], turn: [f32; 4], active: bool, saved: SavedObject) -> Placed {
+    Placed {
+        template,
+        tag,
+        at: Vec3::from_array(at),
+        turn: turn_of(turn),
+        active,
+        vars: Vec::new(),
+        floats: Vec::new(),
+        texts: Vec::new(),
+        importance: None,
+        weapons_drawn: false,
+        state: 0,
+        rooms: (-1, -1),
+        map_note: None,
+        fields: Default::default(),
+        saved: Some(saved),
+    }
+}
+
+/// A trigger as a whole save keeps it: its kind by its class, its template and tag (a tag saved "" is the template's), its
+/// outline (each saved point, x, y and z, plus its place: `CCTrigger::LoadFromStruct` 0x0079A7E0) and its region's preset,
+/// sounds and music.
+fn saved_trigger(s: &SavedTrigger) -> crate::world::area::Trigger {
+    let (template, tag) = paragon_core::area_rules::names(&s.template, &s.tag);
+    let [x, y, _] = s.position;
+    let geometry = s.geometry.clone();
+    crate::world::area::Trigger {
+        placed: placed_of(
+            template,
+            tag,
+            s.position,
+            s.orientation,
+            s.active,
+            SavedObject::Trigger(Box::new(s.clone())),
+        ),
+        kind: paragon_core::area_rules::trigger_kind(s.trigger_type),
+        // A save's without one reads 0 (0x00687B9D), as an older save of Paragon's, which kept none.
+        class: s.trigger_type.unwrap_or(0),
+        // A region's script is its event script, which the save's restore sets (`apply_saved`).
+        script: String::new(),
+        outline: geometry.iter().map(|p| Vec2::new(x + p[0], y + p[1])).collect(),
+        geometry,
+        reverb: s.reverb.clone().unwrap_or_default(),
+        // A sounds region's objects, each put at the region (`CCTriggerAudioVolume::LoadSoundListFromSave` 0x0079A620).
+        sounds: s.sounds.iter().map(|x| area_sound(x, Some(s.position))).collect(),
+        music: Default::default(),
+        saved_music: s.music,
+    }
+}
+
+/// The triggers of a save of Paragon's from before its lists were whole: it kept the template triggers and music regions (every
+/// trigger its script world had, each as the object made from the file's, with the file's template and place, a trigger never
+/// moving) and, from adf4a692 on, the reverb and sounds regions' records the audio host held. Each file trigger the save kept
+/// (the first saved one at its place of its template or tag, taken once) is kept with what it kept, its audio as `overlay_audio_trigger`
+/// lays it; a file template trigger or music region the save does not keep was destroyed and is not made; a reverb or sounds
+/// region the save does not keep is the file's (the saves before adf4a692 kept none). The save makes no trigger the file lacks:
+/// its records are of the file's triggers.
+fn older_triggers(file: &[crate::world::area::Trigger], saved: &[SavedTrigger]) -> Vec<crate::world::area::Trigger> {
+    use paragon_core::area_rules;
+    let mut taken = vec![false; saved.len()];
+    let mut out = Vec::new();
+    for t in file {
+        let at = t.placed.at.to_array();
+        let found = (0..saved.len()).find(|&i| {
+            let s = &saved[i];
+            !taken[i]
+                && s.position == at
+                && (s.template.eq_ignore_ascii_case(&t.placed.template) || s.tag.eq_ignore_ascii_case(&t.placed.tag))
+        });
+        match found {
+            Some(i) => {
+                taken[i] = true;
+                let mut t = t.clone();
+                t.placed.active = saved[i].active;
+                t.placed.saved = Some(SavedObject::Trigger(Box::new(saved[i].clone())));
+                overlay_audio_trigger(&mut t, &saved[i]);
+                out.push(t);
             }
-        }
-        if let Some((d, s)) = best.filter(|(d, _)| *d < 1.0) {
-            let _ = d;
-            t.placed.active = s.active;
-            t.placed.saved = Some(SavedObject::Trigger(Box::new(s.clone())));
-            overlay_audio_trigger(t, s);
+            None if matches!(t.kind, area_rules::REVERB_REGION | area_rules::SOUNDS_REGION) => out.push(t.clone()),
+            None => {}
         }
     }
-    for w in &mut area.waypoints {
-        let mut best: Option<(f32, &SavedWaypoint)> = None;
-        for s in saved.waypoints.iter().filter(|s| s.tag.eq_ignore_ascii_case(&w.tag)) {
-            let d = near(w.at, s.position);
-            if best.is_none_or(|(b, _)| d < b) {
-                best = Some((d, s));
-            }
-        }
-        if let Some((_, s)) = best.filter(|(d, _)| *d < 1.0) {
-            w.active = s.active;
-            w.saved = Some(SavedObject::Waypoint(s.clone()));
-        }
+    out
+}
+
+/// A waypoint as the save keeps it: WPT1 has no TemplateResRef (its writer 0x007C3C30 writes the base's ObjectID, Position,
+/// Orientation, Active and Tag alone), so a restored one has no resref.
+fn saved_waypoint(s: &SavedWaypoint) -> Placed {
+    let (template, tag) = (String::new(), s.tag.clone());
+    Placed {
+        map_note: s.map_note,
+        ..placed_of(
+            template,
+            tag,
+            s.position,
+            s.orientation,
+            s.active,
+            SavedObject::Waypoint(s.clone()),
+        )
     }
 }
 
@@ -1561,17 +1662,10 @@ pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
 /// waypoint, the items they hold with them, then the area's own object). The party, the hero and
 /// the followers that travel with them are not the area's. Returns the tag of the area written.
 pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
-    let outlines: Vec<(u32, Vec<Vec2>)> = world
-        .get_resource::<crate::world::interact::Triggers>()
-        .map(|t| t.0.clone())
+    let fixtures = world
+        .get_resource::<crate::world::area::Fixtures>()
+        .cloned()
         .unwrap_or_default();
-    let outline = |id: u32| -> Vec<f32> {
-        outlines
-            .iter()
-            .find(|(i, _)| *i == id)
-            .map(|(_, points)| points.iter().flat_map(|p| [p.x, p.y]).collect())
-            .unwrap_or_default()
-    };
     let audio = crate::save::capture::AudioNow::of(world);
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
     // The tree goes back whatever the outcome: a new game's first transition leaves no area (the hero is in none).
@@ -1583,8 +1677,10 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
             .get(area)
             .filter(|a| a.kind == ObjectType::Area)
             .map(|a| a.tag.clone())?;
-        let mut saved = crate::save::capture::area_of(w, area, &outline, &|_, _| None)?;
-        if let Some(before) = tree.area(&tag) {
+        let mut saved = crate::save::capture::area_of(w, area, &fixtures, &|_, _| None)?;
+        if !saved.whole
+            && let Some(before) = tree.area(&tag)
+        {
             crate::save::capture::keep_audio(&mut saved, &before);
         }
         if let Some(audio) = &audio {
@@ -2070,8 +2166,9 @@ mod tests {
         }
         assert!(paragon_core::party_properties_saved(&world).contains(&(1, 1589.0)));
         // Written back by capture for the hero only.
-        let again = crate::save::capture::capture(&world, None, &SaveTree::default(), &|_| Vec::new(), &|_, _| None)
-            .expect("capture");
+        let again =
+            crate::save::capture::capture(&world, None, &SaveTree::default(), &Default::default(), &|_, _| None)
+                .expect("capture");
         assert!(
             again
                 .hero
@@ -2127,6 +2224,212 @@ mod tests {
             let v: Vec<f32> = expect.split(',').filter_map(|t| t.parse().ok()).collect();
             assert_eq!((attack, defense), (v[0], v[1]));
         }
+    }
+
+    fn file_trigger(tag: &str, kind: i32, at: [f32; 3]) -> crate::world::area::Trigger {
+        crate::world::area::Trigger {
+            placed: placed_of(
+                tag.into(),
+                tag.into(),
+                at,
+                [0.0, 0.0, 0.0, 1.0],
+                true,
+                SavedObject::Waypoint(SavedWaypoint::default()),
+            ),
+            kind,
+            class: paragon_core::area_rules::trigger_type_of(kind),
+            script: String::new(),
+            outline: Vec::new(),
+            geometry: Vec::new(),
+            reverb: String::new(),
+            sounds: Vec::new(),
+            music: Default::default(),
+            saved_music: None,
+        }
+    }
+
+    fn file_area() -> Area {
+        let mut area = Area {
+            triggers: vec![
+                file_trigger("trig_first", -1, [1.0, 1.0, 0.0]),
+                file_trigger("trig_third_door", -1, [30.0, -48.0, 0.0]),
+                file_trigger("reverb_hall", 4, [0.0, 0.0, 0.0]),
+            ],
+            waypoints: vec![
+                file_trigger("wp_kept", -1, [2.0, 2.0, 0.0]).placed,
+                file_trigger("wp_gone", -1, [3.0, 3.0, 0.0]).placed,
+            ],
+            sounds: vec![daolib_sys::AreaSound {
+                event: "file_sound".into(),
+                ..Default::default()
+            }],
+            ..Area::default()
+        };
+        for p in area
+            .waypoints
+            .iter_mut()
+            .chain(area.triggers.iter_mut().map(|t| &mut t.placed))
+        {
+            p.saved = None;
+        }
+        area
+    }
+
+    fn saved_trigger_of(tag: &str, at: [f32; 3]) -> SavedTrigger {
+        SavedTrigger {
+            tag: tag.into(),
+            template: tag.into(),
+            position: at,
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            active: true,
+            ..Default::default()
+        }
+    }
+
+    fn tags(triggers: &[crate::world::area::Trigger]) -> Vec<&str> {
+        triggers.iter().map(|t| t.placed.tag.as_str()).collect()
+    }
+
+    /// A one-shot trigger that destroyed itself before the save is not made again by its load (#433): the area's triggers
+    /// are the save's alone (`CCArea::ReadTriggerList` 0x00687AC0: with a struct, 0x00687B10 `JZ 0x00687d1a` is not taken,
+    /// and the save's branch leaves at 0x00687D15 `JMP 0x00687e98`, the .are's TriggerList unread).
+    #[test]
+    fn a_trigger_destroyed_before_the_save_stays_destroyed() {
+        let mut area = file_area();
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            triggers: vec![saved_trigger_of("trig_first", [1.0, 1.0, 0.0])],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        assert_eq!(tags(&area.triggers), ["trig_first"]);
+        assert!(area.triggers[0].placed.saved.is_some());
+    }
+
+    /// The waypoints are the save's, where it left them (`CCArea::ReadWaypointList` 0x0067DE40: the save's branch past
+    /// 0x0067DE9C and 0x0067DEC7 `JZ 0x0067df9a`, ending 0x0067DF95 `JMP 0x0067e0aa`): one the save lacks is gone, one it
+    /// moved is where it moved it.
+    #[test]
+    fn the_waypoints_are_the_saves() {
+        let mut area = file_area();
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            waypoints: vec![SavedWaypoint {
+                id: 7,
+                tag: "wp_kept".into(),
+                position: [9.0, 9.0, 0.0],
+                orientation: [0.0, 0.0, 0.0, 1.0],
+                active: true,
+                map_note: None,
+            }],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        let wps: Vec<(&str, Vec3)> = area.waypoints.iter().map(|w| (w.tag.as_str(), w.at)).collect();
+        assert_eq!(wps, [("wp_kept", Vec3::new(9.0, 9.0, 0.0))]);
+    }
+
+    /// A saved region comes back as its class makes it (16112, `PUSH 0x3ef0` at 0x00687C26 into `CCTrigger::Create`
+    /// 0x0067A690's cases 3 to 5): a music region with its states and delays, a sounds region with its preset and sounds, each
+    /// outline its saved points laid at its place (`CCTrigger::LoadFromStruct` 0x0079A7E0); and the area's sound objects are
+    /// the save's (`CCArea::ReadSoundList` 0x0067DA40, 0x0067DAC7 `JZ 0x0067db8c` passing on the field and 0x0067DB87 `JMP
+    /// 0x0067dc81` past the .are's).
+    #[test]
+    fn a_saved_region_keeps_its_kind_and_shape() {
+        let mut area = file_area();
+        let music = daolib_sys::save::SavedMusic {
+            enter_state: 4,
+            exit_state: 2,
+            enter_delay_s: 1.5,
+            exit_delay_s: 0.0,
+        };
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            triggers: vec![
+                SavedTrigger {
+                    trigger_type: Some(5),
+                    geometry: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+                    music: Some(music),
+                    ..saved_trigger_of("", [10.0, 20.0, 0.0])
+                },
+                SavedTrigger {
+                    trigger_type: Some(4),
+                    reverb: Some("hall".into()),
+                    sounds: vec![daolib_sys::save::SavedSound::default()],
+                    ..saved_trigger_of("", [0.0, 0.0, 0.0])
+                },
+            ],
+            sound_objects: vec![daolib_sys::save::SavedSound {
+                event: "saved_sound".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        let (m, r) = (&area.triggers[0], &area.triggers[1]);
+        assert_eq!((m.kind, m.saved_music), (5, Some(music)));
+        assert_eq!(m.outline[0], Vec2::new(9.0, 19.0));
+        assert_eq!((r.kind, r.reverb.as_str(), r.sounds.len()), (4, "hall", 1));
+        assert_eq!(area.sounds[0].event, "saved_sound");
+    }
+
+    /// A save of Paragon's from before its lists were whole kept every trigger its script world had but no reverb or sounds
+    /// region: the file's regions stand in, and a file trigger the save does not keep (destroyed) is not made again.
+    #[test]
+    fn an_older_save_of_paragons_keeps_the_file_regions_and_not_a_destroyed_trigger() {
+        let mut area = file_area();
+        let saved = daolib_sys::save::SavedArea {
+            triggers: vec![saved_trigger_of("trig_first", [1.0, 1.0, 0.0])],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        assert_eq!(tags(&area.triggers), ["trig_first", "reverb_hall"]);
+        assert_eq!(area.sounds[0].event, "file_sound");
+    }
+
+    /// What a save keeps of a trigger its object does not hold comes back from its own save: the class and the points survive
+    /// a capture and a load (capture.rs `area_of`, `overlay_area`; 16112 and 16101).
+    #[test]
+    fn a_regions_shape_survives_a_save_of_paragons() {
+        let mut world = paragon_core::World::default();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3]);
+        let id = world.add(ObjectType::Trigger, "music", "", area, [10.0, 20.0, 0.0]);
+        let shape = crate::world::area::TriggerShape {
+            trigger_type: 5,
+            geometry: vec![[-1.0, -1.0, 0.5], [1.0, -1.0, 0.5], [0.0, 1.0, 0.5]],
+        };
+        let fixtures = crate::world::area::Fixtures {
+            area,
+            triggers: [(id, shape.clone())].into(),
+        };
+        let saved = crate::save::capture::area_of(&world, area, &fixtures, &|_, _| None).expect("area");
+        assert!(saved.whole);
+        let mut again = Area::default();
+        overlay_area(&mut again, &saved, 1);
+        let t = &again.triggers[0];
+        assert_eq!((t.kind, &t.geometry), (5, &shape.geometry));
+        assert_eq!(t.outline[0], Vec2::new(9.0, 19.0));
+    }
+
+    /// An area struct whose ObjectID is -1 is ignored whole (`CCArea::Load` 0x0068B1B0, 0x0068B350 `CMP EAX,-0x1` /
+    /// 0x0068B353 `JZ 0x0068b377`): the area is built from its .are.
+    #[test]
+    fn an_area_struct_of_no_id_is_not_taken() {
+        let area = |tag: &str, id| daolib_sys::save::SavedArea {
+            tag: tag.into(),
+            id,
+            ..Default::default()
+        };
+        let save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            vec![area("unused", u32::MAX), area("used", 5)],
+            Vec::new(),
+            0,
+            0,
+        );
+        assert!(save.area("unused").is_none() && save.area("used").is_some());
     }
 
     /// The add-ins' quests still file with the text gate (#317): with the player's install, its AddIns.xml and the

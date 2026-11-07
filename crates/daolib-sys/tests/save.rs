@@ -766,3 +766,51 @@ fn the_heros_module_history_round_trips() {
     assert_eq!(again.hero.module_names, format!("{names}an_addin;"));
     assert_eq!(again.hero.module_overrides, overrides);
 }
+
+/// A trigger's outline, class and region fields go into a `.das` and come back as the file keeps them (SavegameAreaTrigger-
+/// Geometry 16101, a list of vec3, each point less the trigger's position: the writer 0x00799E10, the load 0x0079A7E0), with no
+/// install: written over core's blank save and read again.
+#[test]
+fn a_triggers_outline_and_class_round_trip_through_a_das() {
+    use daolib_sys::save::{SavedArea, SavedTrigger};
+    let music = daolib_sys::save::SavedMusic {
+        enter_state: 4,
+        exit_state: 2,
+        enter_delay_s: 1.5,
+        exit_delay_s: 0.25,
+    };
+    let trigger = SavedTrigger {
+        id: 4001,
+        kind: "TRAM".into(),
+        position: [10.0, 20.0, 1.5],
+        orientation: [0.0, 0.0, 0.0, 1.0],
+        active: true,
+        geometry: vec![[-1.0, -1.0, 0.25], [1.0, -1.0, 0.5], [0.0, 1.0, -0.75]],
+        trigger_type: Some(5),
+        music: Some(music),
+        ..Default::default()
+    };
+    let area = SavedArea {
+        tag: "tst100ar".into(),
+        id: 4000,
+        triggers: vec![trigger.clone()],
+        whole: true,
+        ..Default::default()
+    };
+    let save = Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        vec![area],
+        vec!["tst100ar".into()],
+        0,
+        4001,
+    );
+    let written = save
+        .write_original(&daolib_sys::save::blank().expect("blank"))
+        .expect("written");
+    let again = Save::parse(&written.bytes).expect("reads");
+    let back = &again.area("tst100ar").expect("area").triggers[0];
+    assert_eq!(back.geometry, trigger.geometry);
+    assert_eq!((back.trigger_type, back.music), (Some(5), Some(music)));
+}

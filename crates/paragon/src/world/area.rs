@@ -113,8 +113,12 @@ pub struct Area {
 pub struct Trigger {
     pub placed: Placed,
     pub kind: i32,
+    /// Its class (16112, `CCTrigger::Create` 0x0067A690): 0 to 5, as a save keeps it; the .are's by its kind (`trigger_type_of`).
+    pub class: i32,
     pub script: String,
     pub outline: Vec<Vec2>,
+    /// Its points as the file and a save keep them: x, y and z of each, less its place (the .are's Geometry, a save's 16101).
+    pub geometry: Vec<[f32; 3]>,
     /// A reverb or sounds region's preset (kinds 3 and 4), a sounds region's sounds (kind 4) and a
     /// music region's states (kind 5; the kinds core's Area.h calls 3, 4 and 5).
     pub reverb: String,
@@ -122,6 +126,33 @@ pub struct Trigger {
     pub music: daolib_sys::MusicRegion,
     /// A music region's states and delays as a save holds them (seconds; savegame.rs `overlay_area`), over `music`'s.
     pub saved_music: Option<daolib_sys::save::SavedMusic>,
+}
+
+/// What the area shown places that its triggers' objects in the script world do not hold, as its load made it, for a save to
+/// keep (capture.rs `area_of`): each trigger's class and points, by the trigger's id. Nothing changes them after the load. The
+/// audio of its regions and its sound objects are the audio host's (capture.rs `AudioNow`). `area` is the area object they are
+/// of (0 for none).
+#[derive(Resource, Clone, Debug, Default)]
+pub struct Fixtures {
+    pub area: u32,
+    pub triggers: std::collections::HashMap<u32, TriggerShape>,
+}
+
+/// A trigger's class (16112: 0 one made from a template, 3 to 5 the regions) and its points less its place (x, y, z).
+#[derive(Clone, Debug, Default)]
+pub struct TriggerShape {
+    pub trigger_type: i32,
+    pub geometry: Vec<[f32; 3]>,
+}
+
+impl Trigger {
+    /// Its class and points, as a save keeps them.
+    pub fn shape(&self) -> TriggerShape {
+        TriggerShape {
+            trigger_type: self.class,
+            geometry: self.geometry.clone(),
+        }
+    }
 }
 
 impl From<&daolib_sys::AreaObject> for Placed {
@@ -189,6 +220,7 @@ impl Area {
                 .map(|t| Trigger {
                     placed: Placed::from(&t.object),
                     kind: t.kind,
+                    class: paragon_core::area_rules::trigger_type_of(t.kind),
                     script: t.script.clone(),
                     reverb: t.reverb.clone(),
                     sounds: t.sounds.clone(),
@@ -199,6 +231,7 @@ impl Area {
                         .iter()
                         .map(|p| Vec2::new(t.object.at[0] + p[0], t.object.at[1] + p[1]))
                         .collect(),
+                    geometry: t.outline.clone(),
                 })
                 .collect(),
             area_id: area.area_id,

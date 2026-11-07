@@ -185,7 +185,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
         &world,
         Some(&save),
         &savegame::SaveTree::of(save.clone()),
-        &|_| Vec::new(),
+        &Default::default(),
         &|_, _| None,
     )
     .expect("capture");

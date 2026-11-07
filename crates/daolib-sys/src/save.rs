@@ -352,7 +352,7 @@ mod sys {
         pub orientation: [f32; 4],
         pub active: u8,
         pub event_script: *const c_char,
-        pub geometry: *const f32,
+        pub geometry: *const [f32; 3],
         pub point_count: u32,
         pub vars: *const dl_sv_var,
         pub var_count: u32,
@@ -371,6 +371,28 @@ mod sys {
         pub music_exit_state: i32,
         pub music_enter_delay: f32,
         pub music_exit_delay: f32,
+        pub r#type: i32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_aoe {
+        pub id: u32,
+        pub position: [f32; 3],
+        pub orientation: [f32; 4],
+        pub event_script: *const c_char,
+        pub tag: *const c_char,
+        pub row: i32,
+        pub shape: u8,
+        pub radius: f32,
+        pub width: f32,
+        pub length: f32,
+        pub creator: i32,
+        pub duration_ms: u32,
+        pub duration_type: i32,
+        pub linked: u8,
+        pub ability: i32,
+        pub flags: i32,
+        pub stationary: u8,
     }
 
     #[repr(C)]
@@ -412,6 +434,8 @@ mod sys {
         pub stores: *const dl_sv_store,
         pub min_creature_importance: i32,
         pub sounds: *const dl_sv_sound,
+        pub aoes: *const dl_sv_aoe,
+        pub whole: i32,
     }
 
     #[repr(C)]
@@ -1148,8 +1172,12 @@ pub struct SavedTrigger {
     pub orientation: [f32; 4],
     pub active: bool,
     pub event_script: String,
-    /// The outline, x and y pairs.
-    pub geometry: Vec<f32>,
+    /// The outline (SavegameAreaTriggerGeometry 16101, a list of vec3): each point less the trigger's `position`, as the
+    /// engine writes it (0x00799E10) and its load adds the position back (0x0079A7E0). A save of Paragon's from before its
+    /// lists were whole kept x and y of each point in one list, absolute, which is read as none: its load takes the file's
+    /// trigger (`overlay_area`).
+    #[serde(deserialize_with = "points_or_older")]
+    pub geometry: Vec<[f32; 3]>,
     pub vars: Vec<Var>,
     #[serde(default)]
     pub commands: Vec<SavedCommand>,
@@ -1166,6 +1194,11 @@ pub struct SavedTrigger {
     /// A music region's states and delays (TRAM; 16113 to 16116).
     #[serde(default)]
     pub music: Option<SavedMusic>,
+    /// SavegameAreaTriggerType (16112), the class the engine makes it by (`CCTrigger::Create` 0x0067A690): 0 a plain
+    /// trigger, 1 a transition, 2 a trap (each from its template), 3 a reverb region, 4 a reverb region with sounds, 5 a
+    /// music region. None in a save of Paragon's from before the kinds were kept.
+    #[serde(default)]
+    pub trigger_type: Option<i32>,
 }
 
 /// A music region's states and delays as its save holds them (`CCTriggerAudioMusicVolume` +0x510 to +0x51C: the delays
@@ -1207,8 +1240,7 @@ pub struct SavedSound {
 /// An area of effect (`CCAreaOfEffectObject`), as its save writes it (0x007E4C70 after the object's own fields; DAOLib
 /// dev/script_commands/aoe.md): SavegameAOEID 16603 its row, 16604 its shape byte, 16605-16607 radius, width and
 /// length, 16608 its creator, 16609 its duration left in ms, 16610 its duration type, 16611 linked, 16750 its ability,
-/// 16751 its flags, 16752 stationary. Paragon's own saves alone carry it: an original save's are counted only
-/// (`SavedArea::aoes`).
+/// 16751 its flags, 16752 stationary; an original save's read by core (`savegame::AreaOfEffect`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedAoe {
     pub id: u32,
@@ -1273,6 +1305,21 @@ pub struct SavedStore {
     pub max_items: Option<i32>,
 }
 
+/// A trigger's points as a save of Paragon's keeps them: a list of points, or the one list of absolute x and y an older one
+/// wrote (read as none; its load takes the file's trigger).
+fn points_or_older<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<[f32; 3]>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Points {
+        Points(Vec<[f32; 3]>),
+        Older(#[allow(dead_code)] Vec<f32>),
+    }
+    Ok(match <Points as serde::Deserialize>::deserialize(d)? {
+        Points::Points(p) => p,
+        Points::Older(_) => Vec::new(),
+    })
+}
+
 /// An area's stores as a save of Paragon's keeps them: a list, or the count an older one wrote (read as none).
 fn stores_or_count<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<SavedStore>, D::Error> {
     #[derive(serde::Deserialize)]
@@ -1299,9 +1346,10 @@ pub struct SavedArea {
     pub rooms_viewed: Vec<u32>,
     pub effects: Vec<SavedEffect>,
     pub vars: Vec<Var>,
-    /// How many of each other kind it holds (AOEs, sounds): not read yet.
+    /// How many areas of effect and sound objects it holds (kept for the saves of Paragon's that wrote these alone).
     pub aoes: usize,
-    /// Its areas of effect, as a save of Paragon's keeps them (an original save's are not read: `aoes` counts them).
+    /// Its areas of effect (SavegameAreaAOEs 16013), the list the area's load takes (`CCArea::ReadAreaEffectList`
+    /// 0x0067E0D0).
     #[serde(default)]
     pub aoe_objects: Vec<SavedAoe>,
     pub sounds: usize,
@@ -1320,6 +1368,20 @@ pub struct SavedArea {
     /// the creature loader (0x00683820). None for a save of Paragon's from before this was kept: it keeps every creature it holds.
     #[serde(default)]
     pub min_creature_importance: Option<i32>,
+    /// Whether the struct holds every list of the area, as an original save's does: the area's load then takes each list
+    /// from it and none from the .are (`CCArea::ReadFromSave` 0x006882C0; the creatures' importance aside). False in a save
+    /// of Paragon's from before its lists were whole (no sound objects, no reverb regions, the stores as a count).
+    #[serde(default)]
+    pub whole: bool,
+}
+
+impl SavedArea {
+    /// Whether the engine takes the struct (core's `Area::Used`): `CCArea::Load` 0x0068B1B0 reads its ObjectID (0x0068B341
+    /// `PUSH 0x17`, its default 0 from 0x0068B347) and at 0x0068B350 `CMP EAX,-0x1` / 0x0068B353 `JZ 0x0068b377` leaves the struct null for
+    /// -1, so every list is read from the .are alone.
+    pub fn used(&self) -> bool {
+        self.id != u32::MAX
+    }
 }
 
 /// The plot manager's flags of one plot: its GUID and the four words of 32 flags.
@@ -1877,11 +1939,13 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
                 orientation: t.orientation,
                 active: t.active != 0,
                 event_script: cs(t.event_script),
-                geometry: list(t.geometry, t.point_count * 2).to_vec(),
+                geometry: list(t.geometry, t.point_count).to_vec(),
                 vars: vars(list(t.vars, t.var_count)),
                 commands: commands(t.commands, t.command_count),
                 current_command: current_command(t.current_command),
                 current_subactions: subactions(t.subactions, t.subaction_count, t.has_action_queue),
+                // An absent class reads 0 (0x00687B9D), the shim's `KindOf`.
+                trigger_type: Some(t.r#type),
                 reverb: (t.has_reverb != 0).then(|| cs(t.reverb)),
                 sounds: sounds(list(t.sounds, t.sound_count)),
                 music: (t.has_music != 0).then_some(SavedMusic {
@@ -1911,12 +1975,35 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
         effects: effects(list(a.effects, a.effect_count)),
         vars: vars(list(a.vars, a.var_count)),
         aoes: a.aoe_count as usize,
-        aoe_objects: Vec::new(),
+        aoe_objects: list(a.aoes, a.aoe_count).iter().map(aoe).collect(),
         stores: list(a.stores, a.store_count).iter().map(store).collect(),
         sounds: a.sound_count as usize,
         sound_objects: sounds(list(a.sounds, a.sound_count)),
         min_creature_importance: Some(a.min_creature_importance),
         explored: list(a.explored, a.explored_size).to_vec(),
+        whole: a.whole != 0,
+    }
+}
+
+fn aoe(e: &sys::dl_sv_aoe) -> SavedAoe {
+    SavedAoe {
+        id: e.id,
+        position: e.position,
+        orientation: e.orientation,
+        event_script: cs(e.event_script),
+        tag: cs(e.tag),
+        row: e.row,
+        shape: e.shape,
+        radius: e.radius,
+        width: e.width,
+        length: e.length,
+        creator: e.creator as u32,
+        duration_ms: e.duration_ms,
+        duration_type: e.duration_type,
+        linked: e.linked != 0,
+        ability: e.ability,
+        flags: e.flags,
+        stationary: e.stationary != 0,
     }
 }
 
@@ -2238,10 +2325,11 @@ impl Save {
         })
     }
 
-    /// The area the save keeps under a tag, read whole; none if it keeps none.
+    /// The area the save keeps under a tag, read whole; none if it keeps none, or keeps one whose ObjectID is -1, which the
+    /// engine ignores whole (`CCArea::Load` 0x0068B1B0 passes no struct then, and the area is built from its .are alone).
     pub fn area(&self, tag: &str) -> Option<SavedArea> {
         if let Some(a) = self.areas.iter().find(|a| a.tag.eq_ignore_ascii_case(tag)) {
-            return Some(a.clone());
+            return a.used().then(|| a.clone());
         }
         let handle = self.file.as_ref()?;
         let tag = std::ffi::CString::new(tag).ok()?;
@@ -2251,7 +2339,7 @@ impl Save {
         }
         let saved = area(unsafe { &*sys::dl_save_area_view(raw) });
         unsafe { sys::dl_save_area_free(raw) };
-        Some(saved)
+        saved.used().then_some(saved)
     }
 }
 

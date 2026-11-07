@@ -8822,11 +8822,13 @@ dl_sv_trigger Trigger(Arena &a, const sv::Trigger &t)
     Put(o.orientation, t.orientation.value_or(sv::Quat{}));
     o.active = t.active.value_or(0);
     o.event_script = a.Str(t.eventScript.value_or(L""));
-    std::vector<float> xy;
+    // SavegameAreaTriggerGeometry (16101), a list of vec3: each point less the trigger's Position (the writer 0x00799E10;
+    // the loader 0x0079A7E0 adds it back), x, y and z of each.
+    std::vector<float> xyz;
     for (const auto &g : t.geometry)
-        xy.insert(xy.end(), {g.x, g.y});
+        xyz.insert(xyz.end(), {g.x, g.y, g.z});
     o.point_count = static_cast<uint32_t>(t.geometry.size());
-    o.geometry = a.Hold(std::move(xy));
+    o.geometry = a.Hold(std::move(xyz));
     Vars(a, t.variables, o.vars, o.var_count);
     Commands(a, t.commands, t.actionQueue, o);
     o.has_reverb = t.reverbPreset.has_value();
@@ -8837,6 +8839,33 @@ dl_sv_trigger Trigger(Arena &a, const sv::Trigger &t)
     o.music_exit_state = t.musicExitState.value_or(0);
     o.music_enter_delay = t.musicEnterDelay.value_or(0.0F);
     o.music_exit_delay = t.musicExitDelay.value_or(0.0F);
+    // The class (16112, not the struct's label: core's Trigger::KindOf): an absent one reads 0 (the default at 0x00687B9D),
+    // a plain trigger, as does one past 5 (CCTrigger::Create 0x0067A690's default case).
+    o.type = static_cast<int32_t>(t.KindOf());
+    return o;
+}
+
+dl_sv_aoe AoeView(Arena &a, const sv::AreaOfEffect &e)
+{
+    dl_sv_aoe o{};
+    o.id = e.id.value_or(0xFFFFFFFFu);
+    Put(o.position, e.position.value_or(sv::Vec3{}));
+    Put(o.orientation, e.orientation.value_or(sv::Quat{}));
+    o.event_script = a.Str(e.eventScript.value_or(L""));
+    o.tag = a.Str(e.tag.value_or(L""));
+    o.row = e.aoeId.value_or(0);
+    o.shape = e.shape.value_or(0);
+    o.radius = e.radius.value_or(0.0f);
+    o.width = e.width.value_or(0.0f);
+    o.length = e.length.value_or(0.0f);
+    o.creator = e.creator.value_or(-1);
+    o.duration_ms = e.duration.value_or(0);
+    o.duration_type = e.durationType.value_or(0);
+    o.linked = e.linked.value_or(0);
+    o.ability = e.abilityId.value_or(0);
+    // An absent Flags reads the AbilityID (DAOLib dev/SAVE_WRITER.md, "AOEs": the loader's quirk).
+    o.flags = e.flags.value_or(o.ability);
+    o.stationary = e.stationary.value_or(0);
     return o;
 }
 
@@ -8902,14 +8931,19 @@ dl_sv_area AreaView(Arena &a, const sv::Area &area)
     a.Set(o.rooms_viewed, o.room_viewed_count, Cast<std::uint32_t>(area.roomsViewed));
     Effects(a, area.effects, o.effects, o.effect_count);
     Vars(a, area.variables, o.vars, o.var_count);
-    o.aoe_count = static_cast<uint32_t>(area.aoes.size());
     std::vector<dl_sv_store> stores;
     for (const auto &s : area.stores)
         stores.push_back(StoreView(a, s));
     a.Set(o.stores, o.store_count, std::move(stores));
     Sounds(a, area.sounds, o.sounds, o.sound_count);
+    std::vector<dl_sv_aoe> aoes;
+    for (const auto &e : area.aoes)
+        aoes.push_back(AoeView(a, e));
+    a.Set(o.aoes, o.aoe_count, std::move(aoes));
     a.Set(o.explored, o.explored_size, std::vector<std::uint8_t>(area.map.bits));
     o.min_creature_importance = area.minCreatureImportance;
+    // The engine takes each of the save's lists whole (CCArea::ReadFromSave 0x006882C0).
+    o.whole = 1;
     return o;
 }
 

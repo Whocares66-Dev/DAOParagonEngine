@@ -428,7 +428,7 @@ fn placeable(a: &mut Arena, p: &SavedPlaceable) -> sys::dl_sv_placeable {
     o
 }
 
-fn trigger(a: &mut Arena, t: &SavedTrigger) -> sys::dl_sv_trigger {
+fn trigger(a: &mut Arena, t: &SavedTrigger, whole: bool) -> sys::dl_sv_trigger {
     let mut o: sys::dl_sv_trigger = zeroed();
     o.id = t.id;
     o.kind = a.s(&t.kind);
@@ -438,14 +438,12 @@ fn trigger(a: &mut Arena, t: &SavedTrigger) -> sys::dl_sv_trigger {
     o.orientation = t.orientation;
     o.active = u8::from(t.active);
     o.event_script = a.s(&t.event_script);
-    // The model keeps x and y of each point, the view three.
-    (o.geometry, o.point_count) = {
-        let (p, n) = a.v(t
-            .geometry
-            .chunks(2)
-            .flat_map(|xy| [xy[0], xy.get(1).copied().unwrap_or(0.0), 0.0])
-            .collect::<Vec<f32>>());
-        (p, n / 3)
+    // The points as the save keeps them (16101: x, y and z of each, less the position). An older save of Paragon's kept x
+    // and y of each, absolute, which is not the engine's: none is given then, and a trigger the file has keeps its own.
+    (o.geometry, o.point_count) = if whole {
+        a.v(t.geometry.clone())
+    } else {
+        (std::ptr::null(), 0)
     };
     (o.vars, o.var_count) = vars(a, &t.vars);
     let q = queue(a, &t.commands, &t.current_command, &t.current_subactions);
@@ -465,6 +463,28 @@ fn trigger(a: &mut Arena, t: &SavedTrigger) -> sys::dl_sv_trigger {
         (o.music_enter_state, o.music_exit_state) = (m.enter_state, m.exit_state);
         (o.music_enter_delay, o.music_exit_delay) = (m.enter_delay_s, m.exit_delay_s);
     }
+    // Its class (16112), for a trigger the file does not have; -1 where the model does not know it.
+    o.r#type = t.trigger_type.unwrap_or(-1);
+    o
+}
+
+fn aoe(a: &mut Arena, e: &crate::save::SavedAoe) -> sys::dl_sv_aoe {
+    let mut o: sys::dl_sv_aoe = zeroed();
+    o.id = e.id;
+    o.position = e.position;
+    o.orientation = e.orientation;
+    o.event_script = a.s(&e.event_script);
+    o.tag = a.s(&e.tag);
+    o.row = e.row;
+    o.shape = e.shape;
+    (o.radius, o.width, o.length) = (e.radius, e.width, e.length);
+    o.creator = e.creator as i32;
+    o.duration_ms = e.duration_ms;
+    o.duration_type = e.duration_type;
+    o.linked = u8::from(e.linked);
+    o.ability = e.ability;
+    o.flags = e.flags;
+    o.stationary = u8::from(e.stationary);
     o
 }
 
@@ -521,7 +541,7 @@ fn area(a: &mut Arena, s: &SavedArea) -> sys::dl_sv_area {
     (o.placeables, o.placeable_count) = a.v(list);
     let list = s.creatures.iter().map(|c| creature(a, c)).collect();
     (o.creatures, o.creature_count) = a.v(list);
-    let list = s.triggers.iter().map(|t| trigger(a, t)).collect();
+    let list = s.triggers.iter().map(|t| trigger(a, t, s.whole)).collect();
     (o.triggers, o.trigger_count) = a.v(list);
     let list = s.waypoints.iter().map(|w| waypoint(a, w)).collect();
     (o.waypoints, o.waypoint_count) = a.v(list);
@@ -533,6 +553,9 @@ fn area(a: &mut Arena, s: &SavedArea) -> sys::dl_sv_area {
     (o.stores, o.store_count) = a.v(list);
     // Their count is the list's: a save of Paragon's from before they were kept has none, and the file's stay.
     (o.sounds, o.sound_count) = sounds(a, &s.sound_objects);
+    let list = s.aoe_objects.iter().map(|e| aoe(a, e)).collect();
+    (o.aoes, o.aoe_count) = a.v(list);
+    o.whole = i32::from(s.whole);
     o
 }
 

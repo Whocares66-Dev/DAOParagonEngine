@@ -78,6 +78,8 @@ struct WriteCtx
     std::unordered_map<uint32_t, const sv::Waypoint *> waypoints;
     std::unordered_map<uint32_t, const sv::Item *> items;
     std::unordered_set<uint32_t> used;
+    // The file's sound objects' and areas of effect's ids, each kept once by the write that gives it again (`Keep`).
+    std::unordered_set<uint32_t> owned;
     uint32_t lastId = 0;
     // The highest id handed out by Claim: the pool's counter is raised to it and no further, since a file's own
     // counter can sit below the highest id in use (three of sixteen real saves) and an unchanged write keeps it.
@@ -158,6 +160,23 @@ struct WriteCtx
                 Use(s.id);
                 CollectItems(s.items);
             }
+            // The sound objects (a sounds region's too) and areas of effect, which read their ObjectID (0x007C2BE0,
+            // 0x0079A620, 0x0067E0D0): their ids are in use, and a write that gives the list again keeps them.
+            const auto own = [&](uint32_t id) {
+                if (id != 0 && id != sv::kNoObject)
+                {
+                    used.insert(id);
+                    owned.insert(id);
+                }
+            };
+            for (const auto &s : a.sounds)
+                own(s.id);
+            for (const auto &t : a.triggers)
+                for (const auto &s : t.sounds)
+                    own(s.id);
+            for (const auto &e : a.aoes)
+                if (e.id)
+                    own(*e.id);
         }
         for (const auto &pool : before.idPools)
             if (pool.group == 0)
@@ -165,6 +184,14 @@ struct WriteCtx
         for (const auto id : used)
             lastId = std::max(lastId, id);
         lastEffect = before.state.effectStartingId;
+    }
+
+    // The id of an object the file has under it, given again: kept the first time; else as `Claim`.
+    uint32_t Keep(uint32_t want)
+    {
+        if (owned.erase(want) != 0)
+            return want;
+        return Claim(want);
     }
 
     // The id a new object takes: its own where nothing in the file has it, else the next of the world database's.
@@ -950,12 +977,13 @@ void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, boo
 }
 
 // A sound object as the engine writes it (0x007C2970): every field, the orientation's w as 1.0. The base position and tag
-// of a sound the file has stay as they are (the engine's load overrides both with the sound's own).
+// of a sound the file has stay as they are (the engine's load overrides both with the sound's own). One made here keeps the
+// id the file gave it, where the file has a sound of that id (a sounds region made again, its trigger's id new: `Keep`).
 void PutSound(WriteCtx &ctx, sv::Sound &s, const dl_sv_sound &v, bool make)
 {
     if (make)
     {
-        s.id = ctx.Claim(v.id);
+        s.id = ctx.Keep(v.id);
         s.position = V3(v.position);
         s.tag = Wide(v.tag);
     }
@@ -1027,6 +1055,30 @@ void PutAudio(WriteCtx &ctx, sv::Trigger &t, const dl_sv_trigger &v, bool make)
     }
 }
 
+// An AOE1 as its writer 0x007E4C70 writes it (DAOLib dev/SAVE_WRITER.md, "AOEs"): every field the model holds, over the
+// file's where it has the area of effect; one made here keeps the id the file gave it where it has one (`Keep`).
+void PutAoe(WriteCtx &ctx, sv::AreaOfEffect &e, const dl_sv_aoe &v, bool make)
+{
+    if (make)
+        e.id = ctx.Keep(v.id);
+    Put(e.position, V3(v.position), make);
+    PutTurn(e.orientation, v.orientation, make);
+    Put(e.eventScript, Wide(v.event_script), make);
+    Put(e.tag, Wide(v.tag), make);
+    Put(e.aoeId, v.row, make);
+    Put(e.shape, v.shape, make);
+    Put(e.radius, v.radius, make);
+    Put(e.width, v.width, make);
+    Put(e.length, v.length, make);
+    Put(e.creator, v.creator, make);
+    Put(e.duration, v.duration_ms, make);
+    Put(e.durationType, static_cast<std::uint8_t>(v.duration_type), make);
+    Put(e.linked, v.linked, make);
+    Put(e.abilityId, v.ability, make);
+    Put(e.flags, v.flags, make);
+    Put(e.stationary, v.stationary, make);
+}
+
 void PutTrigger(WriteCtx &ctx, sv::Trigger &t, const dl_sv_trigger &v, bool make)
 {
     if (make)
@@ -1036,17 +1088,19 @@ void PutTrigger(WriteCtx &ctx, sv::Trigger &t, const dl_sv_trigger &v, bool make
         t.templateResRef = Wide(v.template_resref);
         for (uint32_t i = 0; i < v.point_count && v.geometry; ++i)
             t.geometry.push_back({v.geometry[i * 3], v.geometry[i * 3 + 1], v.geometry[i * 3 + 2]});
-        // The type the engine picks the class by (SavegameAreaTriggerType 16112) follows the template's label.
-        if (t.label == "TRAT")
-            t.type = 1;
-        else if (t.label == "TRTP")
-            t.type = 2;
-        else if (t.label == "TRAR")
-            t.type = 3;
-        else if (t.label == "TRAV")
-            t.type = 4;
-        else if (t.label == "TRAM")
-            t.type = 5;
+        // Its class (SavegameAreaTriggerType 16112, which CCTrigger::Create 0x0067A690 makes it by): the model's where it
+        // knows it, its label then the class's (the writers' vtbl[115] constants, DAOLib dev/SAVE_WRITER.md "The trigger
+        // base"); else the label's. Its kind's own fields are `PutAudio`'s.
+        static const char *const labels[] = {"TRGR", "TRAT", "TRTP", "TRAR", "TRAV", "TRAM"};
+        if (v.type >= 0 && v.type <= 5)
+        {
+            t.type = v.type;
+            t.label = labels[v.type];
+        }
+        else
+            for (int32_t kind = 1; kind <= 5; ++kind)
+                if (t.label == labels[kind])
+                    t.type = kind;
     }
     Put(t.tag, Wide(v.tag), make);
     Put(t.position, V3(v.position), make);
@@ -1183,8 +1237,21 @@ void SyncStores(WriteCtx &ctx, std::vector<sv::Store> &list, std::span<const dl_
 void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
 {
     SyncObjects(ctx, a.placeables, Span(v.placeables, v.placeable_count), ctx.placeables, PutPlaceable);
-    SyncObjects(ctx, a.triggers, Span(v.triggers, v.trigger_count), ctx.triggers, PutTrigger, true);
-    SyncObjects(ctx, a.waypoints, Span(v.waypoints, v.waypoint_count), ctx.waypoints, PutWaypoint, true);
+    // A model that holds the area whole (every list, as the engine's writer 0x00683C80 writes them) gives each list as it is:
+    // a file's object it lacks was destroyed (the load makes only the save's: CCArea::ReadTriggerList 0x00687AC0,
+    // ReadWaypointList 0x0067DE40, ReadAreaEffectList 0x0067E0D0), and is dropped. Each object is the file's of its id where
+    // the file has it (a model read from this file: an unchanged rewrite is the same bytes), else made from the model: a
+    // trigger the game loaded takes a fresh id (the load reads no ObjectID for one), and is made, its fields every one the load
+    // reads (a trap's and a transition's own are written and never read). An older model's keeps the file's triggers,
+    // waypoints and areas of effect it lacks.
+    const bool keep = v.whole == 0;
+    SyncObjects(ctx, a.triggers, Span(v.triggers, v.trigger_count), ctx.triggers, PutTrigger, keep);
+    if (v.whole)
+    {
+        const std::unordered_map<uint32_t, const sv::AreaOfEffect *> none;
+        SyncObjects(ctx, a.aoes, Span(v.aoes, v.aoe_count), none, PutAoe);
+    }
+    SyncObjects(ctx, a.waypoints, Span(v.waypoints, v.waypoint_count), ctx.waypoints, PutWaypoint, keep);
     SyncObjects(ctx, a.creatures, Span(v.creatures, v.creature_count), ctx.creatures,
                 [](WriteCtx &c, sv::Creature &o, const dl_sv_creature &view, bool make) {
                     if (make)
@@ -1196,8 +1263,9 @@ void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
         Assign(a.roomsViewed, v.rooms_viewed, v.room_viewed_count);
     SyncEffects(a.effects, Span(v.effects, v.effect_count), ctx);
     SyncVars(a.variables, Span(v.vars, v.var_count), true);
-    // The area's sound objects (SavegameAreaSounds): the views are the area's whole list; none held leaves the file's.
-    if (v.sound_count)
+    // The area's sound objects (SavegameAreaSounds): the views are the area's whole list; an older model's holding none
+    // leaves the file's, a whole one's holding none has none (ReadSoundList 0x0067DA40 takes the save's list, an empty one too).
+    if (v.sound_count || v.whole)
         SyncSounds(ctx, a.sounds, Span(v.sounds, v.sound_count));
     // An area the file has keeps its grid's size (the load takes bytes of exactly W * H / 8 + 1 and ignores others); a new
     // one takes the model's, which is made at that size from the same rectangle.

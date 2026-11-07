@@ -521,16 +521,24 @@ fn groups_of(world: &World) -> Vec<(i32, Vec<i32>)> {
         .collect()
 }
 
-/// The area object's saved struct: what the script world holds in it.
+/// A trigger's struct label by its class (16112; DAOLib dev/SAVE_WRITER.md, "The trigger base").
+const TRIGGER_LABELS: [&str; 6] = ["TRGR", "TRAT", "TRTP", "TRAR", "TRAV", "TRAM"];
+
+/// The area object's saved struct: what the script world holds in it, and from `fixtures` what its load made that the script
+/// world does not hold (the triggers' classes and points). The struct holds every list of the area (`whole`), as the engine's
+/// writer 0x00683C80 writes it, when `fixtures` are this area's, the audio host's fields laid over by [`AudioNow`]; else the
+/// triggers go without their shapes and the earlier struct's audio is carried ([`keep_audio`]).
 pub(crate) fn area_of(
     world: &World,
     area: u32,
-    outlines: &dyn Fn(u32) -> Vec<f32>,
+    fixtures: &crate::world::area::Fixtures,
     live: Live<'_>,
 ) -> Option<SavedArea> {
     let a = world.get(area)?;
     let travelling = travelling(world);
+    let whole = fixtures.area == area;
     let mut out = SavedArea {
+        whole,
         tag: a.tag.clone(),
         id: area,
         vars: vars_declared_out(world, area, &a.locals),
@@ -556,21 +564,28 @@ pub(crate) fn area_of(
             ObjectType::Trigger => {
                 let (commands, current_command, current_subactions) =
                     crate::save::savecommand::commands_of(world, id, live);
+                let shape = fixtures.triggers.get(&id).filter(|_| whole);
                 out.triggers.push(SavedTrigger {
                     commands,
                     current_command,
                     current_subactions,
                     id,
-                    kind: "TRGR".into(),
+                    kind: shape
+                        .and_then(|s| usize::try_from(s.trigger_type).ok())
+                        .and_then(|i| TRIGGER_LABELS.get(i))
+                        .unwrap_or(&TRIGGER_LABELS[0])
+                        .to_string(),
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
                     position: o.position,
                     orientation: quaternion(o.facing),
                     active: o.active,
                     event_script: o.script.clone(),
-                    geometry: outlines(id),
+                    // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
+                    geometry: shape.map(|s| s.geometry.clone()).unwrap_or_default(),
                     vars: vars_of(&o.locals),
-                    // The audio regions are the audio host's (`AudioNow`).
+                    trigger_type: shape.map(|s| s.trigger_type),
+                    // The audio regions' fields are the audio host's (`AudioNow`).
                     reverb: None,
                     sounds: Vec::new(),
                     music: None,
@@ -643,8 +658,8 @@ struct AudioTrigger {
     at: [f32; 3],
     turn: [f32; 4],
     active: bool,
-    /// The outline's points from the trigger's place, x and y.
-    geometry: Vec<f32>,
+    /// Its points less its place, x, y and z (16101).
+    geometry: Vec<[f32; 3]>,
     /// The id a save gave it.
     saved_id: Option<u32>,
     reverb: String,
@@ -661,6 +676,9 @@ pub(crate) struct AudioNow {
     /// The area was made without a save's struct, so a trigger the save lacks is the file's own and may be added.
     unsaved: bool,
     sounds: Option<Vec<SavedSound>>,
+    /// The area's sound objects as its load made them, for a struct held whole when the ambience made none (the
+    /// engine's writer 0x00683C80 writes every sound object of the area).
+    own_sounds: Vec<SavedSound>,
     triggers: Vec<AudioTrigger>,
 }
 
@@ -722,7 +740,7 @@ impl AudioNow {
                     at: at.to_array(),
                     turn: t.placed.turn.to_array(),
                     active: t.placed.active,
-                    geometry: t.outline.iter().flat_map(|p| [p.x - at.x, p.y - at.y]).collect(),
+                    geometry: t.geometry.clone(),
                     saved_id: t.placed.saved.as_ref().map(|s| s.id()),
                     reverb: t.reverb.clone(),
                     sounds,
@@ -734,6 +752,7 @@ impl AudioNow {
             tag: shown.tag.clone(),
             unsaved: shown.saved_id.is_none(),
             sounds: made.map(|(own, _)| own.iter().map(sound_of).collect()),
+            own_sounds: shown.sounds.iter().map(sound_of).collect(),
             triggers,
         })
     }
@@ -743,7 +762,7 @@ impl AudioNow {
         if !saved.tag.eq_ignore_ascii_case(&self.tag) {
             return;
         }
-        if let Some(sounds) = &self.sounds {
+        if let Some(sounds) = self.sounds.as_ref().or(saved.whole.then_some(&self.own_sounds)) {
             saved.sounds = sounds.len();
             saved.sound_objects.clone_from(sounds);
         }
@@ -802,7 +821,7 @@ pub fn capture(
     world: &World,
     base: Option<&Save>,
     tree: &savegame::SaveTree,
-    trigger_outline: &dyn Fn(u32) -> Vec<f32>,
+    fixtures: &crate::world::area::Fixtures,
     live: Live<'_>,
 ) -> Result<Save, String> {
     let hero = world.hero();
@@ -818,9 +837,11 @@ pub fn capture(
         .collect();
     area_objects.sort_unstable();
     for id in area_objects {
-        if let Some(mut a) = area_of(world, id, trigger_outline, live) {
+        if let Some(mut a) = area_of(world, id, fixtures, live) {
             if let Some(before) = tree.area(&a.tag) {
-                keep_audio(&mut a, &before);
+                if !a.whole {
+                    keep_audio(&mut a, &before);
+                }
                 a.rooms_viewed = before.rooms_viewed;
             }
             // The area shown keeps the rooms seen so far.
@@ -1223,11 +1244,6 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
                 );
             }
         }
-        for t in &mut a.triggers {
-            if let Some(b) = b.triggers.iter().find(|b| b.id == t.id) {
-                keep_pose(&mut t.position, &mut t.orientation, (b.position, b.orientation));
-            }
-        }
         for s in &mut a.stores {
             if let Some(b) = b.stores.iter().find(|b| b.id == s.id)
                 && s.position
@@ -1341,16 +1357,13 @@ pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std
 pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     let script = world.resource::<crate::scripting::ScriptWorld>();
     let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
-    let triggers = world.get_resource::<crate::world::interact::Triggers>();
-    let outline = |id: u32| -> Vec<f32> {
-        triggers
-            .and_then(|t| t.0.iter().find(|(i, _)| *i == id))
-            .map(|(_, points)| points.iter().flat_map(|p| [p.x, p.y]).collect())
-            .unwrap_or_default()
-    };
+    let fixtures = world
+        .get_resource::<crate::world::area::Fixtures>()
+        .cloned()
+        .unwrap_or_default();
     let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
     let live = crate::scripting::commands::live_of(world);
-    let mut save = capture(&script.0, base.as_deref(), &tree, &outline, &live)?;
+    let mut save = capture(&script.0, base.as_deref(), &tree, &fixtures, &live)?;
     // The sound objects and audio regions, which the audio host holds (the shown area's; the others are the tree's).
     if let Some(audio) = AudioNow::of(world) {
         save.areas.iter_mut().for_each(|a| audio.apply(a));
@@ -1620,7 +1633,7 @@ mod tests {
             &world,
             Some(&save),
             &savegame::SaveTree::of(save.clone()),
-            &|_| Vec::new(),
+            &Default::default(),
             &|_, _| None,
         )
         .expect("capture");
@@ -1728,7 +1741,7 @@ mod tests {
             script: Some("gen00pt_test".into()),
         });
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(first.world_timer, (450_280, 5_620_030));
         assert_eq!(first.seconds_played, 4_251);
         // The move under way has no sub-actions to keep: it is saved at the queue's front (it begins again on a load).
@@ -1762,7 +1775,7 @@ mod tests {
         crate::save::savecommand::restore_tactics(&mut again, hero2, read.hero.tactics.as_ref().unwrap());
         savegame::restore_events(&mut again, &read);
         again.now = 905.0;
-        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let second = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(
             second.world_timer,
             (450_280, 5_625_030),
@@ -1795,7 +1808,7 @@ mod tests {
         paragon_core::restore_follower_state(&mut world, id, 1);
         paragon_core::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(first.party.approval, vec![(id as i32, 37)]);
         assert_eq!(first.party.approval_desc, vec![(id as i32, 555)]);
         let path = std::env::temp_dir().join("paragon-capture-approval.json");
@@ -1863,7 +1876,7 @@ mod tests {
             }
         }
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let of = |s: &Save, tag: &str| s.party.pool.iter().find(|m| m.tag == tag).cloned().expect(tag);
         for (tag, state) in states {
             assert_eq!(of(&first, tag).follower_state, state, "{tag}");
@@ -1892,7 +1905,7 @@ mod tests {
                 .modal
                 .extend(m.modal_abilities.iter().copied());
         }
-        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let second = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         for (tag, state) in states {
             assert_eq!(of(&second, tag).follower_state, state, "{tag} again");
             assert_eq!(
@@ -1957,7 +1970,7 @@ mod tests {
             paragon_core::restore_item(&mut f, store, &item, paragon_core::Holding::Pack);
         }
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let placed = first.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
         assert_eq!(placed.stores.len(), 1);
         let s = &placed.stores[0];
@@ -1989,7 +2002,7 @@ mod tests {
         let d = again.get(store2).unwrap().store.clone().unwrap();
         assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (150, 50, 400, 900));
         assert_eq!(d.will_not_buy, [5, 7], "the template's row once, the save's added");
-        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let second = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let s2 = &second.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0];
         assert_eq!(s2.items, s.items, "the stock under the same ids");
         assert_eq!(
@@ -2028,7 +2041,7 @@ mod tests {
             });
         }
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let placed = first.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
         assert_eq!(placed.aoe_objects.len(), 1);
         let s = &placed.aoe_objects[0];
@@ -2075,7 +2088,7 @@ mod tests {
         );
         assert!((a.radius - 1.5f32.hypot(1.5) / 2.0).abs() < 1e-6);
         assert!(!a.heartbeat_pending && a.effect == -1);
-        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let second = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let s2 = &second.areas.iter().find(|a| a.tag == "tst100ar").unwrap().aoe_objects[0];
         // The facing through a quaternion and back: the same to a rounding.
         let unturned = daolib_sys::save::SavedAoe {
@@ -2124,7 +2137,7 @@ mod tests {
         };
         world.get_mut(id).unwrap().effects.push(visual.clone());
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let saved = first.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0].items[0].clone();
         assert_eq!(saved.effects.len(), 1);
         assert_eq!((saved.effects[0].id, saved.effects[0].kind), (900, 4));
@@ -2318,7 +2331,7 @@ mod tests {
             .insert(hero, paragon_core::Quickbar::default());
         world.interface.auto_level_up.insert(hero, 2);
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert_eq!(first.party.new_items, vec![new], "only the item marked new");
         assert_eq!(first.hero.auto_level_up, 2);
 
@@ -2339,7 +2352,7 @@ mod tests {
         let hero = again.hero();
         savegame::restore_quickbars(&mut again, hero, &read.hero);
         savegame::restore_party_settings(&mut again, &read.party);
-        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let second = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let settings = |p: &daolib_sys::save::SavedParty| {
             (
                 p.quickbar_locked,
@@ -2367,7 +2380,7 @@ mod tests {
         let door = world.add(ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
         world.get_mut(door).unwrap().destroy_at = Some(51.5);
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let destroy = first
             .events
             .iter()
@@ -2382,7 +2395,7 @@ mod tests {
         let area = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut again, area);
         savegame::restore_events(&mut again, &first);
-        let kept = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
+        let kept = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert!(
             kept.events
                 .iter()
@@ -2497,8 +2510,10 @@ mod tests {
                 Trigger {
                     placed: region,
                     kind: 4,
+                    class: 4,
                     script: String::new(),
                     outline: ring(a),
+                    geometry: Vec::new(),
                     reverb: "cave".into(),
                     sounds: vec![daolib_sys::AreaSound {
                         tag: "in_region".into(),
@@ -2511,8 +2526,10 @@ mod tests {
                 Trigger {
                     placed: music,
                     kind: 5,
+                    class: 5,
                     script: String::new(),
                     outline: ring(b),
+                    geometry: Vec::new(),
                     reverb: String::new(),
                     sounds: Vec::new(),
                     music: daolib_sys::MusicRegion {

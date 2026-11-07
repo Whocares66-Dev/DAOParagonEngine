@@ -1693,6 +1693,26 @@ extern "C"
         int32_t priority, occludable;
     } dl_sv_sound;
 
+    // An AOE1 (CCAreaOfEffectObject::ReadFields 0x007E5060 over the save's struct; DAOLib dev/SAVE_WRITER.md, "AOEs").
+    typedef struct dl_sv_aoe
+    {
+        uint32_t id;
+        float position[3];
+        float orientation[4];
+        const char *event_script;
+        const char *tag;
+        int32_t row;
+        uint8_t shape;
+        float radius, width, length;
+        int32_t creator;
+        uint32_t duration_ms;
+        int32_t duration_type;
+        uint8_t linked;
+        int32_t ability;
+        int32_t flags;
+        uint8_t stationary;
+    } dl_sv_aoe;
+
     typedef struct dl_sv_trigger
     {
         uint32_t id;
@@ -1703,7 +1723,9 @@ extern "C"
         float orientation[4];
         uint8_t active;
         const char *event_script;
-        const float *geometry; // x, y, z of each point as saved
+        // SavegameAreaTriggerGeometry (16101): each point less the trigger's Position, x, y and z of each (point_count
+        // of them), in a read and a write alike.
+        const float *geometry;
         uint32_t point_count;
         const struct dl_sv_var *vars;
         uint32_t var_count;
@@ -1724,6 +1746,9 @@ extern "C"
         int32_t has_music;
         int32_t music_enter_state, music_exit_state;
         float music_enter_delay, music_exit_delay;
+        // SavegameAreaTriggerType (16112), the class the engine makes (CCTrigger::Create 0x0067A690): 0 TRGR, 1 TRAT,
+        // 2 TRTP, 3 TRAR, 4 TRAV, 5 TRAM (a read gives 0 for none, as the load reads it); -1 in a write where it is not known.
+        int32_t type;
     } dl_sv_trigger;
 
     typedef struct dl_sv_waypoint
@@ -1786,6 +1811,10 @@ extern "C"
         const dl_sv_store *stores; // store_count of them
         int32_t min_creature_importance; // AreaMinImportance (16020): the area's filter when it was saved
         const dl_sv_sound *sounds; // sound_count of them (SavegameAreaSounds 16019)
+        const dl_sv_aoe *aoes;     // aoe_count of them (SavegameAreaAOEs 16013)
+        // Whether the model holds the area's every list (always in a read): a write then gives the triggers, waypoints and
+        // areas of effect as the model has them, dropping the file's it lacks, and keeps them where not.
+        int32_t whole;
     } dl_sv_area;
 
     typedef struct dl_sv_quest

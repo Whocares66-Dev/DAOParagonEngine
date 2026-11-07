@@ -6731,44 +6731,6 @@ pub fn spawn_area(
         module_loaded.sent = true;
         send_module_events(&mut world.0, module_loaded.from_save);
     }
-    // The triggers the creatures cross (interact.rs): those placed from a template (its .utt's script) and the music
-    // regions (kind 5, their script empty in every area), each with its outline; the reverb and sounds regions (3, 4)
-    // are left out, as `CCTrigger::SetLocation` 0x0079B6B0 leaves them off the area's +0x1C0 (DAOLib dev/AUDIO.md,
-    // 28e94d5).
-    let mut outlines = Vec::new();
-    for t in area.triggers.iter().filter(|t| t.kind == 5 || t.kind < 0) {
-        let template = (t.kind < 0)
-            .then(|| crate::world::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
-            .flatten();
-        let id = paragon_core::area_rules::add_trigger(
-            &mut world.0,
-            area_object,
-            paragon_core::area_rules::TriggerObject {
-                saved_id: t.placed.saved.as_ref().map(|s| s.id()),
-                restored: t.placed.saved.is_some(),
-                tag: &t.placed.tag,
-                template: &t.placed.template,
-                at: t.placed.at.to_array(),
-                active: t.placed.active,
-                template_locals: template.map(|tt| paragon_core::area_rules::TemplateLocals {
-                    script: tt.script,
-                    locals: tt.locals,
-                }),
-                region_script: &t.script,
-            },
-            |locals| t.placed.set_vars(locals),
-        );
-        if let Some(saved) = &t.placed.saved {
-            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                crate::save::savegame::apply_saved(f, id, saved)
-            });
-        }
-        if t.outline.len() >= 3 {
-            outlines.push((id, t.outline.clone()));
-        }
-    }
-    info!("area {}: {} script triggers", area.tag, outlines.len());
-    commands.insert_resource(crate::world::interact::Triggers(outlines));
     // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
     for wp in &area.waypoints {
         let id = paragon_core::area_rules::add_waypoint(
@@ -6790,47 +6752,6 @@ pub fn spawn_area(
                 crate::save::savegame::apply_saved(f, id, saved)
             });
         }
-    }
-    // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), with their template's
-    // script, variables, mark-up and mark-down and stock; one a save restored (#154) is its template's with what the save
-    // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).
-    for st in &area.stores {
-        let id = paragon_core::area_rules::add_store(
-            &mut world.0,
-            area_object,
-            &st.tag,
-            &st.template,
-            st.at.to_array(),
-            st.active,
-            crate::world::area::template_script(&install.0, &format!("{}.utm", st.template)).map(|tt| {
-                paragon_core::area_rules::TemplateLocals {
-                    script: tt.script,
-                    locals: tt.locals,
-                }
-            }),
-            |locals| st.set_vars(locals),
-        );
-        let template = crate::world::area::store_template(&install.0, &st.template);
-        if let Some(saved) = &st.saved {
-            if let Some(o) = world.0.get_mut(id) {
-                o.store = Some(template.map(|t| t.data).unwrap_or_default());
-            }
-            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                crate::save::savegame::apply_saved(f, id, saved)
-            });
-        } else if let Some(t) = template {
-            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                paragon_core::store::stock(f, id, &t)
-            });
-        }
-    }
-    if !area.stores.is_empty() {
-        info!("area {}: {} stores", area.tag, area.stores.len());
-    }
-    // The areas of effect the save tree kept (#322): put back under their ids, so the effects that made them still
-    // name them; the creatures inside cross into them again (savegame::restore_aoe).
-    for saved in &area.saved_aoes {
-        crate::save::savegame::restore_aoe(&mut world.0, area_object, saved);
     }
     let (lamps, fills_from) = level_lights
         .as_ref()
@@ -7012,8 +6933,70 @@ pub fn spawn_area(
         }
         placeables += 1;
     }
+    // After the waypoints and placeables, as the area's load reads them (`CCArea::ReadFromSave` 0x006882C0 calls waypoints at
+    // 0x00688533, placeables 0x0068867F, triggers 0x00688688, creatures 0x00688691, sounds 0x0068869A, stores 0x006886A3,
+    // areas of effect 0x006886AC), so that the new ids each trigger takes come in the same order.
+    // Every trigger is an object of the area, the reverb and sounds regions (3, 4) too, as the area's load makes each
+    // (`CCArea::ReadTriggerList` 0x00687AC0: every class reaches the add to the area, slot 62, `CALL EDX` at 0x00687C82,
+    // and only the classes whose slot 0x1d0 answers go on the crossing list +0x338, 0x00687CE6-0x00687D03). The ones the
+    // creatures cross
+    // (interact.rs) are those placed from a template (its .utt's script) and the music regions (kind 5, their script empty
+    // in every area), each with its outline; the reverb and sounds regions are left out, as `CCTrigger::SetLocation`
+    // 0x0079B6B0 leaves them off the area's +0x1C0 (DAOLib dev/AUDIO.md, 28e94d5). What a save keeps of each that its
+    // object does not hold is kept by its id (`Fixtures`).
+    let mut outlines = Vec::new();
+    let mut fixtures = crate::world::area::Fixtures {
+        area: area_object,
+        triggers: Default::default(),
+    };
+    for t in &area.triggers {
+        let template = (t.kind < 0)
+            .then(|| crate::world::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
+            .flatten();
+        let id = paragon_core::area_rules::add_trigger(
+            &mut world.0,
+            area_object,
+            paragon_core::area_rules::TriggerObject {
+                restored: t.placed.saved.is_some(),
+                tag: &t.placed.tag,
+                template: &t.placed.template,
+                at: t.placed.at.to_array(),
+                active: t.placed.active,
+                template_locals: template.map(|tt| paragon_core::area_rules::TemplateLocals {
+                    script: tt.script,
+                    locals: tt.locals,
+                }),
+                region_script: &t.script,
+            },
+            |locals| t.placed.set_vars(locals),
+        );
+        // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back.
+        if let Some(o) = world.0.get_mut(id) {
+            o.facing = t.placed.turn.to_euler(EulerRot::ZYX).0.to_degrees();
+        }
+        if let Some(saved) = &t.placed.saved {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                crate::save::savegame::apply_saved(f, id, saved)
+            });
+        }
+        if (t.kind == 5 || t.kind < 0) && t.outline.len() >= 3 {
+            outlines.push((id, t.outline.clone()));
+        }
+        fixtures.triggers.insert(id, t.shape());
+    }
+    info!("area {}: {} script triggers", area.tag, outlines.len());
+    d.commands.insert_resource(crate::world::interact::Triggers(outlines));
+    d.commands.insert_resource(fixtures);
     let mut creatures = 0;
     for (placed, look) in area.creatures.iter().zip(&creature_looks) {
+        // A saved creature whose id the world already holds (a party member, made before the areas) is not made again
+        // (`CCArea::ReadCreatureList` 0x00683820: 0x006839FC `CALL 0x005d58c0`, GetCreatureById, then 0x00683A03
+        // `JNZ 0x00683ad4` past the creature).
+        if let Some(crate::save::savegame::SavedObject::Creature(c)) = &placed.saved
+            && world.0.get(c.id).is_some()
+        {
+            continue;
+        }
         debug!("creature {} at {:?}", placed.template, placed.at);
         let (entity, built) = d.draw_creature(placed, look.as_ref());
         drawn += built.drawn;
@@ -7151,6 +7134,50 @@ pub fn spawn_area(
             d.commands.entity(entity).insert(Visibility::Hidden);
         }
         d.animate_creature(entity, placed, &built);
+    }
+    // After the creatures, as the area's load reads them (`CCArea::ReadFromSave` 0x006882C0: creatures 0x00688691, sounds
+    // 0x0068869A, stores 0x006886A3, then areas of effect 0x006886AC), so that the new ids a store and a creature the .are
+    // adds take come in the same order.
+    // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), with their template's
+    // script, variables, mark-up and mark-down and stock; one a save restored (#154) is its template's with what the save
+    // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).
+    for st in &area.stores {
+        let id = paragon_core::area_rules::add_store(
+            &mut world.0,
+            area_object,
+            &st.tag,
+            &st.template,
+            st.at.to_array(),
+            st.active,
+            crate::world::area::template_script(&install.0, &format!("{}.utm", st.template)).map(|tt| {
+                paragon_core::area_rules::TemplateLocals {
+                    script: tt.script,
+                    locals: tt.locals,
+                }
+            }),
+            |locals| st.set_vars(locals),
+        );
+        let template = crate::world::area::store_template(&install.0, &st.template);
+        if let Some(saved) = &st.saved {
+            if let Some(o) = world.0.get_mut(id) {
+                o.store = Some(template.map(|t| t.data).unwrap_or_default());
+            }
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                crate::save::savegame::apply_saved(f, id, saved)
+            });
+        } else if let Some(t) = template {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                paragon_core::store::stock(f, id, &t)
+            });
+        }
+    }
+    if !area.stores.is_empty() {
+        info!("area {}: {} stores", area.tag, area.stores.len());
+    }
+    // The areas of effect the save tree kept (#322): put back under their ids, so the effects that made them still
+    // name them; the creatures inside cross into them again (savegame::restore_aoe).
+    for saved in &area.saved_aoes {
+        crate::save::savegame::restore_aoe(&mut world.0, area_object, saved);
     }
     // After the creatures' SPAWNs: the hero ENTERs the module and the area, then the area's load
     // (lib-agent-2, 0x006C8EF0): AREALOAD_PRELOADEXIT (38) under the load screen, then

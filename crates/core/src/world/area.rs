@@ -89,6 +89,58 @@ pub fn names(template: &str, tag: &str) -> (String, String) {
     )
 }
 
+/// The tolerance a restored placeable's X and Y meet the .are's in: the float 1e-6 at 0x00B0D94C (Y, through
+/// `Math::IsWithinTolerance` 0x004EDDE0), the same value widened as the double at 0x00AE09B0 (X, inline at 0x0068359F).
+const ROOM_MATCH_TOLERANCE: f32 = 1e-6;
+
+/// Whether `b` lies within `tolerance` of `a`, the ends included, as `Math::IsWithinTolerance` (0x004EDDE0) compares on the
+/// x87 stack: `b <= a + tolerance` and `b >= a - tolerance`, the sums wider than a float.
+fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
+    let (a, b, t) = (f64::from(a), f64::from(b), f64::from(tolerance));
+    b <= a + t && b >= a - t
+}
+
+/// A restored placeable's rooms (RoomID1, RoomID2), which a save does not keep: those of the first placeable of the .are's
+/// PlaceableList (struct type 9) whose X and Y the restored one's are within tolerance of, whatever its template; (-1, -1)
+/// where none is (`CCArea::ReadPlaceableList` 0x00683380, its save branch, 0x0068354F-0x00683633). `file` is the .are's
+/// placeables' (X, Y) and rooms, in the list's order.
+pub fn saved_placeable_rooms(at: [f32; 2], file: impl IntoIterator<Item = ([f32; 2], (i32, i32))>) -> (i32, i32) {
+    file.into_iter()
+        .find(|(p, _)| {
+            within_tolerance(p[0], at[0], ROOM_MATCH_TOLERANCE) && within_tolerance(p[1], at[1], ROOM_MATCH_TOLERANCE)
+        })
+        .map_or((-1, -1), |(_, rooms)| rooms)
+}
+
+/// A reverb region's class (16112, TRAR): the constant its class's slot 115 answers, `MOV EAX, 0x3` at 0x004CE240.
+pub const REVERB_REGION: i32 = 3;
+/// A reverb region with sounds (TRAV): its slot 115, `MOV EAX, 0x4` at 0x00A11120.
+pub const SOUNDS_REGION: i32 = 4;
+/// A music region (TRAM): its slot 115, `MOV EAX, 0x5` at 0x0046E640.
+pub const MUSIC_REGION: i32 = 5;
+
+/// A trigger's class as the save keeps it (SavegameAreaTriggerType 16112, which `CCTrigger::Create` 0x0067A690 makes it by) in
+/// the kinds an area's load knows: 3 a reverb region, 4 a reverb region with sounds, 5 a music region; the plain trigger, the
+/// transition and the trap (0, 1, 2), and a value past 5 (core's `Trigger::KindOf`: a plain one), are -1, one made from its
+/// template. A trigger of the .are with no Type is a plain one (`CCArea::ReadTriggerList` 0x00687AC0: `PUSH 0x0` at 0x00687D83
+/// is ReadFieldINT's default), as is a save's with no 16112 (its default 0, `MOV [ESP + 0x30],EBP` at 0x00687B9D) and one
+/// past 5 (`CCTrigger::Create` 0x0067A690's default case makes a `CCTrigger`).
+pub fn trigger_kind(saved_type: Option<i32>) -> i32 {
+    saved_type
+        .filter(|kind| (REVERB_REGION..=MUSIC_REGION).contains(kind))
+        .unwrap_or(-1)
+}
+
+/// The class a trigger of a kind is saved as (16112): a reverb, sounds or music region its own (3, 4, 5); one made from a
+/// template the plain trigger's (0: the .are has no Type for it, which reads 0).
+pub fn trigger_type_of(kind: i32) -> i32 {
+    if (REVERB_REGION..=MUSIC_REGION).contains(&kind) {
+        kind
+    } else {
+        0
+    }
+}
+
 /// What a creature's script, state and VarTable a template gives (a placed object's, then its instance's over it).
 pub struct TemplateLocals {
     pub script: String,
@@ -142,11 +194,13 @@ pub fn module_events_due(sent: bool, held: bool) -> bool {
     !sent && !held
 }
 
-/// A trigger an area places (a template's, or a music region), as an object of the area: with no SPAWN if a save restored it
-/// (`World::mark_spawned`, its first-entry flag set), its script and locals from its template (a `.utt`) where it has one, else its
-/// region's script, and its own VarTable over them (`vars`).
+/// A trigger an area places (any kind: one from a template, or a region), as an object of the area: with no SPAWN if a save
+/// restored it (`World::mark_spawned`; `CCTrigger::LoadFromStruct` 0x0079A7E0 sets its first-entry flag +0x500), its script and
+/// locals from its template (a `.utt`) where it has one, else its region's script, and its own VarTable over them (`vars`). It
+/// takes a new id, a restored one too: `CCArea::ReadTriggerList` (0x00687AC0) reads no ObjectID for a trigger (its save branch
+/// 0x00687B16-0x00687D15 reads the class, `PUSH 0x3ef0` at 0x00687C26, and no field 0x17, where the waypoints' reader pushes
+/// 0x17 at 0x0067DF13 and the creatures' at 0x006839E0).
 pub struct TriggerObject<'a> {
-    pub saved_id: Option<u32>,
     pub restored: bool,
     pub tag: &'a str,
     pub template: &'a str,
@@ -158,7 +212,7 @@ pub struct TriggerObject<'a> {
 
 /// Makes the trigger an object under the area object; returns its id.
 pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: impl FnOnce(&mut Locals)) -> u32 {
-    let id = world.add_as(t.saved_id, ObjectType::Trigger, t.tag, t.template, area_object, t.at);
+    let id = world.add_as(None, ObjectType::Trigger, t.tag, t.template, area_object, t.at);
     // An object restored from a save sends no SPAWN (its first-entry flag set: World::mark_spawned).
     if !t.restored {
         world.add_to_area(id);
@@ -273,6 +327,38 @@ mod tests {
         assert_eq!(names("", "wp"), ("wp".to_owned(), "wp".to_owned()));
         assert_eq!(names("utc", ""), ("utc".to_owned(), "utc".to_owned()));
         assert_eq!(names("utc", "tag"), ("utc".to_owned(), "tag".to_owned()));
+    }
+
+    /// A restored placeable stands between the rooms of the file's placeable at its place, whatever that one's template, and
+    /// between none when it has been moved (`CCArea::ReadPlaceableList` 0x00683380: X failing 0x006835B4 `JZ 0x0068369c` or
+    /// 0x006835C3 `JNZ 0x006836a2`, Y failing `Math::IsWithinTolerance` 0x004EDDE0 at 0x006835F1 `JZ 0x006836a2`).
+    #[test]
+    fn a_restored_placeables_rooms_are_the_file_placeables_at_its_place() {
+        let file = [([1.0, 2.0], (3, 4)), ([5.0, 6.0], (7, -1))];
+        assert_eq!(saved_placeable_rooms([5.0, 6.0], file), (7, -1));
+        assert_eq!(saved_placeable_rooms([5.0, 6.001], file), (-1, -1));
+        assert_eq!(saved_placeable_rooms([5.001, 6.0], file), (-1, -1));
+        // The ends are inside: the tolerance itself still matches (the float 1e-6 at 0x00B0D94C).
+        assert_eq!(saved_placeable_rooms([1e-6, 0.0], [([0.0, 0.0], (2, 2))]), (2, 2));
+    }
+
+    /// The kinds a save keeps come back as the area's load makes them: the regions as themselves (`CCTrigger::Create` 0x0067A690
+    /// cases 3 to 5), the template triggers as template triggers, and a class past 5 or none as a plain one (Create's default
+    /// case; 16112's default 0 at 0x00687B9D).
+    #[test]
+    fn a_triggers_kind_survives_its_save() {
+        for kind in [-1, 3, 4, 5] {
+            assert_eq!(trigger_kind(Some(trigger_type_of(kind))), kind);
+        }
+        assert_eq!(
+            [
+                trigger_kind(Some(1)),
+                trigger_kind(Some(2)),
+                trigger_kind(Some(9)),
+                trigger_kind(None)
+            ],
+            [-1; 4]
+        );
     }
 
     #[test]
