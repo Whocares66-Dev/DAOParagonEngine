@@ -618,7 +618,6 @@ impl Attacking<'_> {
             let look_ahead = ranged.is_none() && is_creature(&self.world.0, target);
             let cx = Cx {
                 object,
-                now,
                 ms: self.ms,
                 here: here.truncate(),
                 z: here.z,

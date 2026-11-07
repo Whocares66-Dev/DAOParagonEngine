@@ -58,7 +58,7 @@ pub enum Blocked {
 }
 
 impl Blocked {
-    /// The creature's movement tick (0x006BB890, for the living), `ms` its frame's milliseconds (dt x 1000.0 rounded,
+    /// The creature's movement tick (0x006BB890, for the living), `ms` its frame's milliseconds (dt x 1000.0 truncated by `_ftol2_sse`, [`crate::movement::controller_ms`],
     /// 0x006BB8B0): a wait run out asks a search, a settling run out clears. Answers whether the walker is to stand now:
     /// a wait with time left drops its walk each tick (0x006A2A20: the path's data zeroed, 0x00A62F30, and the movement
     /// state 0, 0x00A63800(0), when it is moving).

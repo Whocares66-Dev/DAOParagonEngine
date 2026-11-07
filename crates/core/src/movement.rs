@@ -43,24 +43,247 @@ pub fn step_position(here: [f32; 2], direction: [f32; 2], speed: f32, dt: f32) -
     [here[0] + direction[0] * step, here[1] + direction[1] * step]
 }
 
-/// The path follower's frame (#291; `MovementController::AdvanceAlongPath` 0x00A63F40, from `FollowPath` 0x00A64350, which
-/// `MoveUpdate` 0x007A9130 calls with the creature's position before `SetPosition` moves it there by its controller): from
-/// `here`, with `way` to the next waypoint and `step` the frame's distance, the frame's target and whether the waypoint is
-/// passed. A waypoint no farther than the step is the target and is passed at once (`AdvanceWaypoint` 0x00A63E10),
-/// whatever the controller then does with the step; otherwise the target is the step along the way. So a waypoint the
-/// controller holds a few centimetres short of (a wall's skin at a corner) is left behind and the next frame aims at the
-/// one after, along which the controller slides on.
-/// Not ported: the stop distance on the last waypoint (path +0x90) and the facing aimed past a waypoint within 0.5 m.
-pub fn follow(here: [f32; 2], way: [f32; 2], step: f32) -> ([f32; 2], bool) {
-    let length = way[0].hypot(way[1]);
-    if length <= step {
-        ([here[0] + way[0], here[1] + way[1]], true)
-    } else {
-        // `normalize_or_zero`: a step of 0 or less along a way longer than it is never a division by zero here, since
-        // `length > step >= 0` only fails to be positive for a NaN.
-        let k = if length > 0.0 { step / length } else { 0.0 };
-        ([here[0] + way[0] * k, here[1] + way[1] * k], false)
+/// The movement controller's frame time as a whole number of milliseconds (`CCCreature::UpdateMovement` 0x006BB890: the
+/// frame's seconds, all the time since the creature's last passing update, through `_ftol2_sse`, which truncates). Nothing
+/// carries the fraction over: a 16.67 ms frame steps 16 ms, one under a millisecond steps 0. `StepLength` 0x00A63100,
+/// `UpdateSpeed` 0x00A635D0 and `TurnTowardMovement` 0x00A63B20 all take this integer. The seconds of the frame at the
+/// source (the engine's `WorldTimer::Update` 0x00A358F0, a microsecond clock) are fractional, so the loss is real: 4 percent
+/// of the speed at 60 Hz, 14 at 144 Hz.
+pub fn controller_ms(seconds: f32) -> i32 {
+    // 0x006BB890 at 0x006BB8B3: FMUL double [0x00AEBC00] (1000.0), then `_ftol2_sse` (0x008E34F0).
+    (seconds * 1000.0) as i32
+}
+
+/// The seconds of `ms` as the controller takes them: `ms` x 0.001 (the double 0x00AE7118, 0.001f).
+pub fn ms_seconds(ms: i32) -> f32 {
+    // 0x00A63100 (`StepLength`) and 0x00A635D0 (`UpdateSpeed`) multiply by the double [0x00AE7118] (0.001f).
+    (ms as f64 * 0.001_f32 as f64) as f32
+}
+
+/// A clip's root motion step in whole milliseconds (`RootMotion::Update` 0x00A65ED0 at its entry: `ftol(ms x [+0x30] x [+0x6C])`
+/// of the integer `ms` `ApplyRootMotion` (0x006A3150, `ftol(dt x 1000)`) gave it, the play rate and the second rate `rate`
+/// is the product of). Under 1 the update does nothing; the clip's time (+0x3C, an integer) goes on by this.
+pub fn root_step_ms(ms: i32, rate: f32) -> i32 {
+    (ms as f32 * rate) as i32
+}
+
+/// `MovementController::UpdateSpeed` (0x00A635D0): the speed after a frame of `ms`, toward the speed wanted (`target`,
+/// `GetSpeed` 0x00A63120). While the anim controller plays a start clip (its mode 4) it is the target at once. A target
+/// at or below the speed is taken at once where `alignment` (the dot of the move direction, +0x80, with the desired facing,
+/// +0x90) is under 0 (0x00B190A4): a creature facing against its way of moving stops dead; else the speed goes down by
+/// `ms` x 0.001 x 8 (0x00B1B7C8) to no lower than the target. A target above it is climbed to by the same step. The drive
+/// and the path follower both set the move direction and the desired facing to one vector, so for them the alignment is 1
+/// and the rule never fires; only a move target (strafing) or a facing set apart gives a negative one.
+pub fn update_speed(speed: f32, target: f32, ms: i32, start_clip: bool, alignment: f32) -> f32 {
+    if start_clip {
+        return target;
     }
+    // 0x00A635D0: `ms` x [0x00AE7118] (0.001) x [0x00B1B7C8] (8.0, `ACCELERATION`).
+    let step = ms as f32 * 0.001 * ACCELERATION;
+    if target <= speed {
+        if alignment < 0.0 {
+            return target;
+        }
+        let lowered = speed - step;
+        if target <= lowered { lowered } else { target }
+    } else {
+        let raised = step + speed;
+        if raised <= target { raised } else { target }
+    }
+}
+
+/// The weight of a frame's new heading in the follower's move direction (`AdvanceAlongPath` 0x00A63F40):
+/// `1 - 0.9^ceil(step / 0.075)` (0xAF91D0 and the double 0xAF70B8; `s_blendAdvanceStep`, 1, switches it on, else 1). The
+/// heading of a path is a moving average of the directions to its waypoints with a time constant of a few frames.
+pub fn heading_blend(step: f32) -> f32 {
+    // 0x00A63F40: the step over the double [0x00AF70B8] (0.075), the base [0x00AF91D0] (0.9f).
+    let n = (step / 0.075_f32).ceil() as i32;
+    1.0 - 0.9_f32.powi(n)
+}
+
+/// How near a waypoint that is not the last the follower looks past it, at the next one (`AdvanceAlongPath` 0x00A63F40 tests
+/// the distance against [0x00AE7104], 0.5).
+pub const LOOK_PAST: f32 = 0.5;
+
+/// `MovementAnimController::IsRunSpeed` (0x00A69C70): a speed above the appearance's run speed less [0x00AE09B0] (1e-6). The
+/// lean's gate (`ComputeRunLean` 0x00A6A9A0) and the start and stop choice take it of the animation's speed.
+pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
+    // 0x00A69C70: `fVar1 = [+0x34] - [0x00AE09B0]`, true where `fVar1 < speed`.
+    speed > run_speed - 1e-6
+}
+
+fn unit(v: [f32; 2]) -> [f32; 2] {
+    let l = v[0].hypot(v[1]);
+    if l > 0.0 { [v[0] / l, v[1] / l] } else { [0.0, 0.0] }
+}
+
+/// What a frame of the path follower did (`MovementController::AdvanceAlongPath` 0x00A63F40, from `FollowPath` 0x00A64350,
+/// which `MoveUpdate` 0x007A9130 calls with the creature's position before `SetPosition` moves it there by its controller).
+#[derive(Debug, PartialEq)]
+pub struct Advance {
+    /// The frame's target.
+    pub position: [f32; 2],
+    /// The move direction (+0x80), a unit vector: `FollowPath` stores it and gives it to `SetDesiredFacing`.
+    pub direction: [f32; 2],
+    /// The waypoint was passed: `AdvanceWaypoint` (0x00A63E10) moves the index on, and at the last one is refused.
+    pub passed: bool,
+    /// The last waypoint was reached: the path is done (the answer `FollowPath` sets state 3 by).
+    pub done: bool,
+}
+
+/// The direction the follower aims in before it is blended and the position it steps to: from `here`, with `path` the
+/// waypoints (the creature's start is the first, so `next` is 1 when it sets out) and `step` the frame's distance.
+/// - A waypoint no farther than the step is the target and passed at once, whatever the controller then does with the
+///   step; the aim is at the waypoint after it (the last one stays the last). So a waypoint the controller holds a few
+///   centimetres short of (a wall's skin at a corner) is left behind and the next frame aims at the one after.
+/// - A farther one is stepped toward. Within [`LOOK_PAST`] of it, if it is not the last, the aim is at the one after it.
+/// - At the last waypoint under the path's stop radius (`MovementPath` +0x90; the test is `radius <= distance` for the
+///   normal step) the waypoint is taken as reached at once, the creature set on it, the path done, the aim unchanged. No
+///   writer of the field was found (MovementPath::Reset 0x00A62890, the constructor 0x00A62B20, `SetStart`, `SetGoal`,
+///   `RequestPath` 0x0073EA80, `MoveUpdate` 0x007A9130, `ChooseAwayGoal`, `ApproachMelee`, the controller's constructor
+///   0x00A632D0), and the 0xA0-byte object is `operator new`'d without a clear, so the callers pass 0: the first branch,
+///   always.
+///
+/// Distances are across the ground: the exe's are three-dimensional with the path's points on the creature's ground
+/// (DistanceToEnd 0x00A63E80), which Paragon's grid heights are not.
+pub fn aim_along_path(
+    here: [f32; 2],
+    path: &[[f32; 2]],
+    next: usize,
+    stop_radius: f32,
+    step: f32,
+    previous: [f32; 2],
+) -> Advance {
+    let n = path.len();
+    if n == 0 || next >= n {
+        return Advance {
+            position: here,
+            direction: previous,
+            passed: false,
+            done: true,
+        };
+    }
+    let wp = path[next];
+    let to = [wp[0] - here[0], wp[1] - here[1]];
+    let distance = to[0].hypot(to[1]);
+    let last = next == n - 1;
+    let toward = |p: [f32; 2]| unit([p[0] - here[0], p[1] - here[1]]);
+    if last && stop_radius > distance {
+        return Advance {
+            position: wp,
+            direction: previous,
+            passed: true,
+            done: true,
+        };
+    }
+    if distance <= step {
+        let after = path[(next + 1).min(n - 1)];
+        return Advance {
+            position: wp,
+            direction: toward(after),
+            passed: true,
+            done: last,
+        };
+    }
+    let k = step.max(0.0) / distance;
+    let position = [here[0] + to[0] * k, here[1] + to[1] * k];
+    let aim = if distance >= LOOK_PAST || last {
+        wp
+    } else {
+        path[next + 1]
+    };
+    Advance {
+        position,
+        direction: toward(aim),
+        passed: false,
+        done: false,
+    }
+}
+
+/// [`aim_along_path`] with its heading blended into the controller's last one (`previous`, +0x7C): the move direction is
+/// `normalize((1 - a) previous + a aim)` for `a` = [`heading_blend`] of the step, or 1 on the first call of a path
+/// (`fresh`: `NextWaypoint` 0 with the flag at +8 clear, which skips the start point and takes the aim whole).
+pub fn advance_along_path(
+    here: [f32; 2],
+    path: &[[f32; 2]],
+    next: usize,
+    stop_radius: f32,
+    step: f32,
+    previous: [f32; 2],
+    fresh: bool,
+) -> Advance {
+    let mut advance = aim_along_path(here, path, next, stop_radius, step, previous);
+    let a = if fresh { 1.0 } else { heading_blend(step) };
+    let aim = advance.direction;
+    advance.direction = unit([
+        (1.0 - a) * previous[0] + a * aim[0],
+        (1.0 - a) * previous[1] + a * aim[1],
+    ]);
+    advance
+}
+
+/// How fast a movement tree node's weight goes to the one set, per second (`MovementAnimController` +0x50, 4.0 at 0x00ADEF1C once
+/// any mode has been entered: the `blend` of every `SetNodeWeight(name, weight, blend, 0)` of `UpdateMotionWeights` 0x00A6B7A0 and
+/// `SetRunLeanWeights` 0x00A69BD0). The tree's tween (`ModelAnimationTree` 0x00815130, DAOLib dev/ANIMATION.md, "The weight tween")
+/// is linear from the value now to the target at `blend / |target - value|` a second, begun afresh by each call; and the movement
+/// controller calls it each frame, so a weight moves toward its target by at most 4 a second.
+pub const WEIGHT_RATE: f32 = 4.0;
+
+/// The movement tree's four weights the controller sets each frame (`UpdateMotionWeights`): the run's share of the walk and run
+/// cycles (`paramRun`; `paramWalk` is the rest), and the lean group's `runf` (`straight`), `runleanl` and `runleanr`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MoveWeights {
+    pub run: f32,
+    pub straight: f32,
+    pub left: f32,
+    pub right: f32,
+}
+
+impl MoveWeights {
+    /// Each weight moved toward its target by at most [`WEIGHT_RATE`] x `dt` (the tween's frame, `UpdateWeights` 0x008151F0).
+    pub fn slew(&mut self, target: MoveWeights, dt: f32) {
+        let step = WEIGHT_RATE * dt;
+        let go = |from: f32, to: f32| from + (to - from).clamp(-step, step);
+        *self = MoveWeights {
+            run: go(self.run, target.run),
+            straight: go(self.straight, target.straight),
+            left: go(self.left, target.left),
+            right: go(self.right, target.right),
+        };
+    }
+}
+
+/// The anim controller's reading of the controller's state (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, with no
+/// move target: its strafe bits come with `+0x6F`, the combat strafe, which `walk.rs` has its own for). The inputs are the
+/// move direction (+0xF0), the desired facing (+0x100), the creature's facing (+0x110) and the speed (+0x134, the controller's
+/// speed times its slope factor).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MoveFlags {
+    /// Bit 1: moving forward (speed above 0, the move direction against the desired facing not at or under 0).
+    pub forward: bool,
+    /// Bit 2: moving backward (the same, at or under 0): `walkb` and `pausewalkb` (row 86), which Paragon has no tree
+    /// node for.
+    pub backward: bool,
+    /// Bits 4 and 8: the desired facing is not (to within the float's dot of 1.0) the creature's facing, a left or right
+    /// turn by the cross product's sign. The run's lean is asked only while one is set, and its controller reset while
+    /// none is (0x00A6B7A0, 0x00A69BD0).
+    pub turning: bool,
+}
+
+pub fn move_flags(move_direction: [f32; 2], desired_facing: [f32; 2], facing: [f32; 2], speed: f32) -> MoveFlags {
+    let dot = |a: [f32; 2], b: [f32; 2]| a[0] * b[0] + a[1] * b[1];
+    let mut flags = MoveFlags {
+        turning: dot(desired_facing, facing) < 1.0,
+        ..MoveFlags::default()
+    };
+    if speed > 0.0 {
+        if dot(move_direction, desired_facing) <= 0.0 {
+            flags.backward = true;
+        } else {
+            flags.forward = true;
+        }
+    }
+    flags
 }
 
 /// `MovementController::CornerFactor` (0x00A63450, from `FollowPath` 0x00A64350; the name misleads: it reads the ground's
@@ -319,9 +542,156 @@ mod tests {
     /// The follower's step: a waypoint within the step is the target and passed, a farther one is stepped toward.
     #[test]
     fn the_follower_passes_a_near_waypoint_and_steps_toward_a_far_one() {
-        assert_eq!(follow([1.0, 1.0], [0.1, 0.0], 0.2), ([1.1, 1.0], true));
-        let (to, passed) = follow([0.0, 0.0], [3.0, 4.0], 1.0);
-        assert!(!passed && (to[0] - 0.6).abs() < 1e-6 && (to[1] - 0.8).abs() < 1e-6);
+        let path = [[0.0, 0.0], [1.1, 1.0], [5.0, 1.0]];
+        // A waypoint within the step is the target and passed; the aim is at the one after.
+        let near = aim_along_path([1.0, 1.0], &path, 1, 0.0, 0.2, [0.0, 1.0]);
+        assert_eq!(near.position, [1.1, 1.0]);
+        assert!(near.passed && !near.done);
+        assert!((near.direction[0] - 1.0).abs() < 1e-6 && near.direction[1].abs() < 1e-6);
+        let far = aim_along_path([0.0, 0.0], &[[0.0, 0.0], [3.0, 4.0]], 1, 0.0, 1.0, [0.0, 1.0]);
+        assert!(!far.passed && (far.position[0] - 0.6).abs() < 1e-6 && (far.position[1] - 0.8).abs() < 1e-6);
+        assert!((far.direction[0] - 0.6).abs() < 1e-6 && (far.direction[1] - 0.8).abs() < 1e-6);
+    }
+
+    /// 0x00A63F40: within half a metre of a waypoint that is not the last, the aim is at the one after (the step still goes
+    /// toward the current one); at the last, or farther, at the current.
+    #[test]
+    fn the_follower_looks_past_a_waypoint_within_half_a_metre() {
+        let path = [[0.0, 0.0], [0.4, 0.0], [0.4, 5.0]];
+        let a = aim_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0]);
+        assert!((a.position[0] - 0.05).abs() < 1e-6 && a.position[1].abs() < 1e-6);
+        assert!(
+            (a.direction[0] - 0.4 / (0.4_f32.hypot(5.0))).abs() < 1e-6,
+            "{:?}",
+            a.direction
+        );
+        assert!(!a.passed);
+        let far = aim_along_path([-1.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0]);
+        assert_eq!(far.direction, [1.0, 0.0]);
+        let last = aim_along_path([0.4, 4.8], &path, 2, 0.0, 0.05, [1.0, 0.0]);
+        assert_eq!(last.direction, [0.0, 1.0]);
+    }
+
+    /// 0x00A63F40: the last waypoint under the path's stop radius is taken at once (the creature set on it, the path done);
+    /// with radius 0 (the only value the exe is known to have) it never is.
+    #[test]
+    fn the_stop_radius_takes_the_last_waypoint_early() {
+        let path = [[0.0, 0.0], [3.0, 0.0]];
+        let early = aim_along_path([2.8, 0.0], &path, 1, 0.5, 0.01, [1.0, 0.0]);
+        assert_eq!(early.position, [3.0, 0.0]);
+        assert!(early.passed && early.done);
+        assert_eq!(early.direction, [1.0, 0.0]);
+        let none = aim_along_path([2.8, 0.0], &path, 1, 0.0, 0.01, [1.0, 0.0]);
+        assert!(!none.passed && !none.done);
+        let reached = aim_along_path([2.995, 0.0], &path, 1, 0.0, 0.01, [1.0, 0.0]);
+        assert!(reached.passed && reached.done);
+    }
+
+    /// 0x00A63F40: the move direction is the heading blended in at `1 - 0.9^ceil(step / 0.075)`, or whole on a path's first call.
+    #[test]
+    fn the_heading_is_blended_into_the_last_one() {
+        // A step of 0.05 is one unit: a = 0.1. At 60 Hz running (3.5 m/s) the step is 0.058 m: still one.
+        assert!((heading_blend(0.05) - 0.1).abs() < 1e-6);
+        assert!((heading_blend(0.0583) - 0.1).abs() < 1e-6);
+        // 0.1 m is two units: 1 - 0.81.
+        assert!((heading_blend(0.1) - 0.19).abs() < 1e-6);
+        assert_eq!(heading_blend(0.0), 0.0);
+        let path = [[0.0, 0.0], [0.0, 10.0]];
+        let blended = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], false);
+        // 0.9 along +x and 0.1 along +y, normalised: it has turned a little toward the waypoint.
+        let angle = blended.direction[1].atan2(blended.direction[0]);
+        assert!((angle - (0.1_f32).atan2(0.9)).abs() < 1e-5, "{angle}");
+        let fresh = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], true);
+        assert_eq!(fresh.direction, [0.0, 1.0]);
+        // A direction already along the aim stays.
+        let held = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [0.0, 1.0], false);
+        assert!((held.direction[1] - 1.0).abs() < 1e-6);
+    }
+
+    /// 0x00A635D0: a start clip gives the target at once; a ramp takes `ms` x 0.008 m/s of speed, up or down, and does not pass
+    /// the target; only a negative alignment (a facing against the way) takes a lower target at once.
+    #[test]
+    fn the_speed_ramps_by_whole_milliseconds_and_snaps_only_against_the_way() {
+        assert_eq!(update_speed(0.0, 3.5, 16, true, 1.0), 3.5);
+        assert!((update_speed(0.0, 3.5, 16, false, 1.0) - 0.128).abs() < 1e-6);
+        assert_eq!(update_speed(3.4, 3.5, 100, false, 1.0), 3.5);
+        // Down: a run to a walk ramps by the same step unless the way is reversed against the facing.
+        assert!((update_speed(3.5, 1.5, 16, false, 1.0) - 3.372).abs() < 1e-5);
+        assert_eq!(update_speed(3.5, 1.5, 16, false, -0.5), 1.5);
+        // The reversal does not slow a climb: a target above the speed ramps whatever the alignment.
+        assert!((update_speed(1.0, 3.5, 16, false, -1.0) - 1.128).abs() < 1e-6);
+        // The drive's reversal (W then S) gives both vectors the new heading: the alignment is 1 and the speed is not touched.
+        assert_eq!(update_speed(3.5, 3.5, 16, false, 1.0), 3.5);
+    }
+
+    /// 0x006BB890 and 0x00A65ED0 truncate, and keep no remainder.
+    #[test]
+    fn the_frame_time_is_truncated_to_whole_milliseconds() {
+        assert_eq!(controller_ms(1.0 / 60.0), 16);
+        assert_eq!(controller_ms(1.0 / 144.0), 6);
+        assert_eq!(controller_ms(0.0009), 0);
+        assert!((ms_seconds(16) - 0.016).abs() < 1e-7);
+        assert_eq!(root_step_ms(16, 1.0), 16);
+        assert_eq!(root_step_ms(16, 0.5), 8);
+        assert_eq!(root_step_ms(1, 0.9), 0);
+    }
+
+    /// `IsRunSpeed` (0x00A69C70): above the run speed less a millionth, so the slope's cut speed is not a run's.
+    #[test]
+    fn a_speed_under_the_run_speed_is_not_a_run() {
+        assert!(is_run_speed(3.5, 3.5));
+        assert!(!is_run_speed(3.5 * 0.675, 3.5));
+        assert!(!is_run_speed(3.4, 3.5));
+    }
+
+    /// The tree's weights go to their targets at 4 a second, not at once (`SetNodeWeight` with blend 4.0).
+    #[test]
+    fn the_movement_weights_slew_at_four_a_second() {
+        let mut w = MoveWeights {
+            run: 1.0,
+            straight: 1.0,
+            left: 0.0,
+            right: 0.0,
+        };
+        let target = MoveWeights {
+            run: 0.0,
+            straight: 0.5,
+            left: 0.5,
+            right: 0.0,
+        };
+        // 60 Hz: a step of 1/15 of a unit each.
+        w.slew(target, 1.0 / 60.0);
+        assert!((w.run - (1.0 - 4.0 / 60.0)).abs() < 1e-6, "{}", w.run);
+        assert!((w.straight - (1.0 - 4.0 / 60.0)).abs() < 1e-6);
+        assert!((w.left - 4.0 / 60.0).abs() < 1e-6);
+        assert_eq!(w.right, 0.0);
+        // A quarter of a second takes a full unit; none passes its target.
+        for _ in 0..15 {
+            w.slew(target, 1.0 / 60.0);
+        }
+        assert_eq!(w.run, 0.0);
+        assert_eq!(w.straight, 0.5);
+        assert_eq!(w.left, 0.5);
+    }
+
+    /// 0x00A6A0B0: the turn bits are on while the desired facing is not the facing (the dot under 1.0), forward and backward
+    /// by the move direction against the desired facing, and only with a speed.
+    #[test]
+    fn the_move_flags_read_the_facing_the_way_and_the_speed() {
+        let flags = move_flags([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], 3.5);
+        assert_eq!(
+            flags,
+            MoveFlags {
+                forward: true,
+                backward: false,
+                turning: false
+            }
+        );
+        let turning = move_flags([0.0, 1.0], [0.0, 1.0], [1.0, 0.0], 3.5);
+        assert!(turning.turning && turning.forward);
+        assert!(move_flags([0.0, -1.0], [0.0, 1.0], [0.0, 1.0], 1.0).backward);
+        let still = move_flags([0.0, 1.0], [0.0, 1.0], [1.0, 0.0], 0.0);
+        assert!(still.turning && !still.forward && !still.backward);
     }
 
     /// The walk and run cycles' rate: below, between and above the two speeds.

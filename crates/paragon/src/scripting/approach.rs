@@ -21,7 +21,6 @@ pub(super) use paragon_core::approach::{Approach, Ranged};
 /// What the creature offers a step of the walk.
 pub(super) struct Cx<'a> {
     pub(super) object: u32,
-    pub(super) now: f32,
     /// The frame's milliseconds, the creature's own.
     pub(super) ms: f32,
     pub(super) here: Vec2,
@@ -138,7 +137,7 @@ pub(super) enum Walk {
 /// counter (-4). `flag` is the sub-action's flag 1 ([`super::performer::run_flag`]'s account), deciding run or walk where the
 /// walk starts (#277; the walker's state is kept while it walks, inferred: 0x00A630E0's flags +0x75/+0x76 read as "moving").
 pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, flag: bool) -> Walk {
-    if approach.timed_out(cx.now) {
+    if approach.timed_out() {
         return Walk::Ended(TIMEOUT);
     }
     // The approach's walk is the move update `CSSubActionHandler::MoveUpdate` 0x007A9130, which `ApproachMelee` 0x007AA560
@@ -332,7 +331,6 @@ mod tests {
         for _ in 0..200 {
             let cx = Cx {
                 object: 1,
-                now: 1.0,
                 ms: 33.0,
                 here,
                 z: 0.0,

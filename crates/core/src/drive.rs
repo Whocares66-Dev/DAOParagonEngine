@@ -107,6 +107,18 @@ pub struct Step {
     pub apply: Option<Apply>,
     /// The drive ended this frame: the controller was idle (the command completes with success).
     pub ended: bool,
+    /// The first run's weapon state (`SetWeaponState` 0x007A4F90 with its overlay set, 0x007A8DC2's block): the mode
+    /// [`movement_mode`] gave the command, 1 draws, 2 sheathes. The host plays the draw or sheathe over the legs.
+    pub weapon_mode: Option<i32>,
+}
+
+/// `CSCommandHandler::GetMovementMode` (0x00745250) for the drive (command type 0x21, one of the six the handler's
+/// `Initialize` 0x00747480 lists: 0x12, 0x14, 0x16, 0x15, 0x1F, 0x21; any other type gets 0): 1 (draw) in combat, else the
+/// creature's template `WeaponsDrawn` (`CCCombatData` +0x0A) decides, 1 where it is set and 2 (sheathe) where not. `Commands::DriveStart`
+/// (0x00745870) stores it as the command's integer 2, `Drive` hands it to `SetWeaponState`.
+pub fn movement_mode(fighting: bool, template_drawn: bool) -> i32 {
+    // 0x00745250: in combat `return 1`, else `2 - (CombatData +0x0A != 0)`.
+    if fighting { 1 } else { 2 - i32::from(template_drawn) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,8 +136,10 @@ pub struct Apply {
 ///   where the creature is not in a party or is its controlled one.
 /// - The command ends with success when the controller is idle (state 0) and was not just set moving, the party asked to replan again (0x007A8FBC).
 ///
-/// Not ported (INFERRED, #169): `SetWeaponState` (0x007A8E06, with `GetMovementMode`'s integer 2), `MovementPath::LiftObstacle`
-/// and `PlaceObstacle` (the walk grid's own stamps are the host's), the vector 0 write of the position (never read).
+/// The first run (flag 0 clear) also calls `SetWeaponState` (0x007A8E06) with the command's mode ([`movement_mode`]) and its
+/// overlay set, before `CheckModalAbilities` ([`Step::weapon_mode`] for the host's draw or sheathe over the legs).
+/// Hand-off to paragon-agent-2's `RequestPath` port: `MovementPath::LiftObstacle` and `PlaceObstacle` (the walk grid's own
+/// stamps are the host's). The vector 0 write of the position is never read by anything.
 pub fn step(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
     let live = f.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
     if crate::commands::queue::move_blocked_by_hold_position(f.world, f.data, object) {
@@ -143,6 +157,16 @@ pub fn step(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
         c.set_flag(FLAG_STARTED, true);
     }
     let in_party = crate::party::in_party(f.world, object);
+    let weapon_mode = (!started).then(|| {
+        let template = f.world.get(object).is_some_and(|o| {
+            o.state
+                .get(crate::world::creature::TEMPLATE_DRAWN)
+                .copied()
+                .unwrap_or(0)
+                != 0
+        });
+        movement_mode(crate::approach::fighting(f.world, object), template)
+    });
     if !started {
         f.cancel_auto_modals(object);
         if in_party {
@@ -169,6 +193,7 @@ pub fn step(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
         direction,
         apply,
         ended,
+        weapon_mode,
     })
 }
 
@@ -264,6 +289,24 @@ mod tests {
         let last = step(&mut f, a, Mover::Idle).unwrap();
         assert!(last.ended);
         assert!(world.finished(a));
+    }
+
+    /// `GetMovementMode` (0x00745250): combat draws, else the template's `WeaponsDrawn` draws and its absence sheathes; a
+    /// drive's first run says it.
+    #[test]
+    fn a_drives_first_run_names_the_weapon_state() {
+        assert_eq!(movement_mode(true, false), 1);
+        assert_eq!(movement_mode(false, true), 1);
+        assert_eq!(movement_mode(false, false), 2);
+        let mut w = World::default();
+        let c = creature(&mut w);
+        steer_drive(&mut w, c, 0.0, steer(0.0, true));
+        started(&mut w, c);
+        let mut f = Functions::new(&mut w);
+        let first = step(&mut f, c, Mover::Idle).expect("a drive");
+        assert_eq!(first.weapon_mode, Some(2), "out of combat, no template draw: sheathe");
+        let second = step(&mut f, c, Mover::Moving).expect("a drive");
+        assert_eq!(second.weapon_mode, None, "only the first run");
     }
 
     #[test]

@@ -84,6 +84,11 @@ pub(super) fn controls(
     if !game.on {
         return;
     }
+    // `CameraControllerBase::ReadInput` (0x007EDC60, 0x007EE460) puts the rig's trail back to the rigid yaw while an orbit drag
+    // is latched or the controller's slot 2 (`IsTacticalCamera` 0x0076EF50, the view flag) holds.
+    if orbit.latched || game.tactical() {
+        game.trail.clear();
+    }
     let dt = time.delta_secs().max(1e-4);
     // The explore update's order (0x007714B0): the view's switch (0x0076FBF0), then the base update's input and zoom.
     // The zoom (Camera::zoom_frame reads the exe): a wheel notch a message, the keys held notches a second.
@@ -296,11 +301,9 @@ pub(crate) fn place(
     // is `SetTarget(controlled)`, `SyncZoomToScene` (0x0076FD70), then `FlagSteeringReset` (0x0070AB00). The first is `mark_controlled`'s
     // message below (it follows the controlled creature every frame, so an enter finds the camera on it, as a `SetTarget` of the
     // creature it already has does nothing), the second is this system's every frame (the scene's zoom, the room level, the focus).
-    // OPEN (play check, DAOLib dev/CAMERA.md, "After a talk or a use, and on entering explore or combat"): FlagSteeringReset sets the
-    // byte 0x00C371B8, which nothing was found to clear, and while it is set `PlayerSteering::UpdateDirection` (0x00763CD0, at
-    // 0x00763E5B) skips the idle leader's turn to the camera's way (0x00763FFA). That conflicts with the "turns to the camera's way
-    // if more than 90 degrees off" of the close view's WASD; neither was seen in play, so it is not ported (movement/steer.rs keeps
-    // the turn).
+    // FlagSteeringReset sets the byte 0x00C371B8, which nothing clears (a reference scan: the writer and one reader), and while
+    // it is set `PlayerSteering::UpdateDirection` (0x00763CD0, at 0x00763E5B) skips the idle leader's turn to the camera's way
+    // (0x00763FFA): ported in movement/steer.rs (`steering_reset`), the turn gone from the first explore entered.
     for target in waiting.drain(..) {
         match target {
             // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0): the rule is
@@ -395,7 +398,17 @@ pub(crate) fn place(
     // The explore update's last step before the rig's: a blocked tactical view lets go (`ReleaseBlockedTactical` 0x0076FBC0).
     game.release_blocked_tactical(ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps));
     let pivot = focus + Vec3::Z * height;
+    // The rig's trail (`CameraRig::UpdateOrbit` 0x006C2C20, its tail): once on, the yaw is the azimuth of the camera's last place
+    // about the creature's new centre (plus this frame's turn), so the camera stays where it was while the creature walks and
+    // swings round to behind it; the rigid yaw it replaces is stored over (+0x1C).
+    let turned = std::mem::take(&mut game.turned);
+    if game.trail.step(dt.min(paragon_core::camera::MANAGER_STEP))
+        && let Some(previous) = game.orbit_place
+    {
+        game.yaw = paragon_core::camera::trail_yaw(previous, pivot.into(), turned);
+    }
     let raw = pivot + radius * orbit_direction(game.yaw, pitch);
+    game.orbit_place = Some(raw.into());
     let eye = Vec3::from(game.pull_in(
         ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
         raw.into(),

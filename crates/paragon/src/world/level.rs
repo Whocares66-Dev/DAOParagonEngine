@@ -208,6 +208,28 @@ pub struct Walker {
     pub move_target: Option<u32>,
     /// The combat movement tree's strafe leaves and the speeds the controller picks from while it has a move target.
     pub strafe: Option<StrafeClips>,
+    /// The controller's move direction (`MovementController` +0x7C, a unit vector over the ground, zero before it has one): the
+    /// path follower's blended heading (`AdvanceAlongPath` 0x00A63F40, stored by `FollowPath` 0x00A64350) or the drive's
+    /// desired direction (`SetDesiredDirection` 0x007A23C0). Blended into by the next frame's.
+    pub move_dir: Vec2,
+    /// The desired facing (+0x8C, `SetDesiredFacing` 0x00A638B0: a unit vector, zero for none) its turn aims at.
+    pub desired_facing: Vec2,
+    /// The first point (the creature's start) of the path the follower last stepped along: a different one is a path new to the
+    /// follower, whose first call (`NextWaypoint` 0 with the flag at +8 clear) takes the aim whole, not blended.
+    pub followed: Option<Vec3>,
+    /// The slope factor of the last frame the controller stepped (`MovementController` +0xD8, `SlopeFactor` 0x00A63450, reset to 1
+    /// at each call, so cut only while it runs in state 2 out of combat); kept in the other states, where the anim input still
+    /// multiplies the speed by it (`PushAnimInput` 0x00A63520). None: not yet computed, 1.
+    pub slope: Option<f32>,
+    /// The movement tree's weights as the animation has them (`paragon_core::movement::MoveWeights`: each moves toward the
+    /// controller's target at 4 a second). Mode 8 (a stop) sets no weights, so they stand through it; they are zeroed once the
+    /// tree has faded in idle (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0; also `HardStop`, `SetCombat` and
+    /// the constructor), and `OnEnterMotionMode` 0x00A6A830 (whose `ActivateTree` 0x00A69CC0 sets the tree's own weight) leaves
+    /// them. Paragon blends by ratio, so the exe's rise from 0 shows as the mode's own fade-in: a walk begins at its targets.
+    pub weights: Option<paragon_core::movement::MoveWeights>,
+    /// The start clip is locked (`MovementAnimController` +0x6E: its event 23 `MvmtLock` until its 24 `MvmtUnlock`): the
+    /// controller stopping does not cut it.
+    pub start_locked: bool,
 }
 
 /// The six leaves of the combat movement tree (`walkf`, `walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr`), apr_base's

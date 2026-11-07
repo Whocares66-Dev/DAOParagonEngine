@@ -21,7 +21,7 @@
 
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
-use paragon_core::movement::{lerp_yaw, plain_placement};
+use paragon_core::movement::{controller_ms, lerp_yaw, plain_placement, root_step_ms};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.
@@ -87,8 +87,10 @@ pub struct RootMotion {
     facing: f32,
     translation_scale: f32,
     yaw_scale: f32,
-    /// The clip's time, seconds, and the rate it runs at (the clip's play rate).
-    time: f32,
+    /// The clip's time in whole milliseconds (`RootMotion` +0x3C, an integer: each update adds `ftol(ms x rate)`, so a step's
+    /// fraction of a millisecond is lost; the pose clip itself plays on float time), and the rate it runs at (the clip's play
+    /// rate, +0x30 x +0x6C).
+    time_ms: i32,
     rate: f32,
     turns: bool,
     /// A placement's lerp, where the clip was played with one.
@@ -113,7 +115,7 @@ impl RootMotion {
             facing,
             translation_scale,
             yaw_scale,
-            time: 0.0,
+            time_ms: 0,
             rate,
             turns,
             lerp: None,
@@ -238,29 +240,30 @@ fn apply(
         if !motion.turns {
             motion.facing += delta;
         }
-        let rate = motion.rate;
+        // `ApplyRootMotion` (0x006A3150) gives `RootMotion::Update` (0x00A65ED0) `ftol(dt x 1000)` whole milliseconds, which it
+        // takes `ftol(ms x rate)` of: a step under 1 does nothing at all, and the time (+0x3C) is an integer.
+        let ms = controller_ms(dt);
+        let step = root_step_ms(ms, motion.rate);
+        if step < 1 {
+            continue;
+        }
+        motion.time_ms += step;
         if let Some(mut lerp) = motion.lerp {
-            // Whole milliseconds, none of them a step (`RootMotion::Update`: `ftol(dt x 1000) < 1` returns at once).
-            let ms = (dt * rate * 1000.0) as i32;
-            if ms < 1 {
-                continue;
-            }
-            lerp.time_ms += ms;
+            lerp.time_ms = motion.time_ms;
             if let Some(target) = lerp.target {
-                motion.from = lerp_toward(motion.from, target, ms, lerp.time_ms, lerp.end_ms);
+                motion.from = lerp_toward(motion.from, target, step, lerp.time_ms, lerp.end_ms);
             }
             if let Some(yaw) = lerp.yaw {
-                motion.facing = lerp_yaw(motion.facing, yaw, ms, lerp.time_ms, lerp.end_ms);
+                motion.facing = lerp_yaw(motion.facing, yaw, step, lerp.time_ms, lerp.end_ms);
             }
-            motion.time = lerp.time_ms as f32 / 1000.0;
             motion.lerp = Some(lerp);
-        } else {
-            motion.time += dt * rate;
         }
-        let length = motion.gad.length();
-        // Its last frame is applied before it ends (RootMotion::Update), so the clip's whole travel is made.
-        let t = motion.time.min(length);
-        if motion.time >= length {
+        // Its last frame is applied before it ends (RootMotion::Update clamps the time to `GetLengthMs` 0x00A38ed0, the length
+        // truncated to milliseconds), so the clip's whole travel is made.
+        // `GetLengthMs` 0x00A38ED0: the length field (4009) times the double [0x00AEBC00] (1000.0, at 0x00A38F0B), `ftol`ed.
+        let length_ms = (motion.gad.length() * 1000.0) as i32;
+        let t = paragon_core::movement::ms_seconds(motion.time_ms.min(length_ms));
+        if motion.time_ms > length_ms {
             commands.entity(entity).remove::<RootMotion>();
         }
         let (place, facing) = motion.at(t);

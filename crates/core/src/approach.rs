@@ -161,6 +161,12 @@ pub struct Approach {
     pub started: f32,
     /// The command's float 5 ([`approach_timeout`]).
     pub timeout: Option<f32>,
+    /// The creature's approach countdown in whole milliseconds (+0xCEC) and whether it runs (+0xCF0): armed by `ApproachMelee`
+    /// (0x007AA6B8) and `ApproachRanged` (0x007AA322) as `ftol(float 5 x 1000)` with the flag its being above 0, counted down by
+    /// `TickApproachTimer` (0x006A2D10) in the statue block of the creature's own update by its `ObjectTimer` milliseconds,
+    /// and read by `ApproachTimedOut` (0x007A2210).
+    pub countdown_ms: i32,
+    pub ticking: bool,
     /// Where the approach is walking to (its place on the target's melee ring when the path was found).
     pub goal: Option<[f32; 2]>,
     /// A ranged approach's band (sub-action 15, 0x007AA200): vector 1, the goal SetApproachGoal 0x007A6CA0 chose (the target's
@@ -186,16 +192,43 @@ pub struct Approach {
 
 impl Approach {
     pub fn new(now: f32, timeout: Option<f32>) -> Self {
+        // The arm: `ApproachMelee` 0x007AA560 at 0x007AA6A8 (`ApproachRanged` 0x007AA200 at 0x007AA312) multiplies float 5 by the
+        // double [0x00AEBC00] (1000.0), `ftol`s it into +0xCEC and sets +0xCF0 to its being above 0, only where float 5 is above 0.
+        let countdown_ms = timeout.map_or(0, |t| (t * 1000.0) as i32);
         Self {
             started: now,
             timeout,
+            countdown_ms,
+            ticking: countdown_ms > 0,
             ..Self::default()
         }
     }
 
-    /// Whether the command's timeout has run out at `now` (-10, [`TIMEOUT`]).
-    pub fn timed_out(&self, now: f32) -> bool {
-        self.timeout.is_some_and(|t| now - self.started > t)
+    /// `TickApproachTimer` (0x006A2D10), `ms` the creature's update's milliseconds: the countdown runs while its flag is set.
+    pub fn tick(&mut self, ms: i32) {
+        if self.ticking {
+            self.countdown_ms -= ms;
+        }
+    }
+
+    /// The tick where the exe makes it: in the statue block of the creature's own update (`CCCreature::Update` 0x006BE4B0, the
+    /// call after `UpdateThreatTable`), so only on a creature whose update runs (not in a conversation, not out of the time
+    /// slice, not paused) and that is neither a Combatant nor a statue, by the milliseconds that update is given
+    /// (`ObjectTimer` +8, [`World::update_ms`], truncated to the integer the timer holds): `update_ms` is that.
+    pub fn tick_in_update(&mut self, world: &World, creature: u32, update_ms: f32) {
+        if crate::creature_update::updates_free(world, creature) {
+            self.tick(update_ms as i32);
+        }
+    }
+
+    /// `ApproachTimedOut` (0x007A2210; -10, [`TIMEOUT`]): for a command with a timeout (float 5 above 0) the countdown has run
+    /// out, under 1 ms, which also sets the flag to whether it is still above 0 (`UpdateApproachTimeout` 0x0069F150).
+    pub fn timed_out(&mut self) -> bool {
+        if self.timeout.is_none() {
+            return false;
+        }
+        self.ticking = self.countdown_ms > 0;
+        self.countdown_ms < 1
     }
 
     /// Flag 3 of the update: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged approach's
@@ -327,6 +360,32 @@ pub const FAR_FROM_FOCUS: f32 = 0.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The approach's timeout is a countdown in whole milliseconds, ticked by the creature's update (0x006A2D10), out at 1 ms
+    /// or less (0x0069F150); a command with no float 5 never times out, and a creature not ticked does not either.
+    #[test]
+    fn the_approach_times_out_on_a_millisecond_countdown() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        assert_eq!((a.countdown_ms, a.ticking), (1000, true));
+        assert!(!a.timed_out());
+        for _ in 0..62 {
+            a.tick(16);
+        }
+        // 1000 - 62 x 16 = 8: not yet.
+        assert!(!a.timed_out());
+        a.tick(8);
+        assert_eq!(a.countdown_ms, 0);
+        assert!(a.timed_out(), "0 is under 1");
+        assert!(!a.ticking, "and the flag drops with it");
+        a.tick(16);
+        assert_eq!(a.countdown_ms, 0, "a countdown that is out stops counting");
+        let mut none = Approach::new(0.0, None);
+        none.tick(5000);
+        assert!(!none.timed_out());
+        let mut idle = Approach::new(0.0, Some(0.5));
+        assert!(!idle.timed_out());
+        assert_eq!(idle.countdown_ms, 500);
+    }
 
     #[test]
     fn range_floats_are_clamped_as_the_exe_does() {

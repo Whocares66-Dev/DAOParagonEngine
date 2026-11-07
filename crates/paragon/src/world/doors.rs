@@ -1519,12 +1519,15 @@ mod haven_walk_tests {
             let mut slide = crate::movement::ground::controller::Slide(0.0);
             let mut feet = points[0].to_array();
             let mut next = 1;
+            let flat: Vec<[f32; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
             for _ in 0..3000 {
                 let Some(waypoint) = points.get(next).map(|p| p.truncate()) else {
                     break;
                 };
                 let here = Vec2::new(feet[0], feet[1]);
-                let (target, passed) = crate::movement::walk::follow(here, waypoint - here, 0.2);
+                let advance =
+                    paragon_core::movement::aim_along_path(here.to_array(), &flat, next, 0.0, 0.2, [0.0, 0.0]);
+                let (target, passed) = (Vec2::from(advance.position), advance.passed);
                 feet = ground
                     .controller_step(feet, target.to_array(), capsule, &[], &mut slide, 1.0 / 30.0)
                     .feet;

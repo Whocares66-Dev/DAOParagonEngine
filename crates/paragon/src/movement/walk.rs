@@ -7,15 +7,17 @@
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{
-    ClipMotions, Held, Kind, Motion, SetOffset, SetTransition, TURN_ANGLE, fast_turn, in_stop_band, start_row,
-    start_translation_scale, stop_translation_scale, turn_between, turn_rate, turn_row, turn_yaw_scale,
+    ClipMotions, Held, Kind, Motion, MvmtLock, SetOffset, SetTransition, TURN_ANGLE, fast_turn, in_stop_band,
+    start_row, start_translation_scale, stop_translation_scale, turn_between, turn_rate, turn_row, turn_yaw_scale,
 };
 use crate::movement::walkgrid::WalkGrid;
 use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use paragon_core::movement::{eased_speed, move_rate};
+use paragon_core::movement::{
+    advance_along_path, aim_along_path, controller_ms, is_run_speed, move_flags, move_rate, ms_seconds, update_speed,
+};
 use std::sync::{Arc, RwLock};
 
 pub struct WalkPlugin;
@@ -26,6 +28,7 @@ impl Plugin for WalkPlugin {
             .init_resource::<ClipMotions>()
             .add_message::<SetTransition>()
             .add_message::<SetOffset>()
+            .add_message::<MvmtLock>()
             .add_systems(
                 Startup,
                 (
@@ -51,6 +54,7 @@ impl Plugin for WalkPlugin {
                         crate::movement::command_end::apply_command_ends,
                         set_transitions,
                         set_offsets,
+                        set_locks,
                         walk,
                     )
                         .chain()
@@ -583,6 +587,17 @@ fn set_transitions(mut reached: MessageReader<SetTransition>, mut walkers: Query
     }
 }
 
+/// A start clip's event 23 or 24 (`MvmtLock`, `MvmtUnlock`) sets whether the start is locked (`OnAnimEvent` 0x00A6BFA0).
+fn set_locks(mut reached: MessageReader<MvmtLock>, mut walkers: Query<&mut Walker>) {
+    for e in reached.read() {
+        if let Ok(mut walker) = walkers.get_mut(e.entity)
+            && walker.held.is_some_and(|h| h.kind == Kind::Start && h.row == e.row)
+        {
+            walker.start_locked = e.locked;
+        }
+    }
+}
+
 /// Each clip's event 26 (`MvmtSetOffset`, `OnAnimEvent` 0x00A6BFA0 case 0x1A) sets the phase the walk and run loops next
 /// restart at (`MovementAnimController` +0x64), whichever clip raises it.
 fn set_offsets(mut reached: MessageReader<SetOffset>, mut walkers: Query<&mut Walker>) {
@@ -636,12 +651,14 @@ fn walk(
             Option<&mut RootMotion>,
             Option<&ClipTree>,
             Option<&crate::creature::update_gate::UpdateGate>,
+            Has<crate::movement::follow::Controlled>,
         ),
         Without<crate::conversation::cutscene::Acting>,
     >,
     mut script: ResMut<crate::scripting::ScriptWorld>,
     install: Option<Res<Install>>,
     mut motions: ResMut<ClipMotions>,
+    mut camera: Option<ResMut<crate::camera::GameCamera>>,
 ) {
     let Some(grid) = grid else { return };
     if script.0.world_held() {
@@ -654,16 +671,31 @@ fn walk(
     // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.
     let mut positions: std::collections::HashMap<u32, [f32; 3]> = walkers
         .iter()
-        .filter_map(|(_, at, _, _, _, _, object, _, _, _)| object.map(|o| (o.0, at.translation.to_array())))
+        .filter_map(|(_, at, _, _, _, _, object, _, _, _, _)| object.map(|o| (o.0, at.translation.to_array())))
         .collect();
-    for (entity, mut at, mut walker, mut player, mut transitions, performer, object, mut root, tree, gate) in
-        &mut walkers
+    for (
+        entity,
+        mut at,
+        mut walker,
+        mut player,
+        mut transitions,
+        performer,
+        object,
+        mut root,
+        tree,
+        gate,
+        controlled_here,
+    ) in &mut walkers
     {
         // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot 0x110 of slot
         // 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
-        let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
+        let Some(gated_dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
             continue;
         };
+        // The controller's time is whole milliseconds, the fraction lost (`CCCreature::UpdateMovement` 0x006BB890, 0x006BB8B0:
+        // `ftol(dt x 1000)`): its speed, its turn and its lean take this and no other.
+        let ms = controller_ms(gated_dt);
+        let dt = ms_seconds(ms);
         // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
         // +0xF4 is set, `FollowPath` where not); the drive has no path.
         let drive = walker.driving();
@@ -680,6 +712,12 @@ fn walk(
                 .map(|t| t.truncate() - here)
                 .unwrap_or(Vec2::ZERO)
         });
+        // The path's points over the ground, for the follower (`AdvanceAlongPath` 0x00A63F40).
+        let points: Vec<[f32; 2]> = if drive.is_some() {
+            Vec::new()
+        } else {
+            walker.path.iter().map(|p| [p.x, p.y]).collect()
+        };
         // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
         let run = walker.running && walker.run.is_some();
         // The follow's catch-up adds to the speed wanted (`GetSpeed` 0x00A63120: (Game_RunSpeed + the offset +0xDC) x the
@@ -802,11 +840,27 @@ fn walk(
             walker.turning = None;
             // The mode-4 enter zeroes the loops' phase before the start clip's event 26 may set it (0x00A6B710).
             walker.leaf_phase.clear();
-            let angle = if way.length_squared() > 1e-6 {
-                turn_between(walker.facing, f32::atan2(-way.x, way.y))
+            walker.start_locked = false;
+            // The start clip is chosen by the move direction after this frame's `FollowPath` (the anim input's +0xF0 is the
+            // controller's +0x80, `EnterStart` 0x00A6AE30): the path's first call takes its aim whole (the waypoint, or the
+            // one after it within half a metre), not the raw vector to the next point.
+            let aimed = if drive.is_some() {
+                way
             } else {
-                0.0
+                Vec2::from(
+                    aim_along_path(
+                        here.to_array(),
+                        &points,
+                        walker.next,
+                        0.0,
+                        pace * ms_seconds(ms),
+                        walker.move_dir.to_array(),
+                    )
+                    .direction,
+                )
             };
+            // `EnterStart` (0x00A6AE30) takes the angle between the move direction and the facing with no test for a zero one.
+            let angle = turn_between(walker.facing, f32::atan2(-aimed.x, aimed.y));
             let (row, yaw_scale) = start_row(angle.abs().to_degrees(), angle > 0.0, run);
             match (clip_of(row), player.as_deref_mut(), transitions.as_deref_mut()) {
                 (Some((node, gad, totals)), Some(player), Some(transitions)) => {
@@ -896,47 +950,51 @@ fn walk(
         let starting = walker.held.is_some_and(|h| h.kind == Kind::Start);
         if walker.motion != Motion::Moving {
             walker.speed = 0.0;
-        } else if !moving {
-            // Kept.
-        } else if starting {
-            walker.speed = pace;
-        } else {
-            let previous = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
-            if way.length_squared() > 1e-6 && previous.dot(way) < 0.0 && walker.speed > 0.0 {
-                walker.speed = pace;
-            } else {
-                walker.speed = eased_speed(walker.speed, pace, dt);
-            }
+        } else if moving {
+            // `UpdateSpeed` (0x00A635D0), before this frame's step sets the move direction and the desired facing: the dot of
+            // last frame's two, which the drive and the follower give one vector, is 1, so a reversal (W then S) changes no speed.
+            walker.speed = update_speed(
+                walker.speed,
+                pace,
+                ms,
+                starting,
+                walker.move_dir.dot(walker.desired_facing),
+            );
         }
+        // A run out of combat climbs slower: `MovementController::CornerFactor` 0x00A63450 (from `FollowPath` 0x00A64350, or
+        // `StepPosition` 0x00A63D50) is the ground's slope under its facing, its step and the speed the animation is given times
+        // it. The factor is reset to 1 at each call and cut only in state 2 out of combat; a frame the controller does not step
+        // in leaves the last (`PushAnimInput` 0x00A63520 multiplies the speed by it whatever the state).
+        if moving && walker.motion == Motion::Moving {
+            let factor = if walker.running && performer.is_none_or(|p| !p.in_combat()) {
+                let normal = ground
+                    .as_deref()
+                    .and_then(|g| g.probe(at.translation.to_array()))
+                    .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
+                // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
+                let heading = drive.unwrap_or_else(|| Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2));
+                slope_factor(normal, heading.extend(0.0))
+            } else {
+                1.0
+            };
+            walker.slope = Some(factor);
+        }
+        let slope = walker.slope.unwrap_or(1.0);
+        // The speed the animation is given (`PushAnimInput` +0x134: the speed times the slope factor): the run blend, the
+        // run-speed tests (the lean's gate, the start and stop clips') and the play rate all take it.
+        let anim_speed = walker.speed * slope;
         // Whether its run weighs more than its walk (`OnAnimEvent`'s test, the motion class running: the blend above 0.5,
         // 0x00A6A7E0; the blend is Run = speed / Game_RunSpeed past the walk speed, 1 in combat, 0x00A69B50).
         let combat =
             performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != walker.run);
-        let blend =
-            crate::creature::motion::run_blend(walker.speed, walker.walk_speed, walker.run_speed, combat, false);
+        let blend = crate::creature::motion::run_blend(anim_speed, walker.walk_speed, walker.run_speed, combat, false);
         walker.run_dominant =
             crate::creature::motion::motion_class(moving, false, blend) == crate::creature::motion::MotionClass::Run;
 
         // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
         // creature's controller then moves it toward (0x006B6880); the stop's band tested first (`FollowPath`), against
         // the straight distance left before the step.
-        // A run out of combat climbs slower: `MovementController::CornerFactor` 0x00A63450 (from `FollowPath` 0x00A64350) is
-        // the ground's slope under its facing, its step and the speed the animation is given times it.
-        let slope = if moving
-            && walker.motion == Motion::Moving
-            && walker.running
-            && performer.is_none_or(|p| !p.in_combat())
-        {
-            let normal = ground
-                .as_deref()
-                .and_then(|g| g.probe(at.translation.to_array()))
-                .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
-            // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
-            let heading = drive.unwrap_or_else(|| Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2));
-            slope_factor(normal, heading.extend(0.0))
-        } else {
-            1.0
-        };
+        let mut arrived = false;
         let (next, reaches) = if moving && walker.motion == Motion::Moving {
             match drive {
                 // `StepPosition` (0x00A63D50): the position moves by `StepLength` (0x00A63100: speed x the frame's ms x 0.001)
@@ -944,7 +1002,29 @@ fn walk(
                 // along the desired direction; no waypoint is reached, and what the step meets (a wall, a creature) is the
                 // capsule controller's below.
                 Some(direction) => (step_position(here, direction, walker.speed * slope, dt), false),
-                None => follow(here, way, walker.speed * dt * slope),
+                // `FollowPath` (0x00A64350): `AdvanceAlongPath` (0x00A63F40) steps along the path and gives the move direction,
+                // blended into the last one, which is stored (+0x7C) and made the desired facing (`SetDesiredFacing`
+                // 0x00A638B0). A path new to the follower (its first call) takes its aim whole.
+                None => {
+                    let first = walker.path.first().copied();
+                    let fresh = walker.followed != first;
+                    walker.followed = first;
+                    let advance = advance_along_path(
+                        here.to_array(),
+                        &points,
+                        walker.next,
+                        // The path's stop radius (`MovementPath` +0x90): no writer is known, the exe's object is not cleared
+                        // (core's `aim_along_path`).
+                        0.0,
+                        walker.speed * dt * slope,
+                        walker.move_dir.to_array(),
+                        fresh || walker.move_dir == Vec2::ZERO,
+                    );
+                    walker.move_dir = Vec2::from(advance.direction);
+                    walker.desired_facing = walker.move_dir;
+                    arrived = advance.done;
+                    (Vec2::from(advance.position), advance.passed)
+                }
             }
         } else {
             (here, false)
@@ -953,14 +1033,16 @@ fn walk(
             let remaining = distance_to_end(&walker, at.translation);
             let stop = clip_of(stop_row_of(&walker));
             let travel = stop.as_ref().map_or(0.0, |(_, _, t)| t.travel);
-            let arrives = reaches && walker.next + 1 >= walker.path.len();
+            let arrives = reaches && arrived;
             if in_stop_band(remaining, travel) || arrives {
                 // State 3: the path done, speed 0, the heading kept for the fast turn. A start clip under way is let end
-                // first (its MvmtLock, 0.1 s into `pauserunf`, keeps mode 4 from the stop: INFERRED (#169), the lock's
-                // events are not raised here, so a start is always taken as locked).
+                // first while it is locked (its event 23, `MvmtLock`, until its 24 keeps mode 4 from the stop, `UpdateNoMotion`
+                // 0x00A6BCC0); one not locked is cut for the stop below.
                 walker.set_state(Motion::Stopping);
                 walker.speed = 0.0;
-                walker.heading = (way.length_squared() > 1e-6).then(|| f32::atan2(-way.x, way.y));
+                // `TurnTowardMovement` (0x00A63B20) returns where the desired facing is exactly zero.
+                walker.heading = (walker.desired_facing != Vec2::ZERO)
+                    .then(|| f32::atan2(-walker.desired_facing.x, walker.desired_facing.y));
                 if !starting {
                     began |= enter_stop(
                         &mut commands,
@@ -981,6 +1063,33 @@ fn walk(
             }
         }
 
+        // A start clip (mode 4) the controller no longer moves under (state 3 gives no move flags) falls to a stop unless the
+        // clip has locked it (`UpdateNoMotion` 0x00A6BCC0: `+0x6E` set by event 23 until event 24): the start is cut where the
+        // creature is and the stop clip played (`SetMode(8)` -> `EnterStop` 0x00A6AD50, from mode 4). A tap of a key shorter than
+        // the clip's first moments is a stop, not a whole start.
+        if walker.motion == Motion::Stopping
+            && !walker.start_locked
+            && walker.held.is_some_and(|h| h.kind == Kind::Start)
+            && root.is_some()
+        {
+            commands.entity(entity).remove::<RootMotion>();
+            root = None;
+            walker.held = None;
+            let remaining = distance_to_end(&walker, at.translation);
+            let stop = clip_of(stop_row_of(&walker)).map(|s| (s, remaining));
+            began |= enter_stop(
+                &mut commands,
+                entity,
+                &mut walker,
+                &at,
+                stop,
+                player.as_deref_mut(),
+                transitions.as_deref_mut(),
+            );
+            walker.next = walker.path.len();
+            moving = false;
+        }
+
         // The facing, by the fast turn in every state but idle: toward the way, toward the way it was going while it
         // stops, toward the facing asked while it turns. While a clip holds the creature, the turn is handed to its root
         // motion (used where the clip has no turn of its own).
@@ -995,7 +1104,11 @@ fn walk(
             // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike
             // point from the creature), whichever way it steps.
             Motion::Moving if aim.is_some() => aim,
-            Motion::Moving if way.length_squared() > 1e-6 => Some(f32::atan2(-way.x, way.y)),
+            // `TurnTowardMovement` turns toward the desired facing (+0x8C), which `FollowPath` set from the blended heading and the
+            // drive from its facing.
+            Motion::Moving if walker.desired_facing != Vec2::ZERO => {
+                Some(f32::atan2(-walker.desired_facing.x, walker.desired_facing.y))
+            }
             Motion::Stopping => walker.heading,
             Motion::Turning => walker.turning,
             _ => None,
@@ -1059,6 +1172,18 @@ fn walk(
         // 0x006BBA39) only when it answers true, and it answers false in state 0 (its +0xF0), a
         // creature with no move or turn. A creature standing so keeps its z as placed or loaded.
         let controlled = moving || walker.motion != Motion::Idle;
+        // `CCCreature::UpdateMovement` (0x006BB890) tells the camera rig of the controlled creature's walk: the controller
+        // answering false (state 0 with its anim controller still active) clears the trail, answering true with path points
+        // and not driven (+0xB24) starts its half second's countdown (camera trail, `paragon_core::camera::Trail`).
+        if controlled_here && let Some(camera) = camera.as_deref_mut() {
+            if controlled {
+                if !walker.path.is_empty() && !walker.driven {
+                    camera.trail.arm();
+                }
+            } else if walker.held.is_some() {
+                camera.trail.clear();
+            }
+        }
         // What the snap's search reads (0x00A630E0, World::moving): kept without waking what watches the world.
         if let Some(object) = object {
             let world = &mut script.bypass_change_detection().0;
@@ -1082,7 +1207,7 @@ fn walk(
             let strafing = strafe.is_some() && walker.speed > 0.01;
             let walking = walker.speed > 0.01 && cycle.is_some() && strafe.is_none();
             let rate = move_rate(
-                walker.speed * slope,
+                anim_speed,
                 (walker.walk_speed, walker.clip_speed),
                 (walker.run_speed, walker.run_clip_speed),
             );
@@ -1092,8 +1217,13 @@ fn walk(
             // the stride, not over a bare pose.
             let fading =
                 |node: AnimationNodeIndex, clips: Option<&ClipSet>| clips.is_some_and(|c| c.is_releasing(node));
-            let blended = run && walker.walk.is_some() && walker.walk != walker.run;
-            let run_weight = if run { blend } else { 1.0 };
+            // The weights follow the speed, not the run flag (`UpdateMotionWeights` 0x00A6B7A0: Run = `ComputeRunBlend` of the
+            // speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades out over
+            // the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1) whatever the
+            // flag, which the old rule kept.
+            let blended =
+                walker.walk.is_some() && walker.run.is_some() && walker.walk != walker.run && (run || !combat);
+            let run_weight = if blended || run { blend } else { 1.0 };
             // The run's lean into a turn (creature/lean.rs; 0x00A6A9A0, 0x00A6B7A0): while running forward, out of combat
             // and unstrafed, at the run's speed, its weights `runf` 1 - |lean| and the lean's side |lean|, under the run's
             // own weight (the tree's `Run` over them: inferred, #169); not turning, the controller reset. The walk is
@@ -1101,12 +1231,58 @@ fn walk(
             let heading = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
             // Out of combat: its run is its exploring stance's (a creature with no commands has no combat).
             let exploring = !combat;
-            let leaning = run && exploring && walker.run_lean.is_some() && walker.speed >= walker.run_speed - 1e-6;
-            // The controller is asked only while leaning (0x00A6A9A0; the move flags' strafe bits it also tests are
-            // set only in combat, 0x00A6A0B0); otherwise the lean is 0 and the controller keeps its state. It is
-            // reset on entering idle and stop (EnterIdle 0x00A6ABF0, 0x00A6AD50).
+            // The move flags (`ComputeMoveFlags` 0x00A6A0B0): the turn bits are on while the desired facing is not the facing.
+            let flags = move_flags(
+                walker.move_dir.to_array(),
+                walker.desired_facing.to_array(),
+                heading.to_array(),
+                anim_speed,
+            );
+            // `ComputeRunLean` (0x00A6A9A0) asks the controller only while the turn bits are set (`UpdateMotionWeights`
+            // 0x00A6B7A0), out of combat, with both lean clips, at the run speed (`IsRunSpeed` 0x00A69C70 of the animation's
+            // speed, the slope's cut included) and no strafe bit (set only in combat, 0x00A6A0B0); otherwise the lean is 0.
+            let leaning =
+                exploring && flags.turning && walker.run_lean.is_some() && is_run_speed(anim_speed, walker.run_speed);
+            // `SetRunLeanWeights` (0x00A69BD0), run for a forward move out of combat, resets the controller (heading, lean and
+            // rate forgotten) whenever the turn bits are clear; the lean is also reset on entering idle and stop (EnterIdle
+            // 0x00A6ABF0, 0x00A6AD50).
+            if flags.forward && exploring && !flags.turning {
+                walker.lean.reset();
+            }
             let lean = if leaning { walker.lean.update(dt, heading) } else { 0.0 };
             let (straight, left, right) = crate::creature::lean::Lean::weights(lean);
+            // The weights go to those targets at 4 a second (`SetNodeWeight`'s blend 4.0, 0x00ADEF1C): a lean collapsing or a
+            // run dropping to a walk fades over the quarter second, its clip playing on while it has weight. A creature not
+            // walking has none, and the next walk begins at its targets.
+            let target = paragon_core::movement::MoveWeights {
+                run: run_weight,
+                straight,
+                left,
+                right,
+            };
+            let paragon_core::movement::MoveWeights {
+                run: run_weight,
+                straight,
+                left,
+                right,
+            } = match walker.weights.as_mut() {
+                Some(w) if walking => {
+                    w.slew(target, frame_dt);
+                    *w
+                }
+                // Not walking: a stop (mode 8) sets no weights and they stand; idle with the tree faded zeroes them
+                // (`DeactivateWhenFaded` 0x00A69DF0).
+                Some(_) => {
+                    if walker.motion == Motion::Idle && walker.held.is_none() {
+                        walker.weights = None;
+                    }
+                    target
+                }
+                None => {
+                    walker.weights = walking.then_some(target);
+                    target
+                }
+            };
             // The shares the exe gives the cycles (they total 1 while leaning). The clip set weighs the others relative to
             // the main clip's, which the fades leave what they leave (ClipSet::set_shares; the exe's own weights are
             // absolute; review of #368, finding 2).
@@ -1114,7 +1290,7 @@ fn walk(
             let mut phase: Option<f32> = None;
             if let Some((left_node, right_node)) = walker.run_lean {
                 for (node, weight) in [(left_node, left), (right_node, right)] {
-                    if walking && leaning && weight > 0.0 {
+                    if walking && weight > 0.0 {
                         if !player.is_playing_animation(node) {
                             player.play(node).repeat();
                         }
@@ -1132,7 +1308,8 @@ fn walk(
                 (walker.run, run_weight * straight),
             ] {
                 let Some(node) = node else { continue };
-                let wanted = walking && (Some(node) == cycle || blended);
+                let wanted = walking
+                    && (Some(node) == cycle || (blended && (Some(node) != walker.run || run || run_weight > 0.0)));
                 if wanted {
                     if !player.is_playing_animation(node) {
                         // The loops restart together, at the phase a clip's event 26 left (`StartLeafClips` 0x00A69AD0).
@@ -1235,7 +1412,7 @@ fn walk(
                 at.translation,
                 next,
                 &mut walker,
-                dt,
+                gated_dt,
             ),
             // A walker outside the script world (a level shown alone) takes the ray.
             (Some(g), None) => next.extend(g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y])),
@@ -1269,12 +1446,6 @@ pub(crate) fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) ->
         speed,
         dt,
     ))
-}
-
-/// The path follower's frame (`AdvanceAlongPath` 0x00A63F40), the rule in paragon_core::movement.
-pub(crate) fn follow(here: Vec2, way: Vec2, step: f32) -> (Vec2, bool) {
-    let (to, passed) = paragon_core::movement::follow(here.to_array(), way.to_array(), step);
-    (Vec2::from(to), passed)
 }
 
 /// A creature's step to `next` by its controller (0x006B6880, from the creature update 0x006BBA30; the move of

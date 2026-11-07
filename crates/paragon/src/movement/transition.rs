@@ -210,6 +210,21 @@ pub struct SetOffset {
     pub text: String,
 }
 
+/// A start clip's event 23 (`MvmtLock`, locked) or 24 (`MvmtUnlock`), reached (`OnAnimEvent` 0x00A6BFA0, cases 0x17 and 0x18, which
+/// set the anim controller's byte +0x6E when the event's text is the name of the clip the controller plays): while the start
+/// is locked, a controller that no longer moves (state 3, which gives no move flags) does not drop it to a stop
+/// (`UpdateNoMotion` 0x00A6BCC0, mode 4).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MvmtLock {
+    pub entity: Entity,
+    pub locked: bool,
+    /// The row the event's text names (`OnAnimEvent` sets the byte only where it is the playing clip's `AnimName`, the row at +0x5C).
+    pub row: i32,
+}
+
+/// The event ids of `MvmtLock` and `MvmtUnlock`: `OnAnimEvent` 0x00A6BFA0 tests them as the cases 0x17 and 0x18 of its switch.
+const LOCK: u32 = 0x17;
+const UNLOCK: u32 = 0x18;
 /// The event id of `MvmtSetTransition` (events.gda).
 const SET_TRANSITION: u32 = 25;
 /// The event id of `MvmtSetOffset`.
@@ -230,6 +245,14 @@ pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent],
                 entity,
                 text: text.clone(),
             });
+        });
+    }
+    // The start clips' lock: only a transition clip is played as the anim controller's own (its text is that clip's name).
+    for e in events.iter().filter(|e| e.id == LOCK || e.id == UNLOCK) {
+        let locked = e.id == LOCK;
+        let row = row_named(install, e.text.trim());
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+            commands.write_message(MvmtLock { entity, locked, row });
         });
     }
     let mut ours = events.iter().filter(|e| e.id == SET_TRANSITION).peekable();

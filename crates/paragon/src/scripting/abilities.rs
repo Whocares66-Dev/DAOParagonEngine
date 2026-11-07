@@ -947,7 +947,6 @@ impl Abilities<'_> {
             let look_ahead = state.melee && super::approach::is_creature(&self.world.0, target);
             let cx = Cx {
                 object,
-                now,
                 ms: self.ms,
                 here: here.truncate(),
                 z: here.z,
@@ -1700,6 +1699,10 @@ pub(super) fn use_abilities(
                 state
             }
         };
+        // The approach's countdown (`TickApproachTimer` 0x006A2D10, in the statue block of the creature's update).
+        let mut state = state;
+        let update_ms = abilities.world.0.update_ms(object, abilities.ms);
+        state.approach.tick_in_update(&abilities.world.0, object, update_ms);
         let mut body = Caster {
             at,
             tree: tree.copied(),

@@ -102,6 +102,64 @@ pub fn camera_latch(latch: &mut bool, turning: bool, past: bool, moving: bool) -
     true
 }
 
+/// What `PlayerSteering` keeps from frame to frame (`PlayerSteering` +0x10 to +0x38) and its "changed" flag (+0x25), which
+/// decides whether `ApplySteering` (0x007636A0) asks `SteerDrive` again (0x00763CD0, 0x007636A0): the changed flag is set by
+/// a kept direction that differs from this frame's, a backward flag (never set), a length (+0x20, before the direction was
+/// made a unit) that differs, a camera yaw (+0x30, taken in `ApplySteering` unless free look holds it), a heading (+0x34) or a
+/// facing (+0x38) that differs; `Update` (0x00764150) clears it after each frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SteeringKept {
+    /// The direction kept (+0x10), a unit vector or zero.
+    pub direction: Vec2,
+    /// Its length before it was made a unit (+0x20).
+    pub length: f32,
+    /// The camera's yaw as the steering last took it (+0x30), degrees from 0 to 360.
+    pub yaw: f32,
+    pub heading: f32,
+    pub facing: f32,
+    pub changed: bool,
+}
+
+impl SteeringKept {
+    /// `UpdateDirection`'s tail (0x00763CD0): the frame's direction and length kept, the flag set by a difference from the last.
+    pub fn keep_direction(&mut self, direction: Vec2, length: f32) {
+        self.changed |= direction != self.direction;
+        self.changed |= self.length != length;
+        self.direction = direction;
+        self.length = length;
+    }
+
+    /// `ApplySteering` (0x007636A0), for a direction that is not zero: the camera's yaw in degrees (`GetYawDegrees` wrapped to 0
+    /// to 360; `None` while free look holds the last), the heading the direction and the yaw make, the facing (the heading: the
+    /// backward flag that would turn it 180 degrees is never set), and the drive asked for where anything changed or the
+    /// creature is not driven (+0xB24). `run` is the length above 0.95 (0x00B1CEF0).
+    pub fn apply(&mut self, camera_yaw: Option<f32>, driven: bool) -> Option<paragon_core::drive::Steer> {
+        if let Some(yaw) = camera_yaw {
+            // 0x007636A0: `Angle::Wrap(GetYawDegrees, 0, [0x00AF2670])` (360.0).
+            let yaw = paragon_core::wrap_degrees(yaw, 0.0, 360.0);
+            if self.yaw != yaw {
+                self.yaw = yaw;
+                self.changed = true;
+            }
+        }
+        let heading = wrap(to_angle(self.direction) + self.yaw);
+        if self.heading != heading {
+            self.heading = heading;
+            self.changed = true;
+        }
+        if self.facing != heading {
+            self.facing = heading;
+            self.changed = true;
+        }
+        (self.changed || !driven).then(|| paragon_core::drive::Steer {
+            heading,
+            facing: heading,
+            yaw: self.yaw,
+            run: runs(self.length),
+        })
+    }
+}
+
 /// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do (steer.rs:
 /// `PlayerSteering` 0x00764150): a walk a step ahead each frame along the steering's direction, what it was doing cleared as
 /// the keys go down. The steering's read (0x00763A00): forward with `RunCharacterForward` or `LookAndRunForward` (input
@@ -153,15 +211,22 @@ pub fn stop_if_no_input(walker: &mut crate::world::level::Walker, kept: Vec2) {
 // creature, nothing without one.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn drive_leader(
-    mouse: Res<ButtonInput<MouseButton>>,
-    inputs: Res<crate::input::Inputs>,
-    buttons: Res<crate::input::controls::MouseButtons>,
+    (mouse, inputs, buttons): (
+        Res<ButtonInput<MouseButton>>,
+        Res<crate::input::Inputs>,
+        Res<crate::input::controls::MouseButtons>,
+    ),
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time>,
     clock: Res<Time<Virtual>>,
-    game: Res<crate::camera::GameCamera>,
+    mut game: ResMut<crate::camera::GameCamera>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
+    // The controlled creature's clips, for the draw or sheathe over the legs a drive's first run asks.
+    mut stances: Query<
+        (&mut crate::scripting::performer::Performer, &mut AnimationPlayer),
+        With<crate::movement::follow::Controlled>,
+    >,
     install: Option<Res<crate::world::level::Install>>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut walkers: Query<
@@ -173,14 +238,15 @@ pub(crate) fn drive_leader(
         // #34: the controlled creature (follow.rs), not the hero alone.
         With<crate::movement::follow::Controlled>,
     >,
-    // The steering's direction of the last frame (+0x10) and whether the camera was being turned (+0x3E).
-    mut was: Local<Vec2>,
+    // What the steering keeps (+0x10 to +0x38, +0x25), and whether the camera was being turned (+0x3E).
+    mut kept: Local<SteeringKept>,
     mut turning_camera: Local<bool>,
-    // The camera's yaw as the steering last took it (+0x30).
-    mut steering_yaw: Local<f32>,
-    // Whether the game was paused when the steering last ran (`GameModeExplore::OnPausedChanged`, 0x0070B96F), and the heading
-    // and yaw the drive was last asked for (the steering's changed flag, +0x25).
-    mut kept: Local<(bool, Option<(f32, f32)>)>,
+    // Whether the game was paused when the steering last ran (`GameModeExplore::OnPausedChanged`, 0x0070B96F).
+    mut was_paused: Local<bool>,
+    // `GameModeExplore::s_steeringReset` (0x00C371B8): set by `FlagSteeringReset` (0x0070AB00, from `RetargetCamera` 0x0070BDF0,
+    // from `Explore::Enter` 0x0070E820), which nothing clears: from the first time explore is entered (combat's enter calls
+    // it too) `UpdateDirection` leaves the camera-turn latch alone and never turns a standing leader to the camera's way.
+    mut steering_reset: Local<bool>,
 ) {
     if !game.is_on() {
         return;
@@ -200,20 +266,23 @@ pub(crate) fn drive_leader(
     // The explore mode updates no steering in a pause; the game going on again, `StopIfNoInput` (0x00763C90).
     let paused = clock.is_paused();
     if paused {
-        kept.0 = true;
+        *was_paused = true;
         return;
     }
-    if std::mem::take(&mut kept.0) {
-        stop_if_no_input(&mut walker, *was);
+    if std::mem::take(&mut *was_paused) {
+        stop_if_no_input(&mut walker, kept.direction);
+    }
+    // `PlayerSteering::Update` (0x00764150) does nothing for a creature whose virtual 0x1D0 answers (a dead one: the same
+    // test `UpdateMovement` 0x006BB890 makes), neither the keys nor the camera's latch.
+    if let Some(object) = object
+        && world.0.creature_dead(object.0)
+    {
+        return;
+    }
+    if world.0.interface.game_mode.is_explore_or_combat() {
+        *steering_reset = true;
     }
     let free_look = inputs.down(NumberedInput::FreeLookMode);
-    if !free_look {
-        *steering_yaw = game.yaw();
-    }
-    let (forward, right) = (
-        crate::camera::flat_forward(*steering_yaw),
-        crate::camera::flat_right(*steering_yaw),
-    );
     // The act button is the camera's CameraControlMode (input 14), which the explore and combat modes' groups allow alone.
     let look = world.0.interface.game_mode.is_explore_or_combat() && mouse.pressed(buttons.act);
     let down = |input| inputs.down(input);
@@ -223,21 +292,43 @@ pub(crate) fn drive_leader(
         down(NumberedInput::MoveCharacterRight) || (look && down(NumberedInput::MoveCameraRight)),
         down(NumberedInput::MoveCharacterLeft) || (look && down(NumberedInput::MoveCameraLeft)),
     ];
-    let wanted = scale(driving, world.0.party_state.run);
+    // `ReadInput` (0x00763A00) reads nothing for a creature whose effects' flags have bit 0 (`Effect_DisableMovement`) or bit 7
+    // (`Effect_DisableInput`) set (`GetEffectsFlags` 0x00A64740), whatever keys are down.
+    let disabled = object.is_some_and(|o| {
+        let data = install
+            .as_deref()
+            .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+        paragon_core::effects_flags(&world.0, data.as_ref().map(|d| d as &dyn paragon_core::Data), o.0) & 0x81 != 0
+    });
+    let wanted = if disabled {
+        Vec2::ZERO
+    } else {
+        scale(driving, world.0.party_state.run)
+    };
     let length = wanted.length();
     let unit = if length > 1e-6 { wanted / length } else { Vec2::ZERO };
-    let direction = ease(*was, unit, time.delta_secs());
-    *was = direction;
-    let way = right * direction.x + forward * direction.y;
+    // Any key direction puts the camera rig's trail back to the rigid yaw (`UpdateDirection` 0x00763CD0 clears rig +0 and +4).
+    if wanted != Vec2::ZERO {
+        game.trail.clear();
+    }
+    let direction = ease(kept.direction, unit, time.delta_secs());
+    kept.keep_direction(direction, length);
     // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
-    // from the camera's way, the leader turns to it.
+    // from the camera's way, the leader turns to it. With `s_steeringReset` set (the first explore enter, for good) the latch
+    // is cleared and the function returns before all of that.
     let camera = to_angle(crate::camera::flat_forward(game.yaw()));
     let turning = (look && !free_look && motion.delta.x.round() != 0.0)
         || down(NumberedInput::MoveCameraLeft)
         || down(NumberedInput::MoveCameraRight);
-    let moving = way != Vec2::ZERO || walker.is_walking() || walker.speed >= 0.01 || walker.turning.is_some();
+    // The latch asks the creature's mover state (+0xB20, 0x00763CD0 at its `*(this_00 + 0xb20) == 0` test), nothing else.
+    let moving = mover_of(&walker) != paragon_core::drive::Mover::Idle;
     let past = turns_to_camera(camera, walker.facing.to_degrees());
-    let turn = camera_latch(&mut turning_camera, turning, past, moving);
+    let turn = if *steering_reset {
+        *turning_camera = false;
+        false
+    } else {
+        camera_latch(&mut turning_camera, turning, past, moving)
+    };
     if turn {
         match object {
             Some(object) => {
@@ -258,30 +349,18 @@ pub(crate) fn drive_leader(
             None => walker.turning = Some(camera.to_radians()),
         }
     }
-    if let Some(object) = object
-        && world.0.creature_dead(object.0)
-    {
-        return;
-    }
-    if way == Vec2::ZERO {
+    if direction == Vec2::ZERO {
         if ends_drive(direction, walker.driven) {
             stop_drive(&mut walker);
         }
     } else {
-        // `ApplySteering` (0x007636A0): the heading is the steering's direction turned by the camera's yaw, the facing the
-        // heading (S is a way 180 degrees from the camera's, never a backward walk), and the drive is asked for again only when
-        // the steering changed or the creature is not driven (+0xB24); else the drive goes on as it was given. The gait is a
-        // length above 0.95 (the run flag), taken with the drive: it is not asked for again when only the length changes.
-        let yaw = to_angle(crate::camera::flat_forward(*steering_yaw));
-        let heading = wrap(to_angle(direction) + yaw);
-        let steer = paragon_core::drive::Steer {
-            heading,
-            facing: heading,
-            yaw,
-            run: runs(length),
-        };
-        if !walker.driven || kept.1 != Some((heading, yaw)) {
-            kept.1 = Some((heading, yaw));
+        // `ApplySteering` (0x007636A0): the heading is the steering's direction turned by the camera's yaw (taken unless free look
+        // holds the last), the facing the heading (S is a way 180 degrees from the camera's, never a backward walk), and the
+        // drive is asked for again when anything the steering keeps changed (the direction, its length, the yaw, the heading) or
+        // the creature is not driven (+0xB24); else the drive goes on as it was given. The gait is a length above 0.95 (the run
+        // flag), so a toggle of run and walk with a key held asks again too.
+        let yaw = (!free_look).then(|| to_angle(crate::camera::flat_forward(game.yaw())));
+        if let Some(steer) = kept.apply(yaw, walker.driven) {
             match object {
                 Some(object) => {
                     // `SteerDrive` (0x006ADCF0) refreshes the drive under way or queues one: core's `drive`. A queued drive
@@ -295,20 +374,22 @@ pub(crate) fn drive_leader(
                 None => give(
                     &mut walker,
                     &paragon_core::drive::Apply {
-                        direction: paragon_core::drive::from_angle(heading),
-                        facing: paragon_core::drive::from_angle(heading),
+                        direction: paragon_core::drive::from_angle(steer.heading),
+                        facing: paragon_core::drive::from_angle(steer.heading),
                         run: steer.run,
                     },
                 ),
             }
         }
     }
+    kept.changed = false;
     let Some(object) = object else { return };
     // `CSSubActionHandler::Drive` (0x007A8C20), each frame the creature's current command is a drive.
     let data = install
         .as_deref()
         .map(|install| crate::scripting::install_data::InstallData::new(&install.0, None));
     let in_combat = |w: &paragon_core::World, o: u32| crate::scripting::attack::fighting(w, o);
+    let now = crate::scripting::creature_clock(&world);
     let mut f = paragon_core::Functions::new(&mut world.0);
     if let Some(data) = data.as_ref() {
         f.data = Some(data);
@@ -316,6 +397,14 @@ pub(crate) fn drive_leader(
     let Some(step) = paragon_core::drive::step(&mut f, object.0, mover_of(&walker)) else {
         return;
     };
+    // `Drive`'s first run (0x007A8DC2): `SetWeaponState` (0x007A4F90) with the command's mode and its overlay set: a creature out
+    // of combat whose template does not have its weapons drawn sheathes them over the legs as the walk begins; one in combat
+    // or whose template draws takes them out. `CheckModalAbilities` follows (core's `step`).
+    if let Some(mode) = step.weapon_mode
+        && let Ok((mut performer, mut player)) = stances.single_mut()
+    {
+        crate::scripting::performer::set_weapon_state(f.world, &mut performer, &mut player, object.0, mode, now);
+    }
     if let Some(apply) = &step.apply {
         give(&mut walker, apply);
     }
@@ -361,6 +450,10 @@ fn give(walker: &mut crate::world::level::Walker, apply: &paragon_core::drive::A
         walker.next = 0;
     }
     walker.desired = Some(direction);
+    // `Drive` gives the controller its direction (`SetDesiredDirection` 0x007A23C0, +0x7C) and its facing
+    // (`SetDesiredFacing` 0x00A638B0, +0x8C).
+    walker.move_dir = direction;
+    walker.desired_facing = Vec2::from(apply.facing);
     walker.driven = true;
 }
 
@@ -510,6 +603,51 @@ mod tests {
         camera_latch(&mut latch, true, false, false);
         assert!(!camera_latch(&mut latch, false, false, true));
         assert!(!latch);
+    }
+
+    /// `ApplySteering` asks the drive again on any change of what the steering keeps, a length alone included (the run and walk
+    /// toggle with a key held), and only then while the creature is driven.
+    #[test]
+    fn the_drive_is_asked_again_when_only_the_length_changes() {
+        let mut kept = SteeringKept::default();
+        // First frame: W held, running, the camera at yaw 10.
+        kept.keep_direction(Vec2::Y, 1.0);
+        let first = kept.apply(Some(10.0), false).expect("not driven: asked");
+        assert!(first.run);
+        kept.changed = false;
+        // The same frame again, driven: not asked.
+        kept.keep_direction(Vec2::Y, 1.0);
+        assert!(kept.apply(Some(10.0), true).is_none());
+        kept.changed = false;
+        // The run toggled to a walk (length 0.5): the heading and yaw are the same, the gait is not.
+        kept.keep_direction(Vec2::Y, 0.5);
+        let walk = kept.apply(Some(10.0), true).expect("a length change asks again");
+        assert!(!walk.run);
+        kept.changed = false;
+        // The camera turned: the yaw changes the heading.
+        kept.keep_direction(Vec2::Y, 0.5);
+        assert!(kept.apply(Some(20.0), true).is_some());
+        kept.changed = false;
+        // Free look holds the yaw: the camera turning asks nothing.
+        kept.keep_direction(Vec2::Y, 0.5);
+        assert!(kept.apply(None, true).is_none());
+        kept.changed = false;
+        // Released and pressed again between two asks, still driven (it stops): the direction differs from the zero kept.
+        kept.keep_direction(Vec2::ZERO, 0.0);
+        kept.changed = false;
+        kept.keep_direction(Vec2::Y, 0.5);
+        assert!(kept.apply(Some(20.0), true).is_some());
+    }
+
+    /// The camera's yaw is kept from 0 to 360 degrees and the heading from -180 to 180.
+    #[test]
+    fn the_steering_wraps_the_yaw_and_the_heading() {
+        let mut kept = SteeringKept::default();
+        kept.keep_direction(Vec2::Y, 1.0);
+        let steer = kept.apply(Some(-90.0), false).unwrap();
+        assert_eq!(kept.yaw, 270.0);
+        assert!((steer.heading + 90.0).abs() < 1e-3, "{}", steer.heading);
+        assert_eq!(steer.facing, steer.heading);
     }
 
     #[test]

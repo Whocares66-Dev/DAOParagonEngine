@@ -1769,6 +1769,14 @@ impl World {
         !self.interface.game_mode.runs_world() || self.held || self.paused || self.frozen.contains(&id)
     }
 
+    /// Whether the per-frame client update (vtable +0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0: the movement controller's
+    /// tick, the body tilt, the look-at) is held: the world is held, the game paused, or the mode does not run the world. A
+    /// conversation's `frozen` participant is NOT held here: the AIMaster's `CCCreature::Update` skips it, the client update
+    /// (`ClientAIMaster::Update` 0x0064A2D0's loop over the listed objects) does not.
+    pub fn client_update_held(&self) -> bool {
+        !self.interface.game_mode.runs_world() || self.held || self.paused
+    }
+
     /// Whether a creature's update does not run this frame for either reason: [`World::update_held`], or the AIMaster's time
     /// slice (`World_Update` 0x0064B010) left it out of the pass ([`crate::ai_slice::begin_frame`]). What `CCCreature::Update`
     /// (0x006BE4B0) does, its perception, threat, regeneration, heartbeat, corpse decay and the commands' step, waits for the

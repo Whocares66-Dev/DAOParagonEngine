@@ -178,6 +178,7 @@ pub(crate) fn carry_out(
         &mut Transform,
         &mut crate::world::level::Walker,
         Option<&mut crate::creature::root_motion::RootMotion>,
+        Option<&crate::creature::update_gate::UpdateGate>,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
     ground: Option<Res<crate::movement::ground::Ground>>,
@@ -188,17 +189,25 @@ pub(crate) fn carry_out(
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
-    for (object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion) in &mut creatures {
-        // sf-creatures: the dead do nothing (their death is `die`'s); nor do a conversation's
-        // participants (World.frozen), whose update the engine skips in dialogue mode, nor anyone in a
-        // held world (a cutscene: World::update_held).
-        if world.0.creature_dead(object.0) || world.0.update_held(object.0) {
+    for (object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion, gate) in &mut creatures {
+        // sf-creatures: the dead do nothing (their death is `die`'s).
+        if world.0.creature_dead(object.0) {
             continue;
         }
-        // The creature's movement tick (CCCreature::vfunction69 0x006BB890, the living's): its blocked state counted down in
-        // the frame's ms; a wait for a creature in its way with time left drops a walk under way (0x006A2A20: the path's
-        // data zeroed, the movement state 0), the creature standing where it is, its goal kept for the search after.
-        if performer.blocked.tick((time.delta_secs() * 1000.0).round() as i32) && walker.next < walker.path.len() {
+        // The creature's movement tick (`CCCreature::UpdateMovement` 0x006BB890, slot 0x160's, the living's): its blocked state
+        // counted down in the update's whole milliseconds (`ftol(dt x 1000)` at 0x006BB8B0, which truncates; the dt is the
+        // throttle's, `ThrottleUpdate` 0x006A5200: all the time since the last passing frame). Slot 0x160 is the client update
+        // of every listed object, so a conversation's participant (World.frozen), whom `CCCreature::Update` skips, goes on
+        // counting; only a held world, a pause or a mode that does not run the world stops it. A wait for a creature in its
+        // way with time left drops a walk under way (0x006A2A20: the path's data zeroed, the movement state 0), the creature
+        // standing where it is, its goal kept for the search after.
+        let tick_dt = (!world.0.client_update_held())
+            .then(|| crate::creature::update_gate::UpdateGate::dt(gate, time.delta_secs()))
+            .flatten();
+        if let Some(dt) = tick_dt
+            && performer.blocked.tick(paragon_core::movement::controller_ms(dt))
+            && walker.next < walker.path.len()
+        {
             // A move keeps its goal for the search after; an approach (an attack's, an ability's) keeps its own.
             if performer.moving {
                 performer.held = walker.path.last().copied();
@@ -237,7 +246,9 @@ pub(crate) fn carry_out(
             continue;
         }
         // S5: an attack under way goes on.
-        if performer.attack.is_some() {
+        if let Some(state) = performer.attack.as_mut() {
+            // The approach's countdown (`TickApproachTimer` 0x006A2D10, in the statue block of the creature's update).
+            state.approach.tick_in_update(&world.0, object.0, update_ms);
             let mut attack = Attacking {
                 ground: ground.as_deref(),
                 now,
