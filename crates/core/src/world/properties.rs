@@ -746,15 +746,46 @@ use crate::tables::TABLE_ABILITIES;
 /// passive_abilities' number among the m2da tables.
 const TABLE_PASSIVES: i32 = 117;
 
-/// The engine's regeneration (`CCCreatureStats::UpdateRegeneration`, `RegenerateAll`): each
-/// living creature counts the milliseconds and, each 3 s out of combat (2 s in it), adds to each
-/// depletable's current the total of its regeneration property (properties.gda's NonCombatEffect
-/// or CombatEffect) within its limits. Needs properties.gda's rows (the functions' data tables):
-/// with none, nothing regenerates. The host calls it each frame with the frame's seconds; it also
-/// holds a frozen object's effects (`World.frozen`) still for those seconds. In a held world (a cutscene) nothing
-/// regenerates and no effect ages: the creatures' update is not run and the clock the effects end by stands
-/// (`World::update_held`, `World::tick`).
+/// The cooldowns' tick (`TickCooldowns` 0x0071CA70 -> `CooldownManager::Tick` 0x0071C840, which takes the time off each
+/// remaining time, to no less than 0), in the creature's client update (slot 0x160, `CCCreature::UpdateClient` 0x006BD4D0,
+/// its Combatant = 0 block) with that update's seconds: a creature off `ClientAIMaster`'s list or throttled this frame is
+/// not ticked ([`World::client_secs`]), a conversation's participant is (slot 0x160 asks nothing of the dialogue), and
+/// nothing is ticked in a mode whose slot +0x48 keeps the world still (`GameModeController::Update` 0x00641F90). A cooldown is
+/// kept as its end on the world clock, so a creature not ticked has its ends moved on by the frame, and one ticked with
+/// more than the frame (the throttle's gathered time) has them brought back by the difference.
+pub fn tick_cooldowns(world: &mut World, seconds: f32) {
+    for id in world.ids() {
+        let Some(o) = world.get(id).filter(|o| !o.creature.cooldowns.is_empty()) else {
+            continue;
+        };
+        let combatant = o.state.get("combatant").copied().unwrap_or(0) != 0;
+        let ticked = if !combatant {
+            world.client_secs(id, seconds)
+        } else {
+            None
+        };
+        let shift = seconds - ticked.unwrap_or(0.0);
+        if shift == 0.0 {
+            continue;
+        }
+        if let Some(o) = world.get_mut(id) {
+            for end in o.creature.cooldowns.values_mut() {
+                *end += f64::from(shift);
+            }
+        }
+    }
+}
+
+/// The engine's regeneration (`CCCreatureStats::UpdateRegeneration` 0x0071B0E0, `RegenerateAll`), in the statue block of
+/// `CCCreature::Update` (0x006BE4B0: a statue, a non-combatant, a creature in no AI level list or whose update does not run
+/// this frame, a conversation's participant among them, does not count): the update's milliseconds (`ObjectTimer` +8, all
+/// the time since its last update) are added to its accumulator and, while that is strictly past the period (3 s out of
+/// combat, 2 s in it, the combat state equal to 1), the period is taken off and, if the health's current is above 0, each
+/// depletable's current gets the total of its regeneration property (properties.gda's NonCombatEffect or CombatEffect)
+/// within its limits. Needs properties.gda's rows (the functions' data tables): with none, nothing regenerates. The host
+/// calls it each frame with the frame's seconds, after [`tick_cooldowns`]; in a held world (a cutscene) nothing runs.
 pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
+    tick_cooldowns(f.world, seconds);
     let rows = f.property_rows();
     if rows.is_empty() || f.world.world_held() {
         return;
@@ -765,39 +796,15 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         .filter(|(_, r)| r.kind == Kind::Depletable)
         .map(|(id, r)| (*id, *r))
         .collect();
-    for id in world.ids() {
-        let frozen = world.frozen.contains(&id);
-        let dead = world.creature_dead(id);
-        // UpdateRegeneration is in the statue block of CCCreature::Update (0x006BE4B0): a statue, a non-combatant or a
-        // creature in no AI level list does not regenerate.
-        let free = crate::creature_update::updates_free(world, id);
-        // The cooldowns run in the creature's own tick (CCCreature vtable slot 0x160, 0x006BD4D0, in its Combatant = 0
-        // block): `TickCooldowns` 0x0071CA70 -> CooldownManager::Tick 0x0071C840 takes the frame off each remaining time,
-        // to no less than 0. A creature not ticked (held by a conversation, in no AI level list) keeps its remaining
-        // times, so the end times kept here move on with the clock.
-        let ticked = !frozen && crate::creature_update::updates_combatant(world, id);
-        // The creature's own update time (`ObjectTimer` +8): the frames since its last update, all at its turn in the AIMaster's
-        // time slice. A cooldown is kept as its end on the clock, so it ticks by the update's time and moves on by the rest.
-        let own = world.update_secs(id, seconds);
-        let _timed = (!world.update_skipped(id)).then(|| world.slice.time(id));
-        let Some(o) = world.get_mut(id) else { continue };
-        let shift = if ticked { seconds - own } else { seconds };
-        if shift != 0.0 {
-            for end in o.creature.cooldowns.values_mut() {
-                *end += f64::from(shift);
-            }
-        }
-        // A frozen object (a conversation's participant) neither regenerates nor ages its effects:
-        // their end times move on with the clock.
-        if frozen {
-            for e in &mut o.effects {
-                if let Some(ends) = &mut e.ends {
-                    *ends += f64::from(seconds);
-                }
-            }
+    for id in world.update_order() {
+        if !crate::creature_update::updates_free(world, id) {
             continue;
         }
-        if o.kind != ObjectType::Creature || dead || !free {
+        // The update's `ObjectTimer` milliseconds, as `UpdateRegeneration` adds them (an int there).
+        let own_ms = world.update_ms(id, seconds * 1000.0);
+        let _timed = world.slice.time(id);
+        let Some(o) = world.get_mut(id) else { continue };
+        if o.kind != ObjectType::Creature {
             continue;
         }
         // In combat is the combat state equal to 1, not merely set: CCCreature::Update hands
@@ -808,9 +815,16 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         } else {
             REGENERATE_EVERY
         };
-        o.creature.regenerate_ms += own * 1000.0;
-        while o.creature.regenerate_ms >= every {
+        // 0x0071B0EB `ADD [EDI+0x58], EAX`; 0x0071B17D `CMP [EDI+0x58], EBP; JLE` and 0x0071B1EE `CMP; JG 0x0071B186`:
+        // strictly past the period (EBP 0x7D0 in combat, 0xBB8 out, 0x0071B0F5 / 0x0071B101); 0x0071B1D2-0x0071B1DD the
+        // health's current above 0 (`FCOMP`, `TEST AH, 0x5; JP` past the step) before `RegenerateAll` at 0x0071B1E2.
+        o.creature.regenerate_ms += own_ms;
+        while o.creature.regenerate_ms > every {
             o.creature.regenerate_ms -= every;
+            // Each step asks the health (property 7) first: a creature at 0 or below counts its time and gains nothing.
+            if get(&rows, o, crate::combat::HEALTH, CURRENT) <= 0.0 {
+                continue;
+            }
             for (p, r) in &depletables {
                 let (regen, regen_combat) = regeneration(o, *p, r);
                 let by = if in_combat { regen_combat } else { regen };
@@ -1074,8 +1088,12 @@ mod tests {
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 0.0);
     }
 
+    /// A conversation's participant: `CCCreature::Update` returns before its `ObjectTimer` is read (0x006BE500-0x006BE51C,
+    /// then 0x006BE58D), so it neither regenerates nor ages its effects while it talks, and its first update after is given
+    /// the whole conversation at once. Its cooldowns tick all along (slot 0x160 asks nothing of the dialogue). Branches:
+    /// 0x006BE51C (the participant's return), 0x0071B17D and 0x0071B1EE (strictly past the period).
     #[test]
-    fn a_frozen_creature_neither_regenerates_nor_ages_its_effects() {
+    fn a_participants_clocks_stand_through_a_conversation_and_catch_up_after() {
         let mut w = World {
             property_rows: Some(Arc::new(rows())),
             ..Default::default()
@@ -1091,24 +1109,36 @@ mod tests {
                 ends: Some(5.0),
                 ..Default::default()
             });
+            o.creature.cooldowns.insert((1, String::new()), 20.0);
         }
-        // Its cooldowns stand too (CooldownManager::Tick 0x0071C840 runs in the creature's tick): the remaining time is
-        // the same after the frozen seconds, and runs again once it is free.
-        w.get_mut(c)
-            .unwrap()
-            .creature
-            .cooldowns
-            .insert((1, String::new()), 20.0);
+        let frame = |w: &mut World| {
+            crate::ai_slice::begin_frame(w, 1000.0, false);
+            super::regenerate(&mut Functions::new(w), 1.0);
+        };
+        // The first update only sets the timer.
+        frame(&mut w);
         w.frozen.insert(c);
-        super::regenerate(&mut Functions::new(&mut w), 6.0);
+        for _ in 0..5 {
+            frame(&mut w);
+        }
         let o = w.get(c).unwrap();
-        assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
-        assert_eq!(o.effects[0].ends, Some(11.0));
-        assert_eq!(o.creature.cooldowns[&(1, String::new())], 26.0);
+        assert_eq!(get(&rows, o, 7, CURRENT), 10.0, "no regeneration while it talks");
+        assert_eq!(
+            o.effects[0].ends,
+            Some(5.0),
+            "its effects' ends do not move: they age at its next update"
+        );
+        assert_eq!(
+            o.creature.cooldowns[&(1, String::new())],
+            20.0,
+            "its cooldowns ran with the world"
+        );
         w.frozen.clear();
-        super::regenerate(&mut Functions::new(&mut w), 3.0);
-        assert_eq!(w.get(c).unwrap().creature.cooldowns[&(1, String::new())], 26.0);
+        frame(&mut w);
+        // Six seconds at once: one step of 3 s, the rest kept (the period is passed strictly, 0x0071B0E0).
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
+        frame(&mut w);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 18.0);
     }
 
     /// In a cutscene (the world held, `World::update_held`) no creature regenerates and no effect's end moves: the
@@ -1137,7 +1167,8 @@ mod tests {
         assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
         assert_eq!(o.effects[0].ends, Some(5.0));
         w.set_game_mode(GameMode::Explore, true);
-        super::regenerate(&mut Functions::new(&mut w), 3.0);
+        // Strictly past the period (0x0071B0E0: `period < accumulated`).
+        super::regenerate(&mut Functions::new(&mut w), 3.1);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
     }
 
@@ -1528,5 +1559,34 @@ mod tests {
         assert_eq!(f.property(a, 2001, TOTAL), Some(99999.0));
         // No object, no answer.
         assert_eq!(f.property(crate::vm::value::OBJECT_INVALID, 2001, TOTAL), None);
+    }
+
+    /// `TickCooldowns` (0x0071CA70) is the client update's (slot 0x160): a creature off `ClientAIMaster`'s list or throttled
+    /// this frame keeps its remaining time, the throttle's gathered time is taken off when it passes, and a creature whose
+    /// Combatant byte is set is never ticked.
+    #[test]
+    fn cooldowns_run_with_the_client_update() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let key = (1, String::new());
+        w.get_mut(c).unwrap().creature.cooldowns.insert(key.clone(), 20.0);
+        let end = |w: &World| w.get(c).unwrap().creature.cooldowns[&key];
+        // Throttled two frames, then given the three seconds at once: the remaining time is as if ticked each frame.
+        for _ in 0..2 {
+            w.slice.set_client_pass([(c, None)]);
+            super::tick_cooldowns(&mut w, 1.0);
+        }
+        assert_eq!(end(&w), 22.0, "the end moved on: nothing was taken off");
+        w.slice.set_client_pass([(c, Some(3.0))]);
+        super::tick_cooldowns(&mut w, 1.0);
+        assert_eq!(end(&w), 20.0);
+        // A conversation does not stop it.
+        w.frozen.insert(c);
+        w.slice.set_client_pass([(c, Some(1.0))]);
+        super::tick_cooldowns(&mut w, 1.0);
+        assert_eq!(end(&w), 20.0);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        super::tick_cooldowns(&mut w, 1.0);
+        assert_eq!(end(&w), 21.0, "a non-combatant's cooldowns stand");
     }
 }

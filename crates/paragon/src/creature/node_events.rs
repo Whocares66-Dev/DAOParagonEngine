@@ -52,7 +52,15 @@ impl Plugin for NodeEventsPlugin {
         app.add_message::<HideShowNode>()
             .add_message::<VfxInstant>()
             .add_message::<GameSpeed>()
-            .add_systems(Update, (hide_show_nodes, vfx_instants, game_speeds));
+            // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (slot 0x160, before `UpdateMovement`), which
+            // `GameModeController::Update` (0x00641F90) runs before `World_Update`: the events the animation raised since the
+            // last dispatch (last frame's PostUpdate here) are handed out before the movement controller and the world's pass.
+            .add_systems(
+                Update,
+                (hide_show_nodes, vfx_instants, game_speeds)
+                    .before(crate::creature::update_gate::UpdateGateSet)
+                    .before(crate::scripting::run_scripts),
+            );
     }
 }
 

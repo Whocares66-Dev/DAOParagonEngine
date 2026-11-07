@@ -422,7 +422,7 @@ impl Functions<'_> {
     /// with no fallback: a zero vector stays zero and NearestFree then probes only the spot and its lateral row. None for a
     /// creature that is not moving (0x00A630E0: a movement state, and not held by a scene): GetSafeLocation.
     fn toward(&self, object: u32) -> Option<[f32; 2]> {
-        if !self.world.moving.contains(&object) || self.world.frozen.contains(&object) {
+        if !self.world.moving.contains(&object) || self.world.is_frozen(object) {
             return None;
         }
         let [x, y] = self.world.move_direction.get(&object).copied().unwrap_or([0.0; 2]);

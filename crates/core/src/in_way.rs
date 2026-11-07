@@ -252,13 +252,14 @@ fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
         .unwrap_or(0)
 }
 
-/// Whether a creature can be pushed aside (0x006A8D10): an active party member (+0xC95) with no command queued (+0x2D4)
+/// Whether a creature can be pushed aside (0x006A8D10): one whose party byte is set (+0xC95, `creature_update::party_byte`:
+/// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
 /// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
 fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
     if b == crate::party::controlled(f.world) && in_combat(f.world, b) {
         return false;
     }
-    if !crate::party::in_party(f.world, b) {
+    if !crate::creature_update::party_byte(f.world, b) {
         return false;
     }
     f.world.get(b).is_some_and(|o| {
@@ -550,6 +551,8 @@ mod tests {
     fn member(world: &mut World, at: [f32; 3]) -> u32 {
         let o = creature(world, at);
         world.get_mut(o).unwrap().state.insert("follower_state", 1);
+        // Its party byte (+0xC95), as its update makes it.
+        crate::creature_update::refresh_party_byte(world, o);
         o
     }
 
@@ -807,10 +810,19 @@ mod tests {
         let hero = world.hero();
         let one = member(&mut world, [0.0; 3]);
         let stranger = creature(&mut world, [0.0; 3]);
+        let escort = creature(&mut world, [0.0; 3]);
+        world.party_state.non_party.push(escort);
         crate::party::restore_selected(&mut world, hero, hero);
+        // The party byte (+0xC95) is made by each creature's update (0x006BE7BF): the party and the non-party followers.
+        crate::creature_update::refresh_party_byte(&mut world, escort);
+        crate::creature_update::refresh_party_byte(&mut world, hero);
         {
             let f = Functions::new(&mut world);
             assert!(pushable(&f, one, &|_, _| false));
+            assert!(
+                pushable(&f, escort, &|_, _| false),
+                "a non-party follower is pushed as a member"
+            );
             assert!(!pushable(&f, stranger, &|_, _| false));
             // The controlled one in combat is not; out of combat it is.
             assert!(!pushable(&f, hero, &|_, _| true));

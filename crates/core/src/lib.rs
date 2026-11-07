@@ -126,7 +126,7 @@ pub use commands::{
 };
 pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED, raise_update_events};
 pub use creature_update::{
-    ambient_clock_due, ambient_continue, ambient_idle_row, effect_input_groups, movement_sound_gait,
+    ambient_branch, ambient_idle_row, ambient_update, effect_input_groups, movement_sound_gait, party_byte,
     should_play_movement_sound,
 };
 pub use effects::animation::{
@@ -142,7 +142,7 @@ pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, FLAG_DISABLE_COMBAT,
     TYPE_VISUAL_EFFECT, apply_visual_effect, common_effect_flags, effect_counter, effects_flags, expire_effects,
-    remove_visual_effects, restore_effect_counter,
+    hold_inactive_effects, remove_visual_effects, restore_effect_counter,
 };
 pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};
@@ -207,11 +207,12 @@ pub use party::selection::{
     set_selection_list,
 };
 pub use party::{
-    BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, away as scene_away, band, band_of, controlled, creature_show_distance,
-    deselect, draw_alpha, drawn, in_camp, in_pool, in_scene, join_new_game, leader, members as party_members,
-    members_in_order, on_death, party_ai, pool as party_pool, restore_follower_state, restore_selected, scene_alpha,
-    select, select_all, select_next, selection, set_ai_level, set_band, set_follower_state, set_party_ai,
-    set_selection, set_visible, shown_at, tick_scene, update_ai_level, update_all_ai_levels, updated as ai_updated,
+    BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, away as scene_away, band, band_of, client_listed, controlled,
+    creature_show_distance, deselect, draw_alpha, drawn, in_camp, in_pool, in_scene, join_new_game, leader,
+    members as party_members, members_in_order, on_death, party_ai, pool as party_pool, restore_follower_state,
+    restore_selected, scene_alpha, select, select_all, select_next, selection, set_ai_level, set_band,
+    set_follower_state, set_party_ai, set_selection, set_visible, shown_at, tick_scene, update_ai_level,
+    update_all_ai_levels, updated as ai_updated,
 };
 pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,
@@ -221,7 +222,8 @@ pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use tables::{TABLE_GLOBAL, global_float};
 pub use vm::decode::{Fields, op_of};
 pub use vm::events::{
-    Dispatched, EventData, Queued, Scripts, controlled_exits_area, dispatch, end_finished_commands, run_event,
+    Dispatched, EventData, Queued, Scripts, controlled_exits_area, dispatch, dispatch_budgeted, end_finished_commands,
+    run_event,
 };
 pub use vm::functions::{Functions, arity_of};
 pub use vm::list_scripts::list_scripts_of;

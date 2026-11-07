@@ -636,7 +636,10 @@ fn expire(world: &mut World) -> Vec<String> {
 }
 
 fn creature(world: &mut World, script: &str) -> u32 {
-    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    // The hero in the same area: the creature is at an AI level, so its update runs and ages its effects.
+    let (hero, module) = (world.hero(), world.module());
+    world.get_mut(hero).unwrap().area = module;
+    let c = world.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
     world.get_mut(c).unwrap().script = script.into();
     c
 }
@@ -2273,4 +2276,45 @@ fn an_effect_shown_in_its_own_state_starts_at_its_loop() {
         Some(2019),
         "flag 0 set: the clip itself"
     );
+}
+
+/// A creature's effects age only in its own update (`CCCreature::Update` 0x006BE4B0, `AgeEffect` 0x007A0B10): a conversation's
+/// participant keeps an effect past its end and loses it at its first update after; an inactive creature's effects do not
+/// age at all (`SetActive` sets its timer again on reactivation), so the time it spent inactive is added to their ends.
+#[test]
+fn effects_age_in_their_creatures_own_update() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.set_dead_for_test(c, false);
+    world.get_mut(c).unwrap().effects.push(EffectData {
+        id: 1,
+        ends: Some(1.0),
+        ..EffectData::default()
+    });
+    world.now = 2.0;
+    world.frozen.insert(c);
+    expire(&mut world);
+    assert_eq!(world.get(c).unwrap().effects.len(), 1, "a participant's effect waits");
+    world.frozen.clear();
+    expire(&mut world);
+    assert!(
+        world.get(c).unwrap().effects.is_empty(),
+        "and ends at its first update after"
+    );
+    world.get_mut(c).unwrap().effects.push(EffectData {
+        id: 2,
+        ends: Some(3.0),
+        ..EffectData::default()
+    });
+    world.get_mut(c).unwrap().active = false;
+    hold_inactive_effects(&mut world, 5.0);
+    world.now = 7.0;
+    world.get_mut(c).unwrap().active = true;
+    expire(&mut world);
+    assert_eq!(
+        world.get(c).unwrap().effects[0].ends,
+        Some(8.0),
+        "five inactive seconds added"
+    );
+    assert_eq!(world.get(c).unwrap().effects.len(), 1);
 }

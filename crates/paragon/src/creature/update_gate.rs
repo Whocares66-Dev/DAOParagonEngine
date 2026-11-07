@@ -11,8 +11,10 @@
 //! whose model or ring was drawn updates every frame, and one off screen or occluded by its model's level of detail's gap.
 //! Here Umbra's visible set is the renderer's own, the frustum and the room graph: `flag_0x20` is [`ViewVisibility`] of any of the figure's
 //! meshes, `ring_flag` the same of the ring effect's nodes. A RENDERER DIFFERENCE (not an inference): Umbra's occlusion is finer than the
-//! room graph, so a creature behind a wall in a visible room is drawn-culled there and updates here. INFERRED (#169): whether the update
-//! reads the flag of this frame's resolve or of the last (lib-agent-3 left it unread); `ViewVisibility` is last frame's here.
+//! room graph, so a creature behind a wall in a visible room is drawn-culled there and updates here. The flag read is the last
+//! frame's: `EclipseGame::Update` (its call at 0x00412FAD) runs `CClientExoApp::FrameUpdate` (0x005D7560)
+//! (`GameModeController::Update`, so `ClientAIMaster::Update` and `UpdateByte0xCFC`) before `FrameStep` and the graphics
+//! driver's present (`g_graphics` slots +0x50, +0x54), where the scene is resolved and drawn; `ViewVisibility` is last frame's here too.
 //!
 //! The other setters of the flag, none per frame: `EclipseUmbraScene::AddObject` 0x00467FF0 (an object added outside Umbra's culling:
 //! Paragon has none), `Object::UpdateAnimationNow` 0x00549600, `AnimBase::SetModelFlag20` 0x00A5D4A0 (from `AnimBaseWield` 0x00A66980),
@@ -23,6 +25,13 @@
 //! would show the unlooked pose; its own `UpdateLookAt` is behind the throttle in the exe, PLAY CHECK on far creatures), the animation clips and the root motion (the animation manager runs after slot 0x160 and is
 //! not behind the throttle), and the movement sounds, corpse decay, melee-ring centres and quickbar (not Bevy systems of the creature).
 //! A creature with no [`UpdateGate`] (the free-camera character, an actor of no script world) always updates.
+//!
+//! Before the throttle, the list: `ClientAIMaster::Update` (0x0064A2D0) calls slot 0x160 only for the objects on its id list,
+//! which `SetVisible(true)` puts an object on (`AddObject` 0x00649BE0) and the end of a fade-out takes it off
+//! (`CCObject::UpdateFade` 0x00695A90 -> `UnregisterObject` 0x00649C30): a creature out of the scene (past the band pass's show
+//! distance, or deactivated) gets no movement controller, tilt, cooldowns or look-at at all, and its throttle does not gather,
+//! until it is shown again, which wakes the throttle. The gate's answers are handed to the script world each frame
+//! (`SliceState::set_client_pass`) for the slot-0x160 parts it keeps: the cooldowns and the shown corpse's decay.
 
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
@@ -49,8 +58,10 @@ pub struct UpdateGateSet;
 #[derive(Component, Default)]
 pub struct UpdateGate {
     throttle: UpdateThrottle,
-    /// The time this frame's update runs with, or `None` when the frame is throttled.
+    /// The time this frame's update runs with, or `None` when the frame is throttled or the creature is off the list.
     dt: Option<f32>,
+    /// Whether the creature was on `ClientAIMaster`'s list last frame: coming back on it wakes the throttle.
+    listed: bool,
 }
 
 impl UpdateGate {
@@ -86,6 +97,7 @@ fn gate(
     let dt = time.delta_secs();
     let party: HashSet<u32> = members_in_order(&world.0).into_iter().collect();
     let mut flags = Vec::new();
+    let mut pass = Vec::new();
     for (entity, object, gate, figure, drawn, ring) in &mut creatures {
         if !world.0.get(object.0).is_some_and(|o| o.kind == ObjectType::Creature) {
             continue;
@@ -105,13 +117,24 @@ fn gate(
             commands.entity(entity).insert(UpdateGate::default());
             continue;
         };
-        // A held world updates nothing (its systems return), and the clock stands: nothing accumulates.
+        let listed = paragon_core::client_listed(&world.0, object.0);
+        // `SetVisible(true)` stores the throttle's wake-up value (0x006A5200): the first update back runs at once.
+        if listed && !gate.listed {
+            gate.wake();
+        }
+        gate.listed = listed;
+        // A held world updates nothing (its systems return), and the clock stands: nothing accumulates. Off the list there
+        // is no slot 0x160, so no throttle either.
         gate.dt = if held {
             Some(dt)
+        } else if !listed {
+            None
         } else {
             let lod = lods.map_or(-1, ModelLods::level);
             gate.throttle.gate(dt, is_flagged, party.contains(&object.0), lod)
         };
+        pass.push((object.0, gate.dt));
     }
     world.0.slice.set_flagged(flags);
+    world.0.slice.set_client_pass(pass);
 }

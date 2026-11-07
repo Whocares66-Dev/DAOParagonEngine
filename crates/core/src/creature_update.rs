@@ -38,6 +38,10 @@ pub struct UpdateTimers {
     /// told so (+0xCE4).
     pub roam_ms: f32,
     pub roam_out: bool,
+    /// The AMBIENT_CONTINUE clock in milliseconds (+0xC84, [`ambient_update`]).
+    pub ambient_ms: f32,
+    /// The party byte (+0xC95, [`party_byte`]), as the statue block last made it.
+    pub party_byte: bool,
 }
 
 /// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
@@ -78,16 +82,34 @@ pub(crate) fn raise(world: &mut World, creature: u32, kind: i32, floats: Vec<f32
     });
 }
 
-/// The checks of the update that raise events, for the frame of `ms` milliseconds.
+/// The creature's byte +0xC95 (`CCCreature::GetPartyFlag`, `InPartyByte` 0x0069F140): set in the statue block of its update
+/// (0x006BE7BF-0x006BE7E8) to its in-party attribute (+0x4F8, `CCParty::IsInParty`) or `CCParty::IsNonPartyFollower`
+/// (0x00631870), and kept between: a statue, a non-combatant or a creature whose update has not run keeps the last.
+/// Its readers are the push aside (`CanBePushedAside` 0x006A8D10), a UseAbility's end (0x00746BA0) and the property
+/// visual's stealth test (`CCItem::ApplyPropertyVfx` 0x00758FD0), among others.
+pub fn party_byte(world: &World, id: u32) -> bool {
+    world.get(id).is_some_and(|o| o.creature.timers.party_byte)
+}
+
+/// The statue block's refresh of [`party_byte`] for one creature.
+pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
+    let on = crate::party::in_party(world, id) || world.party_state.non_party.contains(&id);
+    if let Some(o) = world.get_mut(id) {
+        o.creature.timers.party_byte = on;
+    }
+}
+
+/// The checks of the update that raise events, for the frame of `ms` milliseconds, each creature in the world pass's
+/// order ([`World::update_order`]).
 ///
-/// `CheckRoamDistance` (0x006A2D30, in the statue block): with a radius (+0xCE0) other than 0, its timer counts the
-/// frame; once past 2,000 ms the 3-D distance from the roam centre (+0xCD0) to the creature is compared with the radius,
-/// within it the flag clears, beyond it and with the flag clear ROAM_DIST_EXCEEDED (97) is queued and the flag set, and
-/// the timer is zeroed before it counts the frame. The heartbeat (outside both blocks, 0x006BE889): with an interval
-/// (+0xC98) above 0, the frame's seconds are added to +0xC9C and, once strictly past the interval, HEARTBEAT2 (81) is
-/// queued with that sum as its float 0 and the sum reset to 0.
+/// The statue block first refreshes the party byte ([`party_byte`]). `CheckRoamDistance` (0x006A2D30, in the statue block):
+/// with a radius (+0xCE0) other than 0, its timer counts the frame; once past 2,000 ms the 3-D distance from the roam centre
+/// (+0xCD0) to the creature is compared with the radius, within it the flag clears, beyond it and with the flag clear
+/// ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before it counts the frame. The heartbeat
+/// (outside both blocks, 0x006BE889): with an interval (+0xC98) above 0, the frame's seconds are added to +0xC9C and, once
+/// strictly past the interval, HEARTBEAT2 (81) is queued with that sum as its float 0 and the sum reset to 0.
 pub fn raise_update_events(world: &mut World, ms: f32) {
-    for id in world.ids() {
+    for id in world.update_order() {
         if !updates(world, id) {
             continue;
         }
@@ -95,6 +117,12 @@ pub fn raise_update_events(world: &mut World, ms: f32) {
         // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
         let ms = world.update_ms(id, ms);
         let free = updates_free(world, id);
+        // 0x006BE786 `CMP [ESI+0xBD4], 0; JNZ`, 0x006BE7A9 `CMP byte [ESI+0xC94], 0; JNZ`: the statue block, where
+        // 0x006BE7BC (the in-party attribute) `JNZ` or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set
+        // 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
+        if free {
+            refresh_party_byte(world, id);
+        }
         let Some(o) = world.get_mut(id) else { continue };
         let (radius, centre, at) = (
             o.roam_radius,
@@ -136,39 +164,85 @@ const AMBIENT_ENABLED: i32 = 0x01;
 const AMBIENT_SPAWNSTART: i32 = 0x02;
 const AMBIENT_RUNNING: i32 = 0x40;
 
-/// The engine's `EVENT_TYPE_AMBIENT_CONTINUE`'s clock, as lib-agent-2 read it (CCCreature::Update, the event at 0x006BE68E): each
-/// creature not a follower adds the frame's milliseconds to its own clock (CCCreature +0xC84) and, past 3000, starts it again and
-/// checks ([`ambient_continue`]). Whether the clock is past.
-pub fn ambient_clock_due(clock_ms: &mut f32, frame_ms: f32) -> bool {
-    *clock_ms += frame_ms;
-    if *clock_ms <= 3000.0 {
-        return false;
-    }
-    *clock_ms = 0.0;
-    true
+/// `CCCreature::Update::s_ambientContinuePeriodMs`: the float 3000.0 at 0x00B106AC, compared at 0x006BE616 (past it
+/// strictly: `TEST AH, 0x41` skips at or below), the AMBIENT_CONTINUE clock's period in milliseconds.
+const AMBIENT_PERIOD_MS: f32 = 3000.0;
+
+/// `CCParty::FindMemberWithinRange2D`'s squared range as the update asks it: the float 2500.0 at 0x00B0FC58 (loaded at
+/// 0x006BE647), 50 m.
+const AMBIENT_RANGE_SQUARED: f32 = 2500.0;
+
+/// `CCParty::FindMemberWithinRange2D` (0x00630120): the first creature of the active party, in its order (+0x234, the order
+/// they joined), whose flat squared distance from `at` is strictly below `range_squared`; any area, alive or dead.
+pub fn member_within_range_2d(world: &World, at: [f32; 3], range_squared: f32) -> Option<u32> {
+    crate::party::members(world).into_iter().find(|&m| {
+        world.get(m).is_some_and(|m| {
+            // 0x00630120: `dx * dx + dy * dy + 0.0 < rangeSquared` (the update's 2500.0, 0x00B0FC58).
+            let (dx, dy) = (at[0] - m.position[0], at[1] - m.position[1]);
+            dx * dx + dy * dy < range_squared
+        })
+    })
 }
 
-/// The check the clock sends (CCCreature::Update, the event at 0x006BE68E): the creature's AMBIENT_SYSTEM_STATE has ENABLED (0x01)
-/// and not RUNNING (0x40), and a party member is within 50 m in x and y (0x00630120, the first in the party's order), `party` its
-/// place. Then its script runs with the event, creator and target itself, object 0 that member (`hero`: delivered at once in the
-/// engine; queued for now, which this frame's dispatch delivers).
-pub fn ambient_continue(world: &mut World, object: u32, hero: u32, party: [f32; 3]) {
-    let Some(o) = world.get(object) else { return };
-    let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
-    let near = (o.position[0] - party[0]).powi(2) + (o.position[1] - party[1]).powi(2) < 2500.0;
-    if state & AMBIENT_ENABLED == 0 || state & AMBIENT_RUNNING != 0 || !near {
-        return;
+/// Whether the creature's update takes the ambient branch (0x006BE5A0-0x006BE6D7): not in the party (`CCParty::IsInParty`
+/// == 1) and its AMBIENT_SYSTEM_STATE local with ENABLED (0x01). Such a creature twitches from there, whatever its
+/// Combatant and statue bytes, and not from the statue block.
+pub fn ambient_branch(world: &World, id: u32) -> bool {
+    !crate::party::in_party(world, id)
+        && world
+            .get(id)
+            .and_then(|o| o.locals.ints.get("AMBIENT_SYSTEM_STATE"))
+            .is_some_and(|s| s & AMBIENT_ENABLED != 0)
+}
+
+/// The ambient branch of each creature's update (`CCCreature::Update` 0x006BE4B0, 0x006BE5A0-0x006BE6D7), in the world
+/// pass's order, after the frame's event drain: for a creature whose update runs and that takes the branch
+/// ([`ambient_branch`]), the update's milliseconds (`ObjectTimer` +8) are added to its clock (+0xC84); strictly past 3000 the
+/// clock is zeroed and, unless the state has RUNNING (0x40), the first member of the active party in its order within 50 m
+/// in x and y, strictly (`CCParty::FindMemberWithinRange2D` 0x00630120: any area, alive or dead), is looked for. With one,
+/// EVENT_TYPE_AMBIENT_CONTINUE (1026), creator and target the creature and object 0 that member, is run at once on the
+/// creature's script (`RunEventScript` 0x00698960). A creature that does not take the branch keeps its clock.
+pub fn ambient_update(
+    world: &mut World,
+    scripts: &mut dyn crate::vm::events::Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+    frame_ms: f32,
+) -> crate::vm::events::Dispatched {
+    let mut done = crate::vm::events::Dispatched::default();
+    for id in world.update_order() {
+        // 0x006BE5C2 `JNZ 0x006BE6D7` (in the party: `CMP EAX, 0x1; SETZ BL` at 0x006BE55F); 0x006BE5EC `TEST CL, 0x1;
+        // SETG AL` ... `JZ 0x006BE6D7` (the state's ENABLED bit).
+        if !updates(world, id) || !ambient_branch(world, id) {
+            continue;
+        }
+        let _timed = world.slice.time(id);
+        let ms = world.update_ms(id, frame_ms);
+        let Some(o) = world.get_mut(id) else { continue };
+        let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
+        // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
+        // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
+        o.creature.timers.ambient_ms += ms;
+        if o.creature.timers.ambient_ms <= AMBIENT_PERIOD_MS {
+            continue;
+        }
+        o.creature.timers.ambient_ms = 0.0;
+        if state & AMBIENT_RUNNING != 0 {
+            continue;
+        }
+        let at = o.position;
+        // 0x006BE65F `CALL CCParty::FindMemberWithinRange2D`, 0x006BE664 `TEST AL, AL; JZ` (none near: nothing); the event
+        // 0x402 at 0x006BE69B, creator +0x24 and target +0x28 the creature, object 0 the member (0x006BE6B8), run by
+        // `CCObject::RunEventScript` at 0x006BE6CB.
+        let Some(member) = member_within_range_2d(world, at, AMBIENT_RANGE_SQUARED) else {
+            continue;
+        };
+        let mut event = EventData::new(AMBIENT_CONTINUE);
+        event.target = id;
+        event.creator = id;
+        event.objects = vec![member];
+        crate::vm::events::run_event_now(world, scripts, data, &mut done, id, event);
     }
-    let mut event = EventData::new(AMBIENT_CONTINUE);
-    event.target = object;
-    event.creator = object;
-    event.objects = vec![hero];
-    let at = world.now;
-    world.queue(Queued {
-        at,
-        event,
-        script: None,
-    });
+    done
 }
 
 /// The input groups a creature's effects switch on while it is the controlled one (`CCCreature::RefreshInputEffectGroups`
@@ -391,5 +465,124 @@ mod tests {
             .ints
             .insert("AMBIENT_ANIM_PATTERN".into(), 6);
         assert_eq!(ask(&w), None, "a pattern with no row");
+    }
+
+    /// Scripts that have none and record each one asked for, to see a script run at once.
+    #[derive(Default)]
+    struct Asked(Vec<String>);
+    impl crate::vm::events::Scripts for Asked {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+            self.0.push(name.into());
+            None
+        }
+    }
+
+    fn member(w: &mut World, at: [f32; 3]) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let m = w.add(ObjectType::Creature, "m", "", area, at);
+        w.get_mut(m).unwrap().state.insert("follower_state", 1);
+        m
+    }
+
+    /// The ambient branch of `CCCreature::Update` (0x006BE5A0-0x006BE6D7): only a creature outside the party with the system
+    /// enabled counts its clock, so one enabled later does not fire at once; past 3000 ms, strictly, AMBIENT_CONTINUE runs
+    /// on its script at once (`RunEventScript`), not through the queue. Branches: 0x006BE5EC (enabled), 0x006BE616 (past
+    /// 3000), 0x006BE627 (RUNNING), 0x006BE5C2 (in the party), 0x006BE6CB (run at once).
+    #[test]
+    fn the_ambient_clock_counts_only_while_enabled_and_its_event_runs_at_once() {
+        let (mut w, c) = setup();
+        w.get_mut(c).unwrap().script = "amb".into();
+        let tick = |w: &mut World| {
+            let mut asked = Asked::default();
+            ambient_update(w, &mut asked, None, 1000.0);
+            asked.0
+        };
+        for _ in 0..5 {
+            assert!(tick(&mut w).is_empty());
+        }
+        let enable = |w: &mut World, state: i32| {
+            w.get_mut(c)
+                .unwrap()
+                .locals
+                .ints
+                .insert("AMBIENT_SYSTEM_STATE".into(), state);
+        };
+        enable(&mut w, AMBIENT_ENABLED);
+        for _ in 0..3 {
+            assert!(tick(&mut w).is_empty(), "3000 ms is not past the period");
+        }
+        let queued = w.queue_len();
+        assert_eq!(tick(&mut w), ["amb"]);
+        assert_eq!(w.queue_len(), queued, "run at once, not queued");
+        // RUNNING (0x40): the clock goes round and nothing is sent.
+        enable(&mut w, AMBIENT_ENABLED | AMBIENT_RUNNING);
+        for _ in 0..8 {
+            assert!(tick(&mut w).is_empty());
+        }
+        // A party member takes no ambient branch.
+        enable(&mut w, AMBIENT_ENABLED);
+        w.get_mut(c).unwrap().state.insert("follower_state", 1);
+        assert!(!ambient_branch(&w, c));
+    }
+
+    /// `CCParty::FindMemberWithinRange2D` (0x00630120): the first member in the party's order within 50 m on the ground,
+    /// strictly, the hero no more than another: a member near the creature is found though the hero is far.
+    #[test]
+    fn the_ambient_partner_is_the_first_member_near_in_party_order() {
+        let (mut w, _) = setup();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = [100.0, 0.0, 0.0];
+        let first = member(&mut w, [10.0, 0.0, 50.0]);
+        let second = member(&mut w, [5.0, 0.0, 0.0]);
+        w.party_state.joined = vec![hero, first, second];
+        assert_eq!(
+            member_within_range_2d(&w, [0.0; 3], 2500.0),
+            Some(first),
+            "the height does not count"
+        );
+        w.get_mut(first).unwrap().position = [50.0, 0.0, 0.0];
+        assert_eq!(
+            member_within_range_2d(&w, [0.0; 3], 2500.0),
+            Some(second),
+            "50 m is not within"
+        );
+        w.get_mut(second).unwrap().position = [60.0, 0.0, 0.0];
+        assert_eq!(member_within_range_2d(&w, [0.0; 3], 2500.0), None);
+    }
+
+    /// The per-creature phases run in the world pass's order (`World_Update` 0x0064B010, levels 4 to 0): what they queue,
+    /// a heartbeat here, comes from the controlled creature first, then the party, then the rest, and the same each run.
+    #[test]
+    fn the_updates_events_are_queued_in_the_pass_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "s", "", area, [0.0; 3]);
+        let m = member(&mut w, [0.0; 3]);
+        crate::party::restore_selected(&mut w, hero, hero);
+        crate::party::update_all_ai_levels(&mut w);
+        for c in [hero, stranger, m] {
+            w.get_mut(c).unwrap().creature.heartbeat = Some(0.5);
+        }
+        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai_slice::begin_frame(&mut w, 1000.0, false);
+        raise_update_events(&mut w, 1000.0);
+        let from: Vec<u32> = w.take_due_events_for_test().iter().map(|e| e.creator).collect();
+        assert_eq!(from, [hero, m, stranger]);
+    }
+
+    /// The party byte (+0xC95) is the statue block's: a statue keeps what it had when it became one.
+    #[test]
+    fn the_party_byte_is_made_in_the_statue_block_and_kept_by_a_statue() {
+        let (mut w, c) = setup();
+        let escort = member(&mut w, [0.0; 3]);
+        w.get_mut(escort).unwrap().state.insert("follower_state", 0);
+        w.party_state.non_party.push(escort);
+        raise_update_events(&mut w, 16.0);
+        assert!(party_byte(&w, escort) && !party_byte(&w, c));
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        w.get_mut(c).unwrap().state.insert("follower_state", 1);
+        raise_update_events(&mut w, 16.0);
+        assert!(!party_byte(&w, c), "a statue's byte is not made again");
     }
 }

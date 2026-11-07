@@ -164,8 +164,14 @@ fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
     }
 }
 
-/// The corpses' update (0x006BC670), `seconds` after the last: each dead creature that may decay counts its
-/// time; a living one starts again. Creatures frozen by a conversation are not updated.
+/// The corpses' update (`UpdateCorpseDecay` 0x006BC670), `seconds` after the last: each dead creature that may decay counts
+/// its time; a living one starts again. It has two callers, so two clocks (DAOLib dev/COMBAT.md):
+/// - `CCCreature::Update` (0x006BE77E) for a creature whose visible byte (+0x1AC) is clear, with its update's `ObjectTimer`
+///   milliseconds: a hidden creature decays at its turn in the time slice, not while its update is held (a conversation);
+/// - the client update (slot 0x160, 0x006BD58C) for a creature on `ClientAIMaster`'s list, with its throttled time
+///   ([`crate::world::World::client_secs`]): a shown creature decays there, a conversation's participant included.
+///
+/// An object off the list and not updated (a pooled creature inactive in its pool, faded out) does not decay at all.
 pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
     // An object destroyed (a corpse's end, an area let go) leaves the engine's list with its destructor: ids of objects
     // that are gone must not count toward the limit, or every corpse made after an area change is cut to delay 0 at once
@@ -179,25 +185,25 @@ pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
         .filter(|&p| world.get(p).is_none())
         .collect();
     f.world.decay.pending.retain(|p| !stale.contains(p));
-    let mut ids: Vec<u32> = f
+    let ids: Vec<u32> = f
         .world
-        .ids()
+        .update_order()
         .into_iter()
         .filter(|&i| f.world.get(i).is_some_and(|o| o.kind == ObjectType::Creature))
         .collect();
-    ids.sort_unstable();
     for id in ids {
-        if f.world.update_skipped(id) {
+        let hidden = f.world.get(id).is_some_and(|o| !o.scene.shown());
+        let updated = crate::creature_update::updates(f.world, id);
+        // The update's half: a hidden creature, its own update time (`ObjectTimer` +8), all the frames since its last update
+        // (0x006BE771 `CMP byte [ESI+0x1AC], 0; JNZ`, then 0x006BE781 `CALL UpdateCorpseDecay` with `[ESP+0x1C]`, the ms).
+        let from_update = (hidden && updated).then(|| f.world.update_secs(id, seconds));
+        let from_client = f.world.client_secs(id, seconds);
+        if from_update.is_none() && from_client.is_none() {
             continue;
         }
-        let _timed = f.world.slice.time(id);
-        // The creature's own update time (`ObjectTimer` +8), all the frames since its last update.
-        let seconds = f.world.update_secs(id, seconds);
-        // A pooled creature that is not active is waiting in its pool: nothing updates it (`UpdateCorpseDecay`'s first test,
-        // slot 0x1D0, INFERRED to be the creature's activity).
-        if f.world.get(id).is_some_and(|o| o.creature.pool.is_some() && !o.active) {
-            continue;
-        }
+        let _timed = from_update.is_some().then(|| f.world.slice.time(id));
+        let seconds = from_update.unwrap_or(0.0) + from_client.unwrap_or(0.0);
+        // `UpdateCorpseDecay`'s first test is `IsDead` (slot 0x1D0, 0x006A3660).
         if !f.world.creature_dead(id) {
             // Revived (the health handler sets +0xC88 to 0): the decay starts again.
             if let Some(o) = f.world.get_mut(id) {
@@ -459,5 +465,31 @@ mod tests {
         assert!(live.state.contains_key("corpse_appearance"));
         assert_eq!(dying.position, [4.0, 0.0, 9.0]);
         assert!(!dying.state.contains_key("corpse_appearance"));
+    }
+
+    /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
+    /// conversation does not stop, and the creature's update for a hidden one, which it does (0x006BE771, the visible byte;
+    /// 0x006BE51C, the participant's return).
+    #[test]
+    fn a_shown_corpse_decays_through_a_conversation_and_a_hidden_one_does_not() {
+        let mut w = World::default();
+        let shown = corpse(&mut w, 0);
+        let area = w.get(shown).unwrap().area;
+        // The hero in the area: the hidden corpse is at an AI level, so its update runs.
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        let hidden = corpse(&mut w, 0);
+        w.get_mut(hidden).unwrap().area = area;
+        w.get_mut(hidden).unwrap().scene = crate::party::Scene::gone();
+        crate::party::update_all_ai_levels(&mut w);
+        w.frozen.insert(shown);
+        w.frozen.insert(hidden);
+        let ms = |w: &World, c: u32| w.get(c).unwrap().creature.decay.dead_ms;
+        run(&mut w, 1.0, 1);
+        assert!(ms(&w, shown) > 0.0);
+        assert_eq!(ms(&w, hidden), 0.0);
+        w.frozen.clear();
+        run(&mut w, 1.0, 1);
+        assert!(ms(&w, hidden) > 0.0);
     }
 }

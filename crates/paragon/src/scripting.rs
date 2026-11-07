@@ -29,7 +29,7 @@ pub(crate) mod scene_model;
 pub mod spending;
 
 use abilities::use_abilities;
-use ambient::ambient_continue;
+use ambient::hero_at_camera;
 use attack::validate_attack_targets;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -412,8 +412,10 @@ impl Plugin for ScriptPlugin {
                 Update,
                 (
                     client_options,
-                    ambient_continue,
+                    hero_at_camera,
                     run_scripts,
+                    // `ClearTargetIfGone` (0x007C3490) is in the creatures' updates, before their commands' step.
+                    validate_attack_targets,
                     place_early,
                     use_abilities,
                     conjuring_to_world,
@@ -429,7 +431,6 @@ impl Plugin for ScriptPlugin {
                     places_to_world,
                     crate::movement::creature_stamps::sync,
                     crate::save::savegame::end_loading,
-                    validate_attack_targets,
                     crate::save::capture::autosave,
                 )
                     .chain(),
@@ -455,7 +456,8 @@ impl Plugin for ScriptPlugin {
                     new_game,
                     module_update,
                     show_active,
-                    idle_twitch,
+                    // `UpdateIdleTwitch` (0x006AB6E0) is the creature update's, after the time slice is chosen.
+                    idle_twitch.after(run_scripts),
                     move_weapons,
                     hang_weapons.after(move_weapons),
                     additive_animations,
@@ -466,7 +468,9 @@ impl Plugin for ScriptPlugin {
                     load_step_pause,
                     game_time_scale,
                     lod_bands,
-                    scene_fades,
+                    // `ClientAIMaster::Update` (0x0064A2D0) runs each object's `UpdateFade` before its slot 0x160: the list the
+                    // gate reads is this frame's.
+                    scene_fades.before(crate::creature::update_gate::UpdateGateSet),
                     scene_model::scene_model,
                     #[cfg(feature = "gui")]
                     tutorial_option,
@@ -728,7 +732,8 @@ pub(crate) fn run_scripts(
         cache: &mut cache.0,
     };
     let data = InstallData::new(&install.0, talks.as_deref());
-    let done = paragon_core::dispatch(&mut world.0, &mut scripts, Some(&data));
+    // AIMaster::Update's drain (0x0064AE30): within its time budget, the rest left for the next frame.
+    let done = paragon_core::dispatch_budgeted(&mut world.0, &mut scripts, Some(&data));
     // World_Update's time slice (0x0064B010): which creatures' updates run this frame, and the time each is given. Everything
     // of CCCreature::Update below (perception, threat, regeneration, the heartbeat, corpse decay, the commands' step, the
     // abilities and the ambient check) waits for the creature's turn; what is not in its update (the walkers' following of
@@ -744,6 +749,14 @@ pub(crate) fn run_scripts(
     if let Some(report) = world.0.slice.report() {
         log_slice(report, time.elapsed_secs());
     }
+    // The creatures' updates, phase by phase, each in the pass's order (`World::update_order`). First the ambient branch
+    // (0x006BE5A0): its AMBIENT_CONTINUE run at once.
+    let ambient = paragon_core::ambient_update(
+        &mut world.0,
+        &mut scripts,
+        Some(&data),
+        paragon_core::ai_slice::ms_of(time.delta_secs()),
+    );
     // The events are drained first, then the creatures are updated (World_Update 0x0064B010: `AIMaster::Update`, the creature tree, then each
     // active object's update, perception among them), so a creature made last frame has had its spawn event (the autoscale
     // script: its Level) before its first perception, and what perception raises is delivered by the next frame's drain.
@@ -784,9 +797,11 @@ pub(crate) fn run_scripts(
             None => paragon_core::rebuild_creature_trees(&mut world.0, &|_, _, _| true),
         }
     }
-    for line in done.log {
+    for line in done.log.into_iter().chain(ambient.log) {
         info!("script: {line}");
     }
+    // An inactive creature's effects do not age: their ends move on with the clock.
+    paragon_core::hold_inactive_effects(&mut world.0, time.delta_secs());
     // The temporary effects whose time is up, each with its REMOVE_EFFECT, and the deaths left to
     // the default (no death animation is played yet): the host's to ask for each frame.
     let mut functions = paragon_core::Functions::new(&mut world.0);
@@ -825,7 +840,7 @@ pub(crate) fn run_scripts(
     for line in heads.log {
         info!("script: {line}");
     }
-    for (name, target, kind, result) in done.ran.into_iter().chain(heads.ran) {
+    for (name, target, kind, result) in done.ran.into_iter().chain(ambient.ran).chain(heads.ran) {
         let now = world.0.now;
         match result {
             Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),

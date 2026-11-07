@@ -18,7 +18,7 @@ pub(crate) mod properties;
 pub mod rooms;
 pub mod transition;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::commands::{CommandData, Location};
 use crate::effects::EffectData;
@@ -1374,9 +1374,45 @@ impl World {
         }
     }
 
-    /// Every object's id.
+    /// Every object's id, in ascending order: the objects are kept in a hash map, whose order changes from run to run, so
+    /// every pass over them takes the same order each run.
     pub fn ids(&self) -> Vec<u32> {
-        self.objects.keys().copied().collect()
+        let mut ids: Vec<u32> = self.objects.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Every object's id in the order the world's pass updates them (`World_Update` 0x0064B010): the creatures the AIMaster's
+    /// time slice ran this frame first, in the order it ran them (level 4, the controlled creature, then 3, the party, then
+    /// 2 to 0, each level round-robin from its cursor), then the rest by id. Each per-creature phase of `CCCreature::Update`
+    /// walks this order, so what they queue (the heartbeat, the roam check, an effect's end) is queued in vanilla's order.
+    pub fn update_order(&self) -> Vec<u32> {
+        let ran = self.slice.order();
+        let mut out: Vec<u32> = ran.iter().copied().filter(|id| self.objects.contains_key(id)).collect();
+        let seen: HashSet<u32> = out.iter().copied().collect();
+        out.extend(self.ids().into_iter().filter(|id| !seen.contains(id)));
+        out
+    }
+
+    /// Whether the creature is frozen by a conversation: `CCCreature::Update` returns at its head for it
+    /// (`GameModeDialog::IsParticipant`, 0x006BE500-0x006BE51C), before its `ObjectTimer` is read, so its clocks stand
+    /// until the first update after, which is given all the time since. The one question every timer gate asks.
+    pub fn is_frozen(&self, id: u32) -> bool {
+        self.frozen.contains(&id)
+    }
+
+    /// The seconds the creature's client update (slot 0x160, `CCCreature::UpdateClient` 0x006BD4D0) runs with this frame:
+    /// none for an object off `ClientAIMaster`'s list (out of the scene once its fade-out ended, `UpdateFade` 0x00695A90) or
+    /// throttled (`ThrottleUpdate` 0x006A5200). Its movement, blocked timers, cooldowns, tilt, look-at and the shown corpse's
+    /// decay run only then.
+    /// `ClientAIMaster::Update` runs only where `GameModeController::Update` (0x00641F90) runs the world (the mode's slot +0x48),
+    /// and while paused only its paused branch (`UpdateObjectsPaused` 0x0064A100, no slot 0x160).
+    pub fn client_secs(&self, id: u32, frame_secs: f32) -> Option<f32> {
+        if !self.interface.game_mode.runs_world() || self.held || self.paused {
+            return None;
+        }
+        let listed = self.objects.get(&id).is_some_and(|o| o.scene.listed());
+        self.slice.client_secs(id, listed, frame_secs)
     }
 
     pub fn get(&self, id: u32) -> Option<&Object> {
@@ -1766,7 +1802,7 @@ impl World {
     /// load, a movie, character creation, the party picker, the fixed camera): `GameModeController::Update` (0x00641F90) runs
     /// `ClientAIMaster::Update` and `World_Update` only when `GameMode::runs_world`.
     pub fn update_held(&self, id: u32) -> bool {
-        !self.interface.game_mode.runs_world() || self.held || self.paused || self.frozen.contains(&id)
+        !self.interface.game_mode.runs_world() || self.held || self.paused || self.is_frozen(id)
     }
 
     /// Whether the per-frame client update (vtable +0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0: the movement controller's

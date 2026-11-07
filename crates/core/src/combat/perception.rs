@@ -568,9 +568,15 @@ pub fn perceive_with(
         })
         .collect();
     candidates.sort_unstable();
-    // The walk's leaves (the trees just rebuilt) are then the candidates.
+    // The walk's leaves (the trees just rebuilt) are then the candidates. Each perceiver in its turn of the world pass
+    // (`World::update_order`), so what it queues (APPEAR, DISAPPEAR) is queued in the exe's order.
     let trees = std::mem::take(&mut world.creature_trees);
-    for &id in &candidates {
+    let perceivers: Vec<u32> = world
+        .update_order()
+        .into_iter()
+        .filter(|id| candidates.binary_search(id).is_ok())
+        .collect();
+    for id in perceivers {
         update(world, id, &candidates, &trees.0, (frame_ms, &tracking), view, sight);
     }
     world.creature_trees = trees;
@@ -624,11 +630,13 @@ fn update(
     // The party's leader perceives out to the Survival range (+0x1E8 is the leader, not the controlled creature).
     let leader = perceiver == crate::party::leader(world) && party.range > 0.0;
     let query_range = if leader { party.range } else { range };
-    // The stealth countdown (+0xC38) counts down; +0xC3C is that it has run out.
+    // The stealth countdown (+0xC38) counts down by the update's `ObjectTimer` milliseconds (`UpdatePerception` 0x006B89B0
+    // takes `[+0x2B8]+8` off it), all the time since the perceiver's last update; +0xC3C is that it has run out.
+    let ms = world.update_ms(perceiver, frame_ms);
     let expired = {
         let c = &mut world.get_mut(perceiver).unwrap().creature;
         if c.stealth_countdown_ms > 0.0 {
-            c.stealth_countdown_ms -= frame_ms;
+            c.stealth_countdown_ms -= ms;
         }
         c.stealth_countdown_ms <= 0.0
     };

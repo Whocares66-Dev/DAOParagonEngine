@@ -1072,6 +1072,10 @@ mod tests {
         for c in [mage, foe, ally] {
             world.set_dead_for_test(c, false);
         }
+        // The hero in the area: the mage's update runs (an AI level), where the validation and the party byte are made.
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        crate::party::update_all_ai_levels(&mut world);
         let target = |w: &mut World| call(w, area, 522, &[O(mage)]);
         // A cast replaces the target; a self-cast keeps it; a ground-target cast (no object) puts none.
         world.ability_target_written(mage, foe);
@@ -1094,6 +1098,8 @@ mod tests {
         world.ability_target_ended(mage);
         assert_eq!(target(&mut world), [O(ally)], "not in the party");
         world.get_mut(mage).unwrap().state.insert("follower_state", 1);
+        // The party byte (+0xC95) the end reads is the update's: made at the mage's next update.
+        crate::raise_update_events(&mut world, 0.0);
         call(&mut world, area, 525, &[O(mage), I(1)]);
         world.ability_target_ended(mage);
         assert_eq!(target(&mut world), [O(ally)], "in combat");

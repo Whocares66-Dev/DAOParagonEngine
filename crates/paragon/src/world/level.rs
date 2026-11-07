@@ -5556,7 +5556,6 @@ impl Drawing<'_, '_, '_, '_> {
                 gender: built.gender,
                 style: built.style,
             },
-            crate::scripting::ambient::AmbientClock::default(),
             performer,
             Walker {
                 walk_speed,

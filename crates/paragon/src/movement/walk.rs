@@ -44,12 +44,14 @@ impl Plugin for WalkPlugin {
                     toggle_overlay,
                     click_route,
                     draw_route,
-                    // The movement controller after the commands have given this frame's moves and turns, before the root
-                    // motion of its clips places the creatures (creature/root_motion.rs). And before a line's cut starts
-                    // (`follow_dialogue`): `GameModeController::Update` (0x00641F90) switches the mode (`BeginConversation`
-                    // 0x006913E0 asks the owner's standing turn there), updates the world's creatures, then the mode, whose update
-                    // binds the cut's actors and `HardStop`s them (0x007F2460), so the owner's turn runs in the creature update
-                    // between the two.
+                    // The movement controller is the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's
+                    // `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before `World_Update` (the events,
+                    // then each creature's update and its commands' step): so before `run_scripts` and the commands, which give
+                    // it the moves and turns it carries out from the next frame on, as the exe's controller first steps a
+                    // command's move in the frame after the step that set it. The root motion of its clips places the
+                    // creatures after it (creature/root_motion.rs, `UpdateMovement`'s own). And before a line's cut starts
+                    // (`follow_dialogue`): the mode's update, which binds the cut's actors and `HardStop`s them (0x007F2460),
+                    // follows the creatures' updates.
                     (
                         crate::movement::command_end::apply_command_ends,
                         set_transitions,
@@ -58,7 +60,7 @@ impl Plugin for WalkPlugin {
                         walk,
                     )
                         .chain()
-                        .after(crate::scripting::commands::carry_out)
+                        .before(crate::scripting::run_scripts)
                         .after(crate::creature::update_gate::UpdateGateSet)
                         .before(crate::conversation::cutscene::load)
                         .before(crate::creature::root_motion::RootMotionSet),
@@ -1125,7 +1127,7 @@ fn walk(
         } else if !moving
             && matches!(walker.motion, Motion::Idle | Motion::Moving)
             && !held_now
-            && object.is_some_and(|o| !script.0.frozen.contains(&o.0))
+            && object.is_some_and(|o| !script.0.is_frozen(o.0))
         {
             // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to its
             // target, attack.rs), is drawn too.

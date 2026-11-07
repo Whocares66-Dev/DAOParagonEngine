@@ -423,6 +423,11 @@ pub(crate) fn look_at(
             continue;
         };
         let object = object.map(|o| o.0);
+        // `UpdateLookAt` (0x0069EAF0) is the client update's (slot 0x160), which `ClientAIMaster::Update` (0x0064A2D0) runs only
+        // for the objects on its list: a creature out of the scene keeps its look where it was.
+        if object.is_some_and(|o| !paragon_core::client_listed(&world.0, o)) {
+            continue;
+        }
         // The current animation's row, followed every frame; ResumeLookAt reads it (0x006A0040).
         let (row, combat) = performers.get_mut(entity).ok().map_or((None, false), |(mut p, t)| {
             (p.current_row(t.main()), p.clips.combat_trees())

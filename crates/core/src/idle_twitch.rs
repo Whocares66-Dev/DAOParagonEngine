@@ -132,7 +132,9 @@ pub struct Party<'a> {
 /// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50 m
 /// on the ground (0x006AB749: 0x00630120, squared 2500); the countdown ([`countdown_ms`],
 /// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
-/// not lost. The creature's own update (`CCCreature::Update`) must run: active, not held, in an AI level list. Paragon
+/// not lost. The creature's own update (`CCCreature::Update`) must run: active, not held, in an AI level list, and reach one
+/// of its two calls: the ambient branch, or the statue block (`Combatant` and statue both 0). `elapsed_ms` is the update's
+/// `ObjectTimer` milliseconds, all the time since its last update. Paragon
 /// keeps a mover and a dead creature apart from "the pause is the base animation" as `moving` and `creature_dead`, as its
 /// locomotion and death are not the clip set's main clip.
 ///
@@ -156,7 +158,12 @@ pub fn update(
     let Some(o) = world.get(object) else { return };
     let hostile = crate::combat::hostile_to(world, object, party.controlled);
     let base = base_ms(party.mode, party.members.contains(&object), hostile);
-    let runs = o.active && crate::party::updated(world, object) && !world.update_skipped(object);
+    // Its two callers in `CCCreature::Update` (0x006BE4B0): the ambient branch (0x006BE6D2, whatever the Combatant and
+    // statue bytes) and, for a creature not in it, the statue block (0x006BE87B `CMP byte [ESP+0x17], 0; JNZ`, the ambient
+    // flag, then 0x006BE884 `CALL UpdateIdleTwitch`).
+    let runs = crate::creature_update::updates(world, object)
+        && (crate::creature_update::ambient_branch(world, object)
+            || crate::creature_update::updates_free(world, object));
     let idle = frame.pause_main
         && !frame.moving
         && !world.creature_dead(object)

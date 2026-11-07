@@ -301,14 +301,21 @@ pub fn executing_effect(world: &World, object: u32) -> bool {
 }
 
 /// A creature's update and step for its 32: `CCCreature::Update` (0x006BE6FF-0x006BE720) queues one for a standing top
-/// effect where it has none (`paragon_core::update_execute_effect`; not for a creature whose update is held, a
-/// conversation's or a cut's, nor an inactive one, whose update is taken not to run [I]); then a 32 first in a queue with
-/// nothing under way is begun, as `CCObject::StepCommands` (0x0073D320) begins the next command, where `carry_out` has not
-/// (a creature it passed by this frame). Whether it began one.
-pub fn start_execute_effect(world: &mut World, object: u32, data: &dyn crate::world::game::Data) -> bool {
-    let updated = world.get(object).is_some_and(|o| o.active) && !world.update_held(object);
-    if updated {
+/// effect where it has none (`paragon_core::update_execute_effect`), only at the creature's own update: active, at an AI
+/// level, and given its turn in the time slice (`creature_update::updates`; the head's returns at 0x006BE4D9-0x006BE51C
+/// and `World_Update`'s +0x2C5 skip); then [`death_hold`]; then a 32 first in a queue with nothing under way is begun, as
+/// `CCObject::StepCommands` (0x0073D320) begins the next command, where `carry_out` has not (a creature it passed by this
+/// frame). `playing` is the creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), the host's.
+/// Whether it began one.
+pub fn start_execute_effect(
+    world: &mut World,
+    object: u32,
+    data: &dyn crate::world::game::Data,
+    playing: Option<i32>,
+) -> bool {
+    if crate::creature_update::updates(world, object) {
         update_execute_effect(world, Some(data), object);
+        death_hold(world, object, data, playing);
     }
     let next = world
         .get(object)
@@ -319,6 +326,33 @@ pub fn start_execute_effect(world: &mut World, object: u32, data: &dyn crate::wo
         world.start_next(object);
     }
     next
+}
+
+/// The rest of the update's pending-effect block (`CCCreature::Update` 0x006BE725-0x006BE76F), after the queueing: with a
+/// valid top effect (+0x48 == 0) that is of the death duration (`SEffectsHolder::HasTopDeathEffect(0)` 0x0079F4A0), a
+/// creature whose health (slot 0x120) is still above 0 while its playing animation (`GetPlayingAnimation` 0x006956B0) is not
+/// the pause (row 1) and loops (`CCObject::IsAnimationLooping` 0x00695390) has its health set to 0 with the flag 1
+/// (`SetCurrentHealth` 0x006A7DD0, slot 0x124: `CCCreatureStats::SetCurrent(7, 0, 1)`), so the health handler applies the
+/// death as a fall to 0 does. A heal that landed after the death effect, or an effect order that left the health up, is
+/// put right at the creature's next update. Whether it was.
+pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game::Data, playing: Option<i32>) -> bool {
+    // 0x006BE729 `CALL SEffectsHolder::HasTopDeathEffect(0)`, 0x006BE730 `JZ`; 0x006BE73C slot 0x120 (the health),
+    // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
+    // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.
+    let Some(o) = world.get(object) else { return false };
+    if !crate::effects::has_top_death_effect(Some(data), o) || world.health_of(object) <= 0 {
+        return false;
+    }
+    let Some(row) = playing.filter(|&r| r != crate::performing::PAUSE_ROW) else {
+        return false;
+    };
+    let mut f = Functions::new(world);
+    f.data = Some(data);
+    if !f.animation_loops(object, row) {
+        return false;
+    }
+    f.set_property(object, crate::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
+    true
 }
 
 /// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
@@ -393,7 +427,11 @@ impl PoseClip {
 mod tests {
     use super::*;
     use crate::commands::{CommandData, EXECUTE_EFFECT};
-    use crate::effects::{DURATION_TEMPORARY, EffectData};
+    use crate::effects::{DURATION_DEATH, DURATION_TEMPORARY, EffectData};
+
+    /// anim_base rows of the tests: a loop and a one-shot (`Type` bit 0).
+    const LOOP_ROW: i32 = 600;
+    const ONE_SHOT_ROW: i32 = 601;
 
     /// effects.gda's stun (1027: Priority 1, its loop 271) and feign death (1041: Priority 997).
     struct Rows;
@@ -403,6 +441,8 @@ mod tests {
             match (table, column, row) {
                 (136, "Priority", 1027) => Some(1),
                 (136, "Priority", 1041) => Some(997),
+                (0, "Type", LOOP_ROW) => Some(1),
+                (0, "Type", ONE_SHOT_ROW) => Some(0),
                 _ => None,
             }
         }
@@ -451,12 +491,15 @@ mod tests {
     fn a_32_under_way_is_begun_once() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        // The hero in the area: the creature is at an AI level, so its update runs.
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
         let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
         world.get_mut(c).unwrap().effects.push(effect(1, 1041, 250));
-        assert!(start_execute_effect(&mut world, c, &Rows));
+        assert!(start_execute_effect(&mut world, c, &Rows, None));
         for _ in 0..5 {
             assert!(executing_effect(&world, c));
-            assert!(!start_execute_effect(&mut world, c, &Rows));
+            assert!(!start_execute_effect(&mut world, c, &Rows, None));
         }
         assert_eq!(world.get(c).unwrap().commands.len(), 0);
     }
@@ -468,6 +511,9 @@ mod tests {
     fn execute_effect_ends_when_no_effect_is_left_to_show() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        // The hero in the area: the creature is at an AI level, so its update runs.
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
         let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
         world.add_command(
             c,
@@ -478,12 +524,12 @@ mod tests {
             },
         );
         world.get_mut(c).unwrap().effects.push(effect(1, 1027, 271));
-        start_execute_effect(&mut world, c, &Rows);
+        start_execute_effect(&mut world, c, &Rows, None);
         assert!(executing_effect(&world, c));
         assert!(shows_an_effect(&world, c, &Rows));
         // Ended under its standing effect, the 32 comes back on the next update (CCCreature::Update 0x006BE6FF).
         world.complete(c, crate::commands::CLEARED);
-        start_execute_effect(&mut world, c, &Rows);
+        start_execute_effect(&mut world, c, &Rows, None);
         assert!(executing_effect(&world, c));
         while world.next_due_to().is_some() {}
         world.get_mut(c).unwrap().effects.clear();
@@ -510,7 +556,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        start_execute_effect(&mut world, c, &Rows);
+        start_execute_effect(&mut world, c, &Rows, None);
         assert!(
             world.get(c).unwrap().current.is_none(),
             "a Wait first is not the 32's to begin"
@@ -567,5 +613,29 @@ mod tests {
         // A long frame passes several at once.
         let mut l = clip(&[(0.27, ""), (0.77, "")], 1.1, true);
         assert_eq!(l.passed(10.0 + 2.2).len(), 4);
+    }
+
+    /// `CCCreature::Update` 0x006BE725-0x006BE76F: a creature under a death effect whose health is still above 0 (a heal that
+    /// landed after it) is brought to 0 at its update while it plays a looping animation that is not the pause; not while it
+    /// plays the pause or a one-shot. Branches: 0x006BE730 (the death effect on top), 0x006BE740 (the health), 0x006BE749
+    /// (the pause), 0x006BE75F (looping).
+    #[test]
+    fn a_living_body_under_a_death_effect_is_put_to_death_at_its_update() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "", world.module(), [0.0; 3]);
+        world.set_dead_for_test(c, false);
+        let mut death = effect(1, 1027, 271);
+        death.duration_type = DURATION_DEATH;
+        world.get_mut(c).unwrap().effects.push(death);
+        assert!(!death_hold(&mut world, c, &Rows, Some(crate::performing::PAUSE_ROW)));
+        assert!(!death_hold(&mut world, c, &Rows, Some(ONE_SHOT_ROW)));
+        assert!(!world.creature_dead(c));
+        assert!(death_hold(&mut world, c, &Rows, Some(LOOP_ROW)));
+        assert!(world.creature_dead(c));
+        // Without the death effect on top, nothing.
+        let other = world.add(ObjectType::Creature, "o", "", world.module(), [0.0; 3]);
+        world.set_dead_for_test(other, false);
+        world.get_mut(other).unwrap().effects.push(effect(2, 1027, 271));
+        assert!(!death_hold(&mut world, other, &Rows, Some(LOOP_ROW)));
     }
 }

@@ -183,8 +183,10 @@ pub(in crate::scripting) fn effect_poses(
         &mut creatures
     {
         bodied.insert(object.0);
-        // The update's own 32 for a standing effect, and a 32 in front begun (`start_execute_effect`).
-        if start_execute_effect(&mut world.0, object.0, &data) {
+        // The update's own 32 for a standing effect, the death's hold on a living body, and a 32 in front begun
+        // (`start_execute_effect`, with the playing animation's row, `GetPlayingAnimation` 0x006956B0).
+        let playing = performer.current_row(transitions.main());
+        if start_execute_effect(&mut world.0, object.0, &data, playing) {
             trace_lines.push(format!("{now:.2} s: object {} begins command 32", object.0));
         }
         let executing = executing_effect(&world.0, object.0);
@@ -475,7 +477,7 @@ pub(in crate::scripting) fn effect_poses(
         .filter(|&o| !bodied.contains(&o) && !world.0.creature_dead(o))
         .collect();
     for o in bodiless {
-        if start_execute_effect(&mut world.0, o, &data) {
+        if start_execute_effect(&mut world.0, o, &data, None) {
             trace_lines.push(format!("{now:.2} s: object {o} begins command 32"));
         }
         if executing_effect(&world.0, o) && !shows_an_effect(&world.0, o, &data) {

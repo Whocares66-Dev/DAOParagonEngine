@@ -139,12 +139,67 @@ pub fn dispatch(
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::world::game::Data>,
 ) -> Dispatched {
+    dispatch_within(world, scripts, data, None)
+}
+
+/// `AIMaster::UpdateState::s_unboundedQueueLength` (0x00C0137C): above this many queued events the drain takes them all.
+const UNBOUNDED_QUEUE_LENGTH: usize = 500;
+/// `s_eventsPerBudgetStep` (0x00C01380), the divisor at 0x0064AE65 in `AIMaster::UpdateState` (0x0064AE30): the budget
+/// grows for each 10 events queued.
+const EVENTS_PER_BUDGET_STEP: usize = 10;
+/// `s_budgetMicrosecondsPerStep` (0x00C01384), multiplied at 0x0064AE6F in `AIMaster::UpdateState` (0x0064AE30): 100 us
+/// a step.
+const BUDGET_US_PER_STEP: i64 = 100;
+/// The base, the immediate 0x3E8 added at 0x0064AE76 in `AIMaster::UpdateState` (0x0064AE30): 1000 us.
+const BUDGET_BASE_US: i64 = 1000;
+
+/// The frame's drain of the AI events, `AIMaster::Update` (0x0064AF00) -> `AIMaster::UpdateState` (0x0064AE30), as
+/// `World_Update` (0x0064B010) runs it: [`dispatch`] within a time budget of `1000 + 100 x (n / 10)` microseconds, `n` the
+/// events queued as it begins. The first event always runs; before each next one the slice's clock
+/// (`Clock::Microseconds`, [`crate::ai_slice::SliceState::now_us`]) is read and the drain stops once the time since it
+/// began is strictly past the budget: the rest wait for the next frame. No budget in the loading mode (9, the area load's
+/// own world update) or with more than 500 queued, nor in a world whose frame the host does not run (a test).
+pub fn dispatch_budgeted(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+) -> Dispatched {
+    // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call is unbudgeted); 0x0064AE4A `CMP EAX, [0x00C0137C]; JBE`
+    // (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 + 1000`.
+    let n = world.queue_len();
+    let budgeted = world.slice.has_pass()
+        && world.interface.game_mode != crate::interface::GameMode::Loading
+        && n <= UNBOUNDED_QUEUE_LENGTH;
+    let budget = budgeted.then(|| {
+        (
+            world.slice.now_us(),
+            BUDGET_BASE_US + BUDGET_US_PER_STEP * (n / EVENTS_PER_BUDGET_STEP) as i64,
+        )
+    });
+    dispatch_within(world, scripts, data, budget)
+}
+
+/// [`dispatch`], stopping before an event past the budget (its start and its microseconds) where one is given.
+fn dispatch_within(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+    budget: Option<(i64, i64)>,
+) -> Dispatched {
     let mut done = Dispatched::default();
     // QueueCommand's modal check for the use-ability commands the host queued (modal.rs).
     done.log
         .extend(crate::combat::modal::run_queued_ability_checks(world, scripts, data));
     // Bounded, so a script that signals itself each time cannot hold the frame.
-    for _ in 0..10_000 {
+    for taken in 0..10_000 {
+        // 0x0064AEA0-0x0064AEA9: no test for the first event (BL) or an unbounded drain; 0x0064AEAB `CALL Clock::Microseconds`,
+        // 0x0064AEBE `CMP EAX, EDI; JA 0x0064AEF0` (strictly past the budget: return).
+        if taken > 0
+            && let Some((start, us)) = budget
+            && world.slice.now_us() - start > us
+        {
+            break;
+        }
         let Some((target, queued)) = world.next_due_to() else {
             break;
         };
@@ -193,7 +248,7 @@ pub fn dispatch(
 /// the object's script inside the end (0x00743DD0: `RunEventScript` 0x00698960 where the end's +0x4C is 1), so what the
 /// handler queues is started by the same step (StartNextCommand 0x0073C7D0 follows the end, 0x0073D38B; here the host's
 /// runner, later in the frame). Objects of no step (inactive, a held update) keep theirs (`World::take_finished`).
-/// Inferred: the objects are taken in their ids' order (the exe's is its update list's, not read). With no `scripts` (a
+/// The objects are taken in the world pass's order (`World::update_order`: World_Update's levels 4 to 0). With no `scripts` (a
 /// host without them, a test) the COMMAND_COMPLETE is left on the queue for the next dispatch.
 pub fn end_finished_commands(
     world: &mut World,
@@ -201,9 +256,7 @@ pub fn end_finished_commands(
     data: Option<&dyn crate::world::game::Data>,
 ) -> Dispatched {
     let mut done = Dispatched::default();
-    let mut ids = world.ids();
-    ids.sort_unstable();
-    for id in ids {
+    for id in world.update_order() {
         let Some(command) = world.take_finished(id) else {
             continue;
         };
@@ -290,6 +343,32 @@ fn queue_controlled_exit(world: &mut World) -> bool {
         script: None,
     });
     true
+}
+
+/// An event run at once on `target`'s script, outside the queue (`CCObject::RunEventScript` 0x00698960, as
+/// `CCCreature::Update` runs AMBIENT_CONTINUE at 0x006BE68E): through its gate to its script, then its listeners, as a
+/// dispatched one is.
+pub(crate) fn run_event_now(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+    done: &mut Dispatched,
+    target: u32,
+    event: EventData,
+) {
+    let at = world.now;
+    deliver(
+        world,
+        scripts,
+        data,
+        done,
+        target,
+        Queued {
+            at,
+            event,
+            script: None,
+        },
+    );
 }
 
 /// One event delivered to `target` for `dispatch`: through its gate to its script, then to its listeners.
@@ -573,5 +652,47 @@ mod tests {
         assert_eq!(done.ran.len(), 1, "the later event reaches the rebuilt creature");
         assert_eq!((done.ran[0].1, done.ran[0].2), (c, 100));
         assert_eq!(world.waiting(), 0);
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30): the frame's drain stops once it is past `1000 + 100 x (n / 10)` microseconds,
+    /// the first event always running, and leaves the rest for the next frame; the loading mode drains them all. Branches:
+    /// 0x0064AEBE (past the budget), 0x0064AEA9 (the first event), 0x0064AE33 (the mode-9 drain).
+    #[test]
+    fn a_long_event_queue_is_spread_over_frames_within_the_budget() {
+        let mut world = World::default();
+        let hero = world.hero();
+        // Each reading of the clock is 300 us after the last: the drain's time is its readings.
+        let t = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let c = t.clone();
+        world
+            .slice
+            .set_clock(move || c.fetch_add(300, std::sync::atomic::Ordering::Relaxed) + 300);
+        crate::ai_slice::begin_frame(&mut world, 16.0, false);
+        for _ in 0..20 {
+            world.queue(delayed(hero, 0.0));
+        }
+        // 20 queued: 1200 us. Read at 300 (the start), then before each event after the first: 600, 900, 1200, 1500 (1200
+        // since the start, not past it), 1800 (past): five run.
+        let first = 20 - {
+            dispatch_budgeted(&mut world, &mut table(), None);
+            world.queue_len()
+        };
+        assert_eq!(first, 5);
+        assert!(world.queue_len() > 0, "the rest wait for the next frame");
+        world.slice.set_clock(|| 0);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 0, "a stopped clock never passes the budget");
+        for _ in 0..20 {
+            world.queue(delayed(hero, 0.0));
+        }
+        let c = t.clone();
+        world
+            .slice
+            .set_clock(move || c.fetch_add(100_000, std::sync::atomic::Ordering::Relaxed) + 100_000);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 19, "the first runs whatever the clock");
+        world.set_game_mode(crate::interface::GameMode::Loading, true);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 0, "the loading mode drains them all");
     }
 }

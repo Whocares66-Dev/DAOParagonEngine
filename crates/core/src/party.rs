@@ -571,6 +571,11 @@ impl Scene {
         self.listed
     }
 
+    /// The visible byte (+0x1AC) `SetVisible` 0x0069A950 writes: shown, as the pass last asked.
+    pub(crate) fn shown(&self) -> bool {
+        self.shown
+    }
+
     pub(crate) fn set_listed(&mut self, listed: bool) {
         self.listed = listed;
     }
@@ -780,6 +785,13 @@ pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
 /// raises no animation event.
 pub fn in_scene(world: &World, o: u32) -> bool {
     world.get(o).is_none_or(|c| c.scene.shown || c.scene.alpha > 0.0)
+}
+
+/// Whether an object is on `ClientAIMaster`'s id list (app+0xC4): shown, or hidden and not yet faded out (`SetVisible`
+/// 0x0069A950 -> `AddObject` 0x00649BE0; `UpdateFade` 0x00695A90 -> `UnregisterObject` 0x00649C30). Only these get the
+/// client update (slot 0x160): the movement controller, tilt, look-at, cooldowns.
+pub fn client_listed(world: &World, o: u32) -> bool {
+    world.get(o).is_some_and(|c| c.scene.listed())
 }
 
 /// An object's fade alpha, what its model is drawn at (`CCObject::UpdateFade` 0x00695A90; `CCObject::GetAppliedFade`

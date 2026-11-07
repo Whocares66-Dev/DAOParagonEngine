@@ -52,6 +52,15 @@
 //! ([`crate::party::follow::party_follow`], [`crate::combat::melee_ring::refresh_bodies`]). `PARAGON_SLICE_PROFILE` makes
 //! [`begin_frame`] keep a [`FrameReport`] of each pass ([`SliceState::set_profiling`]).
 
+/// The whole milliseconds of a time in seconds, as `CCCreature::UpdateMovement` (0x006BB890) makes the client update's: the
+/// double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3, then `ftol` at 0x006BB8B9 (truncated toward zero).
+pub fn ms_of(secs: f32) -> f32 {
+    (secs * MS_PER_SECOND).trunc()
+}
+
+/// The double 1000.0 at 0x00AEBC00 (`CCCreature::UpdateMovement` 0x006BB890, at 0x006BB8B3).
+const MS_PER_SECOND: f32 = 1000.0;
+
 /// The budget of each level in microseconds, level 0 first (0x00B06AFC to 0x00B06B0C).
 pub const LEVEL_BUDGET_US: [i64; 5] = [128, 192, 480, 1200, 3000];
 
@@ -254,9 +263,12 @@ pub struct SliceState {
     /// a `push_back`; `Remove` 0x0064B210 erases, keeping the order of the rest).
     lists: [Vec<u32>; 5],
     due: Option<std::collections::HashSet<u32>>,
-    /// The `ObjectTimer` (`CCObject` +0x2B8) of each listed creature: the milliseconds of the world clock since its last
-    /// update, not yet taken by one. A creature absent here has not had its first update (see [`begin_frame`]).
-    pending_ms: std::collections::HashMap<u32, f32>,
+    /// The world clock in milliseconds as the frames have moved it ([`begin_frame`]'s `frame_ms` summed): `EC::WorldTimer`'s
+    /// reading, whole milliseconds of which `ObjectTimer::Update` (0x006FA1D0) takes.
+    clock_ms: f64,
+    /// The `ObjectTimer` (`CCObject` +0x2B8) of each creature: the world clock at its last `ObjectTimer::Update`. A creature
+    /// absent here has not had its first update (see [`begin_frame`]).
+    last_ms: std::collections::HashMap<u32, f64>,
     /// `ObjectTimer` +8 of the creatures updated this frame: the milliseconds since each one's last update.
     dt_ms: std::collections::HashMap<u32, f32>,
     /// The parts of the creatures' updates, timed ([`SliceState::time`]) and summed per creature.
@@ -270,6 +282,14 @@ pub struct SliceState {
     report: Option<FrameReport>,
     /// The parts timed in the updates the last report's charges came from.
     last_parts: std::collections::HashMap<(u32, &'static str), i64>,
+    /// The creatures the last pass ran, in the order it ran them: level 4 to 0, each level round-robin from its cursor
+    /// (`World_Update` 0x0064B010). [`crate::world::World::update_order`] gives the per-creature phases this order.
+    order: Vec<u32>,
+    /// This frame's client pass (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160 behind `ThrottleUpdate` 0x006A5200), as the
+    /// host's gate made it ([`SliceState::set_client_pass`]): the seconds each creature's slot 0x160 runs with, `None` for a
+    /// throttled or unlisted one. A creature the host has no gate for runs with the frame's time while listed. `None` before
+    /// the host has said (a headless world, a test).
+    client: Option<std::collections::HashMap<u32, Option<f32>>>,
 }
 
 impl SliceState {
@@ -350,6 +370,35 @@ impl SliceState {
     pub fn list(&self, level: usize) -> &[u32] {
         &self.lists[level]
     }
+
+    /// The creatures the last pass ran, in its order.
+    pub fn order(&self) -> &[u32] {
+        &self.order
+    }
+
+    /// The host's client pass of this frame: each gated creature's slot-0x160 seconds, `None` where throttled or unlisted.
+    pub fn set_client_pass(&mut self, pass: impl IntoIterator<Item = (u32, Option<f32>)>) {
+        self.client = Some(pass.into_iter().collect());
+    }
+
+    /// The seconds the creature's slot 0x160 runs with this frame, if it runs: the host's answer, else the frame's for a
+    /// `listed` creature (none for an unlisted one, `ClientAIMaster` walking only its list).
+    pub fn client_secs(&self, id: u32, listed: bool, frame_secs: f32) -> Option<f32> {
+        match self.client.as_ref().and_then(|c| c.get(&id)) {
+            Some(dt) => *dt,
+            None => listed.then_some(frame_secs),
+        }
+    }
+
+    /// The microseconds of the slice's clock (`Clock::Microseconds` 0x004BFFF0): the real clock, or a test's.
+    pub fn now_us(&self) -> i64 {
+        (self.meter.0.clock)()
+    }
+
+    /// Whether a pass has been made: the host runs the world's frame (a headless world, a test, has none).
+    pub fn has_pass(&self) -> bool {
+        self.due.is_some()
+    }
 }
 
 /// Keeps the level lists as `AIMaster::SetAILevel` (0x0064B400) and `ClearAILevel` (0x0064B240) do: a creature that left a
@@ -404,6 +453,7 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
     state.report = None;
     if world.world_held() || !world.interface.game_mode.runs_world() || world.paused() {
         state.due = Some(Default::default());
+        state.order.clear();
         world.slice = state;
         return;
     }
@@ -426,22 +476,41 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
         },
         loading,
     );
-    let due: std::collections::HashSet<u32> = ran.into_iter().collect();
+    let due: std::collections::HashSet<u32> = ran.iter().copied().collect();
     if profiling {
         let active = |id: &u32| world.get(*id).is_some_and(|x| x.active);
         state.report = Some(report(&lists, &due, &state.cost_us, &state.last_parts, &active));
     }
-    let listed: std::collections::HashSet<u32> = lists.iter().flatten().copied().collect();
-    state.pending_ms.retain(|id, _| listed.contains(id));
-    for id in listed {
-        if due.contains(&id) {
-            let dt = state.pending_ms.get(&id).map_or(0.0, |p| p + frame_ms);
-            state.pending_ms.insert(id, 0.0);
-            state.dt_ms.insert(id, dt);
-        } else if let Some(p) = state.pending_ms.get_mut(&id) {
-            *p += frame_ms;
+    // The ObjectTimer is the world time since the creature's own last `ObjectTimer::Update`, so it keeps counting for a
+    // creature the pass does not reach (sliced out, or at level -1) and for a conversation's participant, whose update
+    // returns before its timer is read (0x006BE500-0x006BE51C, then 0x006BE58D): the first update after the conversation is
+    // given all of it. An inactive creature's update returns before it too, but `CCObject::SetActive` (0x00698CD0) runs
+    // `ObjectTimer::Update` on each change of the byte, so the timer's next reading counts from the reactivation: its
+    // inactive time is never handed out (at the frame's grain: the reactivation's frame is given whole).
+    // 0x006BE4D9 `CMP byte [ESI+0x2C5], 0; JZ 0x006BE95D` and 0x006BE515 `CALL GameModeDialog::IsParticipant`,
+    // 0x006BE51C `JNZ 0x006BE95D` both jump past 0x006BE58D `CALL ObjectTimer::Update`. The timer's +8 is
+    // `EC::WorldTimer::SubtractTimes` of the world time now and at the last update (0x006FA1D0), whole milliseconds, so a
+    // frame's fraction is not lost but carried in the clock; the first update (+0 and +4 both 0) only sets the reading.
+    state.clock_ms += f64::from(frame_ms);
+    let now = state.clock_ms;
+    state.last_ms.retain(|id, _| world.get(*id).is_some());
+    for (id, last) in &mut state.last_ms {
+        if !world.get(*id).is_some_and(|o| o.active) {
+            *last = now;
         }
     }
+    for &id in &ran {
+        if world.is_frozen(id) || !world.get(id).is_some_and(|o| o.active) {
+            continue;
+        }
+        let dt = state
+            .last_ms
+            .get(&id)
+            .map_or(0.0, |last| (now.floor() - last.floor()) as f32);
+        state.last_ms.insert(id, now);
+        state.dt_ms.insert(id, dt);
+    }
+    state.order = ran;
     state.due = Some(due);
     world.slice = state;
 }
@@ -765,6 +834,51 @@ mod tests {
         begin_frame(&mut w, 16.0, false);
         assert_eq!(w.slice.list(1), &[a[1], b[0]]);
         assert_eq!(w.slice.list(2), &[a[0]]);
+    }
+
+    /// The `ObjectTimer` is the world time since the creature's own last update (0x006FA1D0), whatever kept the update from
+    /// running: a creature that left the AI levels for a while is handed all of it at its next update; an inactive one none
+    /// of its inactive time (`SetActive` sets the timer again as it is reactivated).
+    #[test]
+    fn time_off_the_pass_is_handed_back_but_inactive_time_is_not() {
+        let mut w = crate::world::World::default();
+        let ids = creatures(&mut w, 1, 2);
+        let (away, asleep) = (ids[0], ids[1]);
+        begin_frame(&mut w, 16.0, false);
+        begin_frame(&mut w, 16.0, false);
+        assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));
+        w.get_mut(away).unwrap().state.insert("ai_level", -1);
+        w.get_mut(asleep).unwrap().active = false;
+        for _ in 0..3 {
+            begin_frame(&mut w, 16.0, false);
+            assert!(w.update_skipped(away) && w.update_ms(asleep, 16.0) == 0.0);
+        }
+        w.get_mut(away).unwrap().state.insert("ai_level", 1);
+        w.get_mut(asleep).unwrap().active = true;
+        begin_frame(&mut w, 16.0, false);
+        assert_eq!(w.update_ms(away, 16.0), 64.0);
+        assert_eq!(w.update_ms(asleep, 16.0), 16.0);
+    }
+
+    /// `ObjectTimer::Update` (0x006FA1D0) hands out whole milliseconds of the world clock, and `UpdateMovement` (0x006BB890)
+    /// truncates its dt with `ftol` (0x006BB8B9): a frame of 16.9 ms gives 16, and the fraction is not lost across frames.
+    #[test]
+    fn the_update_is_given_whole_milliseconds_and_keeps_the_fraction() {
+        assert_eq!(ms_of(0.0169), 16.0);
+        let mut w = crate::world::World::default();
+        let ids = creatures(&mut w, 1, 1);
+        // Frames of 16.5 ms (exact in binary): the clock reads 16.5, 33, 49.5, ...; the update is given 17, 16, 17, ...
+        begin_frame(&mut w, 16.5, false);
+        let given: Vec<f32> = (0..10)
+            .map(|_| {
+                begin_frame(&mut w, 16.5, false);
+                w.update_ms(ids[0], 16.5)
+            })
+            .collect();
+        assert!(given.iter().all(|ms| ms.fract() == 0.0), "{given:?}");
+        assert!(given.contains(&16.0) && given.contains(&17.0), "{given:?}");
+        // The clock at 181.5 against the first reading's 16.5: 181 - 16, none of the halves lost.
+        assert_eq!(given.iter().sum::<f32>(), 165.0);
     }
 
     #[test]

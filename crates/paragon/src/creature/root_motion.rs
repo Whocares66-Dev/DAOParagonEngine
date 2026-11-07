@@ -191,7 +191,11 @@ pub struct RootMotionPlugin;
 
 impl Plugin for RootMotionPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, apply.in_set(RootMotionSet));
+        // `UpdateMovement`'s (slot 0x110 of the client pass), so before the world's pass (`run_scripts`) as the controller is.
+        app.add_systems(
+            Update,
+            apply.in_set(RootMotionSet).before(crate::scripting::run_scripts),
+        );
     }
 }
 

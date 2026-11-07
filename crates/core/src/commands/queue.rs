@@ -341,19 +341,24 @@ impl World {
             .get(user)
             .is_some_and(|o| o.state.get("combat_state").copied().unwrap_or(0) != 1);
         if out_of_combat
-            && crate::party::in_party(self, user)
+            && crate::creature_update::party_byte(self, user)
             && let Some(o) = self.get_mut(user)
         {
             o.creature.attack_target = None;
         }
     }
 
-    /// The combat record's method (0x007C3490, called from `CCCreature::Update` at 0x006BE7FF; it writes [this+4] = -1 at
-    /// 0x007C34B2): a target that is gone or dead is put back to none.
+    /// The combat record's method (`CCCombatData::ClearTargetIfGone` 0x007C3490, called from `CCCreature::Update` at
+    /// 0x006BE7FF, in the statue block; it writes [this+4] = -1 at 0x007C34B2): a target that is gone or dead
+    /// (`ForScript_IsDead` == 1) is put back to none, for each creature whose update gets into that block this frame
+    /// (`creature_update::updates_free`: a statue, a non-combatant or a creature whose update does not run keeps its
+    /// target), in the world pass's order.
     pub fn validate_attack_targets(&mut self) {
         let stale: Vec<u32> = self
-            .ids()
+            .update_order()
             .into_iter()
+            // Called at 0x006BE805, in the statue block (0x006BE786 and 0x006BE7A9 `JNZ` past it).
+            .filter(|&id| crate::creature_update::updates_free(self, id))
             .filter(|&id| {
                 self.get(id)
                     .and_then(|o| {

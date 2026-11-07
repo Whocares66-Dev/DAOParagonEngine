@@ -95,7 +95,7 @@ impl Functions<'_> {
             .world
             .get(wearer)
             .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0);
-        if stealthed && crate::party::in_party(self.world, wearer) {
+        if stealthed && crate::creature_update::party_byte(self.world, wearer) {
             return;
         }
         let Some(o) = self.item(outer) else {
@@ -291,6 +291,8 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, 2, &[(13, 1), (10, 3)]);
         w.get_mut(hero).unwrap().state.insert("stealth", 1);
+        // Its party byte (+0xC95), as its update makes it.
+        crate::creature_update::refresh_party_byte(&mut w, hero);
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         assert!(f.apply_last_on_hit_property_vfx(item, item));

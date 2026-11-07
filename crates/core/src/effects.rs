@@ -285,11 +285,24 @@ pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i3
 /// [`DEATH_DELAY`] or more ago ([`finish_death`]). The host calls this each frame, after moving
 /// the clock on; nothing else expires effects.
 /// (`SEffectsHolder::UpdateEffects` 0x007A1800 is the exe's call of `EffectsManager::Update` 0x007A1500 from an object's update.)
+///
+/// A creature's effects age in its own update alone (`CCCreature::Update` 0x006BE4B0, `AgeEffect` 0x007A0B10 adding the
+/// update's `ObjectTimer` milliseconds): one the update does not reach this frame (sliced out, at level -1, inactive, a
+/// conversation's participant) keeps its effects, and its next update ends every one whose time has passed meanwhile, as
+/// the elapsed time it is given is all the time since its last. The holders are taken in the world pass's order
+/// ([`crate::world::World::update_order`]).
 pub fn expire_effects(functions: &mut Functions<'_>) {
     let now = functions.world.now;
     let mut due = Vec::new();
-    for holder in functions.world.ids() {
-        if functions.world.update_held(holder) {
+    for holder in functions.world.update_order() {
+        let world = &*functions.world;
+        let creature = world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature);
+        let ages = if creature {
+            crate::creature_update::updates(world, holder)
+        } else {
+            !world.update_held(holder)
+        };
+        if !ages {
             continue;
         }
         if let Some(o) = functions.world.get(holder) {
@@ -320,6 +333,26 @@ pub fn expire_effects(functions: &mut Functions<'_>) {
         .collect();
     for creature in finished {
         finish_death(functions, creature);
+    }
+}
+
+/// An inactive creature's effects held for the frame's `seconds`: its update does not run (+0x2C5 clear) and
+/// `CCObject::SetActive` (0x00698CD0) runs `ObjectTimer::Update` on each change of the byte, so the timer counts from the
+/// reactivation and the time it spends inactive is never added to its effects' elapsed time (`AgeEffect` 0x007A0B10). The
+/// ends are kept on the world clock, so they move on with it. Not in a held world, whose clock stands.
+pub fn hold_inactive_effects(world: &mut World, seconds: f32) {
+    if world.world_held() || seconds <= 0.0 {
+        return;
+    }
+    for id in world.ids() {
+        if let Some(o) = world
+            .get_mut(id)
+            .filter(|o| o.kind == ObjectType::Creature && !o.active)
+        {
+            for ends in o.effects.iter_mut().filter_map(|e| e.ends.as_mut()) {
+                *ends += f64::from(seconds);
+            }
+        }
     }
 }
 

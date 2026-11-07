@@ -121,8 +121,6 @@ pub struct Performer {
     pub(super) combat_seen: bool,
     /// Its idle twitch: the countdown (`CCCreature` +0x7E0, milliseconds; none before the load's roll) (`idle_twitch`).
     twitch_ms: Option<i32>,
-    /// The creature clock at the last pass, to take the elapsed time from.
-    twitch_clock: f32,
     /// The pause is the main clip and its random speed has been drawn (`idle_twitch`).
     pause_speed_set: bool,
     rng: u32,
@@ -1132,11 +1130,12 @@ pub use paragon_core::performing::TWITCHES;
 /// while the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
 /// runtime's (`Randoms::crt_rand`), a stream of its own.
 pub(super) fn idle_twitch(
+    time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &ClipSet)>,
 ) {
-    let now = creature_clock(&world);
+    let frame_ms = paragon_core::ai_slice::ms_of(time.delta_secs());
     let members = paragon_core::members_in_order(&world.0);
     let party = paragon_core::idle_twitch::Party {
         members: &members,
@@ -1146,8 +1145,8 @@ pub(super) fn idle_twitch(
     let ended = std::mem::take(&mut world.0.twitch_resets);
     let data = InstallData::new(&install.0, None);
     for (object, mut performer, mut player, transitions) in &mut creatures {
-        let elapsed_ms = ((now - performer.twitch_clock).max(0.0) * 1000.0) as i32;
-        performer.twitch_clock = now;
+        // The update's `ObjectTimer` milliseconds (0x006BE58D): a creature sliced out of frames is given them at its turn.
+        let elapsed_ms = world.0.update_ms(object.0, frame_ms) as i32;
         // The pause played as row 1 runs at its speed + (rand % 90) / 100 - 0.45 (0x0069B478), drawn when it becomes the
         // main clip.
         let pause_main = transitions.main() == Some(performer.pause);
@@ -1225,7 +1224,6 @@ impl Performer {
             stance_known: false,
             combat_seen: false,
             twitch_ms: None,
-            twitch_clock: 0.0,
             pause_speed_set: false,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
