@@ -681,83 +681,90 @@ fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
 ///
 /// The refresh is the owner's own: `CCCreature::Update` runs it over its rings (0x006BE83B, the loop on +0xB48..+0xB4C) in
 /// the statue block, so an owner whose update does not run this frame (its turn in the time slice, `World_Update`
-/// 0x0064B010; a statue, a non-combatant, one in no AI level list) keeps its rings as they were, and the refresh is
-/// charged to the owner's update ([`crate::ai_slice::SliceState::time`]).
-pub fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
-    let owners: Vec<u32> = f.world.melee.by_target.keys().copied().collect();
-    for owner in owners {
-        if !crate::creature_update::updates_free(f.world, owner) {
-            continue;
-        }
-        let _timed = f.world.slice.time(owner);
-        let geoms = ring_geoms(f, owner);
-        let face = f.world.get(owner).map_or(0.0, |o| facing_bearing(o.facing));
-        // The near-only marks come before the bodies, whose runs stop at them (0x007CC730).
-        if let Some(rings) = f.world.melee.by_target.get_mut(&owner) {
-            for (i, ring) in rings.iter_mut().enumerate() {
-                match geoms.get(i) {
-                    Some(g) if !ring.empty() || g.data.always => mark_near(ring, g, face, walls),
-                    _ => ring.near = [false; PLACES],
-                }
-            }
-        }
-        let nears: Vec<[bool; PLACES]> = f
-            .world
-            .melee
-            .by_target
-            .get(&owner)
-            .map_or_else(Vec::new, |r| r.iter().map(|r| r.near).collect());
-        let perceived = f
-            .world
-            .get(owner)
-            .map_or_else(Vec::new, |o| o.creature.perceived.clone());
-        let mut marks = Vec::new();
-        for (i, g) in geoms.iter().enumerate() {
-            let centre = [g.centre[0], g.centre[1]];
-            let near = nears.get(i).copied().unwrap_or([false; PLACES]);
-            let mut bodies = Vec::new();
-            for &who in &perceived {
-                if who == owner || f.world.get(who).is_none() || f.world.creature_dead(who) {
-                    continue;
-                }
-                let at = f.world.get(who).map_or([0.0; 3], |o| o.position);
-                let b = ring_data(f, who);
-                let run = body_places(centre, g.radius, [at[0], at[1]], b.space, &near);
-                if !run.is_empty() {
-                    let place = place_of(centre, [at[0], at[1]]);
-                    bodies.push((who, (at[0] - centre[0]).hypot(at[1] - centre[1]), place, run));
-                }
-            }
-            marks.push(bodies);
-        }
-        let Some(rings) = f.world.melee.by_target.get_mut(&owner) else {
-            continue;
-        };
+/// 0x0064B010; a statue, a non-combatant, one in no AI level list) keeps its rings as they were. One owner, at its turn in
+/// the world pass: the bodies are where the updates before it this frame left them.
+pub fn refresh_rings(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'_>) {
+    if !f.world.melee.by_target.contains_key(&owner) || !crate::creature_update::updates_free(f.world, owner) {
+        return;
+    }
+    let geoms = ring_geoms(f, owner);
+    let face = f.world.get(owner).map_or(0.0, |o| facing_bearing(o.facing));
+    // The near-only marks come before the bodies, whose runs stop at them (0x007CC730).
+    if let Some(rings) = f.world.melee.by_target.get_mut(&owner) {
         for (i, ring) in rings.iter_mut().enumerate() {
-            ring.body = [OBJECT_INVALID; PLACES];
-            ring.body_distance = [NO_BODY; PLACES];
-            ring.guard = [OBJECT_INVALID; PLACES];
-            // A ring with no claimant is emptied unless UpdateAlways (`MeleeRing::Clear`).
-            if ring.empty() && !geoms.get(i).is_some_and(|g| g.data.always) {
+            match geoms.get(i) {
+                Some(g) if !ring.empty() || g.data.always => mark_near(ring, g, face, walls),
+                _ => ring.near = [false; PLACES],
+            }
+        }
+    }
+    let nears: Vec<[bool; PLACES]> = f
+        .world
+        .melee
+        .by_target
+        .get(&owner)
+        .map_or_else(Vec::new, |r| r.iter().map(|r| r.near).collect());
+    let perceived = f
+        .world
+        .get(owner)
+        .map_or_else(Vec::new, |o| o.creature.perceived.clone());
+    let mut marks = Vec::new();
+    for (i, g) in geoms.iter().enumerate() {
+        let centre = [g.centre[0], g.centre[1]];
+        let near = nears.get(i).copied().unwrap_or([false; PLACES]);
+        let mut bodies = Vec::new();
+        for &who in &perceived {
+            if who == owner || f.world.get(who).is_none() || f.world.creature_dead(who) {
                 continue;
             }
-            for (who, distance, place, run) in marks.get(i).into_iter().flatten() {
-                for &p in run {
-                    ring.mark_body(p, *who, *distance);
-                }
-                // `MarkMargin` 0x007CB920: guard marks (+0x14) on the free places beyond a span of the list's count n, symmetric about
-                // the place of the unadjusted point, h = (n - 1) >> 1: from p - h - 1 and p + h + 1, `MARGIN` places outward each.
-                let h = (run.len() as i32 - 1) >> 1;
-                for i in 0..MARGIN {
-                    for p in [*place - h - 1 - i, *place + h + 1 + i] {
-                        let p = p.rem_euclid(PLACES as i32) as usize;
-                        if ring.guard[p] == OBJECT_INVALID {
-                            ring.guard[p] = *who;
-                        }
+            let at = f.world.get(who).map_or([0.0; 3], |o| o.position);
+            let b = ring_data(f, who);
+            let run = body_places(centre, g.radius, [at[0], at[1]], b.space, &near);
+            if !run.is_empty() {
+                let place = place_of(centre, [at[0], at[1]]);
+                bodies.push((who, (at[0] - centre[0]).hypot(at[1] - centre[1]), place, run));
+            }
+        }
+        marks.push(bodies);
+    }
+    let Some(rings) = f.world.melee.by_target.get_mut(&owner) else {
+        return;
+    };
+    for (i, ring) in rings.iter_mut().enumerate() {
+        ring.body = [OBJECT_INVALID; PLACES];
+        ring.body_distance = [NO_BODY; PLACES];
+        ring.guard = [OBJECT_INVALID; PLACES];
+        // A ring with no claimant is emptied unless UpdateAlways (`MeleeRing::Clear`).
+        if ring.empty() && !geoms.get(i).is_some_and(|g| g.data.always) {
+            continue;
+        }
+        for (who, distance, place, run) in marks.get(i).into_iter().flatten() {
+            for &p in run {
+                ring.mark_body(p, *who, *distance);
+            }
+            // `MarkMargin` 0x007CB920: guard marks (+0x14) on the free places beyond a span of the list's count n, symmetric about
+            // the place of the unadjusted point, h = (n - 1) >> 1: from p - h - 1 and p + h + 1, `MARGIN` places outward each.
+            let h = (run.len() as i32 - 1) >> 1;
+            for i in 0..MARGIN {
+                for p in [*place - h - 1 - i, *place + h + 1 + i] {
+                    let p = p.rem_euclid(PLACES as i32) as usize;
+                    if ring.guard[p] == OBJECT_INVALID {
+                        ring.guard[p] = *who;
                     }
                 }
             }
         }
+    }
+}
+
+/// [`refresh_rings`] for every owner, by id: what a test of the rings runs in place of the whole loop
+/// ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
+    let mut owners: Vec<u32> = f.world.melee.by_target.keys().copied().collect();
+    owners.sort_unstable();
+    for owner in owners {
+        refresh_rings(f, owner, walls);
     }
 }
 

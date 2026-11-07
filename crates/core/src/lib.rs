@@ -67,6 +67,7 @@ pub mod traps;
 pub mod tutorials;
 mod vm;
 mod world;
+pub mod world_update;
 
 pub use chanters::{ChanterBoard, ChanterEntry};
 pub use combat::abilities::{Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY};
@@ -77,7 +78,7 @@ pub use combat::ability::{
     can_use_ability, cast_impact, cast_impact_with, cast_start, check_use_why, conjure_seconds, effect_shown,
     item_for_use, launch_record, projectile_launched, reset_cast_record, target_valid, usable, use_item, uses_mana,
 };
-pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_areas_of_effect};
+pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_area_of_effect};
 pub use combat::attack::{
     ARROW_MASK, ATTACK_IMPACT, ArrowStop, AttackRecord, COMMAND_PENDING, DEATHBLOW_REFUSED, DEFAULT_HEAD,
     DEFAULT_PER_SPACE, DeathblowChoice, FAILED, Flying, Hand, LONGEST_FLIGHT, MELEE_REACH, RESULT_BLOCKED,
@@ -92,22 +93,23 @@ pub use combat::attack::{
     attack_pending_turn, forced_result, merge_attack_results, movement_disabled, swing_key, swing_lunge, swing_results,
     turn_attack_wanted, turn_goal,
 };
-pub use combat::decay::{CorpseDecay, Decays, decay_corpses};
+pub use combat::decay::{CorpseDecay, Decays, decay_corpse_hidden, decay_corpses_shown};
 pub use combat::melee_ring::{
     RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
-    refresh_bodies as refresh_melee_bodies, sweep as sweep_melee_rings, within_band,
+    refresh_rings as refresh_melee_rings, sweep as sweep_melee_rings, within_band,
 };
 pub use combat::modal::{
     AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,
 };
 pub use combat::perception::cache_hostility;
-pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
+pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE};
 pub use combat::perception::{
-    Survival, SurvivalTables, blocks_sight, perceive_with, rebuild_creature_trees, refresh_survival, survival,
+    PerceptionFrame, Survival, SurvivalTables, begin_perception, blocks_sight, perceive_one, rebuild_creature_trees,
+    refresh_survival, survival,
 };
 pub use combat::projectile_manager;
 pub use combat::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};
-pub use combat::threat::decay_threat;
+pub use combat::threat::threat_update;
 pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
@@ -127,14 +129,16 @@ pub use commands::{
     SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT, SUBACTION_WAIT, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN,
     USE_ABILITY, USE_OBJECT, WAIT, mirror_facing,
 };
-pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED, raise_update_events};
+#[cfg(test)]
+pub(crate) use creature_update::raise_update_events;
+pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED};
 pub use creature_update::{
-    ambient_branch, ambient_idle_row, ambient_update, effect_input_groups, movement_sound_gait, party_byte,
-    should_play_movement_sound,
+    ambient_branch, ambient_idle_row, effect_input_groups, movement_sound_gait, party_byte, should_play_movement_sound,
 };
 pub use effects::animation::{
-    DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, effect_start_row, end_execute_effect,
-    execute_effect_subaction, executing_effect, pose_end_row, shows_an_effect, start_execute_effect, top_effect,
+    DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, begin_execute_effect, effect_start_row,
+    end_execute_effect, execute_effect_subaction, executing_effect, pending_effect, pose_end_row, shows_an_effect,
+    top_effect,
 };
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
 pub use effects::death::plays_dead;
@@ -146,8 +150,8 @@ pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_ef
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EngineArguments,
-    FLAG_DISABLE_COMBAT, TYPE_VISUAL_EFFECT, apply_visual_effect, common_effect_flags, effect_counter, effects_flags,
-    expire_effects, hold_inactive_effects, remove_visual_effects, restore_effect_counter,
+    FLAG_DISABLE_COMBAT, TYPE_VISUAL_EFFECT, age_effects, apply_visual_effect, common_effect_flags, effect_counter,
+    effects_flags, hold_inactive_effects, remove_visual_effects, restore_effect_counter,
 };
 pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};
@@ -227,7 +231,7 @@ pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use tables::{TABLE_GLOBAL, global_float};
 pub use vm::decode::{Fields, op_of};
 pub use vm::events::{
-    Dispatched, EventData, Queued, Scripts, controlled_exits_area, dispatch, dispatch_budgeted, end_finished_commands,
+    Dispatched, EventData, Queued, Scripts, controlled_exits_area, dispatch, dispatch_budgeted, end_finished_command,
     run_event,
 };
 pub use vm::functions::{Functions, arity_of};
@@ -264,9 +268,9 @@ pub use world::placement::{Contact, Controller, Disc, Placed, RAY_LIFT, SafeProb
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
 pub use world::properties::{
-    health_of, load_property_rows, party_properties_saved, property, property_ids, property_kind, regenerate,
+    health_of, load_property_rows, party_properties_saved, property, property_ids, property_kind, regenerate_one,
     regeneration_of, restore_dead, restore_party_property, restore_passives, restore_property, restore_regeneration,
-    saved_modifier, update_can_level_up,
+    saved_modifier, tick_cooldowns, update_can_level_up,
 };
 pub use world::properties::{property_current, property_total};
 pub use world::rooms as room_rules;

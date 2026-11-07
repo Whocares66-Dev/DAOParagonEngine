@@ -35,22 +35,17 @@
 //! to the overrun carried to the levels after it (0x0064B0F8-0x0064B12A). The budget of a level is its table entry less the
 //! carry, 0 when that is negative or zero. The creature's work between two reads is slots 0x15c and 0x64 of its vtable.
 //!
-//! Here the pass is written against an injected clock and an injected "run this creature" ([`AiSlice::pass`]), so the rule is
-//! the exe's and the tests keep their own time. What the app gives it is [`begin_frame`]'s virtual clock, which advances by
-//! what each creature's update was measured to cost the last time it ran: the update's work is spread over systems that run
-//! after the pass, so it cannot be timed inside it. Each of those systems times its own part of the creature's update with
-//! [`SliceState::time`] (a guard on `std::time::Instant`'s microseconds); the parts are summed per creature and become that
-//! creature's charge at the next frame's pass. This is the exe's measure one update late: the same work, the same clock.
-//! A creature whose update has not run yet costs 0, so the first frame updates everybody, as the exe's clock would in the
-//! few microseconds before the work starts to count.
+//! The pass is measured as the exe measures it: the host pulls the creatures one at a time ([`next_creature`]) and runs each
+//! one's whole update (`crate::world_update`, then the host's command step) before asking for the next, so the clock read
+//! before each creature has the updates before it in it. The rule itself is a walk over the lists against an injected clock
+//! ([`AiSlice::pass`] for a test's own costs); the world's clock is [`SliceState::now_us`], the real one or a test's
+//! ([`SliceState::set_clock`]).
 //!
 //! What the exe does once a frame outside the spans, before the pass: `AIMaster::Update` (0x0064AF00, the events' delivery,
 //! so the scripts they run) and `CCArea::RebuildCreatureTree` (0x00686C10, perception's tree); after it,
 //! `CCModule::UpdateAreaList` (0x005FE200). Inside a creature's span, besides slots 0x15c and 0x64: `NextObject`'s lookup and
-//! the AIMaster's script context reset (0x0064B10D-0x0064B135), a few stores. The party's update (the follow, every 0.5 s)
-//! and the melee rings' refresh are the update's own, so they wait for its turn and are charged to it
-//! ([`crate::party::follow::party_follow`], [`crate::combat::melee_ring::refresh_bodies`]). `PARAGON_SLICE_PROFILE` makes
-//! [`begin_frame`] keep a [`FrameReport`] of each pass ([`SliceState::set_profiling`]).
+//! the AIMaster's script context reset (0x0064B10D-0x0064B135), a few stores. `PARAGON_SLICE_PROFILE` makes the pass keep a
+//! [`FrameReport`] ([`SliceState::set_profiling`]).
 
 /// The whole milliseconds of a time in seconds, as `CCCreature::UpdateMovement` (0x006BB890) makes the client update's: the
 /// double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3, then `ftol` at 0x006BB8B9 (truncated toward zero).
@@ -59,10 +54,23 @@ pub fn ms_of(secs: f32) -> f32 {
 }
 
 /// The double 1000.0 at 0x00AEBC00 (`CCCreature::UpdateMovement` 0x006BB890, at 0x006BB8B3).
-const MS_PER_SECOND: f32 = 1000.0;
+pub const MS_PER_SECOND: f32 = 1000.0;
+
+/// The double 0.001 at 0x00AE7118, by which an update makes its seconds of its `ObjectTimer` milliseconds.
+const SECONDS_PER_MS: f64 = 0.001;
+
+/// The seconds of an update's milliseconds as `CCCreature::Update` (0x006BE4B0) makes them at 0x006BE5A1-0x006BE5BE (`FILD`
+/// the ms, `FSTP float`, `FMUL double [0x00AE7118]`, `FSTP float`), and `UpdateThreatTable` (0x006AB620) at 0x006AB6A3: the
+/// milliseconds as a float, times the double 0.001, rounded to a float. The heartbeat and the party's update take these.
+pub fn secs_of_ms(ms: f32) -> f32 {
+    (f64::from(ms) * SECONDS_PER_MS) as f32
+}
 
 /// The budget of each level in microseconds, level 0 first (0x00B06AFC to 0x00B06B0C).
 pub const LEVEL_BUDGET_US: [i64; 5] = [128, 192, 480, 1200, 3000];
+
+/// The number of AI levels: the budget table's entries (0x00B06AFC to 0x00B06B0C), the pass starting at the last.
+const LEVELS: usize = LEVEL_BUDGET_US.len();
 
 /// The lists' cursors (`LevelList` +0x10), kept between frames.
 #[derive(Clone, Debug, Default)]
@@ -71,7 +79,8 @@ pub struct AiSlice {
 }
 
 impl AiSlice {
-    /// `LevelList::NextObject`: the cursor steps on, wrapping, and gives the creature there.
+    /// `LevelList::NextObject` (0x0064AC10): the cursor steps on, wrapping to 0 at the list's length, and gives the creature
+    /// there.
     fn next(&mut self, level: usize, list: &[u32]) -> Option<u32> {
         if list.is_empty() {
             return None;
@@ -81,10 +90,8 @@ impl AiSlice {
         Some(list[c])
     }
 
-    /// One frame's pass (`World_Update` 0x0064B010): the creatures it considers, in the order it does. `lists` holds each
-    /// level's creatures (index = level); `clock` is `Clock::Microseconds`; `run` does a creature's update (the exe skips one
-    /// whose active byte +0x2C5 is clear before it calls slot 0x15c: `run` is called for it all the same and the host skips
-    /// it, so its place in the round-robin is kept); `loading` is the loading game mode, where every creature updates once.
+    /// One frame's pass against a test's clock: the creatures it runs, in its order. `run` does a creature's update (and
+    /// moves the clock by its cost); `loading` is the loading game mode, where every creature updates once.
     pub fn pass(
         &mut self,
         lists: &[Vec<u32>; 5],
@@ -92,43 +99,104 @@ impl AiSlice {
         run: &mut dyn FnMut(u32),
         loading: bool,
     ) -> Vec<u32> {
+        let mut walk = Walk::new(loading);
         let mut ran = Vec::new();
-        let mut carry = 0_i64;
-        for level in (0..5).rev() {
-            let list = &lists[level];
-            let t0 = clock();
-            let budget = (LEVEL_BUDGET_US[level] - carry).max(0);
-            let mut first_obj = None;
-            let mut first = true;
-            loop {
-                if !(first || loading || clock() - t0 <= budget) {
-                    break;
-                }
-                let Some(o) = self.next(level, list) else { break };
-                if first {
-                    first_obj = Some(o);
-                } else if Some(o) == first_obj {
-                    break;
-                }
-                ran.push(o);
-                run(o);
-                first = false;
-            }
-            // The overrun is counted against the level's own budget, not the reduced one (0x0064B0F8).
-            carry += (clock() - t0 - LEVEL_BUDGET_US[level]).max(0);
+        while let Some(o) = walk.next(self, lists, clock, &mut |_, _| {}) {
+            ran.push(o);
+            run(o);
         }
         ran
     }
 }
 
-/// Times parts of a creature's update with an injected clock (microseconds, monotonic) and sums them per creature.
-/// Cheap to clone: the guards [`SliceState::time`] gives hold it, so they borrow nothing of the world.
+/// One frame of `World_Update`'s level loop (0x0064B010), pulled a creature at a time: levels 4 to 0, each from its t0 with
+/// its budget less the carry; before each creature the clock is read and the creature taken if it is the level's first, the
+/// mode is the loading one, or `now - t0 <= budget`; the level ends where `NextObject` gives none or the first creature again;
+/// at its end the overrun against its full budget is added to the carry.
+#[derive(Clone, Debug)]
+struct Walk {
+    /// The level being walked; [`LEVELS`] before the first.
+    level: usize,
+    t0: i64,
+    budget: i64,
+    carry: i64,
+    first: bool,
+    first_obj: Option<u32>,
+    loading: bool,
+    done: bool,
+}
+
+impl Walk {
+    fn new(loading: bool) -> Walk {
+        Walk {
+            level: LEVELS,
+            t0: 0,
+            budget: 0,
+            carry: 0,
+            first: true,
+            first_obj: None,
+            loading,
+            done: false,
+        }
+    }
+
+    /// 0x0064B07A-0x0064B0A4: the level's t0, and its budget, the table's less the carry, 0 at most.
+    fn open(&mut self, level: usize, clock: &mut dyn FnMut() -> i64) {
+        self.level = level;
+        self.t0 = clock();
+        self.budget = (LEVEL_BUDGET_US[level] - self.carry).max(0);
+        self.first = true;
+        self.first_obj = None;
+    }
+
+    /// The next creature the pass takes, or none at the frame's end. `opened` is told of each level as it is opened (its
+    /// number and budget), for the profile.
+    fn next(
+        &mut self,
+        slice: &mut AiSlice,
+        lists: &[Vec<u32>; 5],
+        clock: &mut dyn FnMut() -> i64,
+        opened: &mut dyn FnMut(usize, i64),
+    ) -> Option<u32> {
+        if self.done {
+            return None;
+        }
+        if self.level == LEVELS {
+            self.open(LEVELS - 1, clock);
+            opened(LEVELS - 1, self.budget);
+        }
+        loop {
+            let level = self.level;
+            // 0x0064B0C0: the clock before the creature; the first, or the loading mode, runs whatever it reads.
+            if self.first || self.loading || clock() - self.t0 <= self.budget {
+                let o = slice.next(level, &lists[level]);
+                let wrapped = o.is_some() && o == self.first_obj && !self.first;
+                if self.first {
+                    self.first_obj = o;
+                }
+                self.first = false;
+                if let Some(o) = o.filter(|_| !wrapped) {
+                    return Some(o);
+                }
+            }
+            // The level's end: the overrun is counted against its own budget, not the reduced one (0x0064B0F8).
+            self.carry += (clock() - self.t0 - LEVEL_BUDGET_US[level]).max(0);
+            if level == 0 {
+                self.done = true;
+                return None;
+            }
+            self.open(level - 1, clock);
+            opened(level - 1, self.budget);
+        }
+    }
+}
+
+/// Times named parts of a creature's update for the profile (a route search), with the slice's clock.
 #[derive(Clone)]
 struct Meter(std::sync::Arc<MeterInner>);
 
 struct MeterInner {
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
-    spent: std::sync::Mutex<std::collections::HashMap<u32, i64>>,
     /// The profile's named parts of the updates ([`SliceState::time_part`]), kept only while profiling.
     profiling: std::sync::atomic::AtomicBool,
     parts: std::sync::Mutex<std::collections::HashMap<(u32, &'static str), i64>>,
@@ -145,13 +213,9 @@ impl Meter {
     fn new(clock: impl Fn() -> i64 + Send + Sync + 'static) -> Meter {
         Meter(std::sync::Arc::new(MeterInner {
             clock: Box::new(clock),
-            spent: Default::default(),
             profiling: Default::default(),
             parts: Default::default(),
         }))
-    }
-    fn take(&self) -> std::collections::HashMap<u32, i64> {
-        std::mem::take(&mut *self.0.spent.lock().unwrap_or_else(|e| e.into_inner()))
     }
     fn take_parts(&self) -> std::collections::HashMap<(u32, &'static str), i64> {
         std::mem::take(&mut *self.0.parts.lock().unwrap_or_else(|e| e.into_inner()))
@@ -173,30 +237,7 @@ impl std::fmt::Debug for Meter {
     }
 }
 
-/// A part of a creature's update being timed: its microseconds are added to the creature's charge when it is dropped.
-#[must_use = "the time is taken when the guard is dropped"]
-pub struct Timed {
-    meter: Meter,
-    id: u32,
-    start: i64,
-}
-
-impl Drop for Timed {
-    fn drop(&mut self) {
-        let spent = ((self.meter.0.clock)() - self.start).max(0);
-        *self
-            .meter
-            .0
-            .spent
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(self.id)
-            .or_insert(0) += spent;
-    }
-}
-
-/// A named part of a creature's update timed for the profile alone ([`SliceState::time_part`]): it charges nothing, the
-/// part being inside a [`Timed`] already.
+/// A named part of a creature's update timed for the profile alone ([`SliceState::time_part`]).
 #[must_use = "the time is taken when the guard is dropped"]
 pub struct TimedPart {
     meter: Meter,
@@ -227,7 +268,7 @@ pub struct LevelReport {
     pub reached: usize,
     /// The level's budget this frame: its table entry less the overruns carried from the levels before it, 0 at least.
     pub budget_us: i64,
-    /// The microseconds the pass charged in the level: the sum of the charges of the creatures it ran.
+    /// The microseconds the creatures it ran took, as measured between them.
     pub charged_us: i64,
 }
 
@@ -238,7 +279,7 @@ pub struct CreatureReport {
     pub level: usize,
     /// Whether the pass reached it this frame.
     pub reached: bool,
-    /// What it is charged: its last update's measured cost.
+    /// What its update took this frame, measured (0 when not reached).
     pub charge_us: i64,
     /// The named parts of that update ([`SliceState::time_part`]), microseconds each.
     pub parts: Vec<(&'static str, i64)>,
@@ -253,7 +294,7 @@ pub struct FrameReport {
 }
 
 /// What the world keeps of the time slice between frames: the AIMaster's level lists in the order the creatures joined them,
-/// the cursors, which creatures the last pass updated, and each creature's `ObjectTimer`.
+/// the cursors, the pass under way, which creatures it has run, and each creature's `ObjectTimer`.
 ///
 /// Not yet run (`due` is `None`: a headless world, a test) every creature updates, with the frame's time.
 #[derive(Clone, Debug, Default)]
@@ -262,28 +303,29 @@ pub struct SliceState {
     /// `AIMaster` +0x14 x level: the creatures of each level, appended as they join (`LevelList::AddUnique` 0x0064B2B0 is
     /// a `push_back`; `Remove` 0x0064B210 erases, keeping the order of the rest).
     lists: [Vec<u32>; 5],
+    /// The creatures the pass has taken this frame so far (the one whose turn it is among them).
     due: Option<std::collections::HashSet<u32>>,
+    /// This frame's walk of the levels, while the pass is under way.
+    walk: Option<Walk>,
+    /// The creature whose update is running and the clock as it began, for the profile's charge.
+    running: Option<(u32, usize, i64)>,
     /// The world clock in milliseconds as the frames have moved it ([`begin_frame`]'s `frame_ms` summed): `EC::WorldTimer`'s
     /// reading, whole milliseconds of which `ObjectTimer::Update` (0x006FA1D0) takes.
     clock_ms: f64,
     /// The `ObjectTimer` (`CCObject` +0x2B8) of each creature: the world clock at its last `ObjectTimer::Update`. A creature
-    /// absent here has not had its first update (see [`begin_frame`]).
+    /// absent here has not had its first update (see [`next_creature`]).
     last_ms: std::collections::HashMap<u32, f64>,
     /// `ObjectTimer` +8 of the creatures updated this frame: the milliseconds since each one's last update.
     dt_ms: std::collections::HashMap<u32, f32>,
-    /// The parts of the creatures' updates, timed ([`SliceState::time`]) and summed per creature.
+    /// The profile's named parts and the slice's clock.
     meter: Meter,
-    /// What each creature's last update was measured to cost, in microseconds: what the pass charges it.
-    cost_us: std::collections::HashMap<u32, i64>,
     /// The creatures whose byte +0xCFC is set (`CCCreature::UpdateByte0xCFC` 0x006A42E0), as the host last made them
     /// ([`SliceState::set_flagged`]); `None` before it has (a headless world, a test): every creature is taken as flagged.
     flagged: Option<std::collections::HashSet<u32>>,
-    /// The last pass's profile, made only while profiling ([`SliceState::set_profiling`]).
+    /// The pass's profile, made only while profiling ([`SliceState::set_profiling`]).
     report: Option<FrameReport>,
-    /// The parts timed in the updates the last report's charges came from.
-    last_parts: std::collections::HashMap<(u32, &'static str), i64>,
-    /// The creatures the last pass ran, in the order it ran them: level 4 to 0, each level round-robin from its cursor
-    /// (`World_Update` 0x0064B010). [`crate::world::World::update_order`] gives the per-creature phases this order.
+    /// The creatures the pass has run this frame, in the order it ran them: level 4 to 0, each level round-robin from its
+    /// cursor (`World_Update` 0x0064B010).
     order: Vec<u32>,
     /// This frame's client pass (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160 behind `ThrottleUpdate` 0x006A5200), as the
     /// host's gate made it ([`SliceState::set_client_pass`]): the seconds each creature's slot 0x160 runs with, `None` for a
@@ -294,7 +336,7 @@ pub struct SliceState {
 
 impl SliceState {
     /// Times a named part of a creature's update for the profile alone (a route search inside the command step): nothing
-    /// unless profiling, and never a charge.
+    /// unless profiling.
     pub fn time_part(&self, id: u32, part: &'static str) -> Option<TimedPart> {
         self.meter.profiling().then(|| TimedPart {
             meter: self.meter.clone(),
@@ -303,7 +345,7 @@ impl SliceState {
         })
     }
 
-    /// Makes [`begin_frame`] keep a [`FrameReport`] of each pass, and the named parts be timed.
+    /// Makes the pass keep a [`FrameReport`], and the named parts be timed.
     pub fn set_profiling(&mut self, on: bool) {
         self.meter.0.profiling.store(on, std::sync::atomic::Ordering::Relaxed);
         if !on {
@@ -311,29 +353,19 @@ impl SliceState {
         }
     }
 
-    /// The last pass's profile, while profiling (none for a frame the world did not update).
+    /// The pass's profile, while profiling (none for a frame the world did not update). Whole once the pass has ended.
     pub fn report(&self) -> Option<&FrameReport> {
         self.report.as_ref()
     }
 
-    /// Times a part of the creature's update until the guard drops (see the module). Each system that does a part of
-    /// `CCCreature::Update` takes one per creature it updates, after its `update_skipped` test.
-    pub fn time(&self, id: u32) -> Timed {
-        Timed {
-            meter: self.meter.clone(),
-            id,
-            start: (self.meter.0.clock)(),
-        }
-    }
-
-    /// Gives the timing another clock (microseconds, monotonic): for tests.
+    /// Gives the slice another clock (microseconds, monotonic): for tests.
     pub fn set_clock(&mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) {
         let profiling = self.meter.profiling();
         self.meter = Meter::new(clock);
         self.set_profiling(profiling);
     }
 
-    /// Whether the creature's update runs this frame (a pass has been made and chose it, or none has been made).
+    /// Whether the creature's update has run or is running this frame (the pass has taken it, or no pass has been made).
     pub fn due(&self, id: u32) -> bool {
         self.due.as_ref().is_none_or(|d| d.contains(&id))
     }
@@ -347,11 +379,11 @@ impl SliceState {
         }
     }
 
-    /// [`SliceState::update_ms`] in seconds, exact when no pass has been made.
+    /// [`SliceState::update_ms`] in seconds ([`secs_of_ms`]), the frame's when no pass has been made.
     pub fn update_secs(&self, id: u32, frame_secs: f32) -> f32 {
         match self.due {
             None => frame_secs,
-            Some(_) => self.dt_ms.get(&id).copied().unwrap_or(0.0) * 0.001,
+            Some(_) => secs_of_ms(self.dt_ms.get(&id).copied().unwrap_or(0.0)),
         }
     }
 
@@ -371,7 +403,7 @@ impl SliceState {
         &self.lists[level]
     }
 
-    /// The creatures the last pass ran, in its order.
+    /// The creatures the pass has run this frame, in its order.
     pub fn order(&self) -> &[u32] {
         &self.order
     }
@@ -399,22 +431,46 @@ impl SliceState {
     pub fn has_pass(&self) -> bool {
         self.due.is_some()
     }
+
+    /// An object's level changed (`AIMaster::SetAILevel` 0x0064B400): erased from the list of `from` (`LevelList::Remove`
+    /// 0x0064B210: `VectorRemoveValue`, the rest keeping their order, the cursor +0x10 not moved) and appended to that of `to`
+    /// (`LevelList::AddUnique` 0x0064B2B0: `push_back` where it is not already listed). A level outside 0..=4 is in no list.
+    pub(crate) fn move_level(&mut self, id: u32, from: i32, to: i32) {
+        if let Some(list) = usize::try_from(from).ok().and_then(|l| self.lists.get_mut(l)) {
+            list.retain(|o| *o != id);
+        }
+        if let Some(list) = usize::try_from(to).ok().and_then(|l| self.lists.get_mut(l))
+            && !list.contains(&id)
+        {
+            list.push(id);
+        }
+    }
 }
 
-/// Keeps the level lists as `AIMaster::SetAILevel` (0x0064B400) and `ClearAILevel` (0x0064B240) do: a creature that left a
-/// level is erased from its list, one that joined is appended (several in one frame in id order: the order they joined in
-/// within a frame is not kept).
+/// The level an object is listed at: a creature's stored level (+0x2B0, `crate::party::ai_level`); a placeable, a trigger and
+/// an area of effect join level 0 as they are made (`AIMaster::SetAILevel(this, 0)` in `CCPlaceable::InitFields` at
+/// 0x0074EF7A, `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085) and keep
+/// it unless a script sets another; any other object is in no list.
+fn listed_level(world: &crate::world::World, id: u32) -> Option<usize> {
+    use crate::world::ObjectType;
+    let o = world.get(id)?;
+    let level = match o.kind {
+        ObjectType::Creature => crate::party::ai_level(world, id),
+        ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect => {
+            o.state.get("ai_level").copied().unwrap_or(0)
+        }
+        _ => return None,
+    };
+    usize::try_from(level).ok().filter(|l| *l < LEVELS)
+}
+
+/// Brings the level lists up to the objects' stored levels for what did not go through `AIMaster::SetAILevel`
+/// (0x0064B400, [`SliceState::move_level`]): an object made or let go since the last frame, a level a test wrote. One that
+/// left a level is erased from its list, one that joined is appended (several in one frame in id order).
 fn sync_lists(world: &crate::world::World, state: &mut SliceState) {
     let mut at: [Vec<u32>; 5] = Default::default();
-    let mut ids = world.ids();
-    ids.sort_unstable();
-    for id in ids {
-        if world
-            .get(id)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
-            && let Ok(level) = usize::try_from(crate::party::ai_level(world, id))
-            && level < 5
-        {
+    for id in world.ids() {
+        if let Some(level) = listed_level(world, id) {
             at[level].push(id);
         }
     }
@@ -426,71 +482,31 @@ fn sync_lists(world: &crate::world::World, state: &mut SliceState) {
     }
 }
 
-/// One frame of `World_Update` (0x0064B010): the pass chooses the creatures whose update runs (`frame_ms` is the frame's
-/// milliseconds on the world clock; `loading` the game mode 9, where every creature updates once), and each one's
-/// `ObjectTimer` (`ObjectTimer::Update` 0x006FA1D0, which `CCCreature::Update` runs at 0x006BE58D) is read: the world-clock
-/// time since its last update, so a creature that skipped frames gets all of them at its next. A creature's first update
-/// finds the timer unset and only sets it: it is given 0 ms (0x006FA1D0's first branch writes +0 and +4, not +8).
+/// The head of one frame of `World_Update` (0x0064B010): the level lists brought up to date and the pass opened; `frame_ms`
+/// is the frame's milliseconds on the world clock, `loading` the game mode 9, where every creature updates once. The host
+/// then takes the creatures one at a time ([`next_creature`]) and runs each one's update whole before the next. False for a
+/// frame the world does not update (held, paused, or a mode without the world pass): no creature is taken and the clock
+/// stands.
 ///
-/// Not run for a frame the world does not update (held, paused, or a mode without the world pass): the clock stands, and
-/// `update_held` already says no creature updates.
-pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool) {
+/// The ObjectTimer is the world time since the creature's own last `ObjectTimer::Update`, so it keeps counting for a creature
+/// the pass does not reach (sliced out, or at level -1) and for a conversation's participant, whose update returns before
+/// its timer is read (0x006BE500-0x006BE51C, then 0x006BE58D): the first update after the conversation is given all of it.
+/// An inactive creature's update returns before it too, but `CCObject::SetActive` (0x00698CD0) runs `ObjectTimer::Update`
+/// on each change of the byte, so the timer's next reading counts from the reactivation: its inactive time is never handed
+/// out (at the frame's grain: the reactivation's frame is given whole).
+pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool) -> bool {
     let mut state = std::mem::take(&mut world.slice);
     state.dt_ms.clear();
-    // What last frame's updates cost, as the systems timed them: the charge of each creature that was due.
-    let spent = state.meter.take();
-    for id in state.due.iter().flatten() {
-        state.cost_us.insert(*id, spent.get(id).copied().unwrap_or(0));
-    }
-    let profiling = state.meter.profiling();
-    if profiling {
-        let parts = state.meter.take_parts();
-        // A creature's parts are those of the update its charge came from: kept until it updates again.
-        let ran: std::collections::HashSet<u32> = state.due.iter().flatten().copied().collect();
-        state.last_parts.retain(|(id, _), _| !ran.contains(id));
-        state.last_parts.extend(parts);
-    }
+    state.order.clear();
+    state.walk = None;
+    state.running = None;
     state.report = None;
+    state.due = Some(Default::default());
     if world.world_held() || !world.interface.game_mode.runs_world() || world.paused() {
-        state.due = Some(Default::default());
-        state.order.clear();
         world.slice = state;
-        return;
+        return false;
     }
     sync_lists(world, &mut state);
-    let lists = state.lists.clone();
-    state.cost_us.retain(|id, _| lists.iter().flatten().any(|l| l == id));
-    state
-        .last_parts
-        .retain(|(id, _), _| lists.iter().flatten().any(|l| l == id));
-    // The pass's clock moves by each creature's charge as it is run.
-    let now = std::cell::Cell::new(0_i64);
-    let costs = &state.cost_us;
-    let ran = state.slice.pass(
-        &lists,
-        &mut || now.get(),
-        &mut |o| {
-            if world.get(o).is_some_and(|x| x.active) {
-                now.set(now.get() + costs.get(&o).copied().unwrap_or(0));
-            }
-        },
-        loading,
-    );
-    let due: std::collections::HashSet<u32> = ran.iter().copied().collect();
-    if profiling {
-        let active = |id: &u32| world.get(*id).is_some_and(|x| x.active);
-        state.report = Some(report(&lists, &due, &state.cost_us, &state.last_parts, &active));
-    }
-    // The ObjectTimer is the world time since the creature's own last `ObjectTimer::Update`, so it keeps counting for a
-    // creature the pass does not reach (sliced out, or at level -1) and for a conversation's participant, whose update
-    // returns before its timer is read (0x006BE500-0x006BE51C, then 0x006BE58D): the first update after the conversation is
-    // given all of it. An inactive creature's update returns before it too, but `CCObject::SetActive` (0x00698CD0) runs
-    // `ObjectTimer::Update` on each change of the byte, so the timer's next reading counts from the reactivation: its
-    // inactive time is never handed out (at the frame's grain: the reactivation's frame is given whole).
-    // 0x006BE4D9 `CMP byte [ESI+0x2C5], 0; JZ 0x006BE95D` and 0x006BE515 `CALL GameModeDialog::IsParticipant`,
-    // 0x006BE51C `JNZ 0x006BE95D` both jump past 0x006BE58D `CALL ObjectTimer::Update`. The timer's +8 is
-    // `EC::WorldTimer::SubtractTimes` of the world time now and at the last update (0x006FA1D0), whole milliseconds, so a
-    // frame's fraction is not lost but carried in the clock; the first update (+0 and +4 both 0) only sets the reading.
     state.clock_ms += f64::from(frame_ms);
     let now = state.clock_ms;
     state.last_ms.retain(|id, _| world.get(*id).is_some());
@@ -499,10 +515,69 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
             *last = now;
         }
     }
-    for &id in &ran {
-        if world.is_frozen(id) || !world.get(id).is_some_and(|o| o.active) {
-            continue;
+    if state.meter.profiling() {
+        state.meter.take_parts();
+        let mut report = FrameReport::default();
+        for (level, list) in state.lists.iter().enumerate() {
+            report.levels[level].listed = list.len();
         }
+        state.report = Some(report);
+    }
+    state.walk = Some(Walk::new(loading));
+    world.slice = state;
+    true
+}
+
+/// The next creature whose update runs this frame, in `World_Update`'s order, or none once the pass is over: the clock is
+/// read before it, after the updates before it have run (0x0064B0C0), so the budget is measured. A creature whose active
+/// byte (+0x2C5) is clear keeps its place in the round-robin and is passed by (0x0064B12F). Taking it is its update's start:
+/// it is due from now on, and its `ObjectTimer` is read (0x006BE58D) unless it is a conversation's participant, whose
+/// update returns before (the host's [`crate::creature_update`] gates then skip its parts). A creature's first update
+/// finds the timer unset and only sets it: it is given 0 ms (0x006FA1D0's first branch writes +0 and +4, not +8).
+pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
+    let mut state = std::mem::take(&mut world.slice);
+    let meter = state.meter.clone();
+    let mut clock = || (meter.0.clock)();
+    if let Some((id, level, start)) = state.running.take()
+        && let Some(r) = state.report.as_mut()
+    {
+        let spent = (clock() - start).max(0);
+        r.levels[level].reached += 1;
+        r.levels[level].charged_us += spent;
+        r.creatures.push(CreatureReport {
+            id,
+            level,
+            reached: true,
+            charge_us: spent,
+            parts: Vec::new(),
+        });
+    }
+    let mut taken = None;
+    if let Some(mut walk) = state.walk.take() {
+        let report = &mut state.report;
+        while let Some(o) = walk.next(&mut state.slice, &state.lists, &mut clock, &mut |level, budget| {
+            if let Some(r) = report.as_mut() {
+                r.levels[level].budget_us = budget;
+            }
+        }) {
+            if world.get(o).is_some_and(|x| x.active) {
+                taken = Some((o, walk.level));
+                break;
+            }
+        }
+        if taken.is_some() {
+            state.walk = Some(walk);
+        }
+    }
+    let Some((id, level)) = taken else {
+        finish_report(&mut state);
+        world.slice = state;
+        return None;
+    };
+    state.due.get_or_insert_with(Default::default).insert(id);
+    state.order.push(id);
+    if !world.is_frozen(id) {
+        let now = state.clock_ms;
         let dt = state
             .last_ms
             .get(&id)
@@ -510,56 +585,55 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
         state.last_ms.insert(id, now);
         state.dt_ms.insert(id, dt);
     }
-    state.order = ran;
-    state.due = Some(due);
+    if state.report.is_some() {
+        state.running = Some((id, level, clock()));
+    }
     world.slice = state;
+    Some(id)
 }
 
-/// The profile of a pass: the pass's virtual clock moves only by the charges of the active creatures it runs, so a level's
-/// elapsed time is their sum, and its budget and carry follow as in [`AiSlice::pass`].
-fn report(
-    lists: &[Vec<u32>; 5],
-    due: &std::collections::HashSet<u32>,
-    cost_us: &std::collections::HashMap<u32, i64>,
-    parts: &std::collections::HashMap<(u32, &'static str), i64>,
-    active: &dyn Fn(&u32) -> bool,
-) -> FrameReport {
-    let mut out = FrameReport::default();
-    let mut carry = 0_i64;
-    for level in (0..5).rev() {
-        let list = &lists[level];
-        let charge = |id: &u32| {
-            if active(id) {
-                cost_us.get(id).copied().unwrap_or(0)
-            } else {
-                0
-            }
-        };
-        let charged_us = list.iter().filter(|id| due.contains(id)).map(charge).sum();
-        out.levels[level] = LevelReport {
-            listed: list.len(),
-            reached: list.iter().filter(|id| due.contains(id)).count(),
-            budget_us: (LEVEL_BUDGET_US[level] - carry).max(0),
-            charged_us,
-        };
-        carry += (charged_us - LEVEL_BUDGET_US[level]).max(0);
+/// The profile's last lines once the pass is over: the listed creatures it did not reach, and the named parts.
+fn finish_report(state: &mut SliceState) {
+    let Some(r) = state.report.as_mut() else { return };
+    let parts = state.meter.take_parts();
+    for c in &mut r.creatures {
+        let mut own: Vec<(&'static str, i64)> = parts
+            .iter()
+            .filter(|((o, _), _)| *o == c.id)
+            .map(|((_, p), us)| (*p, *us))
+            .collect();
+        own.sort_unstable();
+        c.parts = own;
+    }
+    for (level, list) in state.lists.iter().enumerate() {
         for id in list {
-            let mut own: Vec<(&'static str, i64)> = parts
-                .iter()
-                .filter(|((o, _), _)| o == id)
-                .map(|((_, p), us)| (*p, *us))
-                .collect();
-            own.sort_unstable();
-            out.creatures.push(CreatureReport {
-                id: *id,
-                level,
-                reached: due.contains(id),
-                charge_us: charge(id),
-                parts: own,
-            });
+            if !r.creatures.iter().any(|c| c.id == *id) {
+                r.creatures.push(CreatureReport {
+                    id: *id,
+                    level,
+                    reached: false,
+                    charge_us: 0,
+                    parts: Vec::new(),
+                });
+            }
         }
     }
-    out
+}
+
+/// A whole frame's pass for a host that has nothing of its own between the creatures (a test, a tool): [`begin_frame`],
+/// then each creature [`next_creature`] gives handed to `run`.
+pub fn run_pass(
+    world: &mut crate::world::World,
+    frame_ms: f32,
+    loading: bool,
+    run: &mut dyn FnMut(&mut crate::world::World, u32),
+) {
+    if !begin_frame(world, frame_ms, loading) {
+        return;
+    }
+    while let Some(id) = next_creature(world) {
+        run(world, id);
+    }
 }
 
 #[cfg(test)]
@@ -698,7 +772,7 @@ mod tests {
         assert!(first.iter().all(|o| !second.contains(o)));
     }
 
-    /// Gives the world a fake clock for the timing, which `spend` moves on.
+    /// Gives the world a fake clock, which the tests move on as the creatures' updates "cost".
     fn fake_clock(w: &mut crate::world::World) -> std::sync::Arc<std::sync::atomic::AtomicI64> {
         let t = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
         let c = t.clone();
@@ -706,14 +780,22 @@ mod tests {
         t
     }
 
-    /// The part of each due creature's update that costs `us` microseconds, timed as the systems time theirs.
-    fn spend(w: &crate::world::World, ids: &[u32], clock: &std::sync::atomic::AtomicI64, us: i64) {
-        for id in ids {
-            if !w.update_skipped(*id) {
-                let _t = w.slice.time(*id);
-                clock.fetch_add(us, std::sync::atomic::Ordering::Relaxed);
+    /// A frame's pass in which each creature's update costs `cost(id)` microseconds of the fake clock; the ids it ran
+    /// (but the hero, whom every world has, at the controlled creature's level 4, costing nothing).
+    fn frame(
+        w: &mut crate::world::World,
+        clock: &std::sync::atomic::AtomicI64,
+        ms: f32,
+        cost: &dyn Fn(u32) -> i64,
+    ) -> Vec<u32> {
+        let mut ran = Vec::new();
+        run_pass(w, ms, false, &mut |w, id| {
+            if id != w.hero() {
+                ran.push(id);
+                clock.fetch_add(cost(id), std::sync::atomic::Ordering::Relaxed);
             }
-        }
+        });
+        ran
     }
 
     fn creatures(w: &mut crate::world::World, level: i32, n: usize) -> Vec<u32> {
@@ -743,6 +825,41 @@ mod tests {
         assert_eq!(w.update_ms(ids[0], 16.0), 16.0);
     }
 
+    /// The budget is measured in the loop (World_Update 0x0064B010): the updates before a creature are on the clock read
+    /// before it. Nine creatures of 50 us in level 1's 192: four run (the clock reads 0, 50, 100, 150, then 200), and the
+    /// fifth is untouched this frame (not due, no time, its ObjectTimer unread) and runs next frame, right after the level's
+    /// always-run first one, from the cursor where the measurement stopped it (`LevelList::NextObject` 0x0064AC10, +0x10).
+    #[test]
+    fn a_budget_spent_after_a_creature_leaves_the_next_for_the_next_frame() {
+        let mut w = crate::world::World::default();
+        let clock = fake_clock(&mut w);
+        let ids = creatures(&mut w, 1, 9);
+        let first = frame(&mut w, &clock, 16.0, &|_| 50);
+        assert_eq!(first.len(), 4, "{first:?}");
+        let next = ids
+            .iter()
+            .copied()
+            .find(|i| !first.contains(i) && *i > first[3])
+            .unwrap();
+        assert!(w.update_skipped(next) && w.update_ms(next, 16.0) == 0.0);
+        let second = frame(&mut w, &clock, 16.0, &|_| 50);
+        assert_eq!(
+            second[0], next,
+            "the next frame begins where this one's budget stopped it"
+        );
+        assert!(first.iter().all(|o| !second.contains(o)));
+    }
+
+    /// A creature whose update is not taken is not looked at: what a test's `run` is not handed was never begun.
+    #[test]
+    fn an_expensive_first_creature_runs_and_cuts_its_level() {
+        let mut w = crate::world::World::default();
+        let clock = fake_clock(&mut w);
+        let ids = creatures(&mut w, 0, 5);
+        assert_eq!(frame(&mut w, &clock, 16.0, &|_| 100_000).len(), 1);
+        assert_eq!(ids.iter().filter(|i| !w.update_skipped(**i)).count(), 1);
+    }
+
     #[test]
     fn a_creature_that_skipped_frames_is_given_them_all_at_its_turn() {
         // 0x006FA1D0: the ObjectTimer is the world time since the creature's last update; the first update only sets it.
@@ -751,73 +868,32 @@ mod tests {
         let ids = creatures(&mut w, 1, 9);
         let mut last: std::collections::HashMap<u32, usize> = Default::default();
         let mut skipped = 0;
-        for frame in 0..30 {
-            begin_frame(&mut w, 16.0, false);
+        for f in 0..30 {
+            let ran = frame(&mut w, &clock, 16.0, &|_| 50);
             for id in &ids {
-                if w.update_skipped(*id) {
+                if !ran.contains(id) {
                     assert_eq!(w.update_ms(*id, 16.0), 0.0, "a skipped creature is given nothing");
                     skipped += 1;
                     continue;
                 }
                 let dt = w.update_ms(*id, 16.0);
-                match last.insert(*id, frame) {
+                match last.insert(*id, f) {
                     None => assert_eq!(dt, 0.0, "the first update only sets the timer"),
-                    Some(before) => assert_eq!(dt, 16.0 * (frame - before) as f32, "frame {frame}"),
+                    Some(before) => assert_eq!(dt, 16.0 * (f - before) as f32, "frame {f}"),
                 }
             }
-            spend(&w, &ids, &clock, 50);
         }
-        assert!(
-            skipped > 0,
-            "nine creatures measured at 50 us do not fit one frame's 192 us"
-        );
+        assert!(skipped > 0, "nine creatures at 50 us do not fit one frame's 192 us");
         assert!(last.len() == 9);
-    }
-
-    #[test]
-    fn the_first_frame_updates_everyone_and_the_next_charges_what_was_measured() {
-        let mut w = crate::world::World::default();
-        let clock = fake_clock(&mut w);
-        let ids = creatures(&mut w, 1, 9);
-        begin_frame(&mut w, 16.0, false);
-        // Nothing has been measured yet: all nine are due.
-        assert!(ids.iter().all(|i| !w.update_skipped(*i)));
-        spend(&w, &ids, &clock, 100);
-        begin_frame(&mut w, 16.0, false);
-        // Each now costs 100 us: the clock reads 0 and 100 (within 192) and 200 (over): two run.
-        assert_eq!(ids.iter().filter(|i| !w.update_skipped(**i)).count(), 2);
-    }
-
-    #[test]
-    fn a_creature_whose_parts_were_timed_in_several_systems_is_charged_their_sum() {
-        let mut w = crate::world::World::default();
-        let clock = fake_clock(&mut w);
-        let ids = creatures(&mut w, 1, 9);
-        begin_frame(&mut w, 16.0, false);
-        spend(&w, &ids, &clock, 30);
-        spend(&w, &ids, &clock, 30);
-        begin_frame(&mut w, 16.0, false);
-        // 60 us each: 0, 60, 120, 180 within 192, 240 over: four run.
-        assert_eq!(ids.iter().filter(|i| !w.update_skipped(**i)).count(), 4);
-    }
-
-    #[test]
-    fn a_creature_that_did_no_work_costs_nothing() {
-        let mut w = crate::world::World::default();
-        let clock = fake_clock(&mut w);
-        let ids = creatures(&mut w, 1, 9);
-        begin_frame(&mut w, 16.0, false);
-        spend(&w, &ids, &clock, 0);
-        begin_frame(&mut w, 16.0, false);
-        assert!(ids.iter().all(|i| !w.update_skipped(*i)));
     }
 
     #[test]
     fn the_first_creature_of_a_level_updates_every_frame_and_a_short_level_all() {
         let mut w = crate::world::World::default();
+        let clock = fake_clock(&mut w);
         let few = creatures(&mut w, 2, 3);
         for _ in 0..4 {
-            begin_frame(&mut w, 16.0, false);
+            frame(&mut w, &clock, 16.0, &|_| 0);
             assert!(few.iter().all(|i| !w.update_skipped(*i)));
         }
     }
@@ -826,36 +902,41 @@ mod tests {
     fn lists_keep_the_order_the_creatures_joined() {
         let mut w = crate::world::World::default();
         let a = creatures(&mut w, 1, 2);
-        begin_frame(&mut w, 16.0, false);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.slice.list(1), a.as_slice());
         // One leaves the level and a new one joins: the list keeps the order of the rest and appends the newcomer.
         w.get_mut(a[0]).unwrap().state.insert("ai_level", 2);
         let b = creatures(&mut w, 1, 1);
-        begin_frame(&mut w, 16.0, false);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.slice.list(1), &[a[1], b[0]]);
         assert_eq!(w.slice.list(2), &[a[0]]);
     }
 
     /// The `ObjectTimer` is the world time since the creature's own last update (0x006FA1D0), whatever kept the update from
     /// running: a creature that left the AI levels for a while is handed all of it at its next update; an inactive one none
-    /// of its inactive time (`SetActive` sets the timer again as it is reactivated).
+    /// of its inactive time (`SetActive` sets the timer again as it is reactivated), and is passed by (0x0064B12F).
     #[test]
     fn time_off_the_pass_is_handed_back_but_inactive_time_is_not() {
         let mut w = crate::world::World::default();
         let ids = creatures(&mut w, 1, 2);
         let (away, asleep) = (ids[0], ids[1]);
-        begin_frame(&mut w, 16.0, false);
-        begin_frame(&mut w, 16.0, false);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));
         w.get_mut(away).unwrap().state.insert("ai_level", -1);
         w.get_mut(asleep).unwrap().active = false;
         for _ in 0..3 {
-            begin_frame(&mut w, 16.0, false);
-            assert!(w.update_skipped(away) && w.update_ms(asleep, 16.0) == 0.0);
+            let mut ran = Vec::new();
+            run_pass(&mut w, 16.0, false, &mut |w, id| {
+                if id != w.hero() {
+                    ran.push(id)
+                }
+            });
+            assert!(ran.is_empty() && w.update_skipped(away) && w.update_ms(asleep, 16.0) == 0.0);
         }
         w.get_mut(away).unwrap().state.insert("ai_level", 1);
         w.get_mut(asleep).unwrap().active = true;
-        begin_frame(&mut w, 16.0, false);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.update_ms(away, 16.0), 64.0);
         assert_eq!(w.update_ms(asleep, 16.0), 16.0);
     }
@@ -868,10 +949,10 @@ mod tests {
         let mut w = crate::world::World::default();
         let ids = creatures(&mut w, 1, 1);
         // Frames of 16.5 ms (exact in binary): the clock reads 16.5, 33, 49.5, ...; the update is given 17, 16, 17, ...
-        begin_frame(&mut w, 16.5, false);
+        run_pass(&mut w, 16.5, false, &mut |_, _| {});
         let given: Vec<f32> = (0..10)
             .map(|_| {
-                begin_frame(&mut w, 16.5, false);
+                run_pass(&mut w, 16.5, false, &mut |_, _| {});
                 w.update_ms(ids[0], 16.5)
             })
             .collect();
@@ -885,62 +966,34 @@ mod tests {
     fn a_held_world_updates_no_creature_and_keeps_the_time() {
         let mut w = crate::world::World::default();
         let ids = creatures(&mut w, 1, 2);
-        begin_frame(&mut w, 16.0, false);
-        begin_frame(&mut w, 16.0, false);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
         w.set_paused(true, false);
-        begin_frame(&mut w, 16.0, false);
+        assert!(!begin_frame(&mut w, 16.0, false) && next_creature(&mut w).is_none());
         assert!(ids.iter().all(|i| w.update_skipped(*i)));
         w.set_paused(false, false);
-        begin_frame(&mut w, 16.0, false);
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
         // The held frame took no time: the next update is given the one frame since the last.
         assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));
     }
 
-    #[test]
-    fn the_updates_own_timers_count_the_time_since_its_last_update() {
-        // The heartbeat (0x006BE889) adds the update's seconds: a creature sliced out of frames loses none of them.
-        let mut w = crate::world::World::default();
-        let ids = creatures(&mut w, 1, 9);
-        for id in &ids {
-            w.get_mut(*id).unwrap().creature.heartbeat = Some(1000.0);
-        }
-        let mut first: std::collections::HashMap<u32, usize> = Default::default();
-        let mut last: std::collections::HashMap<u32, usize> = Default::default();
-        for frame in 0..30 {
-            begin_frame(&mut w, 16.0, false);
-            crate::raise_update_events(&mut w, 16.0);
-            for id in &ids {
-                if !w.update_skipped(*id) {
-                    first.entry(*id).or_insert(frame);
-                    last.insert(*id, frame);
-                }
-            }
-        }
-        for id in &ids {
-            let spent = w.get(*id).unwrap().creature.timers.heartbeat_s;
-            let want = 0.016 * (last[id] - first[id]) as f32;
-            assert!((spent - want).abs() < 1e-3, "{id}: {spent} against {want}");
-        }
-    }
-
     /// The profile (`PARAGON_SLICE_PROFILE`) tells what the pass did: per level how many it reached of how many and the
-    /// microseconds charged against the budget left after the levels before it; a named part is reported, not charged.
+    /// microseconds measured against the budget left after the levels before it; a named part is reported.
     #[test]
-    fn the_profile_reports_what_the_pass_charged_and_reached() {
+    fn the_profile_reports_what_the_pass_measured_and_reached() {
         let mut w = crate::world::World::default();
         let clock = fake_clock(&mut w);
         w.slice.set_profiling(true);
         let wolves = creatures(&mut w, 1, 9);
-        let boss = creatures(&mut w, 4, 1);
-        begin_frame(&mut w, 16.0, false);
-        spend(&w, &wolves, &clock, 50);
+        let boss = creatures(&mut w, 4, 1)[0];
         // The boss's update costs 3100 us, 100 over level 4's budget, all of it a search timed as a part too.
-        {
-            let _t = w.slice.time(boss[0]);
-            let _p = w.slice.time_part(boss[0], "search");
-            clock.fetch_add(3100, std::sync::atomic::Ordering::Relaxed);
-        }
-        begin_frame(&mut w, 16.0, false);
+        let mut ran = Vec::new();
+        run_pass(&mut w, 16.0, false, &mut |w, id| {
+            ran.push(id);
+            let _p = (id == boss).then(|| w.slice.time_part(boss, "search"));
+            let us = if id == boss { 3100 } else { 50 };
+            clock.fetch_add(us, std::sync::atomic::Ordering::Relaxed);
+        });
         let r = w.slice.report().unwrap().clone();
         assert_eq!(r.levels[4].charged_us, 3100);
         // Level 1 is left 92 of its 192 us: at 50 each two are reached.
@@ -949,36 +1002,34 @@ mod tests {
             (9, 92, 2)
         );
         assert_eq!(r.levels[1].charged_us, 100);
-        let ran = wolves.iter().filter(|i| !w.update_skipped(**i)).count();
-        assert_eq!(ran, r.levels[1].reached, "the report agrees with the pass");
-        let b = r.creatures.iter().find(|c| c.id == boss[0]).unwrap();
+        let reached = wolves.iter().filter(|i| ran.contains(i)).count();
+        assert_eq!(reached, r.levels[1].reached, "the report agrees with the pass");
+        let b = r.creatures.iter().find(|c| c.id == boss).unwrap();
         assert_eq!(b.parts, vec![("search", 3100)]);
         // Not profiling: no part is timed and no report kept.
         w.slice.set_profiling(false);
-        assert!(w.slice.time_part(boss[0], "search").is_none());
-        begin_frame(&mut w, 16.0, false);
+        assert!(w.slice.time_part(boss, "search").is_none());
+        run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert!(w.slice.report().is_none());
     }
 
     #[test]
     fn cheap_creatures_do_not_starve_a_costly_one() {
-        // Sixty creatures measured at 2 us and a wolf at 40 in level 1: the wolf is reached every frame it fits.
+        // Sixty creatures at 2 us and a wolf at 40 in level 1: the wolf is reached every frame or two.
         let mut w = crate::world::World::default();
         let clock = fake_clock(&mut w);
-        let cheap = creatures(&mut w, 1, 60);
+        creatures(&mut w, 1, 60);
         let wolf = creatures(&mut w, 1, 1)[0];
         let mut gaps = Vec::new();
         let mut last = None;
-        for frame in 0..60 {
-            begin_frame(&mut w, 50.0, false);
-            if !w.update_skipped(wolf) {
+        for f in 0..60 {
+            let ran = frame(&mut w, &clock, 50.0, &|id| if id == wolf { 40 } else { 2 });
+            if ran.contains(&wolf) {
                 if let Some(l) = last {
-                    gaps.push(frame - l);
+                    gaps.push(f - l);
                 }
-                last = Some(frame);
+                last = Some(f);
             }
-            spend(&w, &cheap, &clock, 2);
-            spend(&w, &[wolf], &clock, 40);
         }
         assert!(gaps.iter().all(|g| *g <= 2), "{gaps:?}");
     }

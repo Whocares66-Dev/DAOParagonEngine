@@ -216,7 +216,7 @@ pub struct Object {
     /// The current command whose sub-actions are all done, and the step that finished them: its id and `World::step`
     /// then. The exe's command has no sub-action left (its record's +0x14 is 0) and stays current until the head of the
     /// object's next `StepCommands` (0x0073D320) ends it with `ClearCurrentCommand(1, 1, 1, 0)`, unless a clear (a
-    /// handler's, an event's) takes it first (`World::complete`, `events::end_finished_commands`). A mark for another
+    /// handler's, an event's) takes it first (`World::complete`, `events::end_finished_command`). A mark for another
     /// id than the current command's is stale and means nothing.
     pub finished: Option<(u64, u64)>,
     /// Its place in the tag index's order (`World::by_tag`): the world's registration count when
@@ -1405,8 +1405,9 @@ impl World {
 
     /// Every object's id in the order the world's pass updates them (`World_Update` 0x0064B010): the creatures the AIMaster's
     /// time slice ran this frame first, in the order it ran them (level 4, the controlled creature, then 3, the party, then
-    /// 2 to 0, each level round-robin from its cursor), then the rest by id. Each per-creature phase of `CCCreature::Update`
-    /// walks this order, so what they queue (the heartbeat, the roam check, an effect's end) is queued in vanilla's order.
+    /// 2 to 0, each level round-robin from its cursor), then the rest by id: the order in which a host with no loop of its own
+    /// (a test, `World::advance_step`) takes the parts of the creatures' updates. The game's host runs each creature's update
+    /// whole at its turn instead (`crate::world_update`).
     pub fn update_order(&self) -> Vec<u32> {
         let ran = self.slice.order();
         let mut out: Vec<u32> = ran.iter().copied().filter(|id| self.objects.contains_key(id)).collect();
@@ -2077,7 +2078,7 @@ impl World {
     }
 
     /// The last event queued to `to`, taken back off the queue where it is of `kind`: an end's COMMAND_COMPLETE that is
-    /// to run at once rather than wait for the next drain (`events::end_finished_commands`).
+    /// to run at once rather than wait for the next drain (`events::end_finished_command`).
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
         let i = self.queue.iter().rposition(|(t, ..)| *t == to)?;
         (self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)

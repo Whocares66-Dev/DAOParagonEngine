@@ -782,66 +782,68 @@ pub fn tick_cooldowns(world: &mut World, seconds: f32) {
 /// the time since its last update) are added to its accumulator and, while that is strictly past the period (3 s out of
 /// combat, 2 s in it, the combat state equal to 1), the period is taken off and, if the health's current is above 0, each
 /// depletable's current gets the total of its regeneration property (properties.gda's NonCombatEffect or CombatEffect)
-/// within its limits. Needs properties.gda's rows (the functions' data tables): with none, nothing regenerates. The host
-/// calls it each frame with the frame's seconds, after [`tick_cooldowns`]; in a held world (a cutscene) nothing runs.
-pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
-    tick_cooldowns(f.world, seconds);
+/// within its limits. Needs properties.gda's rows (the functions' data tables): with none, nothing regenerates. One
+/// creature at its turn in the world pass, `seconds` the frame's (a world with no pass gives them); in a held world (a cutscene)
+/// nothing runs.
+pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     let rows = f.property_rows();
     if rows.is_empty() || f.world.world_held() {
         return;
     }
     let world = &mut *f.world;
-    let depletables: Vec<(i32, Row)> = rows
-        .iter()
-        .filter(|(_, r)| r.kind == Kind::Depletable)
-        .map(|(id, r)| (*id, *r))
-        .collect();
-    for id in world.update_order() {
-        if !crate::creature_update::updates_free(world, id) {
+    if !crate::creature_update::updates_free(world, id) {
+        return;
+    }
+    // The update's `ObjectTimer` milliseconds, as `UpdateRegeneration` adds them (an int there).
+    let own_ms = world.update_ms(id, seconds * 1000.0);
+    let Some(o) = world.get_mut(id) else { return };
+    if o.kind != ObjectType::Creature {
+        return;
+    }
+    // In combat is the combat state equal to 1, not merely set: CCCreature::Update hands
+    // UpdateRegeneration `[[creature+0xC60]] == 1` (0x006BE80A..0x006BE81A, CMP dword [EAX],1; SETZ).
+    let in_combat = o.state.get("combat_state").copied().unwrap_or(0) == 1;
+    let every = if in_combat {
+        REGENERATE_EVERY_IN_COMBAT
+    } else {
+        REGENERATE_EVERY
+    };
+    // 0x0071B0EB `ADD [EDI+0x58], EAX`; 0x0071B17D `CMP [EDI+0x58], EBP; JLE` and 0x0071B1EE `CMP; JG 0x0071B186`:
+    // strictly past the period (EBP 0x7D0 in combat, 0xBB8 out, 0x0071B0F5 / 0x0071B101); 0x0071B1D2-0x0071B1DD the
+    // health's current above 0 (`FCOMP`, `TEST AH, 0x5; JP` past the step) before `RegenerateAll` at 0x0071B1E2.
+    o.creature.regenerate_ms += own_ms;
+    while o.creature.regenerate_ms > every {
+        o.creature.regenerate_ms -= every;
+        // Each step asks the health (property 7) first: a creature at 0 or below counts its time and gains nothing.
+        if get(&rows, o, crate::combat::HEALTH, CURRENT) <= 0.0 {
             continue;
         }
-        // The update's `ObjectTimer` milliseconds, as `UpdateRegeneration` adds them (an int there).
-        let own_ms = world.update_ms(id, seconds * 1000.0);
-        let _timed = world.slice.time(id);
-        let Some(o) = world.get_mut(id) else { continue };
-        if o.kind != ObjectType::Creature {
-            continue;
-        }
-        // In combat is the combat state equal to 1, not merely set: CCCreature::Update hands
-        // UpdateRegeneration `[[creature+0xC60]] == 1` (0x006BE80A..0x006BE81A, CMP dword [EAX],1; SETZ).
-        let in_combat = o.state.get("combat_state").copied().unwrap_or(0) == 1;
-        let every = if in_combat {
-            REGENERATE_EVERY_IN_COMBAT
-        } else {
-            REGENERATE_EVERY
-        };
-        // 0x0071B0EB `ADD [EDI+0x58], EAX`; 0x0071B17D `CMP [EDI+0x58], EBP; JLE` and 0x0071B1EE `CMP; JG 0x0071B186`:
-        // strictly past the period (EBP 0x7D0 in combat, 0xBB8 out, 0x0071B0F5 / 0x0071B101); 0x0071B1D2-0x0071B1DD the
-        // health's current above 0 (`FCOMP`, `TEST AH, 0x5; JP` past the step) before `RegenerateAll` at 0x0071B1E2.
-        o.creature.regenerate_ms += own_ms;
-        while o.creature.regenerate_ms > every {
-            o.creature.regenerate_ms -= every;
-            // Each step asks the health (property 7) first: a creature at 0 or below counts its time and gains nothing.
-            if get(&rows, o, crate::combat::HEALTH, CURRENT) <= 0.0 {
+        for (p, r) in rows.iter().filter(|(_, r)| r.kind == Kind::Depletable) {
+            let (regen, regen_combat) = regeneration(o, *p, r);
+            let by = if in_combat { regen_combat } else { regen };
+            // A depletable's step (0x0079CAD0) skips while its "don't regenerate" flag (+0x74)
+            // is set: Health's, by SetPlot on a creature (creature.rs).
+            let held = *p == crate::combat::HEALTH
+                && o.state
+                    .get(crate::world::creature::HEALTH_NO_REGEN)
+                    .is_some_and(|&v| v != 0);
+            if by == 0 || held {
                 continue;
             }
-            for (p, r) in &depletables {
-                let (regen, regen_combat) = regeneration(o, *p, r);
-                let by = if in_combat { regen_combat } else { regen };
-                // A depletable's step (0x0079CAD0) skips while its "don't regenerate" flag (+0x74)
-                // is set: Health's, by SetPlot on a creature (creature.rs).
-                let held = *p == crate::combat::HEALTH
-                    && o.state
-                        .get(crate::world::creature::HEALTH_NO_REGEN)
-                        .is_some_and(|&v| v != 0);
-                if by == 0 || held {
-                    continue;
-                }
-                let step = get(&rows, o, by, TOTAL);
-                let now = get(&rows, o, *p, CURRENT);
-                set(&rows, o, *p, CURRENT, now + step);
-            }
+            let step = get(&rows, o, by, TOTAL);
+            let now = get(&rows, o, *p, CURRENT);
+            set(&rows, o, *p, CURRENT, now + step);
         }
+    }
+}
+
+/// The cooldowns' tick and every creature's regeneration in the pass's order so far, then the rest by id: what a test of
+/// the regeneration runs in place of the frame's client pass and the whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn regenerate(f: &mut Functions<'_>, seconds: f32) {
+    tick_cooldowns(f.world, seconds);
+    for id in f.world.update_order() {
+        regenerate_one(f, id, seconds);
     }
 }
 
@@ -1112,7 +1114,7 @@ mod tests {
             o.creature.cooldowns.insert((1, String::new()), 20.0);
         }
         let frame = |w: &mut World| {
-            crate::ai_slice::begin_frame(w, 1000.0, false);
+            crate::ai_slice::run_pass(w, 1000.0, false, &mut |_, _| {});
             super::regenerate(&mut Functions::new(w), 1.0);
         };
         // The first update only sets the timer.

@@ -336,23 +336,21 @@ pub fn executing_effect(world: &World, object: u32) -> bool {
     world.under_way(object).is_some_and(|c| c.kind == EXECUTE_EFFECT)
 }
 
-/// A creature's update and step for its 32: `CCCreature::Update` (0x006BE6FF-0x006BE720) queues one for a standing top
-/// effect where it has none (`paragon_core::update_execute_effect`), only at the creature's own update: active, at an AI
-/// level, and given its turn in the time slice (`creature_update::updates`; the head's returns at 0x006BE4D9-0x006BE51C
-/// and `World_Update`'s +0x2C5 skip); then [`death_hold`]; then a 32 first in a queue with nothing under way is begun, as
-/// `CCObject::StepCommands` (0x0073D320) begins the next command, where `carry_out` has not (a creature it passed by this
-/// frame). `playing` is the creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), the host's.
-/// Whether it began one.
-pub fn start_execute_effect(
-    world: &mut World,
-    object: u32,
-    data: &dyn crate::world::game::Data,
-    playing: Option<i32>,
-) -> bool {
+/// The pending-effect block of a creature's update (`CCCreature::Update` 0x006BE6FF-0x006BE76F), at its turn: a 32 queued
+/// for a standing top effect where it has none ([`update_execute_effect`]), only at the creature's own update: active, at an
+/// AI level, and given its turn in the time slice (`creature_update::updates`; the head's returns at 0x006BE4D9-0x006BE51C
+/// and `World_Update`'s +0x2C5 skip); then [`death_hold`]. `playing` is the creature's playing animation row
+/// (`CCObject::GetPlayingAnimation` 0x006956B0), the host's.
+pub fn pending_effect(world: &mut World, object: u32, data: &dyn crate::world::game::Data, playing: Option<i32>) {
     if crate::creature_update::updates(world, object) {
         update_execute_effect(world, Some(data), object);
         death_hold(world, object, data, playing);
     }
+}
+
+/// A 32 first in a queue with nothing under way begun, as `CCObject::StepCommands` (0x0073D320) begins the next command,
+/// where `carry_out` has not (a creature it passed by in its step). Whether it began one.
+pub fn begin_execute_effect(world: &mut World, object: u32) -> bool {
     let next = world
         .get(object)
         .filter(|o| o.current.is_none())
@@ -364,6 +362,17 @@ pub fn start_execute_effect(
     next
 }
 
+/// [`pending_effect`] then [`begin_execute_effect`]: a creature's update and its step for its 32, as a test runs them.
+#[cfg(test)]
+pub(crate) fn start_execute_effect(
+    world: &mut World,
+    object: u32,
+    data: &dyn crate::world::game::Data,
+    playing: Option<i32>,
+) -> bool {
+    pending_effect(world, object, data, playing);
+    begin_execute_effect(world, object)
+}
 /// The rest of the update's pending-effect block (`CCCreature::Update` 0x006BE725-0x006BE76F), after the queueing: with a
 /// valid top effect (+0x48 == 0) that is of the death duration (`SEffectsHolder::HasTopDeathEffect(0)` 0x0079F4A0), a
 /// creature whose health (slot 0x120) is still above 0 while its playing animation (`GetPlayingAnimation` 0x006956B0) is not

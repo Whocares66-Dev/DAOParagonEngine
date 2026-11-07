@@ -36,7 +36,7 @@ impl Plugin for DoorsPlugin {
             (
                 placeable_patches
                     .after(crate::scripting::run_scripts)
-                    .before(crate::scripting::commands::carry_out),
+                    .before(crate::scripting::world_pass::update_creatures),
                 placeable_looks,
                 trap_counts.after(placeable_patches),
             ),

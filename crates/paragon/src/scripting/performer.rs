@@ -1152,7 +1152,8 @@ pub(super) fn idle_twitch(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &ClipSet)>,
+    pass: Res<super::world_pass::PassCreature>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &ClipSet)>,
 ) {
     let frame_ms = paragon_core::ai_slice::ms_of(time.delta_secs());
     let members = paragon_core::members_in_order(&world.0);
@@ -1161,13 +1162,35 @@ pub(super) fn idle_twitch(
         controlled: paragon_core::controlled(&world.0),
         mode: world.0.interface.game_mode,
     };
-    let ended = std::mem::take(&mut world.0.twitch_resets);
+    // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).
+    let ended = world.0.twitch_resets.contains(&pass.id);
+    let ambient = pass.ambient;
+    world.0.twitch_resets.retain(|o| *o != pass.id);
     let data = InstallData::new(&install.0, None);
-    for (object, mut performer, mut player, transitions) in &mut creatures {
+    let mut turn = creatures.iter_many_mut(&pass.entities);
+    while let Some(item) = turn.fetch_next() {
+        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        let Ok((object, mut performer, transitions)) = item else {
+            continue;
+        };
         // The update's `ObjectTimer` milliseconds (0x006BE58D): a creature sliced out of frames is given them at its turn.
         let elapsed_ms = world.0.update_ms(object.0, frame_ms) as i32;
-        // The pause played as row 1 runs at its speed + (rand % 90) / 100 - 0.45 (0x0069B478), drawn when it becomes the
-        // main clip.
+        let frame = paragon_core::idle_twitch::Frame {
+            elapsed_ms,
+            pause_main: transitions.main() == Some(performer.pause),
+            moving: performer.moving,
+            combat_trees: performer.clips.combat_trees(),
+            command_ended: ended,
+            ambient,
+        };
+        paragon_core::idle_twitch::update(&mut world.0, object.0, &party, &frame, &mut performer.twitch_ms, &data);
+    }
+}
+
+/// The pause played as row 1 runs at its speed + (rand % 90) / 100 - 0.45 (0x0069B478), drawn when it becomes the main
+/// clip: the animation's, every frame for every creature.
+pub(super) fn pause_speeds(mut creatures: Query<(&mut Performer, &mut AnimationPlayer, &ClipSet)>) {
+    for (mut performer, mut player, transitions) in &mut creatures {
         let pause_main = transitions.main() == Some(performer.pause);
         if pause_main && !performer.pause_speed_set {
             let speed = 1.0 + (performer.random() % 90) as f32 / 100.0 - 0.45;
@@ -1176,15 +1199,6 @@ pub(super) fn idle_twitch(
             }
         }
         performer.pause_speed_set = pause_main;
-        let frame = paragon_core::idle_twitch::Frame {
-            elapsed_ms,
-            pause_main,
-            moving: performer.moving,
-            combat_trees: performer.clips.combat_trees(),
-            command_ended: ended.contains(&object.0),
-        };
-        let _timed = (!world.0.update_skipped(object.0)).then(|| world.0.slice.time(object.0));
-        paragon_core::idle_twitch::update(&mut world.0, object.0, &party, &frame, &mut performer.twitch_ms, &data);
     }
 }
 
@@ -1688,11 +1702,17 @@ pub(super) fn place_early(
         &mut Transform,
         Option<&mut crate::world::level::Walker>,
     )>,
+    pass: Res<super::world_pass::PassCreature>,
 ) {
-    if world.0.placed.is_empty() {
+    if !world.0.placed.contains(&pass.id) {
         return;
     }
-    for (entity, object, mut at, walker) in &mut creatures {
+    let mut turn = creatures.iter_many_mut(&pass.entities);
+    while let Some(item) = turn.fetch_next() {
+        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        let Ok((entity, object, mut at, walker)) = item else {
+            continue;
+        };
         if !world.0.placed.contains(&object.0) {
             continue;
         }
@@ -1760,8 +1780,14 @@ pub(super) fn fetch_clips(
         &crate::world::level::ClipRest,
         &crate::world::level::ClipTree,
     )>,
+    pass: Res<super::world_pass::PassCreature>,
 ) {
-    for (object, mut performer, graph, rest, tree) in &mut creatures {
+    let mut turn = creatures.iter_many_mut(&pass.entities);
+    while let Some(item) = turn.fetch_next() {
+        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        let Ok((object, mut performer, graph, rest, tree)) = item else {
+            continue;
+        };
         if performer.animation.is_some() {
             continue;
         }
@@ -2179,6 +2205,12 @@ mod figure_tests {
         app.init_resource::<ScriptWorld>()
             .add_systems(Update, (stance, hang_weapons).chain());
         let (entity, id) = creature(&mut app);
+        // The stance is the creature's turn's (its step's head, world_pass.rs): its turn every frame here.
+        app.insert_resource(crate::scripting::world_pass::PassCreature {
+            id,
+            entities: vec![entity],
+            ambient: false,
+        });
         let drawn = draw(app.world_mut(), entity, true);
         app.update();
         hands(&mut app, id, true);

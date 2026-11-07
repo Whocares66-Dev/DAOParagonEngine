@@ -520,44 +520,37 @@ pub(crate) fn trigger(world: &mut World, perceiver: u32, other: u32) {
     send_appear(world, perceiver, other, vec![1, 1, 0, 0]);
 }
 
-/// One perception update for every creature in the world, active and alive, in the order of their
-/// ids. The engine updates each in its own `CCCreature::Update`, every frame while the game mode
-/// is explore or combat, never in another (read): the host calls this each frame, and it does
-/// nothing in another mode.
-///
-/// `sight` answers whether the first creature sees the second: the level's line of sight, eye to
-/// eye ([`EYE_HEIGHT`] above each position) with the rooms connected. It is asked only of hostile
-/// newcomers, as the engine asks it. Every newcomer is taken as in view of the perceiver's room
-/// (see [`perceive_with`]).
-pub fn perceive(world: &mut World, sight: &dyn Fn(&World, u32, u32) -> bool) {
+/// [`perceive_with`] with every newcomer taken as in view of the perceiver's room: `sight` answers whether the first
+/// creature sees the second, the level's line of sight, eye to eye ([`EYE_HEIGHT`] above each position) with the rooms
+/// connected, asked only of hostile newcomers, as the engine asks it.
+#[cfg(test)]
+pub(crate) fn perceive(world: &mut World, sight: &dyn Fn(&World, u32, u32) -> bool) {
     perceive_with(world, &|_, _, _| true, sight);
 }
 
-/// As [`perceive`], with the rooms' part of the engine's area query (0x00685B50, lib-agent-2's
-/// reading): `view` answers whether the second creature stands in a room the first's room sees
-/// (the first's .rml EnvRoomVisibilityList, and its own room); a perceiver in no room sees no one.
-/// It is asked of every newcomer, hostile or not. `sight`, asked of a hostile one only, is then
-/// the rest: in another room, the rooms connected through open or unregistered doors (the
-/// EnvRoomConnectivityList walk, 0x00687EC0, a door blocking while [`blocks_sight`]), and always
-/// the eye-to-eye ray (0x0067C530, z + 1.8, closed doors and collision placeables blocking,
-/// creatures not).
-pub fn perceive_with(
-    world: &mut World,
-    view: &dyn Fn(&World, u32, u32) -> bool,
-    sight: &dyn Fn(&World, u32, u32) -> bool,
-) {
-    // The milliseconds since the last update (the countdowns count in explore and combat only; a gap is one frame at most).
+/// What perception takes once a frame, before the creatures' updates (`World_Update` 0x0064B010): the candidates, every
+/// creature active and alive as the frame begins (the leaves of the trees just rebuilt), the milliseconds since the last
+/// frame perceived (the countdowns count in explore and combat only; a gap is one frame at most), and the party's tracking.
+#[derive(Clone, Debug)]
+pub struct PerceptionFrame {
+    candidates: Vec<u32>,
+    frame_ms: f32,
+    tracking: Survival,
+}
+
+/// The head of a frame's perception: the creature trees rebuilt before the creatures' updates and in every mode
+/// (World_Update's, [`rebuild_creature_trees`]), then, where the mode perceives (explore and combat alone,
+/// `GameMode::perceives`, 0x006B89B0), what each creature's [`perceive_one`] takes. `view` is as [`perceive_with`]'s.
+pub fn begin_perception(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool) -> Option<PerceptionFrame> {
     let frame_ms = ((world.now - world.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
     world.perceive_clock = world.now;
-    // The creature trees, before the creatures' updates and in every mode (World_Update's).
     rebuild_creature_trees(world, view);
-    // Perception runs where the mode's slot 19 says (explore and combat alone; `GameMode::perceives`, 0x006B89B0).
     if !world.interface.game_mode.perceives() {
-        return;
+        return None;
     }
     let tracking = survival(world);
-    // The candidates: every creature active and alive (the engine's area query, by sphere, is
-    // narrowed by area and distance in `update`).
+    // The candidates: every creature active and alive (the engine's area query, by sphere, is narrowed by area and
+    // distance in `update`).
     let mut candidates: Vec<u32> = world
         .ids()
         .into_iter()
@@ -568,18 +561,58 @@ pub fn perceive_with(
         })
         .collect();
     candidates.sort_unstable();
-    // The walk's leaves (the trees just rebuilt) are then the candidates. Each perceiver in its turn of the world pass
-    // (`World::update_order`), so what it queues (APPEAR, DISAPPEAR) is queued in the exe's order.
-    let trees = std::mem::take(&mut world.creature_trees);
-    let perceivers: Vec<u32> = world
-        .update_order()
-        .into_iter()
-        .filter(|id| candidates.binary_search(id).is_ok())
-        .collect();
-    for id in perceivers {
-        update(world, id, &candidates, &trees.0, (frame_ms, &tracking), view, sight);
+    Some(PerceptionFrame {
+        candidates,
+        frame_ms,
+        tracking,
+    })
+}
+
+/// One creature's perception at its turn in the world pass (`UpdatePerception` 0x006B89B0, from `CCCreature::Update`'s
+/// Combatant block): what it queues (APPEAR, DISAPPEAR) is queued in the exe's order, for the next frame's drain. `view`
+/// and `sight` are as [`perceive_with`]'s.
+pub fn perceive_one(
+    world: &mut World,
+    frame: &PerceptionFrame,
+    id: u32,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    sight: &dyn Fn(&World, u32, u32) -> bool,
+) {
+    if frame.candidates.binary_search(&id).is_err() {
+        return;
     }
+    let trees = std::mem::take(&mut world.creature_trees);
+    update(
+        world,
+        id,
+        &frame.candidates,
+        &trees.0,
+        (frame.frame_ms, &frame.tracking),
+        view,
+        sight,
+    );
     world.creature_trees = trees;
+}
+
+/// Every creature's perception in turn (the pass's order so far, then the rest by id), with the rooms' part of the
+/// engine's area query (0x00685B50): `view` answers whether the second creature stands in a room the first's room sees
+/// (the first's .rml EnvRoomVisibilityList, and its own room); a perceiver in no room sees no one. It is asked of every
+/// newcomer, hostile or not. `sight`, asked of a hostile one only, is then the rest: in another room, the rooms connected
+/// through open or unregistered doors (the EnvRoomConnectivityList walk, 0x00687EC0, a door blocking while
+/// [`blocks_sight`]), and always the eye-to-eye ray (0x0067C530, z + 1.8, closed doors and collision placeables blocking,
+/// creatures not). What a test of perception runs in place of the whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn perceive_with(
+    world: &mut World,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    sight: &dyn Fn(&World, u32, u32) -> bool,
+) {
+    let Some(frame) = begin_perception(world, view) else {
+        return;
+    };
+    for id in world.update_order() {
+        perceive_one(world, &frame, id, view, sight);
+    }
 }
 
 /// Whether a door (a placeable) blocks sight now (0x0074BCC0, lib-agent-2's reading): active, and
@@ -619,7 +652,6 @@ fn update(
     {
         return;
     }
-    let _timed = world.slice.time(perceiver);
     let (area, at) = (me.area, me.position);
     let range = match me.creature.perception_range {
         r if r > 0.0 => r,

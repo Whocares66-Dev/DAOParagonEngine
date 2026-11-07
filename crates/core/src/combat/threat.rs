@@ -24,52 +24,62 @@ const PROXIMITY_BONUS: f32 = 100.0;
 /// (`SetCreatureIsStatue`)) and is in combat (state non-zero), dead or alive (`UpdateThreatTable` 0x006AB620 asks only the
 /// combat state), each entry's stored threat becomes max(threat + ms * 0.001 * rate, 0) (entries at 0 stay), its
 /// proximity term becomes 100 * (60 - d) / 60 for the flat distance d to that enemy under 60 (0 otherwise, or if it
-/// is not a creature), and the table is sorted again by stored plus proximity, stably (see `sort_threat`). The creatures
-/// are taken in the world pass's order.
-pub fn decay_threat(f: &mut Functions<'_>, ms: f32) {
+/// is not a creature), and the table is sorted again by stored plus proximity, stably (see `sort_threat`). One creature,
+/// at its turn in the world pass: the others are where their updates this frame left them.
+pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     let rows = f.property_rows();
     let world = &mut *f.world;
-    for id in world.update_order() {
-        // Called at 0x006BE7EE in the statue block (0x006BE7A9 `CMP byte [ESI+0xC94], 0; JNZ`); `UpdateThreatTable`
-        // tests only `[[ESI+0xC60]] != 0`, the combat state, not the death.
-        if !crate::creature_update::updates_free(world, id) {
-            continue;
-        }
-        let _timed = world.slice.time(id);
-        let ms = world.update_ms(id, ms);
-        let Some(o) = world.get(id) else { continue };
-        if o.kind != ObjectType::Creature
-            || o.creature.threat.is_empty()
-            || o.state.get("combat_state").copied().unwrap_or(0) == 0
-        {
-            continue;
-        }
-        let rate = crate::world::properties::get(&rows, o, THREAT_DECREASE_RATE, TOTAL);
-        let at = o.position;
-        let near: Vec<f32> = o
-            .creature
-            .threat
-            .iter()
-            .map(|e| {
-                world
-                    .get(e.0)
-                    .filter(|x| x.kind == ObjectType::Creature)
-                    .map_or(0.0, |x| {
-                        let d = ((x.position[0] - at[0]).powi(2) + (x.position[1] - at[1]).powi(2)).sqrt();
-                        if d < PROXIMITY_RANGE {
-                            PROXIMITY_BONUS * (PROXIMITY_RANGE - d) / PROXIMITY_RANGE
-                        } else {
-                            0.0
-                        }
-                    })
-            })
-            .collect();
-        let Some(o) = world.get_mut(id) else { continue };
-        for (e, near) in o.creature.threat.iter_mut().zip(near) {
-            e.1 = (e.1 + ms * 0.001 * rate).max(0.0);
-            e.2 = near;
-        }
-        sort_threat(&mut o.creature.threat);
+    // Called at 0x006BE7EE in the statue block (0x006BE7A9 `CMP byte [ESI+0xC94], 0; JNZ`); `UpdateThreatTable`
+    // tests only `[[ESI+0xC60]] != 0`, the combat state, not the death.
+    if !crate::creature_update::updates_free(world, id) {
+        return;
+    }
+    let ms = world.update_ms(id, ms);
+    let Some(o) = world.get(id) else { return };
+    if o.kind != ObjectType::Creature
+        || o.creature.threat.is_empty()
+        || o.state.get("combat_state").copied().unwrap_or(0) == 0
+    {
+        return;
+    }
+    let rate = crate::world::properties::get(&rows, o, THREAT_DECREASE_RATE, TOTAL);
+    let at = o.position;
+    let near: Vec<f32> = o
+        .creature
+        .threat
+        .iter()
+        .map(|e| {
+            world
+                .get(e.0)
+                .filter(|x| x.kind == ObjectType::Creature)
+                .map_or(0.0, |x| {
+                    let (dx, dy) = (x.position[0] - at[0], x.position[1] - at[1]);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if d < PROXIMITY_RANGE {
+                        PROXIMITY_BONUS * (PROXIMITY_RANGE - d) / PROXIMITY_RANGE
+                    } else {
+                        0.0
+                    }
+                })
+        })
+        .collect();
+    // `UpdateThreatTable` (0x006AB620) hands 0x00741AC0 the update's seconds (`secs_of_ms`, 0x006AB6A3) times the rate,
+    // rounded to a float (0x006AB6BB-0x006AB6BF).
+    let by = crate::ai_slice::secs_of_ms(ms) * rate;
+    let Some(o) = world.get_mut(id) else { return };
+    for (e, near) in o.creature.threat.iter_mut().zip(near) {
+        e.1 = (e.1 + by).max(0.0);
+        e.2 = near;
+    }
+    sort_threat(&mut o.creature.threat);
+}
+
+/// Every creature's threat in the pass's order so far, then the rest by id: what a test of the threat runs in place of the
+/// whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn decay_threat(f: &mut Functions<'_>, ms: f32) {
+    for id in f.world.update_order() {
+        threat_update(f, id, ms);
     }
 }
 

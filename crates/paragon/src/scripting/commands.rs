@@ -38,9 +38,15 @@ pub(super) fn stance(
     )>,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
     install: Option<Res<crate::world::level::Install>>,
+    pass: Res<super::world_pass::PassCreature>,
 ) {
     let now = creature_clock(&world);
-    for (entity, object, mut performer, mut walker, mut player, mut transitions) in &mut creatures {
+    let mut turn = creatures.iter_many_mut(&pass.entities);
+    while let Some(item) = turn.fetch_next() {
+        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        let Ok((entity, object, mut performer, mut walker, mut player, mut transitions)) = item else {
+            continue;
+        };
         let weapons = weapons.of(entity);
         let Some(o) = world.0.get(object.0) else { continue };
         // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle, played
@@ -164,12 +170,12 @@ pub(crate) fn show_active(
     }
 }
 
-/// Each creature's current command carried out: finished when its last step is done (`World::complete`: a success
-/// ends at the next frame's step head, `paragon_core::end_finished_commands` from `run_scripts`, a failure at once),
-/// begun when there is one and nothing under way or finished.
+/// The parts of `carry_out` that are not the creature's update, for every creature each frame before the creatures' updates:
+/// a shot's arrows in flight (their own objects' update, `CProjectile` 0x007E9170), and the living's movement tick, the
+/// client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's `UpdateMovement` 0x006BB890), which
+/// `GameModeController::Update` (0x00641F90) runs before `World_Update`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn carry_out(
-    mut commands: Commands,
+pub(crate) fn carry_out_frame(
     time: Res<Time>,
     mut grid: Option<ResMut<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
@@ -204,9 +210,7 @@ pub(crate) fn carry_out(
     // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave` 0x006910D0's loop over
     // +0x2F4), before the creature's movement tick below counts it.
     let released = world.0.take_released_walkers();
-    for (_, object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion, gate, _) in
-        &mut creatures
-    {
+    for (_, object, mut performer, mut player, mut transitions, at, mut walker, _, gate, _) in &mut creatures {
         if released.contains(&object.0) {
             performer.blocked.release();
         }
@@ -260,6 +264,62 @@ pub(crate) fn carry_out(
             let pause = performer.pause;
             transitions.play(&mut player, pause, BLEND).repeat();
         }
+        let _ = at;
+    }
+    projectile_sounds.write_batch(shots);
+    arrows_seen.write_batch(arrows);
+}
+
+/// The current command of the creature whose turn it is in the world pass ([`super::world_pass::PassCreature`]) carried
+/// out: its update's command step (`CCObject::StepCommands` 0x0073D320, the last call of `CCCreature::Update`), after the
+/// step's head has ended a finished success (`paragon_core::end_finished_command`, in the turn); a failure ends at once.
+/// Begun when there is one and nothing under way or finished.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn carry_out(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut grid: Option<ResMut<crate::movement::walk::Grid>>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut creatures: Query<(
+        Entity,
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut ClipSet,
+        &mut Transform,
+        &mut crate::world::level::Walker,
+        Option<&mut crate::creature::root_motion::RootMotion>,
+        Option<&crate::creature::update_gate::UpdateGate>,
+        Option<&crate::world::level::ClipTree>,
+    )>,
+    mut trace_lines: ResMut<ScriptTrace>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
+    mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
+    pass: Res<super::world_pass::PassCreature>,
+) {
+    let now = creature_clock(&world);
+    // RequestPath lifts and puts back a mover's stamp in place (`route::request_path`): not a change the grid's other readers
+    // are told of, as the stamps' own sync's are not (`creature_stamps::sync`).
+    let mut grid = grid.as_mut().map(|g| g.bypass_change_detection());
+    let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
+    let mut shots = Vec::new();
+    let mut arrows = Vec::new();
+    let mut motions = Vec::new();
+    let mut turn = creatures.iter_many_mut(&pass.entities);
+    while let Some(item) = turn.fetch_next() {
+        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        let Ok((_, object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion, _, _)) = item
+        else {
+            continue;
+        };
+        // sf-creatures: the dead do nothing (their death is `die`'s).
+        if world.0.creature_dead(object.0) {
+            continue;
+        }
         // What follows is CCCreature::Update's (the movement tick above is UpdateMovement's, every frame with the frame's dt).
         // Not this frame's update of the creature (World_Update's time slice, 0x0064B010): its commands' step
         // (CCObject::StepCommands, the last call of CCCreature::Update 0x006BE4B0), and so a search's call of RequestPath,
@@ -267,7 +327,6 @@ pub(crate) fn carry_out(
         if world.0.update_skipped(object.0) {
             continue;
         }
-        let _timed = world.0.slice.time(object.0);
         let update_ms = world.0.update_ms(object.0, time.delta_secs() * 1000.0);
         // In a deathblow's Cast, or an effect's pose: nothing else is done until it ends.
         if performer.blow.is_some() || performer.pose.is_some() {

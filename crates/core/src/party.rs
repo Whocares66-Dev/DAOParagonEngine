@@ -423,9 +423,22 @@ pub fn update_ai_level(world: &mut World, o: u32) {
         return;
     }
     let level = chosen_ai_level(world, o);
-    if let Some(c) = world.get_mut(o) {
-        c.state.insert("ai_level", level);
+    store_ai_level(world, o, level);
+}
+
+/// The level stored (+0x2B0) and the AIMaster's lists changed at once, as `AIMaster::SetAILevel` (0x0064B400) changes them:
+/// `ClearAILevel` (0x0064B240) erases the object from the list of the level it held (`LevelList::Remove` 0x0064B210, the rest
+/// keeping their order and the list's cursor +0x10 where it is), and `LevelList::AddUnique` (0x0064B2B0) appends it to the new
+/// level's (`push_back`). So a turn that changes another object's level moves it in the pass under way: taken from a list
+/// the pass has yet to walk, or put at the end of one. -1 only erases. Nothing for the level already held.
+pub(crate) fn store_ai_level(world: &mut World, o: u32, level: i32) {
+    let Some(c) = world.get_mut(o) else { return };
+    let held = c.state.get("ai_level").copied().unwrap_or(-1);
+    if held == level {
+        return;
     }
+    c.state.insert("ai_level", level);
+    world.slice.move_level(o, held, level);
 }
 
 /// `UpdateAILevel` for every creature: an area load or a change of the controlled creature's area (the exe's show/hide
@@ -472,13 +485,13 @@ pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
     if level == -1 {
         // ClearAILevel 0x0064B240: 0x0064B24D `cmp esi, 4; ja` (the held level on one of the five lists).
         if (0..=4).contains(&held) {
-            c.state.insert("ai_level", -1);
+            store_ai_level(world, o, -1);
         }
         return;
     }
     // ForScript_SetAILevel 0x0064B480: 0x0064B4AF `cmp edx, 4; ja ret0` (unsigned) -> SetAILevel.
     if (0..=4).contains(&level) {
-        c.state.insert("ai_level", level);
+        store_ai_level(world, o, level);
     }
 }
 

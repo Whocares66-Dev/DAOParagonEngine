@@ -85,21 +85,6 @@ fn ring_fits(grid: Option<&crate::movement::walk::Grid>, p: [f32; 2], space: f32
     g.0.is_free_with(Vec2::from_array(p), space, true, false)
 }
 
-/// The walls of a melee ring as `CCCreature::RefreshMeleeRing` (0x006AC510) asks the walk grid for them: the whole ring clear
-/// (0x00A46FC0 with the ring's radius and flags 0 and 0) and a place's wedge clear (0x00A471E0, `WalkGrid::triangle_clear`).
-/// Open everywhere where the level has no walk grid (as `ring_fits`).
-pub(super) fn ring_walls_refresh(grid: Option<&crate::movement::walk::Grid>, f: &mut paragon_core::Functions<'_>) {
-    let ring_clear = |c: [f32; 2], r: f32| grid.is_none_or(|g| g.0.is_free_with(Vec2::from_array(c), r, false, false));
-    let wedge_clear = |t: [[f32; 2]; 3]| grid.is_none_or(|g| g.0.triangle_clear(t.map(Vec2::from_array)));
-    paragon_core::refresh_melee_bodies(
-        f,
-        &paragon_core::RingWalls {
-            ring_clear: &ring_clear,
-            wedge_clear: &wedge_clear,
-        },
-    );
-}
-
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot`): none where
 /// the ring has no room.
 pub(super) fn melee_place(
@@ -1266,8 +1251,3 @@ impl Body<'_> {
 
 /// The animation row of a creature's pause (anim_base row 1).
 const PAUSE_ROW: i32 = 1;
-
-/// CCCreature::Update's validation of the combat data's +4 (0x006BE7FF to 0x007C3490), once a frame.
-pub(super) fn validate_attack_targets(mut world: ResMut<ScriptWorld>) {
-    world.0.validate_attack_targets();
-}

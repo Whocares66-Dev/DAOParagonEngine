@@ -38,7 +38,7 @@ pub struct UpdateTimers {
     /// told so (+0xCE4).
     pub roam_ms: f32,
     pub roam_out: bool,
-    /// The AMBIENT_CONTINUE clock in milliseconds (+0xC84, [`ambient_update`]).
+    /// The AMBIENT_CONTINUE clock in milliseconds (+0xC84, [`ambient`]).
     pub ambient_ms: f32,
     /// The party byte (+0xC95, [`party_byte`]), as the statue block last made it.
     pub party_byte: bool,
@@ -52,6 +52,17 @@ pub(crate) fn updates(world: &World, id: u32) -> bool {
         .is_some_and(|o| o.kind == ObjectType::Creature && o.active)
         && crate::party::updated(world, id)
         && !world.update_skipped(id)
+}
+
+/// Whether an object's update runs at all this frame: a creature's as [`updates`] says; a placeable's, a trigger's or an area
+/// of effect's (`CCPlaceable::Update` 0x0074DA40, `CCTrigger::Update` 0x00798DB0, `CCAreaOfEffectObject::Update`
+/// 0x007E4AF0) when it is active (`World_Update` 0x0064B010 skips +0x2C5 clear) and the pass has taken it (or none is made).
+pub(crate) fn object_updates(world: &World, id: u32) -> bool {
+    match world.get(id) {
+        Some(o) if o.kind == ObjectType::Creature => updates(world, id),
+        Some(o) => o.active && !world.update_skipped(id),
+        None => false,
+    }
 }
 
 /// Whether the update gets into the `Combatant` (+0xBD4) = 0 block, where perception is.
@@ -99,62 +110,95 @@ pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
     }
 }
 
-/// The checks of the update that raise events, for the frame of `ms` milliseconds, each creature in the world pass's
-/// order ([`World::update_order`]).
-///
-/// The statue block first refreshes the party byte ([`party_byte`]). `CheckRoamDistance` (0x006A2D30, in the statue block):
-/// with a radius (+0xCE0) other than 0, its timer counts the frame; once past 2,000 ms the 3-D distance from the roam centre
-/// (+0xCD0) to the creature is compared with the radius, within it the flag clears, beyond it and with the flag clear
-/// ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before it counts the frame. The heartbeat
-/// (outside both blocks, 0x006BE889): with an interval (+0xC98) above 0, the frame's seconds are added to +0xC9C and, once
-/// strictly past the interval, HEARTBEAT2 (81) is queued with that sum as its float 0 and the sum reset to 0.
-pub fn raise_update_events(world: &mut World, ms: f32) {
-    for id in world.update_order() {
-        if !updates(world, id) {
-            continue;
+/// The head of the statue block for one creature, at its turn (`CCCreature::Update` 0x006BE4B0): the party byte refreshed
+/// ([`party_byte`]).
+pub(crate) fn statue_party_byte(world: &mut World, id: u32) {
+    // 0x006BE786 `CMP [ESI+0xBD4], 0; JNZ`, 0x006BE7A9 `CMP byte [ESI+0xC94], 0; JNZ`: the statue block, where
+    // 0x006BE7BC (the in-party attribute) `JNZ` or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set
+    // 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
+    if updates_free(world, id) {
+        refresh_party_byte(world, id);
+    }
+}
+
+/// `CheckRoamDistance` (0x006A2D30, in the statue block after the threat table and the approach timer) for one creature at
+/// its turn: with a radius (+0xCE0) other than 0, its timer counts the update's milliseconds; once past 2,000 ms the 3-D
+/// distance from the roam centre (+0xCD0) to the creature is compared with the radius, within it the flag clears, beyond it
+/// and with the flag clear ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before it counts the
+/// update. `ms` is the frame's, which a world with no pass gives.
+pub(crate) fn roam_check(world: &mut World, id: u32, ms: f32) {
+    if !updates_free(world, id) {
+        return;
+    }
+    // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
+    let ms = world.update_ms(id, ms);
+    let Some(o) = world.get_mut(id) else { return };
+    let (radius, centre, at) = (
+        o.roam_radius,
+        o.roam.as_ref().map_or([0.0; 3], |l: &Location| l.position),
+        o.position,
+    );
+    if radius == 0.0 {
+        return;
+    }
+    let t = &mut o.creature.timers;
+    let mut out = false;
+    if t.roam_ms > ROAM_CHECK_MS {
+        let d = centre
+            .iter()
+            .zip(at)
+            .map(|(c, a)| (c - a) * (c - a))
+            .sum::<f32>()
+            .sqrt();
+        if d <= radius {
+            t.roam_out = false;
+        } else if !t.roam_out {
+            out = true;
+            t.roam_out = true;
         }
-        let _timed = world.slice.time(id);
-        // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
-        let ms = world.update_ms(id, ms);
-        let free = updates_free(world, id);
-        // 0x006BE786 `CMP [ESI+0xBD4], 0; JNZ`, 0x006BE7A9 `CMP byte [ESI+0xC94], 0; JNZ`: the statue block, where
-        // 0x006BE7BC (the in-party attribute) `JNZ` or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set
-        // 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
-        if free {
-            refresh_party_byte(world, id);
-        }
-        let Some(o) = world.get_mut(id) else { continue };
-        let (radius, centre, at) = (
-            o.roam_radius,
-            o.roam.as_ref().map_or([0.0; 3], |l: &Location| l.position),
-            o.position,
-        );
-        let t = &mut o.creature.timers;
-        let mut events = Vec::new();
-        if free && radius != 0.0 {
-            if t.roam_ms > ROAM_CHECK_MS {
-                let d = (0..3).map(|i| (centre[i] - at[i]).powi(2)).sum::<f32>().sqrt();
-                if d <= radius {
-                    t.roam_out = false;
-                } else if !t.roam_out {
-                    events.push((ROAM_DIST_EXCEEDED, Vec::new()));
-                    t.roam_out = true;
-                }
-                t.roam_ms = 0.0;
-            }
-            t.roam_ms += ms;
-        }
-        if let Some(interval) = o.creature.heartbeat.filter(|i| *i > 0.0) {
-            let t = &mut o.creature.timers;
-            t.heartbeat_s += ms * 0.001;
-            if t.heartbeat_s > interval {
-                events.push((HEARTBEAT2, vec![t.heartbeat_s]));
-                t.heartbeat_s = 0.0;
-            }
-        }
-        for (kind, floats) in events {
-            raise(world, id, kind, floats);
-        }
+        t.roam_ms = 0.0;
+    }
+    t.roam_ms += ms;
+    if out {
+        raise(world, id, ROAM_DIST_EXCEEDED, Vec::new());
+    }
+}
+
+/// The heartbeat of one creature's update (outside both blocks, 0x006BE889): with an interval (+0xC98) above 0, the update's
+/// seconds are added to +0xC9C and, once strictly past the interval, HEARTBEAT2 (81) is queued with that sum as its float 0
+/// and the sum reset to 0.
+pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
+    if !updates(world, id) {
+        return;
+    }
+    let ms = world.update_ms(id, ms);
+    let Some(o) = world.get_mut(id) else { return };
+    let Some(interval) = o.creature.heartbeat.filter(|i| *i > 0.0) else {
+        return;
+    };
+    let t = &mut o.creature.timers;
+    // 0x006BE89C-0x006BE8AE: the update's seconds (`secs_of_ms`, 0x006BE5B8) added to +0xC9C, as floats.
+    t.heartbeat_s += crate::ai_slice::secs_of_ms(ms);
+    if t.heartbeat_s > interval {
+        let sum = t.heartbeat_s;
+        t.heartbeat_s = 0.0;
+        raise(world, id, HEARTBEAT2, vec![sum]);
+    }
+}
+
+/// The statue block's head and the heartbeat for every creature, in the pass's order so far (or by id with no pass): what a
+/// test of those two parts alone runs in place of the whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn raise_update_events(world: &mut World, ms: f32) {
+    let order = if world.slice.has_pass() {
+        world.slice.order().to_vec()
+    } else {
+        world.ids()
+    };
+    for id in order {
+        statue_party_byte(world, id);
+        roam_check(world, id, ms);
+        heartbeat(world, id, ms);
     }
 }
 
@@ -195,54 +239,51 @@ pub fn ambient_branch(world: &World, id: u32) -> bool {
             .is_some_and(|s| s & AMBIENT_ENABLED != 0)
 }
 
-/// The ambient branch of each creature's update (`CCCreature::Update` 0x006BE4B0, 0x006BE5A0-0x006BE6D7), in the world
-/// pass's order, after the frame's event drain: for a creature whose update runs and that takes the branch
-/// ([`ambient_branch`]), the update's milliseconds (`ObjectTimer` +8) are added to its clock (+0xC84); strictly past 3000 the
-/// clock is zeroed and, unless the state has RUNNING (0x40), the first member of the active party in its order within 50 m
-/// in x and y, strictly (`CCParty::FindMemberWithinRange2D` 0x00630120: any area, alive or dead), is looked for. With one,
-/// EVENT_TYPE_AMBIENT_CONTINUE (1026), creator and target the creature and object 0 that member, is run at once on the
-/// creature's script (`RunEventScript` 0x00698960). A creature that does not take the branch keeps its clock.
-pub fn ambient_update(
+/// The ambient branch of one creature's update (`CCCreature::Update` 0x006BE4B0, 0x006BE5A0-0x006BE6D7), at its turn: for a
+/// creature whose update runs and that takes the branch ([`ambient_branch`]), the update's milliseconds (`ObjectTimer` +8)
+/// are added to its clock (+0xC84); strictly past 3000 the clock is zeroed and, unless the state has RUNNING (0x40), the
+/// first member of the active party in its order within 50 m in x and y, strictly (`CCParty::FindMemberWithinRange2D`
+/// 0x00630120: any area, alive or dead), is looked for. With one, EVENT_TYPE_AMBIENT_CONTINUE (1026), creator and target the
+/// creature and object 0 that member, is run at once on the creature's script (`RunEventScript` 0x00698960), so the
+/// creatures after it in the pass see what it did. A creature that does not take the branch keeps its clock.
+pub fn ambient(
     world: &mut World,
     scripts: &mut dyn crate::vm::events::Scripts,
     data: Option<&dyn crate::world::game::Data>,
+    id: u32,
     frame_ms: f32,
-) -> crate::vm::events::Dispatched {
-    let mut done = crate::vm::events::Dispatched::default();
-    for id in world.update_order() {
-        // 0x006BE5C2 `JNZ 0x006BE6D7` (in the party: `CMP EAX, 0x1; SETZ BL` at 0x006BE55F); 0x006BE5EC `TEST CL, 0x1;
-        // SETG AL` ... `JZ 0x006BE6D7` (the state's ENABLED bit).
-        if !updates(world, id) || !ambient_branch(world, id) {
-            continue;
-        }
-        let _timed = world.slice.time(id);
-        let ms = world.update_ms(id, frame_ms);
-        let Some(o) = world.get_mut(id) else { continue };
-        let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
-        // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
-        // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
-        o.creature.timers.ambient_ms += ms;
-        if o.creature.timers.ambient_ms <= AMBIENT_PERIOD_MS {
-            continue;
-        }
-        o.creature.timers.ambient_ms = 0.0;
-        if state & AMBIENT_RUNNING != 0 {
-            continue;
-        }
-        let at = o.position;
-        // 0x006BE65F `CALL CCParty::FindMemberWithinRange2D`, 0x006BE664 `TEST AL, AL; JZ` (none near: nothing); the event
-        // 0x402 at 0x006BE69B, creator +0x24 and target +0x28 the creature, object 0 the member (0x006BE6B8), run by
-        // `CCObject::RunEventScript` at 0x006BE6CB.
-        let Some(member) = member_within_range_2d(world, at, AMBIENT_RANGE_SQUARED) else {
-            continue;
-        };
-        let mut event = EventData::new(AMBIENT_CONTINUE);
-        event.target = id;
-        event.creator = id;
-        event.objects = vec![member];
-        crate::vm::events::run_event_now(world, scripts, data, &mut done, id, event);
+    done: &mut crate::vm::events::Dispatched,
+) {
+    // 0x006BE5C2 `JNZ 0x006BE6D7` (in the party: `CMP EAX, 0x1; SETZ BL` at 0x006BE55F); 0x006BE5EC `TEST CL, 0x1;
+    // SETG AL` ... `JZ 0x006BE6D7` (the state's ENABLED bit).
+    if !updates(world, id) || !ambient_branch(world, id) {
+        return;
     }
-    done
+    let ms = world.update_ms(id, frame_ms);
+    let Some(o) = world.get_mut(id) else { return };
+    let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
+    // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
+    // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
+    o.creature.timers.ambient_ms += ms;
+    if o.creature.timers.ambient_ms <= AMBIENT_PERIOD_MS {
+        return;
+    }
+    o.creature.timers.ambient_ms = 0.0;
+    if state & AMBIENT_RUNNING != 0 {
+        return;
+    }
+    let at = o.position;
+    // 0x006BE65F `CALL CCParty::FindMemberWithinRange2D`, 0x006BE664 `TEST AL, AL; JZ` (none near: nothing); the event
+    // 0x402 at 0x006BE69B, creator +0x24 and target +0x28 the creature, object 0 the member (0x006BE6B8), run by
+    // `CCObject::RunEventScript` at 0x006BE6CB.
+    let Some(member) = member_within_range_2d(world, at, AMBIENT_RANGE_SQUARED) else {
+        return;
+    };
+    let mut event = EventData::new(AMBIENT_CONTINUE);
+    event.target = id;
+    event.creator = id;
+    event.objects = vec![member];
+    crate::vm::events::run_event_now(world, scripts, data, done, id, event);
 }
 
 /// The input groups a creature's effects switch on while it is the controlled one (`CCCreature::RefreshInputEffectGroups`
@@ -494,7 +535,8 @@ mod tests {
         w.get_mut(c).unwrap().script = "amb".into();
         let tick = |w: &mut World| {
             let mut asked = Asked::default();
-            ambient_update(w, &mut asked, None, 1000.0);
+            let mut done = crate::vm::events::Dispatched::default();
+            ambient(w, &mut asked, None, c, 1000.0, &mut done);
             asked.0
         };
         for _ in 0..5 {
@@ -564,9 +606,12 @@ mod tests {
         for c in [hero, stranger, m] {
             w.get_mut(c).unwrap().creature.heartbeat = Some(0.5);
         }
-        crate::ai_slice::begin_frame(&mut w, 16.0, false);
-        crate::ai_slice::begin_frame(&mut w, 1000.0, false);
-        raise_update_events(&mut w, 1000.0);
+        crate::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        crate::ai_slice::run_pass(&mut w, 1000.0, false, &mut |w, id| {
+            statue_party_byte(w, id);
+            roam_check(w, id, 1000.0);
+            heartbeat(w, id, 1000.0);
+        });
         let from: Vec<u32> = w.take_due_events_for_test().iter().map(|e| e.creator).collect();
         assert_eq!(from, [hero, m, stranger]);
     }

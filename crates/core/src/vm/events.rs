@@ -248,27 +248,41 @@ fn dispatch_within(
 /// the object's script inside the end (0x00743DD0: `RunEventScript` 0x00698960 where the end's +0x4C is 1), so what the
 /// handler queues is started by the same step (StartNextCommand 0x0073C7D0 follows the end, 0x0073D38B; here the host's
 /// runner, later in the frame). Objects of no step (inactive, a held update) keep theirs (`World::take_finished`).
-/// The objects are taken in the world pass's order (`World::update_order`: World_Update's levels 4 to 0). With no `scripts` (a
-/// host without them, a test) the COMMAND_COMPLETE is left on the queue for the next dispatch.
-pub fn end_finished_commands(
+/// One object's head, at its turn in the world pass (World_Update's levels 4 to 0): the objects after it in the pass see
+/// what its COMMAND_COMPLETE did. With no `scripts` (a host without them, a test) the COMMAND_COMPLETE is left on the queue
+/// for the next dispatch.
+pub fn end_finished_command(
+    world: &mut World,
+    scripts: Option<&mut (dyn Scripts + '_)>,
+    data: Option<&dyn crate::world::game::Data>,
+    id: u32,
+    done: &mut Dispatched,
+) {
+    let Some(command) = world.take_finished(id) else {
+        return;
+    };
+    world.command_ended(id, &command, crate::commands::SUCCESSFUL, true);
+    if let Some(scripts) = scripts
+        && let Some(complete) = world.take_last_queued(id, crate::commands::COMMAND_COMPLETE)
+    {
+        deliver(world, scripts, data, done, id, complete);
+    } else {
+        // No handler to wait for (a host without scripts, a test).
+        world.finish_ends(id);
+    }
+}
+
+/// [`end_finished_command`] for every object in the pass's order so far, then the rest by id: what a test runs in place of
+/// the whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn end_finished_commands(
     world: &mut World,
     mut scripts: Option<&mut dyn Scripts>,
     data: Option<&dyn crate::world::game::Data>,
 ) -> Dispatched {
     let mut done = Dispatched::default();
     for id in world.update_order() {
-        let Some(command) = world.take_finished(id) else {
-            continue;
-        };
-        world.command_ended(id, &command, crate::commands::SUCCESSFUL, true);
-        if let Some(scripts) = scripts.as_deref_mut()
-            && let Some(complete) = world.take_last_queued(id, crate::commands::COMMAND_COMPLETE)
-        {
-            deliver(world, scripts, data, &mut done, id, complete);
-        } else {
-            // No handler to wait for (a host without scripts, a test).
-            world.finish_ends(id);
-        }
+        end_finished_command(world, scripts.as_deref_mut(), data, id, &mut done);
     }
     done
 }

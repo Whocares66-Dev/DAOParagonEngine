@@ -18,7 +18,7 @@
 //! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 
 use super::approach::{Approach, Cx, Ranged, Walk, ranged_goal, walk};
-use super::attack::{aim_wait_failure, approach_timeout, melee_place, ring_walls_refresh, shot_sight};
+use super::attack::{aim_wait_failure, approach_timeout, melee_place, shot_sight};
 use super::install_data::InstallData;
 use super::move_update::reach_asked;
 use super::performer::effects::ability_impacts_of;
@@ -292,7 +292,7 @@ enum CastPhase {
     /// insert; DAOLib 5996ac5 dev/COMBAT.md:35) is delivered at that drain. So a CastAnim 0 use's impact (sub-action 8,
     /// 0x007A7440; dev/ABILITIES.md) runs while the use is still current, and an ExecuteEffect its script queues
     /// (Overwhelm's grab) clears it (-2) before it can end. The world holds the command as finished (`World::complete`,
-    /// `World::finished`), and its step's head ends it (`paragon_core::end_finished_commands`, from `run_scripts` after
+    /// `World::finished`), and its step's head ends it (`paragon_core::end_finished_command`, at its turn in the world pass after
     /// the frame's drain), as every command's end is; the use waits here for that end, with the cast-end clip still to
     /// hand back to the pause (`Abilities::ended`'s `until`).
     /// Inferred: the creature's next step is taken as the next frame. The AIMaster's time slice (DAOLib
@@ -1511,9 +1511,11 @@ fn destination(world: &World, target: u32, point: Vec3, seen: Vec3) -> Vec3 {
     ))
 }
 
-/// Each creature's use-ability command carried out (S5: abilities), and each projectile flown.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(super) fn use_abilities(
+/// The parts of `use_abilities` that are not a creature's update, each frame before the creatures' updates: the melee
+/// rings' sweep (Paragon's catch of the releases its own command ends miss) and the projectiles' flight, their own objects'
+/// update (0x007E9170).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn abilities_frame(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut grid: Option<ResMut<crate::movement::walk::Grid>>,
@@ -1523,20 +1525,6 @@ pub(super) fn use_abilities(
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut trace_lines: ResMut<ScriptTrace>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut casters: Query<(
-        Entity,
-        &ScriptObject,
-        &Transform,
-        &mut crate::world::level::Walker,
-        Option<&mut Performer>,
-        Option<&mut AnimationPlayer>,
-        Option<&mut ClipSet>,
-        Option<&Casting>,
-        Option<&ChildOf>,
-        Option<&crate::world::level::ClipTree>,
-    )>,
     mut projectiles: Query<
         (
             Entity,
@@ -1546,23 +1534,13 @@ pub(super) fn use_abilities(
         ),
         Without<ScriptObject>,
     >,
-    (children, hooks, names, globals, roots): (
-        Query<&Children>,
-        Query<&crate::creature::model_parts::CrustHook>,
-        Query<&Name>,
-        Query<&GlobalTransform>,
-        Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
-    ),
     mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
 ) {
-    let to_level = roots
-        .single()
-        .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
     let now = creature_clock(&world);
     let mut abilities = Abilities {
         ground: ground.as_deref(),
         now,
-        ms: time.delta_secs() * 1000.0,
+        ms: time.delta_secs() * paragon_core::ai_slice::MS_PER_SECOND,
         // An approach's RequestPath lifts and puts back its mover's stamp in place, unannounced (`route::request_path`).
         grid: grid.as_mut().map(|g| g.bypass_change_detection()),
         world: &mut world,
@@ -1581,9 +1559,6 @@ pub(super) fn use_abilities(
     paragon_core::fly_projectiles(&mut abilities.world.0, Some(&data), &mut |a, b, m| {
         ground.and_then(|g| g.arrow_ray(a, b, m))
     });
-    let grid = abilities.grid.take();
-    abilities.with(|f| ring_walls_refresh(grid.as_deref(), f));
-    abilities.grid = grid;
     // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
     for (entity, mut p, mut at, drawn_as_model) in &mut projectiles {
         if let Some(health) = p.struck {
@@ -1667,14 +1642,73 @@ pub(super) fn use_abilities(
             }
         }
     }
-    for (entity, object, at, mut walker, performer, player, transitions, casting, parent, tree) in &mut casters {
+}
+
+/// Each creature's use-ability command carried out (S5: abilities), and each projectile flown.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn use_abilities(
+    time: Res<Time>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    mut grid: Option<ResMut<crate::movement::walk::Grid>>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut trace_lines: ResMut<ScriptTrace>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut casters: Query<(
+        Entity,
+        &ScriptObject,
+        &Transform,
+        &mut crate::world::level::Walker,
+        Option<&mut Performer>,
+        Option<&mut AnimationPlayer>,
+        Option<&mut ClipSet>,
+        Option<&Casting>,
+        Option<&ChildOf>,
+        Option<&crate::world::level::ClipTree>,
+    )>,
+    (children, hooks, names, globals, roots): (
+        Query<&Children>,
+        Query<&crate::creature::model_parts::CrustHook>,
+        Query<&Name>,
+        Query<&GlobalTransform>,
+        Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
+    ),
+    mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
+    pass: Res<super::world_pass::PassCreature>,
+) {
+    let to_level = roots
+        .single()
+        .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
+    let now = creature_clock(&world);
+    let mut abilities = Abilities {
+        ground: ground.as_deref(),
+        now,
+        ms: time.delta_secs() * paragon_core::ai_slice::MS_PER_SECOND,
+        // An approach's RequestPath lifts and puts back its mover's stamp in place, unannounced (`route::request_path`).
+        grid: grid.as_mut().map(|g| g.bypass_change_detection()),
+        world: &mut world,
+        install: &install.0,
+        cache: &mut cache,
+        talks: talks.as_deref(),
+        trace: &mut trace_lines,
+        log: std::env::var_os("PARAGON_SCRIPT_TRACE").is_some(),
+    };
+    let mut turn = casters.iter_many_mut(&pass.entities);
+    while let Some(item) = turn.fetch_next() {
+        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        let Ok((entity, object, at, mut walker, performer, player, transitions, casting, parent, tree)) = item else {
+            continue;
+        };
         let object = object.0;
         // An ability's use is a command of the creature's step: it waits for the creature's turn in the time slice
         // (World_Update 0x0064B010) as well as for a held world.
         if abilities.world.0.update_skipped(object) {
             continue;
         }
-        let _timed = abilities.world.0.slice.time(object);
         let state = match casting {
             Some(c) => *c,
             None => {
@@ -2040,7 +2074,7 @@ mod cast_end_tests {
         let state = frame(&mut world, &install, caster, state).expect("still waiting");
         assert!(world.0.finished(caster));
         assert!(due(&mut world.0).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
-        // The next step's head ends it (`end_finished_commands`, from `run_scripts`), then the runner lets it go.
+        // The next step's head ends it (`end_finished_command`, at its turn in the world pass), then the runner lets it go.
         world.0.advance_step();
         assert!(world.0.get(caster).unwrap().current.is_none());
         assert!(frame(&mut world, &install, caster, state).is_none());

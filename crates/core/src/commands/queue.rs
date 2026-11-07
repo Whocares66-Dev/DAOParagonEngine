@@ -191,10 +191,13 @@ impl World {
     }
 
     /// The next step with no scripts to run (a test, a host without them): `World::step` moved on and the finished
-    /// commands ended (`events::end_finished_commands`), their COMMAND_COMPLETEs left queued.
+    /// commands ended (`events::end_finished_command`), their COMMAND_COMPLETEs left queued.
     pub fn advance_step(&mut self) {
         self.step += 1;
-        crate::vm::events::end_finished_commands(self, None, None);
+        let mut done = crate::vm::events::Dispatched::default();
+        for id in self.update_order() {
+            crate::vm::events::end_finished_command(self, None, None, id, &mut done);
+        }
     }
 
     /// Whether the object's current command has all its sub-actions done (`complete` with COMMAND_SUCCESSFUL, or a start
@@ -354,30 +357,34 @@ impl World {
     }
 
     /// The combat record's method (`CCCombatData::ClearTargetIfGone` 0x007C3490, called from `CCCreature::Update` at
-    /// 0x006BE7FF, in the statue block; it writes [this+4] = -1 at 0x007C34B2): a target that is gone or dead
-    /// (`ForScript_IsDead` == 1) is put back to none, for each creature whose update gets into that block this frame
-    /// (`creature_update::updates_free`: a statue, a non-combatant or a creature whose update does not run keeps its
-    /// target), in the world pass's order.
-    pub fn validate_attack_targets(&mut self) {
-        let stale: Vec<u32> = self
-            .update_order()
-            .into_iter()
-            // Called at 0x006BE805, in the statue block (0x006BE786 and 0x006BE7A9 `JNZ` past it).
-            .filter(|&id| crate::creature_update::updates_free(self, id))
-            .filter(|&id| {
-                self.get(id)
-                    .and_then(|o| {
-                        o.creature
-                            .attack_target
-                            .filter(|_| o.kind == crate::world::ObjectType::Creature)
-                    })
-                    .is_some_and(|t| self.get(t).is_none() || self.is_dead(t))
+    /// 0x006BE7FF, in the statue block; it writes [this+4] = -1 at 0x007C34B2) for one creature at its turn: a target that
+    /// is gone or dead (`ForScript_IsDead` == 1) is put back to none, where the creature's update gets into that block this
+    /// frame (`creature_update::updates_free`: a statue, a non-combatant or a creature whose update does not run keeps its
+    /// target). A target killed by an earlier creature's update this frame is cleared at this one's.
+    pub fn clear_target_if_gone(&mut self, id: u32) {
+        // Called at 0x006BE805, in the statue block (0x006BE786 and 0x006BE7A9 `JNZ` past it).
+        if !crate::creature_update::updates_free(self, id) {
+            return;
+        }
+        let gone = self
+            .get(id)
+            .and_then(|o| {
+                o.creature
+                    .attack_target
+                    .filter(|_| o.kind == crate::world::ObjectType::Creature)
             })
-            .collect();
-        for id in stale {
-            if let Some(o) = self.get_mut(id) {
-                o.creature.attack_target = None;
-            }
+            .is_some_and(|t| self.get(t).is_none() || self.is_dead(t));
+        if gone && let Some(o) = self.get_mut(id) {
+            o.creature.attack_target = None;
+        }
+    }
+
+    /// [`World::clear_target_if_gone`] for every creature in the pass's order so far, then the rest by id: what a test runs in
+    /// place of the whole loop ([`crate::world_update`]).
+    #[cfg(test)]
+    pub(crate) fn validate_attack_targets(&mut self) {
+        for id in self.update_order() {
+            self.clear_target_if_gone(id);
         }
     }
 
@@ -392,7 +399,7 @@ impl World {
     /// lib-agent-2):
     /// - COMMAND_SUCCESSFUL (1), the last sub-action done and off the list: nothing ends now. The command stays current
     ///   (`finished`) until the head of the object's next step ends it with `ClearCurrentCommand(1, 1, 1, 0)`
-    ///   (`events::end_finished_commands`), after that frame's events (World_Update 0x0064B010 runs AIMaster::Update
+    ///   (`events::end_finished_command`), after that frame's events (World_Update 0x0064B010 runs AIMaster::Update
     ///   0x0064AF00 before the objects' updates); a clear before then (ClearAllCommands, RemoveCommand, a command queued
     ///   in front with a clear) ends it with COMMAND_FAILED_COMMAND_CLEARED instead. RunCurrentCommand has one caller
     ///   (0x0073D3AC) and never clears the command itself.

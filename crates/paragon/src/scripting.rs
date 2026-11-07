@@ -24,26 +24,25 @@ pub(crate) mod performer;
 pub(crate) mod plots;
 pub(crate) mod route;
 pub(crate) mod scene_model;
+pub(crate) mod world_pass;
 // The remote control's paragon/use_item and paragon/levelup call these (the interface will too).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub mod spending;
 
-use abilities::use_abilities;
+use abilities::{abilities_frame, use_abilities};
 use ambient::hero_at_camera;
-use attack::validate_attack_targets;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use chargen::new_game;
-use commands::{carry_out, show_active, stance, test_move};
+use commands::{carry_out, carry_out_frame, show_active, stance, test_move};
 use death::{death_hooks, die, fade_corpses};
 use install_data::InstallData;
-use paragon_core::GameMode;
 use paragon_core::World;
 use performer::effects::effect_poses;
 use performer::{
     PlayRow, additive_animations, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade, fetch_clips,
-    hang_weapons, idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early, places_to_world, play_rows,
-    scene_fades, start_rows, trace_clips,
+    hang_weapons, idle_twitch, lod_bands, mark_named_nodes, move_weapons, pause_speeds, place_early, places_to_world,
+    play_rows, scene_fades, start_rows, trace_clips,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -414,13 +413,11 @@ impl Plugin for ScriptPlugin {
                     client_options,
                     hero_at_camera,
                     run_scripts,
-                    // `ClearTargetIfGone` (0x007C3490) is in the creatures' updates, before their commands' step.
-                    validate_attack_targets,
-                    place_early,
-                    use_abilities,
-                    conjuring_to_world,
-                    fetch_clips,
-                    carry_out,
+                    // What is not a creature's update: the shots' and projectiles' flight, the blocked tick (slot 0x160).
+                    carry_out_frame,
+                    abilities_frame,
+                    // Each creature's update whole in turn (World_Update 0x0064B010, world_pass.rs).
+                    world_pass::update_creatures,
                     evade,
                     effect_poses,
                     appear_clips,
@@ -449,7 +446,29 @@ impl Plugin for ScriptPlugin {
             // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30
             // at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the state turns would
             // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's approach, #375).
-            .add_systems(Update, stance.after(run_scripts).before(use_abilities))
+            // A creature's turn: the twitch at its place (the ambient branch's or the statue block's), the host's part of
+            // the statue block (the party's update, movement/follow.rs), and its command step, each acting on the creature
+            // whose turn it is. Its combat trees switch before its step begins (`SetCombatState`'s enter calls
+            // `SetCombatTrees` 0x006A7F30 at once, 0x006ABA40): a move that begins in the frame the state turns would
+            // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's
+            // approach, #375).
+            .add_schedule(world_pass::schedule(world_pass::CreatureTwitch))
+            .add_schedule(world_pass::schedule(world_pass::CreatureStatue))
+            .add_schedule(world_pass::schedule(world_pass::CreatureStep))
+            .add_systems(world_pass::CreatureTwitch, idle_twitch)
+            .add_systems(
+                world_pass::CreatureStep,
+                (
+                    stance,
+                    place_early,
+                    use_abilities,
+                    conjuring_to_world,
+                    fetch_clips,
+                    carry_out,
+                    performer::effects::begin_effect_command,
+                )
+                    .chain(),
+            )
             .add_systems(
                 Update,
                 (
@@ -457,8 +476,8 @@ impl Plugin for ScriptPlugin {
                     new_game,
                     module_update,
                     show_active,
-                    // `UpdateIdleTwitch` (0x006AB6E0) is the creature update's, after the time slice is chosen.
-                    idle_twitch.after(run_scripts),
+                    // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
+                    pause_speeds.after(world_pass::update_creatures),
                     move_weapons,
                     hang_weapons.after(move_weapons),
                     additive_animations,
@@ -680,25 +699,30 @@ pub(crate) fn exit_area(
 /// Files on each creature whether its cast is in its conjure, for IsConjuring (0x00659CC0): the cast is the host's
 /// (`Casting`), the script world answers the command.
 fn conjuring_to_world(
-    casts: Query<(&ScriptObject, &abilities::Casting)>,
+    pass: Res<world_pass::PassCreature>,
+    casts: Query<&abilities::Casting>,
     mut world: ResMut<ScriptWorld>,
     mut filed: Local<HashSet<u32>>,
 ) {
-    let now: HashSet<u32> = casts
+    // The creature's own cast changes only in its own step (`use_abilities`, just before): its flag is filed then.
+    let now = pass
+        .entities
         .iter()
-        .filter(|(_, c)| c.conjuring().is_some())
-        .map(|(s, _)| s.0)
-        .collect();
-    for o in filed.difference(&now) {
-        paragon_core::set_conjuring(&mut world.0, *o, false);
+        .any(|e| casts.get(*e).is_ok_and(|c| c.conjuring().is_some()));
+    if now != filed.contains(&pass.id) {
+        paragon_core::set_conjuring(&mut world.0, pass.id, now);
+        if now {
+            filed.insert(pass.id);
+        } else {
+            filed.remove(&pass.id);
+        }
     }
-    for o in now.difference(&filed) {
-        paragon_core::set_conjuring(&mut world.0, *o, true);
-    }
-    *filed = now;
 }
 
-/// The world's clock to the game's (held in a cutscene: `World::tick`), and every event due delivered.
+/// The world's clock to the game's (held in a cutscene: `World::tick`), every event due delivered within the drain's budget,
+/// and the client pass's parts that are not an object's own update: the cooldowns and the shown corpses. The objects' updates
+/// follow, each whole in turn
+/// ([`world_pass::update_creatures`]).
 pub(crate) fn run_scripts(
     time: Res<Time>,
     mut clock: ResMut<Time<Virtual>>,
@@ -708,8 +732,6 @@ pub(crate) fn run_scripts(
     mut cache: ResMut<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
-    mut door_kinds: Local<HashMap<(i32, i32), Option<bool>>>,
 ) {
     world.0.tick(time.elapsed_secs_f64());
     // Dialogue mode unpauses the game and pauses it again as it ends if it was paused (GameModeDialog::Enter 0x0068FE40,
@@ -741,114 +763,31 @@ pub(crate) fn run_scripts(
     let data = InstallData::new(&install.0, talks.as_deref());
     // AIMaster::Update's drain (0x0064AE30): within its time budget, the rest left for the next frame.
     let done = paragon_core::dispatch_budgeted(&mut world.0, &mut scripts, Some(&data));
-    // World_Update's time slice (0x0064B010): which creatures' updates run this frame, and the time each is given. Everything
-    // of CCCreature::Update below (perception, threat, regeneration, the heartbeat, corpse decay, the commands' step, the
-    // abilities and the ambient check) waits for the creature's turn; what is not in its update (the walkers' following of
-    // a path, the animation, the root motion) runs every frame.
-    let loading = world.0.interface.game_mode == GameMode::Loading;
-    // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as charged against the budgets.
-    static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let profile = *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some());
-    if profile {
-        world.0.slice.set_profiling(true);
-    }
-    paragon_core::ai_slice::begin_frame(&mut world.0, time.delta_secs() * 1000.0, loading);
-    if let Some(report) = world.0.slice.report() {
-        log_slice(report, time.elapsed_secs());
-    }
-    // The creatures' updates, phase by phase, each in the pass's order (`World::update_order`). First the ambient branch
-    // (0x006BE5A0): its AMBIENT_CONTINUE run at once.
-    let ambient = paragon_core::ambient_update(
-        &mut world.0,
-        &mut scripts,
-        Some(&data),
-        paragon_core::ai_slice::ms_of(time.delta_secs()),
-    );
-    // The events are drained first, then the creatures are updated (World_Update 0x0064B010: `AIMaster::Update`, the creature tree, then each
-    // active object's update, perception among them), so a creature made last frame has had its spawn event (the autoscale
-    // script: its Level) before its first perception, and what perception raises is delivered by the next frame's drain.
-    // Perception, each frame while exploring or fighting, over the places places_to_world mirrored
-    // last frame: what each creature perceives, APPEAR and DISAPPEAR queued for the next frame's dispatch.
-    // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision (ground.rs),
-    // asked only of a hostile newcomer, after the room test (the perceiver's room sees the newcomer's, ground.rs
-    // `views`, asked of every newcomer); both clear where the level has no collision. A fight can start
-    // later than with a sight always clear, behind a wall or a closed door: the AI's Nearest* uses
-    // the perceived set, which is as the engine's. Not in dialogue mode (4): perception stops for
-    // all while a conversation plays.
-    // A hostile newcomer in another room must also pass the room walk (0x00687EC0, at 0x006B88C8) through the doors
-    // registered in the hero's area, before the ray (#213: a sentinel behind a closed door was perceived, and the party
-    // tried and failed to reach it for ever).
-    if world.0.interface.game_mode != GameMode::Dialog {
-        match &ground {
-            Some(ground) => {
-                let hero_area = world.0.get(world.0.hero()).map(|h| h.area);
-                let doors: Vec<crate::world::rooms::Door> = world
-                    .0
-                    .ids()
-                    .into_iter()
-                    .filter_map(|id| world.0.get(id))
-                    .filter(|o| o.kind == paragon_core::ObjectType::Placeable && Some(o.area) == hero_area)
-                    .filter_map(|o| crate::world::rooms::door_of(o, &install.0, &mut door_kinds))
-                    .collect();
-                let blocked = |a: i32, b: i32| crate::world::rooms::pair_blocked(&doors, a, b);
-                paragon_core::perceive_with(&mut world.0, &|w, a, b| ground.views(w, a, b), &|w, a, b| {
-                    ground.walks(w, a, b, &blocked) && ground.sees(w, a, b)
-                })
-            }
-            None => paragon_core::perceive(&mut world.0, &|_, _, _| true),
-        }
-    } else {
-        // World_Update's rebuild of the creature trees is not the perception's: it runs in every mode (0x0064B05F).
-        match &ground {
-            Some(ground) => paragon_core::rebuild_creature_trees(&mut world.0, &|w, a, b| ground.views(w, a, b)),
-            None => paragon_core::rebuild_creature_trees(&mut world.0, &|_, _, _| true),
-        }
-    }
-    for line in done.log.into_iter().chain(ambient.log) {
+    for line in &done.log {
         info!("script: {line}");
     }
     // An inactive creature's effects do not age: their ends move on with the clock.
     paragon_core::hold_inactive_effects(&mut world.0, time.delta_secs());
-    // The temporary effects whose time is up, each with its REMOVE_EFFECT, and the deaths left to
-    // the default (no death animation is played yet): the host's to ask for each frame.
     let mut functions = paragon_core::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
-    // The deaths it finishes are DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
-    let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.creature).collect();
-    paragon_core::expire_effects(&mut functions);
-    // The areas of effect's update: their first heartbeat and their end (paragon_core's aoe.rs; the creatures' own
-    // crossings are interact.rs's).
-    paragon_core::update_areas_of_effect(&mut functions, (time.delta_secs() * 1000.0) as u32);
-    let finished: Vec<u32> = dying
-        .into_iter()
-        .filter(|d| !functions.world.dying.iter().any(|x| x.creature == *d))
-        .collect();
-    // Health and mana or stamina regenerating, as the engine's creature update does.
-    paragon_core::regenerate(&mut functions, time.delta_secs());
-    // The threat decay and proximity term (0x00741AC0, from CCCreature::Update).
-    paragon_core::decay_threat(&mut functions, time.delta_secs() * 1000.0);
-    // The update's own events: the roam check (0x006A2D30) and the heartbeat (0x006BE889).
-    paragon_core::raise_update_events(functions.world, time.delta_secs() * 1000.0);
-    // The dead creatures' decay (decay.rs): the fade is `creature.decay.fade`; the end destroys the creature.
-    paragon_core::decay_corpses(&mut functions, time.delta_secs());
+    // The client pass's parts (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160): the cooldowns' tick (`TickCooldowns`
+    // 0x0071CA70) and the shown corpses' decay (0x006BD58C).
+    paragon_core::tick_cooldowns(functions.world, time.delta_secs());
+    paragon_core::decay_corpses_shown(&mut functions, time.delta_secs());
     for line in functions.log.drain(..) {
         info!("script: {line}");
     }
-    for creature in finished {
-        let script = world.0.get(creature).map(|o| o.script.clone()).unwrap_or_default();
-        trace.push(format!("{:.2} s: event 4 to {creature}: {script}", world.0.now));
-    }
-    // The heads of the objects' steps, at the end of their updates' world part (`CCObject::StepCommands` 0x0073D320 is
-    // CCCreature::Update's last call, 0x006BE958, after the effects' ageing and the regeneration): each command whose
-    // sub-actions a past frame finished ends in success, its COMMAND_COMPLETE run at once, unless the drain above
-    // cleared it. The runners below (`use_abilities`, `carry_out`, `effect_poses`) then start and run what is next.
-    let heads = paragon_core::end_finished_commands(&mut world.0, Some(&mut scripts), Some(&data));
-    for line in heads.log {
-        info!("script: {line}");
-    }
-    for (name, target, kind, result) in done.ran.into_iter().chain(ambient.ran).chain(heads.ran) {
-        let now = world.0.now;
+    trace_ran(&mut trace, world.0.now, done.ran);
+}
+
+/// The scripts a dispatch ran, traced (PARAGON_SCRIPT_TRACE's lines) and their failures logged.
+pub(crate) fn trace_ran(
+    trace: &mut ScriptTrace,
+    now: f64,
+    ran: Vec<(String, u32, i32, Result<(), paragon_core::Error>)>,
+) {
+    for (name, target, kind, result) in ran {
         match result {
             Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),
             Err(e) => {
@@ -860,13 +799,13 @@ pub(crate) fn run_scripts(
 }
 
 /// One pass of the time slice as PARAGON_SLICE_PROFILE logs it (target `slice`): a line per level that lists anybody (how
-/// many it reached of how many, the microseconds charged against the budget left it), then a line per listed creature (its
-/// charge, its last update's measured cost, and the named parts of that update: the route search and its grid copy).
-fn log_slice(report: &paragon_core::ai_slice::FrameReport, at: f32) {
+/// many it reached of how many, the microseconds its creatures took against the budget left it), then a line per listed
+/// creature (what its update took, and the named parts of that update: the route search and its grid copy).
+pub(crate) fn log_slice(report: &paragon_core::ai_slice::FrameReport, at: f32) {
     for (level, l) in report.levels.iter().enumerate().rev().filter(|(_, l)| l.listed > 0) {
         info!(
             target: "slice",
-            "{at:.3} s level {level}: reached {}/{}, charged {} us of {} (table {})",
+            "{at:.3} s level {level}: reached {}/{}, took {} us of {} (table {})",
             l.reached,
             l.listed,
             l.charged_us,
@@ -878,7 +817,7 @@ fn log_slice(report: &paragon_core::ai_slice::FrameReport, at: f32) {
         let parts: Vec<String> = c.parts.iter().map(|(p, us)| format!("{p} {us} us")).collect();
         info!(
             target: "slice",
-            "{at:.3} s level {} object {}: {} charge {} us{}{}",
+            "{at:.3} s level {} object {}: {} took {} us{}{}",
             c.level,
             c.id,
             if c.reached { "ran," } else { "skipped," },

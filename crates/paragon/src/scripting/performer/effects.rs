@@ -183,12 +183,9 @@ pub(in crate::scripting) fn effect_poses(
         &mut creatures
     {
         bodied.insert(object.0);
-        // The update's own 32 for a standing effect, the death's hold on a living body, and a 32 in front begun
-        // (`start_execute_effect`, with the playing animation's row, `GetPlayingAnimation` 0x006956B0).
-        let playing = performer.current_row(transitions.main());
-        if start_execute_effect(&mut world.0, object.0, &data, playing) {
-            trace_lines.push(format!("{now:.2} s: object {} begins command 32", object.0));
-        }
+        // The update's own 32 for a standing effect and the death's hold are the creature's update's
+        // (`paragon_core::pending_effect`, in the world pass), and a 32 in front is begun by its step
+        // ([`begin_effect_command`]).
         let executing = executing_effect(&world.0, object.0);
         if performer.pose.is_none() && !asked.contains(&object.0) && !executing {
             continue;
@@ -460,7 +457,7 @@ pub(in crate::scripting) fn effect_poses(
         }
         // Sub-action 51 answers 1 with no effect left to show and its end clip played (0x007AB5D8-0x007AB7F0: no type
         // shown, or 0x007A5E80's step out, or a loop's end crossfaded at once); the command, with no sub-action left, ends
-        // in success at the next step (StepCommands' head, `end_finished_commands`).
+        // in success at the next step (StepCommands' head, `end_finished_command`).
         if performer.pose.is_none() {
             performer.borrowed = None;
             performer.borrowed_clips.clear();
@@ -469,7 +466,9 @@ pub(in crate::scripting) fn effect_poses(
             end_execute_effect(&mut world.0, object.0, now, &mut trace_lines);
         }
     }
-    // A creature with no body to pose shows nothing: its 32 ends once no effect is left to show.
+    // A creature with no body to pose shows nothing: its 32 ends once no effect is left to show. An object that is no
+    // creature begins its 32 in its own update, which is not the creatures' pass (every object kind's slot 87 runs
+    // `StepCommands`: `World::take_finished`).
     let bodiless: Vec<u32> = world
         .0
         .ids()
@@ -477,7 +476,11 @@ pub(in crate::scripting) fn effect_poses(
         .filter(|&o| !bodied.contains(&o) && !world.0.creature_dead(o))
         .collect();
     for o in bodiless {
-        if start_execute_effect(&mut world.0, o, &data, None) {
+        let creature = world
+            .0
+            .get(o)
+            .is_some_and(|x| x.kind == paragon_core::ObjectType::Creature);
+        if !creature && paragon_core::begin_execute_effect(&mut world.0, o) {
             trace_lines.push(format!("{now:.2} s: object {o} begins command 32"));
         }
         if executing_effect(&world.0, o) && !shows_an_effect(&world.0, o, &data) {
@@ -487,7 +490,20 @@ pub(in crate::scripting) fn effect_poses(
 }
 
 pub(in crate::scripting) use paragon_core::execute_effect_subaction;
-use paragon_core::{shows_an_effect, start_execute_effect};
+use paragon_core::shows_an_effect;
+
+/// The step's start of a 32 for the creature whose turn it is (`CCObject::StepCommands` 0x0073D320 beginning the next
+/// command), where `carry_out` has not begun it.
+pub(in crate::scripting) fn begin_effect_command(
+    mut world: ResMut<ScriptWorld>,
+    pass: Res<crate::scripting::world_pass::PassCreature>,
+    mut trace_lines: ResMut<ScriptTrace>,
+) {
+    if paragon_core::begin_execute_effect(&mut world.0, pass.id) {
+        let now = creature_clock(&world);
+        trace_lines.push(format!("{now:.2} s: object {} begins command 32", pass.id));
+    }
+}
 
 /// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
 /// (`paragon_core::end_execute_effect`; `Commands::ExecuteEffectEnd` 0x00747250).

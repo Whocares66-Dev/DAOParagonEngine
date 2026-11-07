@@ -19,8 +19,7 @@ pub(crate) const ENTER: i32 = 8;
 pub(crate) const EXIT: i32 = 9;
 pub(crate) const HEARTBEAT: i32 = 74;
 
-/// script.ldf's `EFFECT_DURATION_TYPE_TEMPORARY` and `_PERMANENT`.
-const TEMPORARY: i32 = 2;
+/// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT` (the timed one is `crate::effects::DURATION_TEMPORARY`).
 const PERMANENT: i32 = 3;
 
 /// An area of effect's own values, by the exe's offsets (aoe.md "Layout"; its save 0x007E4C70 writes them).
@@ -595,8 +594,9 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
     inside
 }
 
-/// The areas of effect's update, each frame the host moves the clock on by `elapsed_ms`, for each not held
-/// (`World::update_held`), in id order:
+/// One area of effect's update at its turn in the world pass (`CCAreaOfEffectObject::Update` 0x007E4AF0, slot 0x15C, run by
+/// `World_Update` 0x0064B010 in AI level 0, where its constructor puts it: `AIMaster::SetAILevel(this, 0)` at 0x007E6085), not
+/// held (`World::update_held`):
 /// - its destroy event when due (DestroyObject's, its effect's end's, or its own end's below), as the destroy events of
 ///   other objects come in `World::destroy_due` ([`Functions::area_of_effect_destroy_event`]);
 /// - one still without an owner (+0x118 -1, as a load leaves it) held by an effect of an object or area is attached to
@@ -609,59 +609,61 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
 ///   does ([`Functions::carry_attached`]);
 /// - `CCAreaOfEffectObject::Update` (vfunction88, 0x007E4AF0): its first update runs AOE_HEARTBEAT (74) at once on its
 ///   script (creator +0x4AC, object 0 itself, int 0 its ability; later heartbeats are its scripts' `DelayEvent`); a
-///   TEMPORARY one counts its milliseconds down by the frame's and, when the frame's are as many or more, destroys
-///   itself (slot 103, `DestroyObject(0)`). Its re-placing at its owner after a load (+0x4C4) is not modelled, as no
+///   one of duration type 2 (+0x4BC == 2, `EFFECT_DURATION_TYPE_TEMPORARY`) counts its milliseconds (+0x4B8) down by its `ObjectTimer` +8, the milliseconds since its
+///   own last update (`ObjectTimer::Update` 0x006FA1D0, read after the heartbeat), and, when those are as many or more,
+///   destroys itself (slot 103, `DestroyObject(0)`); then its `StepCommands` (the host's step head). Its re-placing at its owner after a load (+0x4C4) is not modelled, as no
 ///   area of effect is saved (#322). It does no scan.
-pub fn update_areas_of_effect(functions: &mut Functions<'_>, elapsed_ms: u32) {
-    let mut aoes: Vec<u32> = functions
-        .world
-        .ids()
-        .into_iter()
-        .filter(|&id| functions.world.get(id).is_some_and(|o| o.aoe.is_some()))
-        .collect();
-    aoes.sort_unstable();
+pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: f32) {
+    if functions.world.update_held(aoe) || functions.world.get(aoe).is_none_or(|o| o.aoe.is_none()) {
+        return;
+    }
     let now = functions.world.now;
-    for aoe in aoes {
-        if functions.world.update_held(aoe) {
-            continue;
+    // The update's `ObjectTimer` +8 (whole milliseconds: `ObjectTimer::Update` 0x006FA1D0).
+    let elapsed_ms = functions.world.update_ms(aoe, frame_ms) as u32;
+    if functions
+        .world
+        .get(aoe)
+        .is_some_and(|o| o.destroy_at.is_some_and(|t| t <= now))
+    {
+        functions.area_of_effect_destroy_event(aoe);
+    }
+    functions.attach_loaded(aoe);
+    functions.place_at_owner(aoe);
+    let Some(o) = functions.world.get_mut(aoe) else {
+        return;
+    };
+    let Some(a) = o.aoe.as_mut() else { return };
+    if std::mem::take(&mut a.heartbeat_pending) {
+        let mut e = EventData::new(HEARTBEAT);
+        e.creator = a.creator;
+        e.objects = vec![aoe];
+        e.ints = vec![a.ability];
+        if let Err(error) = functions.run_on_object(aoe, e) {
+            functions
+                .log
+                .push(format!("area of effect {aoe}: event {HEARTBEAT}: {error}"));
         }
-        if functions
-            .world
-            .get(aoe)
-            .is_some_and(|o| o.destroy_at.is_some_and(|t| t <= now))
-        {
-            functions.area_of_effect_destroy_event(aoe);
-        }
-        functions.attach_loaded(aoe);
-        functions.place_at_owner(aoe);
-        let Some(o) = functions.world.get_mut(aoe) else {
-            continue;
-        };
-        let Some(a) = o.aoe.as_mut() else { continue };
-        if std::mem::take(&mut a.heartbeat_pending) {
-            let mut e = EventData::new(HEARTBEAT);
-            e.creator = a.creator;
-            e.objects = vec![aoe];
-            e.ints = vec![a.ability];
-            if let Err(error) = functions.run_on_object(aoe, e) {
-                functions
-                    .log
-                    .push(format!("area of effect {aoe}: event {HEARTBEAT}: {error}"));
+    }
+    let Some(o) = functions.world.get_mut(aoe) else {
+        return;
+    };
+    let Some(a) = o.aoe.as_mut() else { return };
+    if a.duration_type == crate::effects::DURATION_TEMPORARY {
+        if a.duration_ms <= elapsed_ms {
+            if o.destroy_at.is_none() {
+                o.destroy_at = Some(now);
             }
+        } else {
+            a.duration_ms -= elapsed_ms;
         }
-        let Some(o) = functions.world.get_mut(aoe) else {
-            continue;
-        };
-        let Some(a) = o.aoe.as_mut() else { continue };
-        if a.duration_type == TEMPORARY {
-            if a.duration_ms <= elapsed_ms {
-                if o.destroy_at.is_none() {
-                    o.destroy_at = Some(now);
-                }
-            } else {
-                a.duration_ms -= elapsed_ms;
-            }
-        }
+    }
+}
+
+/// Every area of effect's update by id: what a test of them runs in place of the whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn update_areas_of_effect(functions: &mut Functions<'_>, elapsed_ms: u32) {
+    for aoe in functions.world.ids() {
+        update_area_of_effect(functions, aoe, elapsed_ms as f32);
     }
 }
 

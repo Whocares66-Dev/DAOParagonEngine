@@ -46,19 +46,21 @@ pub struct FollowPlugin;
 
 impl Plugin for FollowPlugin {
     fn build(&self, app: &mut App) {
-        // The follow is the controlled creature's update's (paragon_core::party_follow): after the frame's time slice is
-        // chosen (run_scripts' `ai_slice::begin_frame`), before the commands it gives are carried out.
+        // The follow is the controlled creature's update's (paragon_core::party_follow): run at its turn in the world pass
+        // (`CreatureStatue`, the host's part of its statue block), before the commands it gives are carried out. What a
+        // conversation's end asks of the party is the frame's, before the creatures' updates.
         app.add_systems(
             Update,
             (
                 party_keys,
                 mark_controlled,
-                follow_party
+                party_after_talk
                     .after(crate::scripting::run_scripts)
-                    .before(crate::scripting::commands::carry_out),
+                    .before(crate::scripting::world_pass::update_creatures),
             )
                 .chain(),
-        );
+        )
+        .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
     }
 }
 
@@ -177,19 +179,39 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::M
     })
 }
 
+/// What a conversation's end asks of the party (`paragon_core::party_after_conversation`), the frame it ends.
+fn party_after_talk(
+    grid: Option<Res<crate::movement::walk::Grid>>,
+    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    mut world: ResMut<ScriptWorld>,
+    mut talking: Local<bool>,
+) {
+    let ground = |spot: [f32; 3], toward: [f32; 3]| free_toward(&grid.as_ref()?.0, spot, toward);
+    let ground: paragon_core::Ground = &ground;
+    let playing = dialogue.is_playing();
+    if *talking && !playing {
+        paragon_core::party_after_conversation(&mut world.0, Some(ground));
+    }
+    *talking = playing;
+}
+
+/// The party's update (`CCParty::Update` 0x00630F60), run by the controlled creature's at its turn in the world pass, with
+/// the walkers as they stand then.
 #[allow(clippy::too_many_arguments)]
 fn follow_party(
     time: Res<Time>,
     grid: Option<Res<crate::movement::walk::Grid>>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut world: ResMut<ScriptWorld>,
+    pass: Res<crate::scripting::world_pass::PassCreature>,
     walkers: Query<(&ScriptObject, &Transform, &Walker, &GlobalTransform)>,
     camera: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    mut talking: Local<bool>,
 ) {
+    if pass.id != paragon_core::controlled(&world.0) {
+        return;
+    }
     // `IsObjectOnScreen` (0x007C4D20), for the catch-up: INFERRED (#169), the creature's chest point inside the game camera's
     // view (the engine's own test of its bounds is not read).
     let view = camera.iter().find(|(c, _)| c.is_active);
@@ -214,11 +236,6 @@ fn follow_party(
     }
     let ground = |spot: [f32; 3], toward: [f32; 3]| free_toward(&grid.as_ref()?.0, spot, toward);
     let ground: paragon_core::Ground = &ground;
-    let playing = dialogue.is_playing();
-    if *talking && !playing {
-        paragon_core::party_after_conversation(&mut world.0, Some(ground));
-    }
-    *talking = playing;
     let seconds = time.delta_secs();
     crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
         paragon_core::party_follow(f, seconds, Some(ground));

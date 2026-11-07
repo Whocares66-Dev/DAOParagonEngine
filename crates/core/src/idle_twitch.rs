@@ -105,8 +105,10 @@ pub fn queued_commands(combat_trees: bool, mode: GameMode, pick: u32) -> Vec<Com
 
 /// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, whether its pause is its
 /// main clip (the base animation row 1), whether it is moving (a mover, kept apart from "the pause is the base animation" as its
-/// locomotion is not the clip set's main clip), whether its combat trees are on, and whether a command of it ended since the last
-/// pass (`World::twitch_resets`).
+/// locomotion is not the clip set's main clip), whether its combat trees are on, whether a command of it ended since the last
+/// pass (`World::twitch_resets`), and the update's ambient flag (`[ESP+0x17]`, read once at the update's ambient branch,
+/// [`crate::world_update::ambient_part`]): the call it is is the ambient branch's (0x006BE6D2) where it is set, the statue
+/// block's (0x006BE884) where it is clear.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub elapsed_ms: i32,
@@ -114,6 +116,7 @@ pub struct Frame {
     pub moving: bool,
     pub combat_trees: bool,
     pub command_ended: bool,
+    pub ambient: bool,
 }
 
 /// The party and the controlled creature, and the game mode, which every creature's pass reads.
@@ -162,8 +165,7 @@ pub fn update(
     // statue bytes) and, for a creature not in it, the statue block (0x006BE87B `CMP byte [ESP+0x17], 0; JNZ`, the ambient
     // flag, then 0x006BE884 `CALL UpdateIdleTwitch`).
     let runs = crate::creature_update::updates(world, object)
-        && (crate::creature_update::ambient_branch(world, object)
-            || crate::creature_update::updates_free(world, object));
+        && (frame.ambient || crate::creature_update::updates_free(world, object));
     let idle = frame.pause_main
         && !frame.moving
         && !world.creature_dead(object)

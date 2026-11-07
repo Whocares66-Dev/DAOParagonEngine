@@ -173,8 +173,9 @@ fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
 /// - the client update (slot 0x160, 0x006BD58C) for a creature on `ClientAIMaster`'s list, with its throttled time
 ///   ([`crate::world::World::client_secs`]): a shown creature decays there, a conversation's participant included.
 ///
-/// An object off the list and not updated (a pooled creature inactive in its pool, faded out) does not decay at all.
-pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
+/// An object off the list and not updated (a pooled creature inactive in its pool, faded out) does not decay at all. This is
+/// the client pass's half, once a frame before the creatures' updates: every creature on the list with its client time.
+pub fn decay_corpses_shown(f: &mut Functions<'_>, seconds: f32) {
     // An object destroyed (a corpse's end, an area let go) leaves the engine's list with its destructor: ids of objects
     // that are gone must not count toward the limit, or every corpse made after an area change is cut to delay 0 at once
     // (a sync-dying ogre of the tower's top was destroyed before its DEATH, which lights the beacon).
@@ -189,64 +190,85 @@ pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
     f.world.decay.pending.retain(|p| !stale.contains(p));
     let ids: Vec<u32> = f
         .world
-        .update_order()
+        .ids()
         .into_iter()
         .filter(|&i| f.world.get(i).is_some_and(|o| o.kind == ObjectType::Creature))
         .collect();
     for id in ids {
-        let hidden = f.world.get(id).is_some_and(|o| !o.scene.shown());
-        let updated = crate::creature_update::updates(f.world, id);
-        // The update's half: a hidden creature, its own update time (`ObjectTimer` +8), all the frames since its last update
-        // (0x006BE771 `CMP byte [ESI+0x1AC], 0; JNZ`, then 0x006BE781 `CALL UpdateCorpseDecay` with `[ESP+0x1C]`, the ms).
-        let from_update = (hidden && updated).then(|| f.world.update_secs(id, seconds));
-        let from_client = f.world.client_secs(id, seconds);
-        if from_update.is_none() && from_client.is_none() {
-            continue;
+        if let Some(seconds) = f.world.client_secs(id, seconds) {
+            decay_by(f, id, seconds);
         }
-        let _timed = from_update.is_some().then(|| f.world.slice.time(id));
-        let seconds = from_update.unwrap_or(0.0) + from_client.unwrap_or(0.0);
-        // `UpdateCorpseDecay`'s first test is `IsDead` (slot 0x1D0, 0x006A3660).
-        if !f.world.creature_dead(id) {
-            // Revived (the health handler sets +0xC88 to 0): the decay starts again.
-            if let Some(o) = f.world.get_mut(id) {
-                o.creature.decay = CorpseDecay::default();
-            }
-            f.world.decay.pending.retain(|&p| p != id);
-            continue;
+    }
+}
+
+/// The update's half of the corpses' decay for one creature at its turn (0x006BE771 `CMP byte [ESI+0x1AC], 0; JNZ`, then
+/// 0x006BE781 `CALL UpdateCorpseDecay` with `[ESP+0x1C]`, the ms): a hidden creature, its own update time (`ObjectTimer`
+/// +8), all the frames since its last update.
+pub fn decay_corpse_hidden(f: &mut Functions<'_>, id: u32, seconds: f32) {
+    let hidden = f
+        .world
+        .get(id)
+        .is_some_and(|o| o.kind == ObjectType::Creature && !o.scene.shown());
+    if hidden && crate::creature_update::updates(f.world, id) {
+        let seconds = f.world.update_secs(id, seconds);
+        decay_by(f, id, seconds);
+    }
+}
+
+/// Both halves for every creature, the shown ones' client time and the hidden ones' update time: what a test of the decay
+/// runs in place of the client pass and the whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
+    let order = f.world.update_order();
+    decay_corpses_shown(f, seconds);
+    for id in order {
+        decay_corpse_hidden(f, id, seconds);
+    }
+}
+
+/// `UpdateCorpseDecay` (0x006BC670) for one creature, `seconds` after its last.
+fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
+    // `UpdateCorpseDecay`'s first test is `IsDead` (slot 0x1D0, 0x006A3660).
+    if !f.world.creature_dead(id) {
+        // Revived (the health handler sets +0xC88 to 0): the decay starts again.
+        if let Some(o) = f.world.get_mut(id) {
+            o.creature.decay = CorpseDecay::default();
         }
-        if !decayable(f, id) {
-            continue;
+        f.world.decay.pending.retain(|&p| p != id);
+        return;
+    }
+    if !decayable(f, id) {
+        return;
+    }
+    if f.world.decay.pending.len() > f.world.decay.limit {
+        set_decay_delay(f.world, id, 0.0);
+    }
+    let total = f.world.decay.total_ms;
+    let Some(o) = f.world.get_mut(id) else { return };
+    o.creature.decay.dead_ms += f64::from(seconds) * 1000.0;
+    let (dead, stepped) = (o.creature.decay.dead_ms, o.creature.decay.stepped);
+    if dead >= total {
+        o.creature.decay.fade = Some(0.0);
+        f.world.decay.pending.retain(|&p| p != id);
+        if !stepped {
+            step(f, id, true);
         }
-        if f.world.decay.pending.len() > f.world.decay.limit {
-            set_decay_delay(f.world, id, 0.0);
+        // The end of `UpdateCorpseDecay` (0x006BC670): a pooled creature is deactivated (slot 0x140(0), `SetActive`), which
+        // makes it available again for `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
+        if f.world.get(id).is_some_and(|o| o.creature.pool.is_some()) {
+            f.world.set_active(id, false);
         }
-        let total = f.world.decay.total_ms;
-        let Some(o) = f.world.get_mut(id) else { continue };
-        o.creature.decay.dead_ms += f64::from(seconds) * 1000.0;
-        let (dead, stepped) = (o.creature.decay.dead_ms, o.creature.decay.stepped);
-        if dead >= total {
-            o.creature.decay.fade = Some(0.0);
-            f.world.decay.pending.retain(|&p| p != id);
-            if !stepped {
-                step(f, id, true);
-            }
-            // The end of `UpdateCorpseDecay` (0x006BC670): a pooled creature is deactivated (slot 0x140(0), `SetActive`), which
-            // makes it available again for `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
-            if f.world.get(id).is_some_and(|o| o.creature.pool.is_some()) {
-                f.world.set_active(id, false);
-            }
-            continue;
+        return;
+    }
+    let left = total - dead;
+    if left < FADE_MS {
+        o.creature.decay.fade = Some((left / FADE_MS) as f32);
+        f.world.decay.pending.retain(|&p| p != id);
+        if left <= STEP_LEFT_MS && !stepped {
+            step(f, id, false);
         }
-        let left = total - dead;
-        if left < FADE_MS {
-            o.creature.decay.fade = Some((left / FADE_MS) as f32);
-            f.world.decay.pending.retain(|&p| p != id);
-            if left <= STEP_LEFT_MS && !stepped {
-                step(f, id, false);
-            }
-        } else if !f.world.decay.pending.contains(&id) {
-            f.world.decay.pending.push(id);
-        }
+    } else if !f.world.decay.pending.contains(&id) {
+        f.world.decay.pending.push(id);
     }
 }
 

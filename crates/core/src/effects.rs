@@ -279,69 +279,90 @@ pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i3
     });
 }
 
-/// Each holder's update of its effects (`SEffectsHolder::UpdateEffects` 0x007A1800 running `EffectsManager::Update`
-/// 0x007A1500), in the world pass's order ([`crate::world::World::update_order`]). `Update` walks the list with `AgeEffect`
-/// (0x007A0B10) through `ForEachMatchingEffect` (0x0079F5D0) and takes off, silently (`EffectList::RemoveEffect`, no
-/// REMOVE_EFFECT), each effect it answers 1 for: one listed invalid (`+0x48 == 1`: refused by its apply or by its script), and
-/// an INSTANT one once started (`+0x28 == 1` with +0x50 set), which its first age starts. One of duration type 2 whose time is up
-/// ends with its REMOVE_EFFECT (`EndEffect` 0x007A0A90), by the world's clock (`World::now`). Then each creature dying is
-/// brought down to health 0 ([`Functions::drop_dying_health`]), and each death whose step is out is finished
-/// ([`finish_death`]). The host calls this each frame, after moving the clock on; nothing else ages effects.
+/// One holder's update of its effects at its turn in the world pass (`SEffectsHolder::UpdateEffects` 0x007A1800 running
+/// `EffectsManager::Update` 0x007A1500, from `CCCreature::Update` 0x006BE4B0 or `CCPlaceable::Update` 0x0074DA40, through
+/// the holder +0x70's slot +0x10). `Update` walks the list with `AgeEffect` (0x007A0B10) through `ForEachMatchingEffect`
+/// (0x0079F5D0) and takes off, silently (`EffectList::RemoveEffect`, no REMOVE_EFFECT), each effect it answers 1 for: one
+/// listed invalid (`+0x48 == 1`: refused by its apply or by its script), and an INSTANT one once started (`+0x28 == 1` with
+/// +0x50 set), which its first age starts. One of duration type 2 whose time is up ends with its REMOVE_EFFECT (`EndEffect`
+/// 0x007A0A90), by the world's clock (`World::now`). Then, for a creature dying, its death ([`advance_death`]).
 ///
-/// A creature's effects age in its own update alone (`CCCreature::Update` 0x006BE4B0, `AgeEffect` adding the update's
-/// `ObjectTimer` milliseconds): one the update does not reach this frame (sliced out, at level -1, inactive, a conversation's
-/// participant) keeps its effects, listed invalid and instant ones too, and its next update ends every one whose time has
-/// passed meanwhile, as the elapsed time it is given is all the time since its last. Its death's step and DEATH are its
-/// ExecuteEffect's (sub-action 51, 0x007AAC10, run by that same update), so a creature not updated (frozen by a
-/// conversation, `World::is_frozen`) gets its DEATH at its first update after.
+/// A holder's effects age in its own update alone (`AgeEffect` adding the update's `ObjectTimer` milliseconds): one the
+/// update does not reach this frame (sliced out, at level -1, inactive, a conversation's participant) keeps its effects,
+/// listed invalid and instant ones too, and its next update ends every one whose time has passed meanwhile, as the elapsed
+/// time it is given is all the time since its last. A creature's death's step and DEATH are its ExecuteEffect's (sub-action
+/// 51, 0x007AAC10, run by that same update), so a creature not updated (frozen by a conversation, `World::is_frozen`) gets
+/// its DEATH at its first update after.
 ///
 /// An effect's first age starts it (+0x50 = 1, 0x007A0B71) unless its visual is not yet started (`IsVisualUnstarted`
 /// 0x0079F330: the handle +0x74 found in the VfxManager and the visual's +0x444 still 0); an INSTANT effect waits so for
 /// its visual before it is dropped. The host starts a visual on the frame it is asked (`World::instant_visuals`), so its
 /// first age finds it started.
-pub fn expire_effects(functions: &mut Functions<'_>) {
-    let now = functions.world.now;
-    let mut due = Vec::new();
-    for holder in functions.world.update_order() {
-        let world = &*functions.world;
-        let creature = world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature);
-        let ages = if creature {
-            crate::creature_update::updates(world, holder)
-        } else {
-            !world.update_held(holder)
-        };
-        if !ages {
-            continue;
-        }
-        if let Some(o) = functions.world.get_mut(holder) {
-            o.effects.retain(|e| !e.invalid && e.duration_type != DURATION_INSTANT);
-            due.extend(
-                o.effects
-                    .iter()
-                    .filter(|e| e.ends.is_some_and(|t| t <= now))
-                    .map(|e| (holder, e.id)),
-            );
-        }
+pub fn age_effects(functions: &mut Functions<'_>, holder: u32) {
+    if !crate::creature_update::object_updates(functions.world, holder) {
+        return;
     }
-    for (holder, id) in due {
+    age_listed(functions, holder);
+    if functions
+        .world
+        .get(holder)
+        .is_some_and(|o| o.kind == ObjectType::Creature)
+    {
+        advance_death(functions, holder);
+    }
+}
+
+/// `EffectsManager::Update`'s walk of one holder's list: the invalid and the started instant ones dropped, the timed ones
+/// whose time is up ended.
+fn age_listed(functions: &mut Functions<'_>, holder: u32) {
+    let now = functions.world.now;
+    let Some(o) = functions.world.get_mut(holder) else {
+        return;
+    };
+    o.effects.retain(|e| !e.invalid && e.duration_type != DURATION_INSTANT);
+    let due: Vec<i32> = o
+        .effects
+        .iter()
+        .filter(|e| e.ends.is_some_and(|t| t <= now))
+        .map(|e| e.id)
+        .collect();
+    for id in due {
         functions.remove_effect(holder, id);
     }
-    // The death commands' writes of the health come before a death's end.
-    let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.creature).collect();
-    for creature in dying {
-        if !functions.world.update_held(creature) {
-            functions.drop_dying_health(creature);
-        }
-    }
-    let finished: Vec<u32> = functions
+}
+
+/// A dying creature's death after its effects' ageing: brought down to health 0 ([`Functions::drop_dying_health`]) where
+/// time runs for it, and finished ([`finish_death`]) once its step is out and its own update runs.
+fn advance_death(functions: &mut Functions<'_>, creature: u32) {
+    let Some(due) = functions
         .world
         .dying
         .iter()
-        .filter(|d| d.due.is_some_and(|t| now >= t) && crate::creature_update::updates(functions.world, d.creature))
-        .map(|d| d.creature)
-        .collect();
-    for creature in finished {
+        .find(|d| d.creature == creature)
+        .map(|d| d.due)
+    else {
+        return;
+    };
+    if !functions.world.update_held(creature) {
+        functions.drop_dying_health(creature);
+    }
+    if due.is_some_and(|t| functions.world.now >= t) && crate::creature_update::updates(functions.world, creature) {
         finish_death(functions, creature);
+    }
+}
+
+/// Every holder's ageing in the pass's order so far, then the rest by id, then every death: what a test of the effects runs
+/// in place of the whole loop ([`crate::world_update`]).
+#[cfg(test)]
+pub(crate) fn expire_effects(functions: &mut Functions<'_>) {
+    for holder in functions.world.update_order() {
+        if crate::creature_update::object_updates(functions.world, holder) {
+            age_listed(functions, holder);
+        }
+    }
+    let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.creature).collect();
+    for creature in dying {
+        advance_death(functions, creature);
     }
 }
 

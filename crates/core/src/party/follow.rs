@@ -402,13 +402,12 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
 ///
 /// The party update is run by the controlled creature's own update (`CCCreature::Update` 0x006BE4B0 at 0x006BE85A, in the
 /// statue block, `this` the controlled creature), with that update's seconds (`ObjectTimer` +8): it waits for the creature's
-/// turn in the time slice (`World_Update` 0x0064B010) and is charged to it ([`crate::ai_slice::SliceState::time`]).
+/// turn in the time slice (`World_Update` 0x0064B010): the host calls it at that turn, between the rings and the heartbeat.
 pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>) {
     let leader = controlled(f.world);
     if !crate::creature_update::updates_free(f.world, leader) {
         return;
     }
-    let _timed = f.world.slice.time(leader);
     let seconds = f.world.update_secs(leader, seconds);
     let state = &mut f.world.party_state.follow;
     state.timer += seconds;

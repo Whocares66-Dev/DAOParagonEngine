@@ -69,7 +69,7 @@ impl Plugin for ArrowsPlugin {
         app.add_message::<ArrowSeen>().add_systems(
             Update,
             (
-                draw_arrows.after(crate::scripting::commands::carry_out),
+                draw_arrows.after(crate::scripting::world_pass::update_creatures),
                 crate::world::level::draw_models.after(draw_arrows),
                 fade_arrows,
                 arrow_trails.after(crate::world::level::draw_models),
