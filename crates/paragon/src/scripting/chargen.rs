@@ -160,9 +160,9 @@ pub(super) fn new_game(
     // screen opens, gui_stage::end_intro): ended here, or it plays on through the origin's first conversation (#141).
     if let Some(playing) = cutscenes.playing.as_mut()
         && !playing.is_line_cut()
-        && !playing.ended
+        && !playing.clock.ended
     {
-        playing.ended = true;
+        playing.clock.ended = true;
         info!("new game: the intro cutscene {} ended", playing.name);
     }
 }

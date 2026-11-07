@@ -37,22 +37,83 @@ pub const SHOT_DROP: f32 = 0.06;
 /// The close-up's vertical field of view over the aspect, degrees (0x0068D4B0: 40 / the renderer's aspect; 22.5 at 16:9).
 pub const SHOT_FOV: f32 = 40.0;
 
-/// A line with no cut: its voice's length (`None` for no voice file: 0, INFERRED), or 1.0 for a NoVOIngame line, less
-/// [`LINE_LEAD`], none below 0. The seconds until its replies are offered (`GameModeDialog::ShowLine` 0x0068E250).
-pub fn line_timer(voice: Option<f32>, no_vo: bool) -> f32 {
-    let length = if no_vo { NO_VOICE_SECONDS } else { voice.unwrap_or(0.0) };
-    (length - LINE_LEAD).max(0.0)
+/// A line with no cut whose speaker exists: 1.0 for a NoVOIngame line (0x0068E944), else the speaker's voice length as
+/// `GetVoiceLength` answers it just after the voice was played (0x0068E959; [`voice_length`], 0 where no voice plays): what
+/// `ShowLine` 0x0068E250 writes to the line's timer before its common tail takes the lead off ([`LineTimer::show`]).
+pub fn line_length(voice: f32, no_vo: bool) -> f32 {
+    if no_vo { NO_VOICE_SECONDS } else { voice }
 }
 
-/// A line with a cut: the cut's run time, or 1.0 where the cut plays until its voice completes (`CutscenePlayUntilVoCompletes`,
-/// player +0x11C) and the line is NoVOIngame, less [`LINE_LEAD`], none below 0 (`ShowLine` 0x0068E250, at 0x0068E4B4).
-pub fn cut_line_timer(run_time: f32, play_until_vo: bool, no_vo: bool) -> f32 {
-    let length = if play_until_vo && no_vo {
+/// A line cut's length for its timer: the cut's run time (the player's +0x8, 0x0068E5F4), or 1.0 where the cut plays until its
+/// voice completes (+0x11C, 0x0068E5CB) and the line is NoVOIngame (0x0068E5DB): what `ShowLine` 0x0068E250 writes to the line's
+/// timer before its common tail takes the lead off ([`LineTimer::show`]).
+pub fn cut_line_length(run_time: f32, play_until_vo: bool, no_vo: bool) -> f32 {
+    if play_until_vo && no_vo {
         NO_VOICE_SECONDS
     } else {
         run_time
-    };
-    (length - LINE_LEAD).max(0.0)
+    }
+}
+
+/// The line's timer, `GameModeDialog` +0x2C4: the seconds until the line's replies are offered, below 0 once they are (the
+/// offer writes -1.0, 0x00AE2E00). Zero from the constructor (0x00691011) and `ResetConversationState` (0x0068F420).
+///
+/// - `ShowLine` (0x0068E250) writes the line's length ([`line_timer`]'s or [`cut_line_length`]'s) and its common tail takes
+///   [`LINE_LEAD`] off, none below 0 (0x0068EC1F). A slideshow's line (the conversation forced, +0x20D, 0x0068E485) and a line
+///   whose speaker object does not exist (0x0068E728) write no length: the tail takes the lead off what the timer held.
+/// - `GameModeDialog::Update` (0x0068DDD0) offers at once when the line's cut has finished and the timer is not below 0
+///   (0x0068DE8E), and at its tail counts a timer that is not below 0 down by the frame (0x0068E1DD), offering once it is 0 or
+///   less (0x0068E1FD).
+/// - `Skip` (0x0068DC10) offers at once a timer that is not below 0.
+///
+/// So the replies are offered exactly while the timer is below 0, and each offer happens once per line.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LineTimer(f32);
+
+/// What the offer writes to the timer (`fld [0x00AE2E00]`, -1.0, at 0x0068E215 and 0x0068DEA8).
+const OFFERED: f32 = -1.0;
+
+impl LineTimer {
+    /// `ShowLine`: the line's length, or `None` to keep what the timer held (a slideshow's line, a missing speaker), less the
+    /// lead, none below 0 (0x0068EBFC-0x0068EC3D).
+    pub fn show(&mut self, length: Option<f32>) {
+        let length = length.unwrap_or(self.0);
+        let left = length - LINE_LEAD;
+        self.0 = if 0.0 < left { left } else { 0.0 };
+    }
+
+    /// Whether the line's replies have been offered.
+    pub fn offered(&self) -> bool {
+        self.0 < 0.0
+    }
+
+    /// The seconds left before the offer (below 0 once offered).
+    pub fn seconds(&self) -> f32 {
+        self.0
+    }
+
+    /// An offer now where none was made (the cut finished, 0x0068DE8E; `Skip`, 0x0068DCE6): true where this one offers.
+    pub fn offer(&mut self) -> bool {
+        if self.offered() {
+            return false;
+        }
+        self.0 = OFFERED;
+        true
+    }
+
+    /// The update's tail (0x0068E1C7): a timer not below 0 runs down by the frame's seconds, and offers once it is 0 or less
+    /// (0x0068E1FD); true where this one offers.
+    pub fn tick(&mut self, dt: f32) -> bool {
+        if self.offered() {
+            return false;
+        }
+        self.0 -= dt;
+        if self.0 > 0.0 {
+            return false;
+        }
+        self.0 = OFFERED;
+        true
+    }
 }
 
 /// The close-up of a line with no cut: where the camera stands and the direction it looks, from the speaker's feet `at`, in
@@ -333,19 +394,6 @@ mod tests {
 
     fn close(a: [f32; 3], b: [f32; 3]) -> bool {
         (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5)
-    }
-
-    /// 0x0068E250: the voice's length, 1.0 for a NoVOIngame line, less 0.3, none below 0; a cut's run time the same, 1.0 where it
-    /// plays until its voice and the line has none.
-    #[test]
-    fn a_lines_timer_is_its_length_less_the_lead() {
-        assert!((line_timer(Some(4.3), false) - 4.0).abs() < 1e-6);
-        assert!((line_timer(Some(4.3), true) - 0.7).abs() < 1e-6);
-        assert_eq!(line_timer(None, false), 0.0);
-        assert_eq!(line_timer(Some(0.1), false), 0.0);
-        assert!((cut_line_timer(9.3, false, true) - 9.0).abs() < 1e-5);
-        assert!((cut_line_timer(9.3, true, false) - 9.0).abs() < 1e-5);
-        assert!((cut_line_timer(9.3, true, true) - 0.7).abs() < 1e-6);
     }
 
     /// 0x0068D4B0: from the eyes, 0.9 m toward the partner's feet, swung 15 degrees; looking back at the eyes, 6 cm low, 2

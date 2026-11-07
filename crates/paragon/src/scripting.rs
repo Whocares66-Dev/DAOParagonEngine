@@ -515,11 +515,12 @@ impl Plugin for ScriptPlugin {
     }
 }
 
-/// What runs each frame beside the creatures: the army's plot-action cooldowns (`ArmyControl::UpdateCooldowns` 0x006FC7B0, from
-/// `CCModule::Update` 0x005FE82E), and the money part of the party's GUI stats pass (`CCParty::UpdateMemberGuiStats` 0x0062FD60:
+/// What runs each frame beside the creatures: `CCModule::Update` as the mode's update reaches it (core's `update_module`: the
+/// army's plot-action cooldowns, `ArmyControl::UpdateCooldowns` 0x006FC7B0, gated on the mode at 0x006946B9 of
+/// `GameMode::Update` 0x00694640), and the money part of the party's GUI stats pass (`CCParty::UpdateMemberGuiStats` 0x0062FD60:
 /// a changed purse told to the module, `paragon_core::announce_money`).
 fn module_update(time: Res<Time>, mut world: ResMut<ScriptWorld>) {
-    world.0.update_army_cooldowns(time.delta_secs());
+    world.0.update_module(time.delta_secs());
     paragon_core::announce_money(&mut world.0);
 }
 

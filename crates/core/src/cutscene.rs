@@ -260,6 +260,114 @@ pub fn sort_actors(deps: &[Vec<usize>], first_flag: &[bool]) -> Vec<usize> {
     order
 }
 
+/// What each actor waits for in [`sort_actors`] (`Actor::CollectDependencies` 0x007D7180): the actor its camera aims at
+/// (`CameraTarget`, field 5209 read into +0x80 at 0x007E01FD, where it is not -1), then the target of each of its LinkToActor
+/// actions (`ActionLinkToActor::CollectDependencies` 0x007D7210, the one action that adds any), each found by id
+/// (`FindActorById` 0x007D0470, the first of that id); an id no actor has adds nothing. `ids[a]` is actor `a`'s id,
+/// `camera_targets[a]` its camera target and `links[a]` its LinkToActor actions' targets, in its actions' order.
+pub fn actor_dependencies(ids: &[i32], camera_targets: &[Option<i32>], links: &[Vec<i32>]) -> Vec<Vec<usize>> {
+    (0..ids.len())
+        .map(|a| {
+            camera_targets[a]
+                .iter()
+                .chain(&links[a])
+                .filter_map(|&id| find_actor_by_id(ids, id))
+                .collect()
+        })
+        .collect()
+}
+
+/// The order a cut's actors are bound in, as the player's list (+0x1CC) stands when its state 1 binds them (`CutscenePlayer::
+/// Update` 0x007E3D30, state 0 at 0x007E3DD8 and 0x007E3DDF): [`move_henchmen_to_end`], then [`move_crust_to_end`] over what
+/// that left. `tags[a]` is actor `a`'s mapping tag and `has_crust[a]` whether it has a crust parent; each answer is a list of
+/// the actors' indices.
+pub fn bind_order(tags: &[String], has_crust: &[bool]) -> Vec<usize> {
+    let moved = move_henchmen_to_end(tags);
+    let crust: Vec<bool> = moved.iter().map(|&a| has_crust[a]).collect();
+    move_crust_to_end(&crust).into_iter().map(|i| moved[i]).collect()
+}
+
+/// The order a cut's actors are stepped in: [`sort_actors`] over the bind order, once the binds are done and nothing is pending
+/// (state 1, 0x007E3F45), before any step. Every step advances the actors in this order (`CutscenePlayer::Step` 0x007DD4C0
+/// walks +0x1CC), so where two set the same thing at one time (the active camera, the subtitle, the fog) the later one's
+/// stands, and a linked actor reads its target's place after the target has moved. `deps[a]` and `master[a]` are actor
+/// `a`'s ([`actor_dependencies`]; `Master`, field 5223 read into +0x24 at 0x007DFFE1).
+pub fn step_order(bind: &[usize], deps: &[Vec<usize>], master: &[bool]) -> Vec<usize> {
+    let position = |a: usize| bind.iter().position(|&b| b == a);
+    let waits: Vec<Vec<usize>> = bind
+        .iter()
+        .map(|&a| deps[a].iter().filter_map(|&d| position(d)).collect())
+        .collect();
+    let first: Vec<bool> = bind.iter().map(|&a| master[a]).collect();
+    sort_actors(&waits, &first).into_iter().map(|i| bind[i]).collect()
+}
+
+/// A cut player's clock (`CutscenePlayer::Update` 0x007E3D30, state 3 while the area's chunk queue is empty): the seconds
+/// accumulated (+0x10), the time shown on the cut's frames (+0xC), whether it has reached its last frame (+0x18), the warm-up
+/// count (+0x114), the frames a second (+0x4) and the last frame (+0x14).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    pub acc: f32,
+    pub t: f32,
+    pub ended: bool,
+    warm_up: u32,
+    pub fps: f32,
+    last_frame: i32,
+}
+
+impl Clock {
+    /// The clock of a cut loaded (`CutscenePlayer::Load` 0x007E1910): the last frame is the frames a second times the run time,
+    /// truncated (`_ftol2_sse` at 0x007E1B27, stored at 0x007E1B38).
+    pub fn new(fps: f32, run_time: f32) -> Self {
+        Clock {
+            acc: 0.0,
+            t: 0.0,
+            ended: false,
+            warm_up: 0,
+            fps,
+            last_frame: (f64::from(fps) * f64::from(run_time)) as i32,
+        }
+    }
+
+    /// One update's seconds: the first update steps by none and leaves the time (0x007E43CC: the count to 1), the second
+    /// steps by none and takes the time from the seconds so far (0x007E42D9: the count to 2), and every later one adds the
+    /// frame's seconds (0x007E42EB). The frame shown is the nearest to the seconds (`_ftol2_sse` of `acc * fps + 0.5`,
+    /// 0x007E438C, the half at 0x00AE70F8); until the clock has ended a frame at or past the last is the last, and the clock
+    /// ends there (0x007E439F, 0x007E43A6). Once it has ended nothing clamps it: a cut held at its end (+0x110, a line's cut)
+    /// runs on past its last frame. The answer is the step's seconds, the time shown less the time before (0x007E43C1).
+    pub fn update(&mut self, dt: f32) -> f32 {
+        let dt = match self.warm_up {
+            0 => {
+                self.warm_up = 1;
+                return 0.0;
+            }
+            1 => {
+                // `mov [esi+0x114], 2` in `CutscenePlayer::Update` 0x007E3D30.
+                self.warm_up = 2;
+                0.0
+            }
+            _ => dt,
+        };
+        self.acc += dt;
+        // `fadd qword [0x00AE70F8]` (0.5) at 0x007E438C, then `_ftol2_sse`.
+        let mut frame = (f64::from(self.acc) * f64::from(self.fps) + 0.5) as i32;
+        if !self.ended && frame >= self.last_frame {
+            frame = self.last_frame;
+            self.ended = true;
+        }
+        let t = frame as f32 / self.fps;
+        let step = t - self.t;
+        self.t = t;
+        step
+    }
+
+    /// A seek to a time (the skip's marker): the seconds and the time shown both there.
+    pub fn seek(&mut self, to: f32) {
+        self.acc = to;
+        self.t = frame_time(to, self.fps);
+    }
+}
+
 /// `Actor::HasHeadtrackingAction` (0x007D09C0): whether any of its actions is a head-tracking (28) one.
 pub fn has_headtracking_action(kinds: &[u8]) -> bool {
     kinds.contains(&(ActionKind::Headtracking as u8))

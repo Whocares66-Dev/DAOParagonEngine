@@ -310,18 +310,41 @@ impl Dialogue {
         self.0.as_ref().is_some_and(|p| p.lockout.locked())
     }
 
-    /// A Skip that a line's cut took (cutscene.rs, which holds the replies while the cut plays): the flag set (0x0068DC67), and
-    /// where it sought no skip marker (`sought` false) and the first reply is not the empty continue to take, cleared again
-    /// (0x0068DDA3, the Skip's last path).
+    /// A Skip that a line's cut took (cutscene.rs, which holds the replies while the cut plays; `HandleMessage_SkipDialogMessage`
+    /// 0x0068DC10): the flag set (0x0068DC67). Where the cut sought a skip marker (`sought`) that is all (0x0068DC9C). Otherwise
+    /// the replies are offered where the timer has not (0x0068DCE6), and a first reply that is the empty continue is taken
+    /// (`TakeReply(0)`, 0x0068DD20: queued here, so the update that follows takes it at its start); with none to take the flag
+    /// is cleared again (0x0068DDA3, the Skip's last path).
     pub fn cut_skipped(&mut self, talks: Option<&Talks>, sought: bool) {
         self.1.skip();
-        let first_empty = self
-            .0
-            .as_ref()
-            .zip(talks)
-            .is_some_and(|(p, talks)| p.first_reply_empty(talks));
-        if !sought && !first_empty {
+        if sought {
+            return;
+        }
+        let Some(p) = self.0.as_mut() else { return };
+        p.timer.offer();
+        let first_empty = talks.is_some_and(|talks| p.first_reply_empty(talks));
+        if !p.replies.is_empty() && first_empty {
+            p.queued.get_or_insert(0);
+        } else {
             self.1.skip_took_nothing();
+        }
+    }
+
+    /// Whether the line's cut holds its replies back: the line has a cut that plays (not a Skip line's), and its replies are
+    /// not yet offered (`GameModeDialog::Update`'s cut path, 0x0068DE4E, runs no voice's end; the movie shows no reply before
+    /// the offer).
+    pub fn cut_holds_replies(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|p| line(&p.conversation, p.line).is_some_and(|l| l.cutscene && !l.skip) && !p.timer.offered())
+    }
+
+    /// The line `file` `line`'s cut was made: `ShowLine`'s cut branch writes its length to the line's timer, less the lead
+    /// (0x0068E5BE-0x0068E5FF, then the tail 0x0068EBFC). The cut is made the pass after the line is shown (cutscene.rs
+    /// `follow_dialogue`), where the exe makes it inside `ShowLine`.
+    pub fn cut_line_shown(&mut self, file: &str, line: u32, length: f32) {
+        if let Some(p) = self.0.as_mut().filter(|p| p.file == file && p.line == line) {
+            p.timer.show(Some(length));
         }
     }
 
@@ -344,9 +367,14 @@ impl Dialogue {
         self.0.as_ref().is_some_and(|p| p.voice_until.is_some_and(|t| now < t))
     }
 
-    /// Whether the line's reply is a lone one and the offer shows no "(Continue.)": the one `GameModeDialog::Update` takes by
-    /// itself when the line's cut has finished (0x0068DED1: one reply, whose text is empty, and +0x1B4 clear).
-    pub fn continue_by_cut(&mut self, talks: &Talks, shows_continue: bool) {
+    /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it: the replies
+    /// are offered at once where the line's timer has not offered them (0x0068DE8E, 0x0068DE9D), and a lone reply that is
+    /// empty, with the offer showing no "(Continue.)", is then taken by itself (0x0068DED1: one reply, whose text is empty, and
+    /// +0x1B4 clear).
+    pub fn cut_finished(&mut self, talks: &Talks, shows_continue: bool) {
+        if let Some(p) = self.0.as_mut() {
+            p.timer.offer();
+        }
         if !shows_continue
             && self.lone_continue(talks)
             && let Some(p) = self.0.as_mut()
@@ -424,7 +452,7 @@ impl Dialogue {
     ) -> Option<crate::ui::tree::ConversationView> {
         let playing = self.0.as_ref()?;
         let npc = line(&playing.conversation, playing.line)?;
-        let offered = playing.offered && !held;
+        let offered = playing.timer.offered() && !held;
         // OfferReplies (0x007F1E19) passes the NPC line's NoVOIngame as +0x1B4.
         let continue_text = npc.no_vo_in_game && !cut_runs_on;
         Some(crate::ui::tree::ConversationView {
@@ -460,7 +488,7 @@ impl Dialogue {
     pub fn offering(&self, held: bool, _now: f32) -> bool {
         self.0
             .as_ref()
-            .is_some_and(|p| !p.replies.is_empty() && p.offered && !held)
+            .is_some_and(|p| !p.replies.is_empty() && p.timer.offered() && !held)
     }
 
     /// Who speaks, the line, and the replies offered, as shown.
@@ -549,11 +577,10 @@ struct Playing {
     voice_until: Option<f32>,
     /// The line has a voice (the movie's `Conversation.HasVO`), a line cut's before its action has started too.
     spoken: bool,
-    /// The line's timer (`+0x2C4`), seconds left: its voice's length less 0.3 s (at once with no voice), counted down by the
-    /// update's own frame time while it is not below 0 (0x0068E1C7); the replies are offered when it falls below 0, or the line
-    /// is skipped (ShowLine 0x0068E250, `Update` 0x0068DDD0).
-    timer: f32,
-    offered: bool,
+    /// The line's timer (`+0x2C4`, core's `staging::LineTimer`): set as the line is shown (ShowLine 0x0068E250), counted down by
+    /// the update (0x0068E1C7), the replies offered once it runs out, its cut finishes or the line is skipped; below 0 while
+    /// they are on offer.
+    timer: paragon_core::staging::LineTimer,
     /// A reply queued (`+0x254`, `QueueReply` 0x0068D020), taken at the start of the next update: the lone continue the update
     /// found (0x0068DDD0); an index into the offered replies.
     queued: Option<usize>,
@@ -564,7 +591,7 @@ struct Playing {
     voice_over: bool,
     /// Skip is ignored for a second after the update takes a lone continue (`+0x258`, `paragon_core::staging::Lockout`).
     lockout: paragon_core::staging::Lockout,
-    /// A line cut's finish asked for the lone empty reply to be taken (`Dialogue::continue_by_cut`).
+    /// A line cut's finish asked for the lone empty reply to be taken (`Dialogue::cut_finished`).
     continue_now: bool,
     /// Lines passed over in a row (the conversation's +0x90, 0x007F1EF0): a shown line sets it to 0.
     passed: u32,
@@ -614,8 +641,7 @@ impl Playing {
             voiced: None,
             voice_until: None,
             spoken: false,
-            timer: 0.0,
-            offered: false,
+            timer: Default::default(),
             queued: None,
             voice_speaker: None,
             voice_over: false,
@@ -1258,6 +1284,11 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: &mut 
     // 0x007F2170 `call RunLineAction`, 0x007F2177 `test al, al; jz fail`.
     spoken(run.world, &mut playing.once, npc, &l);
     playing.line = npc;
+    // A line with a cut: `ShowLine` writes the cut's length to the timer (0x0068E5FF); here the cut is made by a later pass
+    // (cutscene.rs `follow_dialogue`, `Dialogue::cut_line_shown`), so until then the timer stands at 0, offering nothing.
+    if l.cutscene && !l.skip {
+        playing.timer = Default::default();
+    }
     if !run_action(run, &l.action, false) {
         return false;
     }
@@ -1857,8 +1888,11 @@ fn choose(
     let dt = time.delta_secs();
     // The post-skip lockout runs down with the frame (0x0068DE0C).
     playing.lockout.tick(dt);
-    // A line's cut holding its replies: nothing is chosen until it lets them go (its skip is the cut's, cutscene.rs).
+    // A line's cut holding its replies: nothing is chosen until they are offered (its skip is the cut's, cutscene.rs, and its
+    // finish offers them, `cut_finished`), and the line's timer runs down as the update's tail has it on the cut's path too
+    // (0x0068DE6E and 0x0068DF6C reach 0x0068E1C7; #436).
     if held.0 {
+        playing.timer.tick(dt);
         return;
     }
     let owner = playing.owner;
@@ -1880,12 +1914,12 @@ fn choose(
     // The update begins by taking the reply the last one queued (`Update` 0x0068DDD0, 0x0068DDF7: `TakeReply`).
     let mut take = playing.queued.take();
     // `SkipDialogMessage` (0x0068DC10): ignored for a second after the update took a lone continue (0x0068DC3A). Otherwise it
-    // sets the cancel-fade flag (0x0068DC67), offers the replies now (0x0068DD00), and takes a first reply that is empty
-    // (`TakeReply(0)`, 0x0068DD20); with none to take it clears the flag again (0x0068DDA3).
+    // sets the cancel-fade flag (0x0068DC67), offers the replies now where the timer has not (0x0068DCE6), and takes a first
+    // reply that is empty (`TakeReply(0)`, 0x0068DD20); with none to take it clears the flag again (0x0068DDA3).
     let skip = !playing.lockout.locked() && (skipped || given == Some(0));
     if skip {
         dialogue.1.skip();
-        playing.offered = true;
+        playing.timer.offer();
         if !playing.replies.is_empty() && first_empty {
             take = take.or(Some(0));
         } else {
@@ -1895,7 +1929,7 @@ fn choose(
     // `SelectResponseMessage` (0x0068D050): a reply chosen by key or by the movie is queued (`QueueReply` 0x0068D020) unless the
     // lockout runs, or it is empty and the line shows no "(Continue.)" (+0x1B4); that one is taken by Skip or by itself.
     let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
-    if let Some(index) = selected.filter(|_| playing.offered) {
+    if let Some(index) = selected.filter(|_| playing.timer.offered()) {
         let cut_runs_on = cutscenes
             .as_ref()
             .and_then(|c| c.playing.as_ref())
@@ -1930,7 +1964,7 @@ fn choose(
             .is_some_and(|s| faces.iter().any(|(o, p)| o.0 == s && p.plays_conversation_voice()));
         let sound_playing = playing.voice_until.is_some_and(|t| now < t);
         let finished = paragon_core::staging::voice_finished(sound_playing, face_playing);
-        let lone = playing.offered && paragon_core::staging::lone_reply(playing.replies.len(), first_empty);
+        let lone = playing.timer.offered() && paragon_core::staging::lone_reply(playing.replies.len(), first_empty);
         match paragon_core::staging::voice_end(lone, playing.spoken, finished) {
             paragon_core::staging::VoiceEnd::TakeContinue => {
                 playing.queued.get_or_insert(0);
@@ -1947,13 +1981,9 @@ fn choose(
         take = take.or(Some(0));
         playing.lockout.start();
     }
-    // The timer's tail (0x0068E1C7): while it is not below 0 it runs down by the frame; below 0 the replies are offered.
-    if !playing.offered && playing.timer >= 0.0 {
-        playing.timer -= dt;
-        if playing.timer < 0.0 {
-            playing.offered = true;
-        }
-    }
+    // The timer's tail (0x0068E1C7): while it is not below 0 it runs down by the frame; at 0 or less the replies are offered
+    // (0x0068E1FD).
+    playing.timer.tick(dt);
     let Some(reply) = take.and_then(|i| playing.replies.get(i).copied()) else {
         return;
     };
@@ -2022,7 +2052,9 @@ fn choose(
 
 /// The voice of the conversation's line shown, asked for once as the line comes; stopped when the
 /// conversation ends.
+#[allow(clippy::too_many_arguments)]
 fn voice_line(
+    time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     voices: Res<Voices>,
     faces: crate::creature::face::FaceLookup,
@@ -2061,7 +2093,12 @@ fn voice_line(
     if let Some(object) = revert.take() {
         rows.write(crate::scripting::performer::PlayRow { object, row: 1 });
     }
-    if let Some(l) = line(&playing.conversation, playing.line).filter(|l| !l.cutscene) {
+    // `ShowLine` (0x0068E250) does the voice, the animation, the revert and event 86 only on its no-cut branch with the
+    // speaker's object there (0x0068E728 not taken); a slideshow's line (the conversation forced, +0x20D, 0x0068E485) takes
+    // neither branch and has only its picture and text.
+    let speaks = line(&playing.conversation, playing.line)
+        .filter(|l| !playing.slideshow && !l.cutscene && world.0.get(speaker_of(&world, playing.owner, l)).is_some());
+    if let Some(l) = speaks {
         let speaker = speaker_of(&world, playing.owner, l);
         if let Some(row) = l.animation {
             rows.write(crate::scripting::performer::PlayRow {
@@ -2081,11 +2118,12 @@ fn voice_line(
             crate::conversation::participants::enters_dialogue(&mut world, speaker);
         }
     }
-    let voice =
-        line(&playing.conversation, playing.line).and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
     // A line's cut has the voice, from its speak-line action (cutscene.rs `advance`), and the line's own isn't played; a Skip
     // line's cut never plays (DAOLib dev/PLOTS.md, "A line's cut"). Until then the last line's stops.
     let by_cut = line(&playing.conversation, playing.line).is_some_and(|l| l.cutscene && !l.skip);
+    let voice = line(&playing.conversation, playing.line)
+        .filter(|_| by_cut || speaks.is_some())
+        .and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
     playing.spoken = voice.is_some();
     let speaker = line(&playing.conversation, playing.line).map(|l| speaker_of(&world, playing.owner, l));
     playing.voice_speaker = speaker;
@@ -2105,14 +2143,23 @@ fn voice_line(
         voice.as_ref().map(|_| f32::INFINITY)
     };
     playing.voice_over = false;
-    // The line's timer (ShowLine 0x0068E250): the voice's length, or 1.0 (0x00C01814) for a NoVOIngame line, less 0.3
-    // (0x00C01810), none below 0: 0.7 s for a NoVOIngame line, none for a line with no voice file.
+    // The line's timer (ShowLine 0x0068E250, core's `LineTimer`): a speaking line's length, the voice's or 1.0 for a NoVOIngame
+    // line (0x0068E944), less the lead; a slideshow's line or one whose speaker is gone writes no length (0x0068E485,
+    // 0x0068E728), so the lead comes off what the timer held. A line's cut writes its own length once it is made
+    // (`cut_line_shown`; `show_line` zeroes the timer until then) and never the voice's (0x0068E959 is on the no-cut branch
+    // alone): given the voice's, counted only once the cut let go, the replies came a voice's length late (#436). The mode's
+    // update shows the line and then runs its tail (0x0068E1C7), so this update's seconds count down the new timer too.
     let no_vo = line(&playing.conversation, playing.line).is_some_and(|l| l.no_vo_in_game);
-    let length = voice
-        .as_ref()
-        .map(|v| paragon_core::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds)));
-    playing.timer = paragon_core::staging::line_timer(length, no_vo);
-    playing.offered = voice.is_none() && !no_vo;
+    if !by_cut {
+        let length = speaks.map(|_| {
+            let voice = voice.as_ref().map_or(0.0, |v| {
+                paragon_core::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds))
+            });
+            paragon_core::staging::line_length(voice, no_vo)
+        });
+        playing.timer.show(length);
+        playing.timer.tick(time.delta_secs());
+    }
     if reset {
         cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
     }
@@ -2173,7 +2220,7 @@ fn show(
     } else {
         format!("{speaker}: {words}\n")
     };
-    let offered = playing.offered && !held.0;
+    let offered = playing.timer.offered() && !held.0;
     if !offered {
         // A line's cut playing, or its voice: its replies come at its timer.
         shown.push_str("\n[Space: skip]");

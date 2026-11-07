@@ -136,6 +136,19 @@ impl GameMode {
         }
     }
 
+    /// Whether the mode's update reaches `CCModule::Update` (0x005FE800: the current area's update and the army's cooldowns,
+    /// `ArmyControl::UpdateCooldowns` 0x006FC7B0). `GameMode::Update` (0x00694640), the tail of a mode's update, calls it where
+    /// there is a module and the mode's slot 20 (+0x50) answers true (0x006946B9). Loading's slot 20 is false
+    /// (`Stub::ReturnFalse` 0x005C5E80 at its vftable 0x00B108D4 + 0x50); every other mode whose update ends in
+    /// `GameMode::Update` answers true (0x004137C0): Explore (vftable 0x00B16374), Combat (`GameModeCombat::Update` 0x0076E6C0
+    /// is Explore's), Dead (0x00B1D734), FlyCam (0x00B1D60C), Fixed (its update is `GameMode::Update` itself), Dialog
+    /// (0x00B0E3DC), Cutscene (0x00B0E76C), Pregame (0x00B06CE4), Movie (0x00B11604) and CharGen (0x00B173D4). The screens'
+    /// update (`GameModeGUI::Update` 0x00717FA0) and the party picker's (0x0076C720) never call `GameMode::Update`, and with
+    /// no mode there is no mode update.
+    pub fn updates_module(self) -> bool {
+        !matches!(self, Self::Invalid | Self::Gui | Self::Loading | Self::PartyPicker)
+    }
+
     /// Explore or combat: the modes the game itself runs in (perception, the party's follow, the aim, the cursor, the
     /// game's own keys); not a conversation, a cutscene, a movie, a screen or the start menu.
     pub fn is_explore_or_combat(self) -> bool {

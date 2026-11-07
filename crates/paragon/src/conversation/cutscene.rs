@@ -5,9 +5,11 @@
 //! A script's cutscene (LoadCutscene, `World.cutscene`) plays in cutscene mode (5); a conversation
 //! line's cut plays in dialogue mode (4), for the line shown (dialogue.rs). Both are the same player:
 //!
-//! - The clock (0x007E3D30): seconds accumulate from the third update on, and are shown as the
+//! - The clock (0x007E3D30, core's `cutscene::Clock`): seconds accumulate from the third update on, and are shown as the
 //!   nearest of the cut's frames, t = round(acc FPS) / FPS (CutsceneFPS, 30 where the file has none).
-//!   At the last frame the cut has ended.
+//!   At the last frame (FPS times the run time, truncated) the cut has ended; a line's cut, held at its end, runs on past it.
+//! - The actors are bound in the player's list order after the henchmen and the crust actors were moved to its end, and stepped
+//!   in that list sorted by what each depends on (core's `cutscene::bind_order` and `step_order`).
 //! - An action is live within 1e-4 s of its interval, its local time t - start. Every action's start
 //!   and stop in (prev, t] is stepped through in turn (0x007DD4C0): so an action that has stopped
 //!   was last updated at its stop, and an instant one (a camera cut, a line) holds from its start
@@ -85,7 +87,6 @@ use bevy::window::PrimaryWindow;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 
 use paragon_core::animation::quat::Quat as CoreQuat;
-pub use paragon_core::cutscene::frame_time;
 use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, NEAR};
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
@@ -235,14 +236,13 @@ type LineKey = (String, u32);
 pub struct Playing {
     pub name: String,
     cut: Cutscene,
-    fps: f32,
-    acc: f32,
+    /// The player's clock: the time shown on the cut's frames, and whether it has reached its last.
+    pub clock: paragon_core::cutscene::Clock,
     /// The clock was seeked since the last frame (`SeekToNextSkipMarker`): the faces seek with it.
     seeked: bool,
-    updates: u32,
-    /// The time shown, on the cut's frames.
-    pub t: f32,
-    pub ended: bool,
+    /// The actors' indices in the order they are bound and the order they are stepped (core's `bind_order`, `step_order`).
+    bind_order: Vec<usize>,
+    step_order: Vec<usize>,
     /// The stage: where the cut is set, and its heading.
     stage: (Vec3, Quat),
     /// The cut's stage file (CutsceneStageResRef's .stg): the places and cameras its JumpToPlace
@@ -252,9 +252,7 @@ pub struct Playing {
     line: Option<LineKey>,
     /// With StageAtCurrentLocation, the hero is put back as it is let go.
     at_speaker: bool,
-    /// A line cut skipped past its last marker: its replies offered.
-    replies_offered: bool,
-    /// A line cut's lone empty continue taken, once it finished.
+    /// A line cut's finish told to the conversation, once (`Dialogue::cut_finished`).
     continued: bool,
     actors: Vec<Acted>,
     /// The skip markers' starts, in order.
@@ -1055,20 +1053,37 @@ impl Playing {
             .collect();
         markers.sort_by(f32::total_cmp);
         let actors = cut.actors.iter().map(|_| Acted::default()).collect();
+        // The player's list order (0x007E3DD8, 0x007E3F45). Core's reader does not give an actor's crust parent (field 5640,
+        // read into +0x508 at 0x007E03C3), so no actor is moved for one here (a DAOLib hand-off).
+        let tags: Vec<String> = cut.actors.iter().map(|a| a.mapping_tag.clone()).collect();
+        let bind_order = rules::bind_order(&tags, &vec![false; tags.len()]);
+        let ids: Vec<i32> = cut.actors.iter().map(|a| a.id as i32).collect();
+        let camera_targets: Vec<Option<i32>> = cut.actors.iter().map(|a| a.camera_target.map(|t| t as i32)).collect();
+        let links: Vec<Vec<i32>> = cut
+            .actors
+            .iter()
+            .map(|a| {
+                a.actions
+                    .iter()
+                    .filter(|x| x.kind_type == LINK_TO_ACTOR)
+                    .map(|x| x.actor)
+                    .collect()
+            })
+            .collect();
+        let deps = rules::actor_dependencies(&ids, &camera_targets, &links);
+        let master: Vec<bool> = cut.actors.iter().map(|a| a.master).collect();
+        let step_order = rules::step_order(&bind_order, &deps, &master);
         Self {
             name,
+            clock: paragon_core::cutscene::Clock::new(fps, cut.run_time),
             cut,
-            fps,
-            acc: 0.0,
             seeked: false,
-            updates: 0,
-            t: 0.0,
-            ended: false,
+            bind_order,
+            step_order,
             stage,
             stage_file: None,
             line,
             at_speaker: false,
-            replies_offered: false,
             continued: false,
             actors,
             markers,
@@ -1108,7 +1123,11 @@ impl Playing {
         let [x, y, z] = &self.cut.lod_curves[..] else {
             return s;
         };
-        let c = Vec3::new(x.value_at(self.t), y.value_at(self.t), z.value_at(self.t));
+        let c = Vec3::new(
+            x.value_at(self.clock.t),
+            y.value_at(self.clock.t),
+            z.value_at(self.clock.t),
+        );
         let origin = Vec3::from_array(self.cut.lod_origin_position);
         // A file with no orientation reads as zeros: the identity.
         let turn = if self.cut.lod_origin_orientation == [0.0; 4] {
@@ -1129,7 +1148,7 @@ impl Playing {
     /// project pinned until it ends) unless the cut's +0x1B4 byte is set, which stops it (taken to be the skip:
     /// inferred). Its curves set the event's parameters ((value + 100) / 100, clamped to the range): not done.
     fn start_actions(&mut self) {
-        let t = self.t;
+        let t = self.clock.t;
         let line = self.line.is_some();
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, x) in actor.actions.iter().enumerate() {
@@ -1170,11 +1189,6 @@ impl Playing {
         }
     }
 
-    /// Its last frame's time.
-    fn last(&self) -> f32 {
-        frame_time(self.cut.run_time, self.fps)
-    }
-
     // Read by the remote control alone (remote.rs).
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub fn run_time(&self) -> f32 {
@@ -1194,7 +1208,7 @@ impl Playing {
     /// ([`Headtrack`]: its start and speed, core's reading of 5621, DAOLib #245), and the
     /// entity of the actor it looks at (none for an id of none, of its own, or of an actor not drawn: neutral).
     pub fn headtracks(&self) -> Vec<(Entity, Headtrack, Option<Entity>)> {
-        let t = self.t;
+        let t = self.clock.t;
         self.cut
             .actors
             .iter()
@@ -1256,10 +1270,10 @@ impl Playing {
         (places, camera)
     }
 
-    /// A line cut's timer (ShowLine 0x0068E250, at 0x0068E4B4): its run time, or 1.0 (0x00C01814) where it waits on its voice
-    /// (PlayUntilVo) and the line is NoVOIngame, less 0.3 (0x00C01810), none below 0.
-    fn timer(&self) -> f32 {
-        paragon_core::staging::cut_line_timer(self.cut.run_time, self.cut.play_until_vo, self.no_voice)
+    /// A line cut's length for the line's timer (ShowLine 0x0068E250, 0x0068E5BE-0x0068E5FF): its run time, or 1.0 where it
+    /// waits on its voice (PlayUntilVo) and the line is NoVOIngame (core's `staging::cut_line_length`).
+    fn line_length(&self) -> f32 {
+        paragon_core::staging::cut_line_length(self.cut.run_time, self.cut.play_until_vo, self.no_voice)
     }
 
     /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
@@ -1268,41 +1282,27 @@ impl Playing {
         self.no_voice && self.cut.play_until_vo
     }
 
-    /// Whether a line cut's replies are still held: before its timer.
-    pub fn holding_replies(&self) -> bool {
-        self.line.is_some() && !self.replies_offered && !self.ended && self.t < self.timer()
-    }
-
     /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C), with no
     /// line still speaking (+0xE8).
     fn finished(&self, speaking: bool) -> bool {
-        self.ended && !(self.cut.play_until_vo && speaking)
+        self.clock.ended && !(self.cut.play_until_vo && speaking)
     }
 
-    /// The clock moved on by a frame's seconds (the first two updates by none), and the state as of
-    /// the time shown found.
+    /// The clock moved on by a frame's seconds (core's `Clock::update`: the first two updates by none; past the last frame
+    /// only once ended, as a line's cut held at its end does), and the state as of the time shown found.
     fn step(&mut self, dt: f32) {
-        if self.updates < 2 {
-            self.updates += 1;
-        } else if !self.ended {
-            self.acc += dt;
-        }
-        self.t = frame_time(self.acc, self.fps).min(self.last());
-        if self.t >= self.last() {
-            self.ended = true;
-        }
-        self.run_to(self.t);
+        self.clock.update(dt);
+        self.run_to(self.clock.t);
         self.start_actions();
     }
 
     /// Seeks to the next skip marker past the time shown; false where there is none.
     fn seek_marker(&mut self) -> bool {
-        match self.markers.iter().copied().find(|m| *m > self.t + NEAR) {
+        match self.markers.iter().copied().find(|m| *m > self.clock.t + NEAR) {
             Some(m) => {
-                self.acc = m;
+                self.clock.seek(m);
                 self.seeked = true;
-                self.t = frame_time(m, self.fps);
-                self.run_to(self.t);
+                self.run_to(self.clock.t);
                 true
             }
             None => false,
@@ -1334,9 +1334,11 @@ impl Playing {
             fog: self.fog,
             offset: self.offset,
         };
+        // Each time, the actors in the player's sorted list (`Step` 0x007DD4C0 over +0x1CC, sorted at 0x007E3F45): the later
+        // one's camera, subtitle and fog stand.
         for time in times {
-            for (a, acted) in self.actors.iter_mut().enumerate() {
-                advance_actor(&ctx, a, time, acted, &mut player);
+            for &a in &self.step_order {
+                advance_actor(&ctx, a, time, &mut self.actors[a], &mut player);
             }
         }
         self.camera_id = player.camera_id;
@@ -1410,12 +1412,12 @@ impl Playing {
     /// The state as of the time shown, stepped to it (tests).
     #[cfg(test)]
     fn pose_all(&mut self) {
-        self.run_to(self.t);
+        self.run_to(self.clock.t);
     }
 
     /// An actor's animations live at t, each its action, weight and clip time.
     fn weights(&self, actor: usize) -> Vec<(usize, f32, f32)> {
-        let t = self.t;
+        let t = self.clock.t;
         let mut out = Vec::new();
         for (i, x) in self.cut.actors[actor].actions.iter().enumerate() {
             if x.kind_type != ANIMATION || !covers(x, t) {
@@ -1719,7 +1721,10 @@ fn bind(
     creatures: &Query<(Entity, &ScriptObject, &Transform)>,
     mut participants: Option<&mut Participants>,
 ) {
-    for (i, actor) in playing.cut.actors.iter().enumerate() {
+    // In the list's order as state 1 binds (0x007E3E20, after the moves at 0x007E3DD8): a `HENCHMAN` actor takes the party's
+    // next member in that order.
+    for &i in &playing.bind_order {
+        let actor = &playing.cut.actors[i];
         let acted = &mut playing.actors[i];
         if let Some(object) = bound_object(world, actor, replacements, &mut playing.henchmen)
             && let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == object)
@@ -1909,7 +1914,7 @@ fn release(
         }
     }
     resume_area(world, &playing);
-    info!("cutscene {} let go at {:.2} s", playing.name, playing.t);
+    info!("cutscene {} let go at {:.2} s", playing.name, playing.clock.t);
 }
 
 /// `CutscenePlayer::Update` state 2 (0x007E3F4A-0x007E4017): with the flags byte +0x99's bit 1 set, as `Start` 0x007CD0D0 sets it,
@@ -2172,6 +2177,7 @@ fn follow_dialogue(
                 playing.incoming = dialogue.camera_offset();
                 playing.offset = playing.incoming;
                 playing.no_voice = line.no_vo_in_game;
+                dialogue.cut_line_shown(file, at, playing.line_length());
                 if !playing.has_voice_action() {
                     dialogue.cut_is_silent(file, at, time.elapsed_secs());
                 }
@@ -2494,9 +2500,10 @@ fn hang(commands: &mut Commands, w: &crate::world::level::Wielded, drawn: bool) 
     commands.entity(w.holder).insert((ChildOf(node), at));
 }
 
-/// The conversation's replies held while a line's cut holds them; a lone empty continue taken by itself once the cut is
-/// finished (`CutscenePlayer::IsFinished` 0x007CD290: ended, and for a PlayUntilVo cut with no line still speaking), when no
-/// "(Continue.)" is shown (0x0068DED1).
+/// A line's cut once it has finished (`CutscenePlayer::IsFinished` 0x007CD290: ended, and for a PlayUntilVo cut with no line
+/// still speaking): `GameModeDialog::Update` (0x0068DDD0) offers the replies at once where the line's timer has not (0x0068DE8E)
+/// and takes a lone empty continue by itself when no "(Continue.)" is shown (0x0068DED1) (`Dialogue::cut_finished`). Then the
+/// conversation's replies are held while the line's cut has them not yet offered.
 pub(crate) fn hold_replies(
     time: Res<Time>,
     mut cutscenes: ResMut<Cutscenes>,
@@ -2504,10 +2511,6 @@ pub(crate) fn hold_replies(
     mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
     talks: Res<crate::conversation::dialogue::Talks>,
 ) {
-    let hold = cutscenes.playing.as_ref().is_some_and(Playing::holding_replies);
-    if held.0 != hold {
-        held.0 = hold;
-    }
     let speaking = dialogue.voice_speaking(time.elapsed_secs());
     if let Some(playing) = cutscenes.playing.as_mut()
         && playing.line.is_some()
@@ -2515,7 +2518,11 @@ pub(crate) fn hold_replies(
         && !playing.continued
     {
         playing.continued = true;
-        dialogue.continue_by_cut(&talks, playing.shows_continue());
+        dialogue.cut_finished(&talks, playing.shows_continue());
+    }
+    let hold = dialogue.cut_holds_replies();
+    if held.0 != hold {
+        held.0 = hold;
     }
 }
 
@@ -2725,7 +2732,7 @@ fn skip(
         return;
     };
     let line = playing.line.is_some();
-    if line && !playing.holding_replies() {
+    if line && !dialogue.as_ref().is_some_and(|d| d.cut_holds_replies()) {
         return;
     }
     // A line's Skip is ignored for a second after the update took a lone continue (`HandleMessage_SkipDialogMessage` 0x0068DC3A).
@@ -2756,16 +2763,15 @@ fn skip(
             crate::audio::VoiceSlot::Cutscene
         }));
         sounds.write(CutsceneSound::StopAll);
-        info!("cutscene {} skipped to {:.2} s", playing.name, playing.t);
+        info!("cutscene {} skipped to {:.2} s", playing.name, playing.clock.t);
         return;
     }
     // No marker left: the music hands back to `main` (SeekToNextSkipMarker 0x007CF2E0), from either skip (0x0068DCA8,
     // 0x00691E23).
     music.write(crate::audio::music::MusicCommand::ReturnToMain);
-    if line {
-        playing.replies_offered = true;
-    } else {
-        playing.ended = true;
+    // A line's Skip with no marker left offers the replies and takes a first empty one (`Dialogue::cut_skipped`, above).
+    if !line {
+        playing.clock.ended = true;
         sounds.write(CutsceneSound::StopAll);
         info!("cutscene {} skipped to its end", playing.name);
     }
@@ -2797,18 +2803,18 @@ fn advance(
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
     };
-    let was_ended = playing.ended;
+    let was_ended = playing.clock.ended;
     playing.step(time.delta_secs());
     // Its movies (APBM) go to the player, its spoken lines (ASLN) to the voices.
     for request in playing.movie_requests.drain(..) {
         info!(
             "cutscene {}: movie {} at {:.2} s",
-            playing.name, request.name, playing.t
+            playing.name, request.name, playing.clock.t
         );
         movies.push(request);
     }
     for (path, at) in playing.sound_requests.drain(..) {
-        info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.t);
+        info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.clock.t);
         sounds.write(CutsceneSound::Play { path, at });
     }
     let female = crate::conversation::dialogue::hero_female(&world);
@@ -2826,7 +2832,7 @@ fn advance(
             };
             info!(
                 "line cut {}: voice {} ({:.2} s) at {:.2} s",
-                playing.name, clip.name, clip.seconds, playing.t
+                playing.name, clip.name, clip.seconds, playing.clock.t
             );
             // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none after the start-up delay.
             dialogue.cut_voice_until(&key.0, key.1, f32::INFINITY);
@@ -2839,7 +2845,10 @@ fn advance(
             continue;
         }
         if let Some(clip) = voices.voice(&bank, text, female) {
-            info!("cutscene {}: voice {} at {:.2} s", playing.name, clip.name, playing.t);
+            info!(
+                "cutscene {}: voice {} at {:.2} s",
+                playing.name, clip.name, playing.clock.t
+            );
             playing.voiced = Some(text);
             playing.voice_heard = false;
             speak.write(crate::audio::Speak {
@@ -2866,7 +2875,7 @@ fn advance(
         for (n, x) in actor.actions.iter().enumerate() {
             if x.kind_type == ANIMATE_FACE
                 && x.text != u32::MAX
-                && x.start - NEAR <= playing.t
+                && x.start - NEAR <= playing.clock.t
                 && !playing.started.contains(&(i, n))
             {
                 faces_begun.retain(|b| b.0 != i || b.3 > x.start);
@@ -2929,11 +2938,11 @@ fn advance(
             && let Some(start) = playing.cut.actors[i]
                 .actions
                 .iter()
-                .filter(|x| x.kind_type == ANIMATE_FACE && x.text != u32::MAX && x.start - NEAR <= playing.t)
+                .filter(|x| x.kind_type == ANIMATE_FACE && x.text != u32::MAX && x.start - NEAR <= playing.clock.t)
                 .map(|x| x.start)
                 .reduce(f32::max)
         {
-            let (now, to) = (time.elapsed_secs(), (playing.t - start).max(0.0));
+            let (now, to) = (time.elapsed_secs(), (playing.clock.t - start).max(0.0));
             commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
                 if let Some(mut face) = e.get_mut::<crate::creature::face::FacePlay>()
                     && face.is_cut()
@@ -2961,7 +2970,7 @@ fn advance(
         if let Some(pose) = acted.pose
             && rest > 0.0
         {
-            playing_now.push((pose.node, rest, playing.t, pose.length));
+            playing_now.push((pose.node, rest, playing.clock.t, pose.length));
         }
         let wanted: Vec<AnimationNodeIndex> = playing_now.iter().map(|p| p.0).collect();
         let stale: Vec<AnimationNodeIndex> = player
@@ -2987,11 +2996,11 @@ fn advance(
             }
         }
     }
-    if playing.ended && !was_ended {
-        info!("cutscene {} at its end ({:.2} s)", playing.name, playing.t);
+    if playing.clock.ended && !was_ended {
+        info!("cutscene {} at its end ({:.2} s)", playing.name, playing.clock.t);
     }
     // A script's cutscene ends at its last frame; a line's holds it.
-    if playing.ended
+    if playing.clock.ended
         && playing.line.is_none()
         && let Some(done) = cutscenes.playing.take()
     {
@@ -3469,10 +3478,10 @@ mod tests {
             places: vec![],
             cameras: vec![camera],
         });
-        playing.t = 0.5;
+        playing.clock.t = 0.5;
         playing.pose_all();
         assert_eq!(playing.actors[0].position, Some(Vec3::new(5.0, 0.0, 0.0)));
-        playing.t = 2.0;
+        playing.clock.t = 2.0;
         playing.pose_all();
         assert_eq!(playing.actors[0].position, Some(Vec3::ZERO));
     }
@@ -3499,10 +3508,10 @@ mod tests {
             ..default()
         };
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-        playing.t = 0.5;
+        playing.clock.t = 0.5;
         playing.pose_all();
         assert_eq!(playing.actors[0].position, Some(Vec3::new(5.0, 0.0, 0.0)));
-        playing.t = 2.0;
+        playing.clock.t = 2.0;
         playing.pose_all();
         assert_eq!(playing.actors[0].position, Some(Vec3::ZERO));
     }
@@ -4176,7 +4185,7 @@ mod tests {
         assert!(off.fog.is_none());
     }
 
-    /// ShowLine's timer (0x0068E250) and IsFinished (0x007CD290) for a line's cut.
+    /// ShowLine's length for the line's timer (0x0068E250) and IsFinished (0x007CD290) for a line's cut.
     #[test]
     fn a_line_cuts_timer_and_finish() {
         let cut = |play_until_vo| Cutscene {
@@ -4186,23 +4195,23 @@ mod tests {
         };
         let line = || Some(("c".to_owned(), 1));
         let mut waits = Playing::new("t".into(), cut(true), (Vec3::ZERO, Quat::IDENTITY), line());
-        assert!((waits.timer() - 4.7).abs() < 1e-6);
+        assert!((waits.line_length() - 5.0).abs() < 1e-6);
         assert!(!waits.shows_continue());
-        // PlayUntilVo with a NoVOIngame line: 1.0 less 0.3, and the "(Continue.)" shown.
+        // PlayUntilVo with a NoVOIngame line: 1.0, and the "(Continue.)" shown.
         waits.no_voice = true;
-        assert!((waits.timer() - 0.7).abs() < 1e-6);
+        assert!((waits.line_length() - 1.0).abs() < 1e-6);
         assert!(waits.shows_continue());
         // Not waiting on its voice: the run time, whatever the line.
         let mut runs_on = Playing::new("t".into(), cut(false), (Vec3::ZERO, Quat::IDENTITY), line());
         runs_on.no_voice = true;
-        assert!((runs_on.timer() - 4.7).abs() < 1e-6);
+        assert!((runs_on.line_length() - 5.0).abs() < 1e-6);
         assert!(!runs_on.shows_continue());
         // Finished: ended, and a PlayUntilVo cut also with no line speaking.
         assert!(!waits.finished(false));
-        waits.ended = true;
+        waits.clock.ended = true;
         assert!(waits.finished(false));
         assert!(!waits.finished(true));
-        runs_on.ended = true;
+        runs_on.clock.ended = true;
         assert!(runs_on.finished(true));
     }
 
@@ -4529,7 +4538,11 @@ mod tests {
         app.world_mut().resource_mut::<Cutscenes>().skip = true;
         app.update();
         let cuts = app.world().resource::<Cutscenes>();
-        assert!(cuts.playing.as_ref().is_some_and(|p| p.t >= 5.0 && !p.ended));
+        assert!(
+            cuts.playing
+                .as_ref()
+                .is_some_and(|p| p.clock.t >= 5.0 && !p.clock.ended)
+        );
         assert_eq!(stops(&mut app), (vec![VoiceSlot::Cutscene], 1));
         // No marker left: the cut ends, its sounds stopped.
         app.world_mut().resource_mut::<Cutscenes>().skip = true;
@@ -4539,7 +4552,7 @@ mod tests {
                 .resource::<Cutscenes>()
                 .playing
                 .as_ref()
-                .is_some_and(|p| p.ended)
+                .is_some_and(|p| p.clock.ended)
         );
         assert_eq!(stops(&mut app).1, 1);
     }

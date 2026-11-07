@@ -2,6 +2,101 @@
 
 use paragon_core::GameMode;
 use paragon_core::World;
+use paragon_core::staging::{LINE_LEAD, LineTimer, cut_line_length, line_length};
+
+/// GameModeDialog::Update 0x0068DDD0, the tail: a timer that is not below 0 (0x0068E1DD) runs down by the frame, and the replies
+/// are offered once it is 0 or less (0x0068E1FD, `JP` not taken on equal): a line whose timer lands on exactly 0 is offered on
+/// that frame, a frame of no seconds included. Each line's replies are offered once (0x0068E215 writes -1.0).
+#[test]
+fn game_mode_dialog_update_offers_when_the_timer_reaches_zero() {
+    // A line with no voice: its timer is 0 after the lead (ShowLine 0x0068E250, 0x0068EC1F), offered at the first tail.
+    let mut timer = LineTimer::default();
+    timer.show(Some(0.0));
+    assert!(!timer.offered());
+    assert!(
+        timer.tick(0.0),
+        "a timer of exactly 0 offers, even on a frame of no seconds"
+    );
+    assert!(timer.offered());
+    assert!(!timer.tick(0.5), "an offered line is not offered again");
+    // A timer that runs down to exactly 0 offers then, not a frame later.
+    let mut timer = LineTimer::default();
+    timer.show(Some(1.0 + LINE_LEAD));
+    assert!(!timer.tick(0.5));
+    assert!(timer.tick(0.5));
+}
+
+/// GameModeDialog::Update 0x0068DDD0, the cut path: once the line's cut has finished (`IsFinished` 0x007CD290, 0x0068DE7B) and the
+/// timer is not below 0 (0x0068DE8E), the replies are offered at once (0x0068DE9D), whatever the timer had left; the tail then
+/// counts nothing (0x0068E1DD). Skip (0x0068DC10) offers the same way.
+#[test]
+fn game_mode_dialog_update_offers_when_the_line_cut_finishes() {
+    let mut timer = LineTimer::default();
+    timer.show(Some(cut_line_length(9.0, false, false)));
+    assert!(!timer.tick(1.0), "the cut's timer runs on");
+    assert!(
+        timer.offer(),
+        "the cut finished before its timer: offered on that frame"
+    );
+    assert!(timer.offered());
+    assert!(!timer.offer(), "offered once");
+    assert!(!timer.tick(10.0));
+}
+
+/// GameModeDialog::ShowLine 0x0068E250: a line's length less 0.3 (0x00C01810), none below 0 (0x0068EC1F). A forced (slideshow)
+/// conversation's line (0x0068E485) and a no-cut line whose speaker object does not exist (0x0068E728) write no length: the lead
+/// comes off what the timer held, so after an offer (-1.0) such a line is offered at the next tail, and a timer cut short by a
+/// reply keeps its rest less the lead. The lengths: a cut's run time (0x0068E5F4), 1.0 where the cut plays until its voice
+/// (0x0068E5CB) and the line is NoVOIngame (0x0068E5DB); with no cut, 1.0 for NoVOIngame (0x0068E944), else the voice's.
+#[test]
+fn game_mode_dialog_show_line_keeps_the_timer_for_a_slideshow_or_a_missing_speaker() {
+    let mut timer = LineTimer::default();
+    timer.show(Some(line_length(4.3, false)));
+    assert!((timer.seconds() - 4.0).abs() < 1e-6);
+    timer.show(None);
+    assert!(
+        (timer.seconds() - 3.7).abs() < 1e-6,
+        "no length: the lead comes off what was left"
+    );
+    timer.offer();
+    timer.show(None);
+    assert_eq!(timer.seconds(), 0.0, "after an offer, none below 0");
+    assert!(!timer.offered());
+    assert!(timer.tick(0.016));
+    // The constructor's 0 (0x00691011) for a slideshow's first line.
+    let mut first = LineTimer::default();
+    first.show(None);
+    assert_eq!(first.seconds(), 0.0);
+    // The lengths.
+    assert_eq!(line_length(4.3, true), 1.0);
+    assert_eq!(line_length(0.0, false), 0.0);
+    assert_eq!(cut_line_length(9.3, true, true), 1.0);
+    assert_eq!(cut_line_length(9.3, true, false), 9.3);
+    assert_eq!(cut_line_length(9.3, false, true), 9.3);
+}
+
+/// GameMode::Update 0x00694640: `CCModule::Update` (the army's cooldowns) runs only where there is a module (0x006946AC) and the
+/// mode's slot 0x50 answers true (0x006946B9): not while loading, nor on a full-screen screen or in the party picker, whose
+/// updates never reach `GameMode::Update`.
+#[test]
+fn game_mode_update_runs_the_module_only_where_the_mode_allows() {
+    let mut w = World::default();
+    w.party_state.selection = vec![w.hero()];
+    w.plot_actions.load_table([(1, 1)]);
+    w.plot_actions.set_cooldown(1, 10.0, 7, 0, 0, "");
+    let left = |w: &World| w.plot_actions.cooldowns[&1].remaining;
+    for mode in [GameMode::Loading, GameMode::Gui, GameMode::PartyPicker] {
+        w.set_game_mode(mode, true);
+        w.update_module(1.0);
+        assert_eq!(left(&w), 10.0, "{mode:?} does not update the module");
+    }
+    for mode in [GameMode::Explore, GameMode::Dialog, GameMode::Cutscene] {
+        w.set_game_mode(mode, true);
+        let before = left(&w);
+        w.update_module(1.0);
+        assert_eq!(left(&w), before - 1.0, "{mode:?} updates the module");
+    }
+}
 
 /// GameModeDialog::Leave 0x006910D0, AddKeptCreature 0x0068F820: the mode is made once (GameModeController::Initialize) and its kept
 /// walkers are never cleared, so every conversation's leave answers every walker kept in any earlier one, once each.

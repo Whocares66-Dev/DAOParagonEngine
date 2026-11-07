@@ -162,7 +162,10 @@ fn status_of(world: &World, loading: bool) -> Value {
     // A conversation's participants, whose update stops (World.frozen).
     let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
     frozen.sort_unstable();
-    let cutscene = cutscene_status(world.resource::<crate::conversation::cutscene::Cutscenes>());
+    let held = world
+        .get_resource::<crate::conversation::dialogue::RepliesHeld>()
+        .is_some_and(|h| h.0);
+    let cutscene = cutscene_status(world.resource::<crate::conversation::cutscene::Cutscenes>(), held);
     let controller = world
         .get_resource::<crate::movement::ground::Ground>()
         .map(|g| g.controller_backend());
@@ -1551,11 +1554,14 @@ fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         script.0.ask_cutscene(name.to_owned(), Vec::new());
         return Ok(json!({ "loading": name }));
     }
+    let held = world
+        .get_resource::<crate::conversation::dialogue::RepliesHeld>()
+        .is_some_and(|h| h.0);
     let mut cutscenes = world.resource_mut::<crate::conversation::cutscene::Cutscenes>();
     if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
         cutscenes.skip = true;
     }
-    let mut status = cutscene_status(&cutscenes);
+    let mut status = cutscene_status(&cutscenes, held);
     // With `actors` true, each actor's place as of the time shown, and the camera's actor.
     if param(&params, "actors").and_then(Value::as_bool) == Some(true)
         && let Some(playing) = &cutscenes.playing
@@ -1592,10 +1598,11 @@ fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     })
 }
 
-fn cutscene_status(cutscenes: &crate::conversation::cutscene::Cutscenes) -> Value {
+/// `held` is whether the line's cut holds the conversation's replies (`RepliesHeld`).
+fn cutscene_status(cutscenes: &crate::conversation::cutscene::Cutscenes, held: bool) -> Value {
     match &cutscenes.playing {
-        Some(p) => json!({ "name": p.name, "seconds": p.t, "runTime": p.run_time(), "line": p.is_line_cut(),
-            "ended": p.ended, "holdingReplies": p.holding_replies() }),
+        Some(p) => json!({ "name": p.name, "seconds": p.clock.t, "runTime": p.run_time(), "line": p.is_line_cut(),
+            "ended": p.clock.ended, "holdingReplies": p.is_line_cut() && held }),
         None => Value::Null,
     }
 }

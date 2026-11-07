@@ -348,9 +348,9 @@ fn end_intro(tree: Res<SharedTree>, mut cutscenes: ResMut<crate::conversation::c
     if open(&tree)
         && let Some(playing) = cutscenes.playing.as_mut()
         && !playing.is_line_cut()
-        && !playing.ended
+        && !playing.clock.ended
     {
-        playing.ended = true;
+        playing.clock.ended = true;
         info!("character creation: the intro cutscene {} ended", playing.name);
     }
 }

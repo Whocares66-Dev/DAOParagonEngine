@@ -175,6 +175,17 @@ impl Functions<'_> {
 }
 
 impl crate::world::World {
+    /// `CCModule::Update` (0x005FE800) as the mode's update reaches it: `GameMode::Update` (0x00694640) calls it only where
+    /// there is a module (0x006946AC) and the mode's slot 20 answers true (0x006946B9; [`crate::GameMode::updates_module`]), so
+    /// not in a load, a full-screen screen or the party picker. It updates the module's current area (`CCArea::Update`
+    /// 0x0068AF30, not ported here: the chain left it unread) and then the army's cooldowns.
+    pub fn update_module(&mut self, dt: f32) {
+        if self.module() == crate::OBJECT_INVALID || !self.interface.game_mode.updates_module() {
+            return;
+        }
+        self.update_army_cooldowns(dt);
+    }
+
     /// `ArmyControl::UpdateCooldowns` (0x006FC7B0, from `CCModule::Update` 0x005FE82E each frame): with the game not paused (the
     /// client app's byte +0xD8: INFERRED to be the pause) and a controlled creature, each action in the list with time left
     /// loses `dt` (never below 0) and its percent is what is left of the whole; one that reaches 0 sends its event, at once
