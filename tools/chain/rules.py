@@ -1,0 +1,515 @@
+"""The chain's mechanical rules: what is out of scope by name, and how two readings of one function are reconciled.
+
+Two kinds of rule only, and never a tolerance:
+- a canonicalisation that loses no meaning (344 is 0x158; an access is a set; a field path has one spelling);
+- a settlement where the script reads the instruction itself (mnemonic, operand order, signedness, the immediate)
+  and overrides a reader the instruction contradicts.
+Everything else is a disagreement and fails the node. Offline: nothing here calls an agent or Ghidra.
+"""
+import copy
+import re
+
+# ---------------------------------------------------------------- scope by name (configurable lists, all here)
+
+# Names DAOLib core does (file-format readers): the node is done at once with verdict `daolib`, no agent.
+DAOLIB_PREFIXES = ("Gff4::", "LocString::", "ECString::", "Resource", "ERF", "GFF", "TalkTable::", "TwoDA::")
+# Names the chain does not descend into, like the stop-list's subsystems (regexes on the function's name).
+STOP_NAMES = (r"^Online", r"(?i)telemetry", r"^Multithreading::")
+# Maths routines: stopped as library, with the note naming glam's stand-in, unless one reads game data or a tuning
+# constant (an absolute memory address in a non-flow instruction) or calls outside the library and maths.
+MATHS_NAME = r"^(Quaternion|Matrix|Vector)\d*::"
+GLAM_TYPE = {"Quaternion": "glam::Quat", "Matrix": "glam::Mat4", "Vector": "glam::Vec3"}
+GLAM_FN = {"FromYawPitchRoll": "from_euler", "FromAxisAngle": "from_axis_angle", "Normalize": "normalize", "Dot": "dot",
+           "Cross": "cross", "Length": "length", "Slerp": "slerp", "Lerp": "lerp", "Inverse": "inverse",
+           "Transpose": "transpose", "Conjugate": "conjugate", "Determinant": "determinant", "Multiply": "mul",
+           "LookAt": "look_at_rh", "Add": "add", "Subtract": "sub", "Scale": "mul"}
+# Subsystems (dev/exe_ledger.csv) whose constructors and destructors are plumbing: auto-verdict `not-needed`.
+PLUMBING_SUBSYSTEMS = ("Memory", "Multithreading", "Resources")
+
+VERDICTS_FAIL_NOTE = "different against equivalent or not-needed, and missing against anything else, fail"
+
+
+def blank_answer(addr, name, verdict, summary, lacks=""):
+    return {"address": addr, "name": name, "summary": summary, "branches": [], "fields": [], "callees": [],
+            "indirect_calls": [], "paragon": [], "verdict": verdict,
+            "daolib_handoff": {"core": "", "lacks": lacks}, "shader_handoff": {"family": "", "pass": ""},
+            "differences": [], "inferred": []}
+
+
+def is_ctor_dtor(name):
+    parts = name.split("::")
+    return "::~" in name or (len(parts) >= 2 and parts[-1] == parts[-2])
+
+
+def reads_data(disassembly):
+    """An absolute address in a non-flow instruction: a global, a table or a tuning constant is read."""
+    for _, text in parse_dis(disassembly):
+        m = text.split(None, 1)[0].upper()
+        if m.startswith("J") or m == "CALL":
+            continue
+        if re.search(r"0x00[0-9a-f]{6}\b", text.lower()):
+            return True
+    return False
+
+
+def glam_note(name):
+    cls, _, fn = name.partition("::")
+    t = GLAM_TYPE[re.sub(r"\d+$", "", cls)]
+    leaf = fn.split("::")[-1]
+    m = GLAM_FN.get(leaf)
+    return "%s stands in for %s::%s" % (name, t, m) if m else "%s stands in for %s (method by name: %s)" % (name, t, leaf)
+
+
+def scope(name, facts, subsystem, library_re):
+    """None, or (kind, rule, note): kind is `stop`, `auto-daolib` or `auto-not-needed`; decided from the name alone,
+    before an agent sees the function."""
+    if any(name.startswith(p) for p in DAOLIB_PREFIXES):
+        return "auto-daolib", "daolib-prefix", "name is a file-format reader DAOLib core does"
+    for r in STOP_NAMES:
+        if re.search(r, name):
+            return "stop", "stop-name", "name matches %s" % r
+    if re.match(MATHS_NAME, name):
+        outside = [c["name"] for c in facts["callees"] if not (library_re.match(c["name"]) or re.match(MATHS_NAME, c["name"]))]
+        if not reads_data(facts["disassembly"]) and not outside:
+            return "stop", "maths", "library: " + glam_note(name)
+        return None
+    if is_ctor_dtor(name) and subsystem in PLUMBING_SUBSYSTEMS:
+        return "auto-not-needed", "plumbing-ctor", "constructor or destructor in plumbing subsystem %s" % subsystem
+    return None
+
+
+# ---------------------------------------------------------------- disassembly
+
+def parse_dis(text):
+    out = []
+    for line in (text or "").splitlines():
+        m = re.match(r"^([0-9a-f]{8}): (.*)$", line.strip())
+        if m:
+            out.append((int(m.group(1), 16), m.group(2).strip()))
+    return out
+
+
+def split_ins(text):
+    t = re.sub(r"^(LOCK|REP|REPE|REPNE|REPZ|REPNZ)\s+", "", text, flags=re.I)
+    parts = t.split(None, 1)
+    ops = re.split(r",(?![^\[]*\])", parts[1]) if len(parts) > 1 else []
+    return parts[0].upper(), [o.strip() for o in ops]
+
+
+def imm_of(op):
+    if re.fullmatch(r"-?0x[0-9a-f]+", op, re.I):
+        return int(op, 16)
+    if re.fullmatch(r"-?\d+", op):
+        return int(op)
+    return None
+
+
+FLAG_SETTERS = {"CMP", "TEST", "SUB", "AND", "OR", "XOR", "ADD", "INC", "DEC", "NEG", "SHL", "SHR", "SAR", "SAL", "ROL", "ROR",
+                "ADC", "SBB", "BT"}
+FLOATS = {"UCOMISS", "COMISS", "UCOMISD", "COMISD", "FCOM", "FCOMP", "FCOMPP", "FUCOM", "FUCOMP", "FUCOMPP", "FNSTSW", "FSTSW",
+          "SAHF", "FCOMI", "FCOMIP", "FUCOMI", "FUCOMIP"}
+JMAP = {"JZ": "eq", "JE": "eq", "JNZ": "ne", "JNE": "ne", "JA": "a", "JNBE": "a", "JAE": "ae", "JNB": "ae", "JNC": "ae",
+        "JB": "b", "JNAE": "b", "JC": "b", "JBE": "be", "JNA": "be", "JG": "g", "JNLE": "g", "JGE": "ge", "JNL": "ge",
+        "JL": "l", "JNGE": "l", "JLE": "le", "JNG": "le"}
+CMPOP = {"eq": "==", "ne": "!=", "a": ">", "ae": ">=", "b": "<", "be": "<=", "g": ">", "ge": ">=", "l": "<", "le": "<="}
+INVERSE = {"eq": "ne", "ne": "eq", "a": "be", "be": "a", "ae": "b", "b": "ae", "g": "le", "le": "g", "ge": "l", "l": "ge"}
+
+
+def branch_info(dis, addr):
+    """What the instruction states about the jump at addr: the operators it can be read as when taken, those of its
+    inverse, and the nonzero immediates of the CMP or TEST that sets its flags. None when the instruction cannot be
+    settled mechanically (not a plain integer CMP or TEST directly feeding it, or a float compare)."""
+    idx = {a: i for i, (a, _) in enumerate(dis)}
+    i = idx.get(addr)
+    if i is None:
+        return None
+    mn, _ = split_ins(dis[i][1])
+    kind = JMAP.get(mn)
+    if kind is None:
+        return None
+    f = None
+    for j in range(i - 1, max(-1, i - 9), -1):
+        m, _ = split_ins(dis[j][1])
+        if m in FLOATS:
+            return None
+        if m in FLAG_SETTERS:
+            f = j
+            break
+        if m == "CALL" or m == "RET" or m.startswith("J"):
+            return None
+    if f is None:
+        return None
+    for j in range(max(0, f - 3), f):
+        if split_ins(dis[j][1])[0] in FLOATS:
+            return None
+    fm, ops = split_ins(dis[f][1])
+    if fm not in ("CMP", "TEST") or len(ops) != 2:
+        return None
+    a, b = imm_of(ops[0]), imm_of(ops[1])
+    zero = fm == "TEST" or a == 0 or b == 0
+
+    def accepted(k):
+        s = {CMPOP[k]}
+        if zero:
+            if k == "eq" or (k == "be" and b == 0 and fm == "CMP"):
+                s.add("zero")
+            if k == "ne" or (k == "a" and b == 0 and fm == "CMP"):
+                s.add("nonzero")
+        if fm == "TEST":
+            s |= {"eq": {"zero"}, "ne": {"nonzero"}}.get(k, set())
+        return s
+    return {"acc": accepted(kind), "neg": accepted(INVERSE[kind]),
+            "imms": sorted({x for x in (a, b) if x not in (None, 0)}), "ins": dis[i][1], "flag": dis[f][1]}
+
+
+RMW = {"ADD", "SUB", "AND", "OR", "XOR", "INC", "DEC", "NEG", "NOT", "SHL", "SHR", "SAR", "SAL", "ROL", "ROR", "ADC", "SBB",
+       "XCHG", "XADD", "CMPXCHG", "BTS", "BTR", "BTC"}
+
+
+def access_of(m, k):
+    if k == 0 and (m.startswith(("MOV", "SET", "FST", "FIST", "FNST", "STMXCSR")) or m == "POP") and m != "MOVSX":
+        return {"write"}
+    if k == 0 and m in RMW:
+        return {"read", "write"}
+    return {"read"}
+
+
+def mem_parts(content):
+    parts = [p.strip() for p in re.split(r"\+", content.lower().replace(" ", ""))]
+    regs = [p for p in parts if re.fullmatch(r"[a-z]{2,3}(\*\d)?", p)]
+    disp = [int(p, 16) for p in parts if re.fullmatch(r"0x[0-9a-f]+", p)]
+    return regs, disp
+
+
+def access_events(dis):
+    """[(is_global, offset, {accesses}, how)] the body shows. `direct`: a memory operand off a register (not ESP or EBP)
+    at its displacement, or an absolute address for a global. `path`: a displacement added to what a register holds after
+    LEA reg, [base + a] (or ADD, or a MOV of such a register): +0x190 then +4 is +0x194. The path is tracked straight-line
+    and forgotten at a call (for the scratch registers), at any other write to the register and at a jump target."""
+    targets = set()
+    for _, text in dis:
+        m, ops = split_ins(text)
+        if m.startswith("J") and ops and re.fullmatch(r"0x[0-9a-f]+", ops[0].lower()):
+            targets.add(int(ops[0], 16))
+    ev, held = [], {}
+    for addr, text in dis:
+        if addr in targets:
+            held.clear()
+        m, ops = split_ins(text)
+        for k, o in enumerate(ops):
+            c = re.search(r"\[([^\]]*)\]", o)
+            if not c or m == "LEA":
+                continue
+            regs, disp = mem_parts(c.group(1))
+            acc = access_of(m, k)
+            for d in disp:
+                ev.append((True, d, acc, "direct"))
+            names = [r.split("*")[0] for r in regs]
+            if names and "esp" not in names and "ebp" not in names:
+                ev.append((False, sum(disp) if len(disp) == 1 else (disp[0] if disp else 0), acc, "direct"))
+            if len(regs) == 1 and "*" not in regs[0] and regs[0] in held:
+                ev.append((False, held[regs[0]] + sum(disp), acc, "path"))
+        dest = ops[0].lower() if ops and re.fullmatch(r"[a-z]{3}", ops[0].lower()) else None
+        if m == "CALL":
+            for r in ("eax", "ecx", "edx"):
+                held.pop(r, None)
+        elif m == "LEA" and dest and len(ops) == 2:
+            c = re.search(r"\[([^\]]*)\]", ops[1])
+            regs, disp = mem_parts(c.group(1)) if c else ([], [])
+            if len(regs) == 1 and "*" not in regs[0] and regs[0] not in ("esp", "ebp"):
+                held[dest] = held.get(regs[0], 0) + sum(disp)
+            else:
+                held.pop(dest, None)
+        elif m == "MOV" and dest and len(ops) == 2 and ops[1].lower() in held:
+            held[dest] = held[ops[1].lower()]
+        elif m == "ADD" and dest in held and len(ops) == 2 and imm_of(ops[1]) is not None:
+            held[dest] += imm_of(ops[1])
+        elif dest and m not in ("CMP", "TEST", "PUSH"):
+            held.pop(dest, None)
+    return ev
+
+
+def trivial_listings(facts):
+    """(callee address, name, parsed listing) of each callee whose whole body Ghidra gave: at most 12 instructions, no
+    conditional branch, no indirect call."""
+    out = []
+    for c in (facts or {}).get("callees", []):
+        if c.get("listing") and not c.get("conditional") and not c.get("indirect"):
+            body = []
+            for l in c["listing"]:
+                m = re.match(r"^0x([0-9a-f]+)\s+(.*)$", l.strip(), re.I)
+                if m:
+                    body.append((int(m.group(1), 16), m.group(2)))
+            out.append((c["address"], c["name"], body))
+    return out
+
+
+def confirmed_access(dis, glob, off, facts=None):
+    """{access: how} the function's disassembly shows at a field: directly, along an address path, or in a trivial callee's
+    body (the callee named)."""
+    got = {}
+    sources = [(0, "this function", access_events(dis))] + \
+              [(2, "trivial callee %s %s" % (a, n), access_events(b)) for a, n, b in trivial_listings(facts)]
+    for rank, src, ev in sources:
+        for g, o, acc, how in ev:
+            if g == glob and o == off:
+                key = rank if how == "direct" else (1 if rank == 0 else 3)
+                label = src if how == "direct" else "a path sum in " + src
+                for x in acc:
+                    if x not in got or got[x][0] > key:
+                        got[x] = (key, label)
+    return {x: v[1] for x, v in got.items()}
+
+
+# ---------------------------------------------------------------- the two readings
+
+def hexint(s):
+    s = str(s or "").strip().lower()
+    m = re.search(r"0x([0-9a-f]+)", s)
+    if m:
+        return int(m.group(1), 16)
+    m = re.search(r"\d+", s)
+    return int(m.group(0)) if m else None
+
+
+def hexaddr(a):
+    return "0x%08X" % int(str(a).strip(), 16)
+
+
+def canon_op(s):
+    s = re.sub(r"\s+", "", s.lower())
+    m = re.fullmatch(r"const:(-?)(0x[0-9a-f]+|\d+|null|false|true)", s)
+    if m:
+        v = m.group(2)
+        n = {"null": 0, "false": 0, "true": 1}.get(v)
+        if n is None:
+            n = int(v, 16) if v.startswith("0x") else int(v)
+        return "const:%d" % (-n if m.group(1) else n)
+    s = re.sub(r"0x0*([0-9a-f]+)", r"0x\1", s)
+    return re.sub(r"^.*(?=\+0x[0-9a-f]+$)", "", s)  # a field path by its last field, whatever object it was reached from
+
+
+def canon_branch(b, oper=None):
+    oper = oper or b["operator"]
+    ops = {canon_op(o) for o in b["operands"]}
+    if oper in ("!=", "==") and "const:0" in ops:
+        oper, ops = {"!=": "nonzero", "==": "zero"}[oper], ops - {"const:0"}
+    elif oper in ("zero", "nonzero"):
+        ops -= {"const:0"}
+    return oper, frozenset(ops)
+
+
+def is_const(o):
+    return o.startswith("const:")
+
+
+def access_set(acc):
+    return {"read": {"read"}, "write": {"write"}, "read-write": {"read", "write"}}[acc]
+
+
+NO_CALLER_RE = re.compile(r"\b(no callers?|never called|nothing (calls|reads)|dead code|unused|unreachable)\b", re.I)
+
+
+def cites_shim(X, source):
+    """The reader's Paragon citation is DAOLib's shim or core: a file under native/ or crates/daolib-sys, or a line that
+    calls a shim function (a dl_ name on the line)."""
+    for p in X["paragon"]:
+        f = p["file"].replace("\\", "/")
+        if f.startswith(("native/", "crates/daolib-sys")):
+            return True
+        text = (source(p["file"], p["line"]) if source else "") or ""
+        if re.search(r"\bdl_\w+", text) or re.search(r"\bdl_\w+", p.get("what", "")):
+            return True
+    return False
+
+
+def settle_verdict(A, B, facts=None, source=None):
+    """(verdict or None, note). Settled by rule, in the report as such:
+    - daolib with equivalent: daolib, only when the equivalent reader cites the shim (native/, daolib-sys, a dl_ call);
+    - not-needed with equivalent: by Ghidra's caller count. No callers and the not-needed reason is no caller: not-needed
+      (Paragon carries code vanilla never runs). Callers and the equivalent reader cites code: equivalent. Else fail;
+    - every other pair, any including `different`, fails."""
+    va, vb = A["verdict"], B["verdict"]
+    if va == vb:
+        return va, None
+    pair = {va, vb}
+    if pair == {"daolib", "equivalent"}:
+        eq = A if va == "equivalent" else B
+        if cites_shim(eq, source):
+            return "daolib", "daolib with equivalent, settled by rule: the equivalent reader cites the shim, so DAOLib does the work"
+        return None, None
+    if pair == {"not-needed", "equivalent"}:
+        nn, eq = (A, B) if va == "not-needed" else (B, A)
+        callers = None if not facts or "callers" not in facts else len(facts["callers"])
+        if callers == 0 and NO_CALLER_RE.search(nn["summary"] or ""):
+            return "not-needed", ("not-needed with equivalent, settled by rule: Ghidra lists no caller and the reason is no caller" +
+                                  ("; Paragon carries code vanilla never runs" if eq["paragon"] else ""))
+        if callers and eq["paragon"]:
+            return "equivalent", "not-needed with equivalent, settled by rule: Ghidra lists %d callers and the equivalent reader cites code" % callers
+    return None, None
+
+
+def compare(a, b, facts, source=None):
+    """Reconcile two readings (answer, derived) of one function. Returns (disagreements, answer A, answer B, notes):
+    the disagreements are (what, A, B) and the node fails when there are any; the answers are copies with the
+    settlements applied, ready to merge; the notes are (rule, text) for each settlement."""
+    A, B = copy.deepcopy(a[0]), copy.deepcopy(b[0])
+    dis, notes = [], []
+    dl = parse_dis(facts.get("disassembly") if facts else "")
+
+    v, note = settle_verdict(A, B, facts, source)
+    if v is None:
+        dis.append(("verdict", A["verdict"], B["verdict"]))
+    elif note:
+        notes.append(("verdict", note))
+        src = A if A["verdict"] == v else B
+        for X in (A, B):
+            X["verdict"], X["daolib_handoff"] = v, copy.deepcopy(src["daolib_handoff"])
+
+    # Fields: a field's accesses are a set. What one reader saw and the other did not is accepted only when the
+    # disassembly shows that access at that offset; a reader's access nothing in the body shows fails.
+    def fkey(f):
+        return f["object"].strip().lower() == "global", hexint(f["offset"])
+    fa, fb = {}, {}
+    for X, d in ((A, fa), (B, fb)):
+        for f in X["fields"]:
+            e = d.setdefault(fkey(f), {"f": f, "acc": set()})
+            e["acc"] |= access_set(f["access"])
+    merged = []
+    for k in sorted(set(fa) | set(fb), key=lambda t: (t[0], t[1] or 0)):
+        x, y = fa.get(k), fb.get(k)
+        sx, sy = (x["acc"] if x else set()), (y["acc"] if y else set())
+        base = (x or y)["f"]
+        if sx != sy:
+            ok = confirmed_access(dl, k[0], k[1], facts)
+            lost = sorted((sx ^ sy) - set(ok))
+            if lost:
+                dis.append(("field %s 0x%X %s: not found in this function's disassembly, its trivial callees or a path sum"
+                            % ("global" if k[0] else "+", k[1] or 0, "/".join(lost)),
+                            "/".join(sorted(sx)) or "unseen", "/".join(sorted(sy)) or "unseen"))
+            else:
+                notes.append(("field", "%s 0x%X: %s found in %s" % ("global" if k[0] else "+", k[1] or 0, "/".join(sorted(sx ^ sy)),
+                                                                   "; ".join(sorted({ok[x] for x in sx ^ sy})))))
+        u = sx | sy
+        f = dict(base)
+        f["access"] = "read-write" if u == {"read", "write"} else next(iter(u))
+        merged.append(f)
+    A["fields"], B["fields"] = merged, copy.deepcopy(merged)
+
+    # Branches, by the address both cite. A site one reader does not cite fails: no nearest-instruction matching.
+    ba = {hexaddr(x["address"]): x for x in A["branches"]}
+    bb = {hexaddr(x["address"]): x for x in B["branches"]}
+    for k in sorted(set(ba) | set(bb)):
+        x, y = ba.get(k), bb.get(k)
+        if x is None or y is None:
+            dis.append(("branch %s: cite the site" % k, canon_summary(x), canon_summary(y)))
+            continue
+        ca, cb = canon_branch(x), canon_branch(y)
+        info = branch_info(dl, int(k, 16)) if x["operator"] != "switch" else None
+        if ca[0] != cb[0]:
+            if info is None:
+                dis.append(("branch %s (operator): the instruction cannot settle it" % k, ca, cb))
+                continue
+            inA, inB = ca[0] in info["acc"], cb[0] in info["acc"]
+            if (inA and cb[0] in info["neg"]) or (inB and ca[0] in info["neg"]):
+                dis.append(("branch %s (operator): one reading has the polarity inverted (%s)" % (k, info["ins"]), ca, cb))
+                continue
+            if not inA and not inB:
+                dis.append(("branch %s (operator): neither matches %s after %s" % (k, info["ins"], info["flag"]), ca, cb))
+                continue
+            if inA != inB:
+                good, bad = (x, y) if inA else (y, x)
+                bad["operator"] = good["operator"]
+                notes.append(("operator", "%s: %s settled to %s by %s (the other reader's effect text is on the spec to be read)"
+                              % (k, "B" if inA else "A", good["operator"], info["ins"])))
+            else:
+                notes.append(("operator", "%s: %s and %s are one test under %s" % (k, ca[0], cb[0], info["ins"])))
+                y["operator"] = x["operator"]
+            ca, cb = canon_branch(x), canon_branch(y)
+        if ca[0] != cb[0]:
+            dis.append(("branch %s (operator)" % k, ca, cb))
+            continue
+        xs, ys = set(ca[1]), set(cb[1])
+        lx, ly = {lit_norm(o) for o in x.get("literals") or []}, {lit_norm(o) for o in y.get("literals") or []}
+        if lx and ly:  # both readers' literals are checked against the instruction: the interpretations are read, not compared
+            if lx != ly:
+                dis.append(("branch %s (literal operands)" % k, sorted(lx), sorted(ly)))
+            elif not (xs <= ys or ys <= xs):
+                notes.append(("interpretation", "%s: operands read as %s and %s of the literals %s (to be read)"
+                              % (k, sorted(xs), sorted(ys), sorted(lx))))
+            continue
+        if xs <= ys or ys <= xs:  # a reader naming more of what a value is computed from does not contradict the other
+            continue
+        xo, yo = xs - ys, ys - xs
+        if info and info["imms"] and all(map(is_const, xo | yo)):
+            imm = {"const:%d" % i for i in info["imms"]}
+            cx = {o for o in xs if is_const(o)} - {"const:0"}
+            cy = {o for o in ys if is_const(o)} - {"const:0"}
+            if (cx == imm) != (cy == imm):
+                good, bad = (x, y) if cx == imm else (y, x)
+                bad["operands"] = [o for o in bad["operands"] if not is_const(canon_op(o))] + \
+                                  [o for o in good["operands"] if is_const(canon_op(o))]
+                notes.append(("immediate", "%s: %s settled to %s by %s" % (k, "B" if cx == imm else "A", sorted(imm), info["flag"])))
+                continue
+        dis.append(("branch %s (operands)" % k, (ca[0], tuple(sorted(xs))), (cb[0], tuple(sorted(ys)))))
+
+    ta, tb = a[1].get("targets", {}), b[1].get("targets", {})
+    for k in sorted(set(ta) | set(tb)):
+        x, y = set(ta.get(k, ())), set(tb.get(k, ()))
+        if not (x <= y or y <= x):
+            dis.append(("indirect targets at %s" % k, sorted(x), sorted(y)))
+    return dis, A, B, notes
+
+
+def lit_norm(o):
+    """An instruction operand as written, in one spelling: size words dropped, no spaces, lower case, an immediate as a
+    number, the terms inside brackets sorted with hex numbers unpadded."""
+    o = re.sub(r"\b(byte|word|dword|qword|xmmword|tbyte)\s+ptr\b|\bptr\b", "", o.strip().lower())
+    o = re.sub(r"\s+", "", o)
+    n = imm_of(o)
+    if n is not None:
+        return "imm:%d" % n
+    m = re.fullmatch(r"(?:[a-z]{2}:)?\[(.*)\]", o)
+    if m:
+        terms = sorted(re.sub(r"^0x0*([0-9a-f]+)$", r"0x\1", t) for t in m.group(1).split("+"))
+        return "[" + "+".join(terms) + "]"
+    return o
+
+
+def literal_errors(branch, dis):
+    """Errors for one branch answer whose literal operands are not the CMP or TEST's at the cited site, [] when they are or
+    when the site cannot be read mechanically (a switch, a float compare, no plain CMP or TEST feeding the jump)."""
+    if branch["operator"] == "switch":
+        return []
+    info = branch_info(dis, int(branch["address"], 16))
+    if info is None:
+        return []
+    have = {lit_norm(o) for o in split_ins(info["flag"])[1]}
+    lits = branch.get("literals") or []
+    if not lits:
+        return ["Branch %s: give the literal operands of %s, as the instruction writes them." % (branch["address"], info["flag"])]
+    return ["Branch %s: literal '%s' is not an operand of %s, the instruction feeding the jump at the site; read the "
+            "disassembly again." % (branch["address"], x, info["flag"]) for x in lits if lit_norm(x) not in have]
+
+
+def canon_summary(x):
+    return None if x is None else canon_branch(x)
+
+
+def dis_class(d):
+    w = d[0]
+    if w == "verdict":
+        return "verdict"
+    if w.startswith("field"):
+        return "field access not found (function, trivial callee, path sum)"
+    if "cite the site" in w:
+        return "branch site cited by one reading only"
+    if "polarity" in w:
+        return "branch operator polarity inverted"
+    if "(operator)" in w:
+        return "branch operator the instruction does not settle"
+    if "literal operands" in w:
+        return "branch literal operands differ"
+    if "(operands)" in w:
+        return "branch operands differ"
+    return "indirect targets"

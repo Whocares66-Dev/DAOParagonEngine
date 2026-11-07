@@ -7,10 +7,11 @@
     "name": {"type": "string"},
     "summary": {"type": "string", "description": "what the function does, in order, in a few sentences"},
     "branches": {"type": "array", "description": "EVERY conditional jump and switch listed in the prompt, by its address",
-      "items": {"type": "object", "additionalProperties": false, "required": ["address", "operator", "operands", "condition", "effect"],
+      "items": {"type": "object", "additionalProperties": false, "required": ["address", "operator", "literals", "operands", "condition", "effect"],
       "properties": {
         "address": {"type": "string", "description": "the jump instruction's address, 0x%08X, from the prompt's list"},
         "operator": {"type": "string", "enum": ["==", "!=", "<", "<=", ">", ">=", "nonzero", "zero", "switch", "other"], "description": "the comparison under which the jump is TAKEN"},
+        "literals": {"type": "array", "items": {"type": "string"}, "description": "the operands of the CMP or TEST that feeds this jump, copied from the disassembly exactly as written, e.g. '[ESI + 0x50]', '[0x00C38B00]', 'dword ptr [EBP + 0x8]', 'EDX', '0x4c'. The script matches each against that instruction; a literal that is not there goes back to you. Empty only for a switch or a float compare."},
         "operands": {"type": "array", "items": {"type": "string"}, "description": "what is compared, each as one of: '+0xOFF' (a field of this; 'Class+0xOFF' for another object), '0x00XXXXXX' (a global), 'ret:0x00XXXXXX' (a direct callee's result), 'slot:0xOFF' (a virtual call's result), 'arg:N', 'const:N' (N a number). A value computed from others is given as everything it is computed from (left = 0x00C021C4 - +0xC88 gives both)."},
         "condition": {"type": "string", "description": "the condition in words"},
         "effect": {"type": "string", "description": "what happens when it is taken, and when not"}}}},

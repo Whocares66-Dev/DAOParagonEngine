@@ -44,7 +44,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from ghidra_mcp import CACHE, Exe  # noqa: E402
+from ghidra_mcp import CACHE, Exe, _cached  # noqa: E402
+import rules  # noqa: E402
 
 # The repository is two folders up (tools/chain/); the siblings sit beside it, as CLAUDE.md lays them out.
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
@@ -397,6 +398,9 @@ def check(addr, facts, answer, info, dumped):
             errors.append("Branch '%s': its address must be the jump's, 0x%%08X." % b["condition"][:60])
             continue
         got[hexaddr(b["address"])] = b
+    dis_lines = rules.parse_dis(facts.get("disassembly"))
+    for k, b in got.items():
+        errors += rules.literal_errors(dict(b, address=k), dis_lines)
     if need - set(got):
         errors.append("These conditional jumps or switches are not answered: " + ", ".join(sorted(need - set(got))))
     if set(got) - need:
@@ -555,53 +559,6 @@ def check(addr, facts, answer, info, dumped):
 
 # ---------------------------------------------------------------- two readings, diffed
 
-def views(answer, derived):
-    def op(s):
-        # "CGameEffect+0x28" and "+0x28" are one field: the class is how a reader named the object, not the operand.
-        s = re.sub(r"0x0*([0-9a-f]+)", r"0x\1", re.sub(r"\s+", "", s.lower()))
-        return re.sub(r"^[a-z_][\w:]*(?=\+0x)", "", s)
-
-    def branch(b):
-        # "x != 0" is "x nonzero", "x == 0" is "x zero": one comparison written two ways.
-        ops = {op(o) for o in b["operands"]}
-        zero = {"const:0", "const:0x0", "0", "const:null", "const:false"}
-        oper = b["operator"]
-        if oper in ("!=", "==") and ops & zero:
-            oper, ops = {"!=": "nonzero", "==": "zero"}[oper], ops - zero
-        return oper, tuple(sorted(ops))
-    return {
-        "verdict": answer["verdict"],
-        "branches": {hexaddr(b["address"]): branch(b) for b in answer["branches"]},
-        "fields": {(f["object"].strip().lower() == "global", hexint(f["offset"]), f["access"]) for f in answer["fields"]},
-        "targets": {k: tuple(v) for k, v in derived["targets"].items()},
-    }
-
-
-def disagreements(a, b):
-    """Each point two readings differ on: (what, reading A's, reading B's)."""
-    va, vb = views(*a), views(*b)
-    out = []
-    if va["verdict"] != vb["verdict"]:
-        out.append(("verdict", va["verdict"], vb["verdict"]))
-    # A branch agrees when the operator is the same and one reading's operands contain the other's: a reader who
-    # names more of what a compared value is computed from is not contradicting the other.
-    for k in sorted(set(va["branches"]) | set(vb["branches"])):
-        x, y = va["branches"].get(k), vb["branches"].get(k)
-        if x is None or y is None or x[0] != y[0] or not (set(x[1]) <= set(y[1]) or set(y[1]) <= set(x[1])):
-            out.append(("branch %s (operator, operands)" % k, x, y))
-    fa, fb = va["fields"], vb["fields"]
-    for g, off, acc in sorted((fa ^ fb), key=lambda t: (t[0], t[1] or 0, t[2])):
-        out.append(("field %s 0x%X %s" % ("global" if g else "+", off or 0, acc), "yes" if (g, off, acc) in fa else "no",
-                    "yes" if (g, off, acc) in fb else "no"))
-    # Targets the same way: each is a function the script confirmed in a slot, so a reader who found one more derived
-    # class's vtable adds to the other; the union is kept. Disjoint sets are a disagreement.
-    for k in sorted(set(va["targets"]) | set(vb["targets"])):
-        x, y = set(va["targets"].get(k, ())), set(vb["targets"].get(k, ()))
-        if not (x <= y or y <= x):
-            out.append(("indirect targets at %s" % k, sorted(x), sorted(y)))
-    return out
-
-
 def union_targets(d1, d2):
     return {k: sorted(set(d1.get(k, [])) | set(d2.get(k, []))) for k in set(d1) | set(d2)}
 
@@ -687,6 +644,9 @@ def work(run, addr, opts):
     if facts is None:
         return finish(run, addr, status="failed", error=["no function at this address in Ghidra"])
     node["name"] = facts["name"]
+    sc = rules.scope(facts["name"], facts, node.get("subsystem") or (ledger(state["snapshot"]).get(addr) or {}).get("subsystem"), LIBRARY)
+    if sc:
+        return finish_scoped(run, addr, facts, sc)
     cache = answers_path(state, addr)
     if os.path.isfile(cache) and not node.get("context"):
         with open(cache, encoding="utf-8") as f:
@@ -732,7 +692,7 @@ def work(run, addr, opts):
                       cost=cost, attempts=attempts, model=info["model"], retried=retried, facts=facts, double_read=why)
     rec = None
     if n == 2:
-        dis = disagreements((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]))
+        dis = rules.compare((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]), facts, line_source(snap))[0]
         if dis:
             rec = {"first": [list(map(str, d)) for d in dis]}
 
@@ -750,14 +710,20 @@ def work(run, addr, opts):
             if any(r["errors"] for r in rs2):
                 return finish(run, addr, status="failed", name=facts["name"], error=[e for r in rs2 for e in r["errors"]],
                               readings=[r["answer"] for r in rs2], cost=cost, attempts=attempts, reconcile=rec, model=info["model"])
-            dis = disagreements((rs2[0]["answer"], rs2[0]["derived"]), (rs2[1]["answer"], rs2[1]["derived"]))
+            dis = rules.compare((rs2[0]["answer"], rs2[0]["derived"]), (rs2[1]["answer"], rs2[1]["derived"]), facts, line_source(snap))[0]
             rec["after"] = [list(map(str, d)) for d in dis]
             if dis:
                 return finish(run, addr, status="failed", name=facts["name"], readings=[r["answer"] for r in rs2],
                               error=["The two readings still disagree: " + "; ".join("%s: %s / %s" % d for d in dis)],
                               cost=cost, attempts=attempts, reconcile=rec, model=info["model"])
             rs = rs2
-    answer = merge(rs[0]["answer"], rs[1]["answer"], facts) if n == 2 else rs[0]["answer"]
+    settled = []
+    if n == 2:
+        _, sa, sb, settled = rules.compare((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]), facts,
+                                         line_source(snap))
+        answer = merge(sa, sb, facts)
+    else:
+        answer = rs[0]["answer"]
     targets = union_targets(rs[0]["derived"]["targets"], rs[-1]["derived"]["targets"])
     resolved = {s for s, t in targets.items() if t}
     unresolved = list({u["site"]: u for r in rs for u in r["derived"]["unresolved"] if u["site"] not in resolved}.values())
@@ -767,7 +733,85 @@ def work(run, addr, opts):
     os.replace(cache + ".tmp", cache)
     return finish(run, addr, status="done", name=facts["name"], answer=answer, readings=[r["answer"] for r in rs],
                   targets=targets, unresolved=unresolved, cost=cost, attempts=attempts, reconcile=rec, model=info["model"],
-                  retried=retried, facts=facts, double_read=why if n == 2 else [])
+                  retried=retried, facts=facts, settled=settled, double_read=why if n == 2 else [])
+
+
+def line_source(snap):
+    """A reader of a snapshot's source line, for the rule that asks whether a Paragon citation calls the shim."""
+    cache = {}
+
+    def source(file, line):
+        if file not in cache:
+            try:
+                with open(os.path.join(snap, file), encoding="utf-8", errors="replace") as f:
+                    cache[file] = f.read().splitlines()
+            except OSError:
+                cache[file] = []
+        lines = cache[file]
+        return lines[line - 1] if 0 < line <= len(lines) else ""
+    return source
+
+
+def scoped_fields(facts, sc):
+    kind, rule, note = sc
+    if kind == "stop":
+        return {"status": "stopped", "scope_rule": rule, "scope_note": note}
+    verdict = "daolib" if kind == "auto-daolib" else "not-needed"
+    lacks = "not read: " + note if verdict == "daolib" else ""
+    ans = rules.blank_answer(facts["address"], facts["name"], verdict, "Not read by an agent (scope by name, rule %s): %s." % (rule, note), lacks)
+    return {"status": "done", "answer": ans, "readings": [], "targets": {}, "unresolved": [], "double_read": [],
+            "scope_rule": rule, "scope_note": note}
+
+
+def finish_scoped(run, addr, facts, sc):
+    """A function the name settles before any agent: stopped, or done at once with an auto verdict. Nothing it calls is queued."""
+    kw = scoped_fields(facts, sc)
+    with LOCK:
+        state = load(run)
+        n = state["nodes"][addr]
+        n.update(name=facts["name"], **kw)
+        n["attempts"] = n.get("attempts") or []
+        save(run, state)
+    return addr, kw["status"]
+
+
+def third(run, addr, opts):
+    """A third, blind reading on the big model of a failed node, given only the residual factual disagreements (no reading's
+    answer). It is reconciled mechanically with each of the first two; the node is done when the third agrees completely with
+    one of them (every disputed point then stands on two of three readings, the answer from that pair), else it goes to the
+    report's person-only list."""
+    with LOCK:
+        state = load(run)
+        node = json.loads(json.dumps(state["nodes"][addr]))
+    snap, src = state["snapshot"], line_source(state["snapshot"])
+    facts = exe().facts(addr)
+    A, B = node["readings"][:2]
+    pair = lambda x, y: rules.compare((x, {"targets": {}}), (y, {"targets": {}}), facts, src)  # noqa: E731
+    dis0 = pair(A, B)[0]
+    if not dis0:
+        return addr, "agrees"
+    cls = facts["name"].rsplit("::", 1)[0] if "::" in facts["name"] else None
+    info = {"snap": snap, "readings": 1, "ledger": ledger(snap).get(addr), "via": node.get("via", []),
+            "candidates": candidates(snap, addr, facts["name"]), "context": None,
+            "vtables": exe().vtables([cls]).get(cls) if cls and needed_sites(facts) else None, "model": opts["big_model"]}
+    text = ("\nTWO INDEPENDENT READINGS OF THIS FUNCTION DISAGREE ON THESE FACTS ONLY. You are a third reader, blind to their "
+            "answers: read the function whole, answer in full, and settle each point below from the instructions:\n"
+            + "\n".join("- %s: one reading says %s, the other %s" % tuple(d) for d in dis0) + "\n")
+    r = reading(addr, facts, info, opts, text)
+    if r["errors"]:
+        return finish(run, addr, status="failed", name=facts["name"], readings=[A, B], third_error=r["errors"],
+                      person_only=True, cost=r["cost"], attempts=[r["attempts"]])
+    C = r["answer"]
+    for X in (A, B):
+        dis, sa, sc, notes = pair(X, C)
+        if not dis:
+            return finish(run, addr, status="done", name=facts["name"], answer=merge(sa, sc, facts), readings=[A, B, C],
+                          targets={}, unresolved=[], third=True, settled=notes, cost=r["cost"], attempts=[r["attempts"]],
+                          facts=facts, error=None)
+    return finish(run, addr, status="failed", name=facts["name"], readings=[A, B, C], person_only=True,
+                  third_points=[list(map(str, d)) for d in dis0], cost=r["cost"], attempts=[r["attempts"]],
+                  error=["person-only: three readings, no two agree on every disputed point: "
+                         + "; ".join("%s: %s / %s" % tuple(d) for d in dis0)])
 
 
 def add_child(state, child, parent, when, forced=False):
@@ -845,6 +889,14 @@ def opts_of(a):
 
 def cmd_run(a):
     opts = opts_of(a)
+    if a.third:
+        state = load(a.run)
+        todo = [k for k, v in sorted(state["nodes"].items()) if v["status"] == "failed" and len(v.get("readings") or []) == 2
+                and None not in v["readings"] and not v.get("person_only")]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=a.workers) as pool:
+            for k, status in pool.map(lambda k: third(a.run, k, opts), todo):
+                print(time.strftime("%H:%M:%S"), k, "third reading:", status, flush=True)
+        return cmd_status(a)
     with LOCK:
         state = load(a.run)
         for v in state["nodes"].values():
@@ -1021,6 +1073,23 @@ def reading_summary(nodes):
                                 ", ".join("%s %d" % kv for kv in sorted(why.items())) or "-"))
 
 
+def blocked_by(nodes):
+    """For each node above a failed one (by `via`, to the roots), the failed functions below it."""
+    out = {}
+    for k, v in nodes.items():
+        if v["status"] != "failed":
+            continue
+        seen, todo = set(), [x["parent"] for x in v.get("via") or []]
+        while todo:
+            x = todo.pop()
+            if x in seen or x not in nodes:
+                continue
+            seen.add(x)
+            out.setdefault(x, []).append(k)
+            todo += [y["parent"] for y in nodes[x].get("via") or []]
+    return out
+
+
 def cmd_report(a):
     state = load(a.run)
     nodes = state["nodes"]
@@ -1075,16 +1144,133 @@ def cmd_report(a):
                              for k, v in done for i in v["answer"]["inferred"]])
     out += sect("Indirect sites unresolved", ["- %s %s %s: looked for %s" % (k, v.get("name"), u["site"], u["looked_for"])
                                               for k, v in done for u in v.get("unresolved", [])])
-    out += sect("Stopped (subsystem on the stop-list)", ["- %s (%s), needed by %s" % (k, v.get("subsystem"), ", ".join(
+    out += sect("Stopped (subsystem on the stop-list)", ["- %s (%s)%s, needed by %s" % (k, v.get("subsystem"), (" [" + v["scope_note"] + "]") if v.get("scope_note") else "", ", ".join(
         "%s %s" % (x["parent"], x.get("parent_name") or "") for x in v.get("via", []))) for k, v in sorted(nodes.items())
         if v["status"] == "stopped"])
     out += sect("Pending (waiting for)", ["- %s %s: %s" % (k, v.get("name"), ", ".join(v["waits_on"])) for k, v in sorted(nodes.items())
                                           if v["status"] == "pending"])
-    out += sect("Failed", ["- %s %s: %s" % (k, v.get("name"), v.get("error")) for k, v in sorted(nodes.items()) if v["status"] == "failed"])
+    out += sect("BLOCKERS: failed nodes (their path's port waits)", [
+        "- BLOCKER %s %s%s: %s" % (k, v.get("name"), " [PERSON-ONLY]" if v.get("person_only") else "", "; ".join(
+            "%s: %s / %s" % tuple(d) for d in v["reconcile_now"]) if v.get("reconcile_now") else v.get("error"))
+        for k, v in sorted(nodes.items()) if v["status"] == "failed"])
+    out += sect("Blocked paths (a failed function is below)", ["- %s %s: blocked by %s" % (k, nodes[k].get("name"), ", ".join(b))
+                                                                for k, b in sorted(blocked_by(nodes).items())])
+    out += sect("Person-only (three readings, no agreement)", ["- %s %s: %s" % (k, v.get("name"), v.get("error"))
+                                                                for k, v in sorted(nodes.items()) if v.get("person_only")])
+    out += sect("Settled by rule (verdicts, operators, immediates, fields found in a callee or on a path, interpretations)", [
+        "- %s %s [%s] %s" % (k, v.get("name"), r, t) for k, v in sorted(nodes.items()) for r, t in v.get("settled") or []])
+    out += ["", "Effects are prose: two readings that agree on a branch's site and operator but mean different effects pass "
+            "the mechanical check. The operand interpretations of branches whose literals match are read, not compared."]
     path = os.path.join(a.run, "report.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
     print(path, len(diffs), "differences")
+
+
+POINT_KEY = re.compile(r"^(branch 0x[0-9A-Fa-f]+|field (?:global|\+) 0x[0-9A-Fa-f]+|verdict|indirect targets at \S+)")
+
+
+def point_key(label):
+    m = POINT_KEY.match(label)
+    return m.group(1).upper().replace("0X", "0x") if m else label
+
+
+def cmd_reconcile(a):
+    """The mechanical comparison again on every node's two saved readings (rules.py), with no agent call and no Ghidra: the
+    exe's facts come from the cache. Verdicts and failures are updated; a failed node that now agrees is done and queues the
+    functions it reaches. state.json is kept once as state.json.pre-reconcile."""
+    state = load(a.run)
+    path = os.path.join(a.run, "state.json")
+    if not os.path.exists(path + ".pre-reconcile"):
+        shutil.copyfile(path, path + ".pre-reconcile")
+    nodes, led = state["nodes"], ledger(state["snapshot"])
+    st = {"nofacts": [], "scoped": {}, "recovered": [], "still": [], "newly_failed": [], "verdict_changed": [], "unchanged": 0,
+          "old_points": {}, "dissolved": {}, "residual": {}, "notes": {}, "notes_nodes": {}}
+    for k, v in sorted(nodes.items()):
+        if v["status"] not in ("done", "failed"):
+            continue
+        facts = _cached("facts", k)
+        if not facts:
+            st["nofacts"].append(k)
+            continue
+        was = v["status"]
+        old = [x[0] for x in ((v.get("reconcile") or {}).get("after") or [])] if was == "failed" else []
+        if was == "failed":
+            sc = rules.scope(facts["name"], facts, v.get("subsystem") or (led.get(k) or {}).get("subsystem"), LIBRARY)
+            if sc:
+                v.pop("error", None)
+                v.update(scoped_fields(facts, sc))
+                st["scoped"].setdefault(sc[1], []).append(k)
+                for o in old:
+                    st["old_points"][o.split()[0]] = st["old_points"].get(o.split()[0], 0) + 1
+                    st["dissolved"][sc[1]] = st["dissolved"].get(sc[1], 0) + 1
+                continue
+        rs = v.get("readings") or []
+        if len(rs) != 2 or None in rs:
+            continue
+        dis, sa, sb, notes = rules.compare((rs[0], {"targets": {}}), (rs[1], {"targets": {}}), facts, line_source(state["snapshot"]))
+        keys = {point_key(d[0]) for d in dis}
+        for o in old:
+            c = o.split()[0]
+            st["old_points"][c] = st["old_points"].get(c, 0) + 1
+            if point_key(o) not in keys:
+                st["dissolved"][c] = st["dissolved"].get(c, 0) + 1
+        for r in {r for r, _ in notes}:
+            st["notes_nodes"][r] = st["notes_nodes"].get(r, 0) + 1
+        for r, _ in notes:
+            st["notes"][r] = st["notes"].get(r, 0) + 1
+        v["settled"] = notes
+        if dis:
+            v["status"] = "failed"
+            v["error"] = ["The two readings still disagree: " + "; ".join("%s: %s / %s" % d for d in dis)]
+            v["reconcile_now"] = [list(map(str, d)) for d in dis]
+            v.pop("answer", None)
+            for d in dis:
+                c = rules.dis_class(d)
+                st["residual"][c] = st["residual"].get(c, 0) + 1
+            (st["still"] if was == "failed" else st["newly_failed"]).append(k)
+            continue
+        answer = merge(sa, sb, facts)
+        if was == "done" and (v.get("answer") or {}).get("verdict") != answer["verdict"]:
+            st["verdict_changed"].append((k, v["answer"]["verdict"], answer["verdict"]))
+        v["answer"], v["status"] = answer, "done"
+        v.pop("error", None)
+        v.pop("reconcile_now", None)
+        if was == "failed":
+            st["recovered"].append(k)
+            when = {hexaddr(c["address"]): c["reached_when"] for c in answer["callees"] if is_addr(c["address"])}
+            for c in facts["callees"]:
+                if disposition(c) == "audit":
+                    add_child(state, c["address"], k, when.get(c["address"], "?"))
+        else:
+            st["unchanged"] += 1
+    save(a.run, state)
+    failed_now = sum(1 for v in nodes.values() if v["status"] == "failed")
+    out = ["# reconcile %s (no agent calls)" % a.run, "",
+           "Failed before: %d; now: %d. Recovered %d (done now; their callees queued), still failed %d, scoped out by name %d, "
+           "newly failed %d, verdict changed %d, no cached facts %d." % (
+               len(st["recovered"]) + len(st["still"]) + sum(map(len, st["scoped"].values())), failed_now, len(st["recovered"]),
+               len(st["still"]), sum(map(len, st["scoped"].values())), len(st["newly_failed"]), len(st["verdict_changed"]),
+               len(st["nofacts"])), ""]
+    out += ["Scoped out by name: " + (", ".join("%s %d (%s)" % (r, len(ks), " ".join(ks)) for r, ks in st["scoped"].items()) or "none")]
+    out += ["Old failure points by class: " + ", ".join("%s %d" % kv for kv in sorted(st["old_points"].items())) +
+            "; dissolved: " + ", ".join("%s %d" % kv for kv in sorted(st["dissolved"].items()))]
+    out += ["Settlements by the instruction or the disassembly (points, nodes): " + (", ".join(
+        "%s %d/%d" % (r, n, st["notes_nodes"][r]) for r, n in sorted(st["notes"].items())) or "none")]
+    out += ["Residual points by class: " + (", ".join("%s %d" % kv for kv in sorted(st["residual"].items())) or "none")]
+    out += ["Verdict changes: " + (", ".join("%s %s->%s" % t for t in st["verdict_changed"]) or "none")]
+    out += ["", "## Still failed"]
+    for k in st["still"] + st["newly_failed"]:
+        out.append("- %s %s%s: %s" % (k, nodes[k].get("name"), " (NEWLY failed)" if k in st["newly_failed"] else "",
+                                      "; ".join("%s: %s / %s" % tuple(d) for d in nodes[k]["reconcile_now"])))
+    out += ["", "## Settled (by the instruction)"]
+    for k, v in sorted(nodes.items()):
+        for r, t in v.get("settled") or []:
+            out.append("- %s %s [%s] %s" % (k, v.get("name"), r, t))
+    with open(os.path.join(a.run, "reconcile.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    print("\n".join(out[:12]))
+    cmd_status(a)
 
 
 def roots_of(nodes, k, seen=None):
@@ -1116,14 +1302,26 @@ def cmd_spec(a):
             with open(p, encoding="utf-8") as f:
                 orders[r] = f.read()
     n = 0
+    blocked = blocked_by(nodes)
     for k, v in sorted(nodes.items()):
+        if v["status"] == "failed":
+            with open(os.path.join(d, k + ".md"), "w", encoding="utf-8") as f:
+                f.write("# BLOCKER %s %s\n\nThe readings disagree%s; this function and every path above it (%s) wait for a "
+                        "decision.\n\n%s\n" % (k, v.get("name"), " (person-only)" if v.get("person_only") else "",
+                                                 ", ".join(x for x, b in sorted(blocked.items()) if k in b) or "none",
+                                                 "\n".join("- %s: %s / %s" % tuple(x) for x in v.get("reconcile_now") or [])
+                                                 or str(v.get("error"))))
+            continue
         if v["status"] != "done":
             continue
         ans = v["answer"]
         facts = exe().facts(k)
         disp = {c["address"]: disposition(c) for c in facts["callees"]}
         row = led.get(k) or {}
-        o = ["# %s %s" % (k, v.get("name")), "",
+        o = ["# %s %s" % (k, v.get("name")), ""]
+        if k in blocked:
+            o += ["**BLOCKED** by failed %s: this path's port waits.  " % ", ".join(blocked[k]), ""]
+        o += [
              "Chain %s at Paragon %s; verdict **%s**; ledger: %s %s." % (os.path.basename(a.run.rstrip("\\/")), state["commit"][:10],
                                                                            ans["verdict"], row.get("state", "no row"), row.get("cited_in", "")),
              "", "Called from: " + (", ".join("%s %s" % (c["address"], c["name"]) for c in facts["callers"]) or "nothing in Ghidra"), "",
@@ -1388,6 +1586,7 @@ def run_args(r):
     r.add_argument("--readings", choices=("1", "2", "auto"), help="override the run's (port: auto, triage: 1)")
     r.add_argument("--max-turns", type=int, default=80)
     r.add_argument("--retry-failed", action="store_true", help="ask the failed nodes again")
+    r.add_argument("--third", action="store_true", help="a third blind reading (big model) of each failed node, given only the residual factual disagreements; done when it agrees completely with one of the first two, else person-only")
 
 
 def main():
@@ -1410,7 +1609,7 @@ def main():
     rr.add_argument("--paragon", required=True)
     rr.add_argument("--out")
     run_args(rr)
-    for name in ("status", "report", "fields", "ledger"):
+    for name in ("status", "report", "fields", "ledger", "reconcile"):
         sp.add_parser(name).add_argument("run")
     s = sp.add_parser("spec")
     s.add_argument("run")
@@ -1426,7 +1625,7 @@ def main():
     v.add_argument("--no-tests", action="store_true")
     a = ap.parse_args()
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
-     "fields": cmd_fields, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit}[a.cmd](a)
+     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit}[a.cmd](a)
 
 
 if __name__ == "__main__":
