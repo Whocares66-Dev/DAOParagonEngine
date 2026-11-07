@@ -740,13 +740,13 @@ impl Abilities<'_> {
                 until,
             } => {
                 if now >= wait.0 && now < wait.1 {
-                    let ends = self.with(|f| paragon_core::attack_sight_ends(f, object, state.target));
+                    let ray = self.with(|f| paragon_core::attack_sight_ray(f, object, state.target));
                     let failure = aim_wait_failure(
                         self.ground,
                         &self.world.0,
                         object,
                         state.target,
-                        ends,
+                        ray,
                         Some(state.point),
                         body.walker.facing,
                     );
@@ -903,7 +903,7 @@ impl Abilities<'_> {
                 self.install,
                 self.cache,
                 self.talks,
-                self.grid.as_deref(),
+                self.grid.as_deref_mut(),
                 object,
                 target,
             );
@@ -919,10 +919,10 @@ impl Abilities<'_> {
             // The same sub-action 15 as an attack's (0x007AA200, flag 7 for a projectile: DAOLib dev/ABILITIES.md; the band and its cut,
             // dev/TURN_BASED.md:194): within the band of the target's place stored at the first run, and with a line of sight too,
             // else float 2 is cut a metre a run; given up (-6, no line of sight) where a cut would reach both spaces.
-            let ends = self.with(|f| paragon_core::attack_sight_ends(f, object, state.target));
+            let ray = self.with(|f| paragon_core::attack_sight_ray(f, object, state.target));
             let sees = state.row.projectile == 0
                 || state.target == paragon_core::OBJECT_INVALID
-                || shot_sight(self.ground, &self.world.0, object, state.target, ends);
+                || shot_sight(self.ground, ray, state.target);
             let spaces = self.with(|f| paragon_core::ranged_spaces(f, object, state.target));
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up for
             // want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib dev/ABILITIES.md, "An
@@ -1034,23 +1034,24 @@ impl Abilities<'_> {
             self.end(object, &state, paragon_core::FAILED, body);
             return (None, None);
         };
-        let way = goal.truncate() - body.at.translation.truncate();
-        if way.length_squared() > 1e-6 {
+        let way = goal - body.at.translation;
+        // `TurnToward` 0x007A51F0: a way under the float 1e-6 at 0x00B21168 is done at once (0x007A522A).
+        if way.truncate().length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
-            let wait = crate::movement::transition::turn_between(body.walker.facing, desired)
-                .abs()
-                .to_degrees()
-                > crate::movement::transition::TURN_ANGLE;
+            // `CSSubActionHandler::TurnToward` (0x007A51F0, `paragon_core::turn_toward_run`), as the attack's turn: done within a
+            // degree, -8 over it with the effects' bit 2 (0x007A5301), else the controller given the way to the target where it
+            // now is each run (0x007A5345).
+            let facing = body.walker.facing.to_degrees();
+            let run = self.with(|f| paragon_core::turn_toward_run(f, object, way.to_array(), facing));
+            if run == paragon_core::TurnRun::Disabled {
+                self.end(object, &state, paragon_core::TURN_DISABLED, body);
+                return (None, None);
+            }
+            let wait = run == paragon_core::TurnRun::Turning;
             if wait || state.turning {
-                if wait && self.with(|f| paragon_core::turn_disabled(f, object)) {
-                    self.end(object, &state, paragon_core::TURN_DISABLED, body);
-                    return (None, None);
-                }
                 state.turning = true;
                 if wait {
-                    if body.walker.turning.is_none() {
-                        body.walker.turning = Some(desired);
-                    }
+                    body.walker.turning = Some(desired);
                     crate::movement::transition::turn_toward_update(
                         body.walker,
                         paragon_core::drawn(&self.world.0, object),

@@ -130,6 +130,8 @@ pub struct UseRing {
     pub personal_space: f32,
     pub interact: f32,
     pub door: bool,
+    /// The door is an area transition (`CCPlaceable::HasLosMask` 0x0074D250, `paragon_core::has_los_mask`): its extra is 0.25.
+    pub area_transition: bool,
     /// The spot's 5th argument (0x0074F240's `param_5`), set by ApproachMelee's second ask, after a walk to the first
     /// spot was barred (answer 6) by the placeable itself (0x007AA560 asks `(.., 1, 1)` instead of `(.., 1, 0)`): the
     /// line spot and the near side's are not tried and the far side's is, with its free and sight tests as ever (read
@@ -655,8 +657,8 @@ impl WalkGrid {
     /// it is (the engine answers -1 and 0x0074F240 returns at once, no free test). Else the spot is that edge point
     /// pushed away from the centre, along the unit vector from the centre (the user's z less the placeable's counts
     /// in it, `dz`), by the user's PersonalSpace, the template's InteractRadius and the door's extra: 0.75 of the
-    /// patch's long side up to 2.5 m, or 0.25 where the door's local string 12 is set and not "none" (0x0074D250;
-    /// that string is not modelled, so never 0.25 here). A user nearer the centre than the spot would be stays at the
+    /// patch's long side up to 2.5 m, or 0.25 where the door's local string 12 is set and not "none" (0x0074D250, an area
+    /// transition: [`UseRing::area_transition`]). A user nearer the centre than the spot would be stays at the
     /// user. The two other spots are the centre moved along the facing, turned to the line's side, by InteractRadius +
     /// PersonalSpace + 0.5 + its alignment with the line (`|facing . line|`) and back the other way, no door extra.
     ///
@@ -723,7 +725,16 @@ impl WalkGrid {
             let (c, r) = (patch.columns as f32, patch.rows as f32);
             (c.max(r) * patch.cell, c.min(r) * patch.cell)
         };
-        let extra = if ring.door { (long * 0.75).min(2.5) } else { 0.0 };
+        // `GetPatchUseSpot` 0x0074DFB0: 0x0074E39A the door, 0x0074E3AC `HasLosMask`'s answer; an area transition's the float 0.25
+        // at 0x00AFF3E8 (0x0074E3DD), another door's the long side x the doubles 3.0 (0x00AF0C38) and 0.25 (0x00AE7FE8), at
+        // most the float 2.5 (0x00B03B08, past the double at 0x00B1BD60).
+        let extra = match (ring.door, ring.area_transition) {
+            // 0x0074DFB0: the float at 0x00AFF3E8.
+            (true, true) => 0.25,
+            // 0x0074DFB0: the doubles at 0x00AF0C38 and 0x00AE7FE8, the float at 0x00B03B08.
+            (true, false) => (long * 3.0 * 0.25).min(2.5),
+            (false, _) => 0.0,
+        };
         let push = extra + ring.personal_space + ring.interact;
         let line = edge + out.truncate() * push;
         if line.distance_squared(centre) > local_user.distance_squared(centre) {

@@ -194,14 +194,11 @@ impl EffectLibrary {
         made.map(|a| (a, ratio))
     }
 
-    /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0).
+    /// A creature's size, its appearance's PerSpace (`CCCreature`'s slot 39, 0x006A21A0: `paragon_core::per_space_of`).
     pub(crate) fn space_of(&mut self, install: &daolib_sys::Index, appearance: i32) -> f32 {
         *self.spaces.entry(appearance).or_insert_with(|| {
-            install
-                .worksheet_cell(APPEARANCES, appearance, "PerSpace")
-                .ok()
-                .and_then(|c| c.number())
-                .unwrap_or(0.0) as f32
+            let data = crate::scripting::install_data::InstallData::new(install, None);
+            paragon_core::per_space_of(Some(&data), appearance)
         })
     }
 
@@ -421,9 +418,6 @@ fn tint_of(text: &str) -> Option<Vec4> {
         Vec4::new(f32::from(r), f32::from(g), f32::from(b), f32::from(a)) / 255.0
     })
 }
-
-/// m2da_base's Appearances, apr_base.
-const APPEARANCES: i32 = 2;
 
 /// m2da_base's Visual Effects, vfx_base.
 const VISUAL_EFFECTS: i32 = 8;

@@ -28,9 +28,10 @@ pub const RESULT_DEATHBLOW: i32 = 4;
 pub const FAILED: i32 = -1;
 pub const TARGET_DESTROYED: i32 = -7;
 
-/// A creature's personal space when its appearance's is not known (apr_base's `PerSpace` of the
-/// elves, humans and dwarves; DAOLib dev/TURN_BASED.md).
-pub const DEFAULT_PER_SPACE: f32 = 0.35;
+/// A creature's personal space where its appearance row gives none: `CAppearance::SizeFromAprBase` (0x00748A40) reads
+/// apr_base's `PerSpace` over this default (`MOV [ESP + local_4], 0x3f19999a`, 0.6) and keeps it where the cell is not found
+/// (`CRules::GetFloat` writes only what it finds, and nothing with no rules object).
+pub const APPEARANCE_RADIUS: f32 = 0.6;
 
 /// What melee reach adds to both personal spaces, between centres (the exe's slot 33,
 /// `0x006A3D00`; DAOLib dev/TURN_BASED.md, "How close a melee attack strikes from").
@@ -489,8 +490,11 @@ pub fn impact_hand(event_text: &str) -> usize {
     usize::from(event_text.contains("Left"))
 }
 
-/// A creature's personal space: apr_base's `PerSpace` by its appearance, else
-/// [`DEFAULT_PER_SPACE`].
+/// A creature's personal space, `CCCreature::PersonalSpace` (slot 39, 0x006A21A0): its appearance record's radius (+0x60 of
+/// `[+0x7B0]`, 0x006A21A8 not taken: the record exists with the creature), as `CAppearance::SizeFromAprBase` (0x00748A40) and
+/// `SetRadius` (0x007484A7 `FST [ESI + 0x60]`) stored it: apr_base's `PerSpace` as the cell holds it, a 0 kept, else
+/// [`APPEARANCE_RADIUS`], with no tables too. The record null (0x006A21A8 taken, `FLDZ`) is a creature not yet given an
+/// appearance, none in the script world.
 pub fn per_space(f: &Functions<'_>, object: u32) -> f32 {
     let appearance = f.world.get(object).map_or(0, |o| o.appearance);
     per_space_of(f.data, appearance)
@@ -499,8 +503,7 @@ pub fn per_space(f: &Functions<'_>, object: u32) -> f32 {
 /// [`per_space`] of an appearance row, over the data tables alone.
 pub fn per_space_of(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
     data.and_then(|d| d.m2da_float(TABLE_APPEARANCE, "PerSpace", appearance, ""))
-        .filter(|s| *s > 0.0)
-        .unwrap_or(DEFAULT_PER_SPACE)
+        .unwrap_or(APPEARANCE_RADIUS)
 }
 
 /// The distance between centres a melee attack strikes from: both personal spaces (a non-creature's 0.0) and 1.2 m.
@@ -508,11 +511,17 @@ pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
     per_space(f, attacker) + space_of_target(f, target) + MELEE_REACH
 }
 
-/// The range a creature's attack shoots from, where its main hand holds a ranged weapon (a staff, a bow or a
-/// crossbow: the attack command's own test, `0x00742FD0`) and the approach is sub-action 15 (`0x007AA200`, DAOLib
-/// dev/TURN_BASED.md, "An approach: its two kinds"); none where it attacks in melee (sub-action 4, the ring).
+/// The range a creature's attack shoots from, where it has a ranged weapon (`HasRangedWeapon` 0x006A2AD0: a humanoid
+/// whose main hand holds a staff, a bow or a crossbow) and the approach is sub-action 15 (`0x007AA200`, DAOLib
+/// dev/TURN_BASED.md, "An approach: its two kinds"), as `Commands::AttackStart` (0x00742FD0) reads it; none where it attacks
+/// in melee (sub-action 4, the ring).
 pub fn ranged_range(f: &Functions<'_>, attacker: u32) -> Option<f32> {
     f.ranged_attack_range(attacker)
+}
+
+/// `CCCreature::HasRangedWeapon` (0x006A2AD0), as the attack's end (0x00746B30) and the turn to the target (0x007A69E0) ask it.
+pub fn has_ranged_weapon(f: &Functions<'_>, creature: u32) -> bool {
+    f.has_ranged_weapon(creature)
 }
 
 /// Whether a ranged attacker stands within its range of the target: the distance on the ground (x and y) at most
@@ -642,10 +651,50 @@ pub fn turn_disabled(f: &mut Functions<'_>, object: u32) -> bool {
     crate::effects::effects_flags(f.world, f.data, object) & FLAG_TURN_DISABLED != 0
 }
 
+/// The angle within which `CSSubActionHandler::TurnToward` (0x007A51F0) is done, degrees: the float 1.0 at 0x00B596AC, read at
+/// 0x007A52C6, 0x007A52F5 and 0x007A53F8 (not `SetDesiredFacing`'s own start test, the cosine at 0x00B596E0).
+pub const TURN_TOWARD_DONE: f32 = 1.0;
+
+/// What one run of `TurnToward` answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnRun {
+    /// 1: facing the way (within [`TURN_TOWARD_DONE`]), or a way of no length.
+    Done,
+    /// 0: still turning; the movement controller is given the way again (`SetDesiredFacing`, and for a turn to an object
+    /// `SetMoveTarget`, so each update turns toward the object where it now is).
+    Turning,
+    /// -8: over the angle with the effects' bit 2 set.
+    Disabled,
+}
+
+/// One run of `CSSubActionHandler::TurnToward` (0x007A51F0), every caller's (the turn to an object 39, to a point 40, to a
+/// facing 42): a `way` whose squared length is under 1e-6 is done at once (0x007A522A, the float at 0x00B21168); else the angle
+/// is |Wrap(ToAngle(normalize(way.x, way.y, 0)) - `facing`, -180, 180)| (0x004EE570, 0x004EDD70), `facing` the object's in the
+/// game's degrees. Within [`TURN_TOWARD_DONE`] it is done, on the first run (0x007A52D3) as on a later one (0x007A53F8, where
+/// the controller's move target is cleared and its turn stopped); over it, a creature whose effects' flags have bit 2 fails
+/// (0x007A52F5 not taken, 0x007A5301: `TURN_DISABLED`) on every run, else it turns on. The run's turn step itself (0x007A534E,
+/// a creature not drawn) is the host's.
+pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: [f32; 3], facing: f32) -> TurnRun {
+    // 0x007A522A `FCOMP float [0x00b21168]`: the squared length below 1e-6.
+    if way.iter().map(|v| v * v).sum::<f32>() < 1e-6 {
+        return TurnRun::Done;
+    }
+    let desired = crate::angle::to_angle(crate::angle::normalized([way[0], way[1], 0.0]));
+    // `TurnToward` 0x007A51F0: `Angle::Wrap` (0x004EDD70) of the difference to -180 and 180, made absolute.
+    let angle = crate::angle::wrap_degrees(desired - facing, -180.0, 180.0).abs();
+    if angle <= TURN_TOWARD_DONE {
+        return TurnRun::Done;
+    }
+    if turn_disabled(f, object) {
+        return TurnRun::Disabled;
+    }
+    TurnRun::Turning
+}
+
 /// The point `CSSubActionHandler::TurnToObject` (sub-action 39, 0x007A69E0) turns the owner toward: the target's position when the
 /// owner holds a ranged weapon, else the target's strike point as seen from the owner (`GetStrikePoint`, slot 29, 0x006A4EA0;
 /// [`crate::combat::melee_ring::striking_point`]). None where the owner is not a live creature or the target is gone (the
-/// answer -1). INFERRED: the ranged test is the owner's (the decompiler lost the receiver). `TurnToPoint` (40, 0x007A6AF0) turns
+/// answer -1). The ranged test is the owner's `HasRangedWeapon` (0x007A6A76 `JNZ` on its answer). `TurnToPoint` (40, 0x007A6AF0) turns
 /// toward its data's point.
 pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<[f32; 3]> {
     let o = f.world.get(owner)?;
@@ -746,14 +795,14 @@ const MOST_ELEVATION: f32 = 60.0;
 /// result writes it as the main hand's result, else runs COMMAND_PENDING and asks only that the command's result (+0x3D4,
 /// `SetCommandResult`) is 1, else −1: the hands' results are not tested.
 pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged: bool) -> Result<Swing, i32> {
-    // Swing: 0x007A8809 `TEST EDI, EDI` / 0x007A8820 `CMP EAX, 0x1 (IsDead); JZ 0x007a8965` (-1); ShotPending: 0x007A64ED and
-    // 0x007A6502 `JZ 0x007a6677` (`MOV EAX, 0xfffffffd`, -3).
-    if f.world.get(attacker).is_none() || f.world.creature_dead(attacker) {
-        return Err(if ranged { NO_SHOOTER } else { FAILED });
-    }
-    // Swing 0x007A882E / ShotPending 0x007A6510: `TEST AL, 0x4` on `GetEffectsFlags`, then `MOV EAX, 0xfffffff8`.
-    if crate::effects::effects_flags(f.world, f.data, attacker) & FLAG_SWING_DISABLED != 0 {
-        return Err(crate::combat::ability::DISABLED);
+    // ShotPending: 0x007A64ED and 0x007A6502 `JZ 0x007a6677` (`MOV EAX, 0xfffffffd`, -3) for an attacker gone or dead, its
+    // 0x007A6510 `TEST AL, 0x4` as the swing's.
+    if let Some(failure) = swing_run_failure(f, attacker) {
+        return Err(if ranged && failure == FAILED {
+            NO_SHOOTER
+        } else {
+            failure
+        });
     }
     // Swing 0x007A888A / 0x007A8899 `JZ|JNZ 0x007a8bf8` (-7); ShotPending 0x007A6530 / 0x007A6540 `JZ 0x007a665d` (-7).
     if f.world.get(target).is_none() || f.world.creature_dead(target) {
@@ -805,6 +854,24 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
         return Err(FAILED);
     }
     Ok(swing)
+}
+
+/// The tests `CSSubActionHandler::Swing` (0x007A87C0) makes on every run, its first and each of its waits alike, before its
+/// flag 0 (0x007A8867) sends a later run to the wait: −1 for an attacker that is no creature (0x007A880B) or is dead (slot
+/// 0x1D0, 0x007A8820), −8 where its effects' flags have bit 4 (`GetEffectsFlags` 0x00A64740, 0x007A8830). So a swing whose
+/// attacker dies or is disabled mid-clip ends at once, its blows not yet struck never landing.
+pub fn swing_run_failure(f: &Functions<'_>, attacker: u32) -> Option<i32> {
+    // 0x007A8809 `TEST EDI, EDI` / 0x007A8820 `CMP EAX, 0x1 (IsDead); JZ 0x007a8965` (`OR EAX, 0xffffffff`).
+    if f.world
+        .get(attacker)
+        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+        || f.world.creature_dead(attacker)
+    {
+        return Some(FAILED);
+    }
+    // 0x007A882E `TEST AL, 0x4` on `GetEffectsFlags`, 0x007A8830 `JZ`, else `MOV EAX, 0xfffffff8`.
+    (crate::effects::effects_flags(f.world, f.data, attacker) & FLAG_SWING_DISABLED != 0)
+        .then_some(crate::combat::ability::DISABLED)
 }
 
 /// `PlayAnimation`'s answer for a row with no animation name (−3): `CSSubActionHandler::PlayAnimation` 0x007A4390,
@@ -989,42 +1056,152 @@ pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool
 /// A creature's head height where it has no model or no `head` node (0x00B0F44C).
 pub const DEFAULT_HEAD: f32 = 1.75;
 
-/// The ends of the attack's sight ray at a creature target (`Combat::LineOfSight`, 0x0067C750; DAOLib dev/COMBAT.md, the attack's
-/// sight test; read by lib-agent-2): not perception's feet + 1.8 m both ends. The start is the attacker's place moved sideways
-/// along normalize(normalize(dir) x up), up the constant (0, 0, 1) of 0x0057C4F0 (0x0067C7B7-0x0067C827: so its right, a
-/// horizontal unit vector whatever the height between them), by 0.35 m for a bow or crossbow (bitm `Type` 6) or 0.5 m for a
-/// staff (5), the offset of 0x007C3680 on the attacker's combat block (`[+0xC60]`, 0x0067C82C), which is 0 unless its
-/// weapons are drawn (the gate 0x007C34C0, GetWeaponsUnsheathedStatus's: `weapons_drawn`). Each end is raised
-/// by its creature's head height (`CreatureData::head`, 1.75 m without).
-/// The end is the target's place plus its head height. None for a target that is not a creature (the placeable branch's).
-pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Option<([f32; 3], [f32; 3])> {
-    let (a, t) = (f.world.get(attacker)?, f.world.get(target)?);
-    if t.kind != crate::world::ObjectType::Creature {
-        return None;
+/// The mask of `Combat::LineOfSight`'s ray at a creature (0x0067C896 `PUSH 0x24`): placeables and static geometry.
+pub const CREATURE_SIGHT_MASK: u32 = 0x24;
+/// The mask of its ray at anything else (0x0067C750 at 0x0067C8D9, `MOV dword ptr [ESP + 0x18], 0x4`): placeables alone, unless the target
+/// is a door [`has_los_mask`] holds for (0x0067C8EE, [`CREATURE_SIGHT_MASK`]).
+pub const PLACEABLE_SIGHT_MASK: u32 = 4;
+
+/// The well-known variable 12 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at 0x004E86EB the name at 0x00AF1220):
+/// an area transition's destination area.
+pub const PLC_AT_DEST_AREA_TAG: &str = "PLC_AT_DEST_AREA_TAG";
+
+/// `CCPlaceable::HasLosMask` (0x0074D250): a door (BaseType +0x638 is 1, 0x0074D28E) whose local string 12
+/// ([`PLC_AT_DEST_AREA_TAG`], `ForScript_GetLocalString` 0x00702EF0 with the key {0, 12}; empty where it has none) is not empty
+/// (0x0074D2C5) and is not "none" in any case (`EqualsNoCase`, 0x0074D2F7; the answer at 0x0074D32A): an area transition. The ray of
+/// `Combat::LineOfSight` at it then takes static geometry too (0x0067C8EC), and its use spot's door extra is 0.25
+/// (`GetPatchUseSpot` 0x0074E3AC). The test of the embedded variable table at 0x0074D29C (this + 0x2E0 null, only for a null
+/// placeable) has no case in an object that exists. The door is the object's `base_type` state, where the host gives one.
+pub fn has_los_mask(o: &crate::world::Object) -> bool {
+    o.kind == crate::world::ObjectType::Placeable
+        && o.state.get("base_type").copied() == Some(1)
+        && o.locals
+            .strings
+            .get(PLC_AT_DEST_AREA_TAG)
+            .is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+}
+
+/// The ray `Combat::LineOfSight` (0x0067C750) casts: from `from` to `to` under `mask`, through `CCArea::LineOfSightRaised`
+/// (0x0067C610), which lets a blocking hit within 0.1 m of `end` (the unraised end) through. The object it ignores is the
+/// target (its argument 3, which every caller passes as the target's id).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SightRay {
+    pub from: [f32; 3],
+    pub to: [f32; 3],
+    pub end: [f32; 3],
+    pub mask: u32,
+}
+
+/// `Combat::LineOfSight`'s ray from `attacker` to `target` (0x0067C750; DAOLib dev/COMBAT.md, the attack's sight test), with the
+/// sideways shift `shift` (`CCCombatData::RangedSightOffset` 0x007C3680 of the attacker's, [`ranged_sight_offset`]).
+/// - The start: `start` where the caller gives one (0x0067C789, a use spot's ground, `CCPlaceable::MeleeRingSpot` 0x0074F240),
+///   as given. Else the attacker's place; for a creature (0x0067C7B1) moved along its right by `shift`: the right is
+///   normalize(normalize(dir) x (0, 0, 1)) (0x0067C7D7, the cross, 0x0067C827), each `Vector3::Normalized` (0x00451A30,
+///   [`crate::angle::normalized`]) giving (1, 0, 0) for a vector of squared length 1e-6 or less, so a target straight above
+///   or below shifts it along +x and one at the same place along -y.
+/// - A creature target (0x0067C88C not taken): to its place raised by its own `GetHeight(1)` (0x0067C89A), the start raised by
+///   the attacker's (0x0067C8AC), mask 0x24; the end is the target's unraised place.
+/// - Anything else (0x0067C8D0): to its slot 29 strike point from the start (0x0067C928, a placeable's
+///   [`placeable_strike_point`]), unraised, the start raised by the attacker's `GetHeight(1)` (0x0067C90D); mask 4, or 0x24
+///   for a placeable (0x0067C8E1) that [`has_los_mask`] holds for.
+///
+/// The heights are `GetHeight(1)` (`CCCreature::GetHeight` 0x006A1A30, [`head_height`]).
+pub fn sight_ray(
+    attacker: &crate::world::Object,
+    target: &crate::world::Object,
+    start: Option<[f32; 3]>,
+    shift: f32,
+) -> SightRay {
+    use crate::world::ObjectType;
+    let from = start.unwrap_or_else(|| {
+        let a = attacker.position;
+        if attacker.kind != ObjectType::Creature {
+            return a;
+        }
+        let d = crate::angle::normalized(std::array::from_fn(|i| target.position[i] - a[i]));
+        // d x (0, 0, 1) = (d.y, -d.x, 0).
+        let right = crate::angle::normalized([d[1], -d[0], 0.0]);
+        std::array::from_fn(|i| a[i] + right[i] * shift)
+    });
+    let ([x, y, z], head) = (from, head_height(attacker));
+    sight_ray_from([x, y, z + head], target)
+}
+
+/// [`sight_ray`] from a start already raised by the attacker's `GetHeight(1)`: the target's end, its unraised end and the
+/// mask, by what the target is (0x0067C88C, 0x0067C8E1, 0x0067C8EC).
+pub fn sight_ray_from(from: [f32; 3], target: &crate::world::Object) -> SightRay {
+    use crate::world::ObjectType;
+    if target.kind == ObjectType::Creature {
+        let [x, y, z] = target.position;
+        return SightRay {
+            from,
+            to: [x, y, z + head_height(target)],
+            end: target.position,
+            mask: CREATURE_SIGHT_MASK,
+        };
     }
-    let d: [f32; 3] = std::array::from_fn(|i| t.position[i] - a.position[i]);
-    // normalize(dir) x (0, 0, 1) = (dy, -dx, 0) / |dir|, normalized again: (dy, -dx) / hypot(dx, dy).
-    let length = d[0].hypot(d[1]);
-    let right = if length > 0.0 {
-        [d[1] / length, -d[0] / length]
+    let point = if target.kind == ObjectType::Placeable {
+        placeable_strike_point(target)
     } else {
-        [0.0, 0.0]
+        target.position
     };
-    let drawn = crate::world::creature::weapons_drawn(a);
-    let shift = match f.main_hand_type(attacker) {
+    SightRay {
+        from,
+        to: point,
+        end: point,
+        mask: if has_los_mask(target) {
+            CREATURE_SIGHT_MASK
+        } else {
+            PLACEABLE_SIGHT_MASK
+        },
+    }
+}
+
+/// `CCCreature::GetHeight(1)` (0x006A1A30, slot 0x1B0, the argument 1 at 0x006A1A69 sending it past the appearance's height):
+/// the `head` node's height above the model's place as the host last posed it (`CreatureData::head`, 0x006A1AF6 found), else
+/// [`DEFAULT_HEAD`] (no model, no animation base, no such node: 0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). An object that
+/// is no creature has no head (its own `GetHeight` ignores the argument; [`crate::world::objects::get_height`]): 0 here, as no
+/// caller asks it of one.
+pub fn head_height(o: &crate::world::Object) -> f32 {
+    if o.kind != crate::world::ObjectType::Creature {
+        return 0.0;
+    }
+    o.creature.head.unwrap_or(DEFAULT_HEAD)
+}
+
+/// A placeable's slot 29 point (`CCPlaceable::GetStrikePoint` 0x0074D580): its place, unless its model has a node for crust
+/// hook 1 (`Object::FindCrustHookNode(1)`, slot 0x7C at 0x0074D5C2: the first node of the hook), whose world place then
+/// replaces it ([`crate::world::doors::aim_point`]). The nodes are the host's (`CreatureData::crust_nodes`, as it last posed
+/// the model, by hook id in the model's order); with no model there are none (0x0074D5AF, 0x0074D5B9).
+pub fn placeable_strike_point(o: &crate::world::Object) -> [f32; 3] {
+    let node = o
+        .creature
+        .crust_nodes
+        .iter()
+        .find(|(hook, _)| *hook == 1)
+        .map(|&(_, [x, y, z])| [x, y, z, 1.0]);
+    crate::world::doors::aim_point(o.position, node)
+}
+
+/// `CCCombatData::RangedSightOffset` (0x007C3680) of a creature: 0.35 m for a main hand of bitm `Type` 6 (a bow or crossbow),
+/// 0.5 m for 5 (a staff), else 0, and 0 unless its weapons are drawn (the gate 0x007C34C0, `weapons_drawn`).
+pub fn ranged_sight_offset(f: &Functions<'_>, creature: u32) -> f32 {
+    let drawn = f.world.get(creature).is_some_and(crate::world::creature::weapons_drawn);
+    match f.main_hand_type(creature) {
+        // 0x007C3680: Type 6.
         Some(6) if drawn => 0.35,
+        // 0x007C3680: Type 5.
         Some(5) if drawn => 0.5,
         _ => 0.0,
-    };
-    let head = |o: &crate::world::Object| o.creature.head.unwrap_or(DEFAULT_HEAD);
-    Some((
-        [
-            a.position[0] + right[0] * shift,
-            a.position[1] + right[1] * shift,
-            a.position[2] + head(a),
-        ],
-        [t.position[0], t.position[1], t.position[2] + head(t)],
-    ))
+    }
+}
+
+/// [`sight_ray`] from `attacker` to `target` with no start given, the shift its own; none where either is gone or the attacker
+/// is in no area (`Combat::LineOfSight` answers false at 0x0067C77D: its slot 0xA0, the area, null).
+pub fn attack_sight_ray(f: &Functions<'_>, attacker: u32, target: u32) -> Option<SightRay> {
+    let (a, t) = (f.world.get(attacker)?, f.world.get(target)?);
+    f.world.get(a.area)?;
+    Some(sight_ray(a, t, None, ranged_sight_offset(f, attacker)))
 }
 
 /// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed ([`crate::angle::elevation`]).
@@ -1032,8 +1209,8 @@ fn elevation(from: [f32; 3], to: [f32; 3]) -> f32 {
     crate::angle::elevation(std::array::from_fn(|i| to[i] - from[i]))
 }
 
-/// The swing's first-run tests after the target is found: striking reach, then the elevation, then the line of sight eye
-/// to eye (`Data::line_of_sight`, `CCArea::LineOfSight` 0x0067C3F0; seen where the host has no collision). The elevation
+/// The swing's first-run tests after the target is found: striking reach, then the elevation, then `Combat::LineOfSight`
+/// (0x0067C750, [`attack_sight_ray`] through `Data::attack_line_of_sight`; seen where the host has no collision). The elevation
 /// (0x007A88AF-0x007A88FE) is of the target's position less the attacker's (both +0x120, not the striking point),
 /// normalized (0x00451A30): `Vector::Elevation` (0x004EE5A0) is atan2(z, h) × 57.29582595825195 (the double at
 /// 0x00AF0E50), its FABS compared with 60; more fails.
@@ -1047,21 +1224,16 @@ fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
     if elevation(a.position, t.position).abs() > MOST_ELEVATION {
         return false;
     }
-    // The attack's own sight test (0x0067C750), not perception's eye-to-eye ray: for a creature target its ends and rule
-    // (`attack_sight_ends`, `Data::attack_line_of_sight`); a placeable's is the host's ray as before.
-    if let Some((from, to)) = attack_sight_ends(f, attacker, target) {
-        return f
-            .data
-            .and_then(|d| d.attack_line_of_sight(from, to, target, t.position))
-            .unwrap_or(true);
-    }
-    let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::combat::perception::EYE_HEIGHT];
+    // 0x007A8913 `JZ`: the swing's sight, `LineOfSight(attacker, target, targetId, 0)`.
+    let Some(ray) = attack_sight_ray(f, attacker, target) else {
+        return false;
+    };
     f.data
-        .and_then(|d| d.line_of_sight(eye(a.position), eye(t.position)))
+        .and_then(|d| d.attack_line_of_sight(ray.from, ray.to, target, ray.end, ray.mask))
         .unwrap_or(true)
 }
 
-/// How a melee swing is timed, as the swing's play call `0x006A41A0` (called by `CSSubActionHandler::Swing`, `0x007A87C0`,
+// How a melee swing is timed, as the swing's play call `0x006A41A0` (called by `CSSubActionHandler::Swing`, `0x007A87C0`,
 /// which then waits the returned time out: `0x007A1AE0`, the sub-action's +0x14 less the time elapsed) works it out from
 /// the clip's length `L` and the time the scripts asked for with `SetAttackDuration`, `D` (the combat record's +0x64, only
 /// a humanoid with a weapon has one):
@@ -1548,7 +1720,8 @@ mod tests {
             None
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == TABLE_APPEARANCE && column == "PerSpace" && row == 7).then_some(0.7)
+            // A giant spider's, every other appearance a human's.
+            (table == TABLE_APPEARANCE && column == "PerSpace").then_some(if row == 7 { 0.7 } else { 0.35 })
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
@@ -2045,7 +2218,7 @@ mod tests {
     fn striking_reach_is_a_metre_wider() {
         let (mut world, _, attacker, target) = fight(1, 0);
         // The fight's target stands 2.0 m out.
-        let f = Functions::new(&mut world);
+        let f = crate::world::game::human_spaces(&mut world);
         assert!(in_striking_reach(&f, attacker, target));
         assert!(!crate::combat::melee_ring::in_melee_reach(
             &f,
@@ -2054,7 +2227,11 @@ mod tests {
             [2.0, 0.0]
         ));
         world.get_mut(target).unwrap().position = [3.0, 0.0, 0.0];
-        assert!(!in_striking_reach(&Functions::new(&mut world), attacker, target));
+        assert!(!in_striking_reach(
+            &crate::world::game::human_spaces(&mut world),
+            attacker,
+            target
+        ));
     }
 
     /// apr_base row 9 a wolf: PerSpace 0.45 and MeleeRingOffset 0.4 (the other rows 0.35 and 0).
@@ -2067,6 +2244,7 @@ mod tests {
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
             match (table, column, row) {
                 (TABLE_APPEARANCE, "PerSpace", 9) => Some(0.45),
+                (TABLE_APPEARANCE, "PerSpace", _) => Some(0.35),
                 (TABLE_APPEARANCE, "MeleeRingOffset", 9) => Some(0.4),
                 _ => None,
             }
@@ -2120,7 +2298,9 @@ mod tests {
     }
 
     /// The swing's first-run failures (0x007A87C0) answer -1 at once, before the scripts run: a dead attacker, a target
-    /// out of striking reach, more than 60 degrees of elevation, no line of sight; a dead target is -7 first.
+    /// out of striking reach (0x007A88A9), more than 60 degrees of elevation (0x007A88FE), no line of sight (0x007A8913); a dead
+    /// target is -7 first (0x007A8899; one gone, 0x007A888A, the same). After the scripts, hands that both read 0 fail
+    /// `GetSwingResults` (0x007A8963 not taken): -1.
     #[test]
     fn the_swings_first_run_fails_at_once() {
         struct Sight(bool);
@@ -2138,7 +2318,7 @@ mod tests {
                 Some(self.0)
             }
             // The swing's first run asks the attack's own sight test at a creature (0x0067C750).
-            fn attack_line_of_sight(&self, _: [f32; 3], _: [f32; 3], _: u32, _: [f32; 3]) -> Option<bool> {
+            fn attack_line_of_sight(&self, _: [f32; 3], _: [f32; 3], _: u32, _: [f32; 3], _: u32) -> Option<bool> {
                 Some(self.0)
             }
         }
@@ -2166,6 +2346,40 @@ mod tests {
         world.set_dead_for_test(target, false);
         world.set_dead_for_test(attacker, true);
         assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
+        let (mut world, mut scripts, attacker, target) = fight(0, 0);
+        assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
+    }
+
+    /// The swing's lunge is only at a creature (0x007A8AA7) that is not itself lunging at this attacker: a target with no
+    /// combat block (0x007A8AB4) or another attack target (0x007A8AC7) is lunged at, one lunging at the attacker
+    /// (0x007A8AD2) is not; within 0.25 m of the place (0x007A8B44) there is none. The swing's own tests before it are its
+    /// attacker's on every run (0x007A8867's wait comes after them, `swing_run_failure`); the attacker's second cast
+    /// (0x007A892C) is the first's, the clip row is the table's pick (0x007A8A2D) and a swing of no time (0x007A8A88) has no
+    /// lunge: the host's play.
+    #[test]
+    fn the_lunge_spares_a_target_lunging_back() {
+        let open = |_: [f32; 2]| true;
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
+        world.get_mut(attacker).unwrap().facing = -90.0;
+        world.get_mut(target).unwrap().creature.attack_target = Some(attacker);
+        world.get_mut(target).unwrap().creature.lunging = true;
+        assert_eq!(
+            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open),
+            Ok(None)
+        );
+        world.get_mut(target).unwrap().creature.attack_target = None;
+        assert!(
+            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open)
+                .unwrap()
+                .is_some()
+        );
+        let area = world.get(attacker).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [2.0, 0.0, 0.0]);
+        assert_eq!(
+            swing_lunge(&mut Functions::new(&mut world), attacker, chest, &open),
+            Ok(None)
+        );
     }
 
     /// The swing's elevation is of the target's position, not of its striking point (0x007A88AF): signed by the
@@ -2209,7 +2423,7 @@ mod tests {
         let start = |world: &mut World| {
             let mut f = Functions::new(world);
             f.data = Some(&Bow);
-            attack_sight_ends(&f, attacker, target).unwrap().0
+            attack_sight_ray(&f, attacker, target).unwrap().from
         };
         let sheathed = start(&mut world);
         assert_eq!([sheathed[0], sheathed[1]], [0.0, 0.0]);
@@ -2227,8 +2441,8 @@ mod tests {
     fn reach_from_personal_spaces() {
         let (mut world, _, attacker, target) = fight(1, 0);
         let mut f = Functions::new(&mut world);
-        // No tables: both 0.35.
-        assert!((reach(&f, attacker, target) - 1.9).abs() < 1e-6);
+        // No tables: both the loader's default, 0.6 (0x00748A40).
+        assert!((reach(&f, attacker, target) - 2.4).abs() < 1e-6);
         f.data = Some(&Appearances);
         // A human against a giant spider: 0.35 + 0.7 + 1.2.
         assert!((reach(&f, attacker, target) - 2.25).abs() < 1e-6);
@@ -2246,7 +2460,7 @@ mod tests {
         assert_eq!(cuts, 29);
         assert!(stop - 1.0 <= 0.7);
         let (mut world, _, attacker, target) = fight(1, 0);
-        let f = Functions::new(&mut world);
+        let f = crate::world::game::human_spaces(&mut world);
         assert!((ranged_spaces(&f, attacker, target) - 0.7).abs() < 1e-6);
     }
 
@@ -2387,7 +2601,7 @@ mod tests {
         // The target at (2, 0); the attacker 1.9 m off along -x, facing +x (the engine angle -90).
         world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
         world.get_mut(attacker).unwrap().facing = -90.0;
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::world::game::human_spaces(&mut world);
         let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
         assert!(
             (spot[0] - 2.0).hypot(spot[1]) < 2.0,
@@ -2398,7 +2612,12 @@ mod tests {
         world.get_mut(attacker).unwrap().creature.lunging = false;
         world.get_mut(attacker).unwrap().facing = 90.0;
         assert_eq!(
-            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open),
+            swing_lunge(
+                &mut crate::world::game::human_spaces(&mut world),
+                attacker,
+                target,
+                &open
+            ),
             Ok(None)
         );
         // Rooted: none.
@@ -2408,7 +2627,12 @@ mod tests {
             ..EffectData::default()
         });
         assert_eq!(
-            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open),
+            swing_lunge(
+                &mut crate::world::game::human_spaces(&mut world),
+                attacker,
+                target,
+                &open
+            ),
             Ok(None)
         );
         assert!(!world.get(attacker).unwrap().creature.lunging);
@@ -2416,13 +2640,23 @@ mod tests {
         world.get_mut(attacker).unwrap().effects.clear();
         world.get_mut(attacker).unwrap().position = spot;
         assert_eq!(
-            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open),
+            swing_lunge(
+                &mut crate::world::game::human_spaces(&mut world),
+                attacker,
+                target,
+                &open
+            ),
             Ok(None)
         );
         // No room on the ring.
         world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
         assert_eq!(
-            swing_lunge(&mut Functions::new(&mut world), attacker, target, &|_| false),
+            swing_lunge(
+                &mut crate::world::game::human_spaces(&mut world),
+                attacker,
+                target,
+                &|_| false
+            ),
             Err(crate::swing::NO_SPACE)
         );
         // The command's end ends it.

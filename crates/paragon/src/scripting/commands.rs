@@ -2,8 +2,7 @@
 //! conversation begun, a placeable used, a command a load put back resumed; and the creature's combat or exploring
 //! stance and its being drawn as active.
 
-use super::approach::Approach;
-use super::attack::{AttackState, Attacking, Body, TIMEOUT, approach_timeout, fighting};
+use super::attack::{Attacking, Body, TIMEOUT, fighting};
 use super::install_data::InstallData;
 use super::interact;
 use super::move_update;
@@ -889,7 +888,34 @@ pub(crate) fn carry_out(
                     trace_lines.push(format!("{now:.2} s: object {} stood too long", object.0));
                     continue;
                 }
-                // A turn in flight (sub-action 42, `TurnToward` 0x007A51F0) steps again each run.
+                // A turn in flight (sub-actions 40 and 42, `TurnToward` 0x007A51F0) is run again each run: within a degree it is
+                // done (0x007A53F8: the controller's turn stopped), over it a creature whose effects' bit 2 is set fails -8
+                // (0x007A5301), else it steps again.
+                if let Some(target) = walker.turning
+                    && walker.next >= walker.path.len()
+                    && performer.band.is_none()
+                {
+                    match turn_run(
+                        &mut world,
+                        &install.0,
+                        &mut cache,
+                        talks.as_deref(),
+                        object.0,
+                        walker.facing,
+                        target,
+                    ) {
+                        paragon_core::TurnRun::Done => walker.turning = None,
+                        paragon_core::TurnRun::Disabled => {
+                            performer.moving = false;
+                            performer.talking = None;
+                            walker.drop_walk();
+                            world.0.complete(object.0, paragon_core::TURN_DISABLED);
+                            trace_lines.push(format!("{now:.2} s: object {}'s turn is disabled", object.0));
+                            continue;
+                        }
+                        paragon_core::TurnRun::Turning => {}
+                    }
+                }
                 if let Some(target) = walker.turning {
                     crate::movement::transition::turn_toward_update(
                         &mut walker,
@@ -928,18 +954,39 @@ pub(crate) fn carry_out(
                     // target's place, `TurnToward` (0x007A51F0) on the normalised way to it, and the talk follows the turn.
                     Some(point) => {
                         let way = point - at.translation;
-                        performer.talking = Some((target, file));
-                        performer.moving = true;
-                        walker.running = false;
-                        let target = (-way.x).atan2(way.y);
-                        walker.turning = Some(target);
-                        crate::movement::transition::turn_toward_update(
-                            &mut walker,
-                            paragon_core::drawn(&world.0, object.0),
-                            target,
-                            update_ms,
-                        );
-                        continue;
+                        let facing = (-way.x).atan2(way.y);
+                        // Its first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
+                        match turn_run(
+                            &mut world,
+                            &install.0,
+                            &mut cache,
+                            talks.as_deref(),
+                            object.0,
+                            walker.facing,
+                            facing,
+                        ) {
+                            paragon_core::TurnRun::Disabled => {
+                                world.0.complete(object.0, paragon_core::TURN_DISABLED);
+                                continue;
+                            }
+                            // Faced already: the talk follows at once, as with no turn.
+                            paragon_core::TurnRun::Done => {
+                                begin_talk(&mut world.0, &mut performer, target, object.0, file);
+                            }
+                            paragon_core::TurnRun::Turning => {
+                                performer.talking = Some((target, file));
+                                performer.moving = true;
+                                walker.running = false;
+                                walker.turning = Some(facing);
+                                crate::movement::transition::turn_toward_update(
+                                    &mut walker,
+                                    paragon_core::drawn(&world.0, object.0),
+                                    facing,
+                                    update_ms,
+                                );
+                                continue;
+                            }
+                        }
                     }
                     None => begin_talk(&mut world.0, &mut performer, target, object.0, file),
                 }
@@ -958,15 +1005,34 @@ pub(crate) fn carry_out(
                     .and_then(|l| l.turn())
             {
                 performer.turned = true;
+                // Sub-action 42's first run (`TurnToward` 0x007A51F0, `turn_run`): -8 over a degree disabled; done within one,
+                // the command then ending with the walk as a turn that is over does.
+                match turn_run(
+                    &mut world,
+                    &install.0,
+                    &mut cache,
+                    talks.as_deref(),
+                    object.0,
+                    walker.facing,
+                    location,
+                ) {
+                    paragon_core::TurnRun::Disabled => {
+                        world.0.complete(object.0, paragon_core::TURN_DISABLED);
+                        continue;
+                    }
+                    paragon_core::TurnRun::Done => {}
+                    paragon_core::TurnRun::Turning => {
+                        walker.turning = Some(location);
+                        crate::movement::transition::turn_toward_update(
+                            &mut walker,
+                            paragon_core::drawn(&world.0, object.0),
+                            location,
+                            update_ms,
+                        );
+                    }
+                }
                 performer.moving = true;
                 walker.running = false;
-                walker.turning = Some(location);
-                crate::movement::transition::turn_toward_update(
-                    &mut walker,
-                    paragon_core::drawn(&world.0, object.0),
-                    location,
-                    update_ms,
-                );
                 continue;
             }
             // An interaction's walk or turn done goes on to its next step (`interact::after_walk`), the command not ended.
@@ -1115,20 +1181,16 @@ pub(crate) fn carry_out(
             // The draw is the attack's own: the approach's overlay on the move, else AttackPrepare's standing draw before the
             // turn (`Attacking::carry_out`, 0x007A4F90).
             let target = command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID);
-            // `Commands::AttackStart` (0x00742FD0): a target id naming no object adds no sub-action, and the command, with
-            // none to run, ends with success at its next step; a dead one fails in its approach (-7).
-            if world.0.get(target).is_none() {
+            // `Commands::AttackStart` (0x00742FD0, `paragon_core::swing::attack_start`): a target id naming no object adds no
+            // sub-action, and the command, with none to run, ends with success at its next step; a dead one fails in its
+            // approach (-7). The approach's kind and range are chosen here, once.
+            let Some(start) = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_core::swing::attack_start(f, object.0, target, &command, now)
+            }) else {
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
-            }
-            performer.attack = Some(AttackState {
-                command: command.id,
-                target,
-                approach: Approach::new(now, approach_timeout(&command)),
-                turning: false,
-                prepared: None,
-                swing: None,
-            });
+            };
+            performer.attack = Some(start);
             let mut attack = Attacking {
                 ground: ground.as_deref(),
                 now,
@@ -1281,13 +1343,31 @@ pub(crate) fn carry_out(
         if command.kind == TURN {
             // CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the engine's.
             let target = carry_out::turn_to(&command);
-            walker.turning = Some(target);
-            crate::movement::transition::turn_toward_update(
-                &mut walker,
-                paragon_core::drawn(&world.0, object.0),
+            // Sub-action 42's first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
+            match turn_run(
+                &mut world,
+                &install.0,
+                &mut cache,
+                talks.as_deref(),
+                object.0,
+                walker.facing,
                 target,
-                update_ms,
-            );
+            ) {
+                paragon_core::TurnRun::Disabled => {
+                    world.0.complete(object.0, paragon_core::TURN_DISABLED);
+                    continue;
+                }
+                paragon_core::TurnRun::Done => {}
+                paragon_core::TurnRun::Turning => {
+                    walker.turning = Some(target);
+                    crate::movement::transition::turn_toward_update(
+                        &mut walker,
+                        paragon_core::drawn(&world.0, object.0),
+                        target,
+                        update_ms,
+                    );
+                }
+            }
             performer.moving = true;
             // The standing turn, its clip over 30 degrees out of combat, is the movement controller's (state 4:
             // movement/walk.rs); the command is done once faced.
@@ -1390,6 +1470,11 @@ pub(crate) fn carry_out(
                 grid.as_ref().map_or(Some(there.truncate()), |g| {
                     let target = world.0.get(target)?;
                     let ground = crate::movement::ground::current();
+                    // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
+                    let eye = world
+                        .0
+                        .get(object.0)
+                        .map_or(paragon_core::DEFAULT_HEAD, paragon_core::head_height);
                     crate::world::doors::use_spot(
                         &install.0,
                         &g.0,
@@ -1397,6 +1482,7 @@ pub(crate) fn carry_out(
                         ground.as_ref(),
                         here,
                         personal_space,
+                        eye,
                         retry,
                     )
                 })
@@ -1855,6 +1941,23 @@ pub(super) fn begin_talk(
     }
 }
 
+/// One run of `CSSubActionHandler::TurnToward` (0x007A51F0, `paragon_core::turn_toward_run`) for a command's own turn from
+/// `facing` toward `target`, both the walker's radians: the way is the target facing's unit vector (atan2(-x, y) of it).
+fn turn_run(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    object: u32,
+    facing: f32,
+    target: f32,
+) -> paragon_core::TurnRun {
+    let way = [-target.sin(), target.cos(), 0.0];
+    with_functions(world, install, cache, talks, |f| {
+        paragon_core::turn_toward_run(f, object, way, facing.to_degrees())
+    })
+}
+
 /// The use itself, sub-action 21 (`CSSubActionHandler::UseObject` 0x007A78F0) on arrival: the target gone or dead (-3) or out
 /// of the user's line of sight (-1, `Combat::LineOfSight`: the placeable branch's ray, [`super::attack::shot_sight`]) fails
 /// the command at once (`carry_out::use_check`); a target that is not a placeable is done with no event; a body bag whose
@@ -1871,7 +1974,10 @@ pub(super) fn use_placeable(
     user: u32,
 ) {
     let ground = crate::movement::ground::current();
-    let sees = super::attack::shot_sight(ground.as_ref(), &script.0, user, target, None);
+    let ray = with_functions(script, install, cache, talks, |f| {
+        paragon_core::attack_sight_ray(f, user, target)
+    });
+    let sees = super::attack::shot_sight(ground.as_ref(), ray, target);
     let tag = |world: &paragon_core::World| world.get(target).map_or("?", |o| o.tag.as_str()).to_owned();
     let answer = match carry_out::use_check(&script.0, target, user, sees) {
         Err(failure) => failure,

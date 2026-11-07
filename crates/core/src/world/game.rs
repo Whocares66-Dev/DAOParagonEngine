@@ -13,6 +13,31 @@ use crate::world::ObjectType;
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
 /// (with a table file's name for one of a group), its column and its row's id.
+/// The tests' tables where only the personal spaces matter: every apr_base row's `PerSpace` a human's, 0.35, nothing else.
+#[cfg(test)]
+pub(crate) struct HumanSpaces;
+
+#[cfg(test)]
+impl Data for HumanSpaces {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+        (table == crate::tables::TABLE_APPEARANCE && column == "PerSpace").then_some(0.35)
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Functions over `world` with [`HumanSpaces`] for tables.
+#[cfg(test)]
+pub(crate) fn human_spaces(world: &mut crate::World) -> crate::vm::functions::Functions<'_> {
+    let mut f = crate::vm::functions::Functions::new(world);
+    f.data = Some(&HumanSpaces);
+    f
+}
+
 pub trait Data {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
     /// The length of a prj_base row's model along its forward axis (+0x46C, `CProjectile::LoadModel` 0x007E7390); none where
@@ -94,11 +119,18 @@ pub trait Data {
     fn line_of_sight(&self, _from: [f32; 3], _to: [f32; 3]) -> Option<bool> {
         None
     }
-    /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit under mask 0x24
-    /// between two points as given (the ends already raised, see `attack_sight_ends`) blocks, unless it is a placeable that is
-    /// the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies within 0.1 m of `feet` (the
-    /// target's unraised place). None where the host has no collision.
-    fn attack_line_of_sight(&self, _from: [f32; 3], _to: [f32; 3], _ignore: u32, _feet: [f32; 3]) -> Option<bool> {
+    /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit under `mask`
+    /// between two points as given (the ends already raised, `combat::attack::SightRay`) blocks, unless it is a placeable that
+    /// is the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies within 0.1 m of `end` (the
+    /// target's unraised point). None where the host has no collision.
+    fn attack_line_of_sight(
+        &self,
+        _from: [f32; 3],
+        _to: [f32; 3],
+        _ignore: u32,
+        _end: [f32; 3],
+        _mask: u32,
+    ) -> Option<bool> {
         None
     }
     /// The rooms' part of `CCCreature::CanPerceive` (0x006A2BB0) as `TriggerPerception` (0x0065A7B0) asks it: the

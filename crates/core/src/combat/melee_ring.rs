@@ -324,11 +324,15 @@ pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
 /// A creature's slot 29 point as asked with `from` (`CCCreature` slot 29, `CCCreature::GetStrikePoint` `0x006A4EA0`, DAOLib dev/TURN_BASED.md): its
 /// position, overridden by the centre of the first ring in the order of `|from - centre| - radius` (`MeleeRings::NearestUsableRing` `0x007CC1A0`, the sort
 /// `0x007CBCA0`, as [`melee_ring_spot`]'s) whose disabled arc is under 360 (`MeleeRing::ArcLength` `0x007CAD50`, as `0x007CC2B0`'s); the position
-/// where none is usable. One source with the rings the approach claims.
+/// where none is usable. One source with the rings the approach claims. A placeable's slot 29 is its own
+/// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::combat::attack::placeable_strike_point`]).
 pub fn striking_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> [f32; 3] {
     let Some(t) = f.world.get(target) else {
         return from;
     };
+    if t.kind == crate::world::ObjectType::Placeable {
+        return crate::combat::attack::placeable_strike_point(t);
+    }
     nearest_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
 }
 
@@ -964,7 +968,7 @@ mod tests {
     }
 
     fn spot(world: &mut World, a: u32, t: u32, fits: &dyn Fn([f32; 2]) -> bool) -> Option<[f32; 2]> {
-        melee_ring_spot(&mut Functions::new(world), a, t, true, fits)
+        melee_ring_spot(&mut crate::world::game::human_spaces(world), a, t, true, fits)
     }
 
     fn apart(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -1184,7 +1188,14 @@ mod tests {
         assert_eq!(world.melee.holders(target, 0).len(), 2);
         world.melee.release(a, Some(target));
         assert_eq!(world.melee.holders(target, 0).len(), 1);
-        let found = melee_ring_spot(&mut Functions::new(&mut world), a, target, false, &|_| true).unwrap();
+        let found = melee_ring_spot(
+            &mut crate::world::game::human_spaces(&mut world),
+            a,
+            target,
+            false,
+            &|_| true,
+        )
+        .unwrap();
         assert_eq!(found, first);
         assert_eq!(world.melee.holders(target, 0).len(), 1);
         let c = creature(&mut world, [5.0, 0.0, 0.0]);
@@ -1232,7 +1243,7 @@ mod tests {
         let target = creature(&mut world, [0.0, 0.0, 0.0]);
         let a = creature(&mut world, [1.5, 0.0, 0.0]);
         let b = creature(&mut world, [2.0, 0.0, 0.0]);
-        let f = Functions::new(&mut world);
+        let f = crate::world::game::human_spaces(&mut world);
         assert!(in_melee_reach(&f, a, target, [1.55, 0.0]));
         assert!(!in_melee_reach(&f, a, target, [-1.55, 0.0]));
         assert!(!in_melee_reach(&f, b, target, [2.0, 0.0]));
@@ -1467,6 +1478,8 @@ mod tests {
                 (126, "Radius", 1) => 0.3,
                 (126, "MeleeRingDisabledStart", 1) => 90.0,
                 (126, "MeleeRingDisabledEnd", 1) => 180.0,
+                // Every other appearance a human's.
+                (2, "PerSpace", _) => 0.35,
                 _ => return None,
             };
             Some(v)

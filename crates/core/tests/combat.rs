@@ -1,0 +1,181 @@
+//! The attack command's contracts: how `Commands::AttackStart` (0x00742FD0) chooses the approach and its range
+//! (`CCCreature::HasRangedWeapon` 0x006A2AD0), a creature's personal space (`CCCreature::PersonalSpace` 0x006A21A0), the turn to
+//! face (`CSSubActionHandler::TurnToward` 0x007A51F0), the swing's every-run tests (`CSSubActionHandler::Swing` 0x007A87C0) and
+//! the melee ring's claim (`CCCreature::MeleeRingSpot` 0x006A8EE0).
+
+mod common;
+
+use common::{creature, set_health, world};
+use paragon_core::{
+    APPEARANCE_RADIUS, CommandData, Data, Functions, ItemData, ItemTemplate, ObjectType, TURN_DISABLED, TurnRun, World,
+    melee_ring_spot, per_space_of, ranged_range, swing_run_failure, turn_toward_run,
+};
+
+/// apr_base (2): appearance 1 a humanoid (`CombatModelTree` naming combat_humanoid), 2 a beast, 3 a humanoid of `PerSpace` 0,
+/// 4 a humanoid whose `DefaultEffectFlags` are `flags`; bitm_base (6): base item 10 a bow (Type 6, Range 45), 11 a bow with no
+/// Range, 12 a staff (5), 13 a sword (2).
+struct Tables {
+    flags: i32,
+}
+
+impl Data for Tables {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (6, "Type", 10 | 11) => Some(6),
+            (6, "Type", 12) => Some(5),
+            (6, "Type", 13) => Some(2),
+            (2, "DefaultEffectFlags", 4) => Some(self.flags),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        match (table, column, row) {
+            (6, "Range", 10) => Some(45.0),
+            (2, "PerSpace", 3) => Some(0.0),
+            _ => None,
+        }
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        (table == 2 && column == "CombatModelTree")
+            .then(|| if row == 2 { "combat_beast" } else { "combat_humanoid" }.into())
+    }
+}
+
+const PLAIN: Tables = Tables { flags: 0 };
+
+/// A creature of `appearance` holding an item of `base_item` in its main hand (none for none), alive.
+fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option<i32>) -> u32 {
+    let c = creature(w, area, 0, [0.0; 3]);
+    w.get_mut(c).unwrap().appearance = appearance;
+    set_health(w, c, 10.0);
+    if let Some(base_item) = base_item {
+        let item = w.add(ObjectType::Item, "i", "i", paragon_core::OBJECT_INVALID, [0.0; 3]);
+        w.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
+            base_item,
+            stack: 1,
+            ..Default::default()
+        }));
+        w.get_mut(c).unwrap().equipped.insert(0, item);
+    }
+    c
+}
+
+fn range(w: &mut World, data: Option<&dyn Data>, c: u32) -> Option<f32> {
+    let mut f = Functions::new(w);
+    f.data = data;
+    ranged_range(&f, c)
+}
+
+/// `CCCreature::HasRangedWeapon` (0x006A2AD0) as `Commands::AttackStart` asks it (0x0074304B): a humanoid (0x006A2ADE) with a
+/// main-hand item (0x006A2AF6) of Type 6 (0x006A2B26) or 5 (0x006A2B37) is ranged; a beast holding a bow, a sword's wielder, an
+/// empty hand and a world with no tables (`g_rules` null, 0x006A2B04) are not. The range is the bow's `Range`, 65505 where it
+/// has none (0x0074305D, the float at 0x00B07ECC; 0x0074307E with the item), capped at 60.
+#[test]
+fn has_ranged_weapon_is_a_humanoid_with_a_bow_or_staff() {
+    let (mut w, area) = world();
+    let bow = armed(&mut w, area, 1, Some(10));
+    let beast = armed(&mut w, area, 2, Some(10));
+    let bare = armed(&mut w, area, 1, Some(11));
+    let staff = armed(&mut w, area, 1, Some(12));
+    let sword = armed(&mut w, area, 1, Some(13));
+    let empty = armed(&mut w, area, 1, None);
+    let got: Vec<Option<f32>> = [bow, beast, bare, staff, sword, empty]
+        .iter()
+        .map(|&c| range(&mut w, Some(&PLAIN), c))
+        .collect();
+    assert_eq!(got, [Some(45.0), None, Some(60.0), Some(60.0), None, None]);
+    assert_eq!(range(&mut w, None, bow), None);
+}
+
+/// `Commands::AttackStart` (0x00742FD0): nothing starts for an attacker that is no creature (0x00743006) or a target naming no
+/// object (0x0074302C); else the approach is chosen once (0x00743057), so a bow put away mid-command leaves the ranged
+/// approach and its range (the sub-actions' data, 0x007430D6 and 0x00743162 fresh, 0x00743209 the command's copied, are made
+/// then, and nothing after reads the hands again).
+#[test]
+fn attack_start_chooses_the_approach_once() {
+    let (mut w, area) = world();
+    let me = armed(&mut w, area, 1, Some(10));
+    let foe = creature(&mut w, area, 1, [10.0, 0.0, 0.0]);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [1.0, 0.0, 0.0]);
+    let command = CommandData::default();
+    let start = |w: &mut World, attacker: u32, target: u32| {
+        let mut f = Functions::new(w);
+        f.data = Some(&PLAIN);
+        paragon_core::swing::attack_start(&f, attacker, target, &command, 0.0).map(|s| s.ranged)
+    };
+    assert_eq!(start(&mut w, me, foe), Some(Some(45.0)));
+    assert_eq!(start(&mut w, chest, foe), None);
+    assert_eq!(start(&mut w, me, 9999), None);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&PLAIN);
+    let state = paragon_core::swing::attack_start(&f, me, foe, &command, 0.0).unwrap();
+    w.get_mut(me).unwrap().equipped.clear();
+    assert_eq!((state.ranged, range(&mut w, Some(&PLAIN), me)), (Some(45.0), None));
+}
+
+/// `CCCreature::PersonalSpace` (0x006A21A0, the record there: 0x006A21A8 not taken) is the radius `SizeFromAprBase` (0x00748A40)
+/// stored: apr_base's `PerSpace` as the cell holds it, a 0 too, and 0.6 where the row has none.
+#[test]
+fn personal_space_is_the_cell_as_stored() {
+    assert_eq!(per_space_of(Some(&PLAIN), 3), 0.0);
+    assert_eq!(per_space_of(Some(&PLAIN), 1), APPEARANCE_RADIUS);
+    assert_eq!(APPEARANCE_RADIUS, 0.6);
+}
+
+/// `CSSubActionHandler::TurnToward` (0x007A51F0), each run: a way of no length is done (0x007A522A); within 1.0 degree (the
+/// float at 0x00B596AC; 0x007A52C6 at the first run, 0x007A52D3, and 0x007A53F8 later) done; over it the effects' bit 2 fails
+/// -8 (0x007A52F5, 0x007A5301) on every run, else it turns on. The way is the caller's each run (0x007A5345, `SetDesiredFacing`
+/// and `SetMoveTarget` again), so a target that moves is followed. Its first-run flag (0x007A52C0) changes no answer; the
+/// object that is no creature (0x007A531C, 0x007A543D) and the step of one not drawn (0x007A534E) are the host's.
+#[test]
+fn turn_toward_is_done_within_a_degree_and_fails_disabled_over_it() {
+    let (mut w, area) = world();
+    let me = armed(&mut w, area, 1, None);
+    let held = armed(&mut w, area, 4, None);
+    let disabled = Tables { flags: 2 };
+    let run = |w: &mut World, c: u32, facing: f32, way: [f32; 3]| {
+        let mut f = Functions::new(w);
+        f.data = Some(&disabled);
+        turn_toward_run(&mut f, c, way, facing)
+    };
+    let ahead = [0.0, 1.0, 0.0];
+    assert_eq!(run(&mut w, me, -1.0, ahead), TurnRun::Done);
+    assert_eq!(run(&mut w, me, -1.5, ahead), TurnRun::Turning);
+    assert_eq!(run(&mut w, me, 90.0, [0.0; 3]), TurnRun::Done);
+    assert_eq!(run(&mut w, held, -0.5, ahead), TurnRun::Done);
+    assert_eq!(run(&mut w, held, -1.5, ahead), TurnRun::Disabled);
+    // The target moved round to the left: the same facing is now off by 90 degrees.
+    assert_eq!(run(&mut w, me, 0.0, [-1.0, 0.0, 0.0]), TurnRun::Turning);
+    assert_eq!(TURN_DISABLED, -8);
+}
+
+/// `CSSubActionHandler::Swing` (0x007A87C0) tests its attacker on every run, the waits after the first too: no creature
+/// (0x007A880B) or dead (0x007A8820) is -1, the effects' bit 4 (0x007A8830) -8; so a swing whose attacker is disabled mid-clip
+/// ends there, its later blows never landing.
+#[test]
+fn swing_retests_its_attacker_every_run() {
+    let (mut w, area) = world();
+    let me = armed(&mut w, area, 1, None);
+    let held = armed(&mut w, area, 4, None);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [1.0, 0.0, 0.0]);
+    let disabled = Tables { flags: 4 };
+    let ask = |w: &mut World, c: u32| {
+        let mut f = Functions::new(w);
+        f.data = Some(&disabled);
+        swing_run_failure(&f, c)
+    };
+    assert_eq!(ask(&mut w, me), None);
+    assert_eq!(ask(&mut w, held), Some(-8));
+    assert_eq!(ask(&mut w, chest), Some(-1));
+    set_health(&mut w, me, 0.0);
+    assert_eq!(ask(&mut w, me), Some(-1));
+}
+
+/// `CCCreature::MeleeRingSpot` (0x006A8EE0): an attacker id naming no creature (0x006A8EFC) claims nothing. The lift of the
+/// attacker's own stamp around the claim (0x006A8F25, 0x006A8F30, 0x006A8F7D) is the host's walk grid's.
+#[test]
+fn melee_ring_spot_needs_its_attacker() {
+    let (mut w, area) = world();
+    let target = creature(&mut w, area, 1, [0.0; 3]);
+    assert!(melee_ring_spot(&mut Functions::new(&mut w), 9999, target, true, &|_| true).is_none());
+}

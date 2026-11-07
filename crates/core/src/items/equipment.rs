@@ -30,13 +30,33 @@ const TYPE_STAFF: i32 = 5;
 const TYPE_AMMO: i32 = 7;
 
 impl Functions<'_> {
-    /// The range of a creature's ranged attack: the main hand's weapon where it is a staff, a bow or a crossbow
-    /// (bitm_base `Type` 5 or 6, the attack command's own test, `0x00742FD0`; DAOLib dev/TURN_BASED.md), its
-    /// `Range` capped at 60 m (`0x0069F330`); none for a creature that attacks in melee.
+    /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a humanoid (`ForScript_IsHumanoid` 0x006A25A0, its apr_base
+    /// `CombatModelTree` naming "combat_humanoid", 0x006A2ADE) whose main hand of the active set holds an item (0x006A2AF6) of
+    /// bitm_base `Type` 6, a bow or crossbow (0x006A2B26), or 5, a staff (0x006A2B37). The type is read into a zero, so an item
+    /// with no such cell, or no tables at all (`g_rules` null, 0x006A2B04), is none.
+    pub(crate) fn has_ranged_weapon(&self, creature: u32) -> bool {
+        if !crate::combat::attack::combat_humanoid(self, creature) {
+            return false;
+        }
+        let Some(main) = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature)) else {
+            return false;
+        };
+        // `HasRangedWeapon` 0x006A2AD0: 0x006A2B23 `CMP EAX, 0x6`, 0x006A2B2F `CMP EAX, 0x5`.
+        matches!(self.base_column(main, "Type").unwrap_or(0), 5 | 6)
+    }
+
+    /// The range of a creature's ranged attack as `Commands::AttackStart` (0x00742FD0) builds its approach: none where it has
+    /// no ranged weapon (0x0074304B `HasRangedWeapon`, 0x00743057 the melee branch); else the main hand's bitm_base `Range`
+    /// (0x0074307E with an item, `CRules::GetFloat` over the default), 65505 where it has none (the float at 0x00B07ECC, loaded
+    /// at 0x0074305D), capped at 60 m (`ClampReach60` 0x0069F330).
     pub(crate) fn ranged_attack_range(&self, creature: u32) -> Option<f32> {
-        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
-        matches!(self.base_column(main, "Type"), Some(5 | 6))
-            .then(|| self.base_float(main, "Range").unwrap_or(0.0).min(RANGED_CAP))
+        if !self.has_ranged_weapon(creature) {
+            return None;
+        }
+        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature));
+        // 0x0074305D: the default range, the float at 0x00B07ECC.
+        let range = main.and_then(|m| self.base_float(m, "Range")).unwrap_or(65505.0);
+        Some(range.min(RANGED_CAP))
     }
 
     /// The bitm_base `Type` of the main hand's weapon of the active set (item +0x6E0): 5 staff, 6 bow or crossbow.

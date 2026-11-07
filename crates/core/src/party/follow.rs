@@ -851,9 +851,9 @@ mod tests {
         // Slot 0, a humanoid (0.35): 6.15 m from a standing leader, 4.15 from a moving one's end.
         let (mut w, f) = party(1, [0.0, -6.1, 0.0]);
         let hero = w.hero();
-        assert!(!should_move(&Functions::new(&mut w), f[0], hero, 0));
+        assert!(!should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
         w.get_mut(f[0]).unwrap().position = [0.0, -6.2, 0.0];
-        assert!(should_move(&Functions::new(&mut w), f[0], hero, 0));
+        assert!(should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
         w.get_mut(f[0]).unwrap().position = [0.0, 0.0, 0.0];
         w.party_state.motion.insert(
             hero,
@@ -862,9 +862,9 @@ mod tests {
                 direction: [0.0, 1.0],
             },
         );
-        assert!(!should_move(&Functions::new(&mut w), f[0], hero, 0));
+        assert!(!should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
         w.party_state.motion.get_mut(&hero).unwrap().destination = [0.0, 4.2, 0.0];
-        assert!(should_move(&Functions::new(&mut w), f[0], hero, 0));
+        assert!(should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
     }
 
     #[test]

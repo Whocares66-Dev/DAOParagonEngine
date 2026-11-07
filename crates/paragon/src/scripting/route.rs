@@ -475,7 +475,12 @@ fn failed(
         && let Some(g) = grid
         && let Some(spot) = world.0.get(target).and_then(|t| {
             let ground = crate::movement::ground::current();
-            crate::world::doors::use_spot(install, &g.0, t, ground.as_ref(), here, personal_space, true)
+            // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
+            let eye = world
+                .0
+                .get(object)
+                .map_or(paragon_core::DEFAULT_HEAD, paragon_core::head_height);
+            crate::world::doors::use_spot(install, &g.0, t, ground.as_ref(), here, personal_space, eye, true)
         })
     {
         body.performer.searching = Some(Searching {

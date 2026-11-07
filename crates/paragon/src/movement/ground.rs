@@ -745,43 +745,24 @@ impl Ground {
         }
     }
 
-    /// `Combat::LineOfSight` (0x0067C750) to a placeable, from a point: the placeable branch's ray, `CCArea::LineOfSight`
-    /// (0x0067C3F0) over the physics scene with mask 4 (placeables alone), from `from` to `to`. Read: the first thing
-    /// the ray meets decides. A level shape (no prop) blocks; the target's own shape lets the sight through; so does
-    /// any placeable that does not block sight (`CCPlaceable::BlocksSight`, base type 1 or 8 only); another that does
-    /// blocks. Where the ray ends within 0.1 of `to` the sight is clear whatever it met (0x0067C610's end test). The
-    /// mask is 0x24 instead for a door whose local string 12 is set and not "none" (0x0074D250); not modelled (a door's
-    /// is "none" in the game's files as far as read here).
-    pub fn placeable_clear(&self, from: [f32; 3], to: [f32; 3], target: u32) -> bool {
-        const MASK: u32 = 4;
-        let Ok(c) = self.0.collision.read() else {
+    /// `Combat::LineOfSight`'s ray (0x0067C750 over `CCArea::LineOfSightRaised` 0x0067C610 and `CCArea::LineOfSight`
+    /// 0x0067C3F0, DAOLib dev/COMBAT.md; its ends and mask `paragon_core::SightRay`'s): the closest hit under `mask` (0x24 at
+    /// a creature or an area transition, 4 at another placeable) between the ends as given blocks, unless it is a placeable
+    /// that is `ignore` (the target) or does not block sight (not a door or base type 8), or lies within 0.1 m of `end` (the
+    /// target's unraised point). Clear with no hit.
+    pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, end: [f32; 3], mask: u32) -> bool {
+        let Some(hit) = self.first_cast(from, to, mask) else {
             return true;
         };
-        let Some(hit) = c.cast(from, to, MASK) else {
-            return true;
-        };
-        let reached = (0..3).map(|i| (hit.point[i] - to[i]).powi(2)).sum::<f32>().sqrt() < 0.1;
-        reached
-            || match hit.prop {
-                None => false,
-                Some(prop) => self
-                    .0
-                    .owners
-                    .lock()
-                    .ok()
-                    .and_then(|o| o.get(&prop).copied())
-                    .is_none_or(|(owner, blocks)| owner == target || !blocks),
-            }
-    }
-
-    /// The attack's sight (`Combat::LineOfSight` 0x0067C750 over 0x0067C610 and 0x0067C3F0, DAOLib dev/COMBAT.md): the closest hit
-    /// under mask 0x24 between the ends as given blocks, unless it is a placeable that is `ignore` or does not block sight
-    /// (not a door or base type 8), or lies within 0.1 m of `feet` (the target's unraised place). Clear with no hit.
-    pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, feet: [f32; 3]) -> bool {
-        let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
-            return true;
-        };
-        if (0..3).map(|i| (hit.point[i] - feet[i]).powi(2)).sum::<f32>().sqrt() < 0.1 {
+        let off = hit
+            .point
+            .iter()
+            .zip(end)
+            .map(|(p, e)| (p - e) * (p - e))
+            .sum::<f32>()
+            .sqrt();
+        // `CCArea::LineOfSightRaised` 0x0067C610: a hit within 0.1 of the unraised end is let through.
+        if off < 0.1 {
             return true;
         }
         if hit.bits0 & 0x4 != 0

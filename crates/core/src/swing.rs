@@ -155,6 +155,38 @@ pub struct AttackState {
     /// was drawn.
     pub prepared: Option<f32>,
     pub swing: Option<SwingState>,
+    /// The approach `Commands::AttackStart` (0x00742FD0) chose, once (0x00743057): the ranged one's range (sub-action 15's
+    /// float 0), none for the melee one (sub-action 4). `AttackPrepare` (0x007A6150) reads the same choice again from
+    /// sub-action 0x32's int 1 (`GetInteger(1)`: the shot, 2, or the turn attack and the swing, 13 or 1), so a weapon changed
+    /// while the command runs changes neither.
+    pub ranged: Option<f32>,
+}
+
+/// `Commands::AttackStart` (0x00742FD0) of `attacker`'s attack at `target`: none for an attacker that is no creature
+/// (0x00743006) or a target id naming no object (0x0074302C), where it adds no sub-action and the command ends with success
+/// at its next step; else the attack, its approach decided now ([`AttackState::ranged`]: `HasRangedWeapon` 0x006A2AD0 at
+/// 0x0074304B, the range at 0x0074305D) and its timeout the command's float 5. The sub-actions' data is a fresh
+/// `CDataArrays` each (0x007430D6, 0x00743162) or the command's copied (0x00743209), allocations that fail only out of memory.
+pub fn attack_start(
+    f: &crate::vm::functions::Functions<'_>,
+    attacker: u32,
+    target: u32,
+    command: &crate::commands::CommandData,
+    now: f32,
+) -> Option<AttackState> {
+    if f.world.get(attacker)?.kind != crate::world::ObjectType::Creature {
+        return None;
+    }
+    f.world.get(target)?;
+    Some(AttackState {
+        command: command.id,
+        target,
+        approach: crate::approach::Approach::new(now, crate::approach::approach_timeout(command)),
+        turning: false,
+        prepared: None,
+        swing: None,
+        ranged: f.ranged_attack_range(attacker),
+    })
 }
 
 /// A shot's arrow once it has left the bow: its own object (`CProjectile`, whose arrival 0x007E87C0 raises the impact), not
@@ -228,6 +260,9 @@ pub fn swing_impacts(events: Option<&SwingEvents>, now: f32, speed: f32, seconds
 /// The swing played: the scripts' results, when it lands and when it ends.
 pub struct SwingState {
     pub swing: crate::Swing,
+    /// The melee swing, sub-action 1 (`CSSubActionHandler::Swing` 0x007A87C0), whose every run tests its attacker first
+    /// (`crate::combat::attack::swing_run_failure`); not the side turn attack's clip (sub-action 37) nor a shot's steps.
+    pub is_swing: bool,
     /// A melee swing (the evade's gate: not a shot).
     pub melee: bool,
     /// The clip's AttackImpactReactions (event 2), each for its hand: when the target may evade that hand's miss.
@@ -619,6 +654,7 @@ mod tests {
     fn a_swings_events_wait_for_the_creatures_return_and_its_end_does_not() {
         let mut s = SwingState {
             swing: crate::Swing::default(),
+            is_swing: true,
             melee: true,
             reacts: vec![Impact {
                 at: 0.5,

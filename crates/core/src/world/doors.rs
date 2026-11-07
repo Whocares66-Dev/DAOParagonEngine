@@ -6,14 +6,19 @@
 use crate::world::Object;
 
 /// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to; DAOLib
-/// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose node 1 exists, that node's carried origin
-/// (the point (0, 0, 0, 1) through the node, `node`) divided by its w (`0x00452EF0`, `0x004D4650`) REPLACES the place, it is not
-/// added to it. Which node node 1 is (the model tree's second) and whether its transform is world-space are [I]; the host keeps
-/// no placeable's nodes for the script world, so the callers pass none.
+/// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose crust hook 1 has a node (`node`, the
+/// node's world translation and w, `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: its world matrix's translation
+/// column), that point over its w (`Vector4f::NormalizedW` 0x00452EF0, called at 0x0074D5F1) REPLACES the place, it is not added to it
+/// ([`crate::combat::attack::placeable_strike_point`] finds the node).
 pub fn aim_point(position: [f32; 3], node: Option<[f32; 4]>) -> [f32; 3] {
     match node {
-        // The division is skipped when |w| is under a small constant (`0x00B190A4`, its value not read: tiny here).
-        Some([x, y, z, w]) if w.abs() >= 1e-6 => [x / w, y / w, z / w],
+        // `Vector4f::NormalizeW` 0x004D4650: 0x004D4668 `FCOMP float [0x00b190a4]` (0.0) of -|w|, 0x004D4673 `JNZ` when below it or
+        // unordered: only a w of 0 is replaced by 1 (0x004D4675 `FLD1`), so the point is kept; any other (a NaN too) scales it
+        // by the float reciprocal (0x004D468B `FDIVRP`, 0x004D46AA `MULPS`).
+        Some([x, y, z, w]) if w != 0.0 => {
+            let k = 1.0 / w;
+            [x * k, y * k, z * k]
+        }
         Some([x, y, z, _]) => [x, y, z],
         None => position,
     }

@@ -18,8 +18,8 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::doors::{
-    TrapStep, aim_point, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot,
-    no_patch_spot_reach, patch_index, patch_lost_dead, placeable_alpha, stamps_with, trap_step,
+    TrapStep, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot, no_patch_spot_reach,
+    patch_index, patch_lost_dead, placeable_alpha, stamps_with, trap_step,
 };
 use std::sync::Arc;
 
@@ -392,7 +392,7 @@ fn placeable_patches(
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::use_spot`, 0x0074F240 over 0x0074DFB0,
 /// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing turned as the stamp is, the user's
 /// PersonalSpace, its InteractRadius and, for a door, its extra and its line of sight to each spot (the
-/// level's collision `ground`, `Ground::placeable_clear`; none where the area has no collision). A placeable with no patch
+/// level's collision `ground`, `Ground::attack_sight`; none where the area has no collision). A placeable with no patch
 /// for its state has a circle of 4 times the user's PersonalSpace for the rectangle (read at 0x0074F240: the user
 /// within that radius stays, else the spot is on the line from the centre to the user at that radius), the one spot
 /// then tried (free, and seen for a door), then GetSafeLocation about the centre to 1.5 m + PersonalSpace +
@@ -405,6 +405,7 @@ pub fn use_spot(
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
     personal_space: f32,
+    eye: f32,
     retry: bool,
 ) -> Option<Vec2> {
     // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has the
@@ -418,22 +419,22 @@ pub fn use_spot(
         personal_space,
         interact,
         door,
+        area_transition: paragon_core::has_los_mask(target),
         retry,
     };
     let at = Vec2::new(target.position[0], target.position[1]);
     let facing = Vec2::from_array(facing_direction(target.facing));
     let state = target.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
     let mover = crate::movement::walkgrid::Mover::default();
-    // Combat::LineOfSight (0x0067C750) from a spot to the placeable: the user's eye over the spot's ground height (the
-    // walk grid's cell height, 0x0073DE20) to the placeable's place. The user's eye is the head bone's height (1.75
-    // with none, 0x006A1A30); the placeable's aim point is `CCPlaceable` slot 29 (0x0074D580, DAOLib dev/PLACEABLES.md,
-    // "The placeable's aim point"): [`aim_point`], the host carrying no model node for a placeable, so its place.
-    let aim = aim_point(target.position, None);
+    // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
+    // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
+    // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::head_height`) to the placeable's slot 29 point
+    // (`CCPlaceable::GetStrikePoint` 0x0074D580), mask 4 or 0x24 for an area transition (`paragon_core::sight_ray_from`).
     let sees = |p: Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
-        let from = [p.x, p.y, grid.height(row, column) + paragon_core::EYE_HEIGHT];
-        ground.placeable_clear(from, aim, target.id)
+        let ray = paragon_core::sight_ray_from([p.x, p.y, grid.height(row, column) + eye], target);
+        ground.attack_sight(ray.from, ray.to, target.id, ray.end, ray.mask)
     };
     let patch = patches_of(install, target.appearance).and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
     let user_at = user.truncate();
@@ -616,7 +617,17 @@ mod tests {
         object.facing = z.to_degrees();
         let object = &*object;
         let from = Vec2::new(16.0, -8.0);
-        let spot = use_spot(&install, &grid, object, None, from.extend(stairs.at.z), 0.35, false).expect("a spot");
+        let spot = use_spot(
+            &install,
+            &grid,
+            object,
+            None,
+            from.extend(stairs.at.z),
+            0.35,
+            paragon_core::DEFAULT_HEAD,
+            false,
+        )
+        .expect("a spot");
         assert!(grid.is_free(spot, Mover::default().stamp_radius()));
         let route = grid.find_route(from, spot, Mover::default()).expect("an answer");
         let barred = route.barred.expect("answer 6");
@@ -713,8 +724,19 @@ mod tests {
         object.appearance = appearance;
         object.facing = z.to_degrees();
         let object = &*object;
-        let spot =
-            |retry| use_spot(&install, &grid, object, ground.as_ref(), from.extend(0.0), 0.35, retry).expect("a spot");
+        let spot = |retry| {
+            use_spot(
+                &install,
+                &grid,
+                object,
+                ground.as_ref(),
+                from.extend(0.0),
+                0.35,
+                paragon_core::DEFAULT_HEAD,
+                retry,
+            )
+            .expect("a spot")
+        };
         let (near, far) = (spot(false), spot(true));
         let bar = grid
             .find_route(from, near, Mover::default())
@@ -1155,7 +1177,17 @@ mod tests {
         }
         let door = world.get(door.expect("the tower door")).expect("object");
         let user = Vec3::new(648.0, 278.0, door.position[2]);
-        let spot = use_spot(&install, &grid, door, ground.as_ref(), user, 0.35, false).expect("a spot");
+        let spot = use_spot(
+            &install,
+            &grid,
+            door,
+            ground.as_ref(),
+            user,
+            0.35,
+            paragon_core::DEFAULT_HEAD,
+            false,
+        )
+        .expect("a spot");
         Some((grid, Vec3::from_array(door.position), spot))
     }
 

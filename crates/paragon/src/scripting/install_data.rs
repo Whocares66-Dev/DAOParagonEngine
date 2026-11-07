@@ -44,52 +44,32 @@ pub(crate) struct InstallData<'a> {
 
 /// The ModuleOverrides table's rows, each (ModuleName 0xC9112DDA, the column 0x4612C7F7: the overrides the module allows),
 /// as `SaveLoadProxy::RefreshHeroes` (0x006CFB60) finds the table by its name (`GdaStore::FindTableByName` 0x004E0590);
-/// none where the install has no such table. Only an add-in has one: its m2da_base_<tag>.gda gives the worksheet a row
-/// labelled "ModuleOverrides", and the table is that worksheet's files merged as `list_scripts` merges its own (of one ID
-/// the first file's row, the rows by ID).
+/// none where the install has no such table. Only an add-in has one: its m2da_base_<tag>.gda gives a row labelled
+/// "ModuleOverrides", whose ID names the worksheet; the table is that worksheet as core merges it (`Index::Worksheet`, DAOLib
+/// 0206a7e: every m2da_base file the game merges, an add-in's among them; of one ID the first file's row, the rows by ID).
 #[cfg(feature = "gui")]
 pub(crate) fn module_overrides(install: &daolib_sys::Index) -> Option<Vec<(String, String)>> {
     const MODULE_NAME: u32 = 0xC911_2DDA;
     const OVERRIDES: u32 = 0x4612_C7F7;
-    let text = |file: &str, id: i32, column: &str| {
-        install
-            .table_cell(file, id, column)
-            .ok()
-            .and_then(|c| c.text().map(str::to_owned))
-    };
+    // `GdaStore::FindTableByName` (0x004E0590): the m2da_base row whose label is the name, in any case.
     let worksheet = install.prefix_files("m2da_base").ok()?.into_iter().find_map(|file| {
-        install.table_rows(&file).ok()?.into_iter().find_map(|id| {
-            let label = text(&file, id, "Label")?;
-            label
-                .eq_ignore_ascii_case("ModuleOverrides")
-                .then(|| text(&file, id, "Worksheet"))
-                .flatten()
+        install.table_rows(&file).ok()?.into_iter().find(|&id| {
+            install
+                .table_cell(&file, id, "Label")
+                .ok()
+                .and_then(|c| c.text().map(|l| l.eq_ignore_ascii_case("ModuleOverrides")))
+                .unwrap_or(false)
         })
     })?;
-    let mut rows: Vec<(i32, String, String)> = Vec::new();
-    for file in install
-        .prefix_files(&worksheet.to_ascii_lowercase())
-        .unwrap_or_default()
-    {
-        for id in install.table_rows(&file).unwrap_or_default() {
-            if rows.iter().any(|r| r.0 == id) {
-                continue;
-            }
-            let Ok(row) = install.table_row(&file, id) else {
-                continue;
-            };
-            if let (Some(module), Some(overrides)) = (
-                row.hashed(MODULE_NAME).and_then(|c| c.text()),
-                row.hashed(OVERRIDES).and_then(|c| c.text()),
-            ) {
-                rows.push((id, module.to_owned(), overrides.to_owned()));
-            }
-        }
-    }
-    rows.sort_by_key(|r| r.0);
+    let rows = install.worksheet_rows(worksheet).ok()?;
     Some(
         rows.into_iter()
-            .map(|(_, module, overrides)| (module, overrides))
+            .filter_map(|id| {
+                let row = install.worksheet_row(worksheet, id).ok()?;
+                let module = row.hashed(MODULE_NAME)?.text()?.to_owned();
+                let overrides = row.hashed(OVERRIDES)?.text()?.to_owned();
+                Some((module, overrides))
+            })
             .collect(),
     )
 }
@@ -299,8 +279,15 @@ impl paragon_core::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.line_of_sight(from, to))
     }
 
-    fn attack_line_of_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, feet: [f32; 3]) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.attack_sight(from, to, ignore, feet))
+    fn attack_line_of_sight(
+        &self,
+        from: [f32; 3],
+        to: [f32; 3],
+        ignore: u32,
+        end: [f32; 3],
+        mask: u32,
+    ) -> Option<bool> {
+        crate::movement::ground::current().map(|g| g.attack_sight(from, to, ignore, end, mask))
     }
 
     fn room_views(&self, world: &paragon_core::World, a: u32, b: u32) -> Option<bool> {

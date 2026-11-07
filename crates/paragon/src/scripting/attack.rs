@@ -18,7 +18,6 @@ use super::move_update::reach_asked;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::ClipSet;
-use crate::movement::transition::{TURN_ANGLE, turn_between};
 use bevy::prelude::*;
 use paragon_core::cast::PROJECTILE_HEIGHT;
 use paragon_core::swing::{
@@ -78,54 +77,58 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
 /// unwalkable or under a creature's stamp: IsFree 0x00A46FC0 with flags 1 and 0, `WalkGrid::is_free_with`; the radius is the
 /// claim's `space`, passed by `MeleeRing::Claim` 0x007CC2B0 through `MeleeRing::StandPoint` 0x007CBA90, read 2026-10-24; the
 /// slope is not tested). Any point where the level has no walk grid.
-fn ring_fits(grid: Option<&crate::movement::walk::Grid>, p: [f32; 2], space: f32) -> bool {
+fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, p: [f32; 2], space: f32) -> bool {
     let Some(g) = grid else {
         return true;
     };
-    g.0.is_free_with(Vec2::from_array(p), space, true, false)
+    g.is_free_with(Vec2::from_array(p), space, true, false)
 }
 
-/// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot`): none where
-/// the ring has no room.
+/// `CCCreature::MeleeRingSpot` (0x006A8EE0) over the walk grid: `claim` run with the attacker's own creature stamp lifted from
+/// the grid where it has one (0x006A8F25, `MovementPath::LiftObstacle` 0x00A627D0 at 0x006A8F30) and put back after it
+/// (0x006A8F7D, `PlaceObstacle` 0x006A3BC0), so the attacker's own body does not make the places about it unfit
+/// (`WalkGrid::with_lifted`); as it is where the level has no grid.
+fn with_own_stamp_lifted<T>(
+    grid: Option<&mut crate::movement::walk::Grid>,
+    attacker: u32,
+    claim: impl FnOnce(Option<&crate::movement::walkgrid::WalkGrid>) -> T,
+) -> T {
+    match grid {
+        Some(g) => g.0.with_lifted(attacker, |lifted| claim(Some(lifted))),
+        None => claim(None),
+    }
+}
+
+/// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp lifted):
+/// none where the ring has no room.
 pub(super) fn melee_place(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
-    grid: Option<&crate::movement::walk::Grid>,
+    grid: Option<&mut crate::movement::walk::Grid>,
     attacker: u32,
     target: u32,
 ) -> Option<Vec2> {
-    with_functions(world, install, cache, talks, |f| {
-        let space = paragon_core::per_space(f, attacker);
-        paragon_core::melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p, space))
+    with_own_stamp_lifted(grid, attacker, |grid| {
+        with_functions(world, install, cache, talks, |f| {
+            let space = paragon_core::per_space(f, attacker);
+            paragon_core::melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p, space))
+        })
     })
     .map(Vec2::from_array)
 }
-/// Whether a ranged use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach
-/// (sub-action 15) and a projectile ability's (the same sub-action, its flag 7): a creature target by the eye-to-eye
-/// ray of the attack's own ends (mask 0x24, creatures not blocking); a placeable by the placeable branch's ray (mask 4, `Ground::placeable_clear`),
-/// from the attacker's eye to its place. Clear where the level has no collision.
+/// Whether a use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach (sub-action 15),
+/// a projectile ability's (the same sub-action, its flag 7), their shot and aim steps and a placeable's use: the ray
+/// `paragon_core::attack_sight_ray` gives (to a creature its eye to eye, mask 0x24; to a placeable its strike point, mask 4 or
+/// 0x24 for an area transition), cast over the level's collision with the target ignored. None (an object gone, or the user
+/// in no area) is not seen; clear where the level has no collision.
 pub(super) fn shot_sight(
     ground: Option<&crate::movement::ground::Ground>,
-    world: &World,
-    attacker: u32,
+    ray: Option<paragon_core::SightRay>,
     target: u32,
-    ends: Option<([f32; 3], [f32; 3])>,
 ) -> bool {
-    ground.is_none_or(|g| match (world.get(attacker), world.get(target)) {
-        // A creature target: the attack's own ray (`paragon_core::attack_sight_ends`), not perception's.
-        (Some(_), Some(t)) if ends.is_some() => {
-            let (from, to) = ends.unwrap_or_default();
-            g.attack_sight(from, to, target, t.position)
-        }
-        (Some(a), Some(t)) if t.kind != paragon_core::ObjectType::Creature => g.placeable_clear(
-            [a.position[0], a.position[1], a.position[2] + paragon_core::EYE_HEIGHT],
-            t.position,
-            target,
-        ),
-        _ => g.sees(world, attacker, target),
-    })
+    ground.is_none_or(|g| ray.is_some_and(|r| g.attack_sight(r.from, r.to, target, r.end, r.mask)))
 }
 
 /// One run of the aim's wait, sub-action 6 (`paragon_core::swing::aim_wait_failure`), its line of sight the level's ray
@@ -135,12 +138,12 @@ pub(super) fn aim_wait_failure(
     world: &World,
     shooter: u32,
     target: u32,
-    ends: Option<([f32; 3], [f32; 3])>,
+    ray: Option<paragon_core::SightRay>,
     point: Option<Vec3>,
     facing: f32,
 ) -> Option<i32> {
     paragon_core::swing::aim_wait_failure(world, shooter, target, point.map(|p| p.to_array()), facing, || {
-        shot_sight(ground, world, shooter, target, ends)
+        shot_sight(ground, ray, target)
     })
 }
 
@@ -210,9 +213,8 @@ impl Attacking<'_> {
         // field +0x50 is 1 is not modelled (its meaning unread). The root motion's flags (a lunge's) are cleared by the
         // shared end (movement/command_end.rs).
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-            paragon_core::ranged_range(f, object)
-        })
-        .is_some();
+            paragon_core::has_ranged_weapon(f, object)
+        });
         if ranged {
             body.stand_blended(PAUSE_ROW);
         } else {
@@ -268,15 +270,15 @@ impl Attacking<'_> {
             .and_then(|s| s.aim_wait)
             .is_some_and(|(from, to)| now >= from && now < to)
         {
-            let ends = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                paragon_core::attack_sight_ends(f, object, target)
+            let ray = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_core::attack_sight_ray(f, object, target)
             });
             let failure = aim_wait_failure(
                 self.ground,
                 &self.world.0,
                 object,
                 target,
-                ends,
+                ray,
                 None,
                 body.walker.facing,
             );
@@ -285,6 +287,19 @@ impl Attacking<'_> {
                 return;
             }
         }
+        // The swing's later runs (`CSSubActionHandler::Swing` 0x007A87C0) test the attacker first, as its first did: dead (-1,
+        // 0x007A8820) or its effects' bit 4 (-8, 0x007A8830), before the wait (0x007A8867), so no blow left lands.
+        if state.swing.as_ref().is_some_and(|s| s.is_swing)
+            && let Some(status) = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_core::swing_run_failure(f, object)
+            })
+        {
+            self.end(object, status, body);
+            return;
+        }
+        let Some(state) = body.performer.attack.as_mut() else {
+            return;
+        };
         // The swing: its impacts at the clip's events, then its end.
         if let Some(s) = state.swing.as_mut() {
             // The clip's events are the animation's: it does not advance while the creature is out of the scene (the band
@@ -434,15 +449,13 @@ impl Attacking<'_> {
             return;
         };
         let here = body.at.translation;
-        // The approach is the weapon's: sub-action 15 (0x007AA200) for a ranged weapon, in range when the target is
-        // within its Range (the attack command's own test, `ranged_range`), else a walk toward the target; else
-        // sub-action 4 (0x007AA560), the target asked for the attacker's place on its melee ring on every update,
-        // claiming it (-5 where the ring has no room); in reach is InMeleeReach, the centres within both spaces and
-        // 1.2 m and the attacker within 1.25 m of the place; else it walks to the place, found again as
-        // `goal_moved` says.
-        let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-            paragon_core::ranged_range(f, object)
-        });
+        // The approach is the one `Commands::AttackStart` (0x00742FD0, at 0x00743057) chose at the start, whatever the hands
+        // hold now (`AttackState::ranged`): sub-action 15 (0x007AA200) for a ranged weapon, in range when the target is
+        // within its Range, else a walk toward the target; else sub-action 4 (0x007AA560), the target asked for the
+        // attacker's place on its melee ring on every update, claiming it (-5 where the ring has no room); in reach is
+        // InMeleeReach, the centres within both spaces and 1.2 m and the attacker within 1.25 m of the place; else it walks
+        // to the place, found again as `goal_moved` says.
+        let ranged = state.ranged;
         // The approach's first run (flag 0 clear) that does not answer 1 at once draws on the move: `SetWeaponState(creature,
         // int 2 = 1, overlay 1)` (0x007A4F90; ApproachMelee at 0x007AA76E after `InMeleeReach` failed at 0x007AA74D `JZ`,
         // ApproachRanged after its band-and-sight test, before `CheckModalAbilities` and the goal), whatever the move update
@@ -459,10 +472,10 @@ impl Attacking<'_> {
             // answers 1 and the attack goes on to its turn and its shot step, which tests the sight again (below).
             // A creature target: the eye-to-eye ray (mask 0x24, creatures not blocking); a placeable: the placeable
             // branch's ray (mask 4, `Ground::placeable_clear`), from the attacker's eye to its place.
-            let ends = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                paragon_core::attack_sight_ends(f, object, target)
+            let ray = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_core::attack_sight_ray(f, object, target)
             });
-            let sight = shot_sight(self.ground, &self.world.0, object, target, ends);
+            let sight = shot_sight(self.ground, ray, target);
             let spaces = with_functions(self.world, self.install, self.cache, self.talks, |f| {
                 paragon_core::ranged_spaces(f, object, target)
             });
@@ -505,7 +518,7 @@ impl Attacking<'_> {
                 self.install,
                 self.cache,
                 self.talks,
-                self.grid.as_deref(),
+                self.grid.as_deref_mut(),
                 object,
                 target,
             ) else {
@@ -655,28 +668,33 @@ impl Attacking<'_> {
             self.end(object, paragon_core::FAILED, body);
             return;
         };
-        let way = Vec3::from_array(goal).truncate() - here.truncate();
-        if way.length_squared() > 1e-6 {
+        let way = Vec3::from_array(goal) - here;
+        // `TurnToward` 0x007A51F0: a way under the float 1e-6 at 0x00B21168 is done at once (0x007A522A).
+        if way.truncate().length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
-            // The turn (sub-action 39, `CSSubActionHandler::TurnToward` 0x007A51F0): from a facing within a degree of the
-            // target's way at the first run it does nothing; else each run gives the movement controller its desired
-            // facing (`SetDesiredFacing`, state 4, movement/walk.rs: over 30 degrees its turn clip, 59 or 61, at 120
-            // degrees a second, 240 with the combat flag, else the fast turn), the same turn an ability's is
-            // (abilities.rs), and the command waits while the angle is over a degree. A creature whose effects' flags have
-            // bit 2 fails -8 (0x007A5260). `TurnToward` also runs one `MovementController::Update` itself and sets the
-            // orientation from it, for a creature not drawn (byte +0xAA4, `turn_toward_update`).
-            let wait = turn_between(body.walker.facing, desired).abs().to_degrees() > TURN_ANGLE;
+            // The turn (sub-action 39, `CSSubActionHandler::TurnToward` 0x007A51F0, `paragon_core::turn_toward_run`): from a
+            // facing within a degree of the target's way it is done; else each run gives the movement controller the way to
+            // the target where it now is (`SetDesiredFacing` and `SetMoveTarget` at 0x007A5345, so the turn follows a
+            // moving target: state 4, movement/walk.rs: over 30 degrees its turn clip, 59 or 61, at 120 degrees a second,
+            // 240 with the combat flag, else the fast turn), the same turn an ability's is (abilities.rs), and the command
+            // waits while the angle is over a degree. A creature whose effects' flags have bit 2 fails -8 (0x007A5301).
+            // `TurnToward` also runs one `MovementController::Update` itself and sets the orientation from it, for a
+            // creature not drawn (byte +0xAA4, `turn_toward_update`).
+            let facing = body.walker.facing.to_degrees();
+            let run = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_core::turn_toward_run(f, object, way.to_array(), facing)
+            });
+            if run == paragon_core::TurnRun::Disabled {
+                self.end(object, paragon_core::TURN_DISABLED, body);
+                return;
+            }
+            let Some(state) = body.performer.attack.as_mut() else {
+                return;
+            };
+            let wait = run == paragon_core::TurnRun::Turning;
             if wait || state.turning {
-                if wait
-                    && with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                        paragon_core::turn_disabled(f, object)
-                    })
-                {
-                    self.end(object, paragon_core::TURN_DISABLED, body);
-                    return;
-                }
                 state.turning = true;
-                if wait && body.walker.turning.is_none() {
+                if wait {
                     body.walker.turning = Some(desired);
                 }
                 if wait {
@@ -713,10 +731,10 @@ impl Attacking<'_> {
             // aim and the Fire (37, 6, 37) only when `Combat::LineOfSight` (0x0067C750, no start point given) sees the
             // target. Unseen, nothing is queued: the step answers 1, the command has no sub-actions left and ends with
             // success at the next step (StepCommands 0x0073D320, ClearCurrentCommand(1, ...)), no shot made.
-            let ends = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                paragon_core::attack_sight_ends(f, object, target)
+            let ray = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_core::attack_sight_ray(f, object, target)
             });
-            if !shot_sight(self.ground, &self.world.0, object, target, ends) {
+            if !shot_sight(self.ground, ray, target) {
                 self.end(object, SUCCESSFUL, body);
                 return;
             }
@@ -842,6 +860,7 @@ impl Attacking<'_> {
             state.turning = true;
             state.swing = Some(SwingState {
                 swing,
+                is_swing: false,
                 melee: true,
                 reacts,
                 impacts,
@@ -900,11 +919,18 @@ impl Attacking<'_> {
             Some((node, _)) => _ = body.transitions.play(body.player, node, fade).set_speed(speed),
             None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
         }
-        // The lunge, after the play (0x007A8A8E): to the attacker's ring place, at the space 0.0.
-        let grid = self.grid.as_deref();
-        let lunge = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-            paragon_core::swing_lunge(f, object, target, &|p| ring_fits(grid, p, 0.0))
-        });
+        // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
+        // ring place, at the space 0.0.
+        let (world, install, cache, talks) = (&mut *self.world, self.install, &mut *self.cache, self.talks);
+        let lunge = if seconds > 0.0 {
+            with_own_stamp_lifted(self.grid.as_deref_mut(), object, |grid| {
+                with_functions(world, install, cache, talks, |f| {
+                    paragon_core::swing_lunge(f, object, target, &|p| ring_fits(grid, p, 0.0))
+                })
+            })
+        } else {
+            Ok(None)
+        };
         match lunge {
             Err(status) => {
                 self.end(object, status, body);
@@ -932,6 +958,7 @@ impl Attacking<'_> {
         if let Some(state) = body.performer.attack.as_mut() {
             state.swing = Some(SwingState {
                 swing,
+                is_swing: true,
                 melee: true,
                 reacts,
                 impacts,
@@ -1175,6 +1202,7 @@ impl Attacking<'_> {
             };
             state.swing = Some(SwingState {
                 swing,
+                is_swing: false,
                 melee: false,
                 reacts: Vec::new(),
                 impacts: vec![Impact {
