@@ -728,6 +728,11 @@ pub struct World {
     /// The creatures whose look-at an idle twitch queued a twitch for this frame (`LookAt::Disable` 0x006C9E60, called at 0x006AB8D7
     /// by `UpdateIdleTwitch`): the host disables their look-at ([`crate::animation::look_at::Aim::disable`]).
     pub look_at_disabled: Vec<u32>,
+    /// The creatures a play call has just resumed the look-at of (`CCObject::Play`'s slot 0x114, `CCCreature::ClearByte_0x250`
+    /// 0x006A53D0, then `ResumeLookAt` 0x006A0040), drained by the look-at.
+    pub look_resumes: Vec<u32>,
+    /// The animation requests queued on objects (`CCObject` +0x168 and +0x178), by object.
+    pub animation_requests: std::collections::HashMap<u32, crate::animation::play::Requests>,
     /// Use-ability commands queued on a creature (the creature, the ability) whose modal check is still to run:
     /// `CCObject::QueueCommand` (0x0073CD10) ends a type-25 command's queueing with the stats' modal check
     /// 0x0071DEE0(0, ability, 0) (0x0073CEF3), which switches off the creature's modal abilities of the same
@@ -855,6 +860,8 @@ impl Default for World {
             twitch_resets: Vec::new(),
             look_at_asked: Vec::new(),
             look_at_disabled: Vec::new(),
+            look_resumes: Vec::new(),
+            animation_requests: std::collections::HashMap::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),
             camera_shakes: Vec::new(),

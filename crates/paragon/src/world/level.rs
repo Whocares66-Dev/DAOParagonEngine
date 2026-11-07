@@ -4773,6 +4773,9 @@ struct Creature {
     drawn: usize,
     /// Its skeleton's rest translations as posed (the face's the head's), for its clips.
     rest: bevy::platform::collections::HashMap<String, Vec3>,
+    /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads (`paragon_core::staging::EYE_NODES`), by name in
+    /// lower case.
+    bind: bevy::platform::collections::HashMap<String, Vec3>,
     /// The blend tree of the weapons it carries (`weapon_style`).
     style: Option<&'static str>,
     /// The bones its look-at turns (lookat.rs), by name in lower case.
@@ -4915,6 +4918,11 @@ pub struct ClipTree {
     /// talents' cast rows are found there (WS's `talent_charge` 147, Shield Bash's; `talent_flurry` 2001, Assault's).
     pub style: Option<&'static str>,
 }
+
+/// The model-space bind places of a creature's eye nodes and head, by name in lower case (the blueprint's matrices that
+/// `CCCreature::EyesLocal` 0x006A1BF0 reads through the node's slot 0x24, `GetBindMatrices` 0x0055DD70), from the nodes' rest.
+#[derive(Component, Clone, Default)]
+pub struct EyeBind(pub bevy::platform::collections::HashMap<String, Vec3>);
 
 /// A creature's skeleton's rest translations as posed, by node in lower case: what a clip's
 /// translation keys are deltas from, for clips made after it is drawn (a cutscene's).
@@ -5578,6 +5586,7 @@ impl Drawing<'_, '_, '_, '_> {
             transitions,
             AnimationGraphHandle(self.graphs.add(graph)),
             ClipRest(built.rest.clone()),
+            EyeBind(built.bind.clone()),
             ClipTree {
                 appearance,
                 gender: built.gender,
@@ -6646,6 +6655,10 @@ fn spawn_creature(
         appearance,
         gender,
         drawn,
+        bind: paragon_core::staging::EYE_NODES
+            .iter()
+            .filter_map(|name| Some((name.to_string(), assembly.rest.get(*name)?.w_axis.truncate())))
+            .collect(),
         rest: assembly.translations.into_iter().collect(),
         style,
         look_bones: crate::creature::lookat::BONES
@@ -7725,12 +7738,15 @@ pub fn spawn_character(
         }
     };
     if animated {
-        commands.entity(walker).insert(walker_clips(
-            graphs.add(graph),
-            &built.rest,
-            built.appearance,
-            built.gender,
-            built.style,
+        commands.entity(walker).insert((
+            walker_clips(
+                graphs.add(graph),
+                &built.rest,
+                built.appearance,
+                built.gender,
+                built.style,
+            ),
+            EyeBind(built.bind.clone()),
         ));
     }
     // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the

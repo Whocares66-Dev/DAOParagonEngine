@@ -22,34 +22,8 @@ pub const MISSING_NODE_MS: i32 = -1000;
 /// The height above the feet a projectile flies at (not read).
 pub const PROJECTILE_HEIGHT: f32 = 1.4;
 
-/// `CCCreature::AnimationStepLength` (0x006957A0), in integer ms: a looping row's own node length (`node`); else the
-/// node lengths along `TransitionTo` (`next`) up to the first looping row (`looping`; `pause` is one), five at most,
-/// the loop not counted. Not modelled: the branch before the sum, where 0x00A5E500 answers for the row (a sync pair: an
-/// entry of the animation set's +0x68 list, by id) with property 0x1F or 0x20 (0x00A38780) and the length of another
-/// animation is added (0x006A9140, 0x006BF8A0, which look up a partner creature; unread). Inferred that no cast or
-/// taunt takes it: the arcane horror's 246, 247 and 292 fit vanilla's times without it, as its 149 (0.05 s) does.
-pub fn animation_step_length_ms(
-    row: i32,
-    node: &dyn Fn(i32) -> i32,
-    looping: &dyn Fn(i32) -> bool,
-    next: &dyn Fn(i32) -> i32,
-) -> i32 {
-    if looping(row) {
-        return node(row);
-    }
-    let (mut sum, mut at) = (0, row);
-    for _ in 0..5 {
-        sum += node(at);
-        at = next(at);
-        if looping(at) {
-            break;
-        }
-    }
-    sum
-}
-
 /// How long a cast's sub-action 37 lasts (flag 3 set by sub-action 8, 0x007A767F), in seconds: `L - L * 20 / 100` integer
-/// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), `L` the cast row's [`animation_step_length_ms`].
+/// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), `L` the cast row's [`crate::animation::animation_step_length`].
 pub fn cast_command_seconds(step_ms: i32) -> f32 {
     (step_ms - step_ms * 20 / 100) as f32 / 1000.0
 }
@@ -342,14 +316,27 @@ mod tests {
             _ => 0,
         };
         let cut = |l: i32| l - l * 20 / 100;
-        assert_eq!(animation_step_length_ms(246, &node, &looping, &next), 2067);
+        let step = |row: i32, node: &dyn Fn(i32) -> i32, looping: &dyn Fn(i32) -> bool, next: &dyn Fn(i32) -> i32| {
+            crate::animation::animation_step_length(
+                &crate::animation::StepRows {
+                    length_ms: node,
+                    has_node: &|_| false,
+                    loops: looping,
+                    transition_to: next,
+                    event_ms: &|_, _| None,
+                    killer: None,
+                },
+                row,
+            )
+        };
+        assert_eq!(step(246, &node, &looping, &next), 2067);
         assert_eq!(cut(2067), 1654);
-        assert_eq!(animation_step_length_ms(247, &node, &looping, &next), 1267);
+        assert_eq!(step(247, &node, &looping, &next), 1267);
         assert_eq!(cut(1267), 1014);
         // A loop answers its own length; a chain stops after five nodes.
-        assert_eq!(animation_step_length_ms(1, &node, &looping, &next), 1267);
+        assert_eq!(step(1, &node, &looping, &next), 1267);
         let endless = |r: i32| r + 1;
-        assert_eq!(animation_step_length_ms(10, &|_| 100, &|_| false, &endless), 500);
+        assert_eq!(step(10, &|_| 100, &|_| false, &endless), 500);
         assert!((cast_command_seconds(1267) - 1.014).abs() < 1e-6);
     }
 

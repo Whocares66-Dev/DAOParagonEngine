@@ -129,6 +129,31 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
         })
 }
 
+/// What `AnimationStepLength`'s event branch (0x006957A0, at 0x006957EC) adds for a creature: its own deathblow attack row
+/// (`GetDeathblowAttackAnimationId` 0x006A9140, from its weapon-set record) and the death row of its killer
+/// (`GetKillerDeathAnimation` 0x006BF8A0: the creator of the first death effect (type 7) it holds, its weapon-set record; 0
+/// where it holds none or the creator is no creature). The exe asks the object's slot 0x10 (0x0069584B, `CALL EDX` from `[vftable + 0x10]`) for the creature and takes the step
+/// as it is where that is none, so this is `None` for anything but a creature.
+pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
+    let record = |o: &crate::world::Object| {
+        o.state
+            .get(crate::world::creature::WEAPON_RECORD)
+            .copied()
+            .unwrap_or(-1)
+    };
+    let own = world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
+    let killer = own
+        .effects
+        .iter()
+        .find(|e| e.kind == TYPE_DEATH && !e.invalid)
+        .and_then(|e| world.get(e.creator))
+        .filter(|o| o.kind == ObjectType::Creature);
+    Some((
+        crate::animation::deathblow_attack_row(record(own)),
+        killer.map_or(0, |k| crate::animation::killer_death_row(record(k))),
+    ))
+}
+
 /// How sub-action 51's first tick plays its death's row (0x007AB18C..0x007AB30B).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeathPlay {

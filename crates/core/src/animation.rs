@@ -8,6 +8,7 @@ pub mod character;
 pub mod clip_set;
 pub mod face;
 pub mod look_at;
+pub mod play;
 pub mod quat;
 pub mod rows;
 pub mod sync_align;
@@ -29,6 +30,37 @@ pub struct StepRows<'a> {
     /// The killer's deathblow attack row (`GetDeathblowAttackAnimationId`) and death row (`GetKillerDeathAnimation`), where
     /// the creature has a killer.
     pub killer: Option<(i32, i32)>,
+}
+
+/// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780): the time in whole milliseconds (the seconds x 1000.0, 0x00AEBC00,
+/// truncated) of the first event of the clip with this id, in the file's order; none for no such event (-1 in the exe).
+pub fn event_time_ms(events: impl IntoIterator<Item = (u32, f64)>, id: u32) -> Option<i32> {
+    // 0x00AEBC00 is 1000.0, the product truncated by 0x008E34F0.
+    events.into_iter().find(|e| e.0 == id).map(|e| (e.1 * 1000.0) as i32)
+}
+
+/// `CCCreature::GetDeathblowAttackAnimationId` (0x006A9140): the row of a creature's deathblow attack, from the id of its
+/// weapon-set record (`CCCombatData` +0x1C, [`crate::world::creature::WEAPON_RECORD`], read by 0x00616C20): one weapon with or
+/// without a shield (ids 0 and 1, the records 0x00C38C40 and 0x00C38C7C) 0x150, two-handed (2, 0x00C38CB8) 0x151, dual (3,
+/// 0x00C38CF4) 0x152; any other record, none, 0.
+pub fn deathblow_attack_row(record: i32) -> i32 {
+    match record {
+        0 | 1 => 0x150,
+        // The two-handed record's id 2 (set by 0x00AD3100) and the dual's 3 (0x00AD31A0), whose rows are 0x151 and 0x152.
+        2 => 0x151,
+        // The dual record's id 3 (0x00AD31A0).
+        3 => 0x152,
+        _ => 0,
+    }
+}
+
+/// `CCCreature::GetKillerDeathAnimation` (0x006BF8A0) for a killer with this weapon-set record: 0x16C, 0x16D or 0x16E as
+/// [`deathblow_attack_row`]'s 0x150 to 0x152; 0 for any other record (the exe's EDI cleared at 0x006BF8D2).
+pub fn killer_death_row(record: i32) -> i32 {
+    match deathblow_attack_row(record) {
+        0 => 0,
+        row => row + 0x1C,
+    }
 }
 
 /// `CCCreature::AnimationStepLength` (0x006957A0), for a creature with a model (none: 0): a looping row is its node's

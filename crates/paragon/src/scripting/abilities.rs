@@ -30,8 +30,8 @@ use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock,
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
 use paragon_core::cast::{
-    CAST_SECONDS, CONJURE_CLIP_SECONDS, Impacts, PROJECTILE_HEIGHT, animation_step_length_ms, cast_command_seconds,
-    cast_end_row, cast_impacts, conjure_loop_from, plan_aimed,
+    CAST_SECONDS, CONJURE_CLIP_SECONDS, Impacts, PROJECTILE_HEIGHT, cast_command_seconds, cast_end_row, cast_impacts,
+    conjure_loop_from, plan_aimed,
 };
 use paragon_core::swing::{AIM, AIM_LOOP, FIRE, NO_SPACE, WITHDRAW};
 use paragon_core::{
@@ -1350,7 +1350,7 @@ impl Abilities<'_> {
 
     /// How long a cast's sub-action 37 lasts (flag 3 set by sub-action 8, 0x007A767F): `L - L * 20 / 100` integer
     /// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), L the cast row's `AnimationStepLength` (0x006957A0,
-    /// [`animation_step_length_ms`]) over the creature's own nodes. `loaded` answers for the rows a creature is given
+    /// [`paragon_core::animation::animation_step_length`]) over the creature's own nodes. `loaded` answers for the rows a creature is given
     /// clips for (`CASTS`, its own nodes in its trees and its weapon style's, the pause fallback dropped: level.rs);
     /// any other row is looked up in its apr_base trees. None for an object without a body's data.
     fn cast_command_seconds(
@@ -1364,11 +1364,11 @@ impl Abilities<'_> {
         let tree = tree.or_else(|| self.clip_tree(object))?;
         let (appearance, gender) = (tree.appearance, tree.gender);
         let data = InstallData::new(self.install, self.talks);
-        let node = |r: i32| -> i32 {
+        let own_length = |r: i32| -> Option<f32> {
             if r == 0 {
-                return 0;
+                return None;
             }
-            let own = match loaded.filter(|_| CASTS.contains(&r)) {
+            match loaded.filter(|_| CASTS.contains(&r)) {
                 Some(loaded) => loaded(r),
                 // The weapon set's node first (#304), then apr_base's trees'.
                 None => match tree.style.and_then(|style| self.install.anim_clip_in_tree(style, r)) {
@@ -1381,8 +1381,13 @@ impl Abilities<'_> {
                         .then(|| data.animation_length(appearance, gender, r))
                         .map(|length| length.unwrap_or(0.0)),
                 },
-            };
-            if let Some(seconds) = own {
+            }
+        };
+        let node = |r: i32| -> i32 {
+            if r == 0 {
+                return 0;
+            }
+            if let Some(seconds) = own_length(r) {
                 return (seconds * 1000.0) as i32;
             }
             // No node of its own in the creature's trees: 0x00A5F7A0 asks the model by the row's AnimName (0x005CB720,
@@ -1395,7 +1400,23 @@ impl Abilities<'_> {
         };
         let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
         let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
-        let step = animation_step_length_ms(row, &node, &looping, &next);
+        // The row's clip, where its events are read (the weapon set's node first, then apr_base's trees').
+        let file = |r: i32| {
+            tree.style
+                .and_then(|style| self.install.anim_clip_in_tree(style, r))
+                .or_else(|| self.install.anim_clip(appearance, gender, r))
+        };
+        let step = paragon_core::animation::animation_step_length(
+            &paragon_core::animation::StepRows {
+                length_ms: &node,
+                has_node: &|r| own_length(r).is_some(),
+                loops: &looping,
+                transition_to: &next,
+                event_ms: &|r, id| file(r).and_then(|f| super::performer::clip_event_ms(self.install, &f, id as u32)),
+                killer: paragon_core::killer_rows(&self.world.0, object),
+            },
+            row,
+        );
         Some(cast_command_seconds(step))
     }
 

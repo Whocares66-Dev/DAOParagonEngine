@@ -1,0 +1,297 @@
+//! Contracts of a creature's animation play, through core's public API (the exe's address in each name): `CCObject::Play`
+//! 0x0069B3D0 and what it asks of `AnimationStepLength` 0x006957A0 and the look-at's resume 0x006A53D0, and `EyesLocal` 0x006A1BF0.
+
+mod common;
+
+use common::{creature, world};
+use paragon_core::animation::play::{Animation, Played, RequestStep, Requests, play};
+use paragon_core::animation::{StepRows, animation_step_length, event_time_ms};
+use paragon_core::staging::eyes_local;
+use paragon_core::{Data, EffectData, ObjectType, World};
+
+/// anim_base's columns the play reads, by row: Type, Replacement, TransitionTo.
+struct Rows(Vec<(i32, i32, i32, i32)>);
+
+impl Data for Rows {
+    fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        let r = self.0.iter().find(|r| r.0 == row)?;
+        match column {
+            "Type" => Some(r.1),
+            "Replacement" => Some(r.2),
+            "TransitionTo" => Some(r.3),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// The clips' lengths in the step-length test, in ms.
+fn length_of(r: i32) -> i32 {
+    match r {
+        10 => 1000,
+        0x152 => 700,
+        0x16D => 900,
+        11 => 300,
+        _ => 0,
+    }
+}
+
+/// A creature with a death effect made by `killer`, and the weapon-set record each of the two holds.
+fn victim_and_killer(w: &mut World, area: u32, victim_record: i32, killer_record: i32) -> (u32, u32) {
+    let victim = creature(w, area, 0, [0.0; 3]);
+    let killer = creature(w, area, 0, [1.0, 0.0, 0.0]);
+    w.get_mut(victim).unwrap().state.insert("weapon_record", victim_record);
+    w.get_mut(killer).unwrap().state.insert("weapon_record", killer_record);
+    w.get_mut(victim).unwrap().effects = vec![EffectData {
+        kind: 7,
+        creator: killer,
+        ..EffectData::default()
+    }];
+    (victim, killer)
+}
+
+/// 0x006957EC and 0x006957FA (`AnimationStepLength`): a row whose clip has event 0x1F is its own length and the length of the
+/// deathblow attack row of its creature's weapon set (0x150 one weapon, 0x151 two-handed, 0x152 dual); event 0x20 its own and
+/// the death row of its killer's (0x16C, 0x16D, 0x16E); neither, the sum along TransitionTo. 0x006957AC is the base missing (the
+/// host's: no step), 0x006957C5 a looping row's own length, 0x006957DE no node: the sum, 0x00695826 and 0x0069582B the sum's end.
+#[test]
+fn animation_step_length_adds_the_deathblow_rows_of_the_event_branch() {
+    let (mut w, area) = world();
+    let (victim, _) = victim_and_killer(&mut w, area, 3, 2);
+    let rows = paragon_core::killer_rows(&w, victim);
+    // 0x0069584F, 0x00695888: the victim's own record 3 (dual) gives 0x152, its killer's 2 (two-handed) 0x16D.
+    assert_eq!(rows, Some((0x152, 0x16D)));
+    let event_1f = |r: i32, id: i32| (r == 10 && id == 0x1f).then_some(400);
+    let event_20 = |r: i32, id: i32| (r == 10 && id == 0x20).then_some(400);
+    let no_event = |_: i32, _: i32| None;
+    let with_event = |event: &'static dyn Fn(i32, i32) -> Option<i32>| StepRows {
+        length_ms: &length_of,
+        has_node: &|r| r == 10,
+        loops: &|r| r == 12,
+        transition_to: &|r| if r == 10 { 11 } else { 12 },
+        event_ms: event,
+        killer: rows,
+    };
+    let (event_1f, event_20, no_event): (&'static _, &'static _, &'static _) = (
+        Box::leak(Box::new(event_1f)),
+        Box::leak(Box::new(event_20)),
+        Box::leak(Box::new(no_event)),
+    );
+    assert_eq!(animation_step_length(&with_event(event_1f), 10), 1700);
+    assert_eq!(animation_step_length(&with_event(event_20), 10), 1900);
+    // No such event: the row's length and what TransitionTo runs on into up to the loop.
+    assert_eq!(animation_step_length(&with_event(no_event), 10), 1300);
+    // A looping row is its own length whatever its events say.
+    let looping = StepRows {
+        loops: &|r| r == 10,
+        ..with_event(event_1f)
+    };
+    assert_eq!(animation_step_length(&looping, 10), 1000);
+    // No node for the row: the sum, the events not asked.
+    let no_node = StepRows {
+        has_node: &|_| false,
+        ..with_event(event_1f)
+    };
+    assert_eq!(animation_step_length(&no_node, 10), 1300);
+    // No creature to ask (0x0069584F, 0x00695888 taken): the row's own length.
+    let none = StepRows {
+        killer: None,
+        ..with_event(event_1f)
+    };
+    assert_eq!(animation_step_length(&none, 10), 1000);
+}
+
+/// 0x006957EC: an object that is no creature has no killer rows, and a creature killed by none adds the row 0.
+#[test]
+fn animation_step_length_killer_rows_follow_the_death_effect() {
+    let (mut w, area) = world();
+    let (victim, killer) = victim_and_killer(&mut w, area, 0, 1);
+    assert_eq!(paragon_core::killer_rows(&w, victim), Some((0x150, 0x16C)));
+    w.get_mut(killer).unwrap().state.insert("weapon_record", -1);
+    assert_eq!(paragon_core::killer_rows(&w, victim), Some((0x150, 0)));
+    w.get_mut(victim).unwrap().effects.clear();
+    assert_eq!(paragon_core::killer_rows(&w, victim), Some((0x150, 0)));
+    let door = w.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+    assert_eq!(paragon_core::killer_rows(&w, door), None);
+    // GetEventTimeMs 0x00A38780: the first event of the id, in whole milliseconds.
+    assert_eq!(event_time_ms([(5, 0.1), (31, 1.2349), (31, 2.0)], 31), Some(1234));
+    assert_eq!(event_time_ms([(5, 0.1)], 31), None);
+}
+
+/// A play call on `object`: the creature has every row below 100, plays on a base, and its step is a second.
+fn play_row(w: &mut World, data: &Rows, object: u32, row: i32, blend: f32) -> Option<Played> {
+    play(
+        w,
+        data,
+        object,
+        row,
+        1.0,
+        blend,
+        &Animation {
+            base: true,
+            has: &|r| r < 100,
+            step_ms: &|_| 1000,
+        },
+    )
+}
+
+/// 0x0069B453 and 0x0069B60D: a row whose Type has bit 2 is queued as an animation request and nothing is played: a looping one
+/// held with mode -1, any other in the once-queue with mode 0; 0x0069B413: a blend over -2.0 is as given.
+#[test]
+fn ccobject_play_queues_the_rows_with_type_bit_2() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    let rows = Rows(vec![(20, 2, 0, 0), (21, 3, 0, 0), (22, 0, 0, 0)]);
+    assert_eq!(play_row(&mut w, &rows, c, 20, -1.0), None);
+    assert_eq!(play_row(&mut w, &rows, c, 21, -1.0), None);
+    let queued = &w.animation_requests[&c];
+    assert_eq!(queued.once.len(), 1);
+    assert_eq!(queued.held.len(), 1);
+    assert_eq!((queued.once[0].row, queued.once[0].mode), (20, 0));
+    assert_eq!((queued.held[0].row, queued.held[0].mode), (21, -1));
+    // A request queued does not resume the look-at (0x006A53D0 is not reached).
+    assert!(w.look_resumes.is_empty());
+    // An ordinary row is played with the blend given.
+    let played = play_row(&mut w, &rows, c, 22, -1.0).unwrap();
+    assert_eq!((played.row, played.speed, played.blend), (22, 1.0, -1.0));
+}
+
+/// 0x0069B416: the blend code -2.0 fades over a fifth of the row's step (`BlendLength` of `AnimationStepLength`), the rate being
+/// 1000 over the fade's milliseconds; -3.0 over a twentieth.
+#[test]
+fn ccobject_play_fades_a_blend_code_over_the_step_length() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    let rows = Rows(vec![(30, 0, 0, 0)]);
+    let fifth = play_row(&mut w, &rows, c, 30, -2.0).unwrap();
+    assert_eq!(fifth.blend, 1000.0 / 200.0);
+    let twentieth = play_row(&mut w, &rows, c, 30, -3.0).unwrap();
+    assert_eq!(twentieth.blend, 1000.0 / 50.0);
+}
+
+/// 0x0069B476 and the draw at 0x0069B478: the pause (row 1) is played at its speed + (rand() % 90) / 100 - 0.45, the C runtime's `rand()` drawn once; any
+/// other row does not draw. The C runtime's stream is the one the idle twitch draws from, so a draw here moves its next.
+#[test]
+fn ccobject_play_jitters_the_pauses_speed_from_the_c_runtime_stream() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    let (mut other, _) = world();
+    let rows = Rows(vec![(1, 1, 0, 0), (5, 0, 0, 0)]);
+    let draw = other.random.crt_rand();
+    let played = play_row(&mut w, &rows, c, 1, -1.0).unwrap();
+    assert!((played.speed - (1.0 + (draw % 90) as f32 / 100.0 - 0.45)).abs() < 1e-6);
+    assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+    // Another row plays at the speed asked and takes no draw.
+    let played = play_row(&mut w, &rows, c, 5, -1.0).unwrap();
+    assert_eq!(played.speed, 1.0);
+    assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+}
+
+/// 0x0069B460, 0x0069B535 and 0x0069B553: a creature without the row plays its Replacement; an object that is no creature, or a
+/// creature whose replacement is missing too, plays nothing and does not resume the look-at. 0x0069B46D: no base, nothing played,
+/// the resume still run.
+#[test]
+fn ccobject_play_falls_back_to_a_creatures_replacement() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    let door = w.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+    let rows = Rows(vec![(150, 0, 60, 0), (151, 0, 170, 0)]);
+    let ask = |w: &mut World, object: u32, row: i32, base: bool| {
+        play(
+            w,
+            &rows,
+            object,
+            row,
+            1.0,
+            -1.0,
+            &Animation {
+                base,
+                has: &|r| r < 100,
+                step_ms: &|_| 0,
+            },
+        )
+    };
+    assert_eq!(ask(&mut w, c, 150, true).map(|p| p.row), Some(60));
+    assert_eq!(w.look_resumes, [c]);
+    w.look_resumes.clear();
+    assert_eq!(ask(&mut w, c, 151, true), None);
+    assert_eq!(ask(&mut w, door, 150, true), None);
+    assert!(w.look_resumes.is_empty());
+    assert_eq!(ask(&mut w, c, 5, false), None);
+    assert_eq!(w.look_resumes, [c]);
+}
+
+/// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a creature's look-at is resumed after every play
+/// that is not queued; an object that is no creature takes only the byte cleared (`CCObject`'s own slot).
+#[test]
+fn ccreature_clear_byte_0x250_resumes_the_look_at_at_every_play() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    let door = w.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+    let rows = Rows(vec![(7, 0, 0, 0)]);
+    play_row(&mut w, &rows, c, 7, -1.0);
+    play_row(&mut w, &rows, door, 7, -1.0);
+    assert_eq!(w.look_resumes, [c]);
+}
+
+/// 0x00697C90 (`UpdateMovement`'s request queues, which a play of a bit-2 row feeds): a request is started at the base once, a
+/// once-request leaves the frame after it began, its animation left playing; a held request is taken off the base when its
+/// time is over (mode -1, which skips the countdown only, on the next turn).
+#[test]
+fn animation_requests_start_once_and_end_by_their_timers() {
+    let mut r = Requests::default();
+    r.queue(20, false, 1.0);
+    r.queue(21, true, 0.5);
+    let steps = r.update(true, 0.1);
+    assert_eq!(
+        steps,
+        [
+            RequestStep::Start { row: 20, speed: 1.0 },
+            RequestStep::Start { row: 21, speed: 0.5 }
+        ]
+    );
+    // The once-request leaves on its next turn. The held one's mode -1 skips its countdown but not the test below 0
+    // (0x00697E89), so it is taken off the base on that turn too.
+    assert_eq!(r.update(true, 0.1), [RequestStep::Stop { row: 21 }]);
+    assert!(r.once.is_empty() && r.held.is_empty());
+    // A held request of 150 ms: started, then counted down by the whole milliseconds of each turn, taken off below 0.
+    r.queue(23, true, 1.0);
+    r.held[0].mode = 150;
+    assert_eq!(r.update(true, 0.1), [RequestStep::Start { row: 23, speed: 1.0 }]);
+    assert!(r.update(true, 0.1).is_empty());
+    assert_eq!(r.update(true, 0.1), [RequestStep::Stop { row: 23 }]);
+    assert!(r.held.is_empty());
+}
+
+/// 0x006A1DAB, 0x006A1DDF, 0x006A1E90 (`EyesLocal`): the eyes are the midpoint of the bind places of `eye_Left` and `eye_Right`
+/// (0x006A1CE5, 0x006A1CE9), where either is missing `LeftEye` and `RightEye` (0x006A1D86, 0x006A1D8E), where either is missing
+/// `Head` (0x006A1E77), and (0, 0, 1.75) with none (0x006A1C2F, 0x006A1C3D, 0x006A1C4E: no animation host, model or nodes).
+#[test]
+fn ccreature_eyes_local_reads_the_bind_places() {
+    fn nodes(names: &'static [(&'static str, [f32; 3])]) -> impl Fn(&str) -> Option<[f32; 3]> {
+        move |n| names.iter().find(|x| x.0 == n).map(|x| x.1)
+    }
+    let all = nodes(&[
+        ("eye_left", [-0.03, 0.1, 1.6]),
+        ("eye_right", [0.03, 0.1, 1.7]),
+        ("lefteye", [9.0, 9.0, 9.0]),
+        ("righteye", [9.0, 9.0, 9.0]),
+        ("head", [0.0, 0.0, 1.5]),
+    ]);
+    let eyes = eyes_local(all);
+    assert!(eyes[0].abs() < 1e-6 && (eyes[1] - 0.1).abs() < 1e-6 && (eyes[2] - 1.65).abs() < 1e-6);
+    let one_eye = nodes(&[
+        ("eye_left", [1.0, 1.0, 1.0]),
+        ("lefteye", [-1.0, 0.0, 2.0]),
+        ("righteye", [1.0, 0.0, 2.0]),
+    ]);
+    assert_eq!(eyes_local(one_eye), [0.0, 0.0, 2.0]);
+    let head = nodes(&[("lefteye", [1.0, 1.0, 1.0]), ("head", [0.0, 0.2, 1.5])]);
+    assert_eq!(eyes_local(head), [0.0, 0.2, 1.5]);
+    assert_eq!(eyes_local(nodes(&[])), [0.0, 0.0, 1.75]);
+}

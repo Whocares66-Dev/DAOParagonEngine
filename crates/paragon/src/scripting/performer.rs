@@ -124,8 +124,7 @@ pub struct Performer {
     pub(super) combat_seen: bool,
     /// Its idle twitch: the countdown (`CCCreature` +0x7E0, milliseconds; none before the load's roll) (`idle_twitch`).
     twitch_ms: Option<i32>,
-    /// The pause is the main clip and its random speed has been drawn (`idle_twitch`).
-    pause_speed_set: bool,
+    /// The state of its small generator (`random`).
     rng: u32,
     /// Its draw and sheathing clips' events that move its weapons (3 EquipR, 4 EquipL, 5 UnequipR,
     /// 6 UnequipL), by animation row, each its time in seconds and id (`weapon_events`).
@@ -884,7 +883,7 @@ impl Performer {
 /// `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility` and `RemoveAbility`) and the blend trees its sustained modes asked
 /// for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`: on is kind 0, off kind 2; inferred, #169, as the
 /// sub-action 0x88/0x89's own record is unread). The set's effect is `TreeSet::apply`, which also says when the removed tree was
-/// the playing clip's: that clip is played again (kind 2's tail, `CCCreature::Play` 0x006AA7E0 at speed 1.0, blend -2.0), the
+/// the playing clip's: that clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend -2.0), the
 /// same row if it loops, else the pause, by a [`PlayRow`] (the playing row taken as the last the performer began, inferred).
 ///
 /// The exe queues a play-animation sub-action when a mode's change is queued, which runs after the commands before it, so a queued
@@ -994,7 +993,7 @@ pub struct PlayRow {
     pub row: i32,
 }
 
-/// A row played with the blend code -1.0, the weight jumping to the clip at once (`CCCreature::Play` 0x006AA7E0 with blend -1.0,
+/// A row played with the blend code -1.0, the weight jumping to the clip at once (`CCCreature::Play` with blend -1.0,
 /// DAOLib dev/ANIMATION.md, "The blend"): the pause `BeginConversation` (0x006913E0) gives its owner. Otherwise as [`PlayRow`].
 #[derive(Message, Clone, Copy, Debug)]
 pub struct PlayRowNow {
@@ -1030,6 +1029,7 @@ pub(super) fn start_rows(
 #[allow(clippy::type_complexity)]
 pub(super) fn play_rows(
     install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
     mut asked: MessageReader<PlayRow>,
     mut asked_now: MessageReader<PlayRowNow>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
@@ -1064,38 +1064,99 @@ pub(super) fn play_rows(
         else {
             continue;
         };
-        let (node, length) = if row == 1 {
-            let length = install
+        let pause_length = || {
+            install
                 .0
                 .anim_clip(tree.appearance, tree.gender, 1)
                 .and_then(|f| crate::creature::anim::read_clip(&install.0, &f).ok())
-                .map_or(0.0, |c| c.length);
-            (performer.pause, length)
-        } else {
-            match load_row(
-                &install.0,
-                &mut graphs,
-                &mut clip_assets,
-                graph,
-                rest,
-                tree,
-                &mut performer,
-                row,
-            ) {
-                Some(found) => found,
-                None => continue,
+                .map_or(0.0, |c| c.length)
+        };
+        let pause_node = performer.pause;
+        let mut load = |performer: &mut Performer, r: i32| {
+            if r == 1 {
+                Some((pause_node, pause_length()))
+            } else {
+                load_row(
+                    &install.0,
+                    &mut graphs,
+                    &mut clip_assets,
+                    graph,
+                    rest,
+                    tree,
+                    performer,
+                    r,
+                )
             }
+        };
+        // The creature's clips for the row asked, its replacement where it has none (`CCObject::Play` 0x0069B3D0 over
+        // `HasAnimation`), and the chain of lengths its step (`AnimationStepLength`) sums where the fade is a code.
+        let own = load(&mut performer, row);
+        let replacement = if own.is_none() {
+            let r = paragon_core::animation::rows::replacement_of(&data, row & 0xffff);
+            load(&mut performer, r).map(|c| (r, c))
+        } else {
+            None
+        };
+        let lengths = if instant {
+            std::collections::HashMap::new()
+        } else {
+            paragon_core::performing::death_chain_lengths(&data, row, |r| load(&mut performer, r).map(|c| c.1))
+        };
+        let events = |r: i32, id: i32| {
+            row_file(&install.0, tree, &performer, r).and_then(|(file, _)| clip_event_ms(&install.0, &file, id as u32))
+        };
+        let killer = paragon_core::killer_rows(&world.0, object.0);
+        let step_ms = |r: i32| {
+            paragon_core::animation::animation_step_length(
+                &paragon_core::animation::StepRows {
+                    length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
+                    has_node: &|r| lengths.contains_key(&r),
+                    loops: &|r| row_loops(&data, r),
+                    transition_to: &|r| row_transition(&data, r),
+                    event_ms: &events,
+                    killer,
+                },
+                r,
+            )
+        };
+        // The code -2.0 fades over a fifth of the step; -1.0 is the weight jumping at once (`CCCreature::Play`).
+        let blend_code = if instant {
+            -1.0
+        } else {
+            paragon_core::performing::BLEND_CODE_FIFTH
+        };
+        let has = |r: i32| (r == row && own.is_some()) || replacement.is_some_and(|(alt, _)| r == alt);
+        let Some(played) = paragon_core::animation::play::play(
+            &mut world.0,
+            &data,
+            object.0,
+            row,
+            1.0,
+            blend_code,
+            &paragon_core::animation::play::Animation {
+                base: true,
+                has: &has,
+                step_ms: &step_ms,
+            },
+        ) else {
+            continue;
+        };
+        let (shown, (node, length)) = match (own, replacement) {
+            (Some(c), _) if played.row == row => (row, c),
+            (_, Some((r, c))) => (r, c),
+            _ => continue,
         };
         if transitions.main() == Some(node) {
             continue;
         }
-        let blend = if instant {
-            Duration::ZERO
+        // The blend is a rate per second (1000 over the fade's milliseconds), a negative one the jump.
+        let blend = if played.blend > 0.0 {
+            Duration::from_secs_f32(1.0 / played.blend)
         } else {
-            Duration::from_secs_f32(0.2 * length)
+            Duration::ZERO
         };
-        let one_shot = !row_loops(&data, row);
-        let playing = transitions.play_row(&mut player, row, node, blend);
+        let one_shot = !row_loops(&data, shown);
+        let playing = transitions.play_row(&mut player, shown, node, blend);
         if !one_shot {
             playing.repeat();
         } else {
@@ -1103,7 +1164,7 @@ pub(super) fn play_rows(
             // back to the pause, an enter clip on to its loop (800 to 802).
             let pause = performer.pause;
             transitions.follow(
-                row,
+                shown,
                 pause,
                 |r| row_transition(&data, r),
                 |r| row_loops(&data, r),
@@ -1122,7 +1183,70 @@ pub(super) fn play_rows(
                 },
             );
         }
-        debug!("object {} plays row {row} ({length:.2} s)", object.0);
+        if let Some(active) = player.animation_mut(node) {
+            active.set_speed(played.speed);
+        }
+        debug!("object {} plays row {shown} ({length:.2} s)", object.0);
+    }
+}
+
+/// The animation requests queued on creatures (`CCObject::Play` of a row whose Type has bit 2) as `CCObject::UpdateMovement`
+/// (0x00697C90) runs them: a request not yet started is played on the creature's base at its speed and weight 1.0 (the base's
+/// slot 0x58), a held one's end taken off it (slot 0x60; `paragon_core::animation::play::Requests::update`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn animation_requests(
+    time: Res<Time>,
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &AnimationGraphHandle,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
+    )>,
+) {
+    if world.0.animation_requests.is_empty() {
+        return;
+    }
+    for (object, mut performer, mut player, graph, rest, tree) in &mut creatures {
+        if !world.0.get(object.0).is_some_and(|o| o.active) {
+            continue;
+        }
+        let Some(requests) = world.0.animation_requests.get_mut(&object.0) else {
+            continue;
+        };
+        for step in requests.update(true, time.delta_secs()) {
+            match step {
+                paragon_core::animation::play::RequestStep::Start { row, speed } => {
+                    let Some((node, _)) = load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        row,
+                    ) else {
+                        continue;
+                    };
+                    let playing = player.play(node);
+                    playing.set_speed(speed).set_weight(1.0);
+                    if row_loops(&InstallData::new(&install.0, None), row) {
+                        playing.repeat();
+                    }
+                }
+                paragon_core::animation::play::RequestStep::Stop { row } => {
+                    if let Some(&(node, _)) = performer.clips.get(&row) {
+                        player.stop(node);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1187,21 +1311,6 @@ pub(super) fn idle_twitch(
     }
 }
 
-/// The pause played as row 1 runs at its speed + (rand % 90) / 100 - 0.45 (0x0069B478), drawn when it becomes the main
-/// clip: the animation's, every frame for every creature.
-pub(super) fn pause_speeds(mut creatures: Query<(&mut Performer, &mut AnimationPlayer, &ClipSet)>) {
-    for (mut performer, mut player, transitions) in &mut creatures {
-        let pause_main = transitions.main() == Some(performer.pause);
-        if pause_main && !performer.pause_speed_set {
-            let speed = 1.0 + (performer.random() % 90) as f32 / 100.0 - 0.45;
-            if let Some(active) = player.animation_mut(performer.pause) {
-                active.set_speed(speed);
-            }
-        }
-        performer.pause_speed_set = pause_main;
-    }
-}
-
 /// A stance's idle, its move cycle at its rate, and the move's ground speed and its cycle's; and
 /// its run's (#34; combat's is its run again, the combat trees having one cycle).
 #[derive(Clone, Copy, Debug)]
@@ -1258,7 +1367,6 @@ impl Performer {
             stance_known: false,
             combat_seen: false,
             twitch_ms: None,
-            pause_speed_set: false,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
             swing_events: HashMap::default(),
@@ -1449,7 +1557,14 @@ pub(super) fn lod_bands(
     mut doors: Local<HashMap<i32, bool>>,
     mut cut_seen: Local<Option<String>>,
     mut line_seen: Local<Option<(String, u32)>>,
+    movies: Option<Res<crate::ui::video::Movies>>,
 ) {
+    // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
+    // timer takes no time while it does not (it advances inside the update).
+    let movie_playing = movies.as_ref().is_some_and(|m| m.playing());
+    if !world.0.interface.game_mode.should_update_lod(movie_playing) {
+        return;
+    }
     *since += time.delta_secs();
     // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
     if std::mem::take(&mut world.0.band_pass_due) {
@@ -1865,6 +1980,17 @@ use paragon_core::performing::Tree;
 /// searched first [inferred: the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which
 /// the override tree holds], then the weapon set's tree as HasAnimation asks each tree of the creature's set (0x00694E70;
 /// the order between the two for a row both have is inferred, #169, as `own_cast_clip`'s).
+/// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780) of the clip `file`: the first event of this id in whole
+/// milliseconds, none where the clip has none or no events file (`paragon_core::animation::event_time_ms`).
+pub(crate) fn clip_event_ms(install: &daolib_sys::Index, file: &str, id: u32) -> Option<i32> {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let events = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())?;
+    paragon_core::animation::event_time_ms(events.iter().map(|e| (e.id, e.time)), id)
+}
+
 pub(crate) fn row_file(
     install: &daolib_sys::Index,
     tree: &crate::world::level::ClipTree,

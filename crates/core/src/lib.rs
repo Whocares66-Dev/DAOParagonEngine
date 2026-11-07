@@ -147,7 +147,7 @@ pub use effects::animation::{
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
 pub use effects::death::plays_dead;
 pub use effects::death::{
-    DeathPlay, SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, death_step, finish_death, play_death,
+    DeathPlay, SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, death_step, finish_death, killer_rows, play_death,
 };
 pub use effects::holder::{SUMMON_LINK, has_effect_of_type, saved_effects, summon_effect_object};
 pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_effect_rows};

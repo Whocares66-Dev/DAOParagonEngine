@@ -122,6 +122,20 @@ impl GameMode {
         self.slots().barks
     }
 
+    /// Whether the mode's frame tail runs `LodManager::Update` (slot 17, +0x44; `GameMode::Update` 0x00694640, the test at
+    /// 0x00694659 and its jump at 0x0069465D). Dialog's (`GameModeDialog::ShouldUpdateLod` 0x00692200) is that no movie plays:
+    /// the renderer's movie player's `IsPlaying` (0x00468480, its byte +0x41) clear, `movie_playing` the host's answer.
+    /// Loading's (0x006C58E0) is its byte +0xC7, which the mode's constructor clears with the dword at +0xC4 (0x006C57C0) and
+    /// nothing else in `GameModeLoading` writes (the whole class read), so it is off. Every other mode's slot is the stub
+    /// 0x004137C0, true.
+    pub fn should_update_lod(self, movie_playing: bool) -> bool {
+        match self {
+            Self::Dialog => !movie_playing,
+            Self::Loading => false,
+            _ => true,
+        }
+    }
+
     /// Explore or combat: the modes the game itself runs in (perception, the party's follow, the aim, the cursor, the
     /// game's own keys); not a conversation, a cutscene, a movie, a screen or the start menu.
     pub fn is_explore_or_combat(self) -> bool {

@@ -788,7 +788,7 @@ impl Attacking<'_> {
     /// facing there (`ApplyAnimationPlacement` 0x007A3370). Its blows are
     /// the clip's AttackImpact events, as a swing's; no reach, elevation or sight is tested, and the command's forced result is
     /// not passed to it. The sub-action's time is the row's `AnimationStepLength` (0x006957A0, `PlayAnimation` 0x007A4390 with
-    /// flags 3 and 4 clear: the clip and what it runs on into up to the first loop, `paragon_core::cast::animation_step_length_ms`).
+    /// flags 3 and 4 clear: the clip and what it runs on into up to the first loop, `paragon_core::animation::animation_step_length`).
     fn turn_attack(&mut self, object: u32, target: u32, body: &mut Body<'_>) {
         let now = self.now;
         let turned = with_functions(self.world, self.install, self.cache, self.talks, |f| {
@@ -832,8 +832,25 @@ impl Attacking<'_> {
             };
             let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
             let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
-            paragon_core::movement::ms_seconds(paragon_core::cast::animation_step_length_ms(
-                turn.clip, &node, &looping, &next,
+            let file = |r: i32| {
+                tree.as_ref().and_then(|t| {
+                    t.style
+                        .and_then(|style| self.install.anim_clip_in_tree(style, r))
+                        .or_else(|| self.install.anim_clip(t.appearance, t.gender, r))
+                })
+            };
+            paragon_core::movement::ms_seconds(paragon_core::animation::animation_step_length(
+                &paragon_core::animation::StepRows {
+                    length_ms: &node,
+                    has_node: &|r| clips.contains_key(&r),
+                    loops: &looping,
+                    transition_to: &next,
+                    event_ms: &|r, id| {
+                        file(r).and_then(|f| super::performer::clip_event_ms(self.install, &f, id as u32))
+                    },
+                    killer: paragon_core::killer_rows(&self.world.0, object),
+                },
+                turn.clip,
             ))
         };
         // Sub-action 37's play at its default rate (int 7 unset: 2.5, `PlayAnimation` 0x007A4390), the commands' `BLEND`.

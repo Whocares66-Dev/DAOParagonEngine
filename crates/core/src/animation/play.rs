@@ -1,0 +1,191 @@
+//! `CCObject::Play` (0x0069B3D0): what a play call of a row does before the animation base is handed it, and what it does
+//! after; the animation requests it queues for the rows whose Type has bit 2 (the look rows), which `CCObject::UpdateMovement`
+//! (0x00697C90) starts and ends.
+
+use crate::commands::animation::TABLE_ANIMATIONS;
+use crate::world::game::Data;
+use crate::world::{ObjectType, World};
+
+/// The pause row, whose speed `Play` moves by `(rand() % 90) / 100 - 0.45` (0x0069B476).
+const PAUSE: i32 = 1;
+
+/// A row whose Type has bit 2 (`GdaTables::AnimTypeHasFlag(row, 2)`, the look rows lookcenter, lookup and the like).
+pub fn is_request_row(data: &dyn Data, row: i32) -> bool {
+    // `AnimTypeHasFlag(row, 2)`: the mask is pushed in `CCObject::Play` 0x0069B3D0.
+    data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 2 != 0
+}
+
+/// An `AnimationRequest` (the 0x18-byte record the exe queues): the row, the milliseconds a held one lasts (-1 for ever), the
+/// speed, whether the animation base has been handed it, and its timer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Request {
+    pub row: i32,
+    pub mode: i32,
+    pub speed: f32,
+    pub started: bool,
+    pub timer: i32,
+}
+
+/// A request's turn: what `UpdateMovement` hands the animation base (its slot 0x58: the row at the speed, weight 1.0) or takes
+/// off it (slot 0x60).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RequestStep {
+    Start { row: i32, speed: f32 },
+    Stop { row: i32 },
+}
+
+/// An object's queued requests: the once-queue (`CCObject` +0x168, `QueueAnimationRequest` 0x0069A740) and the held queue
+/// (+0x178, 0x0069A6E0). Each is walked from its last to its first (0x00697CFA, 0x00697DE2), so the last queued is handed to
+/// the base first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Requests {
+    pub once: Vec<Request>,
+    pub held: Vec<Request>,
+}
+
+impl Requests {
+    /// `CCObject::Play`'s queueing (0x0069B3D0 at 0x0069B453): a looping row to the held queue with mode -1, any other to the
+    /// once-queue with mode 0.
+    pub fn queue(&mut self, row: i32, looping: bool, speed: f32) {
+        let request = |mode| Request {
+            row,
+            mode,
+            speed,
+            started: false,
+            timer: 0,
+        };
+        if looping {
+            self.held.push(request(-1));
+        } else {
+            self.once.push(request(0));
+        }
+    }
+
+    /// The queues' pass in `CCObject::UpdateMovement` (0x00697C90), for an object that is active and has a playing animation
+    /// (`GetPlayingAnimation` not 0), `base` whether it has an animation base (+0x154), `dt` the frame's seconds. A request
+    /// not yet started, with a base to start it on, is started (0x00697D3D, 0x00697E2C; a held one's timer takes its mode). A
+    /// started once-request's timer takes `ftol(dt * -1000.0)` (the double at 0x00B0ECF8) and it leaves the queue, its
+    /// animation left playing, when that is below 0 (0x00697D8A). A started held request's timer, unless -1, falls by
+    /// `ftol(dt * 1000.0)` (0x00AEBC00), and below 0 it is taken off the base and leaves (0x00697E89).
+    pub fn update(&mut self, base: bool, dt: f32) -> Vec<RequestStep> {
+        let mut steps = Vec::new();
+        let ms = |sign: f64| (f64::from(dt) * sign) as i32;
+        let mut at = self.once.len();
+        while at > 0 {
+            at -= 1;
+            let r = &mut self.once[at];
+            if !r.started && base {
+                steps.push(RequestStep::Start {
+                    row: r.row,
+                    speed: r.speed,
+                });
+                r.started = true;
+            } else if r.started {
+                // The double 0x00B0ECF8 is -1000.0 (0x00697D7C).
+                r.timer += ms(-1000.0);
+                if r.timer < 0 {
+                    self.once.remove(at);
+                }
+            }
+        }
+        let mut at = self.held.len();
+        while at > 0 {
+            at -= 1;
+            let r = &mut self.held[at];
+            if !r.started && base {
+                steps.push(RequestStep::Start {
+                    row: r.row,
+                    speed: r.speed,
+                });
+                r.started = true;
+                r.timer = r.mode;
+            } else if r.started {
+                if r.timer != -1 {
+                    // The double 0x00AEBC00 is 1000.0 (0x00697E79).
+                    r.timer -= ms(1000.0);
+                }
+                if r.timer < 0 && base {
+                    steps.push(RequestStep::Stop { row: r.row });
+                    self.held.remove(at);
+                }
+            }
+        }
+        steps
+    }
+}
+
+/// What a play call hands the animation base (`PlayOnAnimBase`): the row shown, its speed, and the blend (the rate 1000 over
+/// the fade's milliseconds where the call gave a code, else as given).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Played {
+    pub row: i32,
+    pub speed: f32,
+    pub blend: f32,
+}
+
+/// What a creature's animation set answers a play call.
+pub struct Animation<'a> {
+    /// The object has an animation base (+0x154).
+    pub base: bool,
+    /// `CCCreature::HasAnimation` (0x00694E70) of a row.
+    pub has: &'a dyn Fn(i32) -> bool,
+    /// `CCCreature::AnimationStepLength` (0x006957A0) of a row, in ms, asked where the blend is a code.
+    pub step_ms: &'a dyn Fn(i32) -> i32,
+}
+
+/// `CCObject::Play` (0x0069B3D0) of `row` on `object` at `speed` and `blend` (a blend at or under -2.0 is a code: the fade of a
+/// share of the row's step, `Animation::BlendLength` 0x00694FE0, as the rate 1000 over its milliseconds). A row whose Type has
+/// bit 2 is queued as an animation request and nothing is played. Otherwise the row, or for a creature its replacement
+/// (`play_target`), is handed to the base, the pause row's speed first moved by one draw of the C runtime's `rand()` (not on a
+/// replacement). A creature's look-at is resumed after it (slot 0x114, 0x006A53D0, which also runs where there is no base to
+/// play on); nothing is done where neither the row nor its replacement exists. Returns what the base is handed, if anything.
+pub fn play(
+    world: &mut World,
+    data: &dyn Data,
+    object: u32,
+    row: i32,
+    speed: f32,
+    blend: f32,
+    animation: &Animation,
+) -> Option<Played> {
+    let mut blend = blend;
+    // The float 0x00AFF63C is -2.0 (0x0069B413); the fade is made from the step length at 0x0069B416.
+    if blend <= -2.0 {
+        let fade = crate::performing::blend_length_ms((animation.step_ms)(row), blend);
+        // The rate is the double 0x00AEBC00 (1000.0) over the fade's milliseconds.
+        blend = 1000.0 / fade as f32;
+    }
+    if is_request_row(data, row) {
+        let looping = crate::performing::row_loops(data, row);
+        world
+            .animation_requests
+            .entry(object)
+            .or_default()
+            .queue(row, looping, speed);
+        return None;
+    }
+    let creature = world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
+    let mut played = None;
+    if (animation.has)(row) {
+        if animation.base {
+            let mut speed = speed;
+            if row == PAUSE {
+                // The draw at 0x0069B478; the modulus is the 0x5A of `CCObject::Play` 0x0069B3D0, then the double 0x00AED110 (100.0) and 0x00B0F120 (0.45).
+                speed += (world.random.crt_rand() % 90) as f32 / 100.0 - 0.45;
+            }
+            played = Some(Played { row, speed, blend });
+        }
+    } else {
+        let shown = super::rows::play_target(data, row, creature, animation.has)?;
+        played = Some(Played {
+            row: shown,
+            speed,
+            blend,
+        });
+    }
+    if creature {
+        // Slot 0x114 called at 0x0069B5F3 is `CCCreature::ClearByte_0x250` (0x006A53D0, its jump to the resume at 0x006A53DB).
+        world.look_resumes.push(object);
+    }
+    played
+}

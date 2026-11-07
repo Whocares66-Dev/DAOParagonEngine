@@ -195,7 +195,7 @@ pub(super) fn die(
                     paragon_core::death_step(&mut world.0, &data, object.0, current).unwrap_or((DIE, DeathPlay::Once));
                 let sync = play == DeathPlay::Sync;
                 let pause = performer.pause;
-                let mut clip_of = |row: i32| match figure {
+                let mut clip_of = |performer: &mut Performer, row: i32| match figure {
                     Some((graph, rest, tree)) => load_row(
                         &install.0,
                         &mut graphs,
@@ -203,27 +203,35 @@ pub(super) fn die(
                         graph,
                         rest,
                         tree,
-                        &mut performer,
+                        performer,
                         row,
                     ),
                     None => performer.clips.get(&row).copied(),
                 };
-                let (shown, clip) = match clip_of(row) {
+                let (shown, clip) = match clip_of(&mut performer, row) {
                     Some(c) => (row, Some(c)),
-                    None => (DIE, clip_of(DIE)),
+                    None => (DIE, clip_of(&mut performer, DIE)),
                 };
                 // The death's time: AnimationStepLength of the row (0x006957A0, the sub-action's timer at 0x007AB1D4), its
-                // chain of lengths to the first loop. The clip events 0x1F and 0x20 (a sync death's) are not read here
-                // (inferred, #169): no killer's rows added.
-                let lengths = paragon_core::performing::death_chain_lengths(&data, shown, |r| clip_of(r).map(|c| c.1));
+                // chain of lengths to the first loop, or a clip with the event 0x1F or 0x20 (a sync death's) its length with
+                // the killer's row's added.
+                let lengths = paragon_core::performing::death_chain_lengths(&data, shown, |r| {
+                    clip_of(&mut performer, r).map(|c| c.1)
+                });
+                let row_event_ms = |id: u32| {
+                    figure.and_then(|(_, _, tree)| {
+                        super::performer::row_file(&install.0, tree, &performer, shown)
+                            .and_then(|(file, _)| super::performer::clip_event_ms(&install.0, &file, id))
+                    })
+                };
                 let step_ms = animation_step_length(
                     &StepRows {
                         length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
                         has_node: &|r| lengths.contains_key(&r),
                         loops: &|r| row_loops(&data, r),
                         transition_to: &|r| row_transition(&data, r),
-                        event_ms: &|_, _| None,
-                        killer: None,
+                        event_ms: &|r, id| if r == shown { row_event_ms(id as u32) } else { None },
+                        killer: paragon_core::killer_rows(&world.0, object.0),
                     },
                     shown,
                 );
@@ -261,9 +269,9 @@ pub(super) fn die(
                         pause,
                         |r| paragon_core::performing::death_transition(&data, r),
                         |r| row_loops(&data, r),
-                        |r| clip_of(r).map(|c| c.0),
+                        |r| clip_of(&mut performer, r).map(|c| c.0),
                     );
-                    if !ended_in_loop && let Some((dead, _)) = clip_of(DEAD) {
+                    if !ended_in_loop && let Some((dead, _)) = clip_of(&mut performer, DEAD) {
                         transitions.and_then(Next::looping(dead, Some(DEAD)));
                     }
                     paragon_core::play_death(&mut world.0, object.0, seconds);
@@ -272,7 +280,7 @@ pub(super) fn die(
                         object.0,
                         if sync { ", a sync death" } else { "" }
                     );
-                } else if let Some((dead, _)) = clip_of(DEAD) {
+                } else if let Some((dead, _)) = clip_of(&mut performer, DEAD) {
                     transitions.play_row(&mut player, DEAD, dead, BLEND).repeat();
                 }
                 // A death clip with a gob track moves the dying creature (the deathblow's `sw_dblow_die_v1`), by its root

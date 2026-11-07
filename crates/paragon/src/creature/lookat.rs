@@ -461,6 +461,8 @@ pub(crate) fn look_at(
         let mut resume = false;
         if let Some(o) = object {
             resume |= world.0.commands_ended.contains(&o);
+            // A play call's slot 0x114 (`CCObject::Play` 0x0069B3D0, `CCCreature::ClearByte_0x250` 0x006A53D0).
+            resume |= world.0.look_resumes.contains(&o);
         }
         let dead = object.is_some_and(|o| world.0.creature_dead(o));
         let facing_now = at.rotation.to_euler(EulerRot::ZXY).0;
@@ -693,6 +695,7 @@ pub(crate) fn look_at(
     asked.0.walk_drops.clear();
     asked.0.look_at_asked.clear();
     asked.0.look_at_disabled.clear();
+    asked.0.look_resumes.clear();
 }
 
 #[cfg(test)]

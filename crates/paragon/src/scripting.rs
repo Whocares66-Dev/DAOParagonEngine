@@ -40,8 +40,8 @@ use install_data::InstallData;
 use paragon_core::World;
 use performer::effects::effect_poses;
 use performer::{
-    PlayRow, additive_animations, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade, fetch_clips,
-    hang_weapons, idle_twitch, lod_bands, mark_named_nodes, move_weapons, pause_speeds, place_early, places_to_world,
+    PlayRow, additive_animations, animation_requests, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade,
+    fetch_clips, hang_weapons, idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early, places_to_world,
     play_rows, scene_fades, start_rows, trace_clips,
 };
 use std::collections::HashSet;
@@ -487,8 +487,8 @@ impl Plugin for ScriptPlugin {
                     module_update,
                     show_active,
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
-                    pause_speeds.after(world_pass::update_creatures),
                     move_weapons,
+                    animation_requests,
                     hang_weapons.after(move_weapons),
                     additive_animations,
                     (body_overlay::attach, body_overlay::overlay).chain(),

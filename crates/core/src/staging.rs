@@ -77,10 +77,11 @@ pub fn dialogue_shot(
             let d = [p[0] - at[0] - off[0], p[1] - at[1] - off[1]];
             let length = (d[0] * d[0] + d[1] * d[1]).sqrt();
             let v = if creature {
-                if length > 1e-6 {
-                    [SHOT_DISTANCE * d[0] / length, SHOT_DISTANCE * d[1] / length, 0.0]
+                // `Vector3::Normalized` (0x00451A30, 0x00451A64; called at 0x0068D641): a squared length below 1e-6 (0x00AE7094) gives the unit x.
+                if d[0] * d[0] + d[1] * d[1] < 1e-6 {
+                    [SHOT_DISTANCE, 0.0, 0.0]
                 } else {
-                    [0.0, SHOT_DISTANCE, 0.0]
+                    [SHOT_DISTANCE * d[0] / length, SHOT_DISTANCE * d[1] / length, 0.0]
                 }
             } else {
                 [SHOT_DISTANCE * d[0], SHOT_DISTANCE * d[1], 0.0]
@@ -110,6 +111,28 @@ pub fn dialogue_shot(
         ],
         [-aim[0], -aim[1], -aim[2] - SHOT_DROP],
     )
+}
+
+/// The nodes `CCCreature::EyesLocal` (0x006A1BF0) looks up in the creature's model, by name in lower case, in the order it asks:
+/// `eye_Left` and `eye_Right`, then `LeftEye` and `RightEye`, then `Head`.
+pub const EYE_NODES: [&str; 5] = ["eye_left", "eye_right", "lefteye", "righteye", "head"];
+
+/// The creature's eyes in model space (`CCCreature::EyesLocal` 0x006A1BF0): the midpoint of the bind places of `eye_Left` and
+/// `eye_Right` (0x006A1DAB, each the translation of the node's bind matrix, `GetBindMatrices` 0x0055DD70, times unit w), where
+/// either is missing the midpoint of `LeftEye` and `RightEye`, where either is missing the place of `Head` (0x006A1E90), and
+/// where there is none (0, 0, 1.75). `bind` answers for a node by its name in lower case.
+pub fn eyes_local(bind: impl Fn(&str) -> Option<[f32; 3]>) -> [f32; 3] {
+    let middle = |a: &str, b: &str| {
+        let (a, b) = (bind(a)?, bind(b)?);
+        // The midpoint of each axis (the exe halves each sum).
+        let ([ax, ay, az], [bx, by, bz]) = (a, b);
+        Some([ax.midpoint(bx), ay.midpoint(by), az.midpoint(bz)])
+    };
+    middle("eye_left", "eye_right")
+        .or_else(|| middle("lefteye", "righteye"))
+        .or_else(|| bind("head"))
+        // The default height is the float 0x00B0F44C (1.75).
+        .unwrap_or([0.0, 0.0, 1.75])
 }
 
 /// The close-up's vertical field of view, degrees, for the renderer's aspect (`40 / aspect`, 0x0068D4B0).

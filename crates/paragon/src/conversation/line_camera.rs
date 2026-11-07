@@ -5,20 +5,15 @@
 use crate::coords::to_bevy;
 use bevy::prelude::*;
 
-/// Where a creature's eyes are from its place (CCCreature::EyesLocal 0x006A1BF0, turned by its facing at 0x0068D4B0): the
-/// midpoint of the bones `eye_Left` and `eye_Right`, else `LeftEye` and `RightEye`, else `Head`, else 1.75 m up.
-fn eyes_from(
-    creature: Entity,
-    feet: Vec3,
-    children: &Query<&Children>,
-    bones: &Query<(&Name, &GlobalTransform)>,
-) -> Vec3 {
-    let bone = |name: &str| crate::camera::bone_under(creature, name, children, bones);
-    let pair = |a: &str, b: &str| Some((bone(a)? + bone(b)?) * 0.5);
-    pair("eye_Left", "eye_Right")
-        .or_else(|| pair("LeftEye", "RightEye"))
-        .or_else(|| bone("Head"))
-        .map_or(Vec3::Z * 1.75, |eyes| eyes - feet)
+/// Where a creature's eyes are from its feet (`CCCreature::EyesLocal` 0x006A1BF0, `paragon_core::staging::eyes_local`): the
+/// bind places of its eye nodes in the model, not the bones' places as animated, turned about z by its facing (the rotation
+/// `PlaceDialogueCamera` 0x0068D4B0 puts them through; a creature stands upright, so only its yaw).
+fn eyes_from(bind: &crate::world::level::EyeBind, facing: Vec3) -> Vec3 {
+    let eyes = paragon_core::staging::eyes_local(|name| bind.0.get(name).map(|p| p.to_array()));
+    let flat = facing.truncate().normalize_or(Vec2::Y);
+    // The model faces +y: x goes to (fy, -fx) and y to (fx, fy).
+    let [x, y, z] = eyes;
+    Vec3::new(x * flat.y + y * flat.x, -x * flat.x + y * flat.y, z)
 }
 
 /// The level-of-detail origin a line with no cut puts the area's models at: the dialogue camera's position in the game's space, kept
@@ -38,7 +33,7 @@ pub struct ShotHidden;
 /// `paragon_core::staging::dialogue_shot` (with no partner, 0.9 m along the speaker's facing), its vertical field of view 40 degrees over the aspect; the other party hidden (alpha 0, 0x0068E0C2)
 /// meanwhile. That party is the controlled creature, or the hero when the controlled creature owns the conversation
 /// (GetCameraPartner 0x0068D270, GetHeroCreature 0x0068CFA0). A placeable speaker's eyes are 1 m up (not a creature: the
-/// cast, slot 4). The bones are last frame's: this runs ahead of the frame's propagation.
+/// cast, slot 4).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn dialogue_view(
     mut commands: Commands,
@@ -49,8 +44,7 @@ pub(crate) fn dialogue_view(
         (Entity, &crate::scripting::ScriptObject, &Transform),
         Without<crate::render::render_path::PathCamera>,
     >,
-    children: Query<&Children>,
-    bones: Query<(&Name, &GlobalTransform)>,
+    binds: Query<&crate::world::level::EyeBind>,
     rig: Res<crate::camera::CameraRig>,
     mut pose: ResMut<crate::camera::CameraPose>,
     mut origin: ResMut<LodOrigin>,
@@ -105,8 +99,8 @@ pub(crate) fn dialogue_view(
         .0
         .get(speaker)
         .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
-    // A creature's eyes (turned by its facing, through the bones' world places); anything else is given none (its (0, 0, 1)).
-    let eyes = creature.then(|| eyes_from(speaker_entity, at, &children, &bones));
+    // A creature's eyes (its nodes' bind places, turned by its facing); anything else is given none (its (0, 0, 1)).
+    let eyes = creature.then(|| eyes_from(binds.get(speaker_entity).unwrap_or(&Default::default()), facing));
     let (from, look) = paragon_core::staging::dialogue_shot(
         at.to_array(),
         facing.to_array(),

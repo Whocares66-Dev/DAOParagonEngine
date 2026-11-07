@@ -111,6 +111,11 @@ impl Movies {
         self.queue.retain(|r| r.origin != Origin::Cutscene);
     }
 
+    /// A movie plays (the movie player's `IsPlaying`, 0x00468480): the one on the screen, not those queued.
+    pub fn playing(&self) -> bool {
+        self.active.is_some()
+    }
+
     /// A movie plays or waits to.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub fn busy(&self) -> bool {
