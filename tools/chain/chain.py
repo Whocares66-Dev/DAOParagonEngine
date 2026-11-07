@@ -1055,9 +1055,14 @@ def third(run, addr, opts):
     facts = exe().facts(addr)
     A, B = node["readings"][:2]
     pair = lambda x, y: rules.compare((x, {"targets": {}}), (y, {"targets": {}}), facts, src)  # noqa: E731
-    dis0 = pair(A, B)[0]
-    if not dis0:
-        return addr, "agrees"
+    dis0, sa, sb, notes0 = pair(A, B)
+    if not dis0:  # the two now agree under the current rules (the failure was an indirect site's or an older rule's)
+        settled = merge(sa, sb, facts)
+        put_exe(addr, settled, 2, node.get("targets") or {}, node.get("unresolved") or [], ["--readings 2"],
+                "agreed at " + state["commit"][:10])
+        put_cmp(addr, snap, settled, candidates(snap, addr, facts["name"]), "agreed at " + state["commit"][:10])
+        return finish(run, addr, status="done", name=facts["name"], answer=settled, readings=[A, B], targets={},
+                      unresolved=[], settled=notes0, facts=facts, error=None)
     cls = facts["name"].rsplit("::", 1)[0] if "::" in facts["name"] else None
     info = {"snap": snap, "readings": 1, "ledger": ledger(snap).get(addr), "via": node.get("via", []),
             "candidates": candidates(snap, addr, facts["name"]), "context": None,

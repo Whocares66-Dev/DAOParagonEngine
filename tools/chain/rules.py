@@ -156,6 +156,9 @@ def flag_setter(dis, addr):
     return None
 
 
+MIRROR = {">": "<", "<": ">", ">=": "<=", "<=": ">="}
+
+
 def branch_info(dis, addr):
     """What the instruction states about the jump at addr: the operators it can be read as when taken, those of its
     inverse, and the nonzero immediates of the CMP or TEST that sets its flags. None when the instruction cannot be
@@ -450,6 +453,11 @@ def compare(a, b, facts, source=None):
             continue
         ca, cb = canon_branch(x), canon_branch(y)
         info = branch_info(dl, int(k, 16)) if x["operator"] != "switch" else None
+        if ca[0] != cb[0] and MIRROR.get(ca[0]) == cb[0] and set(ca[1]) == set(cb[1]):
+            # The operands are a set, so 'a >= b' and 'b <= a' are one comparison written from either side.
+            notes.append(("operator", "%s: %s and %s over the same operands are one comparison read from either side" % (k, ca[0], cb[0])))
+            y["operator"] = x["operator"]
+            ca, cb = canon_branch(x), canon_branch(y)
         if ca[0] != cb[0]:
             if info is None:
                 dis.append(("branch %s (operator): the instruction cannot settle it" % k, ca, cb))
