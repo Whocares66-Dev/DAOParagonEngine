@@ -365,6 +365,7 @@ fn creature_script(file: &Creature) -> TemplateScript {
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
+    .chain(file.name_strref().map(|s| ("name_strref", s as i32)))
     .collect();
     TemplateScript {
         script: file.text(CreatureText::EventScript).unwrap_or_default(),
@@ -407,6 +408,10 @@ fn placeable_script(file: &Placeable) -> TemplateScript {
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
+    .chain(
+        file.strref(daolib_sys::PlaceableLoc::LocName)
+            .map(|s| ("name_strref", s as i32)),
+    )
     .collect();
     let strings = file
         .text(PlaceableText::KeyName)

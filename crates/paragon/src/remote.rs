@@ -7,7 +7,7 @@
 //! Positions are the game's (x, y, z with z up), as the scripts and Eluvian give them; facings
 //! the game's degrees.
 
-use crate::conversation::dialogue::{Dialog, Dialogue, DialogueInput, StartConversation, Talks};
+use crate::conversation::dialogue::{Dialogue, DialogueInput, StartConversation, Talks};
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
@@ -600,17 +600,15 @@ fn script_facing(engine: f32) -> f32 {
 fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let near = float3(param(&params, "near"));
     let radius = param(&params, "radius").and_then(Value::as_f64).map(|r| r as f32);
-    let mut placed = world.query::<(&ScriptObject, Option<&Dialog>, Option<&crate::world::level::Walker>)>();
-    let listed: Vec<(u32, Option<String>, Option<f32>)> = placed
-        .iter(world)
-        .map(|(o, d, w)| (o.0, d.map(|d| d.0.clone()), w.map(|w| w.speed)))
-        .collect();
+    let mut placed = world.query::<(&ScriptObject, Option<&crate::world::level::Walker>)>();
+    let listed: Vec<(u32, Option<f32>)> = placed.iter(world).map(|(o, w)| (o.0, w.map(|w| w.speed))).collect();
     let script = &world.resource::<ScriptWorld>().0;
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
-    for (id, dialog, speed) in listed {
+    for (id, speed) in listed {
         let Some(o) = script.get(id) else { continue };
+        let dialog = paragon_core::conversation::conversation_resref(script, id);
         // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
         // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
         let room = ground.as_ref().and_then(|g| g.room_of(script, id));
@@ -1488,14 +1486,9 @@ fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let object = object_of(world, tag)?;
     let file = match param(&params, "file").and_then(Value::as_str) {
         Some(f) => f.to_owned(),
-        None => {
-            let mut dialogs = world.query::<(&ScriptObject, &Dialog)>();
-            dialogs
-                .iter(world)
-                .find(|(o, _)| o.0 == object)
-                .map(|(_, d)| d.0.clone())
-                .ok_or_else(|| bad(format!("{tag} has no conversation")))?
-        }
+        None => paragon_core::conversation::conversation_resref(&world.resource::<ScriptWorld>().0, object)
+            .map(str::to_owned)
+            .ok_or_else(|| bad(format!("{tag} has no conversation")))?,
     };
     // With `line`, the conversation opens at that line, its conditions not asked.
     if let Some(at) = param(&params, "line").and_then(Value::as_u64) {

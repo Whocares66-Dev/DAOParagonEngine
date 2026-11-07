@@ -3441,7 +3441,6 @@ fn portrait_talk(
     mut asked: ResMut<TalkAsked>,
     world: Res<ScriptWorld>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
-    creatures: Query<(&crate::scripting::ScriptObject, &crate::conversation::dialogue::Dialog)>,
     mut starts: MessageWriter<crate::conversation::dialogue::StartConversation>,
 ) {
     let Some(member) = asked.0.take() else { return };
@@ -3454,13 +3453,13 @@ fn portrait_talk(
     {
         return;
     }
-    if let Some((_, dialog)) = creatures.iter().find(|(o, _)| o.0 == member) {
+    if let Some(dialog) = paragon_core::conversation::conversation_resref(&world.0, member) {
         let tag = world.0.get(member).map_or_else(String::new, |o| o.tag.clone());
         info!("portrait right click: talk to {tag}");
         starts.write(crate::conversation::dialogue::StartConversation {
             owner: member,
             tag,
-            file: dialog.0.clone(),
+            file: dialog.to_owned(),
             forced: false,
         });
     }

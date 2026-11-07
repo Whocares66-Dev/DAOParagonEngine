@@ -47,6 +47,11 @@ pub trait Data {
     fn locals_declared_first(&self) -> bool {
         false
     }
+    /// Whether a conversation of that name opens (`Conversation::Open` 0x007EF310: a name, its `.dlg` found, and a
+    /// conversation's header, [`crate::conversation::has_conv_header`]). Without the install, none does.
+    fn conversation_opens(&self, _name: &str) -> bool {
+        false
+    }
     /// A placeable's state controller row for a state (placeable_types' StateController table, by
     /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a,
     /// BlockVis.

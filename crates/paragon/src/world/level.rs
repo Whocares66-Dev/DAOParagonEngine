@@ -5824,12 +5824,6 @@ pub fn draw_made(
         } else if creature {
             let (entity, built) = d.draw_creature(&placed, look.as_ref());
             d.animate_creature(entity, &placed, &built);
-            // sf-objects: its conversation, as CreateObject read it from its template.
-            if let Some(dialog) = world.0.get(id).and_then(|o| o.strings.get("dialog")) {
-                d.commands
-                    .entity(entity)
-                    .insert(crate::conversation::dialogue::Dialog(dialog.clone()));
-            }
             entity
         } else {
             match d.draw_placeable(&placed) {
@@ -6876,17 +6870,12 @@ pub fn spawn_area(
             let _phase = daolib_sys::profile::phase("template_script utp");
             crate::world::area::template_script(&install.0, &format!("{}.utp", placed.template))
         };
-        // sf-creatures: its conversation (the template's Conversation), the entity's, as a
-        // creature's is: BeginConversation with none named plays it.
-        if let Some(t) = template.as_ref().filter(|t| !t.dialog.is_empty()) {
-            d.commands
-                .entity(entity)
-                .insert(crate::conversation::dialogue::Dialog(t.dialog.clone()));
-        }
         if let (Some(o), Some(t)) = (world.0.get_mut(object), template) {
-            // sf-creatures: HasConversation's answer (paragon-core's has_conversation), which
-            // placeable_core asks before BeginConversation (the basement's talking statue).
+            // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, `CCObject::ReadFields`
+            // 0x0069AAD0), which BeginConversation with none named plays, and HasConversation's answer (paragon-core's
+            // has_conversation), which placeable_core asks before BeginConversation (the basement's talking statue).
             if !t.dialog.is_empty() {
+                o.strings.insert("dialog", t.dialog.clone());
                 o.state.insert("has_conversation", 1);
             }
             o.script = t.script;
@@ -7030,10 +7019,7 @@ pub fn spawn_area(
             }
             if let Some(t) = template {
                 if !t.dialog.is_empty() {
-                    d.commands
-                        .entity(entity)
-                        .insert(crate::conversation::dialogue::Dialog(t.dialog.clone()));
-                    // sf-creatures (#18): kept with the object too, as CreateObject keeps a made
+                    // sf-creatures (#18): kept with the object, as CreateObject keeps a made
                     // one's, so that it is drawn with it in another area (draw_made): the camp's
                     // recruits in the Wilds, where pre200pt_dying_soldier's UT_Talk(oJory, oPC)
                     // found none.

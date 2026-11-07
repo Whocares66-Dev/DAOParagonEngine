@@ -45,17 +45,13 @@
 //! reply, Space goes on past a line with none; PARAGON_TALK="tag" opens one at the start.
 
 use crate::audio::{Hush, Speak, VoiceClip, VoiceSlot, Voices, bark_seconds};
-use crate::conversation::participants::{Participants, release_effects};
+use crate::conversation::participants::{Participants, admit, erase, release_effects};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
-use paragon_core::conversation::{self as rules, BARK_PRIORITY, Request};
+use paragon_core::conversation::{self as rules, Request};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-
-/// A creature's conversation, its template's DialogResRef.
-#[derive(Component, Clone)]
-pub struct Dialog(pub String);
 
 /// The game's talk tables (core's `install::Strings`, DAOLib #106, `dev/FILES.md` "Talk tables"), read through the
 /// install: the core's, the add-ins' and offers' (when the index has them) and the campaign's, searched in the
@@ -496,23 +492,63 @@ struct Playing {
     slideshow: bool,
     /// Its end action (ConversationEnd, 12003), run as it goes (`close`).
     end: PlotCheck,
-    /// Ambient (+0x35): set by the first ambient line after the first (`show_line`), when it is handed over as a bark.
+    /// Ambient (+0x35): set by the first ambient line it plays (`show_line`), when it is handed over as a bark.
     ambient: bool,
-    /// A line played (+0x3C set): PlayLine's ambient switch is on its branch for a line after the first (0x007F1FBE).
-    started: bool,
-    /// The journal's record for it is open (`Journal::BeginConversationRecord`), made at its first shown line.
-    recorded: bool,
-    /// Its participants, the owner and the hero, bound (frozen in dialogue mode); a release (0x007F0790) lets go only a
-    /// bound one. How the engine binds these two is not read (inferred, #169: its dialogue mode's own freeze); the list below
-    /// holds the creatures its line cuts bind.
-    bound: bool,
-    /// The creatures its line cuts have bound (`Conversation` +0x70).
+    /// The player's participant (+0x30): the party's leader as the start line plays (`PlayStartLine` 0x007F2370), taken off
+    /// the list by the ambient switch.
+    player: u32,
+    /// Dialogue mode begun (+0x34, `BeginOnce` 0x007EED30): at its first line shown.
+    begun: bool,
+    /// `GameModeDialog::BeginConversation` (0x006913E0) is due: the first line was shown (`show_line`), and its entry steps
+    /// are the caller's to do (`start`).
+    begin_due: bool,
+    /// Its participants (`Conversation` +0x70): who is frozen (participants.rs).
     participants: Participants,
     /// The camera offset its line cuts hand on (`Conversation` +0x80, zero from the constructor 0x007F1850).
     camera_offset: Vec3,
 }
 
 impl Playing {
+    /// A conversation taken by the mode (`GameModeDialog::AcceptData` 0x0068FDA0), at its opening line, before its enter plays
+    /// it; the player participant (+0x30) is set by the start line (`PlayStartLine` 0x007F2370).
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        owner: u32,
+        owner_tag: &str,
+        file: &str,
+        conversation: Conversation,
+        line: u32,
+        once: HashSet<u32>,
+        slideshow: bool,
+        end: PlotCheck,
+    ) -> Self {
+        Self {
+            owner,
+            owner_tag: owner_tag.to_owned(),
+            file: file.to_owned(),
+            conversation,
+            line,
+            replies: Vec::new(),
+            once,
+            voiced: None,
+            voice_until: None,
+            spoken: false,
+            offer_at: 0.0,
+            offered: false,
+            lockout: Default::default(),
+            continue_now: false,
+            passed: 0,
+            slideshow,
+            end,
+            ambient: false,
+            player: paragon_core::OBJECT_INVALID,
+            begun: false,
+            begin_due: false,
+            participants: Participants::default(),
+            camera_offset: Vec3::ZERO,
+        }
+    }
+
     /// Whether the first reply offered is the empty "continue" (`Skip` 0x0068DC10 and the update's lone-reply test, 0x0068DDD0).
     fn first_reply_empty(&self, talks: &Talks) -> bool {
         self.replies
@@ -619,6 +655,9 @@ pub(crate) struct Bark {
     once: HashSet<u32>,
     /// Its conversation's end action, run as the bark goes (finished or replaced).
     end: PlotCheck,
+    /// Its conversation's participants (`Conversation` +0x70): the owner and each line's speaker, which `Clear` and `Arm`
+    /// match an entry by (`rules::bark_of`).
+    participants: Vec<u32>,
 }
 
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
@@ -746,8 +785,8 @@ pub(crate) fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLin
 }
 
 /// A line's switches of one time, its start or after it (`paragon_core::conversation::switch`).
-fn switch(world: &mut ScriptWorld, l: &ConversationLine, at_start: bool) {
-    rules::switch(&mut world.0, &LineRef::new(l), at_start);
+fn switch(world: &mut ScriptWorld, owner: u32, l: &ConversationLine, at_start: bool) {
+    rules::switch(&mut world.0, owner, &LineRef::new(l), at_start);
 }
 
 /// Whether an NPC line is passed over, by its text in the talk tables (`paragon_core::conversation::passed_over`). It is not
@@ -756,15 +795,18 @@ fn passed_over(talks: &Talks, l: &ConversationLine) -> bool {
     rules::passed_over(talks.text(l.text).is_empty(), &LineRef::new(l))
 }
 
-/// A conversation's end: its participants unfrozen, the controller's take (a mode asked during it, else the standing
-/// base), the owner's ambient behaviour going on.
-fn finish(world: &mut ScriptWorld, playing: &mut Playing) {
-    unfreeze(world, playing.owner);
-    // Each creature its line cuts bound released (0x007F2D75, ReleaseAllParticipants 0x007F0870: ReleaseLookAt 0x007F2800):
-    // its looks built again from what it has equipped (RebuildAppearanceFromEquipment 0x006C1BF0), the helmet the cuts took
-    // off back on.
-    let released = playing.participants.release_all(false);
+/// The participants let go as `~Conversation` does (0x007F0F50): every bound one released (`ReleaseAllParticipants`
+/// 0x007F0870(0): `ReleaseLookAt` 0x007F2800, its looks built again from what it has equipped, the helmet the cuts took off
+/// back on), and the list gone with the conversation, so none of them frozen.
+fn let_go(world: &mut paragon_core::World, participants: &mut Participants) {
+    let released = participants.release_all(false);
     release_effects(world, &released);
+    erase(world, &participants.ids());
+}
+
+/// A conversation stopped without its end (`Dialogue::stop`): its participants let go inside the controller's take, then
+/// the owner's ambient behaviour going on.
+fn finish(world: &mut ScriptWorld, playing: &mut Playing) {
     // The conversation's +0x2BC set (0x0068D810), the controller takes what was asked during it, the stack first (a mode
     // asked from a reply: ShowStartMenu's start menu, #251), else its standing base mode, explore or combat, never the
     // stack mode the conversation was asked from (a cutscene, a screen, a movie, DAOLib CUTSCENES.md "The request"/"Who
@@ -773,30 +815,26 @@ fn finish(world: &mut ScriptWorld, playing: &mut Playing) {
     // it (`World::load_cutscene`): the conversation ends into it, the host plays it from there, and the HUD stays down
     // while it plays (the Joining's, #187; the game lists none of the HUD's scenes in GM_CUTSCENE). A line's own cut is
     // not a mode request: it plays in mode 4 for its line (cutscene.rs `follow_dialogue`).
-    world.0.leave_dialogue();
-    end(world, playing.owner);
+    let participants = &mut playing.participants;
+    world.0.leave_dialogue_with(|w| let_go(w, participants));
 }
 
-/// A dialogue gone (`~Conversation` 0x007F0F50, as dialogue mode deletes it): its end action first, its answer dropped
-/// (0x007F0FE8; the next push is 0x007F0870's 0), then its participants released and dialogue mode left (`finish`).
-/// That the end action's script runs before the controller's take (`World::leave_dialogue`) is inferred (#169):
-/// MarkFinished (0x0068D810) comes before the delete, but where the take falls between them is not read.
+/// A dialogue gone: the mode's leave (`GameModeDialog::Leave` 0x006910D0), on the controller's take after its +0x2BC
+/// (0x0068D810), deletes the conversation (`~Conversation` 0x007F0F50) after the party's catch-up and the hostiles'
+/// reactivation (`World::leave_dialogue_with`), and before the next mode's enter and its event 60. The destructor sets +0x94
+/// first, so its participants are no longer the scene's own (`World::object_in_dialog_or_cutscene`), runs the end action
+/// (its answer dropped, 0x007F0FE8), then releases every participant (`let_go`).
 fn close(run: &mut Runner<'_>, playing: &mut Playing) {
-    // Its participants are no longer the scene's own from the destructor's first store (+0x94, 0x007F0F50), the end action
-    // included (`World::object_in_dialog_or_cutscene`).
-    run.world.0.conversation_ending = true;
-    run_action(run, &playing.end, playing.ambient);
-    finish(run.world, playing);
-    run.world.0.conversation_ending = false;
-}
-
-/// The owner and the hero let go (the participants' release 0x007F0790): no longer frozen, and their CREATURE_SPAWN_DEAD
-/// read again (0x007F2800, at 0x007F2B12).
-fn unfreeze(world: &mut ScriptWorld, owner: u32) {
-    let hero = world.0.hero();
-    world.0.frozen.remove(&owner);
-    world.0.frozen.remove(&hero);
-    world.0.spawn_dead_pending.extend([owner, hero]);
+    let (owner, ambient) = (run.owner, playing.ambient);
+    let end_action = playing.end.clone();
+    let participants = &mut playing.participants;
+    let scripts: &mut dyn rules::Scripts = &mut *run.scripts;
+    run.world.0.leave_dialogue_with(|w| {
+        w.conversation_ending = true;
+        rules::run_action(w, scripts, owner, &CheckRef(&end_action), ambient);
+        let_go(w, participants);
+        w.conversation_ending = false;
+    });
 }
 
 pub struct DialoguePlugin;
@@ -874,15 +912,6 @@ fn setup_text(mut commands: Commands) {
     ));
 }
 
-/// What a conversation's conditions and actions call: the scripts and the plots (the core's `Scripts`), the install's
-/// (`Installed`) or a test's, and the names of the speakers the journal records.
-trait ConversationScripts: rules::Scripts {
-    /// The name's string reference of a creature made from this template (its LocName), 0xFFFFFFFF for none.
-    fn name_strref(&self, _template: &str) -> u32 {
-        u32::MAX
-    }
-}
-
 /// The install's scripts and plots.
 struct Installed<'a> {
     install: &'a daolib_sys::Index,
@@ -917,21 +946,10 @@ impl rules::Scripts for Installed<'_> {
     }
 }
 
-impl ConversationScripts for Installed<'_> {
-    fn name_strref(&self, template: &str) -> u32 {
-        self.install
-            .read(&format!("{template}.utc"))
-            .ok()
-            .and_then(|b| daolib_sys::Creature::parse(&b).ok())
-            .and_then(|c| c.name_strref())
-            .unwrap_or(u32::MAX)
-    }
-}
-
 /// What the conditions and actions run with: the world, the scripts, the talk tables, and the owner.
 struct Runner<'a> {
     world: &'a mut ScriptWorld,
-    scripts: &'a mut dyn ConversationScripts,
+    scripts: &'a mut dyn rules::Scripts,
     talks: &'a Talks,
     owner: u32,
     /// The conversation's count of lines passed over in a row (+0x90): IsLineAvailable fails from 1000.
@@ -986,27 +1004,6 @@ fn spoken(world: &mut ScriptWorld, once: &mut HashSet<u32>, i: u32, l: &Conversa
     rules::spoken(&mut world.0, once, i, &LineRef::new(l));
 }
 
-/// The first line of `candidates` of the kind wanted that may be offered and whose condition holds
-/// (`FirstAvailable` 0x007F1100, `paragon_core::conversation::first_available`).
-fn first_holding(
-    run: &mut Runner<'_>,
-    c: &Conversation,
-    candidates: &[u32],
-    player: bool,
-    once: &HashSet<u32>,
-) -> Option<u32> {
-    rules::first_available(
-        &mut run.world.0,
-        &mut *run.scripts,
-        run.owner,
-        &lines_of(c),
-        candidates,
-        player,
-        once,
-        run.passed,
-    )
-}
-
 /// `Conversation::Advance` (0x007F1910) from the NPC line `cur`, by the reply taken or none (−1): the NPC line it plays
 /// next, or none where it answers false (the caller ends the conversation: TakeReply's MarkFinished 0x0068DBD5, the
 /// ambient manager's end of the bark):
@@ -1046,39 +1043,36 @@ fn advance(
 /// holds) or it has none (to its first NPC child that holds): OfferReplies' pass-through (0x007F1E78), whose Advance's
 /// false it passes up. None ends the conversation. A line that made the conversation ambient stops here: it goes on as
 /// a bark (`Playing::ambient`, the caller's to hand over).
-fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
-    let going_on = arrive_through(run, playing, npc);
+fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: &mut dyn ClearBarks) -> bool {
+    let going_on = arrive_through(run, playing, npc, barks);
     playing.passed = run.passed;
     going_on
 }
 
-/// The loop of `arrive`: PlayLine counts a line passed over (+0x90 + 1, 0x007F1EF0) and a shown one sets the count to 0;
-/// the pass-through ends when IsLineAvailable fails at 1000 in a row, where it used to end at 64.
-fn arrive_through(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
+/// The loop of `arrive`: `PlayLine` counts a line passed over (+0x90 + 1, 0x007F2139) and `OfferReplies`' pass-through
+/// counts it again (0x007F1A40) before `Advance`; a line shown sets the count to 0. The pass-through ends when
+/// IsLineAvailable fails at 1000 in a row.
+fn arrive_through(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: &mut dyn ClearBarks) -> bool {
     let mut npc = npc;
     loop {
-        if !show_line(run, playing, npc) {
+        if !show_line(run, playing, npc, barks) {
             return false;
         }
         if playing.ambient {
             return true;
         }
-        let l = match line(&playing.conversation, npc) {
-            Some(l) => l.clone(),
-            None => return false,
-        };
-        if !passed_over(run.talks, &l) {
-            run.passed = 0;
+        if run.passed == 0 {
             return true;
         }
-        run.passed += 1;
         let worded = playing
             .replies
             .iter()
             .any(|&r| line(&playing.conversation, r).is_some_and(|r| !run.talks.text(r.text).is_empty()));
         if worded {
+            run.passed = 0;
             return true;
         }
+        run.passed += 1;
         let reply = playing.replies.first().copied();
         let next = advance(run, &playing.conversation, &mut playing.once, npc, reply, false);
         match next {
@@ -1088,54 +1082,91 @@ fn arrive_through(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool
     }
 }
 
-/// An NPC line made the one shown (PlayLine 0x007F1EF0): its switches at its start, PlayLine's ambient switch, its
-/// action, kept as spoken, and the replies it offers.
+/// The speaker's name strref the journal records (`GameModeDialog::ShowLine` 0x0068E250: 0x0068E35A `call GetObjectById`,
+/// 0x0068E367 `lea ecx, [eax+0xd4]` its name, 0x0068E381 `mov eax, [ebx+4]` the strref, 0x0068E3D4 `call
+/// AddConversationLine`): the object's current name's strref (core's `name_strref`: the template's LocName as `ReadFields`
+/// 0x0069AAD0 reads it, which `SetLocName` replaces and `SetName`'s `LocString::SetText` 0x004D1BB0 leaves), 0xFFFFFFFF
+/// where it has none.
+fn speaker_name_strref(world: &paragon_core::World, speaker: u32) -> u32 {
+    world
+        .get(speaker)
+        .and_then(|o| o.state.get("name_strref"))
+        .map_or(u32::MAX, |&s| s as u32)
+}
+
+/// An NPC line played (`PlayLine` 0x007F1EF0 with +0x3C set: the start line as the mode's enter plays it, and every line
+/// after). In its order:
+/// 1. its switches at its start (phase 0, 0x007F1FC1), and its speaker added to the participants (0x007F1FEB), so frozen;
+/// 2. an ambient line releases every participant (0x007F2000); the first one also takes the player (+0x30) off the list and
+///    makes the conversation ambient (+0x35 = 1, 0x007F2033): the caller leaves dialogue mode without deleting it
+///    (`GameModeDialog::EndConversation` 0x0068F640) and hands it to the ambient manager (`StartAmbient` 0x006FF9E0,
+///    `begin_bark`), which asks for the line (`RequestLine` 0x006FFAA0) and only then marks it and runs its action;
+/// 3. a line not ambient in an ambient conversation fails (0x007F20BC: no marks, no action); else its speaker's barks are
+///    cleared there and then (`CAmbientDialogManager::Clear(speaker, 0, 0)` at 0x007F20DD, [`ClearBarks`]), and a line passed over is counted (+0x90), any other is shown:
+///    dialogue mode begun at the first (`BeginOnce` 0x007EED30, [`Playing::begin_due`]), the journal's line added
+///    (`ShowLine` 0x0068E3D4: AddConversationLine 0x006F25E0, the speaker's name strref and the line's; a line passed over
+///    is not, and a conversation that goes ambient before one is shown has no record, both seen against the original's
+///    saves, #373; the speaker's strref is its object's name's, [`speaker_name_strref`]), +0x90 = 0;
+/// 4. the tail (0x007F215A): marked seen (Visibility 2 then 1), then its action; one that cannot be run fails the line; else
+///    the replies it offers found (`OfferReplies`, the caller's pass-through for a line passed over).
 ///
-/// The ambient switch, for a line after the first (0x007F1FF0–0x007F2069): an ambient line (12207) releases every
-/// participant (0x007F0870(0)), the conversation ambient or not; the first such, the conversation not yet ambient, also
-/// drops the player from the participants (RemoveParticipant 0x007F1370) and makes it ambient (+0x35 = 1, 0x007F2033),
-/// and the caller then leaves dialogue mode without deleting it (GameModeDialog::EndConversation 0x0068F640) and hands it
-/// to the ambient manager (StartAmbient 0x006FF9E0, `begin_bark`). Here the participants are the owner and the hero,
-/// both let go; a bark's are frozen by nothing, so its later ambient lines' release does nothing. The release sends the
-/// owner AMBIENT_CONTINUE as a dialogue's end does (inferred, #169: that 0x007F0790 reaches 0x007F2800). That the line's
-/// action runs after the switch, so sees DialogIsAmbient 1, is inferred (#169): it is in PlayLine's part after
-/// 0x007F206E, not read here.
-fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
+/// It answers what `PlayLine` answers: false ends the conversation.
+fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: &mut dyn ClearBarks) -> bool {
     let Some(l) = line(&playing.conversation, npc).cloned() else {
         return false;
     };
-    switch(run.world, &l, true);
-    if !l.ambient && !passed_over(run.talks, &l) {
-        // GameModeDialog::ShowLine (0x0068E3D4) adds the line to the journal's newest conversation (AddConversationLine
-        // 0x006F25E0): the speaker's name strref and the line's. The dialogue mode opens the record (BeginConversation
-        // 0x0069156F) when the start ends on a line to show, so a line passed over (a blank one, which no saved record
-        // holds) is not added and a conversation that goes ambient before one is shown has no record; both seen against the
-        // original's saves (#373). The strref of a speaker with no name (the hero's, which the player gave) is INFERRED (#169).
-        if !std::mem::replace(&mut playing.recorded, true) {
-            run.world.0.journal.begin_conversation();
-        }
-        let speaker = speaker_of(run.world, playing.owner, &l);
-        let name = run
-            .world
-            .0
-            .get(speaker)
-            .map_or(u32::MAX, |o| run.scripts.name_strref(&o.resref));
-        run.world.0.journal.add_conversation_line(name, l.text);
-    }
-    if playing.started && l.ambient && std::mem::take(&mut playing.bound) {
-        // ReleaseAllParticipants (0x007F0870(0)), the cut-bound ones with the owner and the hero.
+    // 0x007F1FC1 `call ApplyLineActiveSwitches(line, 0)`; 0x007F1FE1 `call LineSpeaker`; 0x007F1FEB `call AddParticipant`.
+    switch(run.world, playing.owner, &l, true);
+    let speaker = speaker_of(run.world, playing.owner, &l);
+    admit(&mut run.world.0, &mut playing.participants, speaker);
+    // 0x007F1FFA `test al, al; jz` (not ambient) past 0x007F2000 `call ReleaseAllParticipants(0)`; 0x007F2019
+    // `cmp byte [esi+0x35], 0; jnz` past the switch: 0x007F2021 `call RemoveParticipant(+0x30)`, 0x007F2033 +0x35 = 1.
+    if l.ambient {
         let released = playing.participants.release_all(false);
-        release_effects(run.world, &released);
-        unfreeze(run.world, playing.owner);
-        end(run.world, playing.owner);
+        release_effects(&mut run.world.0, &released);
+        if !playing.ambient {
+            let (released, listed) = playing.participants.remove(playing.player);
+            release_effects(&mut run.world.0, &released.into_iter().collect::<Vec<_>>());
+            if listed {
+                erase(&mut run.world.0, &[playing.player]);
+            }
+            playing.player = paragon_core::OBJECT_INVALID;
+            playing.ambient = true;
+        }
+        playing.line = npc;
+        return true;
     }
-    if playing.started && l.ambient {
-        playing.ambient = true;
+    // 0x007F20BC `cmp byte [esi+0x35], 0; jnz fail`; 0x007F20DD `call CAmbientDialogManager::Clear(speaker, 0, 0)`.
+    if playing.ambient {
+        return false;
     }
-    playing.started = true;
-    run_action(run, &l.action, playing.ambient);
+    barks.clear_speaker(run.world, &mut *run.scripts, speaker);
+    // 0x007F20EC `test al, al; jnz passed` (Skip), 0x007F20FB `jnz show` (text), 0x007F2107 `test al, al; jz passed` (no
+    // cut); show: 0x007F2110 `test al, al; jz fail` (BeginOnce), 0x007F2128 `call ShowLine`, 0x007F212D +0x90 = 0.
+    if passed_over(run.talks, &l) {
+        run.passed += 1;
+    } else {
+        let once = rules::begin_once(&mut playing.begun, true);
+        if once.begin {
+            // GameModeDialog::BeginConversation (0x006913E0): the journal's record opened (BeginConversationRecord at
+            // 0x0069156F); the rest of its steps are the caller's.
+            run.world.0.journal.begin_conversation();
+            playing.begin_due = true;
+        }
+        if !once.answer {
+            return false;
+        }
+        let name = speaker_name_strref(&run.world.0, speaker);
+        run.world.0.journal.add_conversation_line(name, l.text);
+        run.passed = 0;
+    }
+    // The tail: 0x007F215D `call MarkLineSeenInGame`, 0x007F2165 `call MarkLineUsedThisConversation`, 0x007F216D +0x38,
+    // 0x007F2170 `call RunLineAction`, 0x007F2177 `test al, al; jz fail`.
     spoken(run.world, &mut playing.once, npc, &l);
     playing.line = npc;
+    if !run_action(run, &l.action, false) {
+        return false;
+    }
     let available: Vec<u32> = l
         .children
         .iter()
@@ -1148,11 +1179,6 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
         line(&playing.conversation, i).map_or((false, false), |r| (!run.talks.text(r.text).is_empty(), r.fast_path))
     });
     true
-}
-
-/// The owner told its ambient behaviour may go on (`Conversation::SendAmbientContinue` 0x007F26F0).
-fn end(world: &mut ScriptWorld, owner: u32) {
-    rules::send_ambient_continue(&mut world.0, owner);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1222,25 +1248,53 @@ fn start(
             }
         };
         let end_of = end_action(&conversation);
-        let once = HashSet::new();
-        let first = match open_at.0.take() {
-            Some(at) => Some(at),
-            None => first_holding(&mut run, &conversation, &conversation.starts.clone(), false, &once),
+        let mut once = HashSet::new();
+        // Conversation::Start (0x007F2210) through AcceptData (0x0068FDA0): the probe finds the opening line
+        // (`paragon_core::conversation::probe_start`), the lines it passes over spoken on the way. Refused (no start line,
+        // a failed action, or worded replies under a line passed over), the conversation is deleted and its end action runs
+        // (a forced one's enter plays no line either: `PlayStartLine` fails and the mode ends at once).
+        let probe = match open_at.0.take() {
+            Some(at) => rules::StartProbe::Opening(at),
+            None => {
+                let starts = conversation.starts.clone();
+                rules::probe_start(
+                    &mut run.world.0,
+                    &mut *run.scripts,
+                    s.owner,
+                    &lines_of(&conversation),
+                    &starts,
+                    &mut once,
+                    &mut run.passed,
+                    |t| talks.text(t).is_empty(),
+                )
+            }
         };
-        let Some(first) = first else {
-            info!("conversation {file}: no opening line holds");
-            // Start failed, and GameModeDialogData deletes the conversation all the same, so its end action runs
-            // (0x0068CC0D; inferred, #169, that this happens in play).
-            run_action(&mut run, &end_of, false);
-            run.world.0.refuse_conversation();
-            continue;
+        let first = match probe {
+            rules::StartProbe::Opening(first) => first,
+            rules::StartProbe::Refused if !s.forced => {
+                info!("conversation {file}: refused at its start");
+                run_action(&mut run, &end_of, false);
+                run.world.0.refuse_conversation();
+                continue;
+            }
+            rules::StartProbe::Refused => {
+                // Forced (a slideshow's): accepted all the same (0x0068FDE3); the enter's PlayStartLine has no line (+0x3C -1,
+                // 0x007F23D5) and fails, so the mode is finished at once (Enter 0x0068FE40: +0x2BC) and left at the next take,
+                // which deletes the conversation (its end action, `close`).
+                info!("slideshow {file}: no start line");
+                run.world.0.enter_conversation();
+                let mut playing = Playing::new(s.owner, &s.tag, file, conversation, 0, once, true, end_of);
+                playing.player = paragon_core::leader(&run.world.0);
+                admit(&mut run.world.0, &mut playing.participants, s.owner);
+                admit(&mut run.world.0, &mut playing.participants, playing.player);
+                close(&mut run, &mut playing);
+                continue;
+            }
         };
-        // The line the start ends on (PlayLine's, through the empty and Skip lines: Conversation::Start tests
-        // IsLineAmbient on it, 0x007F2342; DAOLib 034173c: PLOTS.md:35 and TURN_BASED.md:538, where the surrender asks twice
-        // and the second plays as a bark): ambient, it plays as a bark and refuses
-        // dialogue mode, so the next request is taken at once.
-        // A forced one (the slideshow's) plays in dialogue mode all the same (0x0068FDE3: the mode's enter goes on when
-        // Conversation::Start refuses and the force byte is set).
+        // An ambient opening plays as a bark and refuses dialogue mode (`Start` answers !IsLineAmbient, 0x007F2342; DAOLib
+        // 034173c: PLOTS.md:35 and TURN_BASED.md:538, where the surrender asks twice and the second plays as a bark), so the
+        // next request is taken at once. A forced one (the slideshow's) is accepted all the same (0x0068FDE3), and its enter's
+        // line then makes it ambient (`show_line`).
         let opening_ambient = !s.forced && line(&conversation, first).is_some_and(|l| l.ambient);
         let bark = if opening_ambient {
             run.world.0.refuse_conversation();
@@ -1253,77 +1307,43 @@ fn start(
                 once,
                 end: end_of,
                 act: true,
+                participants: vec![s.owner],
             }
         } else {
-            // A conversation clears its owner's barks.
-            clear_barks(&mut commands, &mut run, &barks, &mut ended, |b| {
-                b.entry.owner == s.owner
-            });
-            let mut playing = Playing {
-                owner: s.owner,
-                owner_tag: s.tag.clone(),
-                file: file.to_owned(),
-                conversation,
-                line: first,
-                replies: Vec::new(),
-                once,
-                voiced: None,
-                offer_at: 0.0,
-                offered: false,
-                lockout: Default::default(),
-                continue_now: false,
-                passed: 0,
-                voice_until: None,
-                spoken: false,
-                slideshow: s.forced,
-                end: end_of,
-                ambient: false,
-                started: false,
-                recorded: false,
-                bound: false,
-                participants: Participants::default(),
-                camera_offset: Vec3::ZERO,
+            let mut playing = Playing::new(s.owner, &s.tag, file, conversation, first, once, s.forced, end_of);
+            playing.player = paragon_core::leader(&run.world.0);
+            // Dialogue mode (4), forced, as the engine's own switch is; its enter plays the start line
+            // (`PlayStartLine` 0x007F2370): the owner (+0x28) and the party's leader (+0x30) made participants, so frozen,
+            // then the line played. Its failure ends the mode at once (Enter 0x0068FE40: +0x2BC), which deletes the
+            // conversation.
+            run.world.0.enter_conversation();
+            admit(&mut run.world.0, &mut playing.participants, s.owner);
+            admit(&mut run.world.0, &mut playing.participants, playing.player);
+            let mut clearer = BarkClearer {
+                commands: &mut commands,
+                barks: &barks,
+                ended: &mut ended,
             };
-            if !arrive(&mut run, &mut playing, first) {
-                run_action(&mut run, &playing.end, playing.ambient);
-                end(run.world, s.owner);
-                run.world.0.refuse_conversation();
+            let going_on = arrive(&mut run, &mut playing, first, &mut clearer);
+            if !going_on {
+                close(&mut run, &mut playing);
                 continue;
             }
-            if playing.ambient || (!s.forced && line(&playing.conversation, playing.line).is_some_and(|l| l.ambient)) {
-                // Its action was done as the line was reached.
-                run.world.0.refuse_conversation();
-                BarkStart {
-                    owner: s.owner,
-                    owner_tag: s.tag.clone(),
-                    file: playing.file,
-                    conversation: playing.conversation,
-                    line: playing.line,
-                    once: playing.once,
-                    end: playing.end,
-                    act: false,
-                }
-            } else if s.forced {
-                // A slideshow has no participants (0x0068CEE0(-1, -1, ...)): none is frozen or turned.
-                info!("slideshow {file}");
-                run.world.0.enter_conversation();
-                dialogue.0 = Some(playing);
-                continue;
-            } else {
-                info!("conversation {file} with {}", s.tag);
-                // Dialogue mode (4), forced, as the engine's own switch is; its participants, the
-                // owner and the hero, frozen (lib-agent-2: only they stop; the world goes on).
-                let hero = run.world.0.hero();
-                run.world.0.enter_conversation();
-                run.world.0.frozen.insert(s.owner);
-                run.world.0.frozen.insert(hero);
-                playing.bound = true;
-                // The mode's entry (BeginConversation 0x006913E0): the controlled creature stops, and the owner's commands are
-                // cleared, it plays its pause, stops and turns to the camera partner.
+            if playing.begin_due {
+                playing.begin_due = false;
+                // The rest of the mode's begin (BeginConversation 0x006913E0): the controlled creature stops, and the owner's
+                // commands are cleared, it plays its pause, stops and turns to the camera partner.
                 let controlled = paragon_core::controlled(&run.world.0);
+                let hero = run.world.0.hero();
                 let partner =
                     paragon_core::staging::partner_is(controlled, s.owner, hero, paragon_core::OBJECT_INVALID);
-                let at = |id: u32| run.world.0.get(id).map(|o| o.position);
+                let at = |id: u32| {
+                    run.world
+                        .0
+                        .get(id)
+                        .filter(|o| o.kind == paragon_core::ObjectType::Creature)
+                        .map(|o| o.position)
+                };
                 let steps =
                     paragon_core::staging::entry_steps(run.world.0.get(controlled).is_some(), at(s.owner), at(partner));
                 for step in steps {
@@ -1340,10 +1360,30 @@ fn start(
                         }
                     }
                 }
+            }
+            if playing.ambient {
+                // The start line made it ambient (a forced conversation's): dialogue mode left without deleting it
+                // (EndConversation 0x0068F640), its participants no longer frozen, and handed to the ambient manager.
+                erase(&mut run.world.0, &playing.participants.ids());
+                run.world.0.leave_dialogue();
+                BarkStart {
+                    owner: s.owner,
+                    owner_tag: s.tag.clone(),
+                    file: playing.file,
+                    conversation: playing.conversation,
+                    line: playing.line,
+                    once: playing.once,
+                    end: playing.end,
+                    act: false,
+                    participants: playing.participants.ids(),
+                }
+            } else {
+                info!("conversation {file} with {}", s.tag);
                 dialogue.0 = Some(playing);
                 continue;
             }
         };
+
         info!("bark {file} by {}", s.tag);
         let mut out = BarkOut {
             commands: &mut commands,
@@ -1369,6 +1409,8 @@ struct BarkStart {
     once: HashSet<u32>,
     end: PlotCheck,
     act: bool,
+    /// Its conversation's participants as it is handed over.
+    participants: Vec<u32>,
 }
 
 /// What a bark's start writes to: its entity, its voice and gesture, its text.
@@ -1380,9 +1422,8 @@ struct BarkOut<'a, 'c, 's, 'x, 'y> {
     tags: &'a [(String, String)],
 }
 
-/// The barks the test picks removed, each one's conversation's end action run first, ambient (the manager deletes it:
-/// 0x006FF020 at 0x006FF148, so `~Conversation`'s end action, 0x007F0F50). That a bark cleared (0x006FF8E0, by a
-/// conversation's or another bark's start) goes the same way is inferred (#169).
+/// The barks the test picks ended (`EndEntry` 0x006FF020, from `Clear` 0x006FF8E0): each one's conversation deleted
+/// (`EndEntry` deletes the entry's conversation, `~Conversation` 0x007F0F50), so its end action run, ambient.
 fn clear_barks(
     commands: &mut Commands,
     run: &mut Runner<'_>,
@@ -1398,8 +1439,86 @@ fn clear_barks(
     }
 }
 
-/// A bark begun (StartAmbient 0x006FF9E0, keyed by its owner): its owner's barks cleared (0x006FF8E0), its
-/// line done if it is still to be, shown over its speaker and voiced while the hero is near.
+/// What `CAmbientDialogManager::Clear(speaker, 0, 0)` (0x006FF8E0) does for a line a dialogue speaks (`PlayLine` 0x007F20DD):
+/// every entry keyed by the speaker or whose conversation has it as a participant ([`rules::bark_of`]) ended (`EndEntry`
+/// 0x006FF020), its conversation deleted, so its end action run.
+trait ClearBarks {
+    fn clear_speaker(&mut self, world: &mut ScriptWorld, scripts: &mut dyn rules::Scripts, speaker: u32);
+}
+
+/// The barks under way, as the systems that play a dialogue's lines hold them.
+struct BarkClearer<'a, 'c, 's, 'qw, 'qs, 'b> {
+    commands: &'a mut Commands<'c, 's>,
+    barks: &'a Query<'qw, 'qs, (Entity, &'b Bark)>,
+    ended: &'a mut HashSet<Entity>,
+}
+
+impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_> {
+    fn clear_speaker(&mut self, world: &mut ScriptWorld, scripts: &mut dyn rules::Scripts, speaker: u32) {
+        for (entity, bark) in self.barks {
+            if rules::bark_of(bark.entry.owner, &bark.participants, speaker) && self.ended.insert(entity) {
+                rules::run_action(&mut world.0, scripts, bark.entry.owner, &CheckRef(&bark.end), true);
+                self.commands.entity(entity).despawn();
+            }
+        }
+    }
+}
+
+/// What `PlayLine`'s ambient branch made of a bark's line (0x007F206E..0x007F2177, +0x35 set).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarkLine {
+    /// `RequestLine` answered false (0x007F209E `jnz` not taken): no marks and no action.
+    Refused,
+    /// No text (0x007F207B `jz 0x007f2139`: +0x90 counted, no request), or the request true with the entry not armed: the tail
+    /// ran, and the entry, unarmed, is advanced by the manager's next running update.
+    Unarmed,
+    /// Requested and armed: the tail ran, and the manager plays the line.
+    Armed,
+}
+
+/// `PlayLine` (0x007F1EF0) for a line of a conversation the ambient manager holds: its speaker added to the conversation's
+/// participants (0x007F1FEB `call AddParticipant`; the release at 0x007F2000 acts on bound records alone, and a bark's are
+/// never bound), then a line with text asked of the manager (`RequestLine` 0x006FFAA0 -> `Arm` 0x006FF190,
+/// [`rules::request_line`] against `others`, the live entries), then the tail: marked seen (0x007F215D, 0x007F2165) and its
+/// action run, DialogIsAmbient 1 (0x007F2170). The entries `Arm` ended are put in `stopped`.
+#[allow(clippy::too_many_arguments)]
+fn bark_line(
+    run: &mut Runner<'_>,
+    owner: u32,
+    started: f64,
+    at: u32,
+    l: &ConversationLine,
+    once: &mut HashSet<u32>,
+    participants: &mut Vec<u32>,
+    others: &[rules::ActiveBark],
+    stopped: &mut Vec<usize>,
+) -> BarkLine {
+    let speaker = speaker_of(run.world, owner, l);
+    if !participants.contains(&speaker) {
+        participants.push(speaker);
+    }
+    let armed = if run.talks.text(l.text).is_empty() {
+        false
+    } else {
+        let near = near_hero(run.world, speaker);
+        let (request, ended) = rules::request_line(false, speaker, owner, started, others, near);
+        *stopped = ended;
+        match request {
+            Request::Refused => return BarkLine::Refused,
+            Request::Silent => false,
+            Request::Plays => true,
+        }
+    };
+    spoken(run.world, once, at, l);
+    run_action(&mut run.for_owner(owner), &l.action, true);
+    if armed { BarkLine::Armed } else { BarkLine::Unarmed }
+}
+
+/// A bark begun (StartAmbient 0x006FF9E0, keyed by its owner): the barks of its owner cleared (`Clear(owner, 0, 0)`, its
+/// first call, [`rules::bark_of`]), its entry made (timer 0, not armed, its time +0x18 now; 0x006FE200), then its line played
+/// ([`bark_line`]): armed, it is shown over its speaker and voiced; refused or not armed, the entry stays, hidden, and the
+/// manager's next running update advances it (`Update` 0x006FF570: an entry with +0x2C clear takes dt off its timer, and at
+/// 0 or below, with no speaker object to wait on (+4 is -1), calls `Advance(-1)`).
 fn begin_bark(
     out: &mut BarkOut<'_, '_, '_, '_, '_>,
     run: &mut Runner<'_>,
@@ -1411,57 +1530,77 @@ fn begin_bark(
         return;
     };
     let mut once = b.once;
-    let speaker = speaker_of(run.world, b.owner, &opening);
-    clear_barks(out.commands, run, barks, ended, |bark| bark.entry.owner == b.owner);
+    clear_barks(out.commands, run, barks, ended, |bark| {
+        rules::bark_of(bark.entry.owner, &bark.participants, b.owner)
+    });
     if b.act {
-        // An opening ambient line's action sees DialogIsAmbient 1 (DAOLib dev/PLOTS.md, "How it plays": +0x214 is 1 in an
-        // ambient line's script; inferred, #169, for the opening line, which the mode's enter plays, 0x007F2370).
-        switch(run.world, &opening, true);
-        run_action(&mut run.for_owner(b.owner), &opening.action, true);
-        spoken(run.world, &mut once, b.line, &opening);
+        // An opening ambient line, which the mode's refusal plays (AcceptData 0x0068FDA0 -> PlayStartLine 0x007F2370 ->
+        // PlayLine): its switches at its start (0x007F1FC1).
+        switch(run.world, b.owner, &opening, true);
     }
-    // The ambient manager's request for the line (PlayLine 0x007F2097 -> RequestLine 0x006FFAA0). No dialogue is running
-    // here (`start` takes a request only while none plays, and a conversation turned bark has released its participants).
+    let started = run.world.0.now;
+    let mut participants = b.participants;
     let live: Vec<(Entity, &Bark)> = barks.iter().filter(|(e, _)| !ended.contains(e)).collect();
-    let active: Vec<(u32, f64)> = live
+    let others: Vec<rules::ActiveBark> = live
         .iter()
-        .map(|(_, bark)| (bark.entry.speaker, BARK_PRIORITY))
+        .map(|(_, bark)| rules::ActiveBark {
+            owner: bark.entry.owner,
+            participants: &bark.participants,
+            started: bark.entry.started,
+        })
         .collect();
-    let near = near_hero(run.world, speaker);
-    let (request, stopped) = rules::request_line(false, speaker, BARK_PRIORITY, &active, near);
+    let mut stopped = Vec::new();
+    let played = bark_line(
+        run,
+        b.owner,
+        started,
+        b.line,
+        &opening,
+        &mut once,
+        &mut participants,
+        &others,
+        &mut stopped,
+    );
     for i in stopped {
         let (entity, bark) = live[i];
         ended.insert(entity);
         run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
         out.commands.entity(entity).despawn();
     }
-    match request {
-        Request::Refused => {
-            // PlayLine fails (0x007F209E), the conversation is deleted: its end action runs.
-            info!("bark by {} refused: a bark of its speaker plays", b.owner_tag);
-            run_action(&mut run.for_owner(b.owner), &b.end, true);
-            return;
-        }
-        // Accepted and never played (0x006FF3CD: beyond 35 m or in another area): the manager's entry is never armed, so
-        // never advances; not kept here (its end action, when the entry is cleared, is not run: inferred, #169).
-        Request::Silent => return,
-        Request::Plays => {}
+    if played == BarkLine::Refused {
+        info!("bark by {} refused: a bark of its speaker plays", b.owner_tag);
     }
-    bark_gesture(out.rows, speaker, &opening);
-    // The voice is read from the install at once, so loaded when requested: whatever Update 0x006FF570 would wait for
-    // (`_m.fxe`, `.fev`, 0x006FE2F0) is not waited for here (inferred, #169).
-    let voice = voice_of(out.voices, run.world, &b.conversation, &opening);
-    let text = plain_line(out.tags, run.world, &run.talks.text(opening.text));
+    let armed = played == BarkLine::Armed;
+    let speaker = speaker_of(run.world, b.owner, &opening);
+    if armed {
+        bark_gesture(out.rows, speaker, &opening);
+    }
+    // Armed, the line's `_m.fxe` and the bank's `.fev` are asked of the resource manager without waiting (0x006FF456,
+    // 0x006FF4D5 `FindNoWait`) and the line plays once `IsReady`; the install's reads here are synchronous, so it is ready at
+    // once.
+    let voice = armed
+        .then(|| voice_of(out.voices, run.world, &b.conversation, &opening))
+        .flatten();
+    let text = if armed {
+        plain_line(out.tags, run.world, &run.talks.text(opening.text))
+    } else {
+        String::new()
+    };
     let bark = out.commands.spawn((
         Bark {
             entry: rules::BarkEntry {
                 owner: b.owner,
-                speaker,
+                speaker: if armed { speaker } else { paragon_core::OBJECT_INVALID },
                 conversation: b.file,
                 line_text: opening.text,
-                timer: bark_seconds(voice.as_ref().map(|v| v.seconds)),
+                timer: if armed {
+                    bark_seconds(voice.as_ref().map(|v| v.seconds))
+                } else {
+                    0.0
+                },
                 pending: false,
-                revert_animation: opening.revert_animation,
+                revert_animation: armed && opening.revert_animation,
+                started,
             },
             owner_tag: b.owner_tag,
             conversation: b.conversation,
@@ -1469,6 +1608,7 @@ fn begin_bark(
             voiced: voice.is_some(),
             once,
             end: b.end,
+            participants,
         },
         Text::new(text),
         TextFont {
@@ -1494,13 +1634,9 @@ fn begin_bark(
     }
 }
 
-/// The conversations the scripts asked for (BeginConversation): the target's own, or the one
-/// named, its owner the target; and BeginSlideshow's, owned by no one and forced.
-fn asked(
-    mut world: ResMut<ScriptWorld>,
-    creatures: Query<(&ScriptObject, &Dialog)>,
-    mut starts: MessageWriter<StartConversation>,
-) {
+//// The conversations the scripts asked for (BeginConversation, whose command has found the name and opened it:
+/// `conversation_to_open`, `Data::conversation_opens`), its owner the target; and BeginSlideshow's, owned by no one and forced.
+fn asked(mut world: ResMut<ScriptWorld>, mut starts: MessageWriter<StartConversation>) {
     if let Some(file) = world.0.interface.slideshow.take() {
         _ = starts.write(StartConversation {
             owner: paragon_core::OBJECT_INVALID,
@@ -1509,22 +1645,14 @@ fn asked(
             forced: true,
         });
     }
-    for (_initiator, target, named) in std::mem::take(&mut world.0.conversations) {
-        let file = Some(named)
-            .filter(|n| !n.is_empty())
-            .or_else(|| creatures.iter().find(|(o, _)| o.0 == target).map(|(_, d)| d.0.clone()));
+    for (_initiator, target, file) in std::mem::take(&mut world.0.conversations) {
         let tag = world.0.get(target).map(|o| o.tag.clone()).unwrap_or_default();
-        match file {
-            Some(file) => {
-                _ = starts.write(StartConversation {
-                    owner: target,
-                    tag,
-                    file,
-                    forced: false,
-                })
-            }
-            None => warn!("BeginConversation: {tag} has no conversation"),
-        }
+        _ = starts.write(StartConversation {
+            owner: target,
+            tag,
+            file,
+            forced: false,
+        });
     }
 }
 
@@ -1534,7 +1662,7 @@ fn talk_key(
     keys: Res<ButtonInput<KeyCode>>,
     dialogue: Res<Dialogue>,
     cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
-    creatures: Query<(&ScriptObject, &GlobalTransform, &Dialog, &Name)>,
+    creatures: Query<(&ScriptObject, &GlobalTransform), With<Name>>,
     world: Res<ScriptWorld>,
     mut starts: MessageWriter<StartConversation>,
 ) {
@@ -1546,16 +1674,19 @@ fn talk_key(
     };
     let nearest = creatures
         .iter()
-        .map(|(o, at, d, _)| (o, at.translation().distance(eye), d))
+        .filter_map(|(o, at)| {
+            let file = rules::conversation_resref(&world.0, o.0)?;
+            Some((o, at.translation().distance(eye), file))
+        })
         .filter(|(_, d, _)| *d < 4.0)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     match nearest {
-        Some((o, _, d)) => {
+        Some((o, _, file)) => {
             let tag = world.0.get(o.0).map(|o| o.tag.clone()).unwrap_or_default();
             starts.write(StartConversation {
                 owner: o.0,
                 tag,
-                file: d.0.clone(),
+                file: file.to_owned(),
                 forced: false,
             });
         }
@@ -1568,7 +1699,6 @@ fn test_talk(
     time: Res<Time>,
     mut done: Local<bool>,
     world: Res<ScriptWorld>,
-    creatures: Query<(&ScriptObject, &Dialog)>,
     mut starts: MessageWriter<StartConversation>,
 ) {
     if *done || time.elapsed_secs() < 3.0 {
@@ -1580,12 +1710,12 @@ fn test_talk(
         warn!("PARAGON_TALK: no object tagged {tag}");
         return;
     };
-    match creatures.iter().find(|(o, _)| o.0 == object) {
-        Some((_, d)) => {
+    match rules::conversation_resref(&world.0, object) {
+        Some(file) => {
             _ = starts.write(StartConversation {
                 owner: object,
                 tag,
-                file: d.0.clone(),
+                file: file.to_owned(),
                 forced: false,
             })
         }
@@ -1708,16 +1838,23 @@ fn choose(
             false,
         )
     };
-    let going_on = next.is_some_and(|n| arrive(&mut run, playing, n));
+    let mut ended = HashSet::new();
+    let mut clearer = BarkClearer {
+        commands: &mut commands,
+        barks: &barks,
+        ended: &mut ended,
+    };
+    let going_on = next.is_some_and(|n| arrive(&mut run, playing, n, &mut clearer));
     if going_on && playing.ambient {
-        // The conversation turned ambient on the way (PlayLine's switch): dialogue mode is left without deleting it, and
-        // the ambient manager takes it as a bark (GameModeDialog::EndConversation 0x0068F640, StartAmbient 0x006FF9E0).
+        // The conversation turned ambient on the way (PlayLine's switch): dialogue mode is left without deleting it, its
+        // participants no longer frozen (IsParticipant is dialogue mode's), and the ambient manager takes it as a bark
+        // (GameModeDialog::EndConversation 0x0068F640, StartAmbient 0x006FF9E0).
         if let Some(playing) = dialogue.0.take() {
+            erase(&mut run.world.0, &playing.participants.ids());
             run.world.0.leave_dialogue();
             if tags.is_empty() {
                 *tags = dialog_tags(&install.0);
             }
-            let mut ended = HashSet::new();
             let mut out = BarkOut {
                 commands: &mut commands,
                 voices: &voices,
@@ -1734,6 +1871,7 @@ fn choose(
                 once: playing.once,
                 end: playing.end,
                 act: false,
+                participants: playing.participants.ids(),
             };
             begin_bark(&mut out, &mut run, &barks, &mut ended, bark);
         }
@@ -1931,8 +2069,9 @@ fn bark_on(
         *tags = dialog_tags(&install.0);
     }
     // `CAmbientDialogManager::Update` (0x006FF570): while the game is not running every timer is zeroed once, and nothing runs.
-    // Not running is taken as paused (INFERRED, #169: the mode test, slot 0x54 of app +0x114's +0x74, is unread).
-    let running = !world.0.paused();
+    // Not running is paused, or a mode whose slot 0x54 is false (`GameMode::ambient_barks`: explore and combat alone; the
+    // dialogue mode's is 0x005C5E80, false, at its vtable 0x00B0E3DC + 0x54), so barks halt while a conversation runs.
+    let running = !world.0.paused() && world.0.interface.game_mode.ambient_barks();
     let mut timers: Vec<f32> = barks.iter().map(|(_, b, _)| b.entry.timer).collect();
     let runs = manager.update(running, &mut timers);
     for ((_, mut bark, _), timer) in barks.iter_mut().zip(timers) {
@@ -1942,10 +2081,22 @@ fn bark_on(
         return;
     }
     let dt = time.delta_secs();
+    // The live entries as `Arm` sees the others; the ones it ends this frame are ended after the walk.
+    let snapshot: Vec<(Entity, u32, Vec<u32>, f64)> = barks
+        .iter()
+        .map(|(e, b, _)| (e, b.entry.owner, b.participants.clone(), b.entry.started))
+        .collect();
+    let mut ended: HashSet<Entity> = HashSet::new();
+    let mut stop: Vec<Entity> = Vec::new();
     for (entity, mut bark, mut text) in &mut barks {
-        // The entry's frame (`paragon_core::conversation::bark_tick`): the line's voice is read at once, so never waited
-        // for, and its length is the timer (INFERRED, #169: the speaker's voice state is not asked).
-        let revert = match rules::bark_tick(&mut bark.entry, dt, true, None) {
+        if ended.contains(&entity) {
+            continue;
+        }
+        // The entry's frame (`paragon_core::conversation::bark_tick`; `Update` 0x006FF570 with +0x2C clear, not waiting),
+        // the timer less dt, and at 0 or below the speaker's voice asked (HasVoice and IsVoiceFinished): the timer is at
+        // least the voice's length (`bark_seconds`), so the voice has ended by then, and an unarmed entry has no speaker.
+        let voice_done = bark.voiced.then_some(true);
+        let revert = match rules::bark_tick(&mut bark.entry, dt, true, voice_done) {
             rules::BarkTick::Advance { revert } => revert,
             rules::BarkTick::Wait | rules::BarkTick::PlayLine => continue,
         };
@@ -1969,48 +2120,112 @@ fn bark_on(
             });
         }
         let bark = &mut *bark;
-        // Advance(-1) of an ambient conversation (0x007F1910): its first available reply taken by itself.
+        // Advance(-1) of an ambient conversation (0x007F1910): its first available reply taken by itself, then PlayLine of
+        // the NPC line under it, whose answer is Advance's; false ends the entry (`Update` 0x006FF570 calls `EndEntry`).
         let next = advance(&mut run, &bark.conversation, &mut bark.once, bark.line, None, true);
-        let next = next.and_then(|n| {
-            line(&bark.conversation, n)
-                .cloned()
-                .filter(|l| l.ambient)
-                .map(|l| (n, l))
-        });
-        match next {
+        let next = next.and_then(|n| line(&bark.conversation, n).cloned().map(|l| (n, l)));
+        let played = match &next {
+            // A line not ambient in an ambient conversation fails (0x007F20BC `cmp byte [esi+0x35], 0; jnz fail`).
+            Some((_, l)) if !l.ambient => BarkLine::Refused,
             Some((n, l)) => {
-                switch(run.world, &l, true);
-                run_action(&mut run, &l.action, true);
-                spoken(run.world, &mut bark.once, n, &l);
-                bark.entry.speaker = speaker_of(run.world, owner, &l);
-                bark.entry.line_text = l.text;
-                bark.entry.revert_animation = l.revert_animation;
-                bark.line = n;
-                let voice = near_hero(run.world, bark.entry.speaker)
-                    .then(|| voice_of(&voices, run.world, &bark.conversation, &l))
-                    .flatten();
-                bark.entry.timer = bark_seconds(voice.as_ref().map(|v| v.seconds));
-                bark.voiced = voice.is_some();
-                if let Some(clip) = voice {
-                    speak.write(Speak {
-                        after: 0.0,
-                        slot: VoiceSlot::Bark(entity),
-                        clip,
-                        speaker: Some(bark.entry.speaker),
-                    });
+                // Its switches at its start (0x007F1FC1), then the ambient branch.
+                switch(run.world, owner, l, true);
+                let others: Vec<rules::ActiveBark> = snapshot
+                    .iter()
+                    .filter(|(e, ..)| !ended.contains(e))
+                    .map(|(_, owner, participants, started)| rules::ActiveBark {
+                        owner: *owner,
+                        participants,
+                        started: *started,
+                    })
+                    .collect();
+                let mut stopped = Vec::new();
+                let played = bark_line(
+                    &mut run,
+                    owner,
+                    bark.entry.started,
+                    *n,
+                    l,
+                    &mut bark.once,
+                    &mut bark.participants,
+                    &others,
+                    &mut stopped,
+                );
+                let live: Vec<&(Entity, u32, Vec<u32>, f64)> =
+                    snapshot.iter().filter(|(e, ..)| !ended.contains(e)).collect();
+                for i in stopped {
+                    let other = live[i].0;
+                    ended.insert(other);
+                    stop.push(other);
                 }
-                text.0 = plain_line(&tags, run.world, &talks.text(l.text));
-                bark_gesture(&mut rows, bark.entry.speaker, &l);
+                bark.line = *n;
+                bark.entry.line_text = l.text;
+                played
             }
-            None => {
-                // The bark ends where Advance fails or the next line is not ambient: the manager deletes the conversation
-                // (0x006FF148), its end action run.
-                run_action(&mut run, &bark.end, true);
-                commands.entity(entity).despawn();
-                end(run.world, owner);
-                debug!("bark of {} ends", bark.owner_tag);
-            }
+            None => BarkLine::Refused,
+        };
+        if played == BarkLine::Refused {
+            // Advance answered false (no line, a line not ambient, or PlayLine's request refused): `Update` 0x006FF570 ends the
+            // entry (`EndEntry` 0x006FF020), deleting the conversation, its end action run.
+            run_action(&mut run, &bark.end, true);
+            commands.entity(entity).despawn();
+            ended.insert(entity);
+            debug!("bark of {} ends", bark.owner_tag);
+            continue;
         }
+        let Some((_, l)) = next else { continue };
+        let armed = played == BarkLine::Armed;
+        bark.entry.speaker = if armed {
+            speaker_of(run.world, owner, &l)
+        } else {
+            paragon_core::OBJECT_INVALID
+        };
+        bark.entry.revert_animation = armed && l.revert_animation;
+        let voice = armed
+            .then(|| voice_of(&voices, run.world, &bark.conversation, &l))
+            .flatten();
+        bark.entry.timer = if armed {
+            bark_seconds(voice.as_ref().map(|v| v.seconds))
+        } else {
+            0.0
+        };
+        bark.voiced = voice.is_some();
+        if let Some(clip) = voice {
+            speak.write(Speak {
+                after: 0.0,
+                slot: VoiceSlot::Bark(entity),
+                clip,
+                speaker: Some(bark.entry.speaker),
+            });
+        }
+        text.0 = if armed {
+            plain_line(&tags, run.world, &talks.text(l.text))
+        } else {
+            String::new()
+        };
+        if armed {
+            bark_gesture(&mut rows, bark.entry.speaker, &l);
+        }
+    }
+    // The entries `Arm` ended (`EndEntry(other, 1)` at 0x006FF32A): each conversation deleted, its end action run.
+    for other in stop {
+        if let Ok((_, bark, _)) = barks.get(other) {
+            let (owner, end) = (bark.entry.owner, bark.end.clone());
+            let mut scripts = Installed {
+                install: &install.0,
+                cache: &mut cache,
+                talks: &talks,
+            };
+            let mut run = Runner {
+                world: &mut world,
+                scripts: &mut scripts,
+                talks: &talks,
+                owner,
+                passed: 0,
+            };
+            run_action(&mut run, &end, true);
+        }
+        commands.entity(other).despawn();
     }
 }
 
@@ -2066,7 +2281,11 @@ fn restore_barks(
             .collect();
         return;
     }
-    if queue.is_empty() || world.0.paused() || queue.iter().any(|b| world.0.get(b.owner).is_none()) {
+    if queue.is_empty()
+        || world.0.paused()
+        || !world.0.interface.game_mode.ambient_barks()
+        || queue.iter().any(|b| world.0.get(b.owner).is_none())
+    {
         return;
     }
     if tags.is_empty() {
@@ -2126,6 +2345,7 @@ fn restore_barks(
             once: HashSet::new(),
             end,
             act: true,
+            participants: vec![owner],
         };
         begin_bark(&mut out, &mut run, &barks, &mut ended, bark);
     }
@@ -2294,8 +2514,6 @@ mod tests {
         returns: std::collections::HashMap<String, i32>,
     }
 
-    impl ConversationScripts for Mock {}
-
     impl rules::Scripts for Mock {
         fn run(&mut self, world: &mut paragon_core::World, name: &str, owner: u32) -> Result<Option<i32>, String> {
             let g = world.conversation_globals;
@@ -2393,16 +2611,109 @@ mod tests {
         assert_eq!(advance(&mut run, &c, &mut once, 0, Some(2), false), Some(3));
     }
 
-    /// PlayLine's ambient switch (0x007F1FF0): the first ambient line after the first releases the participants and makes
-    /// the conversation ambient; the action then sees DialogIsAmbient 1.
+    /// The speakers whose barks a line cleared.
+    #[derive(Default)]
+    struct Cleared(Vec<u32>);
+
+    impl ClearBarks for Cleared {
+        fn clear_speaker(&mut self, _: &mut ScriptWorld, _: &mut dyn rules::Scripts, speaker: u32) {
+            self.0.push(speaker);
+        }
+    }
+
+    fn playing_of(c: Conversation, owner: u32, player: u32) -> Playing {
+        let mut playing = Playing::new(
+            owner,
+            "",
+            "",
+            c,
+            0,
+            HashSet::new(),
+            false,
+            end_action(&Conversation::default()),
+        );
+        playing.player = player;
+        playing
+    }
+
+    /// #1, PlayLine (0x007F1EF0) and HasParticipant (0x007F0930): every line's speaker joins the participants and is frozen
+    /// while it stays listed, a third party (a companion interjecting) as much as the owner; a line spoken clears its
+    /// speaker's barks (0x007F20DD); the first line shown begins dialogue mode once (BeginOnce 0x007EED30) and opens the
+    /// journal's record, each line recorded with its speaker's current name strref (ShowLine 0x0068E381).
+    #[test]
+    fn a_lines_speaker_is_frozen_as_a_participant() {
+        let mut world = ScriptWorld(paragon_core::World::default());
+        let area = world
+            .0
+            .add(paragon_core::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
+        let owner = world
+            .0
+            .add(paragon_core::ObjectType::Creature, "o", "o", area, [0.0; 3]);
+        let alistair = world.0.add(
+            paragon_core::ObjectType::Creature,
+            "alistair",
+            "alistair",
+            area,
+            [2.0, 0.0, 0.0],
+        );
+        // Its name's strref now, as SetLocName left it (ShowLine 0x0068E381 reads the object's +0xD4).
+        world.0.get_mut(alistair).unwrap().state.insert("name_strref", 4242);
+        let talks = Talks::default();
+        let mut mock = Mock::default();
+        let c = Conversation {
+            lines: vec![
+                Some(ConversationLine::default()),
+                Some(ConversationLine {
+                    speaker: "alistair".into(),
+                    text: 7,
+                    ..Default::default()
+                }),
+            ],
+            starts: vec![0],
+            ..Default::default()
+        };
+        let mut playing = playing_of(c, owner, world.0.hero());
+        let mut cleared = Cleared::default();
+        let mut run = Runner {
+            world: &mut world,
+            scripts: &mut mock,
+            talks: &talks,
+            owner,
+            passed: 0,
+        };
+        assert!(show_line(&mut run, &mut playing, 0, &mut cleared));
+        assert!(
+            playing.begin_due && playing.begun,
+            "the first line shown begins dialogue mode"
+        );
+        playing.begin_due = false;
+        assert!(!run.world.0.frozen.contains(&alistair));
+        assert!(show_line(&mut run, &mut playing, 1, &mut cleared));
+        assert!(!playing.begin_due, "begun once");
+        assert!(
+            run.world.0.frozen.contains(&alistair),
+            "the interjecting speaker is held"
+        );
+        assert_eq!(cleared.0, [owner, alistair]);
+        assert_eq!(
+            run.world.0.journal.conversations[0],
+            [[u32::MAX, 0, 0], [4242, 7, 0]],
+            "the journal names each speaker by its object's name strref, none for one with none"
+        );
+        // The conversation gone: none of them frozen.
+        let_go(&mut run.world.0, &mut playing.participants);
+        assert!(run.world.0.frozen.is_empty());
+    }
+
+    /// PlayLine's ambient switch (0x007F2000..0x007F2069): an ambient line releases the participants, takes the player off the
+    /// list and makes the conversation ambient; its marks and its action wait for the ambient manager's request
+    /// (`begin_bark`), so nothing of it runs here.
     #[test]
     fn the_first_ambient_line_makes_the_conversation_ambient() {
         let mut world = ScriptWorld(paragon_core::World::default());
         let talks = Talks::default();
         let mut mock = Mock::default();
         let hero = world.0.hero();
-        world.0.frozen.insert(9);
-        world.0.frozen.insert(hero);
         let c = Conversation {
             lines: vec![
                 Some(ConversationLine::default()),
@@ -2415,31 +2726,10 @@ mod tests {
             starts: vec![0],
             ..Default::default()
         };
-        let mut playing = Playing {
-            owner: 9,
-            owner_tag: String::new(),
-            file: String::new(),
-            conversation: c,
-            line: 0,
-            replies: Vec::new(),
-            once: HashSet::new(),
-            voiced: None,
-            voice_until: None,
-            spoken: false,
-            offer_at: 0.0,
-            offered: false,
-            lockout: Default::default(),
-            continue_now: false,
-            passed: 0,
-            slideshow: false,
-            end: end_action(&Conversation::default()),
-            ambient: false,
-            started: false,
-            recorded: false,
-            bound: true,
-            participants: Participants::default(),
-            camera_offset: Vec3::ZERO,
-        };
+        let mut playing = playing_of(c, 9, hero);
+        admit(&mut world.0, &mut playing.participants, 9);
+        admit(&mut world.0, &mut playing.participants, hero);
+        let mut cleared = Cleared::default();
         let mut run = Runner {
             world: &mut world,
             scripts: &mut mock,
@@ -2447,14 +2737,11 @@ mod tests {
             owner: 9,
             passed: 0,
         };
-        assert!(show_line(&mut run, &mut playing, 0));
-        assert!(
-            !playing.ambient && playing.bound,
-            "the first line alone changes nothing"
-        );
-        assert!(show_line(&mut run, &mut playing, 1));
-        assert!(playing.ambient && !playing.bound);
-        assert!(run.world.0.frozen.is_empty());
-        assert_eq!(mock.log, ["run s owner=9 parameter=2 ambient=true"]);
+        assert!(show_line(&mut run, &mut playing, 0, &mut cleared));
+        assert!(!playing.ambient, "a line not ambient changes nothing");
+        assert!(show_line(&mut run, &mut playing, 1, &mut cleared));
+        assert!(playing.ambient);
+        assert!(!run.world.0.frozen.contains(&hero), "the player is off the list");
+        assert!(mock.log.is_empty(), "the ambient line's action waits for its request");
     }
 }

@@ -116,10 +116,11 @@ pub fn script_holds<L: Line>(world: &mut World, scripts: &mut dyn Scripts, owner
 }
 
 /// The line's plot condition (`PlotConditionHolds` 0x007EF090; the plot, flag and test read by 0x007EF610..0x007EF7D0): no plot
-/// is true, else the flag's value (the plot's script called, as the engine's GetPlotFlag does) is the test.
+/// is true, else the flag's value (the plot's script called, as the engine's GetPlotFlag does) is the test. A flag of -1 is
+/// asked as any other (no test of it in 0x007EF090): GetPlotFlag's answer for a flag the plot does not have decides.
 pub fn plot_holds<L: Line>(world: &mut World, scripts: &mut dyn Scripts, owner: u32, l: &L) -> bool {
     let check = l.condition();
-    if check.plot().is_empty() || check.flag() < 0 {
+    if check.plot().is_empty() {
         return true;
     }
     let set = scripts.plot_flag(world, check.plot(), check.flag(), owner);
@@ -168,23 +169,27 @@ pub fn is_available<L: Line>(
 /// (+0x35, 0x007EEE00), neither restored after; its script, if it names one, run with the conversation's owner as OBJECT_SELF
 /// (0x007EEE1C..0x007EEE3E); then, whatever the script did, a plot named has its flag set to the test (0x007EEE59, `setnz` at
 /// 0x007EEE96): the test is the value written, not a condition. It answers whether the script could be run (RunScript's 1
-/// after a balanced run, 0 for a missing script or an aborted run, 0x00A31E70), not what the script returned. A flag of -1 is
-/// not passed to SetPlotFlag, which finds no such flag and leaves (0x00760203; INFERRED, #169, that -1 is never a flag).
+/// after a balanced run, 0 for a missing script or an aborted run, 0x00A31E70), not what the script returned. Every flag is
+/// passed on, -1 too: `SetPlotFlag` (0x0075F7E0) itself does nothing for a flag its plot does not list (`FindFlagStruct`
+/// 0x0075C250, the plots' `set_plot_flag`).
 pub fn run_action(world: &mut World, scripts: &mut dyn Scripts, owner: u32, check: &impl Check, ambient: bool) -> bool {
     world.conversation_globals = ConversationGlobals {
         parameter: check.parameter(),
         ambient,
     };
     let ran = check.script().is_empty() || scripts.run(world, check.script(), owner).is_ok();
-    if !check.plot().is_empty() && check.flag() >= 0 {
+    if !check.plot().is_empty() {
         scripts.set_plot_flag(world, check.plot(), check.flag(), check.test() != 0, owner);
     }
     ran
 }
 
-/// A line's switches of one time (its start, or after it): each object of the tag, inactive ones included, activated or
-/// deactivated (`LineActive` readers 0x007EFE90..0x007EFF80; ConversationLineActive, DAOLib #178).
-pub fn switch<L: Line>(world: &mut World, l: &L, at_start: bool) {
+/// A line's switches of one time (`ApplyLineActiveSwitches` 0x007F0620; its start is phase 0, after it phase 1): each tag
+/// resolved against the conversation's owner as a speaker's is, inactive objects included ([`resolve_object_tag`] with
+/// includeInactive 1), and only a creature (`GetCreatureById`) activated or deactivated through its SetActive (vtable 0x140):
+/// phase 0 takes 1 (on) and 3 (off), phase 1 takes 2 (on) and 4 (off) (`LineActive` readers 0x007EFE90..0x007EFF80;
+/// ConversationLineActive, DAOLib #178).
+pub fn switch<L: Line>(world: &mut World, owner: u32, l: &L, at_start: bool) {
     for (tag, value) in l.switches() {
         let (activate, start) = match value {
             1 => (true, true),
@@ -193,13 +198,142 @@ pub fn switch<L: Line>(world: &mut World, l: &L, at_start: bool) {
             4 => (false, false),
             _ => continue,
         };
-        if start != at_start || tag.is_empty() {
+        if start != at_start {
             continue;
         }
-        if let Some(o) = world.by_tag(tag, 0).and_then(|id| world.get_mut(id)) {
+        // 0x007F06C3 `call ResolveObjectTag(tag, owner, 1, 0, 0)`; 0x007F06DB `cmp esi, -1; jz skip`; 0x007F06E7
+        // `call GetCreatureById`, 0x007F06EE `test esi, esi; jz skip`: no creature, no switch.
+        let found = resolve_object_tag(world, tag, owner, true);
+        if let Some(o) = found
+            .and_then(|id| world.get_mut(id))
+            .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        {
             o.active = activate;
         }
     }
+}
+
+/// `CCObject::FindNearestByTag` (0x006973B0) with no distance limit (0.0: the limit flag cleared at 0x00697418): of the
+/// objects in `reference`'s area whose tag is `tag` exactly (case and all), active ones (`IsActive`, slot 0x6C of +0x70,
+/// 0x00697531) or any with `include_inactive`, the nearest to `reference` in 3D (x, y and z of +0x120), the reference itself
+/// not left out. The walk is the area's list (+0x690: `GetFirstObjectId` 0x0067CC00, `GetNextObjectId` 0x0067CC80), kept in x
+/// order (`AddToObjectLists` 0x00682450 inserts by `FindObjectIndexByX`, `ResortObjectByX` 0x0067F660 as an object moves);
+/// a later one at the same distance replaces the one found (`best < d` skips it, `fcompp; test ah, 1` at 0x00697613). Objects
+/// of equal x are taken in id order (the order the list's insertion keeps them is not modelled). None for an empty tag
+/// (0x0069748C) or a reference with no area.
+pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_inactive: bool) -> Option<u32> {
+    let from = world.get(reference)?;
+    if tag.is_empty() {
+        return None;
+    }
+    let mut in_area: Vec<&crate::world::Object> = world
+        .ids()
+        .into_iter()
+        .filter_map(|id| world.get(id))
+        .filter(|o| o.area == from.area)
+        .collect();
+    in_area.sort_by(|a, b| a.position[0].total_cmp(&b.position[0]).then(a.id.cmp(&b.id)));
+    let mut best: Option<(f32, u32)> = None;
+    for o in in_area {
+        if o.tag != tag || !(o.is_active() || include_inactive) {
+            continue;
+        }
+        let d = o
+            .position
+            .iter()
+            .zip(&from.position)
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum::<f32>()
+            .sqrt();
+        if best.is_none_or(|(b, _)| b >= d) {
+            best = Some((d, o.id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// `Conversation::ResolveObjectTag` (0x007F2D80), the one resolver of a line's speaker (0x007F0210, includeInactive 0), its
+/// listener (0x007F02F0) and its switches (0x007F0620, includeInactive 1), every comparison exact:
+/// - `OWNER`: the conversation's owner; `PLAYER`: the party's leader (party +0x1E8, so the city gates' reserve answers for the
+///   hero it stands in for, #297);
+/// - ten units or more beginning `HENCH`: through the active party in its order (+0x234, [`crate::party::members_in_order`]):
+///   `HENCH:<tag>` is the first member from index 1 (the leader at 0 passed over) whose tag is `<tag>`; any other (the toolset's
+///   `HENCHMAN_<n>`) the member at index `<n>`, the number read from the tenth unit on (`ForScript_StringToInt`, 0 for none);
+/// - anything else: the nearest object of the tag to the owner, a creature (`GetCreatureById`), else to the leader
+///   ([`find_nearest_by_tag`]), none where neither is one.
+///
+/// None is the engine's -1.
+pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive: bool) -> Option<u32> {
+    if tag == "OWNER" {
+        return Some(owner);
+    }
+    if tag == "PLAYER" {
+        return Some(crate::leader(world));
+    }
+    let units: Vec<u16> = tag.encode_utf16().collect();
+    // ResolveObjectTag 0x007F2D80: 0x007F2DFF `cmp eax, 9; jbe` (the length, +0x14), 0x007F2E08 `push 5` (StartsWith "HENCH").
+    if units.len() > 9 && tag.starts_with("HENCH") {
+        let party = crate::party::members_in_order(world);
+        // ResolveObjectTag 0x007F2D80: 0x007F2E38 `push 5` (operator[]), 0x007F2E49 `cmp ax, 0x3a`; 0x007F2E55 `push 6` (substr).
+        if units[5] == u16::from(b':') {
+            let wanted = String::from_utf16_lossy(&units[6..]);
+            return party
+                .iter()
+                .skip(1)
+                .copied()
+                .find(|&id| world.get(id).is_some_and(|o| o.tag == wanted));
+        }
+        // ResolveObjectTag 0x007F2D80: 0x007F2F1B `push 9` (substr from the tenth unit).
+        let index = string_to_int(&String::from_utf16_lossy(&units[9..]));
+        return usize::try_from(index).ok().and_then(|i| party.get(i).copied());
+    }
+    let creature = |id: u32| {
+        world
+            .get(id)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+    };
+    let reference = if creature(owner) {
+        owner
+    } else {
+        let leader = crate::leader(world);
+        if !creature(leader) {
+            return None;
+        }
+        leader
+    };
+    find_nearest_by_tag(world, reference, tag, include_inactive)
+}
+
+/// `ScriptBackend::ForScript_StringToInt` (0x004C0950): `wcstol(s, &end, 0)` (0x008E835F): white space skipped, a sign, then
+/// the base from the digits (`0x` or `0X` hexadecimal, a leading `0` octal, else decimal), as far as the digits go; 0 where
+/// there are none; clamped to the 32-bit range on overflow.
+fn string_to_int(s: &str) -> i32 {
+    let s = s.trim_start_matches([' ', '\t', '\n', '\r', '\u{b}', '\u{c}']);
+    let (negative, s) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let hex = (s.starts_with("0x") || s.starts_with("0X")) && s[2..].starts_with(|c: char| c.is_ascii_hexdigit());
+    // ForScript_StringToInt 0x004C0950: 0x004C0975 `push 0`, the base given `_wcstol` 0x008E835F, whose 0 takes 16 after "0x",
+    // 8 after a leading 0, else 10.
+    let (radix, digits) = if hex {
+        // _wcstol 0x008E835F -> 0x008E8168, base 0: hexadecimal.
+        (16, &s[2..])
+    } else if s.starts_with('0') {
+        // _wcstol 0x008E835F -> 0x008E8168, base 0: octal.
+        (8, s)
+    } else {
+        // _wcstol 0x008E835F -> 0x008E8168, base 0: decimal.
+        (10, s)
+    };
+    let mut n: i64 = 0;
+    for c in digits.chars() {
+        let Some(d) = c.to_digit(radix) else { break };
+        n = (n * i64::from(radix) + i64::from(d)).min(i64::from(i32::MAX) + 1);
+    }
+    let n = if negative { -n } else { n };
+    n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// The line at an index (`Conversation::GetLine` 0x0068D840: none past the list or for an index the file does not hold).
@@ -235,10 +369,10 @@ pub fn first_available<L: Line>(
 ///    (0x007F1974) with `cur` unchanged, so its switches after it apply twice;
 /// 3. a reply: recorded as spoken (Visibility 2 then 1, 0x007F1700, 0x007F1640), then its action; one that cannot be run
 ///    answers false at once (0x007F199D), what was recorded staying recorded;
-/// 4. the first available NPC child of the reply (`FirstAvailable` at 0x007F19B9), which the caller plays.
+/// 4. the first available NPC child of the reply (`FirstAvailable` at 0x007F19B9), which the caller plays (`PlayLine`, whose
+///    answer is Advance's).
 ///
-/// The reply's own switches, at its start and after it, are earlier readings of the replies' phases; the after ones run even
-/// where the action fails (INFERRED, #169).
+/// The reply's own switches are never applied: Advance calls `ApplyLineActiveSwitches` for `cur` (+0x38) alone.
 #[allow(clippy::too_many_arguments)]
 pub fn advance<L: Line>(
     world: &mut World,
@@ -252,7 +386,7 @@ pub fn advance<L: Line>(
     ambient: bool,
 ) -> Option<u32> {
     let left = line_at(lines, cur)?;
-    switch(world, left, false);
+    switch(world, owner, left, false);
     let reply = match reply {
         Some(reply) => reply,
         None if !ambient => {
@@ -260,15 +394,13 @@ pub fn advance<L: Line>(
         }
         None => {
             let reply = first_available(world, scripts, owner, lines, left.children(), true, once, passed)?;
-            switch(world, left, false);
+            switch(world, owner, left, false);
             reply
         }
     };
     let r = line_at(lines, reply)?;
-    switch(world, r, true);
     spoken(world, once, reply, r);
     let ran = run_action(world, scripts, owner, r.action(), ambient);
-    switch(world, r, false);
     if !ran {
         return None;
     }
@@ -302,56 +434,76 @@ pub fn offered_replies(available: &[u32], reply: impl Fn(u32) -> (bool, bool)) -
     offered
 }
 
-/// How near the hero must be to a bark's speaker for its line to show (and its voice to play): 35.0 (0x00B1524C, Arm 0x006FF190).
+/// How near the controlled creature must be to a bark's speaker for its line to show (and its voice to play): 35.0
+/// (0x006FF3BF `fcomp [0x00b1524c]`, 0x006FF3CA `test ah, 0x41; jp` past the arming: at or under 35, Arm 0x006FF190).
 pub const BARK_RANGE: f32 = 35.0;
-/// A bark's priority in the ambient manager (entry +0x18, a double): where it comes from is not read, so all are equal
-/// (INFERRED, #169), a bark playing for its speaker then refusing another's.
-pub const BARK_PRIORITY: f64 = 0.0;
 
-/// What the ambient manager answers a line's request (`CAmbientDialogManager::RequestLine` 0x006FFAA0, which answers true or
-/// false; the admission 0x006FF190).
+/// What the ambient manager answers a line's request (`CAmbientDialogManager::RequestLine` 0x006FFAA0: `Arm`, then the line
+/// played at once where the entry is ready).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
-    /// False: `PlayLine` fails (0x007F209E).
+    /// False (`xor al, al` at 0x006FF227): `PlayLine` fails (0x007F209E) before its tail, the line neither marked nor acted.
     Refused,
-    /// True, the entry not armed (0x006FF3CD): the speaker is missing, in another area or beyond 35 m, and the bark is never
-    /// played.
+    /// True, the entry not armed (0x006FF3CD `jp 0x006ff53e`): the speaker is missing, in another area or beyond 35 m. The
+    /// entry stays as `StartAmbient` made it or the last line left it, and the manager's update advances it.
     Silent,
-    /// True, armed, played once loaded (0x006FFAE4, or `Update` 0x006FF570 later).
+    /// True, armed (+4 the speaker, +8 the listener, +0x28 the line, +0x2C set), played once loaded (0x006FFAE4, or `Update`
+    /// 0x006FF570 later).
     Plays,
 }
 
-/// The admission (0x006FF190): refused while the speaker is in the running conversation (game mode 4 and 0x0068CC30; the
-/// reading is [I] there); refused where an active bark of the same speaker has a priority at least ours, else it is stopped
-/// (0x006FF020; the indexes into `active` returned, ascending). Then silent unless `near` ([`near_hero`]). The reading's "same
-/// speaker or 0x007F0930 matches" is taken as the same speaker alone (INFERRED, #169: 0x007F0930 is not read).
+/// Another live entry, as `Arm` compares with it: the owner it is keyed by, its conversation's participants
+/// (`HasParticipant` 0x007F0930) and the time it was made (+0x18).
+#[derive(Clone, Copy, Debug)]
+pub struct ActiveBark<'a> {
+    pub owner: u32,
+    pub participants: &'a [u32],
+    pub started: f64,
+}
+
+/// Whether `Clear(id, 0, 0)` (0x006FF8E0) and `Arm` take an entry for `id`: it is keyed by `id` (its owner), or its
+/// conversation has `id` as a participant.
+pub fn bark_of(owner: u32, participants: &[u32], id: u32) -> bool {
+    owner == id || participants.contains(&id)
+}
+
+/// `CAmbientDialogManager::Arm` (0x006FF190) for the entry of `owner`, made at `started`:
+/// - refused while game mode 4 runs and `speaker` is a participant of the dialogue (0x006FF1E4 `GetGameMode`, 0x006FF21E
+///   `call IsParticipant`, 0x006FF225 `jz`, 0x006FF227 `xor al, al`), `in_dialogue` being that test;
+/// - each other entry (its key not `owner`) that is `speaker`'s ([`bark_of`], 0x006FF305 `call HasParticipant`): one made at
+///   our time or later refuses (0x006FF312 `fld [other+0x18]`, 0x006FF315 `fcomp [this+0x18]`, 0x006FF31A `test ah, 5; jp
+///   0x006ff227`), an older one is ended (0x006FF32A `call EndEntry(other, 1)`), the ones ended before a refusal staying ended;
+/// - then armed only where `near` ([`near_hero`]).
+///
+/// Answers the request and the indexes into `active` of the entries ended, ascending.
 pub fn request_line(
-    in_conversation: bool,
+    in_dialogue: bool,
     speaker: u32,
-    priority: f64,
-    active: &[(u32, f64)],
+    owner: u32,
+    started: f64,
+    active: &[ActiveBark],
     near: bool,
 ) -> (Request, Vec<usize>) {
-    if in_conversation {
+    if in_dialogue {
         return (Request::Refused, Vec::new());
     }
     let mut stopped = Vec::new();
-    for (i, &(other, theirs)) in active.iter().enumerate() {
-        if other != speaker {
+    for (i, other) in active.iter().enumerate() {
+        if other.owner == owner || !bark_of(other.owner, other.participants, speaker) {
             continue;
         }
-        if theirs >= priority {
-            return (Request::Refused, Vec::new());
+        if other.started >= started {
+            return (Request::Refused, stopped);
         }
         stopped.push(i);
     }
     (if near { Request::Plays } else { Request::Silent }, stopped)
 }
 
-/// Whether the hero is within a bark's range of its speaker, in its area (0x006FF3CD: the controlled creature's, taken as the
-/// hero, INFERRED, #169).
+/// Whether the controlled creature is within a bark's range of its speaker, in its area (Arm 0x006FF190 at 0x006FF3CD:
+/// `GetControlledCreature`, the areas through slot 0xA0 compared, then `|controlled - speaker| <= 35`).
 pub fn near_hero(world: &World, speaker: u32) -> bool {
-    match (world.get(speaker), world.get(world.hero())) {
+    match (world.get(speaker), world.get(crate::party::controlled(world))) {
         (Some(s), Some(h)) => {
             let d = [
                 s.position[0] - h.position[0],
@@ -364,22 +516,64 @@ pub fn near_hero(world: &World, speaker: u32) -> bool {
     }
 }
 
-/// The object who speaks a line, from its speaker tag (`Conversation::LineSpeaker` 0x007F0210 through the resolver 0x007F2D80):
-/// the owner for OWNER or none, the party's leader for PLAYER (the party's +0x1E8, so the city gates' reserve answers for the
-/// hero they stand in for, #297), else the tag's first active object (the speaker lookup passes includeInactive 0, 0x007F0289);
-/// one with none falls back to the owner.
+/// The object who speaks a line, from its speaker tag (`Conversation::LineSpeaker` 0x007F0210): [`resolve_object_tag`] with
+/// includeInactive 0 (0x007F0289), the owner where it finds none (an empty tag finds none).
 pub fn speaker_of(world: &World, owner: u32, tag: &str) -> u32 {
-    if tag.is_empty() || tag.eq_ignore_ascii_case("OWNER") {
-        owner
-    } else if tag.eq_ignore_ascii_case("PLAYER") {
-        crate::leader(world)
+    resolve_object_tag(world, tag, owner, false).unwrap_or(owner)
+}
+
+/// What `ScriptCommand::BEGINCONVERSATION` (0x0065D9A0) asks of the target (`CCObject::BeginConversation` 0x006976B0): the
+/// initiator, the controlled creature where it is the target itself (0x0065DA8B); none where the target does not exist, is
+/// not active (`IsActive`, slot 0x6C of its +0x70, at 0x0065DACD; the object's own +0x2C5 test after it is the same flag)
+/// or is dead (`IsDead` 0x00695300): the command then answers 0 and no conversation is asked for.
+pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) -> Option<u32> {
+    // initiator == target -> 0x0065DAA5 `call 0x005D5CA0` (GetControlledCreatureId).
+    let initiator = if initiator == target {
+        crate::party::controlled(world)
     } else {
-        world
-            .tagged(tag)
-            .into_iter()
-            .find(|&id| world.get(id).is_some_and(|o| o.active))
-            .unwrap_or(owner)
+        initiator
+    };
+    // 0x0065DAC0 `cmp esi, edi; jz push0` (GetObjectById null); 0x0065DACD `call [edx+0x6c]` (IsActive), 0x0065DACF
+    // `test al, al; jz push0`; 0x0065DAD5 `call 0x00695300` (IsDead), 0x0065DADA `test eax, eax; jnz push0`.
+    let o = world.get(target)?;
+    (o.is_active() && !world.is_dead(target)).then_some(initiator)
+}
+
+/// An object's own conversation (`CCObject` +0x3D8, the template's `Conversation` lowered, `CCObject::ReadFields` 0x0069AAD0;
+/// a creature's DialogResRef): none where it has none.
+pub fn conversation_resref(world: &World, id: u32) -> Option<&str> {
+    world
+        .get(id)?
+        .strings
+        .get("dialog")
+        .map(String::as_str)
+        .filter(|d| !d.is_empty())
+}
+
+/// Every object with a conversation of its own ([`conversation_resref`]), in id order.
+pub fn with_conversation(world: &World) -> Vec<u32> {
+    let mut ids: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| conversation_resref(world, id).is_some())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// What `CCObject::BeginConversation` (0x006976B0) opens: the name given, else the object's own (0x00697709 `cmp [edi+0x14],
+/// 0; jnz`, 0x0069771C `lea ecx, [esi+0x3d8]`).
+pub fn conversation_to_open(world: &World, target: u32, named: &str) -> String {
+    if named.is_empty() {
+        conversation_resref(world, target).unwrap_or_default().to_owned()
+    } else {
+        named.to_owned()
     }
+}
+
+/// The conversation's name as BEGINCONVERSATION passes it: cut at its first '.' (`ECString::Left(find('.'))`, 0x0065DA61).
+pub fn conversation_name(named: &str) -> &str {
+    named.split('.').next().unwrap_or(named)
 }
 
 /// The number of the ambient-continue event (`CScriptEvent` 0x402, EVENT_TYPE_AMBIENT_CONTINUE).
@@ -428,14 +622,116 @@ pub fn dlg_resource_name(name: &str) -> Option<String> {
     })
 }
 
-/// `Conversation::BeginOnce` (0x007EED30): dialogue mode is begun once per conversation (+0x34 set), and only while the client
-/// has a mode controller (`g_clientExoApp` +0xD0). Answers whether it is to be begun now.
-pub fn begin_once(entered: &mut bool, has_controller: bool) -> bool {
-    if !*entered && has_controller {
+/// `Conversation::BeginOnce` (0x007EED30): dialogue mode is begun once per conversation (+0x34 set, then a tail call of
+/// `GameModeDialog::BeginConversation` 0x006913E0), and only while the client has a mode controller (`g_clientExoApp` +0xD0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BeginOnce {
+    /// Dialogue mode is to be begun now.
+    pub begin: bool,
+    /// What it answers `PlayLine`, which shows the line only on true: 1 (AL set at 0x007EED34) where it was begun before or
+    /// there is no controller; where it begins, the tail call's answer, 1 at 0x006918BD. Its 0 (0x0069142C) is for a mode with
+    /// no conversation (+0x1C8 null), which a mode playing a line never is: the enter sets +0x1C8 before it plays the start
+    /// line (0x0068FE40).
+    pub answer: bool,
+}
+
+pub fn begin_once(entered: &mut bool, has_controller: bool) -> BeginOnce {
+    // 0x007EED30 `cmp byte [ecx+0x34], 0`; 0x007EED34 `mov al, 1`; 0x007EED36 `jnz ret`; 0x007EED45 `jz ret` (app +0xD0
+    // null); 0x007EED47 `mov [ecx+0x34], al`; 0x007EED5B `jmp 0x006913E0`, whose answer is `mov al, 1` at 0x006918BD.
+    let begin = !*entered && has_controller;
+    if begin {
         *entered = true;
-        return true;
     }
-    false
+    BeginOnce { begin, answer: true }
+}
+
+/// What `Conversation::Start`'s probe (0x007F2210 with +0x40 = -1) found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartProbe {
+    /// The opening line (+0x3C), which `PlayStartLine` (0x007F2370) then plays (an ambient one as a bark: `Start` answers
+    /// `!IsLineAmbient`).
+    Opening(u32),
+    /// `Start` answers false: no start line is available, a line's action could not be run, or the chain stopped at a line
+    /// passed over that offers worded replies (`OfferReplies` keeps them but shows nothing before dialogue mode is begun,
+    /// and +0x3C stays -1). The conversation is refused, its end action run as it is deleted.
+    Refused,
+}
+
+/// `Conversation::Start`'s probe: `FirstAvailableStart` (0x007F14D0), then `PlayLine` (0x007F1EF0) with +0x3C still -1. A line
+/// not passed over (ambient, or with text or a cut and no Skip) becomes the opening and is not played here (no switches, no
+/// action). A line passed over is spoken in the probe as `PlayLine`'s tail has it: +0x90 counted, marked seen (Visibility 2
+/// then 1), its action run (`ambient` false: +0x35 is clear), a failed one answering false; then `OfferReplies` (0x007F1A40):
+/// worded replies refuse the start, else the first empty reply, or none, goes to `Advance` (0x007F1910), whose NPC line the
+/// probe goes on with. Its own switches at the start (phase 0) are not applied: that branch of `PlayLine` is the played
+/// one's; `Advance` applies its phase 1. `empty` tells whether a string reference's text is empty. `passed` is +0x90, 0 once
+/// an opening is found that is not ambient.
+#[allow(clippy::too_many_arguments)]
+pub fn probe_start<L: Line>(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    owner: u32,
+    lines: &[Option<L>],
+    starts: &[u32],
+    once: &mut HashSet<u32>,
+    passed: &mut u32,
+    empty: impl Fn(u32) -> bool,
+) -> StartProbe {
+    let Some(mut at) = first_available(world, scripts, owner, lines, starts, false, once, *passed) else {
+        return StartProbe::Refused;
+    };
+    loop {
+        let Some(l) = line_at(lines, at) else {
+            return StartProbe::Refused;
+        };
+        // PlayLine with +0x3C == -1 (0x007F1F2B `cmp [esi+0x3c], ebp; jnz played`): 0x007F1F5B `test al, al; jnz keep`
+        // (ambient); 0x007F1F67 `test al, al; jnz passed` (Skip); 0x007F1F76 `jnz keep` (text); 0x007F1F82 `test al, al;
+        // jz passed` (no cut); keep: 0x007F1F84 +0x90 = 0 (not ambient), 0x007F1F92 `mov [esi+0x3c], edi`, AL 1.
+        if l.ambient() || !passed_over(empty(l.text()), l) {
+            if !l.ambient() {
+                *passed = 0;
+            }
+            return StartProbe::Opening(at);
+        }
+        // passed: 0x007F1FA3 `add [esi+0x90], 1`, then the tail at 0x007F215A: marks, RunLineAction, 0x007F2177 `test al,
+        // al; jz fail`, then 0x007F21A2 `call OfferReplies` (BL set).
+        *passed += 1;
+        spoken(world, once, at, l);
+        if !run_action(world, scripts, owner, l.action(), false) {
+            return StartProbe::Refused;
+        }
+        let available: Vec<u32> = l
+            .children()
+            .iter()
+            .copied()
+            .filter(|&i| {
+                line_at(lines, i)
+                    .is_some_and(|r| r.is_player() && is_available(world, scripts, owner, once, *passed, i, r))
+            })
+            .collect();
+        let offered = offered_replies(&available, |i| {
+            line_at(lines, i).map_or((false, false), |r| (!empty(r.text()), r.fast_path()))
+        });
+        if offered
+            .iter()
+            .any(|&i| line_at(lines, i).is_some_and(|r| !empty(r.text())))
+        {
+            return StartProbe::Refused;
+        }
+        match advance(
+            world,
+            scripts,
+            owner,
+            lines,
+            once,
+            *passed,
+            at,
+            offered.first().copied(),
+            false,
+        ) {
+            Some(next) => at = next,
+            None => return StartProbe::Refused,
+        }
+    }
 }
 
 /// `Conversation::LineListener` (0x007F02F0): the line's listener tag resolved against the conversation's owner (the resolver,
@@ -488,9 +784,12 @@ pub const SAVE_AMBIENT_SPEAKER: u32 = 0x4094;
 pub const SAVE_AMBIENT_CONVERSATION: u32 = 0x4095;
 pub const SAVE_AMBIENT_LINE: u32 = 0x4096;
 
-/// A bark's entry in the manager (`AmbientDialogEntry`, 0x38 bytes, 0x006FE200): its owner (+0), speaker (+4), conversation's name,
-/// the conversation's current line's text strref, its timer (+0x10) and whether it waits to load (+0x2C, INFERRED) and whether the
-/// speaker reverts its animation when the line ends (+0x24).
+/// A bark's entry in the manager (`AmbientDialogEntry`, 0x38 bytes; its constructor 0x006FE200 zeroes the timer +0x10, sets the
+/// speaker +4 to -1 and clears +0x24 and +0x2C): its owner (+0), the speaker its last armed line gave it (+4), the
+/// conversation's name, the conversation's current line's text strref, its timer (+0x10), whether it is armed and waits for
+/// its line to load (+0x2C, set by `Arm`; `Update` 0x006FF570 then plays the line once `IsReady`), whether the speaker
+/// reverts its animation when the line ends (+0x24), and when it was made (+0x18: `StartAmbient` 0x006FF9E0 reads
+/// EclipseGame +0xB4's slot 0x14; here the world's clock, of which `Arm` compares only the order).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarkEntry {
     pub owner: u32,
@@ -500,6 +799,7 @@ pub struct BarkEntry {
     pub timer: f32,
     pub pending: bool,
     pub revert_animation: bool,
+    pub started: f64,
 }
 
 /// One saved bark.
@@ -780,7 +1080,7 @@ mod tests {
     }
 
     /// An action writes its plot flag whatever the script did (a script that cannot be run still answers false but the flag is
-    /// set), and a flag of -1 is never written (RunAction 0x007EEDC0).
+    /// set), any flag the action names passed on (RunAction 0x007EEDC0, 0x007EEE59).
     #[test]
     fn an_action_sets_its_flag_even_when_its_script_fails() {
         let mut world = World::default();
@@ -801,7 +1101,11 @@ mod tests {
             ..C::default()
         };
         assert!(run_action(&mut world, &mut scripts, 0, &none, false));
-        assert_eq!(scripts.set.len(), 1);
+        assert_eq!(
+            scripts.set.last(),
+            Some(&("p".to_string(), -1, false)),
+            "-1 is passed to SetPlotFlag, which finds no such flag"
+        );
     }
 
     /// A line shown once is not offered again in its conversation (1) or in the game (2).
@@ -896,9 +1200,9 @@ mod tests {
             switches: vec![("guard".into(), 2), ("guard".into(), 3)],
             ..L::default()
         };
-        switch(&mut world, &l, false);
+        switch(&mut world, a, &l, false);
         assert!(world.get(a).unwrap().active, "2: activated after the line");
-        switch(&mut world, &l, true);
+        switch(&mut world, a, &l, true);
         assert!(!world.get(a).unwrap().active, "3: deactivated at its start");
     }
 
@@ -931,19 +1235,36 @@ mod tests {
         assert!(passed_over(true, &ambient) && !passed_over(false, &ambient));
     }
 
-    /// RequestLine's admission (0x006FF190): refused in the speaker's running conversation or by a bark of its speaker of
-    /// equal or higher priority, a lower one stopped; true but silent beyond 35 m or in another area.
+    /// Arm (0x006FF190): refused for a participant of the running dialogue (0x006FF225) or by another entry of the speaker made
+    /// at our time or later (0x006FF31D), an older one ended (0x006FF32A); an entry is the speaker's by its owner or its
+    /// participants (0x006FF305); our own entry is passed over; true but not armed beyond 35 m (0x006FF3CD).
     #[test]
     fn a_line_request_is_refused_stopped_or_silent() {
-        assert_eq!(request_line(true, 1, 0.0, &[], true).0, Request::Refused);
-        assert_eq!(request_line(false, 1, 0.0, &[(1, 0.0)], true).0, Request::Refused);
-        assert_eq!(request_line(false, 1, 0.0, &[(1, 1.0)], true).0, Request::Refused);
+        let bark = |owner, participants: &'static [u32], started| ActiveBark {
+            owner,
+            participants,
+            started,
+        };
+        assert_eq!(request_line(true, 1, 9, 0.0, &[], true).0, Request::Refused);
         assert_eq!(
-            request_line(false, 1, 1.0, &[(2, 5.0), (1, 0.0)], true),
+            request_line(false, 1, 9, 1.0, &[bark(1, &[], 1.0)], true).0,
+            Request::Refused
+        );
+        assert_eq!(
+            request_line(false, 1, 9, 1.0, &[bark(5, &[1], 0.5), bark(1, &[], 2.0)], true),
+            (Request::Refused, vec![0]),
+            "the older one stays ended"
+        );
+        assert_eq!(
+            request_line(false, 1, 9, 1.0, &[bark(2, &[], 5.0), bark(1, &[], 0.0)], true),
             (Request::Plays, vec![1])
         );
-        assert_eq!(request_line(false, 1, 0.0, &[(2, 5.0)], true), (Request::Plays, vec![]));
-        assert_eq!(request_line(false, 1, 0.0, &[], false), (Request::Silent, vec![]));
+        assert_eq!(
+            request_line(false, 1, 1, 0.0, &[bark(1, &[], 5.0)], true).0,
+            Request::Plays,
+            "our own entry"
+        );
+        assert_eq!(request_line(false, 1, 9, 0.0, &[], false), (Request::Silent, vec![]));
     }
 
     /// A bark shows only within 35 m of the hero in the hero's area (Arm 0x006FF190, jump at 0x006FF3CD).
@@ -965,18 +1286,203 @@ mod tests {
         assert!(!near_hero(&world, other));
     }
 
-    /// OWNER and no tag are the conversation's owner; a tag is its first active object, the owner when there is none.
+    /// OWNER and no tag are the conversation's owner; a tag is its active object, the owner when there is none.
     #[test]
     fn a_speaker_is_the_owner_the_leader_or_the_tags_active_object() {
         let mut world = World::default();
         let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
         let guard = world.add(ObjectType::Creature, "guard", "g", 0, [0.0; 3]);
         assert_eq!(speaker_of(&world, owner, ""), owner);
-        assert_eq!(speaker_of(&world, owner, "owner"), owner);
+        assert_eq!(speaker_of(&world, owner, "OWNER"), owner);
         assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::leader(&world));
         assert_eq!(speaker_of(&world, owner, "guard"), guard);
         world.get_mut(guard).unwrap().active = false;
         assert_eq!(speaker_of(&world, owner, "guard"), owner);
+    }
+
+    /// ResolveObjectTag (0x007F2D80) and FindNearestByTag (0x006973B0): a tag shared by several creatures names the one nearest
+    /// the owner (0x00697613) in the owner's area (0x00697556 `cmp esi, eax; jnz`), compared exactly (0x00697580); an owner that
+    /// is not a creature measures from the party's leader.
+    #[test]
+    fn a_tag_names_the_nearest_of_its_creatures_in_the_owners_area() {
+        let mut world = World::default();
+        let module = world.module();
+        let here = world.add(ObjectType::Area, "here", "here", module, [0.0; 3]);
+        let there = world.add(ObjectType::Area, "there", "there", module, [0.0; 3]);
+        let owner = world.add(ObjectType::Creature, "o", "o", here, [0.0; 3]);
+        let _far = world.add(ObjectType::Creature, "guard", "g", here, [9.0, 0.0, 0.0]);
+        let near = world.add(ObjectType::Creature, "guard", "g", here, [2.0, 0.0, 0.0]);
+        let _elsewhere = world.add(ObjectType::Creature, "guard", "g", there, [0.5, 0.0, 0.0]);
+        assert_eq!(resolve_object_tag(&world, "guard", owner, false), Some(near));
+        assert_eq!(
+            resolve_object_tag(&world, "GUARD", owner, false),
+            None,
+            "compared exactly"
+        );
+        assert_eq!(
+            speaker_of(&world, owner, "owner"),
+            owner,
+            "'owner' is a tag, found by none"
+        );
+        // A placeable owner: measured from the leader, in the leader's area.
+        let sign = world.add(ObjectType::Placeable, "sign", "sign", here, [9.0, 0.0, 0.0]);
+        let leader = crate::leader(&world);
+        if let Some(l) = world.get_mut(leader) {
+            l.area = here;
+            l.position = [1.5, 0.0, 0.0];
+        }
+        assert_eq!(resolve_object_tag(&world, "guard", sign, false), Some(near));
+    }
+
+    /// ResolveObjectTag's HENCH forms (0x007F2D80): `HENCH:<tag>` is a party member from the second on with that tag,
+    /// `HENCHMAN_<n>` the member at that index of the active party (+0x234), where they fell back to the owner before.
+    #[test]
+    fn hench_tags_name_party_members() {
+        let mut world = World::default();
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
+        let alistair = world.add(ObjectType::Creature, "gen00fl_alistair", "a", 0, [50.0, 0.0, 0.0]);
+        crate::party::set_follower_state(&mut world, alistair, crate::party::ACTIVE);
+        let party = crate::party::members_in_order(&world);
+        assert_eq!(party.len(), 2);
+        assert_eq!(speaker_of(&world, owner, "HENCH:gen00fl_alistair"), alistair);
+        assert_eq!(speaker_of(&world, owner, "HENCHMAN_1"), party[1]);
+        assert_eq!(speaker_of(&world, owner, "HENCHMAN_0"), party[0]);
+        assert_eq!(
+            speaker_of(&world, owner, "HENCHMAN_7"),
+            owner,
+            "past the party: none, so the owner"
+        );
+        // The index is read as wcstol(.., 0) reads it (0x004C0950): its base from its digits.
+        assert_eq!(speaker_of(&world, owner, "HENCHMAN_0x1"), party[1]);
+        assert_eq!(
+            (string_to_int(" 010"), string_to_int("-12z"), string_to_int("x")),
+            (8, -12, 0)
+        );
+        // The leader at index 0 is passed over by the tag form.
+        let leader_tag = world.get(party[0]).map(|o| o.tag.clone()).unwrap_or_default();
+        assert_eq!(speaker_of(&world, owner, &format!("HENCH:{leader_tag}")), owner);
+    }
+
+    /// ApplyLineActiveSwitches (0x007F0620): only a creature is switched (0x007F06EE `test esi, esi; jz skip` after
+    /// GetCreatureById), found through the resolver with inactive ones.
+    #[test]
+    fn a_switch_acts_on_creatures_only() {
+        let mut world = World::default();
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
+        let chest = world.add(ObjectType::Placeable, "chest", "c", 0, [1.0, 0.0, 0.0]);
+        let l = L {
+            switches: vec![("chest".into(), 3)],
+            ..L::default()
+        };
+        switch(&mut world, owner, &l, true);
+        assert!(world.get(chest).unwrap().active, "a placeable is not switched");
+    }
+
+    /// PlotConditionHolds (0x007EF090) asks GetPlotFlag for a flag of -1 as for any other; Advance (0x007F1910) applies none of
+    /// the reply's own switches.
+    #[test]
+    fn a_flag_of_minus_one_is_asked_and_a_reply_switches_nothing() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        scripts.flags.push(("p".into(), -1, true));
+        let l = L {
+            condition: C {
+                plot: "p".into(),
+                flag: -1,
+                test: 0,
+                ..C::default()
+            },
+            ..L::default()
+        };
+        assert!(
+            !plot_holds(&mut world, &mut scripts, 0, &l),
+            "the plot's answer decides"
+        );
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
+        let guard = world.add(ObjectType::Creature, "guard", "g", 0, [0.0; 3]);
+        let mut r = reply(&[2]);
+        r.switches = vec![("guard".into(), 3), ("guard".into(), 4)];
+        let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            owner,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        assert_eq!(next, Some(2));
+        assert!(world.get(guard).unwrap().active);
+    }
+
+    /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
+    /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
+    /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177
+    /// (the action), and OfferReplies' worded replies leaving +0x3C at -1.
+    #[test]
+    fn a_blank_opening_with_worded_replies_is_refused() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let owner = world.add(ObjectType::Creature, "o", "o", 0, [0.0; 3]);
+        let guard = world.add(ObjectType::Creature, "guard", "g", 0, [0.0; 3]);
+        let empty = |t: u32| t == 0;
+        let worded = vec![Some(npc(&[1])), Some(reply(&[]))];
+        let refused = probe_start(
+            &mut world,
+            &mut scripts,
+            owner,
+            &worded,
+            &[0],
+            &mut HashSet::new(),
+            &mut 0,
+            empty,
+        );
+        assert_eq!(refused, StartProbe::Refused);
+        let mut blank = npc(&[1]);
+        blank.action = scripted("yes");
+        blank.switches = vec![("guard".into(), 3)];
+        let shown = L { text: 5, ..npc(&[]) };
+        let lines = vec![Some(blank), Some(shown)];
+        let mut passed = 0;
+        let found = probe_start(
+            &mut world,
+            &mut scripts,
+            owner,
+            &lines,
+            &[0],
+            &mut HashSet::new(),
+            &mut passed,
+            empty,
+        );
+        assert_eq!(found, StartProbe::Opening(1));
+        assert_eq!(scripts.ran, ["yes"], "the blank line's action ran");
+        assert!(world.get(guard).unwrap().active, "its start switches did not");
+        assert_eq!(passed, 0, "an opening shown sets the count to 0");
+    }
+
+    /// BEGINCONVERSATION (0x0065D9A0): a target that is missing (0x0065DAC0), inactive (0x0065DACF) or dead (0x0065DADA) asks
+    /// nothing; the target as its own initiator stands for the controlled creature (0x0065DAA5); the name is cut at its first
+    /// '.'.
+    #[test]
+    fn begin_conversation_asks_only_of_a_live_active_target() {
+        let mut world = World::default();
+        let target = world.add(ObjectType::Creature, "t", "t", 0, [0.0; 3]);
+        world.set_dead_for_test(target, false);
+        assert_eq!(
+            begin_conversation_initiator(&world, target, target),
+            Some(crate::party::controlled(&world))
+        );
+        assert_eq!(begin_conversation_initiator(&world, 77, target), Some(77));
+        world.get_mut(target).unwrap().active = false;
+        assert_eq!(begin_conversation_initiator(&world, 77, target), None);
+        world.get_mut(target).unwrap().active = true;
+        world.set_dead_for_test(target, true);
+        assert_eq!(begin_conversation_initiator(&world, 77, target), None);
+        assert_eq!(begin_conversation_initiator(&world, 77, 12345), None);
+        assert_eq!(conversation_name("den211_leliana.dlg"), "den211_leliana");
     }
 
     /// A conversation file is told by its header, its resource named with .dlg, dialogue mode begun once, and the creature told
@@ -993,8 +1499,10 @@ mod tests {
         assert_eq!(dlg_resource_name("a.dlg").as_deref(), Some("a.dlg"));
         assert_eq!(dlg_resource_name(""), None);
         let mut entered = false;
-        assert!(!begin_once(&mut entered, false));
-        assert!(begin_once(&mut entered, true) && !begin_once(&mut entered, true));
+        assert!(!begin_once(&mut entered, false).begin);
+        assert!(begin_once(&mut entered, true).begin && !begin_once(&mut entered, true).begin);
+        // Begun before, it still answers true (0x007EED34): PlayLine shows every later line.
+        assert!(begin_once(&mut entered, true).answer);
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
         let before = world.queue_len();
@@ -1016,6 +1524,7 @@ mod tests {
             timer,
             pending: false,
             revert_animation: true,
+            started: 0.0,
         };
         let saved = write_barks(&[e(1, 2.0), e(2, 3.0)]);
         assert_eq!(

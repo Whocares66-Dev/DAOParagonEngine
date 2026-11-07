@@ -1613,9 +1613,24 @@ impl World {
     /// directly (event 60: the mode asked, 4), else the standing base slot. The dialogue mode's leave (0x006910D0) asks for
     /// no mode itself. A no-op when the mode is no longer 4 (a screen the host opened took it).
     pub fn leave_dialogue(&mut self) {
+        self.leave_dialogue_with(|_| {});
+    }
+
+    /// [`Self::leave_dialogue`], with what the dialogue mode's leave (`GameModeDialog::Leave` 0x006910D0) does to the
+    /// conversation: `during_leave` runs where the leave deletes it (`~Conversation` 0x007F0F50, its end action), after the
+    /// hostiles' reactivation and while the mode is still 4, before the next mode's enter and its event 60. Where the take
+    /// switches no mode (it takes another conversation, or the mode is no longer 4), it runs all the same, once.
+    pub fn leave_dialogue_with(&mut self, during_leave: impl FnOnce(&mut World)) {
+        let mut during_leave = Some(during_leave);
+        let mut once = |w: &mut World| {
+            if let Some(f) = during_leave.take() {
+                f(w);
+            }
+        };
         if self.interface.game_mode == GameMode::Dialog {
-            self.take_mode_request();
+            self.take_mode_request_with(&mut once);
         }
+        once(self);
     }
 
     /// The controller's take once the mode is finished (0x00640C60): the oldest request on the stack (0x00640AB0, the back
@@ -1625,11 +1640,16 @@ impl World {
     /// on the stack for the next take; Paragon makes one only at a cut's or a conversation's end (the other modes' takes,
     /// a screen's or the start menu's while interruptible, are not modelled), and a host's load clears them.
     fn take_mode_request(&mut self) {
+        self.take_mode_request_with(&mut |_| {});
+    }
+
+    /// [`Self::take_mode_request`], `leave` run inside the old mode's leave where the take switches the mode.
+    fn take_mode_request_with(&mut self, leave: &mut dyn FnMut(&mut World)) {
         loop {
             let Some(request) = self.interface.mode_requests.pop_front() else {
                 let base = self.interface.base_mode;
                 if base != self.interface.game_mode {
-                    self.switch_game_mode(base, true);
+                    self.switch_game_mode_with(base, true, leave);
                 }
                 return;
             };
@@ -1653,7 +1673,7 @@ impl World {
                 }
                 _ => {}
             }
-            self.switch_game_mode(request.mode, request.force);
+            self.switch_game_mode_with(request.mode, request.force, leave);
             return;
         }
     }
@@ -1673,10 +1693,22 @@ impl World {
     }
 
     fn switch_game_mode(&mut self, mode: GameMode, force: bool) {
-        let old = std::mem::replace(&mut self.interface.game_mode, mode);
+        self.switch_game_mode_with(mode, force, &mut |_| {});
+    }
+
+    /// The controller's switch (0x00641220's take): the old mode's leave, `leave` inside it, then the new mode's enter.
+    fn switch_game_mode_with(&mut self, mode: GameMode, force: bool, leave: &mut dyn FnMut(&mut World)) {
+        let old = self.interface.game_mode;
         if old == mode && !force {
             return;
         }
+        // Dialogue mode's leave (0x006910D0) lets the hostiles its enter deactivated go (ReactivateHostiles 0x0068F7A0), then
+        // deletes the conversation (`leave`), the mode still 4.
+        if old == GameMode::Dialog {
+            self.reactivate_hostiles();
+            leave(self);
+        }
+        self.interface.game_mode = mode;
         // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99).
         self.band_pass_due = true;
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
@@ -1686,11 +1718,8 @@ impl World {
         if let Some(on) = crate::screens::mode_saving(mode) {
             self.interface.saving_flag = on;
         }
-        // Dialogue mode's enter deactivates the hostiles (BeginConversation 0x006913E0) and its leave lets them go
-        // (0x006910D0).
-        if old == GameMode::Dialog {
-            self.reactivate_hostiles();
-        }
+        // Dialogue mode's enter deactivates the hostiles (BeginConversation 0x006913E0, reached from the enter's first line
+        // shown, so in the same take: Enter 0x0068FE40 -> PlayStartLine -> PlayLine -> BeginOnce).
         if mode == GameMode::Dialog {
             self.deactivate_hostiles();
             // The enter then has the area's type 2 effects' visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0).

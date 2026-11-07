@@ -53,7 +53,6 @@ pub fn cycle(
     mut messages: MessageReader<KeyMessage>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     objects: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
-    dialogs: Query<&ScriptObject, With<crate::conversation::dialogue::Dialog>>,
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut selected: ResMut<SelectedTarget>,
@@ -88,7 +87,7 @@ pub fn cycle(
         }
         let interactive = crate::render::glow::interactive(o);
         let has_primary_action = if is_creature {
-            let dialog = dialogs.iter().any(|d| d.0 == id);
+            let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
             creature_kind(w, &install.0, id, dialog) != 0
         } else {
             interactive
@@ -123,7 +122,6 @@ pub fn cycle(
 /// nothing.
 pub fn perform_actions(
     mut messages: MessageReader<KeyMessage>,
-    dialogs: Query<&ScriptObject, With<crate::conversation::dialogue::Dialog>>,
     under: Res<crate::input::controls::UnderCursor>,
     mut selected: ResMut<SelectedTarget>,
     install: Res<crate::world::level::Install>,
@@ -159,7 +157,8 @@ pub fn perform_actions(
         if world.0.get(target).is_none() {
             continue;
         }
-        let host = crate::input::controls::ClickHost::new(&install.0, dialogs.iter().map(|o| o.0).collect());
+        let talkers = paragon_core::conversation::with_conversation(&world.0);
+        let host = crate::input::controls::ClickHost::new(&install.0, talkers);
         crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
             if secondary {
                 paragon_core::perform_secondary_action(f, &host, target);

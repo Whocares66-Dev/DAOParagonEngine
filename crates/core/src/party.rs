@@ -456,12 +456,28 @@ pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
 }
 
 /// `ScriptBackend::ForScript_SetAILevel` (0x0064B480) alone, as `Orders::Talk` (0x007F64C0) calls it on its target: nothing while
-/// the lock (+0x2B4) is set or for the level held, and `AIMaster::SetAILevel` (0x0064B400) takes only 0..=4. The lock is left
-/// as it is (the script command sets it after).
+/// the lock (+0x2B4) is set or for the level held; -1 clears the level (`AIMaster::ClearAILevel` 0x0064B240: a level of 0..=4
+/// taken off its list, then slot 0x150 stores -1); 0..=4 stored (`AIMaster::SetAILevel` 0x0064B400); anything else nothing.
+/// The lock is left as it is (the script command sets it after).
 pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
     let Some(c) = world.get_mut(o) else { return };
+    // ForScript_SetAILevel 0x0064B480: 0x0064B484 `cmp [eax+0x2b4], 0; jnz ret0`, 0x0064B491 `cmp [eax+0x2b0], edx; jnz`.
     let locked = c.state.get(AI_LOCK).is_some_and(|l| *l != 0);
-    if !locked && (0..=4).contains(&level) && c.state.get("ai_level").copied().unwrap_or(-1) != level {
+    let held = c.state.get("ai_level").copied().unwrap_or(-1);
+    if locked || held == level {
+        return;
+    }
+    // ForScript_SetAILevel 0x0064B480: 0x0064B4A1 `cmp edx, -1; jnz`, then ClearAILevel 0x0064B240: 0x0064B24D `cmp esi, 4;
+    // ja ret0` (a held level of 0..=4 alone is on a list), 0x0064B277 `push -1`, `call [edx+0x150]`.
+    if level == -1 {
+        // ClearAILevel 0x0064B240: 0x0064B24D `cmp esi, 4; ja` (the held level on one of the five lists).
+        if (0..=4).contains(&held) {
+            c.state.insert("ai_level", -1);
+        }
+        return;
+    }
+    // ForScript_SetAILevel 0x0064B480: 0x0064B4AF `cmp edx, 4; ja ret0` (unsigned) -> SetAILevel.
+    if (0..=4).contains(&level) {
         c.state.insert("ai_level", level);
     }
 }
@@ -1703,6 +1719,25 @@ mod tests {
     use super::*;
     use crate::combat::tests::call;
     use Value::{Int as I, Object as O};
+
+    /// ForScript_SetAILevel (0x0064B480): -1 clears a held level of 0..=4 (0x0064B4A1 -> ClearAILevel 0x0064B240, its
+    /// 0x0064B24D `ja` leaving any other); 0..=4 is stored, anything past 4 nothing (0x0064B4AF); a lock holds the level
+    /// (0x0064B484).
+    #[test]
+    fn the_script_setter_clears_stores_and_respects_the_lock() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), [0.0; 3]);
+        let level = |w: &World| ai_level(w, c);
+        for_script_set_ai_level(&mut w, c, 2);
+        assert_eq!(level(&w), 2);
+        for_script_set_ai_level(&mut w, c, 7);
+        assert_eq!(level(&w), 2, "past 4: nothing");
+        for_script_set_ai_level(&mut w, c, -1);
+        assert_eq!(level(&w), -1, "-1 clears it");
+        w.get_mut(c).unwrap().state.insert(AI_LOCK, 1);
+        for_script_set_ai_level(&mut w, c, 3);
+        assert_eq!(level(&w), -1, "the lock holds");
+    }
 
     /// AdjustFollowerApproval(bNotify) queues the notice for a pool member, record or not, with the raw amount, merging
     /// per follower and dropping a sum of 0 (0x006298F0, Party.md); a creature outside the pool gets none.

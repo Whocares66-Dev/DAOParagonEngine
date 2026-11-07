@@ -100,6 +100,9 @@ pub struct Performer {
     pub(super) band: Option<super::move_update::Band>,
     /// A move to a location's turn to its orientation (sub-action 42) begun: the command ends after it.
     pub(super) turned: bool,
+    /// A conversation's walk to the spot before its target: the place it turns to face after the walk (sub-action 40,
+    /// `CSSubActionHandler::TurnToPoint` 0x007A6AF0), before it speaks (`carry_out::TalkApproach::ToSpot`).
+    pub(super) talk_face: Option<Vec3>,
     /// Its movement controller's blocked state, a creature in its way (`[creature+0xA40]`'s +0 and +4, 0x007A3A20): ticked
     /// each frame (0x006BB890), read by its walks' move update (`paragon_core::in_way`).
     pub(super) blocked: paragon_core::in_way::Blocked,
@@ -1216,6 +1219,7 @@ impl Performer {
             stall: paragon_core::Stall::default(),
             band: None,
             turned: false,
+            talk_face: None,
             blocked: paragon_core::in_way::Blocked::Clear,
             held: None,
             exploring: None,

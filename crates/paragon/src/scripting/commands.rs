@@ -798,7 +798,19 @@ pub(crate) fn carry_out(
                 use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
             }
             if let Some((target, file)) = performer.talking.take() {
-                begin_talk(&mut world.0, &mut performer, target, object.0, file);
+                match performer.talk_face.take() {
+                    // Sub-action 40 after the walk to the spot (0x007452A0): TurnToPoint (0x007A6AF0) turns toward the
+                    // target's place, `TurnToward` (0x007A51F0) on the normalised way to it, and the talk follows the turn.
+                    Some(point) => {
+                        let way = point - at.translation;
+                        performer.talking = Some((target, file));
+                        performer.moving = true;
+                        walker.running = false;
+                        walker.turning = Some((-way.x).atan2(way.y));
+                        continue;
+                    }
+                    None => begin_talk(&mut world.0, &mut performer, target, object.0, file),
+                }
             }
             // MoveToLocation is 36, 14, then 42 (0x00745630): the move done, the creature turns to the location's orientation
             // (TurnToward 0x007A51F0, done within 1 degree) and the command ends after the turn, not with the move. A walk
@@ -999,39 +1011,64 @@ pub(crate) fn carry_out(
             attack.carry_out(object.0, &mut body);
             continue;
         }
-        // A conversation, as CommandStartConversation's start does it (0x007452A0, commands.md): the
-        // speaker walks within reach of the target, then EVENT_TYPE_DIALOGUE (18) is run on the
-        // target's script, its creator the speaker and resource 0 the dialog named (rules_core's
-        // UT_Talk begins it). Reach: a creature's (InteractRadius 0) is max(3, PerSpace + 1), taken
-        // as 3; a placeable's is a spot before it, here the walkable ground nearest it.
+        // A conversation, as CommandStartConversation's start does it (`carry_out::talk_approach`, 0x007452A0): the speaker
+        // walks within reach of a target with no interaction radius (sub-action 15, reach max(3, PerSpace + 1)), or to the
+        // spot before one that has a radius, if it is farther than that spot (sub-action 14, float 0 its PerSpace), else
+        // stays; then EVENT_TYPE_DIALOGUE (18) is run on the target's script, its creator the speaker and resource 0 the
+        // dialog named (rules_core's UT_Talk begins it). After a walk to a spot the speaker first turns to face the target
+        // (sub-action 40: `talk_face`, taken at the walk's end).
         if command.kind == START_CONVERSATION {
             let target = command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID);
             let file = command.strings.first().cloned().unwrap_or_default();
-            let Some(there) = world.0.get(target).map(|o| (Vec3::from_array(o.position), o.kind)) else {
+            let Some((there, radius, facing)) = world.0.get(target).map(|o| {
+                let way = paragon_core::doors::facing_direction(o.facing);
+                (
+                    Vec3::from_array(o.position),
+                    o.interaction_radius,
+                    [way[0], way[1], 0.0],
+                )
+            }) else {
                 // The exe faults on a missing target (no check at 0x00745355).
                 world.0.complete(object.0, FAILED);
                 continue;
             };
+            let personal_space = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_core::per_space(f, object.0)
+            });
             let here = at.translation;
-            let placeable = there.1 == paragon_core::ObjectType::Placeable;
-            if carry_out::within_talk_reach(here.truncate().to_array(), there.0.truncate().to_array(), placeable) {
-                begin_talk(&mut world.0, &mut performer, target, object.0, file);
-                continue;
-            }
-            // The walk is sub-action 15 to a creature, 14 to a placeable's spot (0x007452A0), each running the move
-            // update 0x007A9130 from its first run (0x007AA200, 0x007A99B0): its search answers as a move's
-            // ([`step_search`]), a door's 6 failing the command with -9 for the scripts to open the door.
-            performer.follow = (!placeable).then_some(move_update::Follow {
+            performer.talk_face = None;
+            let (goal, range, follow) =
+                match carry_out::talk_approach(radius, personal_space, there.to_array(), facing, here.to_array()) {
+                    carry_out::TalkApproach::Follow { reach } => {
+                        if carry_out::within_talk_reach(here.truncate().to_array(), there.truncate().to_array(), reach)
+                        {
+                            begin_talk(&mut world.0, &mut performer, target, object.0, file);
+                            continue;
+                        }
+                        (there, (reach, 0.0), true)
+                    }
+                    carry_out::TalkApproach::ToSpot { spot, range, face } => {
+                        performer.talk_face = Some(Vec3::from_array(face));
+                        (Vec3::from_array(spot), (range, 0.0), false)
+                    }
+                    carry_out::TalkApproach::Here => {
+                        begin_talk(&mut world.0, &mut performer, target, object.0, file);
+                        continue;
+                    }
+                };
+            // The walk runs the move update 0x007A9130 from its first run (0x007AA200, 0x007A99B0): its search answers as a
+            // move's ([`step_search`]), a door's 6 failing the command with -9 for the scripts to open the door.
+            performer.follow = follow.then_some(move_update::Follow {
                 command: command.id,
                 target,
-                seen: there.0.truncate(),
-                range: (carry_out::TALK_REACH, 0.0),
+                seen: there.truncate(),
+                range,
                 allow_dead: command.flag(13),
             });
             performer.searching = Some(Searching {
                 command: command.id,
-                goal: there.0,
-                range: carry_out::talk_range(placeable),
+                goal,
+                range,
                 calls: 0,
                 then: Then::Talk { target, file },
             });

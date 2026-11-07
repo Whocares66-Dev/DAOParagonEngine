@@ -965,15 +965,32 @@ impl Functions<'_> {
             438 => m.push(Value::Object(crate::party::controlled(self.world))),
             // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
             440 => {
-                // BeginConversation(oInitiator, oTarget, rDialogFile): asked of the host, which
-                // plays the target's conversation (or the one named) and says so (dialogue.rs).
+                // BeginConversation(oInitiator, oTarget, rDialogFile): the name cut at its first '.', the initiator the
+                // controlled creature where it is the target; a target missing, inactive or dead asks nothing and answers 0
+                // (`crate::conversation::begin_conversation_initiator`). Else asked of the host, which plays the target's
+                // conversation (or the one named) as the mode's request (dialogue.rs), and 1; 0 where it does not open
+                // (`Conversation::Open` 0x007EF310: no name, no resource, or no conversation header).
                 let initiator = m.pop_object()?;
                 let target = m.pop_object()?;
                 let file = m.pop_string()?.to_string();
+                let file = crate::conversation::conversation_name(&file).to_owned();
                 self.log
                     .push(format!("BeginConversation {initiator} {target} {file:?}"));
-                self.world.conversations.push((initiator, target, file));
-                m.push(Value::Int(1));
+                // CCObject::BeginConversation (0x006976B0): the name given or the object's own; `GameModeDialogData::Create`
+                // (0x0068CEE0) opens it, 0x00697750 `test eax, eax; jz` -> 0x00697790 `xor al, al` where it does not open,
+                // else `SetGameMode(4, 1, data)` (0x00697765) and 0x0069777B `mov al, 1`.
+                let asked =
+                    crate::conversation::begin_conversation_initiator(self.world, initiator, target).and_then(|i| {
+                        let name = crate::conversation::conversation_to_open(self.world, target, &file);
+                        self.data
+                            .is_some_and(|d| d.conversation_opens(&name))
+                            .then_some((i, name))
+                    });
+                let answer = asked.is_some();
+                if let Some((initiator, name)) = asked {
+                    self.world.conversations.push((initiator, target, name));
+                }
+                m.push(Value::Int(answer.into()));
             }
             // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
             626 => {

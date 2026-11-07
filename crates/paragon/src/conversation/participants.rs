@@ -18,6 +18,14 @@
 //!   player (+0x30); the conversation's end and its ambient switch release all. A line's cut that follows another releases
 //!   nothing.
 //!
+//! The list is also who is frozen (#1): `CCCreature::Update` returns at once in dialogue mode for a creature
+//! `GameModeDialog::IsParticipant` (0x0068CC30) names, which is `Conversation::HasParticipant` (0x007F0930): a record in the
+//! list, bound or not, marked or not, while the conversation is not being deleted (+0x94). So a creature is frozen from its
+//! `AddParticipant` (the owner and the party's leader as the start line plays, `PlayStartLine` 0x007F2370; every line's
+//! speaker, `PlayLine` 0x007F1EF0; a no-cut line's speaker and camera partner, `ShowLine` 0x0068E250; a line cut's actors)
+//! until its record is erased (`RemoveMarked`, `RemoveParticipant`) or the conversation ends. A release leaves it listed, so
+//! frozen. [`admit`] and [`erase`] keep `World::frozen` to the list; nothing else puts a participant in or takes it out.
+//!
 //! This file is the list and its rules, with no world in it: each call answers the creatures whose binding or release is
 //! due, for the caller to do (`bind_effects`, `release_effects`).
 
@@ -28,8 +36,6 @@ struct Participant {
     id: u32,
     bound: bool,
     marked: bool,
-    /// The bind froze the creature (it was not already held), so its release gives its update back.
-    froze: bool,
 }
 
 #[derive(Default, Debug)]
@@ -48,7 +54,6 @@ impl Participants {
                 id,
                 bound: false,
                 marked: false,
-                froze: false,
             }),
         }
     }
@@ -61,18 +66,16 @@ impl Participants {
         !std::mem::replace(&mut p.bound, true)
     }
 
-    /// That a bind found the creature not yet held, and froze it.
-    pub fn froze(&mut self, id: u32) {
-        if let Some(p) = self.find(id) {
-            p.froze = true;
-        }
-    }
-
     /// `MarkParticipantForRemoval` (0x007F0770).
     pub fn mark(&mut self, id: u32) {
         if let Some(p) = self.find(id) {
             p.marked = true;
         }
+    }
+
+    /// Every creature listed, bound or not (`HasParticipant` 0x007F0930's answer), in list order.
+    pub fn ids(&self) -> Vec<u32> {
+        self.0.iter().map(|p| p.id).collect()
     }
 
     /// The creatures bound now, in list order.
@@ -85,15 +88,13 @@ impl Participants {
         self.0.iter().any(|p| p.id == id && p.bound)
     }
 
-    /// `ReleaseParticipant` (0x007F0790): the creature to release, if it was bound. It stays in the list, unbound and marked.
+    /// `ReleaseParticipant` (0x007F0790): the creature to release, if it was bound. It stays in the list, unbound and marked,
+    /// so still frozen.
     pub fn release(&mut self, id: u32) -> Option<Released> {
         let p = self.find(id).filter(|p| p.bound)?;
         p.bound = false;
         p.marked = true;
-        Some(Released {
-            id,
-            froze: std::mem::take(&mut p.froze),
-        })
+        Some(Released { id, froze: false })
     }
 
     /// `ReleaseAllParticipants` (0x007F0870), in list order.
@@ -107,19 +108,20 @@ impl Participants {
         ids.into_iter().filter_map(|id| self.release(id)).collect()
     }
 
-    /// `RemoveMarkedParticipants` (0x007F12E0): the marked released, then erased.
-    pub fn remove_marked(&mut self) -> Vec<Released> {
+    /// `RemoveMarkedParticipants` (0x007F12E0): the marked released, then erased. Answers the released and the erased.
+    pub fn remove_marked(&mut self) -> (Vec<Released>, Vec<u32>) {
         let released = self.release_all(true);
+        let erased = self.0.iter().filter(|p| p.marked).map(|p| p.id).collect();
         self.0.retain(|p| !p.marked);
-        released
+        (released, erased)
     }
 
-    /// `RemoveParticipant` (0x007F1370): one released, then erased.
-    #[cfg(test)]
-    pub fn remove(&mut self, id: u32) -> Option<Released> {
+    /// `RemoveParticipant` (0x007F1370): one released, then erased. Answers the release, and whether it was listed.
+    pub fn remove(&mut self, id: u32) -> (Option<Released>, bool) {
         let released = self.release(id);
+        let listed = self.0.iter().any(|p| p.id == id);
         self.0.retain(|p| p.id != id);
-        released
+        (released, listed)
     }
 
     /// `MakeLineCutscene`'s release for a StageAtCurrentLocation line (0x007F0960): every participant but the line's speaker
@@ -135,19 +137,34 @@ impl Participants {
     }
 }
 
-/// A creature let go: whether the bind froze it.
+/// A creature let go: whether its release gives its update back (a script's cut's actor, which nothing else holds; a
+/// conversation's participant stays frozen while it is listed, so never).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Released {
     pub id: u32,
     pub froze: bool,
 }
 
+/// `AddParticipant` (0x007F19E0) as the world sees it: listed, so frozen.
+pub fn admit(world: &mut paragon_core::World, list: &mut Participants, id: u32) {
+    list.add(id);
+    world.frozen.insert(id);
+}
+
+/// Records erased from the list: no longer participants, so no longer frozen.
+pub fn erase(world: &mut paragon_core::World, erased: &[u32]) {
+    for id in erased {
+        world.frozen.remove(id);
+    }
+}
+
 /// What binding a creature does to the world (`BindLookAt` 0x007F2460, as far as the world holds it): the module told
-/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86), its commands cleared, and held from its own update. Whether it was frozen by
-/// this, for the release.
+/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86), its commands cleared as `ClearAllCommands(1, 0)` clears them (0x007F25F3 `push 0`,
+/// 0x007F25F5 `push 1`, 0x007F25F9 `call 0x0073c930`), so a static command (a death's ExecuteEffect) stays, and held from its
+/// own update. Whether it was frozen by this, for the release.
 pub fn bind_effects(world: &mut ScriptWorld, object: u32) -> bool {
     enters_dialogue(world, object);
-    world.0.clear_all_commands(object);
+    world.0.clear_all_commands_hard(object);
     world.0.frozen.insert(object)
 }
 
@@ -171,13 +188,13 @@ pub fn enters_dialogue(world: &mut ScriptWorld, object: u32) {
 /// What releasing a creature does (`ReleaseLookAt` 0x007F2800, as far as the world holds it): its own update back where the
 /// bind took it, its CREATURE_SPAWN_DEAD read again (0x007F2B12), and its looks built again from what it has equipped
 /// (RebuildAppearanceFromEquipment, at 0x007F2881: the cut's worn-set dropped).
-pub fn release_effects(world: &mut ScriptWorld, released: &[Released]) {
+pub fn release_effects(world: &mut paragon_core::World, released: &[Released]) {
     for r in released {
         if r.froze {
-            world.0.frozen.remove(&r.id);
+            world.frozen.remove(&r.id);
         }
-        world.0.spawn_dead_pending.push(r.id);
-        if let Some(o) = world.0.get_mut(r.id) {
+        world.spawn_dead_pending.push(r.id);
+        if let Some(o) = world.get_mut(r.id) {
             o.state.remove(crate::creature::character::CUT_WORN);
         }
     }
@@ -186,6 +203,32 @@ pub fn release_effects(world: &mut ScriptWorld, released: &[Released]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BindLookAt (0x007F2460) clears with ClearAllCommands(1, 0) (0x007F25F9): the creature's static command under way (a
+    /// death) and its queued static ones stay, the rest go.
+    #[test]
+    fn a_bind_keeps_static_commands() {
+        let mut world = ScriptWorld(paragon_core::World::default());
+        let c = world.0.add(paragon_core::ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let command = |is_static| paragon_core::CommandData {
+            is_static,
+            ..Default::default()
+        };
+        if let Some(o) = world.0.get_mut(c) {
+            o.current = Some(command(true));
+            o.commands.extend([command(false), command(true)]);
+        }
+        bind_effects(&mut world, c);
+        let o = world.0.get(c).unwrap();
+        assert!(
+            o.current.as_ref().is_some_and(|c| c.is_static),
+            "the static command under way stays"
+        );
+        assert!(
+            o.commands.len() == 1 && o.commands[0].is_static,
+            "only the static queued one stays"
+        );
+    }
 
     fn ids(released: &[Released]) -> Vec<u32> {
         released.iter().map(|r| r.id).collect()
@@ -202,7 +245,7 @@ mod tests {
         assert!(!list.bind(7), "bound again by the next cut: no second binding");
         assert!(list.is_bound(7));
         // Its mark was cleared: nothing is removed.
-        assert!(list.remove_marked().is_empty());
+        assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()));
         assert!(list.is_bound(7));
     }
 
@@ -213,9 +256,9 @@ mod tests {
         list.add(1);
         assert!(list.release(1).is_none(), "added, never bound");
         assert!(list.bind(2));
-        list.froze(2);
         let released = list.release(2).expect("bound");
-        assert_eq!(released, Released { id: 2, froze: true });
+        assert_eq!(released, Released { id: 2, froze: false });
+        assert!(list.ids().contains(&2), "released, still listed: still frozen");
         assert!(list.release(2).is_none(), "released once");
         assert!(list.bind(2), "released, it binds afresh");
     }
@@ -232,7 +275,9 @@ mod tests {
         list.mark(2);
         list.mark(3);
         list.add(2);
-        assert_eq!(ids(&list.remove_marked()), [1, 3]);
+        let (released, erased) = list.remove_marked();
+        assert_eq!(ids(&released), [1, 3]);
+        assert_eq!(erased, [1, 3]);
         assert!(!list.is_bound(1) && list.is_bound(2));
         assert_eq!(ids(&list.release_all(false)), [2]);
         assert!(list.release_all(false).is_empty());
@@ -249,6 +294,6 @@ mod tests {
         }
         assert_eq!(ids(&list.release_others(11, 13)), [10, 12]);
         assert!(list.is_bound(11) && list.is_bound(13));
-        assert_eq!(ids(&list.remove(11).into_iter().collect::<Vec<_>>()), [11]);
+        assert_eq!(list.remove(11), (Some(Released { id: 11, froze: false }), true));
     }
 }

@@ -6,11 +6,14 @@
 //! the fixed close-up of its speaker for a line with no cut ([`dialogue_shot`], recomputed every frame) and the line's cut's
 //! own camera; and the only body turn of a conversation is the owner's, at its start ([`entry_steps`]).
 //!
-//! Measured against the running game (2026-11-05, Redcliffe, Ladder/Slot_11, a no-cut line of Murdock's through
-//! `BeginConversation`, 1280x720): the close-up's figures, 15 degrees, a field of view of 40 degrees over the aspect, 0.06 m,
-//! 2 degrees and the 0.9 m ([`SHOT_SWING`], [`SHOT_FOV`], [`SHOT_DROP`], [`SHOT_AIM`], [`SHOT_DISTANCE`]) put the camera within
-//! 0.4 mm of the rig's pose, its direction to four places, its field of view 22.5 exactly (the test
-//! `a_line_is_shot_as_the_running_game_shot_it`). Still INFERRED (#169): the pause row played at the start.
+//! The close-up's figures are `PlaceDialogueCamera`'s (0x0068D4B0) constants, read: 15 degrees (its cos and sin, 0.9659258 and
+//! 0.25881904), the 0.9 m, a field of view of 40 degrees over the aspect, 0.06 m, and 2 degrees (`s_nudgeScale`, 1 - cos 2
+//! degrees = 0.00060915947 and sin 2 degrees = 0.034899496) ([`SHOT_SWING`], [`SHOT_DISTANCE`], [`SHOT_FOV`], [`SHOT_DROP`],
+//! [`SHOT_AIM`]). Checked against the running game (2026-11-05, Redcliffe, Ladder/Slot_11, a no-cut line of Murdock's
+//! through `BeginConversation`, 1280x720): the camera within 0.4 mm of the rig's pose, its direction to four places, its field
+//! of view 22.5 exactly (the test `a_line_is_shot_as_the_running_game_shot_it`). The pause at the start is the owner's slot
+//! 0xB0 called as (1, 1.0, -1.0, 1) (`BeginConversation` 0x006913E0: 0x0069177E `fld [0x00ae2e00]`, 0x00691797 `fld1`,
+//! 0x0069179C `push 1`, 0x00691786 `mov edx, [eax+0xb0]`, 0x0069179E `call edx`), [`EntryStep::PlayPause`].
 
 /// A line's timer is its voice's (or cut's) length less this (`s_replyLeadSeconds`, 0x00C01810), none below 0
 /// (`ShowLine` 0x0068E250's common tail).
@@ -23,13 +26,15 @@ pub const SKIP_LOCKOUT: f32 = 1.0;
 
 /// The close-up's distance from the speaker's eyes, metres (`PlaceDialogueCamera` 0x0068D4B0; the factor 0.9).
 pub const SHOT_DISTANCE: f32 = 0.9;
-/// The close-up is swung this far about z from the line to the partner, degrees (measured).
+/// The close-up is swung this far about z from the line to the partner, degrees (0x0068D4B0: the rotation's cos 0.9659258 and
+/// sin 0.25881904).
 pub const SHOT_SWING: f32 = 15.0;
-/// The camera looks back at the eyes turned this much, degrees (measured).
+/// The camera looks back at the eyes turned this much, degrees (0x0068D4B0: the look target nudged by (1 - cos 2 degrees) and
+/// sin 2 degrees of the swung offset, 0.00060915947 and 0.034899496, so the way back turned 2 degrees).
 pub const SHOT_AIM: f32 = 2.0;
-/// The camera looks this far below the eyes, metres (measured).
+/// The camera looks this far below the eyes, metres (0x0068D4B0: the look target's z, eyes - 0.06).
 pub const SHOT_DROP: f32 = 0.06;
-/// The close-up's vertical field of view over the aspect, degrees (measured: 22.5 at 16:9).
+/// The close-up's vertical field of view over the aspect, degrees (0x0068D4B0: 40 / the renderer's aspect; 22.5 at 16:9).
 pub const SHOT_FOV: f32 = 40.0;
 
 /// A line with no cut: its voice's length (`None` for no voice file: 0, INFERRED), or 1.0 for a NoVOIngame line, less

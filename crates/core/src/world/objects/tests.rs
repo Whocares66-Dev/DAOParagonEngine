@@ -2268,3 +2268,62 @@ fn a_visibility_target_of_hidden_fades_the_object_out() {
     crate::party::tick_scene(&mut w, 1.0, 1.0);
     assert_eq!(crate::party::scene_alpha(&w, id), 0.0);
 }
+
+/// A data double whose install holds the conversations named, and no other.
+struct Conversations(&'static [&'static str]);
+
+impl crate::world::game::Data for Conversations {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn conversation_opens(&self, name: &str) -> bool {
+        self.0.contains(&name)
+    }
+}
+
+/// BeginConversation (440, 0x0065D9A0 -> CCObject::BeginConversation 0x006976B0): with no name the target's own conversation
+/// (+0x3D8, 0x0069771C) is opened; a file that does not open asks nothing and answers 0 (0x00697752 `jz` -> 0x00697790
+/// `xor al, al`), one that opens is asked for and answers 1 (0x0069777B).
+#[test]
+fn begin_conversation_answers_whether_the_file_opens() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let talker = world.add(ObjectType::Creature, "talker", "talker", area, [0.0; 3]);
+    world.set_dead_for_test(talker, false);
+    let hero = world.hero();
+    let data = Conversations(&["talker_own"]);
+    let ask = |world: &mut World, named: &str| {
+        let ops = vec![
+            s(named),
+            object(talker),
+            object(hero),
+            Op::Action { command: 440, args: 3 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(world);
+        functions.data = Some(&data);
+        machine.run(&script, &mut functions).unwrap();
+        machine.stack().to_vec()
+    };
+    assert_eq!(ask(&mut world, ""), [Value::Int(0)], "no conversation of its own");
+    world
+        .get_mut(talker)
+        .unwrap()
+        .strings
+        .insert("dialog", "talker_own".into());
+    assert_eq!(ask(&mut world, ""), [Value::Int(1)]);
+    assert_eq!(
+        ask(&mut world, "missing.dlg"),
+        [Value::Int(0)],
+        "a named file that does not open"
+    );
+    assert_eq!(world.conversations, [(hero, talker, "talker_own".to_string())]);
+}

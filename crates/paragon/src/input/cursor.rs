@@ -361,7 +361,6 @@ fn choose(
     inputs: Res<crate::input::Inputs>,
     orbit: Res<crate::input::controls::Orbit>,
     camera: Option<Res<crate::camera::GameCamera>>,
-    dialogs: Query<&crate::scripting::ScriptObject, With<crate::conversation::dialogue::Dialog>>,
     install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,
     targeting: Res<crate::input::aim::AbilityTargeting>,
@@ -386,7 +385,7 @@ fn choose(
                 match *under {
                     UnderCursor::Object(id) => {
                         let secondary = inputs.down(crate::input::NumberedInput::ShowSecondaryInteraction);
-                        let dialog = dialogs.iter().any(|o| o.0 == id);
+                        let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
                         let name = object_cursor(w, &install.0, id, secondary, dialog);
                         if name != STANDARD && mouse.pressed(buttons.act) {
                             format!("{name}_pressed")

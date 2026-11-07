@@ -73,7 +73,7 @@
 //! (the GUI's slot 0x88, 0x00610860) and its leave hides it (slot 0x8C, 0x00610870); seen in play. gui.rs plays it in
 //! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
-use crate::conversation::participants::{Participants, Released as LetGo, bind_effects, release_effects};
+use crate::conversation::participants::{Participants, Released as LetGo, admit, bind_effects, erase, release_effects};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::platform::collections::HashMap;
@@ -1709,12 +1709,14 @@ fn bind(
                 }
             }
             // BindObject (0x007CF390): through the conversation's participants for a line's cut, which bind a creature the
-            // first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's.
-            if participants.as_deref_mut().is_none_or(|p| p.bind(object)) && bind_effects(world, object) {
-                match participants.as_deref_mut() {
-                    Some(p) => p.froze(object),
-                    None => playing.froze.push(object),
-                }
+            // first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's. A participant is
+            // frozen while it is listed (participants.rs), so only a script's cut's actor is given its update back at its
+            // release.
+            if participants.as_deref_mut().is_none_or(|p| p.bind(object))
+                && bind_effects(world, object)
+                && participants.is_none()
+            {
+                playing.froze.push(object);
             }
             commands.entity(entity).try_insert(Acting);
             continue;
@@ -1863,7 +1865,7 @@ fn release(
                 froze: playing.froze.contains(&id),
             })
             .collect();
-        release_effects(world, &released);
+        release_effects(&mut world.0, &released);
     }
     info!("cutscene {} let go at {:.2} s", playing.name, playing.t);
 }
@@ -2014,10 +2016,10 @@ fn follow_dialogue(
     {
         let speaker = crate::conversation::dialogue::speaker_of(&world, *owner, line);
         let released = participants.release_others(speaker, paragon_core::leader(&world.0));
-        release_effects(&mut world, &released);
+        release_effects(&mut world.0, &released);
     }
     // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5).
-    if let Some((file, at, line, owner)) = current
+    if let Some((ref file, at, ref line, owner)) = current
         && line.cutscene
         && !line.skip
         && cutscenes.playing.is_none()
@@ -2085,14 +2087,27 @@ fn follow_dialogue(
         }
     }
     // A line with no cut (or one that would not load, which MakeLineCutscene answers as none): ShowLine's other branch
-    // (0x0068E250) removes the marked participants and releases all the rest (0x007F12E0, 0x007F0870).
+    // (0x0068E250) adds the line's speaker and the camera partner (GetCameraPartner 0x0068D270), then removes the marked
+    // participants and releases all the rest (0x007F12E0, 0x007F0870). The ones it adds are frozen from then.
     if new_line
         && cutscenes.playing.is_none()
-        && let Some(participants) = dialogue.participants_mut()
+        && let Some((_, _, line, owner)) = &current
     {
-        let mut released = participants.remove_marked();
-        released.extend(participants.release_all(false));
-        release_effects(&mut world, &released);
+        let speaker = crate::conversation::dialogue::speaker_of(&world, *owner, line);
+        let partner = paragon_core::staging::partner_is(
+            paragon_core::controlled(&world.0),
+            *owner,
+            world.0.hero(),
+            paragon_core::OBJECT_INVALID,
+        );
+        if let Some(participants) = dialogue.participants_mut() {
+            admit(&mut world.0, participants, speaker);
+            admit(&mut world.0, participants, partner);
+            let (mut released, erased) = participants.remove_marked();
+            released.extend(participants.release_all(false));
+            release_effects(&mut world.0, &released);
+            erase(&mut world.0, &erased);
+        }
     }
 }
 

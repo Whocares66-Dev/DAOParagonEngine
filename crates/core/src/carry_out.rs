@@ -15,8 +15,7 @@ use crate::{
 /// anim_combat 100 `enter`, a non-humanoid's start of combat.
 pub const ENTER: i32 = 100;
 
-/// How near a creature the one who starts a conversation with it walks: max(3, PerSpace + 1), the
-/// creatures' PerSpace being under 2 (commands.md, CommandStartConversation).
+/// The least reach of a conversation's walk to an object with no interaction radius ([`talk_approach`]: max(3, PerSpace + 1)).
 pub const TALK_REACH: f32 = 3.0;
 
 /// Whether the stance a creature is loaded with is the combat one (`stance` calls it once, at the first frame).
@@ -123,15 +122,64 @@ pub fn draw_for_attack(world: &mut World, object: u32) -> bool {
     wanted
 }
 
-/// Whether the speaker is near enough to the creature it talks to to speak at once, not walk: a placeable's reach is a spot before
-/// it, found by walking.
-pub fn within_talk_reach(here: [f32; 2], there: [f32; 2], placeable: bool) -> bool {
-    !placeable && distance(here, there) <= TALK_REACH
+/// Whether the speaker is near enough to the object it talks to to speak at once, not walk: within the reach of a
+/// [`TalkApproach::Follow`] (sub-action 15 within its float 0 answers done at once).
+pub fn within_talk_reach(here: [f32; 2], there: [f32; 2], reach: f32) -> bool {
+    distance(here, there) <= reach
 }
 
-/// The range a conversation's walk keeps from its target: a creature's, or none to a placeable's spot (0x007452A0).
-pub fn talk_range(placeable: bool) -> (f32, f32) {
-    if placeable { (0.0, 0.0) } else { (TALK_REACH, 0.0) }
+/// What a conversation's start walks before it speaks (`Commands::StartConversationStart` 0x007452A0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TalkApproach {
+    /// The target has no interaction radius: sub-action 15 (move to the object) within `reach`, max(3, the speaker's
+    /// PerSpace + 1) (the double 0x00AF0C38 = 3.0, the float 0x00B0F268 = 1.0).
+    Follow { reach: f32 },
+    /// The target has one, and the speaker is farther from it than its spot: sub-action 14 to `spot`, the target's place
+    /// plus its facing times (radius + the speaker's PerSpace, `CCCreature::PersonalSpace`, slot 0x9C), float 0 the speaker's
+    /// PerSpace (`range`); then sub-action 40, the speaker turned to face the target's place (`face`).
+    ToSpot { spot: [f32; 3], range: f32, face: [f32; 3] },
+    /// The target has one and the speaker is no farther from it than its spot: no walk and no turn, it speaks where it
+    /// stands.
+    Here,
+}
+
+/// [`TalkApproach`] from the target's interaction radius (`GetInteractionRadius` 0x006953D0), the speaker's PerSpace, the
+/// target's place and facing (a direction, normalised as the exe does its +0x12C), and the speaker's place. The distances
+/// compared are squared and in 3D.
+pub fn talk_approach(
+    radius: f32,
+    personal_space: f32,
+    target: [f32; 3],
+    facing: [f32; 3],
+    speaker: [f32; 3],
+) -> TalkApproach {
+    // 0x00745357 `call GetInteractionRadius`; 0x00745368 `test ah, 0x44; jp radius_branch`: a radius of 0 follows.
+    // 0x0074537A `fld [0x00b0f268]` (1.0) `fadd` PerSpace (+0x7B0 -> +0x60); 0x00745386 `fld double [0x00af0c38]` (3.0),
+    // `fcom`, 0x00745392 `test ah, 0x41`: the larger is float 0.
+    if radius == 0.0 {
+        return TalkApproach::Follow {
+            reach: TALK_REACH.max(personal_space + 1.0),
+        };
+    }
+    // `Vector3::Normalized` of the facing (+0x12C), times (radius + PersonalSpace), from the target's place.
+    let length = facing.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let out = radius + personal_space;
+    let spot: [f32; 3] = std::array::from_fn(|i| {
+        let way = if length > 0.0 { facing[i] / length } else { 0.0 };
+        target[i] + way * out
+    });
+    // 0x00745512 `fcompp`, 0x00745516 `test ah, 5; jp 0x007455ae` (no walk): the spot's squared distance to the target
+    // below the speaker's walks (sub-action 14, then 0x28).
+    let far = |p: [f32; 3]| p.iter().zip(&target).map(|(a, b)| (a - b) * (a - b)).sum::<f32>();
+    if far(spot) < far(speaker) {
+        TalkApproach::ToSpot {
+            spot,
+            range: personal_space,
+            face: target,
+        }
+    } else {
+        TalkApproach::Here
+    }
 }
 
 /// `CSSubActionHandler::Talk` (sub-action 12, 0x007A3700), first step: the target must exist and be alive (else -1, the command
@@ -693,6 +741,33 @@ mod tests {
         let item = w.add(ObjectType::Item, "loot", "loot", area, [0.0; 3]);
         w.get_mut(door).unwrap().inventory.push(item);
         assert_eq!(use_check(&w, door, user, true), Ok(true));
+    }
+
+    /// StartConversationStart (0x007452A0): an object with no interaction radius (0x00745368) is walked to within max(3,
+    /// PerSpace + 1) (0x00745386, 0x00745392); one with a radius is approached at the spot before its face, radius + PerSpace
+    /// out, only from farther than that spot (0x00745516), and faced after; from nearer the speaker talks where it stands.
+    #[test]
+    fn a_talk_walks_to_its_reach_or_to_the_spot_before_the_object() {
+        assert_eq!(
+            talk_approach(0.0, 0.5, [0.0; 3], [0.0, 1.0, 0.0], [9.0, 0.0, 0.0]),
+            TalkApproach::Follow { reach: 3.0 }
+        );
+        assert_eq!(
+            talk_approach(0.0, 2.5, [0.0; 3], [0.0, 1.0, 0.0], [9.0, 0.0, 0.0]),
+            TalkApproach::Follow { reach: 3.5 }
+        );
+        let bookcase = [10.0, 0.0, 0.0];
+        match talk_approach(1.0, 0.5, bookcase, [0.0, 2.0, 0.0], [10.0, 9.0, 0.0]) {
+            TalkApproach::ToSpot { spot, range, face } => {
+                assert!((spot[1] - 1.5).abs() < 1e-6 && spot[0] == 10.0, "{spot:?}");
+                assert_eq!((range, face), (0.5, bookcase));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            talk_approach(1.0, 0.5, bookcase, [0.0, 1.0, 0.0], [10.0, 1.0, 0.0]),
+            TalkApproach::Here
+        );
     }
 
     fn sub(kind: u32, elapsed_ms: i32, length_ms: i32) -> Subaction {

@@ -313,7 +313,6 @@ fn act_button(
     mut orbit: ResMut<Orbit>,
     mut ground: ResMut<GroundClick>,
     under: Res<UnderCursor>,
-    dialogs: Query<&ScriptObject, With<crate::conversation::dialogue::Dialog>>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     (mut aiming, sounds, camera, mut cache, talks): (
@@ -390,7 +389,7 @@ fn act_button(
                 KeyCode::AltRight,
             ]);
             if !modified {
-                let talkers = dialogs.iter().map(|o| o.0).collect();
+                let talkers = paragon_core::conversation::with_conversation(&world.0);
                 act_on(&mut world, &install.0, &mut cache, talks.as_deref(), target, talkers);
             }
         }
