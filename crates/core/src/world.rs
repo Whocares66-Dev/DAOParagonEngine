@@ -460,6 +460,11 @@ pub struct World {
     timer_frozen: Option<(i32, i32)>,
     /// What `now` was when the play time read 0: a load puts the play time to the seconds played the save kept.
     pub play_zero: f64,
+    /// The player's area-map settings: `CCPlayer` +0x64 MapZoom (a float) and +0x74 LegendVisible (a bool), which the map's
+    /// movie reads and sets (`Player.MapZoom`, `Player.LegendVisible`, Map.as) and a save keeps with the player (16295,
+    /// 16296). A new party sets them to 1.0 and false (`CreateParty` 0x0069D200).
+    pub map_zoom: f32,
+    pub legend_visible: bool,
     /// What `now` was at the last perception update, for the stealth countdowns' milliseconds (perception.rs).
     pub perceive_clock: f64,
     /// The areas' creature trees as the frame's rebuild left them (perception.rs's `rebuild_creature_trees`), which the
@@ -746,6 +751,8 @@ impl Default for World {
             now: 0.0,
             timer_offset_ms: NEW_GAME_TIMER_MS,
             play_zero: 0.0,
+            map_zoom: 0.0,
+            legend_visible: false,
             perceive_clock: 0.0,
             creature_trees: Default::default(),
             step: 0,
@@ -838,23 +845,8 @@ impl Default for World {
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         // The hero (the player's creature, tag "player") and the party, which exist from the
         // start; the hero is placed where the player is.
-        world.party = world.add(ObjectType::Party, "", "", OBJECT_INVALID, [0.0; 3]);
-        world.hero = world.add(
-            ObjectType::Creature,
-            "player",
-            "default_player",
-            OBJECT_INVALID,
-            [0.0; 3],
-        );
-        // #34: the hero is in the party's pool from the start, so it has tactics, a new object's
-        // (combat.rs's `fresh_tactics`).
-        if let Some(h) = world.objects.get_mut(&world.hero) {
-            crate::combat::tactics::fresh_tactics(&mut h.creature);
-            // The hero maker's CharType 1 (0x0069D910, `push 1; call 0x0069E480` at 0x0069DA05).
-            h.state.insert(CHAR_TYPE, 1);
-            // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
-            h.state.insert("group", 0);
-        }
+        world.create_party();
+        world.create_hero();
         // Stand-in for a load (a level or an area started directly, no chargen): the load restores
         // the saved selected character (0x00638560) and leader, here the hero's both. A new game's
         // join (`party::join_new_game`) does it again at chargen's end, as the exe's does. Saves: #20.
@@ -1854,6 +1846,55 @@ impl World {
         self.now - self.play_zero
     }
 
+    /// `CCPlayer::ResetPlayTime` (0x0069D2B0): the total played back to 0 (+0x88)
+    /// at 0x0069D2B3, and the frame clock's whole seconds kept as the last sample (+0x84, the clock `g_eclipseGame`+0xB4
+    /// truncated by `_ftol2_sse` at 0x0069D2CF).
+    /// GetPlayTime (0x0069D340) adds the whole seconds the clock has moved since its last sample, so what it reads after is
+    /// the clock's whole seconds less the sample's: `play_zero` stands where the play time's truncation gives that.
+    pub fn reset_play_time(&mut self) {
+        let clock = self.now + self.held_for;
+        self.play_zero = self.now - clock.fract();
+    }
+
+    /// `CCPlayer::CreateHero` (0x0069D910) as far as the world holds it, before its template is laid over: a new creature
+    /// (`CCCreature(-1, 1, 1)`, the next free id), made the hero, with CharType 1 (`SetIsPlayerCharacter(true)` 0x0069E480,
+    /// the call at 0x0069DA05). Its template (default_player, or the save record's resref) is the host's to load.
+    pub(crate) fn create_hero(&mut self) -> u32 {
+        self.hero = self.add(
+            ObjectType::Creature,
+            "player",
+            "default_player",
+            OBJECT_INVALID,
+            [0.0; 3],
+        );
+        // #34: the hero is in the party's pool from the start, so it has tactics, a new object's
+        // (combat.rs's `fresh_tactics`).
+        if let Some(h) = self.objects.get_mut(&self.hero) {
+            crate::combat::tactics::fresh_tactics(&mut h.creature);
+            h.state.insert(CHAR_TYPE, 1);
+            // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
+            h.state.insert("group", 0);
+        }
+        self.hero
+    }
+
+    /// `CCPlayer::CreateParty` (0x0069D200): a new `CCParty` (0x4B0 bytes, its constructor 0x0063A3C0, a new object id)
+    /// at the player's +0x58, as the constructor starts every party: what Paragon keeps of it, its state (`PartyData`'s
+    /// default is the constructor's), the recipes of its inventory (+0x20C), its tracking (+0x414..+0x430) and the plot
+    /// manager it makes afresh (`EnsurePlotManager` 0x0062EBC0: +0x210 is 0 from the constructor), and the player's MapZoom
+    /// 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
+    pub(crate) fn create_party(&mut self) {
+        self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, [0.0; 3]);
+        self.party_state = crate::party::PartyData::default();
+        self.recipes.clear();
+        self.survival = Default::default();
+        self.tracked.clear();
+        self.plots.clear();
+        // `push 0x3f800000` for MapZoom's Set, `push 0` for LegendVisible's (0x0069D200).
+        self.map_zoom = 1.0;
+        self.legend_visible = false;
+    }
+
     /// The world's clock moved to the host's (`elapsed`, its seconds): `now` follows it, less the time the world has been
     /// held. While held `now` (and so the world timer, the day clock, the effects' ends and the events' due times) stands,
     /// as the world timer's +0x58 hold freezes its time (0x00A35DE0, read through 0x00A35AF0); the frame goes on, and
@@ -2621,6 +2662,23 @@ mod clock_tests {
         w.tick(15.0);
         assert_eq!(w.now, 11.0, "on from where it stood, less the 4 s held");
         assert_eq!(w.play_time(), 15.0);
+    }
+
+    /// `ResetPlayTime` (0x0069D2B0) starts the count at 0 from the frame clock's whole second (+0x84, truncated at
+    /// 0x0069D2CF), so the time spent before (the start-up movies, the menus) is not played time, and what GetPlayTime reads
+    /// after is the clock's whole seconds since that second: 10.7 to 12.2 is two of them, not one.
+    #[test]
+    fn a_reset_play_time_counts_the_clocks_whole_seconds_from_zero() {
+        let mut w = World::default();
+        w.tick(10.7);
+        w.reset_play_time();
+        assert_eq!(w.play_time() as i32, 0);
+        w.tick(12.2);
+        assert_eq!(w.play_time() as i32, 2);
+        // Held, the frame clock goes on and so does the play time.
+        w.set_game_mode(GameMode::Cutscene, true);
+        w.tick(13.1);
+        assert_eq!(w.play_time() as i32, 3);
     }
 
     /// A paused game updates no creature, so a command queued in the pause is not begun: the save's own Wait is queued

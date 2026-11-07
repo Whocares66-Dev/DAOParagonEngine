@@ -326,33 +326,45 @@ pub fn refresh(
             hero_name(world)
         };
     }
-    let hero = t.saves.hero.clone();
-    let mode = t.saves.mode;
+    let class_id = t
+        .members
+        .iter()
+        .find(|m| m.id == t.hero)
+        .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
+        .map_or(0, |a| a.1 as i32);
+    list_saves(&mut t.saves, class_id, world.0.play_time(), install, talks);
+}
+
+/// The current hero's saves listed again (`SaveLoadProxy::RefreshSaves` 0x006D1160): every kind but in the save screen's
+/// mode, which lists the manual saves with "New Save" first, its class and time played the hero's.
+pub(crate) fn list_saves(
+    saves: &mut crate::ui::tree::SaveView,
+    class_id: i32,
+    play_time: f64,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) {
+    let hero = saves.hero.clone();
+    let mode = saves.mode;
     let mut files = saves_of(install, &hero, mode != 1, talks);
     if mode == 1 {
         let used: Vec<i32> = files.iter().map(|e| e.slot).collect();
         let next = (1..=500).find(|n| !used.contains(n)).unwrap_or(0);
-        t.saves.open_slot = next;
-        let class_id = t
-            .members
-            .iter()
-            .find(|m| m.id == t.hero)
-            .and_then(|m| m.attributes.get(&27))
-            .map_or(0, |a| a.1 as i32);
+        saves.open_slot = next;
         files.insert(
             0,
             SaveEntry {
                 name: "New Save".into(),
                 slot: -1,
                 class_id,
-                time_played: crate::ui::datetime::dates(install, talks).elapsed(world.0.play_time() as i64),
+                time_played: crate::ui::datetime::dates(install, talks).elapsed(play_time as i64),
                 hero: hero.clone(),
                 own: true,
                 ..Default::default()
             },
         );
     }
-    t.saves.files = files;
+    saves.files = files;
 }
 
 /// What a save or a load is asked to do; the exclusive system takes it, for both need the whole world.

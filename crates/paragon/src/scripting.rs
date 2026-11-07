@@ -54,6 +54,23 @@ const FAILED: i32 = -1;
 #[derive(Resource, Default)]
 pub struct ScriptWorld(pub World);
 
+/// The hero's template's script, variables and sound set (`CCPlayer::CreateHero` 0x0069D910 loads `default_player`, or the
+/// resref of the record it is given, through `LoadCreatureFromTemplate`), as a new game's hero has them, creation's reset
+/// makes them again and an import lays them under the saved hero. False where the template cannot be read.
+pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero: u32, template: &str) -> bool {
+    let Some(t) = crate::world::area::template_script(install, &format!("{template}.utc")) else {
+        return false;
+    };
+    let Some(h) = world.get_mut(hero) else {
+        return false;
+    };
+    h.script = t.script;
+    h.locals = t.locals;
+    // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
+    paragon_core::load_sound_set(world, hero, &t.sound_set);
+    true
+}
+
 /// The script world of a new game: its module takes the campaign's script and variables (the
 /// single player campaign's `modules/single player/singleplayer.cif`, core's campaign::CampaignOf,
 /// DAOLib #168): sp_module, which MODULE_LOAD and MODULE_START go to.
@@ -63,15 +80,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     // The hero is the engine's player creature, default_player.utc's (its event script
     // player_core and its variables), which character creation then changes in place.
     let hero = world.hero();
-    if let (Some(h), Some(t)) = (
-        world.get_mut(hero),
-        crate::world::area::template_script(install, "default_player.utc"),
-    ) {
-        h.script = t.script;
-        h.locals = t.locals;
-        // The template load's sound set (0x006C06F0): default_player's, until character creation's SetSoundSet.
-        paragon_core::load_sound_set(&mut world, hero, &t.sound_set);
-    }
+    hero_template_script(&mut world, install, hero, "default_player");
     let file = game.join("modules").join("single player").join("singleplayer.cif");
     let campaign = std::fs::read(&file)
         .map_err(|e| e.to_string())

@@ -482,6 +482,115 @@ pub fn chr_path(players: &std::path::Path, folder: &str, hero_name: Option<&str>
     Some(players.join(folder).join(format!("{name}.chr")))
 }
 
+/// `CCPlayer::ResetForCharGen` (0x0069E120), which the creation screen's `CharGenResetCreature` runs (0x00738410, the call at
+/// 0x0073848E) as its first scene starts: the play time back to 0 (`ResetPlayTime` 0x0069D2B0, the call at 0x0069E124), the
+/// hero deleted where there is one (its deleting destructor, slot 0, at 0x0069E14B; none skips it, 0x0069E141), the pool and
+/// the party deleted (`DestroyParty` 0x0069DDA0) and a new party made (`CreateParty(-1)` 0x0069D200), then the hero made
+/// afresh as a new game makes it (`LoadFromSavegame(NULL)` 0x0069DBB0 with no game loading: `CreateHero(-1, no record,
+/// NULL)` 0x0069D910, whose template `load_template` lays over the new creature, then `RaiseEntryEvents` 0x0069DA70).
+/// Answers the new hero.
+pub fn reset_for_chargen(world: &mut crate::World, load_template: impl FnOnce(&mut crate::World, u32)) -> u32 {
+    world.reset_play_time();
+    let old = world.hero();
+    if world.get(old).is_some() {
+        world.destroy(old);
+    }
+    crate::party::destroy_party(world);
+    world.create_party();
+    let hero = world.create_hero();
+    load_template(world, hero);
+    crate::party::selection::raise_entry_events(world, hero);
+    hero
+}
+
+/// script.ldf's `EVENT_TYPE_IMPORT_HERO`, which a whole import queues to the module (`CreateHeroFromChargen` 0x0069DF10
+/// stores it at 0x0069E0C4).
+pub const IMPORT_HERO: i32 = 0x35;
+
+/// What a save gives `CreateHeroFromChargen`: whether it has the hero's record (`GetPlayerCharCharStruct` 0x00643420) and the
+/// party's (`GetPartyListStruct` 0x00642F60), the two it must have.
+pub struct SavedHero {
+    pub has_hero: bool,
+    pub has_party: bool,
+}
+
+/// `CCPlayer::CreateHeroFromChargen` (0x0069DF10, the body of `SaveLoadProxy::ImportHeroFromSave`'s import): a saved hero
+/// put in place of the creation screen's, whole or for its looks alone.
+/// - The save must have the hero's record and the party's (0x0069DF57, 0x0069DF70), else nothing is done.
+/// - The hero is deleted where there is one (0x0069DF90), the pool and the party deleted and a new party made
+///   (`DestroyParty` 0x0069DDA0, `CreateParty(-1)` 0x0069D200), and the hero made from the record (`CreateHero(-1, record,
+///   NULL)` 0x0069D910: `load_hero` lays the template and the saved creature over the new one, and answers whether that
+///   worked; a hero that failed is deleted, 0x0069DFCA).
+/// - A party left with no member (`CCParty` 0x0062F9D0 at 0x0069DFC1: the record's follower state did not make the hero
+///   one) gets the hero as one: its script player_core (0x0069DFCE, creature +0x26C) and `SetFollowerState(hero, ACTIVE)`
+///   (0x0069E015); one still empty fails (0x0069E023). The world's hero counts as ACTIVE until a state is set, which the
+///   exe's new party does not: a hero with no state set is the exe's empty party.
+/// - The whole import (`appearance_only` false, 0x0069E02E) loads the save's party (`CCParty::LoadFromSave` 0x0062F320:
+///   `load_party`, the plot manager and the inventory), then raises the hero's entry events (`RaiseEntryEvents`
+///   0x0069DA70) and queues IMPORT_HERO to the module from the hero (0x0069E0F3, delta 10); the looks alone do neither
+///   (0x0069E073).
+pub fn create_hero_from_chargen(
+    world: &mut crate::World,
+    saved: SavedHero,
+    appearance_only: bool,
+    load_hero: impl FnOnce(&mut crate::World, u32) -> bool,
+    load_party: impl FnOnce(&mut crate::World),
+) -> bool {
+    if !saved.has_hero || !saved.has_party {
+        return false;
+    }
+    let old = world.hero();
+    if world.get(old).is_some() {
+        world.destroy(old);
+    }
+    crate::party::destroy_party(world);
+    world.create_party();
+    let hero = world.create_hero();
+    let made = load_hero(world, hero);
+    if !made {
+        world.destroy(hero);
+    }
+    let joined = |w: &crate::World| {
+        let set = w.get(hero).is_some_and(|h| h.state.contains_key("follower_state"));
+        crate::party_members(w)
+            .into_iter()
+            .any(|m| w.get(m).is_some() && (m != hero || set))
+    };
+    if !joined(world) {
+        if made {
+            if let Some(h) = world.get_mut(hero) {
+                h.script = "player_core".into();
+            }
+            crate::party::set_follower_state(world, hero, crate::party::ACTIVE);
+        }
+        if !joined(world) {
+            return false;
+        }
+    }
+    if !appearance_only {
+        load_party(world);
+    }
+    // The hero the party names must be the one made (0x0069E060, 0x0069E068).
+    if !made {
+        return false;
+    }
+    if appearance_only {
+        return true;
+    }
+    crate::party::selection::raise_entry_events(world, hero);
+    let module = world.module();
+    let mut event = crate::vm::events::EventData::new(IMPORT_HERO);
+    event.creator = hero;
+    event.target = module;
+    let at = world.now;
+    world.queue(crate::vm::events::Queued {
+        at,
+        event,
+        script: None,
+    });
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -743,5 +852,185 @@ mod tests {
                 .events()
                 .is_empty()
         );
+    }
+
+    /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
+    /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
+    /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
+    /// 0x0069DEA5 and 0x0069DEB6 not taken, every member walked, 0x0069DECF; the party object deleted, 0x0069DEEB not
+    /// taken), the party's money and plots go; the new hero, made with no game loading (`LoadFromSavegame(NULL)`,
+    /// 0x0069DBD9 taken; made and the party's, 0x0069DD3D and 0x0069DD41 not taken), has its template laid over it, is
+    /// the one the world calls the hero, and its ENTER is queued to the module (`RaiseEntryEvents`).
+    #[test]
+    fn a_reset_for_creation_leaves_only_a_fresh_hero() {
+        let mut w = crate::World::default();
+        w.tick(30.0);
+        let old = w.hero();
+        let follower = w.add(crate::ObjectType::Creature, "alistair", "gen00fl_alistair", 1, [0.0; 3]);
+        crate::restore_follower_state(&mut w, follower, 1);
+        let aoe = w.add(crate::ObjectType::AreaOfEffect, "aura", "", 1, [0.0; 3]);
+        w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
+        let party = w.party();
+        w.get_mut(party).unwrap().state.insert("money", 250);
+        w.restore_plot("plot", [1, 0, 0, 0]);
+        w.map_zoom = 0.5;
+        w.legend_visible = true;
+        let mut laid_on = None;
+        let hero = reset_for_chargen(&mut w, |_, h| laid_on = Some(h));
+        assert_eq!(laid_on, Some(hero), "the template is laid over the new hero");
+        assert_eq!(w.hero(), hero);
+        assert_ne!(hero, old, "a new creature, not the old one kept");
+        for gone in [old, follower, aoe, party] {
+            assert!(w.get(gone).is_none(), "{gone} is deleted");
+        }
+        assert!(w.is_hero(hero), "CharType 1 (0x0069DA05)");
+        assert_eq!(w.money(hero), 0, "a new party's purse");
+        assert!(w.plots_stored().is_empty(), "a new party's plot manager");
+        assert_eq!(
+            (w.map_zoom, w.legend_visible),
+            (1.0, false),
+            "a new party's map settings (0x0069D200)"
+        );
+        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(w.play_time() as i32, 0, "ResetPlayTime");
+        assert!(w.has_queued(8), "ENTER to the module");
+    }
+
+    /// With no hero to delete (0x0069E141 taken) the reset still makes the party and the hero afresh.
+    #[test]
+    fn a_reset_with_no_hero_still_makes_one() {
+        let mut w = crate::World::default();
+        let old = w.hero();
+        w.destroy(old);
+        let hero = reset_for_chargen(&mut w, |_, _| {});
+        assert!(w.get(hero).is_some_and(|_| w.is_hero(hero)));
+    }
+
+    fn saved() -> SavedHero {
+        SavedHero {
+            has_hero: true,
+            has_party: true,
+        }
+    }
+
+    /// A whole import (`CreateHeroFromChargen` 0x0069DF10, 0x0069E02E not taken) puts the saved hero in creation's place
+    /// with its party's save loaded, and tells the module: ENTER and IMPORT_HERO (0x0069E0F3) from the new hero.
+    #[test]
+    fn a_whole_import_replaces_the_hero_and_tells_the_module() {
+        let mut w = crate::World::default();
+        let old = w.hero();
+        let mut party_loaded = false;
+        let made = create_hero_from_chargen(&mut w, saved(), false, |_, _| true, |_| party_loaded = true);
+        assert!(made);
+        assert_ne!(w.hero(), old);
+        assert!(w.get(old).is_none());
+        assert!(party_loaded, "CCParty::LoadFromSave");
+        assert!(w.has_queued(IMPORT_HERO) && w.has_queued(8));
+    }
+
+    /// The looks alone (0x0069E073 taken) replace the hero but load no party and tell the module nothing.
+    #[test]
+    fn the_looks_alone_load_no_party_and_raise_nothing() {
+        let mut w = crate::World::default();
+        let mut party_loaded = false;
+        assert!(create_hero_from_chargen(
+            &mut w,
+            saved(),
+            true,
+            |_, _| true,
+            |_| party_loaded = true
+        ));
+        assert!(!party_loaded);
+        assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(8));
+    }
+
+    /// A save without the hero's record or the party's (0x0069DF57, 0x0069DF70) changes nothing; a hero whose record
+    /// cannot be laid over fails the import (0x0069E060).
+    #[test]
+    fn an_import_without_its_records_or_its_hero_fails() {
+        let mut w = crate::World::default();
+        let old = w.hero();
+        let no_party = SavedHero {
+            has_hero: true,
+            has_party: false,
+        };
+        assert!(!create_hero_from_chargen(&mut w, no_party, false, |_, _| true, |_| {}));
+        assert_eq!(w.hero(), old, "nothing deleted");
+        assert!(!create_hero_from_chargen(&mut w, saved(), false, |_, _| false, |_| {}));
+        assert!(!w.has_queued(IMPORT_HERO));
+    }
+
+    /// A record that leaves the hero out of the party (0x0069DFC8 not taken) has it joined as the player: ACTIVE
+    /// (0x0069E015) with player_core its script (0x0069DFCE).
+    #[test]
+    fn a_hero_the_record_leaves_out_of_the_party_joins_it() {
+        let mut w = crate::World::default();
+        let made = create_hero_from_chargen(
+            &mut w,
+            saved(),
+            true,
+            |w, hero| {
+                crate::restore_follower_state(w, hero, crate::party::AVAILABLE);
+                w.get_mut(hero).unwrap().script = "other".into();
+                true
+            },
+            |_| {},
+        );
+        assert!(made);
+        let hero = w.hero();
+        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(w.get(hero).unwrap().script, "player_core");
+    }
+
+    /// `ImportHeroFromSave` (0x006D1850): the hero chosen becomes the current one (0x006D1891 and 0x006D18DE not taken;
+    /// an index past the list, taken, leaves it) and its saves are listed again when asked (0x006D190A); an empty save
+    /// list (0x006D1925, 0x006D192F) or an index past it (0x006D194E) loads nothing; a failed load or import answers false
+    /// (0x006D19C5, 0x006D19D0, 0x006D19EB taken), a done one makes the folder it answers the current hero (0x006D1A2C).
+    #[test]
+    fn an_import_from_the_lists_takes_the_chosen_hero_and_save() {
+        use crate::views::{HeroEntry, SaveEntry, SaveView};
+        let hero = |name: &str| HeroEntry {
+            name: name.into(),
+            ..Default::default()
+        };
+        let mut v = SaveView {
+            heroes: vec![hero("Aeducan"), hero("Surana")],
+            ..Default::default()
+        };
+        assert!(!v.import_hero(0, 0, false, |_| {}, |_| unreachable!("no saves listed")));
+        assert_eq!(v.hero, "Aeducan");
+        assert!(!v.import_hero(5, 0, false, |_| {}, |_| unreachable!("no saves listed")));
+        assert_eq!(v.hero, "Aeducan", "an index past the hero list leaves the current hero");
+        let mut listed = false;
+        let found = v.import_hero(
+            1,
+            0,
+            true,
+            |v| {
+                listed = true;
+                v.files = vec![SaveEntry {
+                    load: format!("{}/Slot_1", v.hero),
+                    ..Default::default()
+                }];
+            },
+            |_| None,
+        );
+        assert!(listed);
+        assert!(!found, "the import failed");
+        assert_eq!(v.hero, "Surana", "the chosen hero is current even so");
+        let mut asked = None;
+        assert!(!v.import_hero(1, 3, false, |_| {}, |_| unreachable!("no save 3")));
+        assert!(v.import_hero(
+            1,
+            0,
+            false,
+            |_| {},
+            |e| {
+                asked = Some(e.load.clone());
+                Some("Surana_1".into())
+            }
+        ));
+        assert_eq!(asked.as_deref(), Some("Surana/Slot_1"));
+        assert_eq!(v.hero, "Surana_1");
     }
 }

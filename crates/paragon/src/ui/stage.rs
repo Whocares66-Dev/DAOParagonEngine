@@ -338,6 +338,35 @@ fn end_intro(tree: Res<SharedTree>, mut cutscenes: ResMut<crate::conversation::c
     }
 }
 
+/// The hero given default_player.utc's race, gender, appearance and equipment, as `CCPlayer::LoadCreatureFromTemplate` gives
+/// them (creation's opening, and the reset that makes the hero again, `ResetForCharGen` 0x0069E120).
+pub(crate) fn dress_as_default_player(world: &mut paragon_core::World, install: &daolib_sys::Index, hero: u32) {
+    let Ok(bytes) = install.read("default_player.utc") else {
+        return;
+    };
+    let gff = daolib_sys::Creature::parse(&bytes).ok();
+    let resolved = daolib_sys::Resolved::resolve(install, &bytes).ok();
+    // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
+    crate::scripting::install_data::with_install_data(world, install, |f| {
+        paragon_core::give_template_items(f, hero, "default_player");
+        // `CCPlayer::LoadCreatureFromTemplate` ends in `RestoreState` (0x006A8AC0).
+        paragon_core::restore_state(f.world, hero);
+    });
+    if let Some(h) = world.get_mut(hero) {
+        if let Some(r) = resolved {
+            h.appearance = r.appearance;
+            h.state.insert("gender", r.gender);
+        }
+        if let Some(race) = gff.and_then(|g| g.int(daolib_sys::CreatureInt::Race)) {
+            h.state.insert("race", race as i32);
+        }
+        info!(
+            "character creation: the hero as default_player has it: appearance {}, {:?}",
+            h.appearance, h.equipped
+        );
+    }
+}
+
 /// The figure as the hero's looks stand: made when they first are, made again when they change.
 #[allow(clippy::too_many_arguments)]
 fn keep_figure(
@@ -369,29 +398,7 @@ fn keep_figure(
         // The creature the screen is given is default_player's: a human man in the common clothes, which the game shows
         // from the first page (the template's race, gender, appearance and equipment).
         let hero = world.0.hero();
-        if let Ok(bytes) = install.0.read("default_player.utc") {
-            let gff = daolib_sys::Creature::parse(&bytes).ok();
-            let resolved = daolib_sys::Resolved::resolve(&install.0, &bytes).ok();
-            // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
-            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                paragon_core::give_template_items(f, hero, "default_player");
-                // `CCPlayer::LoadCreatureFromTemplate` ends in `RestoreState` (0x006A8AC0).
-                paragon_core::restore_state(f.world, hero);
-            });
-            if let Some(h) = world.0.get_mut(hero) {
-                if let Some(r) = resolved {
-                    h.appearance = r.appearance;
-                    h.state.insert("gender", r.gender);
-                }
-                if let Some(race) = gff.and_then(|g| g.int(daolib_sys::CreatureInt::Race)) {
-                    h.state.insert("race", race as i32);
-                }
-                info!(
-                    "character creation: the hero as default_player has it: appearance {}, {:?}",
-                    h.appearance, h.equipped
-                );
-            }
-        }
+        dress_as_default_player(&mut world.0, &install.0, hero);
         // CHARGEN_START, as the screen raises it on opening; each choice after is run as it is made (gui.rs), the
         // scripts changing the hero the paperdoll is made from.
         if let Err(e) = crate::scripting::chargen::chargen_event(

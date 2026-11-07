@@ -2002,6 +2002,14 @@ extern "C"
         dl_sv_data script_data;
     } dl_sv_event;
 
+    // An add-in the save was made with (SavegameAddIns 16006, core's AddIn): its uid and its name in each AddInLanguage,
+    // English first (an older save's string list gives the uid as each).
+    typedef struct dl_sv_add_in
+    {
+        const char *uid;
+        const char *names[10];
+    } dl_sv_add_in;
+
     typedef struct dl_sv_top
     {
         dl_sv_campaign campaign;
@@ -2018,6 +2026,10 @@ extern "C"
         uint32_t event_count;
         int32_t save_version; // SaveVersionInternal (16771), which a load needs at 0 or more (0x00645510)
         uint8_t cheat_used;   // SavegameCheatUsed (16007 = 0x3E87, VERS), set by SetCheatUsedFlag (0x00643570)
+        float map_zoom;       // PLYR's SavegamePlayerMapZoom (16295)
+        uint8_t map_legend;   // PLYR's SavegamePlayerMapLegend (16296)
+        const dl_sv_add_in *add_ins; // SavegameAddIns (16006), read only: a write keeps the original's
+        uint32_t add_in_count;
     } dl_sv_top;
 
     // The save in a .das's bytes (core's savegame::Read); null if they are not a save with a hero, with the

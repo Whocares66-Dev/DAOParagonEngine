@@ -405,6 +405,47 @@ pub struct SaveView {
     pub open_slot: i32,
 }
 
+impl SaveView {
+    /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, `ret 0x10`: the hero's and the save's places in the lists, whether
+    /// only the looks are taken, whether the saves are listed again): creation's ImportHero and UpdateHeroAppearance.
+    /// - The hero list's entry becomes the current hero, its name and its folder (CurrentHero +0xC8, CurrentHeroDir +0xE4,
+    ///   0x006D18B4 and 0x006D1903; `hero` here is the folder the list is keyed by). An index past the list reads through
+    ///   the list's default pointer (0x006D1891 taken: 0x00C357C8, no entry), which nothing the movie sends reaches; the
+    ///   current hero is left.
+    /// - `refresh` lists that hero's saves again (`RefreshSaves` 0x006D1160, 0x006D190A not taken).
+    /// - An empty save list or an index past it answers false with nothing loaded (0x006D1925, 0x006D192F, 0x006D193E,
+    ///   0x006D194E).
+    /// - Else the entry's save is loaded and put in creation's hero (`import`: `LoadFromSlot` 0x006461B0, `ParseData`
+    ///   0x006488A0 and `CreateHeroFromChargen` 0x0069DF10, the call at 0x006D19E4, each failing at 0x006D19C5,
+    ///   0x006D19D0, 0x006D19EB); `import` answers the folder the imported hero is given (`CreateCharacterFolder` 0x00645FC0 on the save's emptied folder
+    ///   name, 0x006D1A00), which becomes the current hero (0x006D1A2C), or none where it failed.
+    pub fn import_hero(
+        &mut self,
+        hero: usize,
+        save: usize,
+        refresh: bool,
+        refresh_saves: impl FnOnce(&mut SaveView),
+        import: impl FnOnce(&SaveEntry) -> Option<String>,
+    ) -> bool {
+        if let Some(h) = self.heroes.get(hero) {
+            self.hero = h.name.clone();
+        }
+        if refresh {
+            refresh_saves(self);
+        }
+        let Some(entry) = self.files.get(save) else {
+            return false;
+        };
+        match import(entry) {
+            Some(folder) => {
+                self.hero = folder;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
 impl SaveEntry {
     pub fn field(&self, rest: &[&str]) -> Option<String> {
         Some(match rest {

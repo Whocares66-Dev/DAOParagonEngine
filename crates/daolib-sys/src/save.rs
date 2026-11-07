@@ -658,6 +658,12 @@ mod sys {
     }
 
     #[repr(C)]
+    pub struct dl_sv_add_in {
+        pub uid: *const c_char,
+        pub names: [*const c_char; 10],
+    }
+
+    #[repr(C)]
     pub struct dl_sv_top {
         pub campaign: dl_sv_campaign,
         pub hero: dl_sv_creature,
@@ -674,6 +680,10 @@ mod sys {
         pub event_count: u32,
         pub save_version: i32,
         pub cheat_used: u8,
+        pub map_zoom: f32,
+        pub map_legend: u8,
+        pub add_ins: *const dl_sv_add_in,
+        pub add_in_count: u32,
     }
 
     #[repr(C)]
@@ -2242,6 +2252,16 @@ pub struct Save {
     /// written before the field existed has none (the default), as an old save of the original does.
     #[serde(default)]
     pub cheat_used: bool,
+    /// The player's area-map zoom and legend (PLYR's SavegamePlayerMapZoom 16295 and MapLegend 16296, `CCPlayer` +0x64 and
+    /// +0x74). A save written before they were kept has a new party's, 1.0 and false (`CreateParty` 0x0069D200), which is
+    /// what the engine's load leaves where the fields are not there (0x0069DC53).
+    #[serde(default = "new_party_map_zoom")]
+    pub map_zoom: f32,
+    #[serde(default)]
+    pub map_legend: bool,
+    /// The add-ins the save was made with (SavegameAddIns 16006), read from an original's file; Paragon's own keep none.
+    #[serde(default)]
+    pub add_ins: Vec<SavedAddIn>,
     /// The tags of the areas the save keeps.
     pub area_tags: Vec<String>,
     /// The world timer (SavegameWorldTimer): the day and the milliseconds into it.
@@ -2254,6 +2274,19 @@ pub struct Save {
     /// The AI master's queue: the events still to come, by the world timer.
     #[serde(default)]
     pub events: Vec<SavedEvent>,
+}
+
+/// MapZoom's value in a new party (`CreateParty` 0x0069D200, `push 0x3f800000` to the attribute's Set).
+fn new_party_map_zoom() -> f32 {
+    1.0
+}
+
+/// An add-in a save was made with (core's `AddIn`): its uid and its name in each of the ten languages, in core's
+/// `AddInLanguage` order (English, French, Italian, German, Spanish, Polish, Russian, Pseudo, Czech, Hungarian).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedAddIn {
+    pub uid: String,
+    pub names: Vec<String>,
 }
 
 impl Save {
@@ -2277,6 +2310,9 @@ impl Save {
             build: 0,
             save_version: 0,
             cheat_used: false,
+            map_zoom: new_party_map_zoom(),
+            map_legend: false,
+            add_ins: Vec::new(),
             area_tags,
             world_timer: (0, 0),
             events: Vec::new(),
@@ -2312,6 +2348,15 @@ impl Save {
             build: top.build,
             save_version: top.save_version,
             cheat_used: top.cheat_used != 0,
+            map_zoom: top.map_zoom,
+            map_legend: top.map_legend != 0,
+            add_ins: list(top.add_ins, top.add_in_count)
+                .iter()
+                .map(|a| SavedAddIn {
+                    uid: cs(a.uid),
+                    names: a.names.iter().map(|&n| cs(n)).collect(),
+                })
+                .collect(),
             world_timer: (top.world_day, top.world_time),
             next_effect_id: top.next_effect_id,
             last_object_id: top.last_object_id,

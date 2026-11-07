@@ -1446,6 +1446,8 @@ fn refresh_tree(
     tree.hold = w.party_state.hold;
     tree.quickbar_locked = w.party_state.quickbar_locked;
     tree.quickbar_expand = w.party_state.quickbar_expand;
+    tree.map_zoom = w.map_zoom;
+    tree.legend_visible = w.legend_visible;
     tree.sort = w.party_state.backpack_sort;
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but for the
     // screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the
@@ -2102,7 +2104,16 @@ impl Host for Hook {
                             return None;
                         }
                     }
-                    if matches!(path, "Party.QuickbarLocked" | "Party.QuickbarExpandValue") {
+                    if matches!(path, "Player.MapZoom" | "Player.LegendVisible") {
+                        // The player's attributes (CCPlayer +0x64 and +0x74, saved as 16295 and 16296), which the map's
+                        // movie sets (Map.as), set on the main thread (`message`) and read back through the tree.
+                        if path == "Player.MapZoom" {
+                            tree.map_zoom = value.parse().unwrap_or(tree.map_zoom);
+                        } else {
+                            tree.legend_visible = matches!(value, "true" | "1");
+                        }
+                        self.messages.lock().unwrap().push(format!("{path} {value}"));
+                    } else if matches!(path, "Party.QuickbarLocked" | "Party.QuickbarExpandValue") {
                         // The party's attributes (CCParty +0x94 and +0xB4, saved as 16292 and 16310), set on the main
                         // thread (`message`) and read back through the tree.
                         if path == "Party.QuickbarLocked" {
@@ -3614,6 +3625,68 @@ fn chargen_message(
             state.preset_at = 0;
             appearance_sliders(state, &mut tree, install, talks);
         }
+        // `CharGenResetCreature` (HandleMessage_CharGenResetCreatureMessage 0x00738410), which the movie sends as its first
+        // scene, the choice between a new hero and an imported one, starts (CharGen.as StartScene_CharacterGeneration):
+        // `CharGenCreature` cleared, the player reset for creation (`ResetForCharGen` 0x0069E120, the player there always,
+        // 0x0073848A not taken), and the new hero kept as the screen's creature (+0xC0, the world's hero) and given to the
+        // paperdoll (`GUIPaperdoll::Refresh(hero, 1, 1)` at 0x007384C4: its preset reloaded, the slider at 0, so the sliders
+        // go back to the first preset's values; the figure follows the hero's looks, stage.rs), then `CharGenCreature`
+        // published again as the new hero (0x007384CB: the tree's `chargen_creature`, the world's hero each frame).
+        "GUICharGen.CharGenResetCreature" => {
+            let hero = paragon_core::chargen::reset_for_chargen(&mut world.0, |w, hero| {
+                crate::scripting::hero_template_script(w, install, hero, "default_player");
+                crate::ui::stage::dress_as_default_player(w, install, hero);
+            });
+            tree.chargen_creature = None;
+            state.preset_at = 0;
+            appearance_sliders(state, &mut tree, install, talks);
+            info!("character creation: the hero made again ({hero})");
+        }
+        // The import page's two (HeroImportScene.as): `ImportHero <hero> <save>` as the page is left with Import
+        // (HandleMessage_ImportHeroMessage 0x007386B0: the whole hero, the saves listed again, the call at 0x00738744) and
+        // `UpdateHeroAppearance <hero> <save> <refresh>` as a hero or a save is picked (0x00738550: the looks alone, the saves
+        // listed again where the message's third is 1, `cmp [eax+0xC],1; setz` at 0x007385C0, the call at 0x007385DE).
+        // `CharGenCreature` is cleared first; a failed import leaves it so (0x0073874B, 0x007385E5). Else the party's hero
+        // is the creature (0x00738774: none fails the whole import), given to the paperdoll without the preset reload
+        // (`Refresh(hero, 0, 1)` at 0x00738785 and 0x00738624: the figure follows its looks, stage.rs), and published as
+        // `CharGenCreature` again (the world's hero each frame). The whole import's online telemetry ('GAME' 'PIMP',
+        // 0x0073880E) is the online service's.
+        "GUICharGen.ImportHero" | "GUICharGen.UpdateHeroAppearance" => {
+            let mut n = tokens.iter().map(|t| t.parse::<usize>().unwrap_or(0));
+            let (hero, save, third) = (n.next().unwrap_or(0), n.next().unwrap_or(0), n.next());
+            let whole = name == "GUICharGen.ImportHero";
+            let refresh = whole || third == Some(1);
+            tree.chargen_creature = None;
+            let class_id = tree
+                .members
+                .iter()
+                .find(|m| m.id == tree.hero)
+                .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
+                .map_or(0, |a| a.1 as i32);
+            let play_time = world.0.play_time();
+            let imported = tree.saves.import_hero(
+                hero,
+                save,
+                refresh,
+                |saves| crate::ui::saves::list_saves(saves, class_id, play_time, install, talks),
+                |entry| {
+                    let save = crate::save::savegame::open(&entry.load)
+                        .map_err(|e| warn!("character creation: import: {e}"))
+                        .ok()?;
+                    crate::save::savegame::import_hero(&mut world.0, install, talks, &save, !whole).then(|| {
+                        let w = &world.0;
+                        let name = w
+                            .get(w.hero())
+                            .and_then(|h| h.strings.get("name").cloned())
+                            .unwrap_or_default();
+                        crate::save::savewrite::hero_folder(&name)
+                    })
+                },
+            );
+            if imported && whole {
+                info!("character creation: the hero imported from save {save} of hero {hero}");
+            }
+        }
         // The screen's other events, each raised at once on the module with the hero as object 0, as the engine raises them
         // (AIMaster::DeliverNow; DAOLib dev/CHARGEN.md, "The events"): sys_chargen applies each to the hero, whose tokens
         // the pages read back (the attribute page shows `Attributes.<n>.Total` as the assignment changed it, the skills'
@@ -3999,6 +4072,16 @@ fn screen_message(
         }
         "Party.QuickbarExpandValue" => {
             world.0.party_state.quickbar_expand = args.trim().parse().unwrap_or(0.0);
+        }
+        // The map movie's zoom and legend (Map.as: SetValue as the map closes): the player's attributes, which the save
+        // keeps with the player (16295, 16296).
+        "Player.MapZoom" => {
+            if let Ok(zoom) = args.trim().parse() {
+                world.0.map_zoom = zoom;
+            }
+        }
+        "Player.LegendVisible" => {
+            world.0.legend_visible = matches!(args.trim(), "true" | "1");
         }
         // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps through the
         // active party from the one selected, wrapping, and the controlled creature stays who it is (`SetSelectedChar`
@@ -4671,6 +4754,10 @@ fn front_end(
         if std::mem::take(&mut t.module_asked) && module.held {
             module.held = false;
             module.sent = true;
+            // The game load's first step resets the play time (`GameModeLoading::UpdateGameLoad` 0x006C76F0, its call to
+            // `ResetPlayTime` at 0x006C7892, the total put to 0 at 0x0069D2B3), so the menus and the start-up movies
+            // before New Game are not played time.
+            world.0.reset_play_time();
             crate::world::level::send_module_events(&mut world.0, false);
         }
         match request {

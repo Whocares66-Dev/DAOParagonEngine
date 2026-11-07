@@ -265,6 +265,9 @@ pub struct Tree {
     /// (`PartyData::quickbar_locked`, `quickbar_expand`).
     pub quickbar_locked: bool,
     pub quickbar_expand: f32,
+    /// The player's `MapZoom` and `LegendVisible` (`CCPlayer` +0x64, +0x74), as the world holds them.
+    pub map_zoom: f32,
+    pub legend_visible: bool,
     pub hero: u32,
     /// The party's names (`CCParty` +0x454, +0x470, +0x48C, set by `SetHero` 0x00630240), for the name tokens.
     pub names: paragon_core::PartyNames,
@@ -681,8 +684,8 @@ impl Tree {
             // `GUIMain::GUIMain` 0x00733320: the scene's one attribute, MinimapDistance, a float whose default is 36.0 (0x00B1A72C).
             "GUIMain" if rest == ["MinimapDistance"] => Some("36".into()),
             "Player" => match rest {
-                ["MapZoom"] => Some("1".into()),
-                ["LegendVisible"] => Some("0".into()),
+                ["MapZoom"] => Some(self.map_zoom.to_string()),
+                ["LegendVisible"] => Some(u8::from(self.legend_visible).to_string()),
                 _ => None,
             },
             "GameModeExplore" => match rest {

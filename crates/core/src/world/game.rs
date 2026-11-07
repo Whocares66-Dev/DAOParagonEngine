@@ -302,8 +302,9 @@ impl Functions<'_> {
             // GetFollowerState 0x0065E670 (ForScript_GetFollowerState 0x00632810: the party's follower map's entry, 0 for none)
             399 => {
                 // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then, but for the hero,
-                // FOLLOWER_STATE_ACTIVE (1): read, chargen's end (0x0069DF10) creates the hero and calls
-                // SetFollowerState(hero, 1) (0x0063B9A0 at 0x0069E015; DAOLib dev/PARTY.md:581 and :645). sys_rewards_h's
+                // FOLLOWER_STATE_ACTIVE (1): read, the hero's making calls SetFollowerState(hero, 1) (`RestoreState`
+                // 0x006A8AC0 after `CreateHero` 0x0069D910's template load; an import's `CreateHeroFromChargen` 0x0069DF10 at
+                // 0x0069E015, its one caller 0x006D19E4; DAOLib dev/PARTY.md:581 and :645). sys_rewards_h's
                 // RewardXP gives XP only to a creature whose state is not INVALID ("is party member"), and
                 // the hero gets its XP in the game.
                 let o = m.pop_object()?;

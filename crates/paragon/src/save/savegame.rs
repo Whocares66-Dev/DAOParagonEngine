@@ -739,6 +739,16 @@ fn restore_cheat(world: &mut World, save: &Save) {
     world.interface.cheat_used = save.cheat_used;
 }
 
+/// The player's map settings from the save's PlayerChar (`CCPlayer::LoadFromSavegame` 0x0069DBB0): with its MapZoom
+/// (16295, `HasField` at 0x0069DC4C, 0x0069DC53 not taken) the zoom is set (0x0069DC81) and the legend from 16296 read
+/// as a byte, any but 0 true (`setnz` at 0x0069DCAB, set at 0x0069DCB1). PLYR's template (54) holds both, so a save of
+/// the original always has them; one of Paragon's own from before carries a new party's, which the load's own
+/// `CreateParty` (0x0069D200) left.
+fn restore_map_settings(world: &mut World, save: &Save) {
+    world.map_zoom = save.map_zoom;
+    world.legend_visible = save.map_legend;
+}
+
 /// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702 set);
 /// a save with none leaves the world's default.
 fn restore_decay(world: &mut World, save: &Save) {
@@ -774,15 +784,14 @@ pub fn world_from_save(
     // The effect counter (SavegameEffectStartingID 16626, load step 5), so new effects number on from the restored ones.
     paragon_core::restore_effect_counter(&mut world, save.next_effect_id);
     restore_cheat(&mut world, save);
+    restore_map_settings(&mut world, save);
     // The module's variables.
     let module = world.module();
     if let Some(m) = world.get_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
     }
     // The plots, and the conversation lines seen once.
-    for plot in &save.party.plots {
-        world.restore_plot(&plot.guid, plot.words);
-    }
+    restore_plots(&mut world, &save.party);
     world.lines_spoken.extend(save.party.seen_lines.iter().copied());
     // The journal, and the plot actions' states and counts.
     let entry = |q: &daolib_sys::save::SavedQuest| paragon_core::JournalEntry {
@@ -888,25 +897,7 @@ pub fn world_from_save(
     let mut cache = crate::scripting::ScriptCache::default();
     crate::scripting::with_world_functions(&mut world, install, &mut cache, Some(talks), |f| {
         let h = &save.hero;
-        // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
-        // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
-        // and the Fade leave it (#240). A save without one leaves it ACTIVE.
-        if h.follower_state != 0 {
-            paragon_core::restore_follower_state(f.world, hero, h.follower_state);
-        }
-        // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
-        // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
-        // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load.
-        apply_creature(f, hero, h);
-        if let Some(o) = f.world.get_mut(hero) {
-            o.script = if h.event_script.is_empty() {
-                o.script.clone()
-            } else {
-                h.event_script.clone()
-            };
-            o.state.insert("humanoid", 1);
-            o.state.insert("parts_built", 1);
-        }
+        restore_hero(f, hero, h);
         // The pool: each member where it was, in the party or out of it.
         let mut barred = vec![(hero, h)];
         for m in &save.party.pool {
@@ -948,27 +939,7 @@ pub fn world_from_save(
                 f.world.party_state.non_party.push(id);
             }
         }
-        // The one backpack, the plot items and the purse (`Inventory::Load` 0x0073F7A0: the backpack's and the plot items'
-        // lists through `ListItemLocation::LoadItemList` 0x007CA990, MaxItems before each list, and the purse through
-        // `Money::Load` 0x007CA0C0, which reads Money 16212 and refreshes the denominations).
-        if let Some(p) = f.world.get_mut(party) {
-            p.state.insert("money", save.party.money);
-            if save.party.max_items > 0 {
-                p.state.insert("max_inventory", save.party.max_items);
-            }
-        }
-        // The recipes the party knows (SavegameCraftingRecipeList 0x3F63, the Inventory's list, read by Inventory::Load
-        // 0x00740790 with the backpack): the list cleared, then each id appended unless it is there already.
-        f.world.recipes.clear();
-        for &recipe in &save.party.recipes {
-            if !f.world.recipes.contains(&recipe) {
-                f.world.recipes.push(recipe);
-            }
-        }
-        for item in save.party.backpack.iter().chain(&save.party.plot_items) {
-            let saved = item_of(item, f.world.now);
-            paragon_core::restore_item(f, party, &saved, Holding::Pack);
-        }
+        restore_inventory(f, party, &save.party);
         // The pool's item abilities, as the load leaves them in the exe (script/src/party/item_abilities.rs).
         paragon_core::rebuild_item_abilities(f.world);
         // The quick bars, once the backpack their items are used from is back.
@@ -1014,6 +985,107 @@ pub fn world_from_save(
         }
     });
     world
+}
+
+/// The hero's saved creature laid over the hero: its follower state, its record, its event script.
+fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
+    // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
+    // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
+    // and the Fade leave it (#240). A save without one leaves it ACTIVE.
+    if h.follower_state != 0 {
+        paragon_core::restore_follower_state(f.world, hero, h.follower_state);
+    }
+    // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
+    // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
+    // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load.
+    apply_creature(f, hero, h);
+    if let Some(o) = f.world.get_mut(hero) {
+        o.script = if h.event_script.is_empty() {
+            o.script.clone()
+        } else {
+            h.event_script.clone()
+        };
+        o.state.insert("humanoid", 1);
+        o.state.insert("parts_built", 1);
+    }
+}
+
+/// The plot manager's stored flags (16400, `PlotManager::Load` 0x0075E300), by each plot's GUID.
+fn restore_plots(world: &mut World, party: &daolib_sys::save::SavedParty) {
+    for plot in &party.plots {
+        world.restore_plot(&plot.guid, plot.words);
+    }
+}
+
+/// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70): the purse, the recipes, the backpack and
+/// the plot items.
+fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save::SavedParty) {
+    // The one backpack, the plot items and the purse (`Inventory::Load` 0x0073F7A0: the backpack's and the plot items'
+    // lists through `ListItemLocation::LoadItemList` 0x007CA990, MaxItems before each list, and the purse through
+    // `Money::Load` 0x007CA0C0, which reads Money 16212 and refreshes the denominations).
+    if let Some(p) = f.world.get_mut(party) {
+        p.state.insert("money", saved.money);
+        if saved.max_items > 0 {
+            p.state.insert("max_inventory", saved.max_items);
+        }
+    }
+    // The recipes the party knows (SavegameCraftingRecipeList 0x3F63, the Inventory's list, read by Inventory::Load
+    // 0x00740790 with the backpack): the list cleared, then each id appended unless it is there already.
+    f.world.recipes.clear();
+    for &recipe in &saved.recipes {
+        if !f.world.recipes.contains(&recipe) {
+            f.world.recipes.push(recipe);
+        }
+    }
+    for item in saved.backpack.iter().chain(&saved.plot_items) {
+        let item = item_of(item, f.world.now);
+        paragon_core::restore_item(f, party, &item, Holding::Pack);
+    }
+}
+
+/// A saved hero put in creation's place (`CCPlayer::CreateHeroFromChargen` 0x0069DF10, core's
+/// `create_hero_from_chargen`): its template (the record's resref, `CreateHero` 0x0069D910) and its record laid over a new
+/// hero, and for the whole import the save's party (`CCParty::LoadFromSave` 0x0062F320: the plot manager, its unread codex
+/// list with it, and the inventory). Answers whether the hero was put in place.
+#[cfg(feature = "gui")]
+pub fn import_hero(
+    world: &mut World,
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::Talks,
+    save: &Save,
+    appearance_only: bool,
+) -> bool {
+    // A save the shim opened has the hero's record (`dl_save_open` refuses one without SavegamePlayerCharChar); whether it
+    // had a party list the shim does not say (core's `Read` leaves the party empty without one), so it is taken as there.
+    let saved = paragon_core::chargen::SavedHero {
+        has_hero: true,
+        has_party: true,
+    };
+    let mut cache = crate::scripting::ScriptCache::default();
+    let load_hero = |w: &mut World, hero: u32| {
+        let template = if save.hero.template.is_empty() {
+            "default_player"
+        } else {
+            save.hero.template.as_str()
+        };
+        if !crate::scripting::hero_template_script(w, install, hero, template) {
+            return false;
+        }
+        crate::scripting::with_world_functions(w, install, &mut cache, Some(talks), |f| {
+            restore_hero(f, hero, &save.hero)
+        });
+        true
+    };
+    let mut cache = crate::scripting::ScriptCache::default();
+    let load_party = |w: &mut World| {
+        restore_plots(w, &save.party);
+        crate::scripting::plots::load_codex(w, install, &save.party.unread_codex);
+        let party = w.party();
+        crate::scripting::with_world_functions(w, install, &mut cache, Some(talks), |f| {
+            restore_inventory(f, party, &save.party);
+        });
+    };
+    paragon_core::chargen::create_hero_from_chargen(world, saved, appearance_only, load_hero, load_party)
 }
 
 /// The party's own settings, its stored items and its newly acquired items, as `CCParty::Load` (0x00637D50) reads them

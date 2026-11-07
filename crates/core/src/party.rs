@@ -138,6 +138,34 @@ pub fn in_pool(world: &World, o: u32) -> bool {
         )
 }
 
+/// `CCPlayer::DestroyParty` (0x0069DDA0): each creature of the pool (a copy of the list at +0x244) deleted, the areas of
+/// effect it owns first (its list +0xB9C, the ones `ReattachAreasOfEffect` 0x006B3070 carries with their owner), then the
+/// party object itself (+0x58, deleted and the pointer cleared). An id that names no creature is passed over, as
+/// `GetCreatureById` answering none is.
+pub fn destroy_party(world: &mut World) {
+    for member in pool(world) {
+        if !is_creature(world, member) {
+            continue;
+        }
+        let owned: Vec<u32> = world
+            .ids()
+            .into_iter()
+            .filter(|&a| {
+                world
+                    .get(a)
+                    .and_then(|o| o.aoe.as_ref())
+                    .is_some_and(|a| a.owner == member)
+            })
+            .collect();
+        for aoe in owned {
+            world.destroy(aoe);
+        }
+        world.destroy(member);
+    }
+    let party = world.party();
+    world.destroy(party);
+}
+
 /// #34: the follower map's values a new entry starts with (0x0063A0D5/0x0063A0D9: follow 1, locked
 /// 0; the sub-state 0), and the tactics object a creature gets with it (0x0063A100) or loses with
 /// it (0x006A3710): both made anew when a creature joins the pool and when it leaves it.
@@ -155,7 +183,9 @@ fn is_creature(world: &World, o: u32) -> bool {
 }
 
 /// A creature's follower state; the hero's is ACTIVE until one is set (#240). The exe's hero is a member like any
-/// other: chargen's end makes it ACTIVE (0x0069DF10 -> `SetFollowerState(hero, 1)` at 0x0069E015 -> 0x00637560), and a
+/// other: its making makes it ACTIVE (`CreateHero` 0x0069D910's template load ends in `RestoreState` 0x006A8AC0, which gives a
+/// hero outside the pool `SetFollowerState(hero, 1)` -> 0x00637560; an imported hero's party, `CreateHeroFromChargen`
+/// 0x0069DF10, called only by `ImportHeroFromSave` at 0x006D19E4, does it at 0x0069E015 where the record did not), and a
 /// script's `SetFollowerState(hero, UNAVAILABLE)` takes it out of the active party (+0x234) through 0x006377E0, as the
 /// Fade (`arl300pt_fade.nss`:87-229) and Fort Drakon's rescue (`denpt_captured.nss`:463) do (DAOLib dev/PARTY.md, "The
 /// Fade's UNAVAILABLE hero" and 717). A save keeps the hero's state as any creature's (SavegamePartyMembers 16203).
@@ -255,8 +285,9 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
 // Departures: a destroyed creature drops out when the selection is read; ON_SELECT is queued for
 // the frame, not run within the select (RunEventScript, 0x00639F58). An empty selection is the
 // engine's: nobody controlled (-1), no hero in its place (lib-agent-2, 2026-10-19,
-// scratch/lib-agent-2-sel-start.md: the selection starts as [hero] at a new game's join, 0x0069DF10
-// -> SetFollowerState(hero, ACTIVE) 0x0069E015 -> 0x00637560 -> SetSelection 0x006376BB, and at a load
+// scratch/lib-agent-2-sel-start.md: the selection starts as [hero] at a new game's join, the hero's
+// SetFollowerState(hero, ACTIVE) -> 0x00637560 -> SetSelection 0x006376BB (`RestoreState` 0x006A8AC0 as the hero is made;
+// 0x0069E015 in `CreateHeroFromChargen` 0x0069DF10 is the import's alone, its one caller 0x006D19E4), and at a load
 // as the saved SavegameSelectedCharacter, 0x00638560 from 0x006C8276).
 
 /// script.ldf's `EVENT_TYPE_ON_SELECT`.
@@ -300,8 +331,10 @@ pub fn in_camp(world: &World) -> bool {
         .is_some_and(|v| *v != 0)
 }
 
-/// A new game's join: chargen's end makes the hero ACTIVE (0x0069DF10 -> 0x0069E015 ->
-/// 0x00637560), and into the empty active party the first member to join becomes the leader and
+/// A new game's join: the hero made ACTIVE (`SetFollowerState(hero, 1)` -> 0x00637560, which the hero's making runs in
+/// `RestoreState` 0x006A8AC0; `CreateHeroFromChargen` 0x0069DF10's at 0x0069E015 is an import's alone, its one caller
+/// `ImportHeroFromSave` at 0x006D19E4, not creation's end), and into the empty active party the first member to join
+/// becomes the leader and
 /// the selection (0x006376A3, SetSelection 0x006376BB). Paragon's hero is ACTIVE from its creation (`follower_state`'s
 /// default; a script may make it UNAVAILABLE as the Fade does, `arl300pt_fade.nss`:87-229, and the selection then
 /// moves to the first active member by 0x006377E0: DAOLib dev/PARTY.md, "Q1 start of the selection" and 4d425e0), so

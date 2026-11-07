@@ -808,6 +808,8 @@ impl Save {
         top.seconds_played = self.seconds_played;
         top.build = self.build;
         top.cheat_used = self.cheat_used.into();
+        top.map_zoom = self.map_zoom;
+        top.map_legend = self.map_legend.into();
         top.world_day = self.world_timer.0;
         top.world_time = self.world_timer.1;
         top.next_effect_id = self.next_effect_id;

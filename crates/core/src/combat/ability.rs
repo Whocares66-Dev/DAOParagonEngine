@@ -332,7 +332,8 @@ const BLOOD_MAGIC: i32 = 10_700;
 
 /// properties.gda's fatigue (41), raising the cost, and CurrentClass (27).
 const FATIGUE: i32 = 41;
-const CURRENT_CLASS: i32 = 27;
+/// The property `CCCreatureStats::GetClass` (0x0071B010) reads, `push 0x1b` at 0x0071B036.
+pub const CURRENT_CLASS: i32 = 27;
 
 /// A refusal of [`can_use_ability`]: the command's status (−1, or −8 for a disabling effect), the talk-table reason the
 /// exe gives (none for a refusal without text: a cooldown, the item's stack, CanUseItem's), and the reason in words.

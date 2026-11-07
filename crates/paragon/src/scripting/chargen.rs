@@ -106,8 +106,10 @@ pub fn end_character(
     exit: i32,
 ) -> Result<Vec<String>, String> {
     let log = chargen_event(world, install, cache, talks, 59, vec![0, exit], Vec::new())?;
-    // Chargen's end joins the hero to the empty active party (0x0069DF10 -> SetFollowerState(hero,
-    // ACTIVE) 0x0069E015): leader and selection.
+    // The hero's join to the empty active party, its leader and selection. The exe makes it as the hero is made
+    // (`RestoreState` 0x006A8AC0's SetFollowerState(hero, 1) after `CreateHero` 0x0069D910's template load), not at
+    // creation's end: `CreateHeroFromChargen` 0x0069DF10, whose 0x0069E015 this was taken from, is an import's alone (its
+    // one caller `ImportHeroFromSave`, 0x006D19E4). Where creation's figure was dressed (stage.rs) the join is made already.
     paragon_core::join_new_game(&mut world.0);
     // The party's hero set (`CCParty::SetHero` 0x00630240): its first name, and the dog's by the hero's background.
     let data = super::install_data::InstallData::new(install, talks);

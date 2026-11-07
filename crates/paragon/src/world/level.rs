@@ -5098,6 +5098,14 @@ fn keep_through_redress(
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
 /// it has equipped.
 pub fn redraw_hero(world: &mut World) {
+    // A hero made again (`ResetForCharGen` 0x0069E120 deletes the hero and makes a new creature) is the one walked.
+    let hero = world.resource::<crate::scripting::ScriptWorld>().0.hero();
+    let mut walked = world.query_filtered::<&mut crate::scripting::ScriptObject, With<Player>>();
+    for mut o in walked.iter_mut(world) {
+        if o.0 != hero {
+            o.0 = hero;
+        }
+    }
     let look = crate::creature::character::hero_look(&world.resource::<crate::scripting::ScriptWorld>().0);
     let mut players = world.query_filtered::<(Entity, Option<&HeroDrawnFrom>), With<Player>>();
     let Some((entity, drawn)) = players.iter(world).next().map(|(e, d)| (e, d.map(|d| d.0.clone()))) else {

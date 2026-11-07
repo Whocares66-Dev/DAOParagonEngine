@@ -72,11 +72,12 @@ pub mod world_update;
 pub use chanters::{ChanterBoard, ChanterEntry};
 pub use combat::abilities::{Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY};
 pub use combat::ability::{
-    ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, DISABLED,
-    Flight, ITEM_TYPE, ItemFrom, MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM,
-    REASON_NO_MANA, REASON_NO_STAMINA, RESULT_SUCCESS, Refusal, ability_pending, ability_stance, animation_impact,
-    can_use_ability, cast_impact, cast_impact_with, cast_start, check_use_why, conjure_seconds, effect_shown,
-    item_for_use, launch_record, projectile_launched, reset_cast_record, target_valid, usable, use_item, uses_mana,
+    ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, CURRENT_CLASS,
+    DISABLED, Flight, ITEM_TYPE, ItemFrom, MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED,
+    REASON_NO_ITEM, REASON_NO_MANA, REASON_NO_STAMINA, RESULT_SUCCESS, Refusal, ability_pending, ability_stance,
+    animation_impact, can_use_ability, cast_impact, cast_impact_with, cast_start, check_use_why, conjure_seconds,
+    effect_shown, item_for_use, launch_record, projectile_launched, reset_cast_record, target_valid, usable, use_item,
+    uses_mana,
 };
 pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_area_of_effect};
 pub use combat::attack::{

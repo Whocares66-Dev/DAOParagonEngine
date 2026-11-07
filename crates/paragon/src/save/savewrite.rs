@@ -563,6 +563,19 @@ mod tests {
         assert!(Save::parse(&again.bytes).expect("reads").cheat_used);
     }
 
+    /// The player's map zoom and legend (PLYR's 16295 and 16296, which `LoadFromSavegame` 0x0069DBB0 reads at 0x0069DC81
+    /// and 0x0069DCB1) are written into the original's format and read back as the player left them.
+    #[test]
+    fn the_players_map_settings_are_written_into_the_saved_game_and_read_back() {
+        let mut save = hero_save();
+        save.map_zoom = 0.25;
+        save.map_legend = true;
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let written = save.write_original(&blank).expect("written");
+        let back = Save::parse(&written.bytes).expect("reads");
+        assert_eq!((back.map_zoom, back.map_legend), (0.25, true));
+    }
+
     /// A save written with no cheat used, read and written again over itself, is the same bytes: the cheat byte adds nothing
     /// vanilla would not have. Core sets the field only where the file's VERS has it (`Writer::Set` finds the label in the
     /// shape first, as `ForScript_SetCheatUsedFlag` 0x00643570 asks `HasField`), so a file without it is left without.

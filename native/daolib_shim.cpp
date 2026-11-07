@@ -9142,6 +9142,18 @@ extern "C"
             t.hero = Creature(a, *s.hero);
             t.party = PartyView(a, s.party);
             t.seconds_played = s.timePlayedSeconds;
+            t.map_zoom = s.mapZoom;
+            t.map_legend = s.mapLegend;
+            std::vector<dl_sv_add_in> addIns;
+            for (const auto &item : s.addIns)
+            {
+                dl_sv_add_in one{};
+                one.uid = a.Str(item.uid);
+                for (size_t i = 0; i < item.names.size(); ++i)
+                    one.names[i] = a.Str(item.names[i]);
+                addIns.push_back(one);
+            }
+            a.Set(t.add_ins, t.add_in_count, std::move(addIns));
             t.build = s.version.buildNumber;
             t.save_version = s.version.saveVersion;
             t.cheat_used = s.version.cheatUsed;
