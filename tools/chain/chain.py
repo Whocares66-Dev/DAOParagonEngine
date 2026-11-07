@@ -1921,6 +1921,30 @@ def cmd_porter(a):
     sys.exit(1 if bad else 0)
 
 
+def test_bodies(text):
+    """The text of every #[test] function in a Rust file: the doc comment and attributes just above it, and its body
+    to the closing brace. Citations elsewhere (a module comment, a list of what is untested) are not tests."""
+    lines = text.splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        if lines[i].strip().startswith("#[test]"):
+            j = i
+            while j > 0 and lines[j - 1].strip().startswith(("///", "#[", "//")):
+                j -= 1
+            k, depth, opened = i, 0, False
+            while k < len(lines):
+                depth += lines[k].count("{") - lines[k].count("}")
+                opened = opened or "{" in lines[k]
+                k += 1
+                if opened and depth <= 0:
+                    break
+            out.append("\n".join(lines[j:k]))
+            i = k
+        else:
+            i += 1
+    return "\n".join(out)
+
+
 def cmd_verify(a):
     """A patch against the run: each difference's instruction cited on an added line (or left, in the porter's note),
     and each ported function's branches cited by address in its tests."""
@@ -1939,20 +1963,18 @@ def cmd_verify(a):
     code, tests = "\n".join(added), "\n".join(added_tests)
     is_contract = lambda f: re.search(r"(^|/)crates/[^/]+/tests/", f.replace(os.sep, "/")) is not None  # noqa: E731
     contracts = "\n".join(text for f, n, is_added, text, _, _ in files(a.patch, all_ext=True) if is_added and is_contract(f))
-    if a.tree:  # the tree's test code counts too: a branch may be tested by a test already there
+    if a.tree:  # the patched tree's tests decide, read whole: only #[test] functions count (test_bodies)
+        tests, contracts = "", ""
         for root, _, fs in os.walk(os.path.join(a.tree, "crates")):
             for fn in fs:
                 if fn.endswith(".rs"):
                     p = os.path.join(root, fn)
                     with open(p, encoding="utf-8", errors="replace") as fh:
                         text = fh.read()
-                    i = text.find("#[cfg(test)]")
+                    bodies = test_bodies(text)
                     if is_contract(os.path.relpath(p, a.tree)):
-                        contracts += "\n" + text
-                    if "tests" in p.replace(os.sep, "/").split("/") or fn == "tests.rs":
-                        tests += "\n" + text
-                    elif i >= 0:
-                        tests += "\n" + text[i:]
+                        contracts += "\n" + bodies
+                    tests += "\n" + bodies
     note = open(a.note, encoding="utf-8").read() if a.note else ""
     cites = lambda text, addr: re.search(r"0x0*%x\b" % int(addr, 16), text, re.I) is not None  # noqa: E731
     rows, bad, untested = [], 0, []
