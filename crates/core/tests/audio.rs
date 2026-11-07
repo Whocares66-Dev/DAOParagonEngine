@@ -53,3 +53,44 @@ fn get_channel_group_position_ms_asks_channels_then_children() {
     };
     assert_eq!(channel_group_position_ms(Some(&children)), Some(7));
 }
+
+/// CClientExoApp::SetPaused 0x005D6740: pausing in the GUI mode holds the three speech categories, unpausing releases them in
+/// every mode, and pausing in any other mode holds none (it plays the OnGamePause duck instead).
+#[test]
+fn client_exo_app_set_paused_categories() {
+    use paragon_core::audio::set_paused_categories;
+    let speech = ["VOambient", "VOconversation", "VOnarration"];
+    let (names, held) = set_paused_categories(true, GameMode::Gui).unwrap();
+    assert_eq!((names, held), (&speech[..], true));
+    for mode in [
+        GameMode::Explore,
+        GameMode::Combat,
+        GameMode::Dialog,
+        GameMode::Cutscene,
+        GameMode::Loading,
+    ] {
+        assert_eq!(set_paused_categories(true, mode), None);
+        assert_eq!(set_paused_categories(false, mode), Some((&speech[..], false)));
+    }
+    assert_eq!(set_paused_categories(false, GameMode::Gui), Some((&speech[..], false)));
+}
+
+/// GameModePartyPicker::Enter 0x0076CF40 and Leave 0x0076BEC0: entering holds `ambient` and `vfxamb_combat`, leaving releases them.
+#[test]
+fn game_mode_party_picker_enter_and_leave_hold_the_ambience() {
+    use paragon_core::audio::party_picker_categories;
+    let held = ["ambient", "vfxamb_combat"];
+    assert_eq!(
+        party_picker_categories(GameMode::Explore, GameMode::PartyPicker),
+        Some((&held[..], true))
+    );
+    assert_eq!(
+        party_picker_categories(GameMode::PartyPicker, GameMode::Explore),
+        Some((&held[..], false))
+    );
+    assert_eq!(party_picker_categories(GameMode::Explore, GameMode::Combat), None);
+    assert_eq!(
+        party_picker_categories(GameMode::PartyPicker, GameMode::PartyPicker),
+        None
+    );
+}

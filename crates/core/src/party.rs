@@ -729,12 +729,19 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     let fades = matches!(world.interface.game_mode, GameMode::Explore | GameMode::Combat);
     let target = fade_target_of(world, o, shown);
     let Some(c) = world.get_mut(o) else { return };
-    let scene = &mut c.scene;
-    if scene.shown == shown {
+    if c.scene.shown == shown {
         return;
     }
-    scene.shown = shown;
-    scene.settled = false;
+    c.scene.shown = shown;
+    c.scene.settled = false;
+    if shown {
+        // `SetVisibilityImmediate` (0x00695C20) and `UpdateFade` (0x00695A90) both end in `SetFade` (0x00695060) with the
+        // visibility's alpha, the one writer of the stored fade (+0x190) that a corpse's end leaves at 0: a creature shown
+        // again (a pooled one taken, `SetActive` 0x00698CD0 -> `SetVisible(1)`) is drawn whole. The visibility's own alpha is
+        // `Scene::alpha`, drawn beside the stored fade, so the stored fade goes back to none.
+        c.creature.decay.fade = None;
+    }
+    let scene = &mut c.scene;
     if fades {
         step_fade(scene, dt, game_dt, target);
     } else {
@@ -753,6 +760,10 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
     let Some(c) = world.get_mut(o) else { return };
     c.scene.shown = shown;
     c.scene.settled = false;
+    if shown {
+        // The fade steps that follow end in `SetFade` (`UpdateFade` 0x00695A90): see [`set_visible`].
+        c.creature.decay.fade = None;
+    }
     world.track_visible(o);
 }
 

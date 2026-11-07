@@ -76,6 +76,8 @@ pub struct ClipSet {
     /// The current row (AnimBase +0x13C) and the previous (+0x144).
     row: Option<i32>,
     previous: Option<i32>,
+    /// How many times a row was set (a play of an animation), for what marks a play (the body tilt's).
+    plays: u32,
     /// The next clip (+0x140, the TransitionTo), taken when the main clip is done.
     next: Vec<Next>,
     /// The shares of the clips played together under the main one (a walk and a run, the run's lean), by node: each is
@@ -153,6 +155,12 @@ impl ClipSet {
     pub fn set_row(&mut self, row: i32) {
         self.previous = self.row;
         self.row = Some(row);
+        self.plays = self.plays.wrapping_add(1);
+    }
+
+    /// The number of plays so far, with [`previous_row`](Self::previous_row) and [`row`](Self::row) for the last.
+    pub fn plays(&self) -> u32 {
+        self.plays
     }
 
     /// The current row, if one was played through [`play_row`](Self::play_row). The look-at still reads
@@ -162,7 +170,6 @@ impl ClipSet {
     }
 
     /// The previous row.
-    #[allow(dead_code)]
     pub fn previous_row(&self) -> Option<i32> {
         self.previous
     }

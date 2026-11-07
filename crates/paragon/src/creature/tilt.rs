@@ -18,8 +18,11 @@
 //! - **The slew,** per axis: cur += sign(d) * min(w * k * dt, |d|), w = 180 (1 - t) + 720 t degrees a
 //!   second, t = min(|d| / 180, 1); k 0.2 running, 0.8 walking, 1 otherwise.
 //!
-//! INFERRED, not in the engine's reading: the target is taken every frame (the engine's only when a
-//! dirty flag is set) and its rate w with it; the idle rate 0.1 while a root-motion clip plays is not
+//! - **When the target is taken:** only while the creature's placement mark is set (`paragon_core::animation::tilt::Tilt`):
+//!   `MarkPlacementDirty` 0x0069EE60 from `Play` on a change of State, a new place, a new facing and `BuildModel`, which also
+//!   makes the tilt snap.
+//!
+//! INFERRED, not in the engine's reading: the idle rate 0.1 while a root-motion clip plays is not
 //! applied (1.0 is); the current row is the clip set's last played row (`ClipSet::row`), where the engine's is
 //! AnimBase +0x13C, which a movement cycle also sets.
 
@@ -30,7 +33,7 @@ use crate::world::level::{DrawnAs, Install, Walker};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::tilt as tilt_rules;
-use paragon_core::animation::tilt::{Params, limits_of, rate, step, weight};
+use paragon_core::animation::tilt::{Params, Tilt, limits_of, rate};
 
 /// apr_base's worksheet.
 const APPEARANCES: i32 = 2;
@@ -54,11 +57,27 @@ impl Plugin for TiltPlugin {
     }
 }
 
-/// The node under a creature that the model's trees hang from, and its tilt now (degrees).
-#[derive(Component, Default)]
+/// The node under a creature that the model's trees hang from, and its tilt ([`Tilt`], with the creature's placement mark).
+/// `seen_*` are what the creature had when the mark was last taken from it: `OnPositionChanged` and `OnOrientationChanged` mark
+/// as the place or the facing is set, which here is a change seen between two frames.
+#[derive(Component)]
 pub struct Body {
-    pitch: f32,
-    roll: f32,
+    tilt: Tilt,
+    seen_at: Option<Vec3>,
+    seen_yaw: f32,
+    seen_plays: u32,
+}
+
+impl Default for Body {
+    /// A body as `BuildModel` makes it (0x006BE1E1: marked, to apply at once: the tilt snaps).
+    fn default() -> Self {
+        Self {
+            tilt: Tilt::built(),
+            seen_at: None,
+            seen_yaw: 0.0,
+            seen_plays: 0,
+        }
+    }
 }
 
 fn params(install: &daolib_sys::Index, row: i32) -> Params {
@@ -96,8 +115,9 @@ fn tilt(
     time: Res<Time>,
     install: Option<Res<Install>>,
     ground: Option<Res<Ground>>,
+    world: Option<Res<crate::scripting::ScriptWorld>>,
     mut known: Local<HashMap<i32, Params>>,
-    mut lying_rows: Local<HashMap<i32, bool>>,
+    mut states: Local<HashMap<i32, i32>>,
     mut bodies: Query<(&mut Transform, &mut Body, &ChildOf)>,
     creatures: Query<
         (
@@ -110,44 +130,62 @@ fn tilt(
         Without<Body>,
     >,
 ) {
-    let (Some(install), Some(ground)) = (install, ground) else {
+    let (Some(install), Some(ground), Some(world)) = (install, ground, world) else {
         return;
+    };
+    let mode = world.0.interface.game_mode;
+    let data = InstallData::new(&install.0, None);
+    let mut state_of = |row: i32| {
+        *states
+            .entry(row)
+            .or_insert_with(|| paragon_core::animation::rows::state_of(&data, row))
     };
     let frame_dt = time.delta_secs();
     for (mut at, mut body, parent) in &mut bodies {
         let Ok((place, drawn, walker, clips, gate)) = creatures.get(parent.parent()) else {
             continue;
         };
+        // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a play of an
+        // animation, a new place, a new facing. They are set as they happen, whether or not the update is a full one.
+        let yaw = place.rotation.to_euler(EulerRot::ZXY).0;
+        if body.seen_at.is_some_and(|was| was != place.translation) || (body.seen_at.is_some() && body.seen_yaw != yaw)
+        {
+            body.tilt.mark_placement_dirty(false);
+        }
+        (body.seen_at, body.seen_yaw) = (Some(place.translation), yaw);
+        if let Some(clips) = clips
+            && clips.plays() != body.seen_plays
+        {
+            body.seen_plays = clips.plays();
+            if let Some(new) = clips.row() {
+                // The animation left is the previous row; a first play leaves none, which has no State to mark by.
+                let old = clips.previous_row().map_or(-1, &mut state_of);
+                body.tilt.played(old, state_of(new));
+            }
+        }
         // `UpdateBodyTilt` is slot 0x160's, behind `ThrottleUpdate` (0x006A5200; creature/update_gate.rs).
         let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
             continue;
         };
-        // GetAnimState of the current row (0x005CA710), kept per row.
-        let lying = clips.and_then(ClipSet::row).is_some_and(|row| {
-            *lying_rows
-                .entry(row)
-                .or_insert_with(|| paragon_core::animation::rows::is_lying(&InstallData::new(&install.0, None), row))
-        });
+        // GetAnimState of the current row (0x005CA710).
+        let lying = clips
+            .and_then(ClipSet::row)
+            .is_some_and(|row| state_of(row) == paragon_core::animation::rows::STATE_LYING);
         let p = *known.entry(drawn.0).or_insert_with(|| params(&install.0, drawn.0));
-        let (limits, precision) = limits_of(&p, lying);
-        let (wanted_pitch, wanted_roll) = if limits.0 > 0.0 || limits.1 > 0.0 {
-            let yaw = place.rotation.to_euler(EulerRot::ZXY).0;
-            target(&ground, p, place.translation, yaw, limits, precision)
-        } else {
-            (0.0, 0.0)
-        };
         let rate = rate(
             walker.is_some_and(|w| w.speed > 0.01),
             walker.is_some_and(|w| w.running),
         );
-        let (w_pitch, w_roll) = (weight(wanted_pitch - body.pitch), weight(wanted_roll - body.roll));
-        let (pitch, roll) = (
-            step(body.pitch, wanted_pitch, w_pitch, rate, dt),
-            step(body.roll, wanted_roll, w_roll, rate, dt),
-        );
-        if pitch != body.pitch || roll != body.roll {
-            body.pitch = pitch;
-            body.roll = roll;
+        // The area is the ground's: a creature is only here with a level up.
+        let moved = body.tilt.update(mode, true, rate, dt, || {
+            let (limits, precision) = limits_of(&p, lying);
+            if limits.0 > 0.0 || limits.1 > 0.0 {
+                target(&ground, p, place.translation, yaw, limits, precision)
+            } else {
+                (0.0, 0.0)
+            }
+        });
+        if let Some((pitch, roll)) = moved {
             at.rotation = Quat::from_rotation_x(pitch.to_radians()) * Quat::from_rotation_y(roll.to_radians());
         }
     }

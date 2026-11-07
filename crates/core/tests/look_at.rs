@@ -93,7 +93,7 @@ fn look_at_get_model_eye_placement_0x006ca450_turns_the_offset_through_the_model
         hooks: vec![(id, [1.0, 2.0, 3.0], hook)],
         turn: model,
     };
-    let parts = Parts::new(PartConfig::shipped(), [true, true, false]);
+    let parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
     let head = parts.head.current();
     let got = model_eye_placement(Some(&posed(5)), Some(&parts), None).unwrap();
     assert_eq!(got.rotation, Some(model));
@@ -243,4 +243,47 @@ fn look_at_apply_0x006ca990_ends_returning_in_off() {
     automatic.mode = Mode::Automatic;
     automatic.finish_apply();
     assert_eq!(automatic.mode, Mode::Automatic);
+}
+
+/// PartLookAtController::Update 0x007F53E0, the clips' write (0x007F58AC to 0x007F593C): StartClips' forced write puts the clips at
+/// the centre; a later update writes them again only when a weight or the time moved by 0.0001 (0x00B10B98).
+#[test]
+fn part_look_at_controller_update_writes_the_clips_only_on_a_change() {
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    let held = parts.head.pose();
+    assert_eq!(held.weights, [1.0, 0.0, 0.0]);
+    // 0.001 degree of yaw: the time moves 6 s x 0.001 / 90 = 0.00007 s, under the threshold.
+    parts.apply(Quat::from_yaw_pitch_roll(0.001, 0.0, 0.0), 10.0);
+    assert_eq!(parts.head.pose(), held);
+    parts.apply(Quat::from_yaw_pitch_roll(10.0, 0.0, 0.0), 10.0);
+    assert!(parts.head.pose().time > held.time + 0.0001);
+}
+
+/// PartLookAtController::Update 0x007F53E0, the clamp (0x007F5528): a target inside the limit is kept, so the part reaches it,
+/// and one past it is cut to the limit (the head's 45 degrees of yaw).
+#[test]
+fn part_look_at_controller_update_keeps_a_target_inside_the_limit_and_cuts_one_past_it() {
+    let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    parts.apply(Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0), 10.0);
+    let (inside, _) = parts.head.angles();
+    assert!((inside.to_degrees().abs() - 20.0).abs() < 0.5, "{inside}");
+    parts.apply(Quat::from_yaw_pitch_roll(80.0, 0.0, 0.0), 10.0);
+    let (past, _) = parts.head.angles();
+    assert!((past.to_degrees().abs() - 45.0).abs() < 0.5, "{past}");
+}
+
+/// PartLookAtController::Update 0x007F53E0, the snap (0x007F5642): a step over a right angle reaches the target at once; a short
+/// one turns part of the way.
+#[test]
+fn part_look_at_controller_update_snaps_when_the_step_passes_a_right_angle() {
+    let target = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+    let mut slow = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    slow.apply(target, 0.1);
+    assert!(
+        slow.head.angles().0.to_degrees().abs() < 29.0,
+        "20 deg/s x 0.1 s is a step, not a snap"
+    );
+    let mut snapped = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+    snapped.apply(target, 10.0);
+    assert!((snapped.head.angles().0.to_degrees().abs() - 30.0).abs() < 0.5);
 }

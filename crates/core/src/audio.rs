@@ -658,6 +658,37 @@ pub fn channel_group_position_ms(group: Option<&ChannelGroup>) -> Option<u32> {
         .or_else(|| group.groups.iter().find_map(|g| channel_group_position_ms(Some(g))))
 }
 
+// --- The game's own category pauses -------------------------------------------------------------------------------------
+
+/// The categories `CClientExoApp::SetPaused` (0x005D6740) holds in the GUI mode (mode 3): the speech, so a full-screen screen
+/// is quiet of it (0x005D687B, 0x005D68B1, 0x005D68E3), and gives back at every unpause (0x005D6956, 0x005D698C, 0x005D69C2).
+pub const PAUSE_SPEECH_CATEGORIES: [&str; 3] = ["VOambient", "VOconversation", "VOnarration"];
+
+/// The categories `GameModePartyPicker::Enter` (0x0076CF40) holds, and `Leave` (0x0076BEC0) gives back: the ambience under the
+/// picker's stage (0x0076C0B8, 0x0076C0F0, 0x0076CFD5, 0x0076D00B).
+pub const PARTY_PICKER_CATEGORIES: [&str; 2] = ["ambient", "vfxamb_combat"];
+
+/// What `SetPaused(paused)` does to the sound manager's categories when the game's pause flag really changes (a call that
+/// changes nothing returns first, 0x005D6757): pausing in the GUI mode holds the speech categories, and unpausing, in any
+/// mode, lets them go (the other modes play or stop the `OnGamePause` duck, which is the ducking's). The answer is the
+/// categories and the flag given to `SoundManager::SetCategoryPaused` (0x005B7540), or none.
+pub fn set_paused_categories(paused: bool, mode: GameMode) -> Option<(&'static [&'static str], bool)> {
+    match (paused, mode) {
+        (true, GameMode::Gui) => Some((&PAUSE_SPEECH_CATEGORIES, true)),
+        (true, _) => None,
+        (false, _) => Some((&PAUSE_SPEECH_CATEGORIES, false)),
+    }
+}
+
+/// What a switch of the game mode does to the categories: `GameModePartyPicker::Enter` holds the ambience, `Leave` lets it go.
+pub fn party_picker_categories(from: GameMode, to: GameMode) -> Option<(&'static [&'static str], bool)> {
+    match (from == GameMode::PartyPicker, to == GameMode::PartyPicker) {
+        (false, true) => Some((&PARTY_PICKER_CATEGORIES, true)),
+        (true, false) => Some((&PARTY_PICKER_CATEGORIES, false)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

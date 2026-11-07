@@ -76,15 +76,25 @@ impl Instance {
         }
     }
 
-    /// The face is moved to `to` seconds into its animation at frame time `clock` and goes on from there, as a cut's seek leaves it
-    /// (`SeekAnimation` 0x00850BB0 restarts the instance at that time through `PlayAnimAt`, whose own reading is the seek's): the
-    /// local time is `to` at `clock`, no lead, the voice already told.
-    pub fn seek(&mut self, clock: f64, to: f32) {
-        self.start = Some(clock - f64::from(to));
-        self.lead = 0.0;
-        self.local = to;
-        self.begun = true;
-        self.playing = true;
+    /// `SeekAnimation` (0x00850BB0), the instance's half, for the animation `anim` (its start and end, or none where the group or
+    /// the animation is not found) and the seek's `to`: the answer is the new instance and the time its curves are put at. The
+    /// seek stops the player and plays the animation again (`PlayAnimAt` 0x00A0C370 runs `PlayAnim` 0x00A0C0A0 first), which
+    /// leaves the instance in state 1 with its clock unset ([`Instance::play`]): its next tick takes the frame's time as the
+    /// start, so the face plays on from the animation's start, not from `to`. The curves are first put at `to` plus the
+    /// animation's start (0x00850F76 to 0x00850F85; `to` unchanged where it is not found) and `ApplyPose(0, 0, 0, 0)` puts that
+    /// pose on the bones, which the same frame's `Update` (0x00850FB0, after the cut's update) puts over. With no animation
+    /// `PlayAnimAt` leaves the instance in state 2 (0x00A0C56E to 0x00A0C5AC).
+    pub fn seek(anim: Option<(f32, f32)>, to: f32) -> (Self, f32) {
+        match anim {
+            Some((start, end)) => (Self::play(start, end), to + start),
+            None => (
+                Self {
+                    playing: false,
+                    ..Self::play(0.0, 0.0)
+                },
+                to,
+            ),
+        }
     }
 
     /// Whether the instance is still in state 1.
@@ -300,14 +310,21 @@ mod tests {
         assert_eq!(zero.local_time(), 0.0);
     }
 
-    /// A seek puts the local time at `to`, no lead and the voice told; the face goes on from there and finishes at its end.
+    /// A seek plays the animation again: the clock is the next tick's, so the face goes on from the animation's start, and the
+    /// pose is put at `to` plus that start.
     #[test]
-    fn a_seek_moves_the_local_time() {
-        let mut face = Instance::play(-0.25, 4.0);
-        face.seek(3.0, 1.5);
-        assert_eq!(face.tick(3.5, -1.0), Tick::Running);
-        assert_eq!(face.local_time(), 2.0);
-        assert_eq!(face.tick(5.5, -1.0), Tick::Finished);
+    fn a_seek_plays_the_animation_again_from_its_start() {
+        let (mut face, at) = Instance::seek(Some((-0.25, 4.0)), 1.5);
+        assert!((at - 1.25).abs() < 1e-6);
+        assert_eq!(face.tick(3.0, -1.0), Tick::Running);
+        assert!((face.local_time() + 0.25).abs() < 1e-6, "the lead again, not `to`");
+        assert_eq!(
+            face.tick(3.25, -1.0),
+            Tick::NotStarted,
+            "the voice is told again at local time 0"
+        );
+        let (stopped, at) = Instance::seek(None, 1.5);
+        assert!(!stopped.is_playing() && at == 1.5);
     }
 
     /// The face drives its voice's start, and a finished looping face restarts while a non-looping one holds (0x00850FB0).

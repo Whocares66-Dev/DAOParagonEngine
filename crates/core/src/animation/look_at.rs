@@ -148,13 +148,22 @@ impl PartConfig {
     }
 }
 
-/// The weights and the place in the sweep a part's clips are at: the weights of the centre, up and down clips, and where the yaw
-/// puts the time, 0 to 1.
+/// What was last written to a part's clips (`SetWeight` 0xA5C840 and `SetTime` 0xA5C980, ctrl +0x30 to +0x3C): the weights of
+/// the centre, up and down clips, and the time all three are set to, in seconds. It moves only when the controller writes
+/// (see [`Controller::update`]), so it can trail the part's own turn by less than [`WRITE_THRESHOLD`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pose {
     pub weights: [f32; 3],
-    pub sweep: f32,
+    pub time: f32,
 }
+
+/// The least a weight or the time must have moved from what was written for the clips to be written again (the double at
+/// 0x00B10B98, tested at 0x007F58D8, 0x007F58FA, 0x007F591C and 0x007F593C).
+pub const WRITE_THRESHOLD: f32 = 0.0001;
+
+/// One animation frame in seconds (`g_secondsPerAnimationFrame`): the clips' first frame is a placeholder, so a sweep's time runs
+/// from here to the clip's end (`NormalizedToClipTime`, 0x007F53C0).
+const FRAME_SECONDS: f32 = 1.0 / 30.0;
 
 /// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part is turned to
 /// (a quaternion from the creature's facing), the speed it turns at (-1 for none begun), and the settings' speeds times the
@@ -169,28 +178,32 @@ pub struct Controller {
     /// +8 and +0xC: the settings' speeds times the multiplier (`SetTurnSpeedMultiplier` 0x006C9F10).
     min_speed: f32,
     max_speed: f32,
-    /// +0x18: the creature has all three clips of the part (`HasAnimation` 0xA5D920); a part without them stays at the identity.
-    has_clips: bool,
-    pose: Pose,
+    /// +0x1C where +0x18 (the creature has all three clips of the part, `HasAnimation` 0xA5D920) is set: the clips' length in
+    /// seconds less the placeholder frame (`StartClips` 0x007F5A20). A part without clips stays at the identity.
+    sweep_length: Option<f32>,
+    /// What the clips were last given (+0x30 to +0x3C, all 0 as the constructor leaves them).
+    written: Pose,
 }
 
 impl Controller {
-    /// `PartLookAtController`'s constructor (0x007F5BC0: the settings' speeds, the turn speed -1, the identity quaternion) and, where
-    /// it has an owner, `StartClips` (0x007F5A20: whether the creature has the part's clips, [`Self::has_clips`]; the clips' playing is
-    /// the host's, from [`Self::pose`]).
-    pub fn new(config: PartConfig, has_clips: bool) -> Self {
-        Self {
+    /// `PartLookAtController`'s constructor (0x007F5BC0: the settings' speeds, the turn speed -1, the identity quaternion, nothing
+    /// written) and, where it has an owner, `StartClips` (0x007F5A20): `clip_length`, the clips' length in seconds, is `Some`
+    /// where the creature has the part's three clips, and then one update with the identity and the write forced puts the clips
+    /// at the centre (the playing itself is the host's, from [`Self::pose`]).
+    pub fn new(config: PartConfig, clip_length: Option<f32>) -> Self {
+        let mut c = Self {
             config,
             current: Quat::IDENTITY,
             speed: -1.0,
             min_speed: config.min_speed,
             max_speed: config.max_speed,
-            has_clips,
-            pose: Pose {
-                weights: [1.0, 0.0, 0.0],
-                sweep: 0.5,
-            },
+            sweep_length: clip_length.map(|l| l - FRAME_SECONDS),
+            written: Pose::default(),
+        };
+        if clip_length.is_some() {
+            c.step(0.0, Quat::IDENTITY, true);
         }
+        c
     }
 
     /// Where the part is.
@@ -199,7 +212,7 @@ impl Controller {
     }
 
     pub fn has_clips(&self) -> bool {
-        self.has_clips
+        self.sweep_length.is_some()
     }
 
     /// The yaw and the pitch of where the part is (`Quaternion::Yaw` 0x004EE310, `Pitch` 0x004EE370), radians.
@@ -208,15 +221,14 @@ impl Controller {
         (yaw, pitch)
     }
 
-    /// The pose the part's clips are at.
+    /// What the part's clips were last given.
     pub fn pose(&self) -> Pose {
-        self.pose
+        self.written
     }
 
-    /// The time in a clip of `length` seconds the sweep is at: the clip's first 1/30 s is a placeholder, so the sweep runs from
-    /// there to the end (`NormalizedToClipTime`, 0x007F53C0).
-    pub fn clip_time(&self, length: f32) -> f32 {
-        self.pose.sweep * (length - 1.0 / 30.0) + 1.0 / 30.0
+    /// The time the clips are at, in seconds.
+    pub fn clip_time(&self) -> f32 {
+        self.written.time
     }
 
     /// Looking straight ahead and none turning (`ResetToNeutral` 0x006CAB90's reset of the controllers).
@@ -234,12 +246,19 @@ impl Controller {
 
     /// `PartLookAtController::Update` (0x007F53E0), given the quaternion the part is to look along (from the creature's facing): the
     /// target limited as the settings allow, the part turned toward it at a speed from the angle left to turn (a snap where
-    /// the step reaches it), its yaw and pitch held to the range the clips cover; those are the pose.
+    /// the step passes a right angle or reaches it), its yaw and pitch held to the range the clips cover. The clips are written
+    /// only when a weight or the time has moved by [`WRITE_THRESHOLD`] from what they were given, or when the write is forced
+    /// (the fifth argument, which every caller of `LookAt::Apply`, 0x006CAB24, 0x006CAB69, 0x006CABBB, 0x006CB30A and 0x007D0E9A,
+    /// passes as 0, and `StartClips` as 1).
     pub fn update(&mut self, dt: f32, target: Quat) {
-        if !self.has_clips {
+        self.step(dt, target, false);
+    }
+
+    fn step(&mut self, dt: f32, target: Quat, force: bool) {
+        let Some(sweep_length) = self.sweep_length else {
             self.current = Quat::IDENTITY;
             return;
-        }
+        };
         let cfg = self.config;
         let q = limit_target(target, &cfg);
         let dot = self.current.dot(q).abs();
@@ -257,8 +276,9 @@ impl Controller {
             self.current = (Quat::from_axis_angle(axis, step) * self.current).normalize();
         }
         let (yaw, pitch, _) = self.current.to_euler_zxy();
-        let yaw = yaw.clamp(cfg.min_yaw, cfg.max_yaw.max(cfg.min_yaw));
-        let pitch = pitch.clamp(cfg.min_pitch, cfg.max_pitch.max(cfg.min_pitch));
+        // The clamp's order is the exe's: the upper end wins where a range is upside down.
+        let yaw = yaw.max(cfg.min_yaw).min(cfg.max_yaw);
+        let pitch = pitch.max(cfg.min_pitch).min(cfg.max_pitch);
         self.current = Quat::from_yaw_pitch(yaw, pitch);
         let ratio = |p: f32, end: f32| if end.abs() > 0.0 { p / end } else { 0.0 };
         let (up, down) = if pitch <= 0.0 {
@@ -267,14 +287,24 @@ impl Controller {
             (ratio(pitch, cfg.max_pitch), 0.0)
         };
         let span = cfg.max_yaw - cfg.min_yaw;
-        self.pose = Pose {
-            weights: [1.0 - (up + down), up, down],
-            sweep: if span.abs() > 0.0 {
-                (yaw - cfg.min_yaw) / span
-            } else {
-                0.0
-            },
+        let sweep = if span.abs() > 0.0 {
+            (yaw - cfg.min_yaw) / span
+        } else {
+            0.0
         };
+        let now = Pose {
+            weights: [1.0 - (up + down), up, down],
+            time: sweep * sweep_length + FRAME_SECONDS,
+        };
+        let moved = |a: f32, b: f32| (a - b).abs() >= WRITE_THRESHOLD;
+        if force
+            || moved(self.written.weights[0], now.weights[0])
+            || moved(self.written.weights[1], now.weights[1])
+            || moved(self.written.weights[2], now.weights[2])
+            || moved(self.written.time, now.time)
+        {
+            self.written = now;
+        }
     }
 }
 
@@ -297,7 +327,9 @@ pub fn limit_target(target: Quat, cfg: &PartConfig) -> Quat {
     let axis = normalize_or_zero(cross([0.0, 1.0, 0.0], ahead));
     let a = axis[2].abs();
     let limit = (1.0 - a) * cfg.allowed_pitch + cfg.allowed_yaw * a;
-    if target.w.abs() >= (f64::from(limit) * 0.5).cos() as f32 {
+    // Kept unless |w| is below the cosine (0x007F5528: `jp` after `test ah, 5`, so a NaN keeps it too).
+    let cos = (f64::from(limit) * 0.5).cos() as f32;
+    if target.w.abs().partial_cmp(&cos) != Some(std::cmp::Ordering::Less) {
         return target;
     }
     let (yaw, pitch, _) = Quat::from_axis_angle(axis, limit).to_euler_zxy();
@@ -355,12 +387,12 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// The three controllers for these settings (eyes, head, body) and which of them have their three clips.
-    pub fn new(config: [PartConfig; 3], has_clips: [bool; 3]) -> Self {
+    /// The three controllers for these settings (eyes, head, body) and the length in seconds of the clips of those that have their three.
+    pub fn new(config: [PartConfig; 3], clip_lengths: [Option<f32>; 3]) -> Self {
         Self {
-            eyes: Controller::new(config[0], has_clips[0]),
-            head: Controller::new(config[1], has_clips[1]),
-            body: Controller::new(config[2], has_clips[2]),
+            eyes: Controller::new(config[0], clip_lengths[0]),
+            head: Controller::new(config[1], clip_lengths[1]),
+            body: Controller::new(config[2], clip_lengths[2]),
             switches: Switches::default(),
         }
     }
@@ -1129,7 +1161,7 @@ mod tests {
     }
 
     fn parts(has_clips: [bool; 3]) -> Parts {
-        Parts::new(PartConfig::shipped(), has_clips)
+        Parts::new(PartConfig::shipped(), has_clips.map(|h| h.then_some(6.0)))
     }
 
     fn angle_of(q: Quat) -> f32 {
@@ -1197,7 +1229,7 @@ mod tests {
     /// reached while a turn lasts; the eyes are flat at 360 degrees a second.
     #[test]
     fn a_part_turns_at_a_speed_from_the_angle_left() {
-        let mut head = Controller::new(PartConfig::shipped()[HEAD], true);
+        let mut head = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
         head.update(0.1, turn_of((5f32.to_radians(), 0.0)));
         let (yaw, _) = head.angles();
         assert!(
@@ -1205,12 +1237,12 @@ mod tests {
             "slow: {} degrees in 0.1 s",
             yaw.to_degrees()
         );
-        let mut head = Controller::new(PartConfig::shipped()[HEAD], true);
+        let mut head = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
         head.update(0.05, turn_of((40f32.to_radians(), 0.0)));
         let (yaw, _) = head.angles();
         assert!(yaw.to_degrees() > 4.0, "fast: {} degrees in 0.05 s", yaw.to_degrees());
         // The multiplier scales it.
-        let mut slow = Controller::new(PartConfig::shipped()[HEAD], true);
+        let mut slow = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
         slow.set_multiplier(0.5);
         slow.update(0.05, turn_of((40f32.to_radians(), 0.0)));
         assert!(slow.angles().0 < yaw);
@@ -1268,17 +1300,35 @@ mod tests {
     /// up or the down clip's weight and the centre the rest.
     #[test]
     fn the_pose_is_the_sweep_and_the_weights() {
-        let mut c = Controller::new(PartConfig::shipped()[HEAD], true);
+        let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
         c.update(10.0, turn_of((0.0, 0.0)));
         let pose = c.pose();
-        assert!((pose.sweep - 0.5).abs() < 1e-5 && pose.weights == [1.0, 0.0, 0.0]);
-        assert!((c.clip_time(6.0) - (0.5 * (6.0 - 1.0 / 30.0) + 1.0 / 30.0)).abs() < 1e-5);
+        assert_eq!(pose.weights, [1.0, 0.0, 0.0]);
+        assert!((c.clip_time() - (0.5 * (6.0 - 1.0 / 30.0) + 1.0 / 30.0)).abs() < 1e-5);
         c.update(10.0, turn_of((0.0, 5f32.to_radians())));
         let pose = c.pose();
         assert!((pose.weights[1] - 5.0 / 45.0).abs() < 1e-3 && pose.weights[2] == 0.0);
         assert!((pose.weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
         c.update(10.0, turn_of((0.0, -5f32.to_radians())));
         assert!((c.pose().weights[2] - 5.0 / 45.0).abs() < 1e-3);
+    }
+
+    /// 0x007F58AC to 0x007F593C: the clips are written only when a weight or the time moved by 0.0001 from what they hold; the
+    /// constructor's `StartClips` forces the first write (the centre, weight 1).
+    #[test]
+    fn the_clips_are_written_only_on_a_change() {
+        let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+        assert_eq!(c.pose().weights, [1.0, 0.0, 0.0], "StartClips' forced write");
+        let held = c.pose();
+        // A turn of a hundredth of a degree moves the time by 6 s x (0.01 / 90) = 0.0007 s: under the weights' 0.0001, over the time's.
+        c.update(10.0, turn_of((0.001f32.to_radians(), 0.0)));
+        assert_eq!(c.pose(), held, "a time moved by less than 0.0001 is not written");
+        c.update(10.0, turn_of((1.0f32.to_radians(), 0.0)));
+        assert_ne!(c.pose().time, held.time);
+        assert_eq!(
+            Controller::new(PartConfig::shipped()[HEAD], None).pose(),
+            Pose::default()
+        );
     }
 
     /// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn, taken against
@@ -1449,7 +1499,7 @@ mod tests {
             hooks: vec![(id, [1.0, 2.0, 3.0], hook)],
             turn: model,
         };
-        let mut parts = Parts::new(PartConfig::shipped(), [true, true, false]);
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
         parts.head.update(1.0, Quat::from_yaw_pitch_roll(12.0, 0.0, 0.0));
         let head = parts.head.current();
         let got = model_eye_placement(Some(&pose(5)), Some(&parts), None).unwrap();
@@ -1466,14 +1516,14 @@ mod tests {
             Some(Quat::IDENTITY)
         );
         // The body part on with its clips: no offset.
-        let mut body = Parts::new(PartConfig::shipped(), [true, true, true]);
+        let mut body = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
         body.switches.primary[2] = true;
         assert_eq!(
             model_eye_placement(Some(&pose(5)), Some(&body), None).unwrap().up,
             Some(Quat::IDENTITY)
         );
         // On, but with no clips: the offset is taken.
-        let mut clipless = Parts::new(PartConfig::shipped(), [true, true, false]);
+        let mut clipless = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
         clipless.switches.primary[2] = true;
         assert_ne!(
             model_eye_placement(Some(&pose(5)), Some(&clipless), None).unwrap().up,

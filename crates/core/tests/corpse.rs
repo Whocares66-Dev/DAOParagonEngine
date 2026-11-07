@@ -115,3 +115,39 @@ fn update_corpse_decay_ends_at_alpha_zero() {
     run(&mut w, 1.0, 1);
     assert!(w.get(c).is_none());
 }
+
+/// CCCreature::OnHealthChanged 0x006BC4B0 (the revive branch, 0x006BC586): it resets the clock and calls no `SetFade`
+/// (0x00695060, the only writer of the alpha), so a creature revived during its fade keeps the alpha it had.
+#[test]
+fn cccreature_on_health_changed_revive_leaves_the_corpse_fade() {
+    let (mut w, area) = world();
+    let c = corpse(&mut w, area, vec![death_effect(true, false)]);
+    run(&mut w, 1.0, 59);
+    let faded = paragon_core::corpse_fade(&w, c).expect("fading in its last 2 s");
+    assert!(faded > 0.0 && faded < 1.0, "{faded}");
+    set_health(&mut w, c, 5.0);
+    run(&mut w, 0.1, 1);
+    assert_eq!(paragon_core::corpse_fade(&w, c), Some(faded), "no SetFade on a revive");
+}
+
+/// CCObject::SetVisible 0x0069A950 (SetVisibilityImmediate 0x00695C20 / UpdateFade 0x00695A90, each ending in SetFade 0x00695060):
+/// a creature whose corpse ended (its stored fade 0) and is reused, hidden by `SetActive(0)` and shown by `SetActive(1)`, is
+/// drawn whole again.
+#[test]
+fn cccreature_reused_after_its_corpse_ended_has_full_alpha() {
+    let (mut w, area) = world();
+    let c = corpse(&mut w, area, vec![death_effect(true, false)]);
+    run(&mut w, 1.0, 59);
+    assert!(paragon_core::corpse_fade(&w, c).is_some());
+    paragon_core::set_visible(&mut w, c, false, 0.0, 0.0);
+    assert!(
+        paragon_core::corpse_fade(&w, c).is_some(),
+        "hiding writes no alpha of the corpse's"
+    );
+    paragon_core::set_visible(&mut w, c, true, 0.0, 0.0);
+    assert_eq!(
+        paragon_core::corpse_fade(&w, c),
+        None,
+        "SetFade(1.0) on the show: drawn whole"
+    );
+}

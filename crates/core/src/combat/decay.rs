@@ -60,13 +60,12 @@ pub struct CorpseDecay {
     pub fade: Option<f32>,
 }
 
-/// The alpha a dead creature's model is drawn at by its decay's fade ([`CorpseDecay::fade`]): none for one that lives, so that a
-/// pooled creature taken again after its corpse's end (`SetActive(0)`, which leaves the fade at 0) is drawn whole.
+/// The alpha a creature's model is drawn at by the fade `SetFade` (0x00695060) last stored (+0x190, [`CorpseDecay::fade`]): none
+/// before any was stored. It follows the stored fade, not the creature's death: a revive (`OnHealthChanged` 0x006BC4B0, the
+/// branch at 0x006BC586) resets the clock but calls no `SetFade`, so a creature revived during its fade keeps the alpha it
+/// had until another writer sets it (`ApplyFade` 0x00695080 reads it on every full update, dead or alive).
 pub fn corpse_fade(world: &World, creature: u32) -> Option<f32> {
-    world
-        .get(creature)
-        .filter(|_| world.creature_dead(creature))
-        .and_then(|o| o.creature.decay.fade)
+    world.get(creature).and_then(|o| o.creature.decay.fade)
 }
 
 /// A creature's `DecayBehaviour` (0x006A3A80), 0 where the host cannot say.

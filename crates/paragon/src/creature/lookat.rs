@@ -240,7 +240,7 @@ pub fn make(
     if eyes.is_none() && head.is_none() && body.is_none() {
         return None;
     }
-    let has = [eyes.is_some(), head.is_some(), body.is_some()];
+    let lengths = [eyes.as_ref(), head.as_ref(), body.as_ref()].map(|c| c.map(|c| c.length));
     let empty = || Clips {
         set: Default::default(),
         length: 1.0,
@@ -261,7 +261,7 @@ pub fn make(
         head,
         eyes,
         body,
-        parts: Parts::new(config, has),
+        parts: Parts::new(config, lengths),
         aim: Aim::default(),
         globals,
         talk: None,
@@ -304,7 +304,7 @@ impl LookAt {
             head: clips(bones),
             eyes: clips(&[]),
             body: clips(&[]),
-            parts: Parts::new(PartConfig::shipped(), [true; 3]),
+            parts: Parts::new(PartConfig::shipped(), [Some(1.0); 3]),
             aim: Aim::default(),
             globals: Globals::shipped(),
             talk: None,
@@ -348,7 +348,7 @@ fn sample(keys: &[(f32, Quat)], t: f32) -> Quat {
 /// their start to +45 at their end, from 1/30 s), the pitch the weights of the up or the down clip
 /// and the centre's the rest.
 fn deltas(clips: &Clips, part: &Controller) -> Vec<(Entity, Quat)> {
-    let time = part.clip_time(clips.length);
+    let time = part.clip_time();
     let weights = part.pose().weights;
     let mut out: HashMap<Entity, Quat> = HashMap::default();
     for (set, weight) in clips.set.iter().zip(weights) {

@@ -2939,15 +2939,17 @@ fn advance(
                 .actions
                 .iter()
                 .filter(|x| x.kind_type == ANIMATE_FACE && x.text != u32::MAX && x.start - NEAR <= playing.clock.t)
-                .map(|x| x.start)
-                .reduce(f32::max)
+                .map(|x| (x.start, x.text, x.fa_head_move))
+                .reduce(|a, b| if b.0 > a.0 { b } else { a })
         {
-            let (now, to) = (time.elapsed_secs(), (playing.clock.t - start).max(0.0));
+            let (start, text, head_move) = start;
+            let to = (playing.clock.t - start).max(0.0);
+            let (install, name) = (install.0.clone(), format!("{text}_m"));
             commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
                 if let Some(mut face) = e.get_mut::<crate::creature::face::FacePlay>()
                     && face.is_cut()
                 {
-                    face.seek(now, to);
+                    face.seek(&install, &name, i32::from(head_move), to);
                 }
             });
         }

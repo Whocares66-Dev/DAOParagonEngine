@@ -389,6 +389,8 @@ pub struct Mixer {
     /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice of one
     /// does not move on, whether it began before the pause or after.
     paused_categories: std::collections::HashSet<String>,
+    /// The game's pause flag as the last frame saw it, for the edge `SetPaused` (0x005D6740) acts on.
+    game_paused: bool,
     /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
     pub mode: GameMode,
 }
@@ -489,6 +491,7 @@ impl Mixer {
             settings: SoundSettings::default(),
             buses: Arc::default(),
             paused_categories: Default::default(),
+            game_paused: false,
             mode: GameMode::default(),
         }
     }
@@ -762,10 +765,25 @@ impl Plugin for MixerPlugin {
     }
 }
 
-/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given.
+/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. The two callers of
+/// `SetCategoryPaused` outside the sound events are taken from the same two facts: `CClientExoApp::SetPaused` (0x005D6740) as
+/// the game's pause flag changes, with the mode it is then in, and `GameModePartyPicker::Enter` and `Leave` (0x0076CF40,
+/// 0x0076BEC0) as the mode switches to and from the picker (`paragon_core::audio`).
 fn track_mode(world: Option<Res<crate::scripting::ScriptWorld>>, mut mixer: ResMut<Mixer>) {
-    if let Some(world) = world {
-        mixer.mode = world.0.interface.game_mode;
+    let Some(world) = world else { return };
+    let (from, to) = (mixer.mode, world.0.interface.game_mode);
+    mixer.mode = to;
+    let orders = [
+        paragon_core::audio::party_picker_categories(from, to),
+        (world.0.paused() != mixer.game_paused)
+            .then(|| paragon_core::audio::set_paused_categories(world.0.paused(), to))
+            .flatten(),
+    ];
+    mixer.game_paused = world.0.paused();
+    for (categories, paused) in orders.into_iter().flatten() {
+        for category in categories {
+            mixer.set_category_paused(category, paused);
+        }
     }
 }
 
