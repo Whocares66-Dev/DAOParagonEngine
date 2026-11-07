@@ -187,6 +187,26 @@ def branch_info(dis, addr):
         if split_ins(dis[j][1])[0] in FLOATS:
             return None
     fm, ops = split_ins(dis[f][1])
+    if fm == "TEST" and len(ops) == 2 and ops[0].lower() == ops[1].lower() and kind in ("eq", "ne"):
+        # SETcc r8 / TEST r8,r8 / Jcc: the jump is the SETcc's comparison, kept by JNZ and inverted by JZ.
+        for j in range(f - 1, max(-1, f - 4), -1):
+            sm, sops = split_ins(dis[j][1])
+            if sm.startswith("SET") and sops and sops[0].lower() == ops[0].lower():
+                cond = JMAP.get("J" + sm[3:])
+                inner = branch_info(dis[:j] + [(dis[i][0], ("J" + sm[3:]) + " 0x0")], dis[i][0]) if cond else None
+                if inner:
+                    byte = {"ne": "nonzero", "eq": "zero"}[kind]
+                    acc = inner["acc"] if kind == "ne" else inner["neg"]
+                    neg = inner["neg"] if kind == "ne" else inner["acc"]
+                    return {"acc": acc | {byte}, "neg": neg | ({"zero"} if byte == "nonzero" else {"nonzero"}),
+                            "imms": inner["imms"], "ins": dis[i][1], "flag": inner["flag"], "setcc": ops[0].lower()}
+                break
+            if sm in FLAG_SETTERS or sm == "CALL" or sm.startswith("J"):
+                break
+    if fm in ("ADD", "SUB", "AND", "OR", "XOR", "INC", "DEC", "NEG") and kind in ("eq", "ne"):
+        # The result compared with zero.
+        z = {"eq": {"==", "zero"}, "ne": {"!=", "nonzero"}}
+        return {"acc": z[kind], "neg": z[INVERSE[kind]], "imms": [], "ins": dis[i][1], "flag": dis[f][1]}
     if fm not in ("CMP", "TEST") or len(ops) != 2:
         return None
     a, b = imm_of(ops[0]), imm_of(ops[1])
@@ -563,6 +583,12 @@ def compare(a, b, facts, source=None, values=None):
                                   [o for o in good["operands"] if is_const(canon_op(o))]
                 notes.append(("immediate", "%s: %s settled to %s by %s" % (k, "B" if cx == imm else "A", sorted(imm), info["flag"])))
                 continue
+        byte = (info or {}).get("setcc")
+        if byte and (xs <= {byte} or ys <= {byte}):
+            good, bad = (y, x) if xs <= {byte} else (x, y)
+            bad["operands"] = list(good["operands"])
+            notes.append(("setcc", "%s: the byte %s is the SETcc of the other reading's comparison" % (k, byte)))
+            continue
         side = settle_memory(xo, yo, window_memory(dl, int(k, 16)), values)
         if side:
             if side != "both":
