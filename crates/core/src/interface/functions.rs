@@ -794,7 +794,7 @@ impl Functions<'_> {
             return Ok(());
         }
         if command == 760 {
-            // SetCanLevelUp (0x00662EA0): the flag argument is popped and unused; the creature's flag (+0xB84, GetCanLevelUp and
+            // SetCanLevelUp (0x00662EA0): the flag argument is popped (where the call has it: `Functions::call`) and unused; the creature's flag (+0xB84, GetCanLevelUp and
             // the quickbar's PortraitLevelUp) is worked out from its points by `CCCreature::UpdateCanLevelUp` (0x006ACA10).
             let o = m.pop_object()?;
             m.pop_int()?;

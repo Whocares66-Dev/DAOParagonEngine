@@ -305,37 +305,87 @@ pub fn use_in_place(here: [f32; 2], there: [f32; 2], spot: [f32; 2]) -> bool {
     from_centre <= 1.0 || from_centre <= distance(spot, there) || distance(here, spot) < 0.05
 }
 
-/// EVENT_TYPE_USE (14) to a placeable, its user the creator, int 0 1 where the user is on its front side (the scripts' bVariation:
-/// a door swings away from its user). Its front is taken as its model's +y turned by its facing. True where the USE was queued,
-/// false where a trap sprang instead.
-pub fn use_object(world: &mut World, target: u32, user: u32) -> bool {
-    // A creature using a placeable with TrapFlag 1 springs its trap (event 16, where enabled) and the use returns without
-    // USE (`CSSubActionHandler::UseObject` 0x007A78F0). INFERRED: after the body bag's fill, which is the creature's
-    // (0x006B9620), before UseObject's own action check.
+/// `COMMAND_FAILED_INVALID_DATA`: the use's target gone or dead (0x007A78F0: `007a7be4 MOV EAX,0xfffffffd`).
+pub const USE_INVALID_DATA: i32 = -3;
+
+/// The head of `CSSubActionHandler::UseObject` (sub-action 21, 0x007A78F0), before the body bag's fill: the target gone, or the
+/// user (-3, COMMAND_FAILED_INVALID_DATA: `007a7948 TEST EDI,EDI / JZ 0x007a7be4`, `007a7961 TEST ESI,ESI / JZ 0x007a7be4`); a
+/// dead target (`ForScript_IsDead`, health at or below 0: `007a798a CALL 0x00695300 / CMP EAX,0x1 / JNZ 0x007a79ab`) -3 unless it
+/// is a placeable whose inventory is not empty (`007a7994 TEST ESI,ESI / JZ 0x007a7be4 / ... / CALL 0x006a4500 / TEST AL,AL /
+/// JNZ 0x007a7be4`: a corpse's bag); `sees` false (`Combat::LineOfSight(user, target)`, `007a79bc CALL 0x0067c750 / TEST AL,AL /
+/// JNZ 0x007a79e0`, else `OR EAX,0xffffffff`; the host's ray) -1. Then a target that is not a placeable (`007a79e0 CMP byte ptr
+/// [EBX+0x14],0xa / JNZ 0x007a7bca`, the answer 1) is done with no event: `Ok(false)`. `Ok(true)` goes on to [`use_object`].
+pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bool, i32> {
+    let (Some(t), Some(_)) = (world.get(target), world.get(user)) else {
+        return Err(USE_INVALID_DATA);
+    };
+    let placeable = t.kind == crate::world::ObjectType::Placeable;
+    if world.is_dead(target) && !(placeable && !world.backpack(target).is_empty()) {
+        return Err(USE_INVALID_DATA);
+    }
+    if !sees {
+        return Err(crate::FAILED);
+    }
+    Ok(placeable)
+}
+
+/// The rest of `CSSubActionHandler::UseObject` (0x007A78F0), after the body bag's fill (`007a79ea CMP dword ptr [ESI+0x600],0x0`
+/// .. `CALL 0x006b9620`, the host's): the command's `action` (int 0, compared as a short) must be one the placeable's state
+/// offers, its Action0 or Action1 (`CCPlaceable::GetAction` 0x0074C720: `007a7a2d CMP BX,AX / JZ 0x007a7a45`, `007a7a40 CMP BX,AX
+/// / JNZ 0x007a79c8`), else -1 with no event and nothing written; then it is kept as the placeable's +0x68C (`007a7a45 MOV word
+/// ptr [ESI+0x68c],BX`, `GetPlaceableAction`'s, the state "placeable_action"); a creature using a placeable whose TrapFlag is 1
+/// (`007a7a4c CMP byte ptr [EDI+0x14],0x6 / JNZ` and `CMP dword ptr [ESI+0x628],0x1 / JNZ 0x007a7af8`) springs the trap and is
+/// done (1) with no USE ([`crate::traps::trap_on_use`]); else, where the placeable has EVENT_TYPE_USE (14) enabled
+/// (`007a7af8 PUSH 0xe / CALL 0x00698490 / CMP EAX,0x1 / JNZ 0x007a7bca`), USE is queued to it through
+/// `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)` (`007a7bc5 CALL 0x0064ace0`), its user the creator, int 0 1 where the user
+/// is on its front side (`007a7b3b CALL 0x008d8b60 (Dot3 of +0x130 and the normalised user - placeable) / FCOMP float ptr
+/// [0x00b190a4] (0.0) / TEST AH,0x1 / JNZ`, so 1 for a dot not below 0: the scripts' bVariation, a door swings away from its
+/// user). Its front is taken as its model's +y turned by its facing. The answer: 1, or -1.
+pub fn use_object(
+    world: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    target: u32,
+    user: u32,
+    action: i32,
+) -> i32 {
+    let offered = |n| crate::world::objects::placeables::placeable_action(world, data, target, n) as i16;
+    let asked = action as i16;
+    if asked != offered(0) && asked != offered(1) {
+        return crate::FAILED;
+    }
+    if let Some(p) = world.get_mut(target) {
+        p.state.insert(crate::PLACEABLE_ACTION, i32::from(asked));
+    }
     if crate::traps::trap_on_use(world, target, user) {
-        return false;
+        return SUCCESSFUL;
+    }
+    if crate::vm::events::gated(world, target, USE) {
+        return SUCCESSFUL;
     }
     let front = match (world.get(target), world.get(user)) {
         (Some(p), Some(u)) => {
             let facing = p.facing.to_radians();
             let ahead = [-facing.sin(), facing.cos()];
             let to_user = [u.position[0] - p.position[0], u.position[1] - p.position[1]];
-            ahead[0] * to_user[0] + ahead[1] * to_user[1] > 0.0
+            ahead[0] * to_user[0] + ahead[1] * to_user[1] >= 0.0
         }
         _ => true,
     };
-    let mut e = EventData::new(14);
+    let mut e = EventData::new(USE);
     e.target = target;
     e.creator = user;
     e.ints = vec![i32::from(front)];
     let at = world.now;
-    world.queue(Queued {
+    world.queue_delayed(Queued {
         at,
         event: e,
         script: None,
     });
-    true
+    SUCCESSFUL
 }
+
+/// script.ldf's `EVENT_TYPE_USE` (0x007A78F0: `007a7b8d MOV dword ptr [ESI+0x20],0xe`).
+const USE: i32 = 14;
 
 /// The status of a move or a jump with no target to go to: CommandMoveToObject's start (0x00746F00) with an id that names no object
 /// adds no sub-action, and a command with none ends in success (DAOLib dev/script_commands/commands.md); the others fail.
@@ -576,6 +626,74 @@ pub fn clip_time(elapsed: f32, clip: f32, looping: bool) -> f32 {
 mod tests {
     use super::*;
     use crate::SUBACTION_PENDING;
+    use crate::world::ObjectType;
+
+    /// A door whose state 0 (locked) offers Unlock (5) and Destroy (4), state 1 (closed) Open (1).
+    struct Door;
+    impl crate::world::game::Data for Door {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
+            Some(match state {
+                0 => [5, 0, 0, 4, 0, 0, 0],
+                _ => [1, 0, 0, 0, 0, 0, 0],
+            })
+        }
+    }
+
+    fn door_and_user() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.module();
+        let door = w.add(ObjectType::Placeable, "door", "door", area, [0.0, 1.0, 0.0]);
+        w.get_mut(door).unwrap().state.insert("health", 1);
+        let user = w.add(ObjectType::Creature, "user", "user", area, [0.0; 3]);
+        w.set_dead_for_test(user, false);
+        (w, door, user)
+    }
+
+    fn uses(w: &mut World) -> usize {
+        w.take_due_for_test().iter().filter(|(_, e)| e.kind == 14).count()
+    }
+
+    /// Sub-action 21 (`CSSubActionHandler::UseObject` 0x007A78F0) uses only with an action the placeable's state offers: a script's
+    /// Open on a locked door fails (-1) with no USE and leaves GetPlaceableAction alone; the Unlock it offers is used and kept.
+    #[test]
+    fn a_use_needs_an_action_the_state_offers() {
+        let (mut w, door, user) = door_and_user();
+        assert_eq!(use_object(&mut w, Some(&Door), door, user, 1), crate::FAILED);
+        assert_eq!(uses(&mut w), 0);
+        assert_eq!(w.get(door).unwrap().state.get(crate::PLACEABLE_ACTION), None);
+        assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
+        assert_eq!(uses(&mut w), 1);
+        assert_eq!(w.get(door).unwrap().state.get(crate::PLACEABLE_ACTION), Some(&5));
+        // A plot door can't be destroyed: its Destroy reads as no action (0x0074C744).
+        w.get_mut(door).unwrap().state.insert("plot", 1);
+        assert_eq!(use_object(&mut w, Some(&Door), door, user, 4), crate::FAILED);
+    }
+
+    /// The use's head: a target gone or dead fails with -3, unless it is a placeable with something inside (a corpse's bag); out
+    /// of sight -1; a target that is no placeable is done with no event (0x007A78F0).
+    #[test]
+    fn a_use_fails_on_a_gone_dead_or_unseen_target() {
+        let (mut w, door, user) = door_and_user();
+        assert_eq!(use_check(&w, door, user, true), Ok(true));
+        assert_eq!(use_check(&w, door, user, false), Err(crate::FAILED));
+        assert_eq!(use_check(&w, 9999, user, true), Err(USE_INVALID_DATA));
+        assert_eq!(use_check(&w, user, user, true), Ok(false));
+        w.get_mut(door).unwrap().state.insert("health", 0);
+        assert_eq!(use_check(&w, door, user, true), Err(USE_INVALID_DATA));
+        let area = w.module();
+        let item = w.add(ObjectType::Item, "loot", "loot", area, [0.0; 3]);
+        w.get_mut(door).unwrap().inventory.push(item);
+        assert_eq!(use_check(&w, door, user, true), Ok(true));
+    }
 
     fn sub(kind: u32, elapsed_ms: i32, length_ms: i32) -> Subaction {
         Subaction {

@@ -43,8 +43,9 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
         let mut e = EventData::new(TRAP_TRIGGERED);
         e.target = target;
         e.creator = user;
+        // `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)`: delivered by the AI master's update only.
         let at = world.now;
-        world.queue(Queued {
+        world.queue_delayed(Queued {
             at,
             event: e,
             script: None,

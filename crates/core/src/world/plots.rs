@@ -8,8 +8,8 @@
 //! script runs as the hero; its answer is what it returns, not 0, a script that returns nothing
 //! counting as true.
 //!
-//! The plots come from the host by GUID or resref (`Data::plot`); a plot the host doesn't know is
-//! kept by the name it was asked by, all its flags stored, and has no script to run.
+//! The plots come from the host by GUID or resref (`Data::plot`); a plot the host doesn't know, or a
+//! flag its plot doesn't define, is never set (0x0075F7E0), and reads as whatever a save left for it.
 
 use std::sync::Arc;
 
@@ -33,13 +33,6 @@ const PLOT_TYPES: i32 = 108;
 /// How deep plot scripts may ask one another (a script asking its own defined flag with the
 /// script called would never end; script.ldf warns of it).
 const DEPTH: u32 = 16;
-
-/// PlotEntryType 1 ("Plot") and 12 ("Chanters", plottypes): the plots the journal lists as quests. The Chanter's board's
-/// quests are type 12 under the type 1 `lot100pt_chanter`, and a type 12 under a type 12 is its part
-/// (`lot100pt_bandits2_sub`); vanilla lists all three after the board's quest is accepted (Eluvian's journal, 2026-10-21).
-pub fn is_quest_type(entry_type: i32) -> bool {
-    matches!(entry_type, 1 | 12)
-}
 
 /// A plot as its file has it (core's plot::Plot, through the host).
 #[derive(Clone, Debug, Default)]
@@ -123,63 +116,100 @@ impl Functions<'_> {
         let current = stored(&words, flag);
         let defined = flag >= FIRST_DEFINED;
         match data {
+            // `PlotManager::GetPlotFlag` (0x0075EA60) runs the script with the value 0 and the old value 0, for either kind (`0075ebbd
+            // PUSH 0x0 / PUSH 0x0 / ... / PUSH 0x1c / ... / CALL 0x0075bea0`, and `0075ecd0` the same for a defined flag).
             Some(data) if defined || call_script => {
-                let answer = self.ask_plot(&data, GET_PLOT, flag, 0, current, owner);
+                let answer = self.ask_plot(&data, GET_PLOT, flag, 0, false, owner);
                 if defined { answer } else { current }
             }
             _ => current,
         }
     }
 
-    /// A plot's flag set as `SetPartyPlotFlag` sets it (0x0075F7E0), and a conversation's action
-    /// (which always calls the script): the plot script told first, always for a defined flag
-    /// (its old value 0) and with `call_script` for a stored one; it cannot veto. Then a stored
-    /// flag is kept; a defined one has nowhere to be kept, setting it is its script's business.
+    /// A plot's flag set as `PlotManager::SetPlotFlag` sets it (0x0075F7E0, read 2026-11-06), and a conversation's action
+    /// (which always calls the script):
+    /// - A plot the manager doesn't have (`FindPlot`, or its resource index -1), or a flag the plot doesn't define
+    ///   (`Plots::FindFlagStruct`'s +0xC 0), sets nothing at all: no store, no script, no journal.
+    /// - A stored flag (under 128): the plot script told first with `call_script` (its old value as it was); it cannot veto.
+    ///   Then, set TRUE, the flag's plot destinations ([`Self::plot_destinations`]), whatever the old value; then the store.
+    /// - A defined flag: the script told always, its old value 0; nothing kept, setting it is its script's business.
+    /// - Then, set TRUE: the story text (entry type 2), whatever the old value; and only where the old value was not 1 (the
+    ///   compare at 0x0075FC78), the journal or codex and the tutorial ([`Self::journal_flag`], [`Self::tutorial_tail`]).
+    ///
+    /// The branches, disassembled: no plot `0075f845 TEST ESI,ESI / JZ 0x00760217`, its resource index -1 `0075f84f CMP
+    /// EBX,-0x1 / JZ 0x00760217`, no such flag `0075f8c0 CALL 0x0075c250 (FindFlagStruct) / CMP dword ptr [EAX+0xc],0x0 / SETNZ
+    /// AL / TEST AL,AL / JZ 0x00760203`; a defined flag `0075f944 CMP EDI,0x7f / JLE 0x0075f9f0`; the stored flag's script only
+    /// with callScript `0075fa03 CMP byte ptr [ESP+0x144],0x0 / JZ 0x0075fa9b`; its destinations only for a TRUE value
+    /// `0075fa9b CMP byte ptr [ESP+0x140],0x0 / JZ 0x0075fb8f`; the story text for a TRUE value of entry type 2 `0075fba9 CMP
+    /// byte ptr [ESP+0x140],0x0 / JZ 0x007601ef / CMP EBX,0x2 / JNZ 0x0075fc70`; the change gate `0075fc78 CMP byte ptr
+    /// [ESP+0x140],DL / JZ 0x007601ef`; the page chain `007601b2 CALL 0x0075f640 (HasFlag) / TEST AL,AL / JZ 0x007601ca / PUSH
+    /// -0x1 (owner) / PUSH 0x0 (callScript) / PUSH 0x1 (value)`.
     pub fn set_plot_flag(&mut self, plot: &str, flag: i32, value: bool, owner: u32, call_script: bool) {
         let (data, key, mut words) = self.words(plot);
+        let Some(data) = data else { return };
+        let Some(assists) = data.flag(flag).map(|f| f.assists.clone()) else {
+            return;
+        };
         let defined = flag >= FIRST_DEFINED;
-        let assists = data.as_ref().and_then(|d| d.flag(flag)).map(|f| f.assists.clone());
-        // The old value comes from the call at 0x0075F93F (stored at 0x0075F947), before the script runs. The whole tail below
-        // (the journal, the tutorial add, the plot destinations, the page chain) is one gate in the exe: the value set non-zero
-        // and different from the old (the compare at 0x0075FC78, `je 0x0075FC7F`; DAOLib dev/PLOTS.md, #183).
+        // The old value comes from the call at 0x0075F93F (stored at 0x0075F947), before the script runs.
         let old = stored(&words, flag);
-        if let Some(data) = data.filter(|_| defined || call_script) {
-            self.ask_plot(&data, SET_PLOT, flag, value.into(), old, owner);
-            // The script may have set flags of its own plot meanwhile.
-            words = self.world.plot_words(&key, data.stored);
+        if !defined {
+            if call_script {
+                self.ask_plot(&data, SET_PLOT, flag, value.into(), old, owner);
+                // The script may have set flags of its own plot meanwhile.
+                words = self.world.plot_words(&key, data.stored);
+            }
+            if value {
+                self.plot_destinations(&key, &assists);
+            }
+            store(&mut words, flag, value);
+            self.world.set_plot_words(&key, words);
+        } else {
+            self.ask_plot(&data, SET_PLOT, flag, value.into(), false, owner);
         }
-        store(&mut words, flag, value);
-        self.world.set_plot_words(&key, words);
-        if value && !old {
+        if value {
             self.story_text(&key, flag);
-            self.journal_flag(&key, flag);
-            self.tutorial_tail(&key, flag, owner, call_script);
-            // The flag set TRUE gives the journal its plot destinations (0x0075FA9B to 0x0075FB59): each tag of its
-            // assists is added with the plot's GUID, or taken away where reaching it advances the plot.
-            for (tag, advances) in assists.into_iter().flatten() {
-                let list = &mut self.world.interface.plot_destinations;
-                let at = list.iter().position(|(t, _)| t.eq_ignore_ascii_case(&tag));
-                if advances {
-                    if let Some(at) = at {
-                        list[at].1.retain(|g| *g != key);
-                        if list[at].1.is_empty() {
-                            list.remove(at);
-                        }
-                    }
-                } else {
-                    match at {
-                        Some(at) if !list[at].1.contains(&key) => list[at].1.push(key.clone()),
-                        Some(_) => {}
-                        None => list.push((tag, vec![key.clone()])),
+            if !old {
+                self.journal_flag(&key, flag);
+                self.tutorial_tail(&key, flag);
+            }
+        }
+    }
+
+    /// A stored flag set TRUE gives the journal its plot destinations (0x0075FA9B to 0x0075FB59), one change for each entry of the
+    /// flag's PlotAssistList (13019): one whose PlotAssistAdvancesPlot (13021, `Plots::GetFlagAssistAdvancesPlot` 0x0075CA20,
+    /// answering the byte read: `0075ca64 CALL 0x004ebfc0 (ReadByte) / NEG AL / SBB EAX,EAX / NEG EAX`) is set adds the plot's GUID under its tag (`Journal::AddPlotDestination` 0x006F6130: a tag that is empty adds nothing; the GUID
+    /// pushed even where the tag holds it already); one where it is clear takes every copy of the GUID from its tag
+    /// (0x006F58E0, `Vector_RemoveValue`), and a tag left with none leaves the map (DAOLib dev/GUI.md, "PlotDestinations",
+    /// corrected 2026-11-01). The removal then calls slot 0x184 with 0 on each object of a tag left with none: that slot is
+    /// `CCObject::SetPlotDestination` (0x0069F1E0, in CCCreature's table at 0x00B10484 and CCPlaceable's at 0x00B1C084; an item's
+    /// or a trigger's `Stub::NoOp_4`), which clears the object's byte +0x259 (`0069f1e4 CMP byte ptr [ECX+0x259],AL / JZ / MOV
+    /// byte ptr [ECX+0x259],AL / CALL [EAX+0x18c]`), the mark `Journal::RebuildPlotDestinations` (0x006F20E0) sets with 1 on every
+    /// object of a tag in the map. Paragon keeps no such byte: its map and floaties draw an object as a destination by its tag being
+    /// in this map (ui/map.rs, ui/floaty.rs), so the tag's leaving takes the mark off with it.
+    fn plot_destinations(&mut self, key: &str, assists: &[(String, bool)]) {
+        let list = &mut self.world.interface.plot_destinations;
+        for (tag, advances) in assists {
+            let at = list.iter().position(|(t, _)| t.eq_ignore_ascii_case(tag));
+            match (advances, at) {
+                (true, _) if tag.is_empty() => {}
+                (true, Some(at)) => list[at].1.push(key.to_owned()),
+                (true, None) => list.push((tag.clone(), vec![key.to_owned()])),
+                (false, Some(at)) => {
+                    list[at].1.retain(|g| g != key);
+                    if list[at].1.is_empty() {
+                        list.remove(at);
                     }
                 }
+                (false, None) => {}
             }
         }
     }
 
     /// A flag set TRUE of a plot of entry type 2 whose template is the journal's story plot (`SetStoryPlot`, `Journal::GetStoryPlotResRef`
     /// 0x0075BC10, an exact comparison) gives the journal its story text, the flag's journal text (`Journal::SetStoryText`
-    /// 0x006EAF40 at 0x0075FBEA to 0x0075FC40): what a save's record shows as its story. First of the tail, before the journal's.
+    /// 0x006EAF40 at 0x0075FBEA to 0x0075FC40): what a save's record shows as its story. On every TRUE set, before the change test
+    /// that gates the journal's.
     fn story_text(&mut self, plot: &str, flag: i32) {
         let Some(data) = self.plot(plot) else { return };
         if data.entry_type == 2 && data.resref == self.world.interface.story_plot {
@@ -189,8 +219,9 @@ impl Functions<'_> {
 
     /// `SetPlotFlag`'s tail (0x0076014A, tutorials.rs; `PlotManager::HasFlag` 0x0075F640 is the `data.flag(flag + 1)` test): a flag set TRUE of a plot of a tutorial type (plottypes' IsTutorial) adds
     /// its page when the option `ShowTutorials` is on; then, on or off, flag + 1 is set TRUE as well if the plot has it, which is
-    /// the same call again, so setting the first flag adds every page.
-    fn tutorial_tail(&mut self, plot: &str, flag: i32, owner: u32, call_script: bool) {
+    /// the same call again, so setting the first flag adds every page. The chained call passes no script call and owner -1
+    /// (`SetPlotFlag(flag + 1, true, false, 0xFFFFFFFF)`, 0x007601C5), whatever the first set asked.
+    fn tutorial_tail(&mut self, plot: &str, flag: i32) {
         let Some(data) = self.plot(plot) else { return };
         let is_tutorial = self
             .data
@@ -213,9 +244,8 @@ impl Functions<'_> {
             );
         }
         // `PlotManager::HasFlag` 0x0075F640 (the call at 0x007601B2): the flag struct is found and its +0xC is non-zero.
-        // `PlotManager::HasFlag` 0x0075F640 (the call at 0x007601B2): the flag struct is found and its +0xC is non-zero.
         if data.flag(flag + 1).is_some() {
-            self.set_plot_flag(plot, flag + 1, true, owner, call_script);
+            self.set_plot_flag(plot, flag + 1, true, crate::vm::value::OBJECT_INVALID, false);
         }
     }
 
@@ -268,14 +298,7 @@ impl Functions<'_> {
         // Journal::AddPlotGroup (0x006F1DF0), with the plot struct's field 3, the plot's own resref, as the name, and an
         // empty group besides; the save's GROU list (0x006F7290) restores only each group's three per-group values, so the
         // type-14 test below is the whole of `groups` and the list's own stays empty.
-        let top = data.parent.is_empty()
-            || self
-                .world
-                .journal
-                .groups
-                .iter()
-                .any(|g| g.eq_ignore_ascii_case(&data.parent))
-            || self.plot(&data.parent).is_some_and(|p| p.entry_type == 14);
+        let top = data.parent.is_empty() || self.in_plot_groups(&data.parent);
         let mut banner = false;
         if !listed(&self.world.journal, &resref)
             && top
@@ -376,11 +399,25 @@ impl Functions<'_> {
         })
     }
 
-    /// The entry a plot is filed as: a quest-typed parent plot is the parent, any other the group.
-    fn entry_of(&self, data: &PlotData, text: u32) -> crate::world::JournalEntry {
-        let (parent, group) = match self.plot(&data.parent).filter(|p| is_quest_type(p.entry_type)) {
-            Some(_) => (data.parent.clone(), String::new()),
-            None => (String::new(), data.parent.clone()),
+    /// `Journal::IsInPlotGroups` (0x006EBAC0), a case-insensitive name test of the journal's PlotGroups: every plot of entry
+    /// type 14 (filled by the plot manager's load, see `journal_flag`) and the groups a save restored.
+    fn in_plot_groups(&self, name: &str) -> bool {
+        self.world.journal.groups.iter().any(|g| g.eq_ignore_ascii_case(name))
+            // `Plots::IsPlotGroupType` 0x0075BCA0: `0075bca2 CMP dword ptr [ESP+0x4],0xe / SETZ AL`.
+            || self.plot(name).is_some_and(|p| p.entry_type == 14)
+    }
+
+    /// The entry a plot is filed as, by `Journal::AddEntry` (0x006F1CF0: the parent always at +0xE8) or the new-entry branch of
+    /// `Journal::UpdateEntry` (0x006F5040): there a parent named (`006f51d3 CMP dword ptr [EBP+0x14],0x0 / JZ 0x006f5218`) and in
+    /// PlotGroups (`006f51dc CALL 0x006ebac0 / TEST AL,AL / JZ 0x006f5207`) is the entry's group (+0x148, its id assigned if
+    /// unset), any other its parent (`006f5207 MOV EDX,[ESI+0xe8]`). A new entry is marked updated: its +0x170 is the ninth
+    /// argument's byte, SetPlotFlag's 1 (`0075ffe8 MOV byte ptr [ESP+0x33],0x1`, pushed first at `0075fffb PUSH ECX`; the
+    /// eighth, +0x138, its 0), the sweep's own 1 (`006f52bb MOV byte ptr [ESP+0x58],0x1`, pushed first).
+    fn entry_of(&self, data: &PlotData, text: u32, by_update: bool) -> crate::world::JournalEntry {
+        let (parent, group) = if by_update && !data.parent.is_empty() && self.in_plot_groups(&data.parent) {
+            (String::new(), data.parent.clone())
+        } else {
+            (data.parent.clone(), String::new())
         };
         crate::world::JournalEntry {
             resref: data.resref.clone(),
@@ -398,29 +435,54 @@ impl Functions<'_> {
     /// the rest, not this one), so the journal screen never shows it; `update_entry` files its entries into PlotList once their
     /// parent is there. The save writes it as field 0x408A (0x006ED770) and a load fills it with AddEntry again (0x006F7290).
     fn add_entry(&mut self, data: &PlotData, text: u32) {
-        let entry = self.entry_of(data, text);
+        let entry = self.entry_of(data, text, false);
         self.world.journal.bare.push(entry);
     }
 
-    /// Journal::UpdateEntry (0x006F5040): an entry whose name is in CompletedPlots is left alone; one in PlotList takes the
-    /// flag's text and is marked updated; any other is filed in PlotList (`file_entry`).
+    /// An entry's name as `LocString::operator==` (0x004D1EC0's callers) compares it: by string id where both have one whose
+    /// text is there, else by the text, a plot whose name has no text being named by its resref (`SetPlotFlag` sets the
+    /// LocString's text to it, 0x0075FE92..0x0075FEAC, which makes the compare one of texts).
+    fn entry_name(&self, e: &crate::world::JournalEntry) -> Result<u32, String> {
+        match e.title.map(|t| (t, self.text_of(t))) {
+            Some((id, text)) if !text.is_empty() => Ok(id),
+            _ => Err(e.resref.clone()),
+        }
+    }
+
+    fn same_name(&self, a: &crate::world::JournalEntry, b: &crate::world::JournalEntry) -> bool {
+        match (self.entry_name(a), self.entry_name(b)) {
+            (Ok(x), Ok(y)) => x == y,
+            (x, y) => {
+                let text = |n: Result<u32, String>| n.map_or_else(|r| r, |id| self.text_of(id));
+                text(x) == text(y)
+            }
+        }
+    }
+
+    /// `Journal::FindEntryIndexByName` (0x006EB9B0) in a list, by [`Self::same_name`].
+    fn find_by_name(&self, list: &[crate::world::JournalEntry], entry: &crate::world::JournalEntry) -> Option<usize> {
+        list.iter().position(|e| self.same_name(e, entry))
+    }
+
+    /// Journal::UpdateEntry (0x006F5040, its two lookups read 2026-11-06: `FindEntryIndexByName` of its second argument, the
+    /// plot's name LocString, in CompletedPlots at +0x74 and then PlotList at +0x58: `006f506d MOV EDI,[ESP+0x50] / LEA EAX,
+    /// [EBX+0x74] / PUSH EAX / PUSH EDI / CALL 0x006eb9b0 / CMP EAX,-0x1 / JNZ 0x006f5369`, then `LEA EBP,[EBX+0x58] / PUSH EBP /
+    /// PUSH EDI / CALL 0x006eb9b0`): an entry of that name in CompletedPlots
+    /// leaves it alone; one in PlotList takes the flag's text and is marked updated; else the entry is filed in PlotList
+    /// (`file_entry`). So two plots that share a name share an entry, as in the game.
     fn update_entry(&mut self, data: &PlotData, text: u32) {
-        let entry = self.entry_of(data, text);
-        let journal = &mut self.world.journal;
-        if journal
-            .completed
-            .iter()
-            .any(|e| e.resref.eq_ignore_ascii_case(&data.resref))
-        {
+        let entry = self.entry_of(data, text, true);
+        self.update_or_file(entry);
+    }
+
+    fn update_or_file(&mut self, entry: crate::world::JournalEntry) {
+        if self.find_by_name(&self.world.journal.completed, &entry).is_some() {
             return;
         }
-        match journal
-            .active
-            .iter()
-            .position(|e| e.resref.eq_ignore_ascii_case(&data.resref))
-        {
+        match self.find_by_name(&self.world.journal.active, &entry) {
             Some(at) => {
-                journal.active[at].text = Some(text);
+                let journal = &mut self.world.journal;
+                journal.active[at].text = entry.text;
                 journal.active[at].updated = true;
             }
             None => self.file_entry(entry),
@@ -428,8 +490,9 @@ impl Functions<'_> {
     }
 
     /// The new-entry branch of `Journal::UpdateEntry` (0x006F5040): the entry pushed on PlotList; the quest marked active
-    /// (`SetActivePlot`) if none is; then the third list is swept: each bare entry whose parent is this entry (the names compared
-    /// ignoring case) is filed in its turn and taken off that list, so a part waits there until its quest is listed.
+    /// (`SetActivePlot`) if none is; then the third list is swept: each bare entry whose parent (+0xE8) is this entry's resref
+    /// (`006f52a5 CALL 0x004c0a50 / TEST AL,AL / JZ 0x006f5353`, ignoring case) is filed in its turn by UpdateEntry again
+    /// (`006f531f CALL 0x006f5040`) and taken off that list, so a part waits there until its quest is listed.
     pub(crate) fn file_entry(&mut self, entry: crate::world::JournalEntry) {
         let resref = entry.resref.clone();
         let journal = &mut self.world.journal;
@@ -441,27 +504,7 @@ impl Functions<'_> {
         while at < self.world.journal.bare.len() {
             if self.world.journal.bare[at].parent.eq_ignore_ascii_case(&resref) {
                 let part = self.world.journal.bare.remove(at);
-                let completed = self
-                    .world
-                    .journal
-                    .completed
-                    .iter()
-                    .any(|e| e.resref.eq_ignore_ascii_case(&part.resref));
-                let listed = self
-                    .world
-                    .journal
-                    .active
-                    .iter()
-                    .position(|e| e.resref.eq_ignore_ascii_case(&part.resref));
-                match (completed, listed) {
-                    (true, _) => {}
-                    (false, Some(i)) => {
-                        let journal = &mut self.world.journal;
-                        journal.active[i].text = part.text;
-                        journal.active[i].updated = true;
-                    }
-                    (false, None) => self.file_entry(part),
-                }
+                self.update_or_file(part);
                 at = 0;
             } else {
                 at += 1;
@@ -828,6 +871,7 @@ mod tests {
             let mut w = World::default();
             w.journal.completed.push(JournalEntry {
                 resref: "top2".into(),
+                title: Some(5),
                 ..Default::default()
             });
             set(&mut w, "top2", 0);
@@ -842,6 +886,7 @@ mod tests {
             let mut w = World::default();
             w.journal.completed.push(JournalEntry {
                 resref: "top1".into(),
+                title: Some(5),
                 ..Default::default()
             });
             set(&mut w, "top1", 0);
@@ -916,6 +961,21 @@ mod tests {
             assert_eq!(w.interface.story_text, u32::MAX);
             set(&mut w, "story", 0);
             assert_eq!(w.interface.story_text, 10);
+            // Not gated by the change: the same flag set TRUE again writes it again.
+            w.interface.story_text = u32::MAX;
+            set(&mut w, "story", 0);
+            assert_eq!(w.interface.story_text, 10);
+        }
+
+        /// `Journal::UpdateEntry` (0x006F5040) finds an entry by its name, so a second plot of the same name updates the first's
+        /// entry rather than listing its own.
+        #[test]
+        fn plots_of_one_name_share_a_journal_entry() {
+            let mut w = World::default();
+            set(&mut w, "top2", 0);
+            set(&mut w, "bare", 0);
+            assert_eq!(w.journal.active.len(), 1);
+            assert_eq!(w.journal.active[0].text, Some(10));
         }
 
         /// Type 12 has no banner; its flag the board shows (a jobboardplots row's VisibleFlag) files nothing.
@@ -965,14 +1025,21 @@ mod tests {
                     priority: 0,
                     allow_pausing: false,
                     stored: [1 << 3, 0, 0, 0],
-                    flags: vec![PlotFlagData {
-                        id: 256,
-                        name: "TEST_DEFINED".into(),
-                        reward: 9,
-                        journal: u32::MAX,
-                        ends_plot: false,
-                        assists: Vec::new(),
-                    }],
+                    flags: [3, 4, 5, 6, 256, 300]
+                        .into_iter()
+                        .map(|id| PlotFlagData {
+                            id,
+                            name: if id == 256 {
+                                "TEST_DEFINED".into()
+                            } else {
+                                format!("F{id}")
+                            },
+                            reward: if id == 256 { 9 } else { 0 },
+                            journal: u32::MAX,
+                            ends_plot: false,
+                            assists: Vec::new(),
+                        })
+                        .collect(),
                 })
             })
         }
@@ -1335,10 +1402,11 @@ mod tests {
         );
     }
 
+    /// A stored flag set TRUE points the map at its assists' tags (PlotAssistAdvancesPlot set: `AddPlotDestination`) and takes the
+    /// plot off the others' (0x006F58E0), whatever the flag was before: unlike the journal, the destinations are not gated by the
+    /// change (0x0075FA9B..0x0075FB59 sit before the compare at 0x0075FC78). A FALSE set touches none.
     #[test]
-    fn a_flag_set_again_does_not_run_the_tail() {
-        // SetPlotFlag's whole tail (journal, plot destinations, tutorial add, page chain) is one gate: non-zero and changed
-        // (0x0075FC78; #183).
+    fn a_flag_set_true_moves_the_plot_destinations_every_time() {
         struct Assisting;
         impl crate::world::game::Data for Assisting {
             fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
@@ -1355,13 +1423,22 @@ mod tests {
                     Arc::new(PlotData {
                         guid: "AB".into(),
                         resref: "assisting".into(),
-                        flags: vec![PlotFlagData {
-                            id: 0,
-                            name: "F".into(),
-                            journal: u32::MAX,
-                            assists: vec![("npc".into(), false)],
-                            ..PlotFlagData::default()
-                        }],
+                        flags: vec![
+                            PlotFlagData {
+                                id: 0,
+                                name: "F".into(),
+                                journal: u32::MAX,
+                                assists: vec![("npc".into(), true)],
+                                ..PlotFlagData::default()
+                            },
+                            PlotFlagData {
+                                id: 1,
+                                name: "G".into(),
+                                journal: u32::MAX,
+                                assists: vec![("npc".into(), false)],
+                                ..PlotFlagData::default()
+                            },
+                        ],
                         ..PlotData::default()
                     })
                 })
@@ -1370,14 +1447,34 @@ mod tests {
         let mut world = World::default();
         let mut f = Functions::new(&mut world);
         f.data = Some(&Assisting);
+        let pointed = |f: &Functions| f.world.interface.plot_destinations.iter().any(|(t, _)| t == "npc");
         f.set_plot_flag("assisting", 0, true, 0, false);
-        assert_eq!(f.world.interface.plot_destinations.len(), 1);
-        f.world.interface.plot_destinations.clear();
+        assert!(pointed(&f));
+        f.set_plot_flag("assisting", 1, true, 0, false);
+        assert!(!pointed(&f));
+        // Set TRUE again, the flag already TRUE: the map is pointed again.
         f.set_plot_flag("assisting", 0, true, 0, false);
-        assert!(f.world.interface.plot_destinations.is_empty());
-        f.set_plot_flag("assisting", 0, false, 0, false);
-        f.set_plot_flag("assisting", 0, true, 0, false);
-        assert_eq!(f.world.interface.plot_destinations.len(), 1);
+        assert!(pointed(&f));
+        f.set_plot_flag("assisting", 1, false, 0, false);
+        assert!(pointed(&f));
+    }
+
+    /// `SetPlotFlag` (0x0075F7E0) sets nothing for a plot it doesn't have or a flag the plot doesn't define: a later read answers
+    /// FALSE, and a save would carry nothing of it.
+    #[test]
+    fn an_unknown_plot_or_flag_is_never_set() {
+        let (mut world, mut scripts) = setup();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&OnePlot);
+        f.scripts = Some(&mut scripts);
+        let hero = f.world.hero();
+        f.set_plot_flag("no_such_plot", 4, true, hero, false);
+        f.set_plot_flag(GUID, 7, true, hero, false);
+        assert!(!f.plot_flag("no_such_plot", 4, hero, false));
+        assert!(!f.plot_flag(GUID, 7, hero, false));
+        // A defined flag's set runs its script; one the plot lacks does not.
+        f.set_plot_flag(GUID, 301, true, hero, false);
+        assert!(f.log.is_empty(), "{:?}", f.log);
     }
 }
 

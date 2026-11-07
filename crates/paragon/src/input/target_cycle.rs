@@ -128,6 +128,8 @@ pub fn perform_actions(
     mut selected: ResMut<SelectedTarget>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
 ) {
     for m in messages.read() {
         let (target, secondary) = match m {
@@ -158,11 +160,13 @@ pub fn perform_actions(
             continue;
         }
         let host = crate::input::controls::ClickHost::new(&install.0, dialogs.iter().map(|o| o.0).collect());
-        if secondary {
-            paragon_core::perform_secondary_action(&mut world.0, &host, target);
-        } else {
-            paragon_core::perform_primary_action(&mut world.0, &host, target);
-        }
+        crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+            if secondary {
+                paragon_core::perform_secondary_action(f, &host, target);
+            } else {
+                paragon_core::perform_primary_action(f, &host, target);
+            }
+        });
         info!(
             "{} action on {}",
             if secondary { "secondary" } else { "primary" },

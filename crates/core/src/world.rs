@@ -1876,33 +1876,38 @@ impl World {
         if self.paused == paused {
             return true;
         }
-        if !paused && self.interface.training_mode != 0 {
-            let mode = self.interface.training_mode;
-            if !by_player
-                || self
-                    .interface
-                    .tutorials
-                    .send_event(mode, TRAINING_UNPAUSE, None)
-                    .is_none()
-            {
-                return false;
-            }
-            let module = self.module();
-            let mut event = crate::vm::events::EventData::new(TRAINING_UNPAUSE);
-            event.creator = module;
-            event.target = module;
-            event.ints = vec![mode];
-            let at = self.now;
-            self.queue(crate::vm::events::Queued {
-                at,
-                event,
-                script: Some(crate::tutorials::TUTORIAL_EVENT_SCRIPT.to_owned()),
-            });
+        if !paused
+            && self.interface.training_mode != 0
+            && (!by_player || !self.send_training_event(TRAINING_UNPAUSE, None))
+        {
+            return false;
         }
         self.paused = paused;
         if !paused {
             self.interface.tutorials.paused = false;
         }
+        true
+    }
+
+    /// `TutorialControl::SendEvent(kind, event)` (0x00693290) on the module's control: where the training mode's step waits for
+    /// it ([`crate::tutorials::TutorialControl::send_event`]) the type is posted to the module's `genev_tutorial` with the mode
+    /// as its int. Whether it was posted.
+    pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
+        let mode = self.interface.training_mode;
+        let Some(mode) = self.interface.tutorials.send_event(mode, kind, event) else {
+            return false;
+        };
+        let module = self.module();
+        let mut posted = crate::vm::events::EventData::new(kind);
+        posted.creator = module;
+        posted.target = module;
+        posted.ints = vec![mode];
+        let at = self.now;
+        self.queue(crate::vm::events::Queued {
+            at,
+            event: posted,
+            script: Some(crate::tutorials::TUTORIAL_EVENT_SCRIPT.to_owned()),
+        });
         true
     }
 

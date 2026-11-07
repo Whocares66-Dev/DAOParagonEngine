@@ -288,8 +288,12 @@ pub fn queue_player_command_now(
     object: u32,
     command: crate::commands::CommandData,
 ) -> (bool, Vec<String>) {
-    let queued = crate::commands::queue::queue_player_command(world, object, command);
-    (queued, run_queued_ability_checks(world, scripts, data))
+    let mut f = Functions::new(world);
+    f.scripts = Some(scripts);
+    f.data = data;
+    let queued = crate::commands::queue::queue_player_command(&mut f, object, command, false);
+    f.run_queued_ability_checks();
+    (queued, f.log)
 }
 
 /// `Orders::UseAbility` (0x007F6690)'s branch for an ability the creature has switched on as a mode (stats +0x7C4's

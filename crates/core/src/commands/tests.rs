@@ -11,6 +11,13 @@ use crate::vm::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::{EngineData, ObjectType, World};
 use Value::{Float as F, Int as I, Object as O};
 
+/// The script functions with the install's commands.gda add behaviours.
+fn gda(w: &mut World) -> Functions<'_> {
+    let mut f = Functions::new(w);
+    f.data = Some(&super::queue::CommandsGda);
+    f
+}
+
 fn creature(w: &mut World) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
     w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
@@ -802,7 +809,7 @@ fn the_players_order_clears_the_ais_wait() {
             .map(|q| (q.event.kind, q.event.ints))
             .collect::<Vec<_>>()
     };
-    assert!(queue_player_command(&mut w, c, ability(10000)));
+    assert!(queue_player_command(&mut gda(&mut w), c, ability(10000), false));
     // The order's event first, as QueueCommand raises it before its clear; the Wait cleared.
     assert_eq!(
         due(&mut w),
@@ -817,12 +824,43 @@ fn the_players_order_clears_the_ais_wait() {
     assert!(order.kind == USE_ABILITY && order.flag(FLAG_PLAYER));
     assert_eq!(w.start_next(c).map(|c| c.ints[0]), Some(10000));
     // Behind one of its own kind: the ability under way goes on, the second queued.
-    assert!(queue_player_command(&mut w, c, ability(10001)));
+    assert!(queue_player_command(&mut gda(&mut w), c, ability(10001), false));
     let o = w.get(c).unwrap();
     assert_eq!(o.current.as_ref().map(|c| c.ints[0]), Some(10000));
     assert_eq!(o.commands.iter().map(|c| c.ints[0]).collect::<Vec<_>>(), [10001]);
     assert_eq!(due(&mut w), [(PLAYER_COMMAND_ADDED, vec![USE_ABILITY])]);
-    assert!(!queue_player_command(&mut w, 9999, ability(1)));
+    assert!(!queue_player_command(
+        &mut Functions::new(&mut w),
+        9999,
+        ability(1),
+        false
+    ));
+}
+
+/// `CCObject::QueueCommand`'s add behaviour 3 (0x0073CE2A..0x0073CE56): for a creature, a command at its own attack target
+/// soft-clears (an uninterruptible command under way goes on), one at another object hard-clears.
+#[test]
+fn add_behaviour_3_clears_hard_only_off_the_attack_target() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let foe = creature(&mut w);
+    let other = creature(&mut w);
+    w.get_mut(c).unwrap().creature.attack_target = Some(foe);
+    let at = |target| CommandData {
+        kind: ATTACK,
+        objects: vec![target],
+        ..CommandData::default()
+    };
+    w.get_mut(c).unwrap().current = Some(CommandData {
+        kind: PLAY_ANIMATION,
+        ..CommandData::default()
+    });
+    super::queue::queue_new_command(&mut Functions::new(&mut w), c, at(foe), 3, false);
+    assert!(w.get(c).unwrap().current.is_some());
+    super::queue::queue_new_command(&mut Functions::new(&mut w), c, at(other), 3, false);
+    let o = w.get(c).unwrap();
+    assert!(o.current.is_none());
+    assert_eq!(o.commands.iter().map(|q| q.objects[0]).collect::<Vec<_>>(), [other]);
 }
 
 /// Each step of a PlayAnimation until it ends: (the animation asked, its seconds) of each

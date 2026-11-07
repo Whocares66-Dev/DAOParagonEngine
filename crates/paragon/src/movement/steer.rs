@@ -343,7 +343,13 @@ pub(crate) fn drive_leader(
                         floats: vec![paragon_core::mirror_facing(camera)],
                         ..paragon_core::CommandData::default()
                     };
-                    paragon_core::queue_command_back(&mut world.0, object.0, command, -1);
+                    // Override -1: commands.gda's row 41 (Turn), read through the install's data (QueueCommand 0x0073CD10).
+                    let data = install
+                        .as_ref()
+                        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+                    let mut f = paragon_core::Functions::new(&mut world.0);
+                    f.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
+                    paragon_core::queue_new_command(&mut f, object.0, command, -1, false);
                 }
             }
             None => walker.turning = Some(camera.to_radians()),

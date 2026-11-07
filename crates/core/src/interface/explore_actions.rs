@@ -14,16 +14,20 @@
 //! The host answers what the world cannot: whether a creature has a conversation (its +0x860, the app's dialogue marks) and
 //! the game data a placeable's action is read through.
 //!
-//! INFERRED (#169): a creature's byte +0x4E8 (hostile) is hostility to the controlled creature, as glow.rs takes it; a creature's
-//! +0x7F0 is clear; a placeable's +0x42C (the byte the kinds test) is [`interactive`]; the combat word +0xC60[0] is the creature's
-//! `combat_state`; a placeable's +0x2C4 (which turns an Action1 of 4 into 0) is clear. Not ported of `PerformActionOnTarget`: the
+//! The fields the kinds read (2026-11-06): a creature's +0x4E8 is its cached IsHostile ([`is_hostile`]); a placeable's +0x42C
+//! is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`]); the combat word +0xC60[0] is
+//! GetCombatState's (`0065de0e MOV EDX,[EAX+0xc60] / MOV ESI,[EDX]`, the state "combat_state"); a creature's +0x7F0 is its
+//! stealth flag (the state "stealth"), tested by the primary kind alone; a placeable's +0x2C4 is its Plot byte
+//! (`placeable_action`). Not ported of `PerformActionOnTarget`: the
 //! online-telemetry send of a talk (`SendOnlineTelemetry`, after the party picker name match: not needed), and the explore
 //! camera controller's slot 0x28, which a talk (0x00712B04..0x00712B42) and a use (0x00712D09..0x00712D0F) call with the member and the
 //! target's position: NOT NEEDED, it is `Stub::NoOp_8` 0x00738C90, a bare `ret 8`, in `CameraControllerExplore`'s table and in
 //! `CameraControllerBase`'s (DAOLib dev/CAMERA.md, "After a talk or a use", read 2026-11-06 by lib-agent-3, [C]). The camera does
 //! nothing after either.
 
-use crate::commands::{ATTACK, CommandData, FLAG_PLAYER, START_CONVERSATION};
+use crate::commands::{ATTACK, CommandData, START_CONVERSATION};
+use crate::vm::events::EventData;
+use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::game::Data;
 use crate::world::interact::{interactive, use_order};
@@ -78,7 +82,7 @@ enum Which {
 /// `GetPrimaryActionKind` (0x0070CAD0, ID 16224), the kind a click on `object` carries out.
 ///
 /// A creature: the controlled one 0. A member of the party 3 (talk, to swap control) while the controlled creature's combat
-/// word is 0, else -1. Another with +0x7F0 clear: a corpse 8 where it has a lootable bag, else 0; a hostile 4; one with a
+/// word is 0, else -1. Another not stealthed (+0x7F0 clear; a stealthed one 0): a corpse 8 where it has a lootable bag, else 0; a hostile 4; one with a
 /// conversation 3 (not in combat); else 0. An item 7. A placeable 8 when it is active and either action it offers is not 0.
 pub fn primary_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
     kind(world, host, object, Which::Primary)
@@ -131,6 +135,16 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
             },
         };
     }
+    // The primary kind asks the rest only of a creature whose stealth flag (+0x7F0, the state "stealth") is clear: a stealthed
+    // creature can't be attacked, talked to or looted by a click (`0070cb79 CMP dword ptr [ESI+0x7f0],0x0 / JNZ 0x0070cc30`,
+    // the answer 0). The secondary has no such test (0x0070CC50 reads +0x1D0, +0x790 and +0x4E8 alone).
+    if which == Which::Primary
+        && world
+            .get(creature)
+            .is_some_and(|c| c.state.get("stealth").copied().unwrap_or(0) != 0)
+    {
+        return KIND_NONE;
+    }
     if world.creature_dead(creature) {
         let bag = match which {
             Which::Primary => lootable_bag(world, host, creature),
@@ -138,7 +152,8 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
         };
         return if bag.is_some() { KIND_USE } else { KIND_NONE };
     }
-    if crate::combat::hostile_to(world, controlled, creature) {
+    // `0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 / TEST AL,AL / JZ 0x0070cbc3`: the cached IsHostile byte.
+    if is_hostile(world, creature) {
         KIND_ATTACK
     } else if host.has_conversation(creature) && world.interface.game_mode != super::GameMode::Combat {
         KIND_TALK
@@ -149,7 +164,7 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
 
 /// `PerformActionOnTarget` (0x00712830, ID 16313): `kind` carried out on `target` by the selected members whose effects do not
 /// bar orders (`CCParty::GetSelectionFiltered(0x80)`). `secondary` is the call's third argument: which of the placeable's two
-/// actions a use takes.
+/// actions a use takes. The orders run their events at once through `f`'s scripts and read commands.gda through `f.data`.
 ///
 /// - 3: the first member talks to it (`Orders::Talk` 0x007F64C0, [`talk_order`]); nothing with no member.
 /// - 4: every member is ordered to attack it (`Orders::Attack`, which clears what it was doing), and its attack target (the
@@ -158,38 +173,42 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
 /// - 8: a corpse is swapped for its body bag (+0x790, when that is a placeable still there); then, with a member and an action
 ///   of the target's (slot 0x100) that is not 0, the first member is ordered to use it (`Orders::UseObject`) with that action.
 /// - any other kind: nothing.
-pub fn perform_action_on_target(world: &mut World, host: &dyn ActionHost, target: u32, kind: i32, secondary: bool) {
-    let members = crate::selection_filtered(world, host.data(), BARS_ORDERS);
+pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, secondary: bool) {
+    let members = crate::selection_filtered(f.world, f.data, BARS_ORDERS);
     match kind {
         KIND_TALK => {
             if let Some(&speaker) = members.first() {
-                talk_order(world, speaker, target);
+                talk_order(f, speaker, target);
             }
         }
         KIND_ATTACK => {
             for member in members {
-                attack_order(world, member, target);
+                attack_order(f, member, target);
+                // The member's combat data's attack target (+0xC60's +4), written after the order (0x00712A60).
+                if let Some(m) = f.world.get_mut(member).filter(|m| m.kind == ObjectType::Creature) {
+                    m.creature.attack_target = Some(target);
+                }
             }
         }
         KIND_SELECT => {
-            crate::party::select(world, target, false);
+            crate::party::select(f.world, target, false);
         }
-        KIND_DESELECT => crate::party::deselect(world, target),
+        KIND_DESELECT => crate::party::deselect(f.world, target),
         KIND_USE => {
             let mut used = target;
-            if world.get(target).is_some_and(|o| o.kind == ObjectType::Creature)
-                && world.creature_dead(target)
-                && let Some(bag) = body_bag(world, target)
-                && world.get(bag).is_some_and(|b| b.kind == ObjectType::Placeable)
+            if f.world.get(target).is_some_and(|o| o.kind == ObjectType::Creature)
+                && f.world.creature_dead(target)
+                && let Some(bag) = body_bag(f.world, target)
+                && f.world.get(bag).is_some_and(|b| b.kind == ObjectType::Placeable)
             {
                 used = bag;
             }
             let action =
-                crate::world::objects::placeables::placeable_action(world, host.data(), used, usize::from(secondary));
+                crate::world::objects::placeables::placeable_action(f.world, f.data, used, usize::from(secondary));
             if let Some(&user) = members.first()
                 && action != 0
             {
-                use_order(world, used, user, action);
+                use_order(f, used, user, action);
             }
         }
         _ => {}
@@ -197,82 +216,111 @@ pub fn perform_action_on_target(world: &mut World, host: &dyn ActionHost, target
 }
 
 /// `PerformPrimaryActionOnTargetUnderCursor` (0x007132B0): the primary kind of the cursor's object, carried out.
-pub fn perform_primary_action(world: &mut World, host: &dyn ActionHost, target: u32) {
-    let kind = primary_kind(world, host, target);
-    perform_action_on_target(world, host, target, kind, false);
+pub fn perform_primary_action(f: &mut Functions<'_>, host: &dyn ActionHost, target: u32) {
+    let kind = primary_kind(f.world, host, target);
+    perform_action_on_target(f, target, kind, false);
 }
 
 /// `PerformSecondaryActionOnTargetUnderCursor` (0x00713300) and `PerformSecondaryActionOnTarget` (0x00713390): the secondary
 /// kind of the object, carried out with the secondary action of a placeable.
-pub fn perform_secondary_action(world: &mut World, host: &dyn ActionHost, target: u32) {
-    let kind = secondary_kind(world, host, target);
-    perform_action_on_target(world, host, target, kind, true);
+pub fn perform_secondary_action(f: &mut Functions<'_>, host: &dyn ActionHost, target: u32) {
+    let kind = secondary_kind(f.world, host, target);
+    perform_action_on_target(f, target, kind, true);
 }
 
 /// `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` with the message's three fields, whatever
 /// the object or the action (the loot panel's Close sends action 2).
-pub fn perform_use_object(world: &mut World, user: u32, object: u32, action: i32) {
-    use_order(world, object, user, action);
+pub fn perform_use_object(f: &mut Functions<'_>, user: u32, object: u32, action: i32) {
+    use_order(f, object, user, action);
 }
 
-/// `Orders::Attack` as a click gives it: the member's work cleared, an ATTACK command of the player's added, and the combat
-/// data's attack target (+4) written at once (`PerformActionOnTarget` case 4 writes it after the order, 0x00712A60).
-pub(crate) fn attack_order(world: &mut World, member: u32, target: u32) {
-    if world.creature_dead(member) {
+/// `Orders::Attack` (0x007F6410, read 2026-11-06): for a creature (`GetCreatureById`, `007f6445 TEST EDI,EDI / JZ 0x007f649c`),
+/// `QueuePlayerCommand(1, {object 0 the target}, front 1)` (0x0073D060, its front passed on: `0073d068 PUSH 0x1 (+8) / PUSH
+/// -0x1 (override) / PUSH 0x1 (player issued) / PUSH 0x0 (static) / PUSH EAX (front)`): the player's ATTACK, PLAYER_COMMAND_ADDED
+/// raised, commands.gda's row 1 soft clear (static commands and an uninterruptible command under way kept), the attack in front
+/// of the queue; then `Orders::OrderReceived` ([`order_received`]). No test of the member's life: the selection it comes from is
+/// the caller's. A placeable's Destroy (`Orders::UseObject`'s action 4) comes here too.
+pub(crate) fn attack_order(f: &mut Functions<'_>, member: u32, target: u32) {
+    if !f.world.get(member).is_some_and(|m| m.kind == ObjectType::Creature) {
         return;
     }
-    world.clear_all_commands(member);
-    let mut order = CommandData {
+    let order = CommandData {
         kind: ATTACK,
         ints: vec![0],
         objects: vec![target],
         ..CommandData::default()
     };
-    order.set_flag(FLAG_PLAYER, true);
-    world.add_command(member, order);
-    if let Some(m) = world.get_mut(member).filter(|m| m.kind == ObjectType::Creature) {
-        m.creature.attack_target = Some(target);
-    }
+    crate::commands::queue::queue_player_command(f, member, order, true);
+    order_received(f, member, target);
 }
 
-/// The primary click's talk (`Orders::Talk` 0x007F64C0, ID 21387, read 2026-10-23): the speaker, where it and the target are not
-/// hostile (`IsObjectHostile` 0x0064B900), is given `CommandStartConversation` (0x0069EE80, ID 14349: type 18, object 0 the
-/// target, string 0 the name at 0x00C2BE00, taken as empty, so the target's own conversation) at the back of its queue, after the
-/// add behaviour's clear: the override -1 makes `CCObject::QueueCommand` (0x0073CD10) take commands.gda's (table 94)
-/// `AddBehavior` (`AddBehaviorSelf` behind one of its own kind), 2 for row 18 "Initiate Dialog" in both, so
-/// `ClearAllCommands(1)` first: a second click does not queue a second conversation. The target's AI level raised to 1 where
-/// it is 0 is the AI master's, not kept.
-fn talk_order(world: &mut World, speaker: u32, target: u32) {
-    if crate::combat::hostile_to(world, speaker, target) {
+/// `Orders::OrderReceived` (0x007F6370): EVENT_TYPE_ORDER_RECEIVED (90), creator the ordered creature, target the object (-1 for
+/// a move), run at once on the creature's script (`CCObject::RunEventScript`, [`Functions::run_event_script`]). No script of
+/// the game handles it (DAOLib dev/PARTY.md); an add-in's may.
+pub fn order_received(f: &mut Functions<'_>, creature: u32, object: u32) {
+    let mut received = EventData::new(ORDER_RECEIVED);
+    received.creator = creature;
+    received.target = object;
+    f.run_event_script(creature, received);
+}
+
+/// EVENT_TYPE_ORDER_RECEIVED (`Orders::OrderReceived` 0x007F6370 makes the event 0x5A).
+pub(crate) const ORDER_RECEIVED: i32 = 90;
+
+/// The primary click's talk (`Orders::Talk` 0x007F64C0, ID 21387, read 2026-11-06): speaker and target must both be creatures
+/// (`GetCreatureById`), and not hostile (`IsCreatureHostile(target, speaker)`, `007f64fd CALL 0x0064b900 / TEST EAX,EAX / JNZ
+/// 0x007f653d`). A target at AI level 0 (+0x2B0) is raised to 1 (`007f6506 CMP dword ptr [EDI+0x2b0],EAX / JNZ 0x007f6522 /
+/// PUSH 0x1 / PUSH EDI / CALL 0x0064b480`, `ScriptBackend::ForScript_SetAILevel`, the lock respected and not set), so it is updated while the speaker walks to it. The
+/// speaker is given `CommandStartConversation` (`CCCreature::QueueStartConversation` 0x0069EE80, ID 14349: type 18, object 0 the
+/// target, string 0 empty, so the target's own conversation) through `QueueNewCommand(18, .., front 0, static 0, player 0,
+/// override -1)` (`0069eef8 PUSH 0x1 / PUSH -0x1 / PUSH 0x0 (player issued) / PUSH EDX / PUSH EAX / PUSH ESI / PUSH 0x12`):
+/// not the player's, so no PLAYER_COMMAND_ADDED, and commands.gda's row 18 (2 in both columns) hard-clears first,
+/// static commands kept: a second click does not queue a second conversation. Then `Orders::OrderReceived`.
+fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
+    let creature = |o: u32| f.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
+    if !creature(speaker) || !creature(target) || crate::combat::hostile_to(f.world, target, speaker) {
         return;
     }
-    let mut order = CommandData {
+    if f.world
+        .get(target)
+        .is_some_and(|t| t.state.get("ai_level").copied().unwrap_or(0) == 0)
+    {
+        crate::party::for_script_set_ai_level(f.world, target, 1);
+    }
+    let order = CommandData {
         kind: START_CONVERSATION,
         objects: vec![target],
         strings: vec![String::new()],
         ..CommandData::default()
     };
-    order.set_flag(FLAG_PLAYER, true);
-    world.clear_all_commands(speaker);
-    world.add_command(speaker, order);
+    crate::commands::queue::queue_new_command(f, speaker, order, -1, false);
+    order_received(f, speaker, target);
+}
+
+/// A creature's cached IsHostile byte (+0x4E8, `perception::IS_HOSTILE`): hostility to the party's group as `OnGroupChanged`
+/// (0x006B8250) and the group-hostility refresh write it, which the kinds (`0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 /
+/// TEST AL,AL / JZ 0x0070cbc3`) and the hostile target (`0070f375 LEA ECX,[EAX+0x4e8]`) read.
+fn is_hostile(world: &World, creature: u32) -> bool {
+    world
+        .get(creature)
+        .is_some_and(|c| c.state.get(crate::combat::perception::IS_HOSTILE).copied().unwrap_or(0) != 0)
 }
 
 /// `GameModeExplore::GetHostileTargetOfCreature` (0x0070F2F0, ID 16281): the hostile creature `creature` is going for, none for a
 /// dead one. Its queued commands are looked through newest first, then the command under way: the first ATTACK (1) or
-/// USE_ABILITY (25) whose object 0 is a creature flagged hostile (+0x4E8, here hostile to the controlled creature) is the answer.
+/// USE_ABILITY (25) whose object 0 is a creature flagged hostile (+0x4E8, [`is_hostile`]) is the answer.
 pub fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
     if world.creature_dead(creature) {
         return None;
     }
     let o = world.get(creature)?;
-    let controlled = crate::party::controlled(world);
     let hostile_object = |c: &CommandData| {
         if !matches!(c.kind, ATTACK | crate::commands::USE_ABILITY) {
             return None;
         }
         let id = c.objects.first().copied()?;
-        let target = world.get(id).filter(|t| t.kind == ObjectType::Creature)?;
-        crate::combat::hostile_to(world, controlled, target.id).then_some(id)
+        world.get(id).filter(|t| t.kind == ObjectType::Creature)?;
+        is_hostile(world, id).then_some(id)
     };
     o.commands
         .iter()
@@ -286,13 +334,13 @@ pub fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
 /// id each time) is going for a hostile one ([`hostile_target_of_creature`], 0x00710B60), the primary action under the cursor is
 /// performed again (the message `PerformPrimaryActionOnTargetUnderCursor` to the mode: every selected member attacks); then the
 /// member's attack target is the cursor's object.
-pub fn select_hostile_under_cursor(world: &mut World, host: &dyn ActionHost, cursor_object: u32) {
-    for member in crate::selection_filtered(world, host.data(), BARS_ORDERS) {
-        let controlled = crate::party::controlled(world);
-        if hostile_target_of_creature(world, controlled).is_some() {
-            perform_primary_action(world, host, cursor_object);
+pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost, cursor_object: u32) {
+    for member in crate::selection_filtered(f.world, f.data, BARS_ORDERS) {
+        let controlled = crate::party::controlled(f.world);
+        if hostile_target_of_creature(f.world, controlled).is_some() {
+            perform_primary_action(f, host, cursor_object);
         }
-        if let Some(m) = world.get_mut(member).filter(|m| m.kind == ObjectType::Creature) {
+        if let Some(m) = f.world.get_mut(member).filter(|m| m.kind == ObjectType::Creature) {
             m.creature.attack_target = Some(cursor_object);
         }
     }
@@ -308,10 +356,33 @@ mod tests {
 
     impl ActionHost for Host {
         fn data(&self) -> Option<&dyn Data> {
-            None
+            Some(&crate::commands::queue::CommandsGda)
         }
         fn has_conversation(&self, creature: u32) -> bool {
             self.talkers.contains(&creature)
+        }
+    }
+
+    /// The orders through the script functions, commands.gda's add behaviours the install's.
+    fn act(w: &mut World, target: u32, kind: i32) {
+        let mut f = Functions::new(w);
+        f.data = Some(&crate::commands::queue::CommandsGda);
+        perform_action_on_target(&mut f, target, kind, false);
+    }
+
+    fn select_hostile(w: &mut World, target: u32) {
+        let mut f = Functions::new(w);
+        f.data = Some(&crate::commands::queue::CommandsGda);
+        select_hostile_under_cursor(&mut f, &host(), target);
+    }
+
+    /// Each creature's cached IsHostile (+0x4E8) as its load writes it (`CCCreature::OnGroupChanged` 0x006B8250, from
+    /// `ReadFields` 0x006C0833), once the test's groups and their hostility are set.
+    fn recache(w: &mut World) {
+        for id in w.ids() {
+            if w.get(id).is_some_and(|o| o.kind == ObjectType::Creature) {
+                crate::combat::perception::cache_hostility(w, id);
+            }
         }
     }
 
@@ -343,6 +414,7 @@ mod tests {
         let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
         let foe = creature(&mut w, "foe", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
+        recache(&mut w);
         let friend = creature(&mut w, "friend", hero_group);
         let host = Host { talkers: vec![friend] };
         assert_eq!(primary_kind(&w, &host, foe), KIND_ATTACK);
@@ -375,7 +447,7 @@ mod tests {
         crate::party::set_follower_state(&mut w, second, 1);
         crate::set_selection_list(&mut w, &[hero, second], true);
         let foe = creature(&mut w, "foe", 5);
-        perform_action_on_target(&mut w, &host(), foe, KIND_ATTACK, false);
+        act(&mut w, foe, KIND_ATTACK);
         for m in [hero, second] {
             let o = w.get(m).unwrap();
             assert_eq!(
@@ -384,6 +456,93 @@ mod tests {
             );
             assert_eq!(o.creature.attack_target, Some(foe));
         }
+    }
+
+    /// `Orders::Attack` (0x007F6410) puts the attack in front of what the member had queued, after a soft clear: a static
+    /// command (an effect's, a knockdown's) survives the click, and the order is the player's (PLAYER_COMMAND_ADDED).
+    #[test]
+    fn an_attack_order_goes_in_front_and_spares_static_commands() {
+        let (mut w, hero) = party_of_one();
+        let foe = creature(&mut w, "foe", 5);
+        let mut held = CommandData {
+            kind: crate::commands::WAIT,
+            ..CommandData::default()
+        };
+        held.is_static = true;
+        w.get_mut(hero).unwrap().commands.push_back(held);
+        act(&mut w, foe, KIND_ATTACK);
+        let o = w.get(hero).unwrap();
+        let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [ATTACK, crate::commands::WAIT]);
+        assert!(o.commands[0].flag(crate::commands::FLAG_PLAYER));
+        let raised: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
+        assert!(raised.contains(&crate::commands::PLAYER_COMMAND_ADDED) && raised.contains(&ORDER_RECEIVED));
+    }
+
+    /// `Orders::Talk` (0x007F64C0): the conversation is not the player's command (no PLAYER_COMMAND_ADDED), and a target at
+    /// AI level 0 is woken to 1 so it is updated while the speaker walks to it; a locked level is left.
+    #[test]
+    fn a_talk_wakes_its_target_and_is_not_a_player_command() {
+        let (mut w, hero) = party_of_one();
+        let npc = creature(&mut w, "npc", 0);
+        w.get_mut(npc).unwrap().state.insert("ai_level", 0);
+        act(&mut w, npc, KIND_TALK);
+        assert_eq!(w.get(npc).unwrap().state.get("ai_level"), Some(&1));
+        let order = w.get(hero).unwrap().commands.back().cloned().unwrap();
+        assert_eq!(order.kind, START_CONVERSATION);
+        assert!(!order.flag(crate::commands::FLAG_PLAYER));
+        let raised: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
+        assert!(!raised.contains(&crate::commands::PLAYER_COMMAND_ADDED));
+        // A pinned level stays.
+        let pinned = creature(&mut w, "pinned", 0);
+        crate::party::set_ai_level(&mut w, pinned, 0);
+        act(&mut w, pinned, KIND_TALK);
+        assert_eq!(w.get(pinned).unwrap().state.get("ai_level"), Some(&0));
+    }
+
+    /// A stealthed creature offers the primary click nothing (0x0070CAD0, +0x7F0): no attack, talk or loot of it.
+    #[test]
+    fn a_stealthed_creature_cannot_be_clicked() {
+        let (mut w, hero) = party_of_one();
+        let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let foe = creature(&mut w, "foe", hero_group + 1);
+        w.set_hostile(hero_group, hero_group + 1, true);
+        recache(&mut w);
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        assert_eq!(primary_kind(&w, &host(), foe), KIND_NONE);
+        assert_eq!(secondary_kind(&w, &host(), foe), KIND_ATTACK);
+    }
+
+    /// The order's events run at once on the ordered creature's script, as `CCObject::RunEventScript` (0x00698960) runs them:
+    /// PLAYER_COMMAND_ADDED (`0073cdd1 CALL 0x00698960`) and ORDER_RECEIVED (`Orders::OrderReceived` 0x007F6370) are delivered
+    /// inside the click, none left for the dispatcher.
+    #[test]
+    fn an_orders_events_run_at_once_on_the_scripts() {
+        struct NoScripts;
+        impl crate::vm::events::Scripts for NoScripts {
+            fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+                None
+            }
+        }
+        let (mut w, hero) = party_of_one();
+        w.get_mut(hero).unwrap().script = "player_core".into();
+        let foe = creature(&mut w, "foe", 5);
+        let mut scripts = NoScripts;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&crate::commands::queue::CommandsGda);
+        f.scripts = Some(&mut scripts);
+        perform_action_on_target(&mut f, foe, KIND_ATTACK, false);
+        let log = std::mem::take(&mut f.log);
+        drop(f);
+        for kind in [crate::commands::PLAYER_COMMAND_ADDED, ORDER_RECEIVED] {
+            assert!(
+                log.iter()
+                    .any(|l| l.starts_with(&format!("no script player_core for event {kind} "))),
+                "{kind}: {log:?}"
+            );
+        }
+        let queued: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
+        assert!(!queued.contains(&ORDER_RECEIVED) && !queued.contains(&crate::commands::PLAYER_COMMAND_ADDED));
     }
 
     /// A talk is the first selected member's alone, and a second click does not queue a second conversation.
@@ -395,7 +554,7 @@ mod tests {
         crate::set_selection_list(&mut w, &[hero, second], true);
         let npc = creature(&mut w, "npc", 0);
         for _ in 0..2 {
-            perform_action_on_target(&mut w, &host(), npc, KIND_TALK, false);
+            act(&mut w, npc, KIND_TALK);
         }
         assert_eq!(w.get(hero).unwrap().commands.len(), 1);
         assert!(w.get(second).unwrap().commands.is_empty());
@@ -407,10 +566,10 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let second = creature(&mut w, "second", 0);
         crate::party::set_follower_state(&mut w, second, 1);
-        perform_action_on_target(&mut w, &host(), second, KIND_SELECT, false);
+        act(&mut w, second, KIND_SELECT);
         assert_eq!(crate::party::selection(&w), vec![second]);
         crate::set_selection_list(&mut w, &[hero, second], true);
-        perform_action_on_target(&mut w, &host(), second, KIND_DESELECT, false);
+        act(&mut w, second, KIND_DESELECT);
         assert_eq!(crate::party::selection(&w), vec![hero]);
     }
 
@@ -422,6 +581,7 @@ mod tests {
         let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
         let foe = creature(&mut w, "foe", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
+        recache(&mut w);
         let friend = creature(&mut w, "friend", hero_group);
         assert_eq!(hostile_target_of_creature(&w, hero), None);
         let attack = |target| CommandData {
@@ -448,7 +608,8 @@ mod tests {
         let foe = creature(&mut w, "foe", hero_group + 1);
         let other = creature(&mut w, "other", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
-        select_hostile_under_cursor(&mut w, &host(), foe);
+        recache(&mut w);
+        select_hostile(&mut w, foe);
         assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(foe));
         assert!(w.get(hero).unwrap().commands.is_empty());
         w.get_mut(hero).unwrap().current = Some(CommandData {
@@ -456,7 +617,7 @@ mod tests {
             objects: vec![other],
             ..CommandData::default()
         });
-        select_hostile_under_cursor(&mut w, &host(), foe);
+        select_hostile(&mut w, foe);
         assert_eq!(
             w.get(hero).unwrap().commands.back().map(|c| c.objects.clone()),
             Some(vec![foe])
@@ -469,7 +630,7 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let area = w.module();
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, [1.0, 0.0, 0.0]);
-        perform_use_object(&mut w, hero, chest, 2);
+        perform_use_object(&mut Functions::new(&mut w), hero, chest, 2);
         let c = w.get(hero).unwrap().commands.back().cloned().unwrap();
         assert_eq!(
             (c.kind, c.ints, c.objects),

@@ -1,6 +1,6 @@
 //! The script functions of commands and locations, by their numbers in script.ldf.
 
-use super::queue::{ADD_HARD_CLEAR, ADD_SOFT_CLEAR, queue_index};
+use super::queue::queue_index;
 use super::{
     ATTACK, CLEARED, COMMAND, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, INTERACT,
     JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
@@ -223,11 +223,7 @@ impl Functions<'_> {
                 if added {
                     // QueueCommand (0x0073CD10, read by lib-agent-2, 2026-10-18,
                     // lib-agent-2-playanim.md): the add behaviour first, then the command added.
-                    match self.add_behaviour(object, c.kind, behaviour) {
-                        ADD_SOFT_CLEAR => _ = self.clear(object, false),
-                        ADD_HARD_CLEAR => _ = self.clear(object, true),
-                        _ => {}
-                    }
+                    self.apply_add_behaviour(object, &c, behaviour);
                     let o = self.world.get_mut(object).expect("checked above");
                     let ability = (c.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
                         .then(|| c.ints.first().copied().unwrap_or(0));

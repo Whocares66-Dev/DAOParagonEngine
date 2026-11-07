@@ -2144,7 +2144,8 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
 }
 
 /// A queued jump (`CCObject::QueueJumpToLocation` 0x0073D080) is a JumpToLocation to the place in the area, asking the safe
-/// spot reachable, turned as the object is, at the front ahead of what waits, or the back.
+/// spot reachable, turned as the object is, at the front ahead of what waits, or the back; commands.gda's row 10 (Jump To
+/// Point, 2 in both columns) hard-clears first, so only a static command is left to wait.
 #[test]
 fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
     let mut world = World::default();
@@ -2153,21 +2154,28 @@ fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
     world.get_mut(c).unwrap().facing = 40.0;
     let wait = crate::commands::CommandData {
         kind: crate::commands::WAIT,
+        is_static: true,
         ..Default::default()
     };
     world.add_command(c, wait);
-    assert!(world.queue_jump_to_location(c, [3.0, 4.0, 0.0], area, true, true));
-    assert!(world.queue_jump_to_location(c, [5.0, 6.0, 0.0], area, false, false));
+    let gda = Some(&crate::commands::queue::CommandsGda as &dyn crate::world::game::Data);
+    assert!(world.queue_jump_to_location(gda, c, [3.0, 4.0, 0.0], area, true, true));
     let queue = &world.get(c).unwrap().commands;
-    assert_eq!(queue.len(), 3);
+    assert_eq!(queue.len(), 2);
     let first = &queue[0];
     assert_eq!(first.kind, crate::commands::JUMP_TO_LOCATION);
     assert!(first.flag(0));
     let at = first.location.unwrap();
     assert_eq!((at.area, at.position, at.facing), (area, [3.0, 4.0, 0.0], 40.0));
     assert_eq!(queue[1].kind, crate::commands::WAIT);
-    assert!(!queue[2].flag(0), "the flag is the caller's");
-    assert!(!world.queue_jump_to_location(OBJECT_INVALID, [0.0; 3], area, true, true));
+    assert!(world.queue_jump_to_location(gda, c, [5.0, 6.0, 0.0], area, false, false));
+    let queue = &world.get(c).unwrap().commands;
+    assert_eq!(
+        queue.iter().map(|q| q.kind).collect::<Vec<_>>(),
+        [crate::commands::WAIT, crate::commands::JUMP_TO_LOCATION]
+    );
+    assert!(!queue[1].flag(0), "the flag is the caller's");
+    assert!(!world.queue_jump_to_location(gda, OBJECT_INVALID, [0.0; 3], area, true, true));
 }
 
 /// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.

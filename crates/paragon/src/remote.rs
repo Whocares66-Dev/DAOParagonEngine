@@ -698,7 +698,9 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let ground =
             |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(grid.as_ref()?, spot, toward);
         let z = script.get(object).map_or(0.0, |o| o.position[2]);
-        paragon_core::group_move(script, [to[0], to[1], z], run, Some(&ground));
+        with_orders(world, |f| {
+            paragon_core::group_move(f, [to[0], to[1], z], run, Some(&ground))
+        });
         return Ok(json!({ "object": object }));
     }
     let area = script.get(object).map_or(0, |o| o.area);
@@ -885,6 +887,18 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "object": object }))
 }
 
+/// The player's orders as a click gives them (`input::controls::order_functions`): their events at once on the scripts,
+/// commands.gda's add behaviours read.
+fn with_orders<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T) -> T {
+    let install = world.resource::<crate::world::level::Install>().0.clone();
+    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            crate::input::controls::order_functions(&mut script, &install, &mut cache, Some(&talks), call)
+        })
+    })
+}
+
 /// #34: the party as the engine keeps it, after what is asked: `control` (a tag or an id) selects
 /// a member as a click does (control to it, ON_SELECT), `add` adds one to the selection (Shift),
 /// `all` toggles select all, `hold` sets HoldPositions, `run` the party's run/walk toggle,
@@ -945,11 +959,17 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let ground =
             |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(grid.as_ref()?, spot, toward);
         let run = script.party_state.run;
-        paragon_core::group_move(script, [point[0], point[1], z], run, Some(&ground));
+        with_orders(world, |f| {
+            paragon_core::move_click(f, [point[0], point[1], z], run, Some(&ground))
+        });
     }
     if let Some(target) = attack {
-        paragon_core::party_attack(script, target);
+        // The click's attack (`PerformActionOnTarget` 0x00712830, case 4), the core's one model of it.
+        with_orders(world, |f| {
+            paragon_core::perform_action_on_target(f, target, paragon_core::KIND_ATTACK, false)
+        });
     }
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
     let controlled = paragon_core::controlled(script);
     let perceived = script
         .get(controlled)
@@ -2032,9 +2052,13 @@ fn use_placeable(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         )?,
     };
     let install = world.resource::<crate::world::level::Install>().0.clone();
-    let mut script = world.resource_mut::<ScriptWorld>();
-    let hero = script.0.hero();
-    crate::world::interact::use_object(&mut script, &install, object, hero);
+    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            let hero = script.0.hero();
+            crate::world::interact::use_object(&mut script, &install, &mut cache, Some(&talks), object, hero);
+        })
+    });
     Ok(json!({ "object": object }))
 }
 

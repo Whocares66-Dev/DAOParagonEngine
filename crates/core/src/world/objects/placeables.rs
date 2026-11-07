@@ -96,15 +96,30 @@ fn row_of(
 ///
 /// `CCPlaceable::GetAction` (vtable +0x100, 0x0074C720, ID 17858): the action its current state offers, `index` 0 the row's
 /// Action0 and 1 its Action1 (`PlaceableStateTable::GetAction` 0x00A3BAE0), 0 with no state controller. The exe also answers
-/// 0 for an Action1 of 4 while a byte at +0x2C4 is set (what sets it is not read: INFERRED, never set here), which
-/// concerns only index 1.
+/// 0 for an action of 4 (Destroy), of either index, while the object's Plot byte (+0x2C4, `IsPlot` 0x00659B10's, the state
+/// "plot": the template's Plot or SetPlot) is set (0x0074C744..0x0074C753): a plot placeable can't be destroyed by a click.
 pub(crate) fn placeable_action(
     world: &crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
     o: u32,
     index: usize,
 ) -> i32 {
-    row_of(world, data, o, None).map_or(0, |r| r[index * 3])
+    // The row's Action0 or Action1 (`Data::placeable_state`'s order: Action0, Success0, Success0a, Action1, ...).
+    let action = row_of(world, data, o, None).map_or(
+        0,
+        |[action0, _, _, action1, ..]| {
+            if index == 0 { action0 } else { action1 }
+        },
+    );
+    action_unless_plot(world.get(o), action)
+}
+
+/// `CCPlaceable::GetAction`'s plot test (0x0074C744): a Destroy (4) is no action for a plot object. The disassembly:
+/// `0074c744 CMP AX,0x4 / JNZ 0x0074c756 / CMP byte ptr [ESI+0x2c4],0x0 / JZ 0x0074c756 / XOR AX,AX`.
+pub fn action_unless_plot(o: Option<&crate::world::Object>, action: i32) -> i32 {
+    let plot = o.is_some_and(|o| o.state.get("plot").copied().unwrap_or(0) != 0);
+    // 0x0074C720: `0074c744 CMP AX,0x4 / JNZ 0x0074c756`.
+    if action == 4 && plot { 0 } else { action }
 }
 
 /// `placeable_types.RemoveWhenDead` (hash 0x1DEAA1EA, read by `CCPlaceable` 0x0074D1B0, ID 17872) for a placeable's

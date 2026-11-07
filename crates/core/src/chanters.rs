@@ -202,16 +202,24 @@ mod tests {
             Some(format!("text {id}"))
         }
         fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-            let visible = ROWS.iter().find(|r| r.0 == plot)?.2;
+            let row = ROWS.iter().find(|r| r.0 == plot)?;
+            let (visible, accepted) = (row.2, row.3);
             Some(Arc::new(PlotData {
                 guid: plot.into(),
                 resref: plot.into(),
                 name: 500,
-                flags: vec![PlotFlagData {
-                    id: visible,
-                    journal: 600 + visible as u32,
-                    ..Default::default()
-                }],
+                // The visible and the accepted flags: SetPlotFlag sets only a flag its plot defines (0x0075F7E0).
+                flags: vec![
+                    PlotFlagData {
+                        id: visible,
+                        journal: 600 + visible as u32,
+                        ..Default::default()
+                    },
+                    PlotFlagData {
+                        id: accepted,
+                        ..Default::default()
+                    },
+                ],
                 ..Default::default()
             }))
         }

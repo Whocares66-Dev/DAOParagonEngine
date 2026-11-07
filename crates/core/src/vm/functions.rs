@@ -89,6 +89,29 @@ impl<'a> Functions<'a> {
         self.deliver(object, e, &name)
     }
 
+    /// `CCObject::RunEventScript` (0x00698960) as the orders call it: `Orders::OrderReceived` (0x007F6370), `Orders::UseObject`'s
+    /// PLACEABLE_ONCLICK (0x007F6550) and `QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10) run their event at once on the
+    /// object's script ([`Self::run_on_object`]), a failure logged. A world driven with no script runner (the core's tests) has
+    /// the event delivered by the dispatcher, due now.
+    pub fn run_event_script(&mut self, object: u32, e: EventData) {
+        if self.scripts.is_none() {
+            let at = self.world.now;
+            self.world.queue_to(
+                object,
+                crate::vm::events::Queued {
+                    at,
+                    event: e,
+                    script: None,
+                },
+            );
+            return;
+        }
+        let kind = e.kind;
+        if let Err(error) = self.run_on_object(object, e) {
+            self.log.push(format!("event {kind} on {object}: {error}"));
+        }
+    }
+
     /// An event delivered at once to an object with a script, as the engine's 0x006985F0 does
     /// (DAOLib dev/script_commands/events.md): nothing for an object not there, a type it has
     /// switched off (`EnablevEvent`) or no script; the target set to the object where the event
@@ -233,6 +256,27 @@ pub fn arity_of(command: u16) -> Option<u8> {
 
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+        // The commands whose handlers pop their last argument only where the instruction carries it, else take it as 0:
+        // GetPartyPlotFlag's nCallScript with more than 3 (0x00660200), SetPartyPlotFlag's with more than 4 (0x0065FB90),
+        // SetCanLevelUp's unused int with more than 1 (0x00662EA0). A shorter call has the 0 put under its arguments here, so
+        // the handlers pop as for a full one.
+        let short = match command {
+            // GETPARTYPLOTFLAG 0x00660200: `006602c4 CMP dword ptr [ESP+0x50],0x3 / JLE 0x006602df` skips the pop.
+            0x294 => args <= 3,
+            // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
+            0x295 => args < 5,
+            // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
+            // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
+            0x2F8 => args < 2,
+            _ => false,
+        };
+        if short {
+            let given: Vec<Value> = (0..args).map(|_| m.pop()).collect::<Result<_, _>>()?;
+            m.push(Value::Int(0));
+            for v in given.into_iter().rev() {
+                m.push(v);
+            }
+        }
         // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: pops the package's name and pushes
         // whether it is loaded (0x006657B0 → 0x005FBC10 on the ModuleResourceManager, `[app+0xC0]`; DAOLib
         // dev/script_commands/item_prop.md): whether the name, in any case, is in the RUNNING CAMPAIGN's .cif
@@ -1107,11 +1151,7 @@ mod tests {
         world.ability_target_written(mage, ally);
         world.ability_target_ended(mage);
         assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
-        // The party's attack order writes it into each selected member.
-        world.get_mut(mage).unwrap().creature.attack_target = None;
-        crate::party::select(&mut world, mage, false);
-        crate::party_attack(&mut world, foe);
-        assert_eq!(world.get(mage).unwrap().creature.attack_target, Some(foe));
+        // The party's attack order's write is interface/explore_actions.rs's test.
     }
 
     /// sf-creatures (#18): a tag both areas use finds the one in the hero's area first, the

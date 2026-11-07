@@ -37,6 +37,7 @@ pub(super) fn stance(
         &mut ClipSet,
     )>,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
+    install: Option<Res<crate::world::level::Install>>,
 ) {
     let now = creature_clock(&world);
     for (entity, object, mut performer, mut walker, mut player, mut transitions) in &mut creatures {
@@ -74,7 +75,11 @@ pub(super) fn stance(
             performer.stance_wanted = wanted;
         }
         if carry_out::plays_enter(edge, fighting, humanoid, o.current.is_some()) {
-            paragon_core::queue_command_front(&mut world.0, object.0, carry_out::enter_command(), -1);
+            // Override -1: commands.gda's row of the enter's PlayAnimation (14), read through the install's data (0x0073CD10).
+            let data = install.as_ref().map(|i| InstallData::new(&i.0, None));
+            let mut f = paragon_core::Functions::new(&mut world.0);
+            f.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
+            paragon_core::queue_new_command(&mut f, object.0, carry_out::enter_command(), -1, true);
         }
         match carry_out::humanoid_draw(edge, fighting, humanoid, template_drawn, moving, free) {
             carry_out::Draw::Overlay => {
@@ -1179,8 +1184,8 @@ pub(crate) fn carry_out(
         // out), then EVENT_TYPE_USE queued to it, the user its creator, int 0 whether the user is on its front
         // side; no animation, and the command done once USE is queued. Arrival is any of: within 1.0 of the
         // placeable's centre, no farther from it than the spot is, or on the spot (0x0074D0A0). A path barred by a
-        // door (answer 6) ends the command with -9 and the blocker (find_route), the scripts' to answer. Not
-        // checked: line of sight, the state's actions.
+        // door (answer 6) ends the command with -9 and the blocker (find_route), the scripts' to answer. The use's checks
+        // (sight, the state's actions) and the action kept for GetPlaceableAction are the arrival's (`use_placeable`).
         if command.kind == USE_OBJECT {
             let Some(target) = command.objects.first().copied() else {
                 world.0.complete(object.0, FAILED);
@@ -1191,12 +1196,6 @@ pub(crate) fn carry_out(
                 continue;
             };
             let here = at.translation;
-            // The action asked for, kept on the placeable for GetPlaceableAction (the engine's
-            // +0x68C), whatever the walk's end.
-            let action = command.ints.first().copied().unwrap_or(0);
-            if let Some(p) = world.0.get_mut(target) {
-                p.state.insert("placeable_action", action);
-            }
             let personal_space = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                 paragon_core::per_space(f, object.0)
             });
@@ -1625,10 +1624,13 @@ pub(super) fn begin_talk(
     }
 }
 
-/// EVENT_TYPE_USE (14) to a placeable, its user the creator, int 0 1 where the user is on its
-/// front side (the scripts' bVariation: a door swings away from its user). Its front is taken as
-/// its model's +y turned by its facing. A body bag whose creature is still there is filled first, on any
-/// use (0x006B9620, before the action check of sub-action 21: `paragon_core::fill_body_bag`).
+/// The use itself, sub-action 21 (`CSSubActionHandler::UseObject` 0x007A78F0) on arrival: the target gone or dead (-3) or out
+/// of the user's line of sight (-1, `Combat::LineOfSight`: the placeable branch's ray, [`super::attack::shot_sight`]) fails
+/// the command at once (`carry_out::use_check`); a target that is not a placeable is done with no event; a body bag whose
+/// creature is still there is filled (0x006B9620, `paragon_core::fill_body_bag`); then the command's action must be one the
+/// placeable's state offers (-1 else), is kept as its +0x68C, and EVENT_TYPE_USE (14) or the trap follows
+/// (`carry_out::use_object`). A failure ends the command here (its sub-action's answer, 0x0073D3C3), so the callers' success
+/// after it finds no command to end.
 pub(super) fn use_placeable(
     script: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -1637,15 +1639,30 @@ pub(super) fn use_placeable(
     target: u32,
     user: u32,
 ) {
-    with_functions(script, install, cache, talks, |f| {
-        paragon_core::fill_body_bag(f, target)
-    });
-    let world = &mut script.0;
+    let ground = crate::movement::ground::current();
+    let sees = super::attack::shot_sight(ground.as_ref(), &script.0, user, target, None);
     let tag = |world: &paragon_core::World| world.get(target).map_or("?", |o| o.tag.as_str()).to_owned();
-    if carry_out::use_object(world, target, user) {
-        info!("use {}", tag(world));
-    } else {
-        info!("trap {}", tag(world));
+    let answer = match carry_out::use_check(&script.0, target, user, sees) {
+        Err(failure) => failure,
+        Ok(false) => SUCCESSFUL,
+        Ok(true) => {
+            with_functions(script, install, cache, talks, |f| {
+                paragon_core::fill_body_bag(f, target)
+            });
+            let action = script
+                .0
+                .get(user)
+                .and_then(|o| o.current.as_ref())
+                .filter(|c| c.kind == USE_OBJECT)
+                .and_then(|c| c.ints.first().copied())
+                .unwrap_or(0);
+            let data = crate::scripting::install_data::InstallData::new(install, talks);
+            carry_out::use_object(&mut script.0, Some(&data), target, user, action)
+        }
+    };
+    info!("use {}: {answer}", tag(&script.0));
+    if answer != SUCCESSFUL {
+        script.0.complete(user, answer);
     }
 }
 

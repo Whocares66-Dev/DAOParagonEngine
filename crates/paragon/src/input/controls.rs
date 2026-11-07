@@ -316,10 +316,12 @@ fn act_button(
     dialogs: Query<&ScriptObject, With<crate::conversation::dialogue::Dialog>>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
-    (mut aiming, sounds, camera): (
+    (mut aiming, sounds, camera, mut cache, talks): (
         ResMut<crate::input::aim::AbilityTargeting>,
         Res<crate::audio::gamesound::InterfaceSounds>,
         Option<Res<crate::camera::GameCamera>>,
+        ResMut<crate::scripting::ScriptCache>,
+        Option<Res<crate::conversation::dialogue::Talks>>,
     ),
 ) {
     ground.0 = None;
@@ -388,7 +390,8 @@ fn act_button(
                 KeyCode::AltRight,
             ]);
             if !modified {
-                act_on(&mut world, &install.0, target, dialogs.iter().map(|o| o.0).collect());
+                let talkers = dialogs.iter().map(|o| o.0).collect();
+                act_on(&mut world, &install.0, &mut cache, talks.as_deref(), target, talkers);
             }
         }
         UnderCursor::Ground { walkable: true, at } => ground.0 = Some(Clicked::At(at)),
@@ -939,15 +942,38 @@ impl paragon_core::ActionHost for ClickHost<'_> {
 }
 
 /// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830), the core's
-/// rules (core `interface/explore_actions.rs`): the kind the object offers, carried out by the selected members.
-fn act_on(world: &mut ScriptWorld, install: &daolib_sys::Index, target: u32, talkers: Vec<u32>) {
+/// rules (core `interface/explore_actions.rs`): the kind the object offers, carried out by the selected members, the orders'
+/// events run at once on the scripts ([`order_functions`]).
+fn act_on(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    target: u32,
+    talkers: Vec<u32>,
+) {
     let host = ClickHost::new(install, talkers);
     let kind = paragon_core::primary_kind(&world.0, &host, target);
     info!(
         "primary action {kind} on {}",
         world.0.get(target).map_or("?", |o| o.tag.as_str())
     );
-    paragon_core::perform_action_on_target(&mut world.0, &host, target, kind, false);
+    order_functions(world, install, cache, talks, |f| {
+        paragon_core::perform_action_on_target(f, target, kind, false)
+    });
+}
+
+/// The one way the player's orders reach the core (`Orders::Attack`, `Talk`, `UseObject`, `OrderReceived`, the move click):
+/// through the script functions with the install's scripts and data, so their events run at once on the scripts, as
+/// `CCObject::RunEventScript` (0x00698960) runs them, and commands.gda's add behaviours are read.
+pub fn order_functions<T>(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T,
+) -> T {
+    crate::scripting::with_functions(world, install, cache, talks, call)
 }
 
 /// The primary click's kinds (`GameModeExplore::GetPrimaryActionKind` 0x0070CAD0), the core's.

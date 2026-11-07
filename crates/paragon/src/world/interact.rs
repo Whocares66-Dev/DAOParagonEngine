@@ -106,7 +106,14 @@ fn cross_triggers(triggers: Res<Triggers>, mut world: ResMut<ScriptWorld>) {
 /// action (the command's int 0, which GetPlaceableAction reads as the use begins) is the one the
 /// placeable's state controller offers for its state (`placeable_action`).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's use (remote.rs); a click goes through the core's rules
-pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: u32, user: u32) {
+pub fn use_object(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    object: u32,
+    user: u32,
+) {
     if !world.0.get(object).is_some_and(interactive) {
         info!(
             "not interactive: {}",
@@ -114,29 +121,21 @@ pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: 
         );
         return;
     }
-    let action = world
-        .0
-        .get(object)
-        .and_then(|o| placeable_action(install, &o.resref, o.state.get("placeable_state").copied().unwrap_or(0)))
-        .unwrap_or(0);
-    paragon_core::use_rules::use_order(&mut world.0, object, user, action);
+    let action = world.0.get(object).map_or(0, |o| placeable_action_of(install, o, 0));
+    crate::input::controls::order_functions(world, install, cache, talks, |f| {
+        paragon_core::use_rules::use_order(f, object, user, action)
+    });
     info!("use order: {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
 }
 
 use paragon_core::use_rules::interactive;
 
-/// A placeable's use action in a state, by its template (sf-objects; see `use_object`).
-#[cfg_attr(not(feature = "remote"), allow(dead_code))]
-fn placeable_action(install: &daolib_sys::Index, resref: &str, state: i32) -> Option<i32> {
-    placeable_action_n(install, resref, state, 0)
-}
-
 /// A placeable's action `n` (0 the primary, 1 the secondary) in its present state: `CCPlaceable` slot 0x100
 /// (0x0074C720), its state controller's row (+0x654, the state +0x658) through 0x00A3BAE0, Action0 or Action1. An
-/// Action1 of 4 (Destroy) is 0 when the byte +0x2C4 is set; INFERRED (#169): +0x2C4 not read, taken as clear.
+/// action of 4 (Destroy) is 0 while the object's Plot byte (+0x2C4) is set (`paragon_core::action_unless_plot`).
 pub fn placeable_action_of(install: &daolib_sys::Index, o: &paragon_core::Object, n: u8) -> i32 {
     let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
-    placeable_action_n(install, &o.resref, state, n).unwrap_or(0)
+    paragon_core::action_unless_plot(Some(o), placeable_action_n(install, &o.resref, state, n).unwrap_or(0))
 }
 
 fn placeable_action_n(install: &daolib_sys::Index, resref: &str, state: i32, n: u8) -> Option<i32> {

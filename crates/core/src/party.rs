@@ -168,15 +168,22 @@ fn follower_state(world: &World, o: u32) -> i32 {
     }
 }
 
-/// Whether a creature is in the player's party: active in it (the hero too, by its follower state).
+/// Whether a creature is in the player's party: active in it (the hero too, by its follower state). A non-party follower
+/// (party +0x260) given ACTIVE is in the pool only: `CCParty::Add` (0x00637560) refuses it the active list.
 pub(crate) fn in_party(world: &World, o: u32) -> bool {
-    matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE)
+    matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE) && !non_party(world, o)
+}
+
+/// Whether a creature is one of the non-party followers (`AddNonPartyFollower`, party +0x260).
+fn non_party(world: &World, o: u32) -> bool {
+    world.party_state.non_party.contains(&o)
 }
 
 /// The party in the order its members joined (the active list at +0x234 appends a creature as it joins): the hero first
 /// where it has not joined by a state, a creature whose join was not seen (none in a fresh world) after them by id.
 pub fn members(world: &World) -> Vec<u32> {
     let mut found = with_states(world, &[ACTIVE, LOCKED_ACTIVE]);
+    found.retain(|&o| !non_party(world, o));
     let (hero, joined) = (world.hero(), &world.party_state.joined);
     found.sort_by_key(|o| match joined.iter().position(|j| j == o) {
         Some(at) => (1, at),
@@ -442,11 +449,21 @@ pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
         update_ai_level(world, o);
         return;
     }
+    for_script_set_ai_level(world, o, level);
+    if let Some(c) = world.get_mut(o) {
+        c.state.insert(AI_LOCK, 1);
+    }
+}
+
+/// `ScriptBackend::ForScript_SetAILevel` (0x0064B480) alone, as `Orders::Talk` (0x007F64C0) calls it on its target: nothing while
+/// the lock (+0x2B4) is set or for the level held, and `AIMaster::SetAILevel` (0x0064B400) takes only 0..=4. The lock is left
+/// as it is (the script command sets it after).
+pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
+    let Some(c) = world.get_mut(o) else { return };
     let locked = c.state.get(AI_LOCK).is_some_and(|l| *l != 0);
     if !locked && (0..=4).contains(&level) && c.state.get("ai_level").copied().unwrap_or(-1) != level {
         c.state.insert("ai_level", level);
     }
-    c.state.insert(AI_LOCK, 1);
 }
 
 /// The band's thresholds for a game mode (slot 26 of each GameMode, 0x00616FF0): explore, combat, loading and the base
@@ -857,6 +874,9 @@ pub fn on_death(world: &mut World, o: u32) {
 /// or none; else it is taken out of the selection (0x006377E0's else branch, lib-agent-2's
 /// pseudo-code); its AI level given again (0x006378F8).
 fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
+    // `Notifications::SetLevelUp(id, 0)` (0x006377E0: `00637831 PUSH 0x0 / PUSH ESI / LEA ECX,[EBX+0x330] / CALL 0x00629770`,
+    // right after the id leaves the list): its level-up mark leaves with it; the creature's own flag (+0xB84) stays as it was.
+    world.interface.level_up_notices.push((o, false));
     if was_controlled {
         let first = members_in_order(world).first().copied().unwrap_or(OBJECT_INVALID);
         set_selection(world, first);
@@ -1183,12 +1203,12 @@ impl Functions<'_> {
         crate::combat::perception::group_changed(self.world, o, old);
     }
 
-    /// SetFollowerState (706, 0x0065E6E0 to the switch 0x0063B9A0, DAOLib dev/PARTY.md): INVALID
+    /// SetFollowerState (706, 0x0065E6E0 to the switch 0x0063B9A0, DAOLib dev/PARTY.md, read again 2026-11-06): INVALID
     /// (0) takes it out of the active party and the pool, its follower-map entry erased (not the
-    /// hero, nor the active party's sole member: 0x006377E0 and 0x0063B8B0 refuse); ACTIVE (1)
-    /// and LOCKEDACTIVE (7) put it in the pool and the active party, activating it; AVAILABLE (2),
-    /// UNAVAILABLE (3) and SUSPENDED (5) out of the active party, in the pool; 4 and LOADING (6)
-    /// nothing. Joining the pool makes its follower-map entry and tactics anew; the controlled
+    /// hero, nor the active party's sole member, nor a creature outside the pool: 0x006377E0 and 0x0063B8B0 refuse); ACTIVE (1)
+    /// and LOCKEDACTIVE (7) put it in the pool and the active party, activating it (a non-party follower in the pool alone);
+    /// AVAILABLE (2), UNAVAILABLE (3) and SUSPENDED (5) out of the active party, in the pool, except the active party's sole
+    /// member, which keeps its state; 4 and LOADING (6) nothing. Joining the pool makes its follower-map entry and tactics anew; the controlled
     /// creature leaving the active party gives control to the active party's first (#34).
     fn set_follower_state(&mut self, o: u32, state: i32) {
         if !is_creature(self.world, o) || matches!(state, 4 | 6) || !(0..=7).contains(&state) {
@@ -1196,11 +1216,31 @@ impl Functions<'_> {
         }
         let hero = self.world.hero();
         let was_member = in_party(self.world, o);
-        let sole = was_member && members(self.world).len() <= 1;
-        if state == 0 && (o == hero || sole) {
+        let was_in_pool = in_pool(self.world, o);
+        // `ScriptBackend::SetFollowerState` (0x0063B9A0, a jump table at 0x0063BA0C over 0..=7): 0 is `Remove` then, where it
+        // succeeded, `RemoveFromPartyPool` (`0063b9bb CALL 0x006377e0 / TEST EAX,EAX / JZ 0x0063ba06 / ... / CALL 0x0063b8b0`);
+        // AVAILABLE, UNAVAILABLE and SUSPENDED are `Remove` then, where it succeeded, `AddToPool` (`0063b9f3 CALL 0x006377e0 /
+        // TEST EAX,EAX / JZ 0x0063ba05 / ... / CALL 0x0063a020`). `CCParty::Remove` (0x006377E0) answers true for a creature not
+        // in the active list (`006377f6 TEST AL,AL / JZ 0x0063799f`), and refuses (false) the active party's sole member
+        // (`00637814 CMP EAX,0x1 / JA 0x00637820`, else `XOR EAX,EAX`); `RemoveFromPartyPool` (0x0063B8B0) refuses a creature
+        // not in the pool, a pool of one (`0063b905 CMP EAX,0x1 / JBE 0x0063b917`) or the hero (`0063b90e CMP byte ptr
+        // [ESI+0x7d4],0x1 / JNZ 0x0063b920`). So the sole member keeps its state, and the hero is never taken out of the pool.
+        // For the hero not the sole member, the exe's 0 takes it off the active list (Remove goes through) and leaves its map
+        // state as it was (RemoveFromPartyPool refuses); membership is the follower state alone here, so that pairing has no
+        // form and the set is refused whole (a structural difference, listed on the hand-back).
+        let removed = !was_member || members(self.world).len() > 1;
+        let refused = match state {
+            0 => !removed || !was_in_pool || o == hero,
+            AVAILABLE | UNAVAILABLE | SUSPENDED => !removed,
+            _ => false,
+        };
+        if refused {
             return;
         }
-        let was_in_pool = in_pool(self.world, o);
+        // `CCParty::Add` (0x00637560) refuses a creature in the active list already (`00637590 LEA ESI,[EDI+0x234] / CALL
+        // 0x008663a0 / ... / JNZ 0x006377cb`) or a non-party follower (`006375ab LEA ECX,[EDI+0x260] / CALL 0x008663a0 / ... / JNZ
+        // 0x006377cb`): such a one is put in the pool with the state by `AddToPool` alone.
+        let joins = matches!(state, ACTIVE | LOCKED_ACTIVE) && !was_member && !non_party(self.world, o);
         let was_controlled = o == controlled(self.world);
         if state == 0 {
             if let Some(c) = self.world.get_mut(o) {
@@ -1212,11 +1252,9 @@ impl Functions<'_> {
             if !was_in_pool {
                 renew_follower_entry(self.world, o);
             }
-            if matches!(state, ACTIVE | LOCKED_ACTIVE) {
+            if joins {
                 self.world.set_active(o, true);
-                if !was_member {
-                    self.join_party_group(o);
-                }
+                self.join_party_group(o);
             }
         }
         // A creature joining the pool has its own Inventory replaced by the party's (0x0063A020 to
@@ -1252,6 +1290,12 @@ impl Functions<'_> {
             // `CCParty::Add` (0x00637560) asks the band pass at once (0x00637786).
             if !was_member {
                 self.world.band_pass_due = true;
+                // The first to join an empty active list is made the leader and the selection (`0063769e CMP ESI,0x1 / JNZ
+                // 0x006376c0 / ... / CALL 0x006368f0`, the list's count 1 after the add).
+                if members(self.world) == [o] {
+                    self.world.party_state.leader = o;
+                    set_selection(self.world, o);
+                }
             }
         }
         // The party's tracking is worked out again by the add to the active party (0x006377AD, in 0x00637560) and by
@@ -1681,6 +1725,42 @@ mod tests {
         call(&mut w, hero, 706, &[O(hero), I(ACTIVE)]);
         // It joins again at the end of the active list (0x00637560 appends).
         assert_eq!(members(&w), [f, hero]);
+    }
+
+    /// The active party is never emptied by a script: `CCParty::Remove` (0x006377E0) refuses its sole member, and
+    /// `SetFollowerState` (0x0063B9A0) parks it (2, 3, 5) only where the removal went through, so the sole member keeps its
+    /// state. Leaving the active party clears the member's level-up mark (`SetLevelUp(id, 0)`).
+    #[test]
+    fn the_sole_member_cannot_be_parked() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
+        call(&mut w, hero, 706, &[O(hero), I(UNAVAILABLE)]);
+        w.interface.level_up_notices.clear();
+        for state in [AVAILABLE, UNAVAILABLE, SUSPENDED, 0] {
+            call(&mut w, hero, 706, &[O(f), I(state)]);
+            assert_eq!(members(&w), [f], "state {state}");
+            assert_eq!(follower_state(&w, f), ACTIVE);
+        }
+        call(&mut w, hero, 706, &[O(hero), I(ACTIVE)]);
+        call(&mut w, hero, 706, &[O(f), I(AVAILABLE)]);
+        assert_eq!(members(&w), [hero]);
+        assert!(w.interface.level_up_notices.contains(&(f, false)));
+    }
+
+    /// `CCParty::Add` (0x00637560) refuses a non-party follower: given ACTIVE, it goes into the pool (`AddToPool`) and not into
+    /// the active party.
+    #[test]
+    fn a_non_party_follower_given_active_stays_out_of_the_party() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 351, &[O(dog)]);
+        call(&mut w, hero, 706, &[O(dog), I(ACTIVE)]);
+        assert!(in_pool(&w, dog));
+        assert!(!in_party(&w, dog));
+        assert_eq!(members(&w), [hero]);
     }
 
     /// The active party keeps the order its members joined in, not their ids (+0x234).

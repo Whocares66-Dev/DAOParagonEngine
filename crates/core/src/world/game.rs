@@ -475,8 +475,7 @@ impl Functions<'_> {
                 // not read while there is a party (there always is here); the plot event's object
                 // 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE. A plot the
                 // party's plot manager doesn't know: nothing. The fifth argument is popped by the exe only where the
-                // instruction's count is above 4; every compiled call of the shipped scripts carries 5 (the toolset fills
-                // the default), so it is popped always.
+                // instruction's count is above 4, else 0 (`Functions::call` puts the 0 in for a shorter call).
                 m.pop_object()?;
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;

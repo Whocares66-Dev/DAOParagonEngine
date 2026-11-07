@@ -274,7 +274,11 @@ pub fn pick(
     buttons: Res<crate::input::controls::MouseButtons>,
     drag: Res<crate::input::controls::DragBox>,
     inputs: Res<crate::input::Inputs>,
-    aiming: Res<crate::input::aim::AbilityTargeting>,
+    (aiming, mut cache, talks): (
+        Res<crate::input::aim::AbilityTargeting>,
+        ResMut<crate::scripting::ScriptCache>,
+        Option<Res<crate::conversation::dialogue::Talks>>,
+    ),
 ) {
     taken.0 = gui.0;
     // The select button's release (controls.rs; SelectPartyMemberUnderCursorMessage and SelectHostileUnderCursor).
@@ -317,7 +321,9 @@ pub fn pick(
         // a hostile one (0x00710B60, core `select_hostile_under_cursor`).
         if paragon_core::hostile_to(&world.0, hero, object) {
             let host = crate::input::controls::ClickHost::new(&install.0, Vec::new());
-            paragon_core::select_hostile_under_cursor(&mut world.0, &host, object);
+            crate::input::controls::order_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_core::select_hostile_under_cursor(f, &host, object)
+            });
         }
         selected.0 = Some(object);
         taken.0 = true;

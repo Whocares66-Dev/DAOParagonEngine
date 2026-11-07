@@ -1100,6 +1100,7 @@ impl World {
     /// dev/PARTY.md). False where there is no such object.
     pub(crate) fn queue_jump_to_location(
         &mut self,
+        data: Option<&dyn crate::world::game::Data>,
         object: u32,
         position: [f32; 3],
         area: u32,
@@ -1120,11 +1121,10 @@ impl World {
             ..CommandData::default()
         };
         command.set_flag(0, reachable);
-        if front {
-            crate::commands::queue::queue_command_front(self, object, command, -1)
-        } else {
-            crate::commands::queue::queue_command_back(self, object, command, -1)
-        }
+        // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it (0x0073CD10).
+        let mut f = crate::vm::functions::Functions::new(self);
+        f.data = data;
+        crate::commands::queue::queue_new_command(&mut f, object, command, -1, front)
     }
 
     /// `SetActive` of an object at once (CCCreature 0x006B5D90, the body of SetObjectActive without its animation). A

@@ -2,8 +2,9 @@
 //! order a click or E gives, and a trigger's outline test. Positions are arrays in the game's x and y.
 
 use crate::commands::CommandData;
-use crate::vm::events::{EventData, Queued};
-use crate::world::{Object, World};
+use crate::vm::events::EventData;
+use crate::vm::functions::Functions;
+use crate::world::Object;
 
 /// Whether a point is inside an outline (the crossing rule: an even-odd count of the outline's edges a ray along +x crosses,
 /// `CCTrigger` 0x00799130). A trigger's height is not looked at.
@@ -65,37 +66,39 @@ pub fn interactive(o: &Object) -> bool {
     o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
-/// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (-1, here also the
-/// script's invalid id) or a user that is not a creature (`GetCreatureById` 0x005D58C0). Action 4 is an attack, `Orders::Attack`
-/// (0x007F6410: [`crate::interface::explore_actions::attack_order`]). Any other: a use-object command of the player's
-/// (`QueuePlayerCommand(0x1f, object 0, int 0 the action & 0xFFFF)` 0x0073D060, so PLAYER_COMMAND_ADDED is raised, with row 31's
-/// add behaviour clearing what the user was doing), carried out by its walk to the placeable and EVENT_TYPE_USE to its script; then EVENT_TYPE_PLACEABLE_ONCLICK
-/// (78) at once on the user's own script (lib-agent-2's reading), the event's target the placeable and its creator the user, int 0
-/// the action (INFERRED: the exe sets the integer on the data array it then runs the event with, 0x007F6605-0x007F6625; no
-/// script is known to read it): player_core passes it on to its target (SignalEvent(GetEventTarget(ev), ev)). Last
-/// `Orders::OrderReceived` (0x007F6370): EVENT_TYPE_ORDER_RECEIVED (90) to the user, the object its target; no script handles it
-/// (DAOLib dev/PARTY.md), it is queued for the ones an add-in may. The order's `action` (which GetPlaceableAction reads as the use
-/// begins) is the one the placeable's state controller offers for its state (the app reads it from the install). The caller has
-/// checked [`interactive`].
-pub fn use_order(world: &mut World, object: u32, user: u32, action: i32) {
+/// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
+/// EBP,-0x1 / JZ 0x007f666e`; -1, here also the script's invalid id). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
+/// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`], which makes its
+/// own creature test). Any other, for a creature user (`GetCreatureById` 0x005D58C0, `007f65b0 CMP EDI,ESI / JZ 0x007f666e`): a
+/// use-object command of the player's (`QueuePlayerCommand(0x1f, object 0, int 0 the action & 0xFFFF, front 0)`, `007f65f6 PUSH
+/// 0x0 / PUSH ESI / PUSH 0x1f / CALL 0x0073d060`, so PLAYER_COMMAND_ADDED is raised, with row 31's add behaviour clearing what the
+/// user was doing), carried out by its walk to the placeable and EVENT_TYPE_USE to its script; then EVENT_TYPE_PLACEABLE_ONCLICK
+/// (78, `007f662b MOV dword ptr [EAX+0x20],0x4e`) run at once on the user's own script (`007f665f CALL 0x00698960`), its creator
+/// the user (+0x24), its target the placeable (+0x28), int 0 the action (`007f6641 PUSH EBX / ... / CALL 0x00a5b710` on the
+/// event, ECX the event at `007f6645`): player_core passes it on to its target (SignalEvent(GetEventTarget(ev), ev)). Last
+/// `Orders::OrderReceived` (0x007F6370, `007f6666 CALL 0x007f6370`). The order's `action` (kept for GetPlaceableAction only by
+/// the use itself, once sub-action 21 has checked it against the state's: `carry_out::use_object`) is the one the placeable's
+/// state controller offers for its state (the app reads it from the install). The caller has checked [`interactive`].
+pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
     if object == u32::MAX || object == crate::vm::value::OBJECT_INVALID {
         return;
     }
-    if !world
+    let action = action & 0xFFFF;
+    // 0x007F6550: `007f6586 CMP BX,0x4 / JNZ 0x007f659c`, before the user's creature test.
+    if action == 4 {
+        crate::interface::explore_actions::attack_order(f, user, object);
+        return;
+    }
+    if !f
+        .world
         .get(user)
         .is_some_and(|u| u.kind == crate::world::ObjectType::Creature)
     {
         return;
     }
-    let action = action & 0xFFFF;
-    if action == 4 {
-        crate::interface::explore_actions::attack_order(world, user, object);
-        return;
-    }
-    // Override -1: commands.gda's row 31 (hard clear, or a soft one behind a use already under way), which `queue_player_command`
-    // carries.
+    // Override -1: commands.gda's add behaviour of row 31, read through `f.data` (`queue_player_command`).
     crate::commands::queue::queue_player_command(
-        world,
+        f,
         user,
         CommandData {
             kind: crate::commands::USE_OBJECT,
@@ -103,41 +106,23 @@ pub fn use_order(world: &mut World, object: u32, user: u32, action: i32) {
             objects: vec![object],
             ..CommandData::default()
         },
+        false,
     );
-    let at = world.now;
-    let mut click = EventData::new(78);
+    let mut click = EventData::new(PLACEABLE_ONCLICK);
     click.target = object;
     click.creator = user;
-    click.objects = vec![object];
     click.ints = vec![action];
-    world.queue_to(
-        user,
-        Queued {
-            at,
-            event: click,
-            script: None,
-        },
-    );
-    let mut received = EventData::new(ORDER_RECEIVED);
-    received.target = object;
-    received.creator = user;
-    world.queue_to(
-        user,
-        Queued {
-            at,
-            event: received,
-            script: None,
-        },
-    );
+    f.run_event_script(user, click);
+    crate::interface::explore_actions::order_received(f, user, object);
 }
 
-/// EVENT_TYPE_ORDER_RECEIVED (`Orders::OrderReceived` 0x007F6370 makes the event 0x5A).
-const ORDER_RECEIVED: i32 = 90;
+/// EVENT_TYPE_PLACEABLE_ONCLICK (`Orders::UseObject` 0x007F6550 makes the event 0x4E).
+const PLACEABLE_ONCLICK: i32 = 78;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::ObjectType;
+    use crate::world::{ObjectType, World};
 
     #[test]
     fn a_point_is_inside_an_outline_by_the_crossing_count() {
@@ -197,7 +182,9 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        use_order(&mut world, door, user, 3);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&crate::commands::queue::CommandsGda);
+        use_order(&mut f, door, user, 3);
         let commands = &world.get(user).unwrap().commands;
         assert_eq!(commands.len(), 1);
         let command = commands.back().unwrap();
@@ -214,8 +201,8 @@ mod tests {
         let mut world = World::default();
         let user = world.add(ObjectType::Creature, "u", "u", 0, [0.0; 3]);
         let door = world.add(ObjectType::Placeable, "d", "d", 0, [1.0, 0.0, 0.0]);
-        use_order(&mut world, u32::MAX, user, 3);
-        use_order(&mut world, door, door, 3);
+        use_order(&mut Functions::new(&mut world), u32::MAX, user, 3);
+        use_order(&mut Functions::new(&mut world), door, door, 3);
         assert!(world.get(user).unwrap().commands.is_empty());
         assert!(world.get(door).unwrap().commands.is_empty());
     }

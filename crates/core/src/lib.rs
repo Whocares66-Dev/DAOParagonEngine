@@ -113,7 +113,8 @@ pub use combat::{ability_open, hostile_to, prereq_root, set_conjuring};
 pub use commands::animation::{AnimationStep, Blend, PlayingAnimation};
 pub use commands::interact;
 pub use commands::queue::{
-    filter_move_result, move_blocked_by_hold_position, queue_command_back, queue_command_front, queue_player_command,
+    filter_move_result, move_blocked_by_hold_position, queue_command_back, queue_command_front, queue_new_command,
+    queue_player_command,
 };
 pub use commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, EXECUTE_EFFECT, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
@@ -193,7 +194,7 @@ pub use items::{
 pub use party::flee::{fan_step, flee_goal};
 pub use party::follow::{
     ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move,
-    issue_move, jump_spot, party_after_conversation, party_attack, party_follow, replan, should_move, slot_of,
+    issue_move, jump_spot, move_click, party_after_conversation, party_follow, replan, should_move, slot_of,
     slot_offset, would_be, would_be_location,
 };
 pub use party::item_abilities::rebuild_after_load as rebuild_item_abilities;
@@ -251,8 +252,8 @@ pub use world::game::{Data, ObjectTemplate};
 pub use world::interact as use_rules;
 pub use world::objects::placeables::placeable_animation_done;
 pub use world::objects::placeables::{
-    IS_BODY_BAG, jump_point_of_placeable, model_top_height, patch_covers, placeable_ai_level, placeable_turn,
-    placeable_turn_to, set_is_body_bag, shows_interactive_effect,
+    IS_BODY_BAG, action_unless_plot, jump_point_of_placeable, model_top_height, patch_covers, placeable_ai_level,
+    placeable_turn, placeable_turn_to, set_is_body_bag, shows_interactive_effect,
 };
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use world::placement::{Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, segment_clear_of_creatures};
