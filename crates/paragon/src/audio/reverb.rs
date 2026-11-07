@@ -50,6 +50,9 @@ const TAPS: [(f32, f32); 6] = [
     (23.9, 0.3),
 ];
 const ALLPASS: [usize; 2] = [142, 107];
+/// The samples between recomputations of the line coefficients while the length scale glides: our reverb's own design (FMOD's
+/// reverb DSP is closed, so the exe holds no value to cite).
+const REFRESH_EVERY: usize = 256;
 
 /// One reverb instance: the wet signals voices send, and the design it is to sound by.
 pub struct ReverbInstance {
@@ -195,8 +198,9 @@ impl Fdn {
     /// The per-line loop gains from the decay time and the one-pole low-pass that gives the high-frequency decay: a line
     /// of gain `g` at low and `h` at high frequencies is `g (1 - k) / (1 - k z^-1)` with `k = (g - h) / (g + h)`.
     fn coefficients(&mut self) {
-        for i in 0..LINES {
-            self.lens[i] = LINE_MS[i] * 0.001 * RATE * self.scale;
+        for (i, ms) in LINE_MS.iter().enumerate() {
+            // Milliseconds to seconds, then to samples.
+            self.lens[i] = ms * 0.001 * RATE * self.scale;
             let (g, h) = self.design.loop_gains(self.lens[i] / RATE);
             self.loop_gain[i] = g;
             self.damp_k[i] = (g - h) / (g + h);
@@ -214,7 +218,7 @@ impl Fdn {
         self.late_gain += (d.late_gain - self.late_gain) * 0.002;
         if (self.scale - d.length_scale).abs() > 1e-6 {
             self.scale += (d.length_scale - self.scale).clamp(-1e-5, 1e-5);
-            if self.pos % 256 == 0 {
+            if self.pos.is_multiple_of(REFRESH_EVERY) {
                 self.coefficients();
             }
         }
@@ -245,13 +249,13 @@ impl Fdn {
         }
         // The network.
         let mut y = [0.0f32; LINES];
-        for i in 0..LINES {
+        for (i, line) in self.lines.iter().enumerate() {
             let read = self.pos as f32 - self.lens[i];
             let n = read.floor();
             let frac = read - n;
             let n = n as isize;
-            let s0 = self.lines[i][n.rem_euclid(LINE_CAP as isize) as usize];
-            let s1 = self.lines[i][(n + 1).rem_euclid(LINE_CAP as isize) as usize];
+            let s0 = line[n.rem_euclid(LINE_CAP as isize) as usize];
+            let s1 = line[(n + 1).rem_euclid(LINE_CAP as isize) as usize];
             let v = s0 + (s1 - s0) * frac;
             let k = self.damp_k[i];
             self.damp[i] = self.loop_gain[i] * (1.0 - k) * v + k * self.damp[i];
@@ -260,9 +264,9 @@ impl Fdn {
         let sum: f32 = y.iter().sum();
         let spread = 2.0 / LINES as f32 * sum;
         let feed = x * 0.35;
-        for i in 0..LINES {
+        for (i, line) in self.lines.iter_mut().enumerate() {
             let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
-            self.lines[i][self.pos % LINE_CAP] = y[i] - spread + feed * sign;
+            line[self.pos % LINE_CAP] = y[i] - spread + feed * sign;
         }
         let mut late = [0.0f32; 2];
         for (i, v) in y.iter().enumerate() {

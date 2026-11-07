@@ -34,11 +34,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Paragon's own gates, not the exe's: the exe has no time or frame count here. `GameModeLoading::SetLoadKind` (0x006C63F0,
 /// decompiled) only chooses the scene and begins the load's state machine; the screen leaves when that is done (the
-/// `!loading` test below, the engine's own condition) and the movie plays its Outro. What these three add is for this port's
+/// `!loading` test below, the engine's own condition) and the movie plays its Outro. What these two add is for this port's
 /// pipeline compiles, which run in the background after the load is done (Bevy compiles pipelines on its own threads): the
-/// least time the screen stays, in seconds (the movie's intro is not cut short), the most (a load that never settles is shown
-/// anyway), and the frames in a row with nothing compiling before the area counts as ready to draw.
-const SHOWN_LEAST: f32 = 0.6;
+/// most time the screen stays, in seconds (a load that never settles is shown anyway), and the frames in a row with nothing
+/// compiling before the area counts as ready to draw.
 const SHOWN_MOST: f32 = 40.0;
 const CALM_FRAMES: u32 = 10;
 
@@ -223,12 +222,7 @@ fn run(
         // The engine's own condition (the load mode over) and the draw's: a level with meshes, nothing compiling.
         let ready = !loading && !roots.is_empty() && !meshes.is_empty() && compiling.0.load(Ordering::Relaxed) == 0;
         screen.calm = if ready { screen.calm + 1 } else { 0 };
-        // PARAGON_LOAD_SCREEN_HOLD=<seconds>: the least time shown, to look at the screen.
-        let least = std::env::var("PARAGON_LOAD_SCREEN_HOLD")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(SHOWN_LEAST);
-        if (screen.calm >= CALM_FRAMES && shown >= least) || shown > SHOWN_MOST.max(least) {
+        if screen.calm >= CALM_FRAMES || shown > SHOWN_MOST {
             screen.outro = true;
             info!("load screen: the area is ready after {shown:.1} s");
         }
