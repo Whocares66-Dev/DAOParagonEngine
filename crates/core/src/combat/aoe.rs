@@ -611,11 +611,14 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
 ///   script (creator +0x4AC, object 0 itself, int 0 its ability; later heartbeats are its scripts' `DelayEvent`); a
 ///   one of duration type 2 (+0x4BC == 2, `EFFECT_DURATION_TYPE_TEMPORARY`) counts its milliseconds (+0x4B8) down by its `ObjectTimer` +8, the milliseconds since its
 ///   own last update (`ObjectTimer::Update` 0x006FA1D0, read after the heartbeat), and, when those are as many or more,
-///   destroys itself (slot 103, `DestroyObject(0)`); then its `StepCommands` (the host's step head). Its re-placing at its owner after a load (+0x4C4) is not modelled, as no
-///   area of effect is saved (#322). It does no scan.
-pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: f32) {
+///   destroys itself (slot 103, `DestroyObject(0)`) and returns there (0x007E4C18-0x007E4C3A), before its effects holder
+///   (+0x70 slot +0x10, 0x007E4C43) and its `StepCommands` (0x007E4C52), which run only when it goes on. Its re-placing at
+///   its owner after a load (+0x4C4) is not modelled, as no area of effect is saved (#322). It does no scan.
+///
+/// Whether the update goes on to the effects and the step: not where it destroyed itself, nor where it did not run.
+pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: f32) -> bool {
     if functions.world.update_held(aoe) || functions.world.get(aoe).is_none_or(|o| o.aoe.is_none()) {
-        return;
+        return false;
     }
     let now = functions.world.now;
     // The update's `ObjectTimer` +8 (whole milliseconds: `ObjectTimer::Update` 0x006FA1D0).
@@ -630,9 +633,9 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
     functions.attach_loaded(aoe);
     functions.place_at_owner(aoe);
     let Some(o) = functions.world.get_mut(aoe) else {
-        return;
+        return false;
     };
-    let Some(a) = o.aoe.as_mut() else { return };
+    let Some(a) = o.aoe.as_mut() else { return false };
     if std::mem::take(&mut a.heartbeat_pending) {
         let mut e = EventData::new(HEARTBEAT);
         e.creator = a.creator;
@@ -645,18 +648,21 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
         }
     }
     let Some(o) = functions.world.get_mut(aoe) else {
-        return;
+        return false;
     };
-    let Some(a) = o.aoe.as_mut() else { return };
+    let Some(a) = o.aoe.as_mut() else { return false };
+    // 0x007E4BFE `CMP byte [ESI+0x4BC], 0x2`; 0x007E4C16 `CMP EAX, ECX; JA` (time left above the update's: counted down);
+    // else slot 0x198 (`DestroyObject(0)`) and `RET`.
     if a.duration_type == crate::effects::DURATION_TEMPORARY {
         if a.duration_ms <= elapsed_ms {
             if o.destroy_at.is_none() {
                 o.destroy_at = Some(now);
             }
-        } else {
-            a.duration_ms -= elapsed_ms;
+            return false;
         }
+        a.duration_ms -= elapsed_ms;
     }
+    true
 }
 
 /// Every area of effect's update by id: what a test of them runs in place of the whole loop ([`crate::world_update`]).

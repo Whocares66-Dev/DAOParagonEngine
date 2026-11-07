@@ -206,11 +206,10 @@ pub(crate) fn carry_out_frame(
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
-    let mut motions = Vec::new();
     // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave` 0x006910D0's loop over
     // +0x2F4), before the creature's movement tick below counts it.
     let released = world.0.take_released_walkers();
-    for (_, object, mut performer, mut player, mut transitions, at, mut walker, _, gate, _) in &mut creatures {
+    for (_, object, mut performer, mut player, mut transitions, _, mut walker, _, gate, _) in &mut creatures {
         if released.contains(&object.0) {
             performer.blocked.release();
         }
@@ -230,7 +229,8 @@ pub(crate) fn carry_out_frame(
                 log: trace,
                 shots: &mut shots,
                 arrows: &mut arrows,
-                motions: &mut motions,
+                // An arrow's flight and strike ask no root motion (only a swing and a turn attack do).
+                motions: &mut Vec::new(),
             }
             .fly_arrows(object.0, &mut performer);
         }
@@ -264,7 +264,6 @@ pub(crate) fn carry_out_frame(
             let pause = performer.pause;
             transitions.play(&mut player, pause, BLEND).repeat();
         }
-        let _ = at;
     }
     projectile_sounds.write_batch(shots);
     arrows_seen.write_batch(arrows);

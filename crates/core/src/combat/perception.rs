@@ -1086,6 +1086,54 @@ mod tests {
         }
     }
 
+    /// A's COMMAND_COMPLETE, run at once at its step's head in its turn (StepCommands 0x0073D320), changes A's group so that B
+    /// is hostile to it (`SetGroupId` 0x0065BB00 queues A on B's pending list, +0xC28); B's perception at B's turn later in the
+    /// same frame (World_Update 0x0064B010, each creature whole in turn) announces A again (APPEAR, int 2 = 1). A's own
+    /// perception ran before its step's head, so A's announce of B comes a frame on.
+    #[test]
+    fn a_handler_run_in_an_earlier_turn_is_seen_by_a_later_perception_in_the_same_frame() {
+        struct Handler(Arc<Script>);
+        impl crate::vm::events::Scripts for Handler {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == "a_handler").then(|| self.0.clone())
+            }
+        }
+        let (mut w, _, b, a) = setup(0, [5.0, 0.0, 0.0]);
+        w.get_mut(a).unwrap().state.insert("ai_level", 4);
+        w.get_mut(b).unwrap().state.insert("ai_level", 3);
+        w.get_mut(a).unwrap().script = "a_handler".into();
+        fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::vm::events::Scripts + 'a)>) {
+            let mut f = crate::vm::functions::Functions::new(w);
+            f.scripts = scripts;
+            crate::world_update::update_creatures(&mut f, 16.0, false, &crate::world_update::OpenHost, &mut |_, _| {});
+        }
+        frame(&mut w, None);
+        assert!(perceives(&w, b, a) && perceives(&w, a, b));
+        // SetGroupHostility(0, 2, TRUE): nobody is in group 2 yet.
+        call(&mut w, b, 467, &[I(0), I(2), I(1)]);
+        events(&mut w);
+        // A's WAIT finished at an earlier step; its handler: SetGroupId(A, 2) (470).
+        w.get_mut(a).unwrap().commands.push_back(crate::CommandData {
+            kind: crate::WAIT,
+            ..Default::default()
+        });
+        w.start_next(a);
+        w.complete(a, crate::SUCCESSFUL);
+        w.step += 1;
+        let ops = vec![
+            Op::Const(I(2)),
+            Op::Const(O(a)),
+            Op::Action { command: 470, args: 2 },
+            Op::Retn,
+        ];
+        let mut handler = Handler(Arc::new(Script::assemble("a_handler", ops)));
+        frame(&mut w, Some(&mut handler));
+        assert_eq!(group(&w, a), 2, "the handler ran");
+        let seen = events(&mut w);
+        assert!(seen.contains(&(b, APPEAR, a, vec![1, 0, 1, 0])), "{seen:?}");
+        assert!(!seen.iter().any(|e| e.0 == a && e.1 == APPEAR), "{seen:?}");
+    }
+
     #[test]
     fn hostility_change_reannounced() {
         let (mut w, _, me, other) = setup(0, [5.0, 0.0, 0.0]);

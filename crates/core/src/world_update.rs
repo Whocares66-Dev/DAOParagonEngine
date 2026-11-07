@@ -168,7 +168,15 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
     use crate::world::ObjectType;
     match f.world.get(id).map(|o| o.kind) {
         Some(ObjectType::Placeable) => crate::effects::age_effects(f, id),
-        Some(ObjectType::AreaOfEffect) => crate::combat::aoe::update_area_of_effect(f, id, frame.frame_ms),
+        // Its effects holder (+0x70 slot +0x10, 0x007E4C43), the placeable's call, after the duration's countdown; an area of
+        // effect whose duration is used up has destroyed itself and returned before it and the step.
+        Some(ObjectType::AreaOfEffect) => {
+            if !crate::combat::aoe::update_area_of_effect(f, id, frame.frame_ms) {
+                return;
+            }
+            crate::effects::age_effects(f, id);
+        }
+        // A trigger's update has no effects holder call (`CCTrigger::Update` 0x00798DB0: `ObjectTimer`, `StepCommands`).
         _ => {}
     }
     crate::vm::events::end_finished_command(f.world, f.scripts.as_deref_mut(), f.data, id, done);
@@ -245,49 +253,6 @@ mod tests {
             w.get(b).unwrap().creature.attack_target,
             None,
             "B saw C dead in the same frame"
-        );
-    }
-
-    /// A's COMMAND_COMPLETE runs at once in A's turn (StepCommands' head 0x0073D360, `ClearCurrentCommand(1, 1, 1, 0)` and its
-    /// `RunEventScript`), before B's update begins: by B's turn (after B's perception) A's command has ended and its handler
-    /// has run, where ordered passes ran every creature's perception before any step's head.
-    #[test]
-    fn a_command_complete_runs_in_its_creatures_turn_before_the_next_creatures_update() {
-        #[derive(Clone, Default)]
-        struct Log(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
-        impl crate::vm::events::Scripts for Log {
-            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
-                self.0.borrow_mut().push(name.into());
-                None
-            }
-        }
-        let mut w = World::default();
-        let a = creature(&mut w, "a", 4);
-        let b = creature(&mut w, "b", 3);
-        w.get_mut(a).unwrap().script = "a_handler".into();
-        let wait = crate::CommandData {
-            kind: crate::WAIT,
-            ..Default::default()
-        };
-        w.get_mut(a).unwrap().commands.push_back(wait);
-        w.start_next(a);
-        w.complete(a, crate::SUCCESSFUL);
-        w.step += 1;
-        let log = Log::default();
-        let mut scripts = log.clone();
-        let mut seen_by_b = None;
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
-            if id == b {
-                seen_by_b = Some((f.world.get(a).unwrap().current.is_none(), log.0.borrow().clone()));
-            }
-        });
-        let (ended, ran) = seen_by_b.unwrap();
-        assert!(ended, "A's command had ended by B's turn");
-        assert!(
-            ran.iter().any(|s| s == "a_handler"),
-            "A's COMMAND_COMPLETE had run: {ran:?}"
         );
     }
 
@@ -381,6 +346,57 @@ mod tests {
         assert_eq!(stepped, [a, b, c]);
         assert_eq!(w.slice.list(2), &[c, b]);
         assert!(w.slice.list(1).is_empty());
+    }
+
+    /// An area of effect ages its effects at its turn, after its duration's countdown (`CCAreaOfEffectObject::Update` 0x007E4AF0:
+    /// the effects holder at 0x007E4C43); one whose duration is used up destroys itself and returns before (0x007E4C18), its
+    /// effects left as they were.
+    #[test]
+    fn an_area_of_effect_ages_its_effects_unless_its_duration_ran_out() {
+        let aoe = |w: &mut World, duration_ms: u32| {
+            let area = w.get(w.hero()).unwrap().area;
+            let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, [0.0; 3]);
+            let o = w.get_mut(id).unwrap();
+            o.active = true;
+            o.aoe = Some(crate::combat::aoe::AoeData {
+                row: 0,
+                shape: 0,
+                radius: 1.0,
+                width: 0.0,
+                length: 0.0,
+                creator: crate::vm::value::OBJECT_INVALID,
+                duration_ms,
+                duration_type: crate::effects::DURATION_TEMPORARY,
+                ability: 0,
+                flags: 0,
+                stationary: true,
+                linked: false,
+                corners: [[0.0; 2]; 4],
+                owner: crate::vm::value::OBJECT_INVALID,
+                effect: 0,
+                heartbeat_pending: false,
+            });
+            // An instant effect: its holder's next age drops it (`EffectsManager::Update` 0x007A1500).
+            o.effects.push(crate::effects::EffectData {
+                duration_type: crate::effects::DURATION_INSTANT,
+                ..Default::default()
+            });
+            id
+        };
+        let mut w = World::default();
+        let lasting = aoe(&mut w, 60_000);
+        let spent = aoe(&mut w, 0);
+        // Two frames: the first update of each only sets its ObjectTimer.
+        for _ in 0..2 {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        }
+        assert!(w.get(lasting).unwrap().effects.is_empty(), "aged at its turn");
+        let spent = w.get(spent).unwrap();
+        assert!(
+            spent.destroy_at.is_some() && spent.effects.len() == 1,
+            "destroyed, its effects not aged"
+        );
     }
 
     /// The order is the slice's lists, never a hash map's: the same world updates its creatures in the same order every run.
