@@ -873,12 +873,32 @@ impl Functions<'_> {
                     });
                 }
             }
-            // ReadIniEntry 0x00674E90: handler (DAOLib dev/script_commands)
+            // ReadIniEntry 0x00674E90 (DAOLib dev/script_commands/item_prop.md): the heading, then the value label popped.
+            // The heading OnlineOptions (an ordinal, case-sensitive compare, 0x004C0E50 at 0x00674FAB) answers "Access Denied"
+            // without reading. Any other heading reads DragonAge.ini (the host's `ini_value`, ReadIniString 0x004E1BF0): a
+            // missing or empty value, one of exactly 254 or 255 characters (0x004E1C66, 0x004E1C6E) and one equal to
+            // "(UNASSIGNED)" (the string at [0x00BF4890], compared at 0x004E1C8B) all answer "". Last (0x006750C0 to
+            // 0x006750F2), a run started with the command line's runcutscene (EclipseGame +0x251, set by
+            // ProcessCommandLineOption 0x00404ED5) answers "1" (0x00AE8078) for ("DebugOptions", "SkipCharGen"), both
+            // compared without case (WideEqualNoCase folds A to Z only).
             809 => {
-                // ReadIniEntry: DragonAge.ini is not read; every entry is empty.
-                m.pop_string()?;
-                m.pop_string()?;
-                m.push(Value::String(Arc::from("")));
+                let heading = m.pop_string()?;
+                let label = m.pop_string()?;
+                let text = if &*heading == "OnlineOptions" {
+                    "Access Denied".to_owned()
+                } else if self.data.is_some_and(|d| d.run_cutscene_launch())
+                    && heading.eq_ignore_ascii_case("DebugOptions")
+                    && label.eq_ignore_ascii_case("SkipCharGen")
+                {
+                    "1".to_owned()
+                } else {
+                    self.data
+                        .and_then(|d| d.ini_value(&heading, &label))
+                        // ReadIniString 0x004E1BF0 fails on a count of 0xFF (CMP at 0x004E1C66) or 0xFE (0x004E1C6E).
+                        .filter(|v| !matches!(v.encode_utf16().count(), 0xFE | 0xFF) && v != "(UNASSIGNED)")
+                        .unwrap_or_default()
+                };
+                m.push(Value::String(Arc::from(text.as_str())));
             }
             // SetTrainingMode 0x006636F0: handler (DAOLib dev/script_commands)
             842 => {

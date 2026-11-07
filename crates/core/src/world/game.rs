@@ -152,6 +152,17 @@ pub trait Data {
     fn addin_whole(&self, _uid: &str) -> bool {
         false
     }
+    /// A value of the game's DragonAge.ini (`GetPrivateProfileStringW`: section and key compared without case), read as the
+    /// call is made; none for a missing file, section or key (ReadIniEntry 0x00674E90 over 0x004E1BF0).
+    fn ini_value(&self, _section: &str, _key: &str) -> Option<String> {
+        None
+    }
+    /// Whether the game was started with the command line's `runcutscene` (EclipseGame +0x251, set by
+    /// `ProcessCommandLineOption` 0x00404ED5; ReadIniEntry 0x00674E90 reads it). Paragon has no such launch option, so its
+    /// host answers false.
+    fn run_cutscene_launch(&self) -> bool {
+        false
+    }
     /// GetSafeLocation (0x0073E370) for a creature placed at run time (a safe SetPosition): the first
     /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
     /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`

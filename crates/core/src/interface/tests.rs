@@ -172,6 +172,85 @@ impl crate::world::game::Data for AddIns {
     fn addin_whole(&self, uid: &str) -> bool {
         uid.eq_ignore_ascii_case("DAO_PRC_CP_1")
     }
+    fn ini_value(&self, section: &str, key: &str) -> Option<String> {
+        match (section, key) {
+            ("GameOptions", "Locale") => Some("en".into()),
+            ("GameOptions", "Long") => Some("x".repeat(254)),
+            ("GameOptions", "Unset") => Some("(UNASSIGNED)".into()),
+            ("DebugOptions", "SkipCharGen") => Some("0".into()),
+            _ => None,
+        }
+    }
+}
+
+/// An `AddIns` host whose game was started with the command line's runcutscene.
+struct RunCutscene;
+
+impl crate::world::game::Data for RunCutscene {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ini_value(&self, section: &str, key: &str) -> Option<String> {
+        AddIns.ini_value(section, key)
+    }
+    fn run_cutscene_launch(&self) -> bool {
+        true
+    }
+}
+
+/// Runs ReadIniEntry (0x00674E90) over each (heading, label) and returns the answers.
+fn read_ini_entries(data: &dyn crate::world::game::Data, entries: &[(&str, &str)]) -> Vec<Value> {
+    let mut world = World::default();
+    let mut ops = Vec::new();
+    for (heading, label) in entries {
+        ops.extend([s(label), s(heading), Op::Action { command: 809, args: 2 }]);
+    }
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = Some(data);
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// ReadIniEntry (0x00674E90) answers the host's ini value, "" for a missing one, one of 254 characters (the reader's
+/// failure, 0x004E1C66) or one equal to "(UNASSIGNED)" (0x004E1C8B), and "Access Denied" for the OnlineOptions heading
+/// whatever the file holds. Only a run started with runcutscene answers "1" to SkipCharGen (0x006750C5), in any case.
+#[test]
+fn read_ini_entry_reads_the_file_but_never_online_options() {
+    let text = |t: &str| Value::String(Arc::from(t));
+    let entries = [
+        ("GameOptions", "Locale"),
+        ("GameOptions", "Missing"),
+        ("GameOptions", "Long"),
+        ("GameOptions", "Unset"),
+        ("OnlineOptions", "Locale"),
+        ("DebugOptions", "SkipCharGen"),
+    ];
+    assert_eq!(
+        read_ini_entries(&AddIns, &entries),
+        [
+            text("en"),
+            text(""),
+            text(""),
+            text(""),
+            text("Access Denied"),
+            text("0")
+        ]
+    );
+    // The fixture's file says 0; the launch option wins, and its names are compared without case.
+    assert_eq!(read_ini_entries(&RunCutscene, &entries)[5], text("1"));
+    assert_eq!(
+        read_ini_entries(&RunCutscene, &[("DEBUGOPTIONS", "skipchargen")]),
+        [text("1")]
+    );
 }
 
 #[test]

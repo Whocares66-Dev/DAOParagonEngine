@@ -235,6 +235,10 @@ impl paragon_core::Data for InstallData<'_> {
         super::plots::plot(self.install, plot)
     }
 
+    fn ini_value(&self, section: &str, key: &str) -> Option<String> {
+        crate::ui::options::game_ini_value(section, key)
+    }
+
     fn addin_whole(&self, uid: &str) -> bool {
         self.install.whole(uid)
     }
