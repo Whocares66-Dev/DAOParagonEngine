@@ -22,8 +22,8 @@
 //!
 //! The host's parts sit between these calls because they need its own data (walkers, clips, the animation player), which
 //! [`CreatureHost`] gives where the core asks for it. The approach countdown (`TickApproachTimer` 0x006A2D10, between the
-//! threat table and the roam check) is ticked in the host's attack step (scripting/commands.rs), not in the statue block:
-//! movement is paragon-agent's, on its core-move branch (#435, open).
+//! threat table and the roam check, its one caller 0x006BE7F5) is ticked in the host's part of the statue block
+//! (scripting/abilities.rs `tick_approach`), where the countdown's state is kept.
 //!
 //! The idle twitch has its two places (0x006BE6D2 in the ambient branch, 0x006BE884 at the statue block's end), chosen by
 //! the update's ambient flag ([`Turn`]): the host runs it after [`ambient_part`] where the flag is set, after its part of the

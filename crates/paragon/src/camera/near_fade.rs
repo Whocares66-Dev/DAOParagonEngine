@@ -119,11 +119,9 @@ pub(super) fn fade_near(
     let mut done = Vec::new();
     for (&entity, (alpha, target)) in near.alphas.iter_mut() {
         // A corpse's own fade (scripting/death.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
-        let decaying = objects
-            .get(entity)
-            .ok()
-            .and_then(|o| scene.world.0.get(o.0))
-            .is_none_or(|o| o.creature.decay.fade.is_some());
+        let decaying = objects.get(entity).ok().is_none_or(|o| {
+            scene.world.0.get(o.0).is_none() || paragon_core::corpse_fade(&scene.world.0, o.0).is_some()
+        });
         if decaying {
             for part in children.iter_descendants(entity) {
                 if meshes.get(part).is_ok_and(|(_, f)| f.is_some()) {

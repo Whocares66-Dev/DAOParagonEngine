@@ -94,7 +94,7 @@ pub use combat::attack::{
     attack_pending_turn, forced_result, merge_attack_results, movement_disabled, swing_key, swing_lunge, swing_results,
     turn_attack_wanted, turn_goal,
 };
-pub use combat::decay::{CorpseDecay, Decays, decay_corpse_hidden, decay_corpses_shown};
+pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown};
 pub use combat::melee_ring::{
     RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
     refresh_rings as refresh_melee_rings, sweep as sweep_melee_rings, within_band,
@@ -253,8 +253,9 @@ pub use world::creature::{
     set_sound_set, set_weapons_drawn, sound_set, state_key, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
-    appearance_has_turn_attacks, can_bleed, has_paralyze_effect, has_poison_effect, minimap_flags, set_statue,
-    shown_in_room, shows_creature_interactive_effect, within_camera_range,
+    appearance_has_turn_attacks, can_bleed, has_paralyze_effect, has_poison_effect, minimap_flags,
+    refresh_shown_in_room, set_shown_in_room, set_statue, shown_in_room, shows_creature_interactive_effect,
+    within_camera_range,
 };
 pub use world::doors;
 pub use world::game::{Data, ObjectTemplate};

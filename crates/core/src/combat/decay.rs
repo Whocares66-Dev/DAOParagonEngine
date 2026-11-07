@@ -53,8 +53,20 @@ pub struct CorpseDecay {
     pub delay_set: bool,
     /// Whether the step has run (+0x794).
     pub stepped: bool,
-    /// The fade's alpha (+0x190) from 1 to 0 while it fades; none when it does not.
+    /// The fade's alpha (+0x190) from 1 to 0 while it fades, and 0 from its end (`SetFade(0.0, false)`, 0x006BC6F9) until the
+    /// creature is destroyed; none before it starts. The end's flag (+0x1A4, cleared) has no reader but the model's opacity
+    /// (`ApplyFade` 0x00695080, `AnimBase::ApplyModelOpacity` 0x00A61280: a node bit, 0x80000, with it), which is 0 with the flag
+    /// set or clear: the corpse is not drawn.
     pub fade: Option<f32>,
+}
+
+/// The alpha a dead creature's model is drawn at by its decay's fade ([`CorpseDecay::fade`]): none for one that lives, so that a
+/// pooled creature taken again after its corpse's end (`SetActive(0)`, which leaves the fade at 0) is drawn whole.
+pub fn corpse_fade(world: &World, creature: u32) -> Option<f32> {
+    world
+        .get(creature)
+        .filter(|_| world.creature_dead(creature))
+        .and_then(|o| o.creature.decay.fade)
 }
 
 /// A creature's `DecayBehaviour` (0x006A3A80), 0 where the host cannot say.
@@ -258,10 +270,11 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     o.creature.decay.dead_ms += f64::from(seconds) * 1000.0;
     let (dead, stepped) = (o.creature.decay.dead_ms, o.creature.decay.stepped);
     if dead >= total {
-        // The end (0x006BC6F9): `SetFade(0.0, false)` turns the fade off (+0x1A4 false), then `DecayCorpse(true)`, which
+        // The end (0x006BC6F9): `SetFade(0.0, false)`: alpha 0, the flag (+0x1A4) false, which `ApplyFade` gives the model as
+        // opacity 0 (the model is not drawn: [`CorpseDecay::fade`]), then `DecayCorpse(true)`, which
         // carries its own once-only guard (+0x794), then the pooled creature's `SetActive(0)` (0x006BC7B4), and last the
         // id off the pending list.
-        o.creature.decay.fade = None;
+        o.creature.decay.fade = Some(0.0);
         step(f, id, true);
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
         // `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
@@ -385,10 +398,10 @@ mod tests {
         assert!(w.get(c).is_none());
         let d = corpse(&mut w, 0);
         w.decay.total_ms = 5000.0;
-        // Faded by 5 s, the fade then off (SetFade(0, false), 0x006BC6F9), but with no bag the step waits for 15 s dead
+        // Faded by 5 s, the fade at alpha 0 (SetFade(0, false), 0x006BC6F9), but with no bag the step waits for 15 s dead
         // (0x3A98).
         run(&mut w, 1.0, 14);
-        assert!(w.get(d).is_some_and(|o| o.creature.decay.fade.is_none()));
+        assert_eq!(w.get(d).map(|o| o.creature.decay.fade), Some(Some(0.0)));
         run(&mut w, 1.0, 2);
         assert!(w.get(d).is_none());
     }

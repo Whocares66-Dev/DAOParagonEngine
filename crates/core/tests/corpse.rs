@@ -97,11 +97,11 @@ fn update_corpse_decay_leaves_a_revived_creature_on_the_pending_list() {
     assert!(d.fade.is_some(), "fading at once");
 }
 
-/// `UpdateCorpseDecay` 0x006BC6F9: at the end the fade is turned off (`SetFade(0.0, false)`, +0x1A4 false) and
-/// `DecayCorpse(true)` runs whatever the step did before (its own once-only guard, +0x794); the corpse is gone as the
-/// step's destroy falls due.
+/// `UpdateCorpseDecay` 0x006BC6F9: at the end the fade is `SetFade(0.0, false)`: alpha 0 (what `ApplyFade` 0x00695080 gives the
+/// model as its opacity: the corpse is not drawn) with the flag +0x1A4 clear, and `DecayCorpse(true)` runs whatever the step did
+/// before (its own once-only guard, +0x794); the corpse is gone as the step's destroy falls due.
 #[test]
-fn update_corpse_decay_turns_the_fade_off_at_the_end() {
+fn update_corpse_decay_ends_at_alpha_zero() {
     let (mut w, area) = world();
     let c = corpse(&mut w, area, vec![death_effect(true, false)]);
     run(&mut w, 1.0, 59);
@@ -110,7 +110,8 @@ fn update_corpse_decay_turns_the_fade_off_at_the_end() {
         "fading in its last 2 s"
     );
     run(&mut w, 0.5, 2);
-    assert!(w.get(c).is_none_or(|o| o.creature.decay.fade.is_none()));
+    assert!(w.get(c).is_none_or(|o| o.creature.decay.fade == Some(0.0)));
+    assert!(w.get(c).is_none_or(|_| paragon_core::corpse_fade(&w, c) == Some(0.0)));
     run(&mut w, 1.0, 1);
     assert!(w.get(c).is_none());
 }

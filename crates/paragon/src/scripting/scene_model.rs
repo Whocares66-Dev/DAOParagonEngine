@@ -89,7 +89,7 @@ pub(super) fn scene_model(
             continue;
         }
         // A corpse's own fade (death.rs's `fade_corpses`) has its materials, as the camera's near fade lets it.
-        if world.0.get(o).is_none_or(|c| c.creature.decay.fade.is_some()) {
+        if world.0.get(o).is_none() || paragon_core::corpse_fade(&world.0, o).is_some() {
             continue;
         }
         let alpha = paragon_core::draw_alpha(&world.0, o);

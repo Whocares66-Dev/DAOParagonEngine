@@ -168,9 +168,23 @@ impl Plugin for CutscenePlugin {
                     .chain()
                     .before(crate::conversation::dialogue::DialogueUpdate),
             )
-            // A release plays its clip inside `ReleaseLookAt` (0x007F2800): after the conversation's systems, whose releases
-            // (a participant removed, the end, an ambient line) are made there, so each plays in the frame it is made.
-            .add_systems(Update, settle.after(crate::conversation::dialogue::DialogueSystems))
+            // A release plays its clip inside `ReleaseLookAt` (0x007F2800), in the call that makes it, and
+            // `GameModeController::Update` (0x00641F90) makes them in three places: `SwitchMode` (the dialogue's `Leave` and
+            // `Enter`, 0x006910D0, 0x0068FE40) first, `World_Update`'s commands (a script's participant removed), then the
+            // mode's own update (`ShowLine`, an abort, the end: 0x0068DDD0). So the clips are played at the end of each of
+            // the three places, the first before the client pass.
+            .add_systems(
+                Update,
+                (
+                    settle
+                        .after(crate::conversation::dialogue::DialogueEntry)
+                        .before(crate::creature::update_gate::UpdateGateSet),
+                    settle
+                        .after(crate::scripting::world_pass::update_creatures)
+                        .before(load),
+                    settle.after(crate::conversation::dialogue::DialogueSystems),
+                ),
+            )
             .add_systems(
                 PostUpdate,
                 (
@@ -471,7 +485,7 @@ pub struct CutHidden;
 
 /// A creature a cutscene let go, its pause and its walker's facing to be given back (`settle`).
 #[derive(Component)]
-struct Released;
+pub(crate) struct Released;
 
 /// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800, core's `release_look_at`) has the creature play, in order:
 /// its current row applied again at once (`ReapplyCurrentAnimation` 0x00A5FDA0: the pause where the release made it current,
@@ -2965,7 +2979,7 @@ fn advance(
 /// (`AnimBase::ReapplyCurrentAnimation` 0x00A5FDA0: `SetCurrentAnimation(0, 1.0, 2.5, …)` then the row at -1.0, the weight set
 /// at once; looping, its last argument 1), then the row `ReplayEffectAnimation` (0x006964D0) asks, at once (-1.0).
 #[allow(clippy::type_complexity)]
-fn settle(
+pub(crate) fn settle(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,

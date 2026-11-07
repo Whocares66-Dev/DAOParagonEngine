@@ -161,6 +161,20 @@ impl RoomVisibility {
         }
     }
 
+    /// The darkness of the room an object stands in, as the client update asks it of the object's room (`CCObject` +0x41C,
+    /// `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C, [`paragon_core::refresh_shown_in_room`]); none for
+    /// an object with no room. The exe's room of a place is `CCArea::RoomAt` (0x0067B3A0), the layout's `IAreaLayout::RoomAt`
+    /// (0x005D1E00): a physics-scene ray (mask 0x20) from above the place, the first hit that carries a room, else the layout's
+    /// fallback (its vtable slot 0x44, open on #169). Rooms are hidden here only while `engaged`: an area that is not (outdoors,
+    /// or no party in a room) has its objects in view, and each has a room at darkness 0 there.
+    pub fn darkness_of_room(&self, room: Option<i32>) -> Option<f32> {
+        if self.engaged {
+            room.map(|r| self.dark_of(r))
+        } else {
+            Some(0.0)
+        }
+    }
+
     fn target(&self, room: i32) -> f32 {
         dark_target(self.state.get(&room).copied())
     }
@@ -210,7 +224,7 @@ fn suspend(vis: &mut RoomVisibility) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn update_rooms(
+pub(crate) fn update_rooms(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     level: Option<Res<LevelName>>,

@@ -344,9 +344,7 @@ pub(crate) fn carry_out(
             continue;
         }
         // S5: an attack under way goes on.
-        if let Some(state) = performer.attack.as_mut() {
-            // The approach's countdown (`TickApproachTimer` 0x006A2D10, in the statue block of the creature's update).
-            state.approach.tick_in_update(&world.0, object.0, update_ms);
+        if performer.attack.is_some() {
             let mut attack = Attacking {
                 ground: ground.as_deref(),
                 now,

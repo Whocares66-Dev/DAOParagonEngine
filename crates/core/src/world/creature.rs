@@ -976,15 +976,45 @@ pub(crate) fn raises_item_removed(world: &crate::world::World, holder: u32) -> b
     !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature) || crate::party::in_party(world, holder)
 }
 
-/// `CCCreature::GetShownInRoom` (0x006A0E70, vtable +0x138): whether the creature is drawn and selectable. The object's room flag
-/// (`CCObject::GetShownInRoom`, +0x23C: its room is lit and in view, which the host knows) and, besides, either it is in
-/// the party (+0x4F8) or its stealth word (+0x7F0) is 0: a stealthed creature outside the party is not shown even in a room
-/// in view.
-pub fn shown_in_room(world: &crate::world::World, creature: u32, room_shows: bool) -> bool {
-    room_shows
-        && world.get(creature).is_some_and(|o| {
-            crate::party::in_party(world, creature) || o.state.get("stealth").copied().unwrap_or(0) == 0
-        })
+/// `CCCreature::GetShownInRoom` (0x006A0E70, vtable +0x138; `GETISVISIBLE` and the safe-location discs ask it): the object's room
+/// flag (`CCObject::GetShownInRoom`, +0x23C, [`refresh_shown_in_room`]) and, besides, either it is in the party (+0x4F8) or its
+/// stealth word (+0x7F0) is 0: a stealthed creature outside the party is not shown even in a room in view.
+pub fn shown_in_room(world: &crate::world::World, creature: u32) -> bool {
+    world.get(creature).is_some_and(|o| {
+        o.shown_in_room
+            && (crate::party::in_party(world, creature) || o.state.get("stealth").copied().unwrap_or(0) == 0)
+    })
+}
+
+/// `CCCreature::SetShownInRoom` (0x006A0EA0, vtable +0x134): the flag (+0x23C) is written when it changes
+/// (`CCObject::SetShownInRoom` 0x0069B640, which applies it to the effect visuals' emit bit, `ApplyShownInRoomFlag` 0x0069A7A0),
+/// and a creature turned on stores the throttle's wake-up value (+0xD00, 0x00AE2E00 = -1.0). Answers whether it was turned on, for
+/// the host to wake the throttle ([`crate::creature_throttle::UpdateThrottle::wake`]).
+pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: bool) -> bool {
+    match world.get_mut(creature) {
+        Some(o) if o.shown_in_room != shown => {
+            o.shown_in_room = shown;
+            shown
+        }
+        _ => false,
+    }
+}
+
+/// The client update's own call of it (`CCCreature::RefreshIsInParty` 0x006BD4D0, 0x006BD591-0x006BD5D0, after the corpse decay):
+/// a creature whose +0x23D is set has the flag made again, on when it has a room (+0x41C, `CCObject::SetRoom` 0x00695D10) whose
+/// darkness (`CRoom::GetDarknessLevel` 0x005D33E0, the room's vtable +0x6C) is below 0.7 (0x00B58750,
+/// [`room_rules::DARK_SEEN_BEFORE`]): a room in view, or one fading in. A room seen before is dimmed to exactly 0.7 and so is not,
+/// and one never seen is at 1.0: what stands in them is not shown. `darkness` is the room's now, none for a creature with no room.
+/// Answers whether it was turned on (see [`set_shown_in_room`]).
+pub fn refresh_shown_in_room(world: &mut crate::world::World, creature: u32, darkness: Option<f32>) -> bool {
+    if !world.get(creature).is_some_and(|o| o.shown_automatic) {
+        return false;
+    }
+    set_shown_in_room(
+        world,
+        creature,
+        darkness.is_some_and(|d| d < crate::room_rules::DARK_SEEN_BEFORE),
+    )
 }
 
 /// `CCCreature::IsWithinCameraRange` (0x006A3E80): the object's own test (`CCObject::IsWithinCameraRange`, the camera's, which the
@@ -1326,14 +1356,14 @@ mod tests {
         // A stealthed creature is hidden unless it is in the party, in a room in view.
         w.get_mut(other).unwrap().state.insert("stealth", 1);
         w.get_mut(hero).unwrap().state.insert("stealth", 1);
-        assert!(!super::shown_in_room(&w, other, true));
-        assert!(super::shown_in_room(&w, hero, true));
+        super::set_shown_in_room(&mut w, other, true);
+        super::set_shown_in_room(&mut w, hero, true);
+        assert!(!super::shown_in_room(&w, other));
+        assert!(super::shown_in_room(&w, hero));
         w.get_mut(other).unwrap().state.insert("stealth", 0);
-        assert!(super::shown_in_room(&w, other, true));
-        assert!(
-            !super::shown_in_room(&w, other, false),
-            "a room out of view hides anyone"
-        );
+        assert!(super::shown_in_room(&w, other));
+        super::set_shown_in_room(&mut w, other, false);
+        assert!(!super::shown_in_room(&w, other), "a room out of view hides anyone");
         // Within the camera's range only once the party has seen it.
         assert!(!super::within_camera_range(&w, other, true));
         w.get_mut(other).unwrap().creature.seen_by_party = true;

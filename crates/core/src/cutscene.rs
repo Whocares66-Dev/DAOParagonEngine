@@ -526,11 +526,18 @@ pub fn cross_twenty(
 /// The dialogue mode's box in xy that walkers are kept out of (`GameModeDialog` +0x2D0..+0x2E4, tested by `IsPointInBounds`
 /// 0x0068CCF0; a label of the database says it is the no-cut participants' box or the cutscene's stage bounds, INFERRED, #169,
 /// for the first), and the creatures it has held (`AddKeptCreature` 0x0068F820, the mode's vector at +0x2F0).
+///
+/// The kept walkers are a set, never cleared, as the mode is: `GameModeDialog` is made once (`GameModeController::Initialize`
+/// 0x00641A1B, the one caller of its constructor 0x00690E70) and its vector is touched only by `AddKeptCreature` and the destructor, so
+/// every leave answers every walker ever kept, in this session. That is observable: the leave writes 0 into the timer of the walker's
+/// movement record whatever has made it wait since, so a walker kept in an early conversation and blocked by something else later has
+/// that wait cut short by a later conversation's end. What is not observable is the vector's duplicates (a walker held again after
+/// its state left 4) and its order (each walker's write is its own), so a set keeps one of each, in id order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KeepOut {
     pub min: [f32; 2],
     pub max: [f32; 2],
-    pub kept: Vec<u32>,
+    pub kept: std::collections::BTreeSet<u32>,
 }
 
 /// What the walker's movement record is set to when it is held: state 4 with a timer of `i32::MAX` (0x7FFFFFFF).
@@ -559,11 +566,11 @@ impl KeepOut {
     /// ([`crate::in_way::Blocked::release`]; the leave's loop over +0x2F4 does this to each one that still exists). The vector is
     /// the mode's own, and only its constructors, `AddKeptCreature` (0x0068F820) and the destructor's tidy touch it (every
     /// `GameModeDialog` function read for +0x2F0): every leave answers every walker ever kept, and a wait begun since for another
-    /// reason has its timer set to 0 too.
+    /// reason has its timer set to 0 too (see [`KeepOut`] for why the set is kept whole).
     pub fn leave(&mut self) -> Vec<u32> {
         self.min = [0.0; 2];
         self.max = [0.0; 2];
-        self.kept.clone()
+        self.kept.iter().copied().collect()
     }
 
     /// `IsPointInBounds` (0x0068CCF0): strictly inside the box in xy.
@@ -592,7 +599,7 @@ impl KeepOut {
         if self.contains(at) || !self.contains(ahead) {
             return false;
         }
-        self.kept.push(id);
+        self.kept.insert(id);
         true
     }
 }
@@ -1065,7 +1072,7 @@ mod tests {
         let mut keep = KeepOut {
             min: [0.0, 0.0],
             max: [10.0, 10.0],
-            kept: vec![],
+            kept: Default::default(),
         };
         let toward = [1.0, 0.0];
         assert!(
@@ -1085,7 +1092,7 @@ mod tests {
             "already inside"
         );
         assert!(keep.keep_walker_out(true, Some(0), 7, [-1.5, 5.0], toward, 1.0));
-        assert_eq!(keep.kept, [7]);
+        assert_eq!(keep.kept, [7].into());
         let (min, max) = stage_bounds(&[[0.0, 0.0, 0.0], [4.0, 2.0, 1.0]], [10.0, 0.0, 0.0], Quat::IDENTITY).unwrap();
         assert_eq!((min, max), ([9.0, -1.0, -1.0], [15.0, 3.0, 2.0]));
         assert_eq!(stage_bounds(&[], [0.0; 3], Quat::IDENTITY), None);

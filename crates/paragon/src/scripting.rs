@@ -465,6 +465,7 @@ impl Plugin for ScriptPlugin {
             .add_schedule(world_pass::schedule(world_pass::CreatureStatue))
             .add_schedule(world_pass::schedule(world_pass::CreatureStep))
             .add_systems(world_pass::CreatureTwitch, idle_twitch)
+            .add_systems(world_pass::CreatureStatue, abilities::tick_approach)
             .add_systems(
                 world_pass::CreatureStep,
                 (

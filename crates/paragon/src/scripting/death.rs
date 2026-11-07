@@ -38,7 +38,11 @@ pub(super) fn fade_corpses(
     mut standard: ResMut<Assets<StandardMaterial>>,
 ) {
     for (entity, object) in &creatures {
-        let Some(alpha) = world.0.get(object.0).and_then(|o| o.creature.decay.fade) else {
+        // `ApplyFade` (0x00695080) gives the model the fade (`SetFade`'s alpha: 0 at the end, with its flag clear,
+        // 0x006BC670) times the alpha scale of the object's alpha effects (+0x198).
+        let Some(alpha) = paragon_core::corpse_fade(&world.0, object.0)
+            .map(|f| f * world.0.get(object.0).map_or(1.0, |o| o.fade_scale))
+        else {
             continue;
         };
         for part in children.iter_descendants(entity) {

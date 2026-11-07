@@ -254,6 +254,13 @@ pub struct Object {
     /// The alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94): 1.0 until one applies (inferred:
     /// the constructor is unread, and an alpha effect's removal restores 1.0).
     pub fade_scale: f32,
+    /// `CCObject` +0x23C, the object's shown-in-room flag (`SetShownInRoom` 0x0069B640, read by `GetShownInRoom` 0x006951C0 and
+    /// `GETISVISIBLE`): the constructor's 0 (0x006998B3) until a creature's client update sets it from its room
+    /// ([`crate::refresh_shown_in_room`]).
+    pub shown_in_room: bool,
+    /// `CCObject` +0x23D: whether the client update keeps +0x23C from the room (the constructor's 1; a cut's suspension clears it
+    /// for the party and the release sets it again, `CCArea::SuspendForCutscene` 0x0067C980, `ResumeAfterCutscene` 0x0067CAD0).
+    pub shown_automatic: bool,
     /// A creature's sub-action progress (`CCCreature` +0xB64, made on first use by `GetOrCreateSubActionProgress` 0x006AB440; a
     /// zeroed record is the same as none): the bar the action-bar floaty shows ([`crate::cast::SubActionProgress`]).
     pub progress: crate::cast::SubActionProgress,
@@ -929,6 +936,8 @@ impl World {
                 roam_radius: 0.0,
                 gore: 0.0,
                 fade_scale: 1.0,
+                shown_in_room: false,
+                shown_automatic: true,
                 progress: Default::default(),
                 interaction_radius: 0.0,
                 abilities: Default::default(),

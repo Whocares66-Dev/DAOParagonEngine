@@ -1945,9 +1945,7 @@ fn a_later_leave_answers_the_walkers_of_an_earlier_conversation() {
     for _ in 0..2 {
         world.set_game_mode(GameMode::Dialog, true);
         world.keep_out.around([0.0; 3], [1.0; 3]);
-        if world.keep_out.kept.is_empty() {
-            world.keep_out.kept.push(9);
-        }
+        world.keep_out.kept.insert(9);
         world.leave_dialogue();
         assert_eq!(world.take_released_walkers(), [9]);
     }

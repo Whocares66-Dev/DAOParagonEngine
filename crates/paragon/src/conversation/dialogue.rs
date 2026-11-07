@@ -953,7 +953,8 @@ impl Plugin for DialoguePlugin {
                     .in_set(DialogueSystems)
                     .in_set(DialogueUpdate)
                     .after(DialogueEntry)
-                    .after(crate::scripting::run_scripts),
+                    .after(crate::scripting::run_scripts)
+                    .after(crate::scripting::world_pass::update_creatures),
             );
     }
 }
@@ -3021,8 +3022,14 @@ mod tests {
             crate::conversation::cutscene::CutscenePlugin,
             crate::creature::root_motion::RootMotionPlugin,
         ))
-        // (`ScriptPlugin` holds more systems than this concerns; `run_scripts` is the one the edges name.)
-        .add_systems(Update, crate::scripting::run_scripts);
+        // (`ScriptPlugin` holds more systems than this concerns; `run_scripts` and `update_creatures` are the ones the edges name.)
+        .add_systems(
+            Update,
+            (
+                crate::scripting::run_scripts,
+                crate::scripting::world_pass::update_creatures.after(crate::scripting::run_scripts),
+            ),
+        );
         let mut schedules = app.world_mut().remove_resource::<Schedules>().unwrap();
         let schedule = schedules.get_mut(Update).unwrap();
         if let Err(e) = schedule.initialize(app.world_mut()) {
@@ -3043,6 +3050,21 @@ mod tests {
         assert!(at(id_of(start)) < at(id_of(crate::creature::update_gate::gate)));
         assert!(at(id_of(entry_acts)) < at(id_of(crate::scripting::run_scripts)));
         assert!(at(id_of(crate::scripting::run_scripts)) < at(id_of(choose)));
+        // `World_Update` (the creatures' updates) precedes the mode's update.
+        assert!(at(id_of(crate::scripting::world_pass::update_creatures)) < at(id_of(choose)));
+        // A release's clip is played after each of the three places that make one.
+        let settles: Vec<usize> = order
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t == id_of(crate::conversation::cutscene::settle))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(settles.len(), 3);
+        assert!(at(id_of(entry_acts)) < settles[0] && settles[0] < at(id_of(crate::creature::update_gate::gate)));
+        assert!(
+            at(id_of(crate::scripting::world_pass::update_creatures)) < settles[1] && settles[1] < at(id_of(choose))
+        );
+        assert!(at(id_of(choose)) < settles[2]);
         assert!(at(id_of(crate::conversation::cutscene::hold_replies)) < at(id_of(choose)));
     }
 }

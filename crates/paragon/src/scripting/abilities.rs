@@ -111,6 +111,33 @@ const PROJECTILE_RADIUS: f32 = 0.12;
 /// m2da_base's Projectiles, prj_base.
 const PROJECTILES: i32 = 1006;
 
+/// The approach's countdown of the creature whose turn it is (`CCCreature::TickApproachTimer` 0x006A2D10), run in the host's part of
+/// its statue block ([`super::world_pass::CreatureStatue`]): its one caller is the statue block of `CCCreature::Update` (0x006BE7F5, after
+/// the threat table), so it ticks by the update's own milliseconds every turn the block is reached, whatever the command is doing, and
+/// an approach armed in the turn's command step first ticks in the next turn's. The countdown is the creature's (+0xCEC); here it is
+/// kept in the state of the command that armed it, an attack's or an ability's.
+pub(super) fn tick_approach(
+    time: Res<Time>,
+    world: Res<ScriptWorld>,
+    pass: Res<super::world_pass::PassCreature>,
+    mut creatures: Query<(&ScriptObject, Option<&mut Performer>, Option<&mut Casting>)>,
+) {
+    let mut turn = creatures.iter_many_mut(&pass.entities);
+    while let Some(Ok((object, performer, casting))) = turn.fetch_next() {
+        let update_ms = world
+            .0
+            .update_ms(object.0, time.delta_secs() * paragon_core::ai_slice::MS_PER_SECOND);
+        if let Some(mut casting) = casting {
+            casting.approach.tick_in_update(&world.0, object.0, update_ms);
+        }
+        if let Some(mut performer) = performer
+            && let Some(attack) = performer.attack.as_mut()
+        {
+            attack.approach.tick_in_update(&world.0, object.0, update_ms);
+        }
+    }
+}
+
 /// A creature's use-ability command under way.
 #[derive(Component, Clone, Copy)]
 pub struct Casting {
@@ -1740,10 +1767,6 @@ pub(super) fn use_abilities(
                 state
             }
         };
-        // The approach's countdown (`TickApproachTimer` 0x006A2D10, in the statue block of the creature's update).
-        let mut state = state;
-        let update_ms = abilities.world.0.update_ms(object, abilities.ms);
-        state.approach.tick_in_update(&abilities.world.0, object, update_ms);
         let mut body = Caster {
             at,
             tree: tree.copied(),

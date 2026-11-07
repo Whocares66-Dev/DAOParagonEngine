@@ -46,7 +46,12 @@ pub struct UpdateGatePlugin;
 
 impl Plugin for UpdateGatePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, gate.in_set(UpdateGateSet));
+        // The client pass reads the rooms' darkness before the area's update of them (`ClientAIMaster::Update` precedes
+        // `World_Update`, whose area update runs `RoomsSeen`, 0x0068AF30).
+        app.add_systems(
+            Update,
+            gate.in_set(UpdateGateSet).before(crate::world::rooms::update_rooms),
+        );
     }
 }
 
@@ -92,6 +97,8 @@ pub(crate) fn gate(
     figures: Query<&ModelLods>,
     views: Query<&ViewVisibility>,
     children: Query<&Children>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    rooms: Option<Res<crate::world::rooms::RoomVisibility>>,
 ) {
     let held = world.0.world_held();
     let dt = time.delta_secs();
@@ -134,6 +141,15 @@ pub(crate) fn gate(
             gate.throttle.gate(dt, is_flagged, party.contains(&object.0), lod)
         };
         pass.push((object.0, gate.dt));
+        // The update that runs (slot 0x160 past the throttle) makes the shown-in-room flag again from the creature's room
+        // (0x006BD591-0x006BD5D0); turned on, it stores the throttle's wake-up value (`CCCreature::SetShownInRoom` 0x006A0EA0).
+        if gate.dt.is_some() && !held {
+            let room = ground.as_deref().and_then(|g| g.room_of(&world.0, object.0));
+            let darkness = rooms.as_deref().map_or(Some(0.0), |r| r.darkness_of_room(room));
+            if paragon_core::refresh_shown_in_room(&mut world.0, object.0, darkness) {
+                gate.wake();
+            }
+        }
     }
     world.0.slice.set_flagged(flags);
     world.0.slice.set_client_pass(pass);
