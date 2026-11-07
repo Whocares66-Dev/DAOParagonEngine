@@ -2389,6 +2389,54 @@ mod tests {
         assert!(area.triggers[0].placed.saved.is_some());
     }
 
+    /// A saved area's creatures are the save's, keyed as the exe keys them (#438): a save made at importance 1, loaded at
+    /// the default graphics detail, keeps its detail creatures (`CCArea::ReadCreatureList` 0x00683820), and one saved
+    /// without a tag takes its TemplateResRef (`CCObject::LoadFromStruct` 0x00698ED0 at 0x00699377), never the tag of
+    /// the file's creature of that template.
+    #[test]
+    fn a_saved_areas_creatures_are_the_saves_tagged_by_their_template() {
+        let mut area = Area {
+            creatures: vec![placed_of(
+                "pre200cr_wolf".into(),
+                "pre200cr_wolf_t11".into(),
+                [0.0; 3],
+                [0.0, 0.0, 0.0, 1.0],
+                true,
+                SavedObject::Waypoint(SavedWaypoint::default()),
+            )],
+            ..Area::default()
+        };
+        area.creatures[0].saved = None;
+        let saved_creature = |template: &str, importance| SavedCreature {
+            template: template.into(),
+            importance,
+            ..Default::default()
+        };
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            min_creature_importance: Some(1),
+            creatures: vec![
+                saved_creature("pre200cr_wolf", 0),
+                saved_creature("pre200cr_squirrel", 1),
+            ],
+            ..Default::default()
+        };
+        // GraphicsDetailLevel's default, the 3 `CClientOptions::CClientOptions` (0x005E7DD0) stores at 0x005EBE00.
+        overlay_area(&mut area, &saved, 3);
+        let kept: Vec<(&str, &str)> = area
+            .creatures
+            .iter()
+            .map(|c| (c.tag.as_str(), c.template.as_str()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("pre200cr_wolf", "pre200cr_wolf"),
+                ("pre200cr_squirrel", "pre200cr_squirrel")
+            ]
+        );
+    }
+
     /// The waypoints are the save's, where it left them (`CCArea::ReadWaypointList` 0x0067DE40: the save's branch past
     /// 0x0067DE9C and 0x0067DEC7 `JZ 0x0067df9a`, ending 0x0067DF95 `JMP 0x0067e0aa`): one the save lacks is gone, one it
     /// moved is where it moved it.
