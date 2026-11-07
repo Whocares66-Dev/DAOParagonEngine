@@ -199,9 +199,22 @@ impl EffectData {
             .ints
             .get(2)
             .copied()
-            .filter(|&row| shows && row > 0 && !self.invalid && !self.visual_stopped)
+            .filter(|&row| shows && row > 0 && !self.invalid && !self.visual_stopped && !self.held())
+    }
+
+    /// Whether its visual is held (its engine int 5 is 1, [`HELD`]): made, not yet started. The visual's maker
+    /// (`EffectsManager::StartEffectVisual` 0x0079FC10) passes engine int 5 to the visual's creation as its held argument
+    /// (`CGameEffect::GetVisualParams` 0x0079F540), so an effect with it set shows nothing until started. A use's conjure
+    /// effect is held from the use's start until its conjure begins ([`add_conjure_effect`], [`start_held_visual_effect`]).
+    pub fn held(&self) -> bool {
+        self.engine.ints.get(HELD).copied() == Some(1)
     }
 }
+
+/// The index of the engine arguments' flag and integer that hold an effect's visual (+0x54's flag 5 and int 5, both set
+/// to 1 by `Commands::UseAbilityStart` 0x00743F50 at 0x00744775 and 0x00744780; the int cleared by the start,
+/// `StartHeldVisualCallback` 0x0079F3B0).
+pub const HELD: usize = 5;
 
 /// The effect events being run at once, kept on the world because each runs in its own nested
 /// `Functions` (and through `HandleEvent`, which hands a copy of the event on to rules_core), so
@@ -268,6 +281,42 @@ pub fn apply_visual_effect(
         ..EffectData::default()
     };
     functions.apply_effect(target, e);
+}
+
+/// A use's conjure effect as its builder adds it (`Commands::UseAbilityStart` 0x00743F50, 0x007446DA..0x0074479A): for
+/// a `ConjureVFX` above 0, a new visual effect (`CGameEffect(4)` 0x00A652A0, taking the next effect id) of duration type 2
+/// and `duration_ms` (the conjure's ms over its speed, truncated: [`crate::combat::ability::conjure_effect_ms`]; the
+/// effect's +0x2C is milliseconds, `CGameEffect::AddElapsed` 0x0079F2A0), its creator the caster (0x0079F410), its ability,
+/// its int 0 the row, and its visual held (flag and int [`HELD`] of its engine arguments 1); added to the caster's effects
+/// at once (`SEffectsHolder::AddEffect`, the call at 0x0074479A), so the scripts see it from the command's start, before
+/// the approach and COMMAND_PENDING. Answers its id, which the use's sub-action 50 keeps as its int 3, 0 for none.
+pub fn add_conjure_effect(f: &mut Functions<'_>, caster: u32, row: i32, ability: i32, duration_ms: i32) -> i32 {
+    if row <= 0 {
+        return 0;
+    }
+    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, caster);
+    e.duration_type = DURATION_TEMPORARY;
+    e.duration = duration_ms as f32 / crate::ai_slice::MS_PER_SECOND;
+    e.ability = ability;
+    e.ints = vec![row];
+    put(&mut e.marks, HELD, 0, 1);
+    put(&mut e.engine.ints, HELD, 0, 1);
+    let id = e.id;
+    f.apply_effect(caster, e);
+    id
+}
+
+/// `SEffectsHolder::StartHeldVisualEffect(id)` (0x0079FD00), as the conjure's first run calls it with the use's int 3
+/// (`CSSubActionHandler::Conjure` 0x007A66A0, 0x007A671B: not for 0): the holder's effect of that id whose engine int 2
+/// (its visual's row) is set and whose int [`HELD`] is 1 has its visual started and the int cleared
+/// (`StartHeldVisualCallback` 0x0079F3B0); nothing else changes and nothing is removed.
+pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
+    let Some(o) = world.get_mut(holder) else { return };
+    for e in o.effects.iter_mut().filter(|e| e.id == id) {
+        if e.engine.ints.get(2).copied().unwrap_or(0) != 0 && e.held() {
+            e.engine.ints[HELD] = 0;
+        }
+    }
 }
 
 /// Takes off an object's visual effects of a row and ability: a use's end takes its conjure

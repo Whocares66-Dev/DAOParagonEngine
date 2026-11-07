@@ -70,32 +70,26 @@ impl QuickSlot {
 
 /// Whether the slot `slot` of `o`'s current bar may be used now, as the quickbar's refresh asks it (0x0071D1B0 for one
 /// record, stepped round-robin by 0x0071D4A0; DAOLib dev/GUI.md, "Which slots are usable"): `CanUseAbility` for the
-/// slot's ability with the slot's own item, by its object id only ([`crate::combat::ability::can_use_ability`], whose order is
-/// the exe's). Err is the reason the record keeps at +0x64 (a talk-table id; none for a refusal without text, such as a
-/// cooldown); an empty slot, or a creature without bars, answers Err(None). `conjuring` is the ability the creature's use
-/// is conjuring (the host's).
+/// slot's ability with the slot's own tag (the record's +4, pushed as the tag by 0x0071D1B0;
+/// [`crate::combat::ability::can_use_ability`], whose order is the exe's). Err is the reason the record keeps at +0x64 (a
+/// talk-table id; none where nothing was written, such as a cooldown with no stray reason of the conditions); an empty
+/// slot, or a creature without bars, answers Err(None). A usable slot's record keeps a stray reason too, which nothing
+/// shows for a usable slot, so Ok carries none. `conjuring` is the ability the creature's use is conjuring (the host's).
 pub fn quickslot_usable(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
+    f: &mut crate::vm::functions::Functions<'_>,
     o: u32,
     slot: i32,
     conjuring: Option<i32>,
 ) -> Result<(), Option<i32>> {
-    let bar = world.interface.quickbars.get(&o).ok_or(None)?;
+    let bar = f.world.interface.quickbars.get(&o).ok_or(None)?;
     let s = bar.slots.get(&(bar.current, slot)).ok_or(None)?;
     if s.ability == 0 {
         return Err(None);
     }
-    crate::combat::ability::can_use_ability(
-        world,
-        data,
-        o,
-        s.ability,
-        crate::combat::ability::ItemFrom::Slot(s.item),
-        conjuring,
-    )
-    .map(|_| ())
-    .map_err(|r| r.reason)
+    let (ability, tag) = (s.ability, s.tag.clone());
+    crate::combat::ability::can_use_ability(f, o, ability, &tag, conjuring)
+        .map(|_| ())
+        .map_err(|r| r.reason)
 }
 
 /// Whether a creature has the party's per-member data (`CCCreatureStats`+0x1B4: its quickbars, and what IsAbilityAvailable

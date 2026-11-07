@@ -1172,7 +1172,7 @@ fn rank_strength_permanent_death_and_the_cast_record() {
             ..CastRecord::RESET
         }
     );
-    crate::combat::ability::cast_impact(&mut w, c, 10500, c, OBJECT_INVALID, [0.0; 3], &[]);
+    crate::combat::ability::cast_impact(&mut Functions::new(&mut w), c, 10500, c, OBJECT_INVALID, [0.0; 3], &[]);
     let (_, q) = w.next_due_to().unwrap();
     assert_eq!(q.event.ints, [10500, 3, 0, 0]);
 }

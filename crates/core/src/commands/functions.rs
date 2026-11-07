@@ -25,6 +25,29 @@ fn resource_name(name: &str) -> bool {
 }
 
 impl Functions<'_> {
+    /// An object's location set (the script's SetLocation, and `CCCreature::SetLocation` 0x006B6BC0 through slot 0xF8): its
+    /// area changed only to an area (a location whose area is not one still places the object, in the area it is in), its
+    /// position set, and its facing where one is given (`CCObject::SetLocation` 0x00696F90 sets the position alone; the
+    /// script's command sets the facing too). A creature changing area is added to the new one (0x006B6BC0), which carries
+    /// the areas of effect attached to it; one set where it stands is not (aoe.rs `carry_attached`).
+    pub fn set_location(&mut self, object: u32, area: u32, position: [f32; 3], facing: Option<f32>) {
+        let to_area = self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
+        let changed = to_area && self.world.get(object).is_some_and(|o| o.area != area);
+        if let Some(o) = self.world.get_mut(object) {
+            if to_area {
+                o.area = area;
+            }
+            o.position = position;
+            if let Some(facing) = facing {
+                o.facing = facing;
+            }
+        }
+        self.world.place(object);
+        if changed {
+            self.carry_attached(object);
+        }
+    }
+
     pub(crate) fn keep_location(&mut self, l: Location) -> Value {
         let id = self.world.keep(EngineData::Location(l));
         Value::Engine(Engine { kind: LOCATION, id })
@@ -177,20 +200,7 @@ impl Functions<'_> {
                 // dev/LOAD_EVENTS.md "SPAWN at the first entry").
                 let object = m.pop_object()?;
                 let l = self.pop_location(m)?;
-                let to_area = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
-                let changed = to_area && self.world.get(object).is_some_and(|o| o.area != l.area);
-                if let Some(o) = self.world.get_mut(object) {
-                    if to_area {
-                        o.area = l.area;
-                    }
-                    (o.position, o.facing) = (l.position, l.facing);
-                }
-                self.world.place(object);
-                // A creature changing area is added to the new one (0x006B6BC0), which carries the areas of effect
-                // attached to it; one set where it stands is not (aoe.rs `carry_attached`).
-                if changed {
-                    self.carry_attached(object);
-                }
+                self.set_location(object, l.area, l.position, Some(l.facing));
             }
             // GetPositionFromLocation 0x0065B4D0: handler (DAOLib dev/script_commands)
             459 => {

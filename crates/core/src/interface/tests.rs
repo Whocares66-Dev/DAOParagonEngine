@@ -369,7 +369,12 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
             numbered: true,
         }
     );
-    assert_eq!(quickslot_usable(&world, Some(&PotionRow), hero, 7, None), Ok(()));
+    let usable = |w: &mut World, slot: i32| {
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.data = Some(&PotionRow);
+        quickslot_usable(&mut f, hero, slot, None)
+    };
+    assert_eq!(usable(&mut world, 7), Ok(()));
     world.destroy(item);
     let bar = &world.interface.quickbars[&hero];
     assert_eq!(
@@ -378,21 +383,13 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         "the id stays"
     );
     assert_eq!(bar.slots[&(0, 7)].tag, "GEN_IM_POTION", "the copies stay");
-    assert_eq!(
-        quickslot_usable(&world, Some(&PotionRow), hero, 7, None),
-        Err(Some(crate::combat::ability::REASON_NO_ITEM))
-    );
+    // The item gone, its instance with it: no source of the ability for the slot's tag (`HasAbilitySource` 0x0071C0A0).
+    assert_eq!(usable(&mut world, 7), Err(Some(crate::combat::ability::REASON_NO_ITEM)));
+    // Another of the tag in the pack gives the pool its instance again; the slot is asked by its tag (the record's, pushed
+    // by 0x0071D1B0), not its item id, so it is usable.
     potion(&mut world);
-    assert_eq!(
-        quickslot_usable(&world, Some(&PotionRow), hero, 7, None),
-        Err(Some(crate::combat::ability::REASON_NO_ITEM)),
-        "resolved by id only"
-    );
-    assert_eq!(
-        quickslot_usable(&world, Some(&PotionRow), hero, 8, None),
-        Err(None),
-        "an empty slot"
-    );
+    assert_eq!(usable(&mut world, 7), Ok(()));
+    assert_eq!(usable(&mut world, 8), Err(None), "an empty slot");
     set_quickslot(&mut world, Some(&PotionRow), hero, 7, 0, "");
     let bar = &world.interface.quickbars[&hero];
     assert!(!bar.slots.contains_key(&(0, 7)));

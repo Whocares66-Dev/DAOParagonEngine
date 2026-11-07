@@ -75,14 +75,16 @@ mod vm;
 mod world;
 pub mod world_update;
 
+pub use ai_slice::MS_PER_SECOND;
 pub use chanters::{ChanterBoard, ChanterEntry};
 pub use combat::abilities::{Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY};
 pub use combat::ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, CURRENT_CLASS,
-    DISABLED, Flight, ITEM_TYPE, ItemFrom, MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED,
-    REASON_NO_ITEM, REASON_NO_MANA, REASON_NO_STAMINA, RESULT_SUCCESS, Refusal, ability_pending, ability_stance,
-    animation_impact, can_use_ability, cast_impact, cast_impact_with, cast_start, check_use_why, conjure_seconds,
-    effect_shown, item_for_use, launch_record, projectile_launched, reset_cast_record, target_valid, usable, use_item,
+    DISABLED, Flight, ITEM_TYPE, MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM,
+    REASON_NO_MANA, REASON_NO_STAMINA, RESULT_SUCCESS, Refusal, UseMoves, ability_pending, ability_stance,
+    animation_impact, can_use_ability, cast_impact, cast_impact_with, cast_start, check_use_why, conjure_disabled,
+    conjure_effect_ms, conjure_first_run, conjure_seconds, conjure_speed, disabled_mask, effect_shown, item_for_use,
+    launch_record, projectile_launched, reset_cast_record, target_valid, usable, use_item, use_moves, use_target,
     uses_mana,
 };
 pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_area_of_effect};
@@ -160,8 +162,10 @@ pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_ef
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EngineArguments,
-    FLAG_DISABLE_COMBAT, TYPE_VISUAL_EFFECT, age_effects, apply_visual_effect, common_effect_flags, effect_counter,
-    effects_flags, hold_inactive_effects, remove_visual_effects, restore_effect_counter,
+    FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,
+    FLAG_DISABLE_TALENTS, HELD, TYPE_VISUAL_EFFECT, add_conjure_effect, age_effects, apply_visual_effect,
+    common_effect_flags, effect_counter, effects_flags, hold_inactive_effects, remove_visual_effects,
+    restore_effect_counter, start_held_visual_effect,
 };
 pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};
@@ -215,7 +219,7 @@ pub use party::follow::{
     issue_move, jump_spot, move_click, party_after_conversation, party_follow, replan, should_move, slot_of,
     slot_offset, would_be, would_be_location,
 };
-pub use party::item_abilities::rebuild_after_load as rebuild_item_abilities;
+pub use party::item_abilities::{ItemInstance, has_ability_source, rebuild_after_load as rebuild_item_abilities};
 pub use party::names::{
     BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, PartyNames, background_defaults_index, set_hero as set_party_hero,
 };

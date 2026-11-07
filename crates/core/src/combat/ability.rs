@@ -125,14 +125,15 @@ impl AbilityRow {
     }
 }
 
-/// The conjure's seconds (the step's int 4; the builder 0x00743F50, the function that calls `CCObject::AddSubAction`
-/// (0x0073D4D0) for sub-action 50 and the approaches: read again in Ghidra 2026-10-22, its arithmetic is as DAOLib
-/// dev/ABILITIES.md, "Conjure time arithmetic", gives it). The whole of it is inside "ConjureAnim is not 0".
-/// With loops > 0 and a conjure clip that loops (0x00695390) it is `loops` of the loop clip's length (0x005CA6B0 names
-/// the clip, 0x00694E50 measures it) plus the start clip's, else 0 (IMUL then ADD, 0x0074465B). A command time T above
-/// 0, the command's own FLOAT 0 (`CDataArrays::GetFloat(0)`, 0x00744679), gives `start - (int)(T × −1000.0)` ms
-/// (the double at 0x00B0ECF8, converted by the truncating 0x008E34F0): the start clip's length plus T in whole
-/// milliseconds, the loops' result discarded. The loops formula applies only where T is 0. Times here are seconds.
+/// The conjure's seconds (the step's int 4; the builder `Commands::UseAbilityStart` 0x00743F50, read again 2026-11-07; DAOLib
+/// dev/ABILITIES.md, "Conjure time arithmetic"). The whole of it is inside "ConjureAnim is not 0" (0x007445D6). `looped` is
+/// the loop clip's length (0x005CA6B0 names the clip, 0x00694E50 measures it) where that clip loops on the caster
+/// (`CCObject::IsAnimationLooping` 0x00695390, 0x0074462A), none where it does not: then the loop's length is taken as 0 and
+/// the loops are not counted. With loops > 0 (0x00744659) it is `loops` of the loop clip's length plus the start clip's,
+/// else 0 (IMUL then ADD, 0x0074465B). A command time T above 0 (0x00744693), the command's own FLOAT 0
+/// (`CDataArrays::GetFloat(0)`, 0x00744679), gives `start - (int)(T × −1000.0)` ms (the double at 0x00B0ECF8, converted by
+/// the truncating 0x008E34F0): the start clip's length plus T in whole milliseconds, the loops' result discarded. Times
+/// here are seconds.
 pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time: f32) -> f32 {
     let start_ms = (start * 1000.0) as i32;
     let mut ms = match looped {
@@ -143,6 +144,100 @@ pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time
         ms = start_ms + (command_time as f64 * 1000.0) as i32;
     }
     ms as f32 / 1000.0
+}
+
+/// The conjure clip's speed, the step's float 0 (the builder 0x00743F50 at 0x007446AE..0x007446D1): 1, unless the start clip
+/// is longer than the conjure (0x007446BC), the loop clip has no length (`looped` none or 0: 0x007446C3) and the conjure is
+/// above 0 (0x007446C7), when it is the start clip's length over the conjure's, so the start clip is played within a command
+/// time shorter than it. `seconds` is [`conjure_seconds`].
+pub fn conjure_speed(start: f32, looped: Option<f32>, seconds: f32) -> f32 {
+    let (start_ms, ms) = (
+        (start * crate::ai_slice::MS_PER_SECOND) as i32,
+        (seconds * crate::ai_slice::MS_PER_SECOND).round() as i32,
+    );
+    let loop_ms = looped.map_or(0, |l| (l * crate::ai_slice::MS_PER_SECOND) as i32);
+    if start_ms > ms && loop_ms == 0 && ms > 0 {
+        start_ms as f32 / ms as f32
+    } else {
+        1.0
+    }
+}
+
+/// The milliseconds of the conjure's visual effect (0x00744709..0x0074473E): the conjure's ms over its speed, truncated (the
+/// control word's rounding set to 0xC00, chop, around the `FISTP`).
+pub fn conjure_effect_ms(seconds: f32, speed: f32) -> i32 {
+    let ms = (seconds * crate::ai_slice::MS_PER_SECOND).round() as i32;
+    (ms as f32 / speed) as i32
+}
+
+/// The sub-actions `Commands::UseAbilityStart` (0x00743F50) queues before the use's sub-action 50, by the caster's effects'
+/// flags as the builder reads them (`GetEffectsFlags`, the appearance's `DefaultEffectFlags` among them): none for a use on
+/// the caster itself (0x0074424A); else the approach (4, 14 or 15) unless bit 1 (`EFFECT_FLAG_DISABLE_MOVEMENT`) is set
+/// (`TEST AL, 1` at 0x0074425D), so a creature that may not move uses it from where it stands; and the turn to face (39 or
+/// 40) unless bit 2 is set (`TEST AL, 2` at 0x00744483), so one that may not turn uses it unturned. Read once, at the start:
+/// an effect taken or given later changes neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UseMoves {
+    pub approach: bool,
+    pub turn: bool,
+}
+
+pub fn use_moves(world: &World, data: Option<&dyn Data>, caster: u32, target: u32) -> UseMoves {
+    if target == caster {
+        return UseMoves {
+            approach: false,
+            turn: false,
+        };
+    }
+    let flags = crate::effects::effects_flags(world, data, caster);
+    UseMoves {
+        approach: flags & crate::combat::attack::FLAG_MOVEMENT_DISABLED == 0,
+        turn: flags & crate::combat::attack::FLAG_TURN_DISABLED == 0,
+    }
+}
+
+/// The target a use-ability command is carried out on (`Commands::UseAbilityStart` 0x00743F50 at 0x007441AC..0x007441D4): its
+/// object 0 while an object of that id exists (`GetObjectById` 0x005D5BE0, 0x007441B0); else, gone or never given,
+/// `OBJECT_INVALID`, a use on the ground at the command's vector 0, which the target test then judges by the ground bit.
+pub fn use_target(world: &World, target: u32) -> u32 {
+    if world.get(target).is_some() {
+        target
+    } else {
+        OBJECT_INVALID
+    }
+}
+
+/// Whether the conjure's run fails −8 (`CSSubActionHandler::Conjure` 0x007A66A0 at 0x007A66DA, on every run of the
+/// sub-action, the first and each after): the use's int 2, `4 << AbilityType` ([`disabled_mask`]), meets the caster's
+/// effects' flags now, so an effect that disables the caster after the use began ends it in its conjure.
+pub fn conjure_disabled(world: &World, data: Option<&dyn Data>, caster: u32, ability_type: i32) -> bool {
+    crate::effects::effects_flags(world, data, caster) & disabled_mask(ability_type) != 0
+}
+
+/// The conjure's first run (`CSSubActionHandler::Conjure` 0x007A66A0, its flag 0 not yet set: 0x007A66F5): Err(−8) where
+/// [`conjure_disabled`] (0x007A66DA, before anything else); with no `ConjureAnim` (the use's int 5, 0x007A6709) done with
+/// nothing started, Ok(false); else the use's held visual effect started where it has one (its int 3, 0x007A671B:
+/// [`crate::effects::start_held_visual_effect`]) and Ok(true): the caster's walk is to be dropped
+/// (`CCCreature::DropWalk`, the call at 0x007A6728: its path cleared and its movement state 0, the host's walker), so a
+/// caster still walking stops as its conjure begins.
+pub fn conjure_first_run(
+    world: &mut World,
+    data: Option<&dyn Data>,
+    caster: u32,
+    ability_type: i32,
+    conjure_anim: i32,
+    effect: i32,
+) -> Result<bool, i32> {
+    if conjure_disabled(world, data, caster, ability_type) {
+        return Err(DISABLED);
+    }
+    if conjure_anim == 0 {
+        return Ok(false);
+    }
+    if effect != 0 {
+        crate::effects::start_held_visual_effect(world, caster, effect);
+    }
+    Ok(true)
 }
 
 /// The frame the flight PREDICTIONS ([`Flight::seconds_to`], [`Flight::speed_at`]) step at, 60 Hz. The engine steps by its
@@ -250,17 +345,12 @@ impl Flight {
     }
 }
 
-/// The `EFFECT_FLAG_DISABLE_*` bit that stops abilities of a type (1 talent, 2 spell, 3 skill, 4 item): the command's
-/// mask is 4 << AbilityType (0x007447F8, ABILITIES.md "Sub-action 50").
-fn disabled_mask(ability_type: i32) -> i32 {
-    use crate::effects::{FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS, FLAG_DISABLE_TALENTS};
-    match ability_type {
-        1 => FLAG_DISABLE_TALENTS,
-        2 => FLAG_DISABLE_SPELLS,
-        3 => FLAG_DISABLE_SKILLS,
-        4 => FLAG_DISABLE_ITEMS,
-        _ => 0,
-    }
+/// The `EFFECT_FLAG_DISABLE_*` bit that stops abilities of a type: the command's mask is `4 << AbilityType` (`MOV EDX, 4;
+/// SHL EDX, CL` at 0x007447F8, ABILITIES.md "Sub-action 50", and CanUseAbility's own shift): talents 8, spells 16, skills
+/// 32, items 64, and 4 (`EFFECT_FLAG_DISABLE_COMBAT`) for type 0, which an ability with no row reads as. SHL takes the
+/// count modulo 32, as `wrapping_shl` does.
+pub fn disabled_mask(ability_type: i32) -> i32 {
+    4_i32.wrapping_shl(ability_type as u32)
 }
 
 /// The item an item ability is used from (the UseAbility step, `0x00743F50`: "object 1, or found by the string 0's tag
@@ -281,40 +371,52 @@ pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: 
     })
 }
 
-/// The checks before anything is queued (`0x00743F50`): the caster alive, the ability's row read, and
-/// `CCCreatureStats::CanUseAbility` ([`can_use_ability`]), over the world and the data tables alone: the one rule, asked by the
-/// command's checks and by the interface (the quickbar's disabled overlay) alike. An item ability is asked as of the first item
-/// that carries it. The target's validity for the `TargetType` (`0x00742E00`) is left to the command's own test. Err is the −1
-/// for any refusal (the engine queues nothing, so the command ends in success at its next step: the host's end).
-pub fn usable(
-    world: &World,
-    data: Option<&dyn crate::world::game::Data>,
-    caster: u32,
-    ability: i32,
-) -> Result<AbilityRow, i32> {
-    check_use_why(world, data, caster, ability, "", OBJECT_INVALID)
-        .map(|(row, _)| row)
-        .map_err(|(status, _)| status)
+/// `CanUseAbility(ability, 0, 0)` as the aim's check asks it (`GameModeExplore::CheckTargeting` 0x00711E80): no reason
+/// kept and no tag ([`can_use_ability`]). Err is the −1 of a refusal.
+pub fn usable(f: &mut Functions<'_>, caster: u32, ability: i32) -> Result<(), i32> {
+    can_use_ability(f, caster, ability, "", None)
+        .map(|_| ())
+        .map_err(|r| r.status)
 }
 
-/// The checks of one use, with the item it carries (`tag`, the command's string 0, and `given`, its object 1):
-/// [`can_use_ability`] (for an item ability an item found by [`item_for_use`]; the exe also checks the charges of a
-/// controlled member's item, `0x006A9600`). Ok is the row and the item (`OBJECT_INVALID` where the ability is not an
-/// item's); Err the command's status and the reason of a refusal in words, for a caller that answers a person (the remote
-/// control).
+/// The checks of one use as the command's builder makes them (`Commands::UseAbilityStart` 0x00743F50), with the item it
+/// carries (`tag`, the command's string 0, and `given`, its object 1), before anything is queued:
+/// - the caster there and alive;
+/// - the row's `AbilityType`, `TargetType` and `Range` read (0x0074401F, 0x0074403F, 0x0074405F), none refusing;
+/// - for an item ability (0x0074406E), the item: object 1, else found by the tag ([`item_for_use`], 0x00744085, 0x007440BB),
+///   which must exist (0x0074413A);
+/// - [`can_use_ability`] with that item's tag (`item + 0xB8` pushed at 0x00744151), or none for another type (0x0074415F),
+///   and no reason (0x00744161).
+///
+/// Ok is the row and the item (`OBJECT_INVALID` where the ability is not an item's); Err the command's status and the
+/// refusal in words, for a caller that answers a person (the remote control).
 pub fn check_use_why(
-    world: &World,
-    data: Option<&dyn crate::world::game::Data>,
+    f: &mut Functions<'_>,
     caster: u32,
     ability: i32,
     tag: &str,
     given: u32,
 ) -> Result<(AbilityRow, u32), (i32, String)> {
-    // The builder's own test before CanUseAbility (0x00743F50): the caster alive.
-    if world.creature_dead(caster) {
+    if f.world.get(caster).is_none() || f.world.creature_dead(caster) {
         return Err((FAILED, "the caster is gone or dead".into()));
     }
-    can_use_ability(world, data, caster, ability, ItemFrom::Use { tag, given }, None).map_err(|r| (r.status, r.why))
+    let row = f
+        .data
+        .and_then(|d| AbilityRow::read(d, ability))
+        .ok_or_else(|| (FAILED, "the ability has no readable row in abi_base".to_owned()))?;
+    let (item, item_tag) = if row.ability_type == ITEM_TYPE {
+        let item = item_for_use(f.world, caster, ability, tag, given).ok_or_else(|| {
+            (
+                FAILED,
+                "no item of that ability (and tag) in the caster's inventory".to_owned(),
+            )
+        })?;
+        (item, f.world.get(item).map(|o| o.tag.clone()).unwrap_or_default())
+    } else {
+        (OBJECT_INVALID, String::new())
+    };
+    can_use_ability(f, caster, ability, &item_tag, None).map_err(|r| (r.status, r.why))?;
+    Ok((row, item))
 }
 
 /// `CanUseAbility`'s talk-table reasons (DAOLib dev/ABILITIES.md, "Why an ability is greyed"; `dao/Addresses.h`,
@@ -336,22 +438,13 @@ const FATIGUE: i32 = 41;
 pub const CURRENT_CLASS: i32 = 27;
 
 /// A refusal of [`can_use_ability`]: the command's status (−1, or −8 for a disabling effect), the talk-table reason the
-/// exe gives (none for a refusal without text: a cooldown, the item's stack, CanUseItem's), and the reason in words.
+/// exe leaves in its reason (none where nothing was written: a cooldown, a missing caster; `CanUseItem`'s writes 0), and
+/// the reason in words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
     pub status: i32,
     pub reason: Option<i32>,
     pub why: String,
-}
-
-/// Where an item ability's item comes from: a use's (the command's string 0 and object 1, [`item_for_use`]) or a
-/// quickbar slot's, by its object id only (`SourceItem` +0xB8, resolved by 0x005D5870; DAOLib dev/GUI.md, "The
-/// quickbar: ... a slot's item": nothing searches the inventory by tag or template on a refresh), `OBJECT_INVALID` for
-/// a slot whose item is gone.
-#[derive(Clone, Copy, Debug)]
-pub enum ItemFrom<'a> {
-    Use { tag: &'a str, given: u32 },
-    Slot(u32),
 }
 
 /// The cost `CanUseAbility` (0x0071CE90) compares with the current mana or stamina: `cost * (fatigue * 0.01 + 1.0)`, in
@@ -361,99 +454,85 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
     (f64::from(cost) * (f64::from(fatigue) * f64::from(0.01_f32) + 1.0)) as f32
 }
 
-/// `CCCreatureStats::CanUseAbility` (`kCCCreatureStats_CanUseAbility`; DAOLib dev/ABILITIES.md, "Why an ability is
-/// greyed", and `dao/Addresses.h`): the one rule the use-ability command's builder (0x00744166), the player's order and
-/// the quickbar's grey (the refresh 0x0071D1B0) ask, in the exe's order:
-/// 1. an item ability needs its item still held (the has-item test 0x0062AA20, false where `SourceItem` is −1):
-///    [`REASON_NO_ITEM`]; then the item's stack (`Ability_CostCheck`'s `GetItemStackSize > 0`; CanUseItem 0x0062AA80 is
-///    tested after, with no text); any other type needs the ability had (no text);
-/// 2. an active modal ability (the +0xF8 set, 0x008663A0) is usable with no more said, so a sustained one can be
-///    turned off;
-/// 3. an effect disabling the ability's type or the input (0x80): [`REASON_DISABLED`] (status −8, [`disabled_mask`]);
-/// 4. the cost, abi_base's `Cost` × (1 + fatigue (property 41)'s MODIFIER / 100: the property's slot 6, +0x18, in
-///    CanUseAbility 0x0071CE90) against property 8's current value, Blood Magic (10700) in the modal set excusing it; every type
-///    is asked, an item ability's `Cost` being 0 in every row: [`REASON_NO_MANA`] where the stats' bool +0x6C is set,
-///    else [`REASON_NO_STAMINA`] (`0x5BDCC - flag`; the flag read by 0x0071A060, written by 0x0071A070 from
-///    the class's row of `cla_data`'s `BUsesMana`, column hash 0x34E302CF, the class being property 27's BASE);
-/// 5. the use conditions (`combat::conditions_refusal`, every bit asked: `ForScript_CanUseConditionedAbility`,
-///    0x0071C310, with 0x7FFFFFFF);
-/// 6. the cooldown, no text (`ForScript_GetRemainingCooldown` (0x0071CE60) above 0 leaves the reason unset; an item
-///    ability's is kept under the item's tag, `Ability_SetCooldown`);
-/// 7. conjuring this ability already: [`REASON_CASTING`]; `conjuring` is the ability the caster's use is conjuring (the
-///    host's), none for a command's own check (its builder runs once the use before it is over).
+/// `PartyData::CanUseItem` (0x0062AA80): the instance of the ability and `tag` in the creature's list (`FindInList`
+/// 0x0062A300, 0x0062AAB1), its `SourceItem` an item that exists (`GetItemById` 0x005D5870, 0x0062AACC), and the
+/// creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0, returned at 0x0062AAD1). False where any is
+/// missing.
+fn party_can_use_item(f: &mut Functions<'_>, creature: u32, ability: i32, tag: &str) -> bool {
+    let Some(item) = crate::party::item_abilities::instance_of(f.world, creature, ability, tag).map(|i| i.item) else {
+        return false;
+    };
+    if f.world.get(item).is_none_or(|o| o.item.is_none()) {
+        return false;
+    }
+    f.creature_can_use_item(creature, item)
+}
+
+/// `CCCreatureStats::CanUseAbility(ability, int* reason, wstring* tag)` (0x0071CE90; DAOLib dev/ABILITIES.md, "Why an
+/// ability is greyed"): the one rule the use-ability command's builder (0x00743F50), the player's order (0x00711B50), the
+/// aim's check (0x00711E80) and the quickbar's refresh (0x0071D1B0) ask, in the exe's order:
+/// 1. ability 0 is refused, nothing written (0x0071CED6);
+/// 2. the type is abi_base's `AbilityType`, 0 where the row has none (`GetAbilityType` 0x00719990, read at 0x0071CEDB); an
+///    item ability (type 4, 0x0071CEF9) needs a source for `tag` (`HasAbilitySource` 0x0071C0A0 with no item id,
+///    [`crate::party::item_abilities::has_ability_source`], called at 0x0071CF19, tested at 0x0071CF20; else
+///    [`REASON_NO_ITEM`]) and, for a creature with the party's data (0x0071CF4C), its item usable
+///    ([`party_can_use_item`], 0x0071CF5F; else reason 0, written at 0x0071CF58); no other type is asked whether the
+///    creature has it;
+/// 3. an active modal ability (the +0xF8 set, 0x0071CF9C) is usable with no more said, so a sustained one can be turned off;
+/// 4. an effect disabling the type or the input: `(4 << type | 0x80) & GetEffectsFlags` (0x0071CFC3), [`REASON_DISABLED`]
+///    and status −8;
+/// 5. the cost, abi_base's `Cost` (0 where the row has none, `CRules::GetFloat`) × (1 + fatigue (property 41)'s MODIFIER /
+///    100: the property's slot 6, +0x18) against property 8's current value (0x0071D0B3), Blood Magic (10700) in the modal
+///    set excusing it (0x0071D0CF): [`REASON_NO_MANA`] where the stats' bool +0x6C is set, else [`REASON_NO_STAMINA`]
+///    (`0x5BDCC - flag`; the flag read by 0x0071A060, written by 0x0071A070 from the class's row of `cla_data`'s
+///    `BUsesMana`, column hash 0x34E302CF, the class being property 27's BASE);
+/// 6. the use conditions, every bit asked ([`crate::combat::use_conditions`], `ForScript_CanUseConditionedAbility`
+///    0x0071C310 with 0x7FFFFFFF, 0x0071D108), which write their reason through the same pointer, a failed weapon test's
+///    even when the conditions pass (melee's at 0x0071C41D, shield's at 0x0071C43C);
+/// 7. the cooldown under `tag` above 0 (`ForScript_GetRemainingCooldown` 0x0071CE60, 0x0071D126), writing nothing, so the
+///    conditions' stray reason is the refusal's;
+/// 8. conjuring this ability already (0x0071D15D, 0x0071D162): [`REASON_CASTING`]; `conjuring` is the ability the caster's
+///    use is conjuring (the host's), none for a command's own check (its builder runs once the use before it is over).
 ///
-/// Before them, the caster there and the ability's row read (no text); whether it is alive is the command's own test. Ok is the row and the item the use carries
-/// (`OBJECT_INVALID` where the ability is not an item's).
+/// Ok is the reason the pass leaves written (the conditions' stray one, or none).
 pub fn can_use_ability(
-    world: &World,
-    data: Option<&dyn crate::world::game::Data>,
+    f: &mut Functions<'_>,
     caster: u32,
     ability: i32,
-    from: ItemFrom<'_>,
+    tag: &str,
     conjuring: Option<i32>,
-) -> Result<(AbilityRow, u32), Refusal> {
+) -> Result<Option<i32>, Refusal> {
     let no = |status: i32, reason: Option<i32>, why: String| Refusal { status, reason, why };
-    let o = world
-        .get(caster)
-        .ok_or_else(|| no(FAILED, None, "the caster is gone".into()))?;
-    let row = data
-        .and_then(|d| AbilityRow::read(d, ability))
-        .ok_or_else(|| no(FAILED, None, "the ability has no readable row in abi_base".into()))?;
-    let mut item = OBJECT_INVALID;
-    let mut item_tag = String::new();
-    if row.ability_type == ITEM_TYPE {
-        let found = match from {
-            ItemFrom::Use { tag, given } => item_for_use(world, caster, ability, tag, given),
-            ItemFrom::Slot(id) if id != OBJECT_INVALID => item_for_use(world, caster, ability, "", id),
-            ItemFrom::Slot(_) => None,
-        };
-        item = found.ok_or_else(|| {
-            no(
-                FAILED,
-                Some(REASON_NO_ITEM),
-                "no item of that ability (and tag) in the caster's inventory".into(),
-            )
-        })?;
-        if world
-            .get(item)
-            .and_then(|o| o.item.as_ref())
-            .is_none_or(|i| i.stack < 1)
-        {
-            return Err(no(FAILED, None, "the item has no stack left".into()));
-        }
-        item_tag = world.get(item).map(|o| o.tag.to_ascii_lowercase()).unwrap_or_default();
-        // A pool member's own list of item abilities (`HasAbilitySource` 0x0071C0A0 before the checks above, which is
-        // false for one without: REASON_NO_ITEM, 244342): the shared pack is not enough. A worn item is asked as a
-        // packed one is, and has no instance: `CCParty::OnItemAdded` 0x006313A0 makes them for the pack alone, equipping
-        // takes the item out of it (`OnItemRemoved` 0x00631470) and the creature's own `Equipment` calls neither, so the
-        // exe refuses a worn item's ability; `packed` is that rule (read, not inferred).
-        let packed = world
-            .get(item)
-            .and_then(|o| o.item.as_ref())
-            .is_some_and(|i| i.owner == world.pack_of(caster));
-        if packed
-            && crate::party::in_pool(world, caster)
-            && crate::party::item_abilities::instance_of(world, caster, ability, &item_tag).is_none()
-        {
+    if ability == 0 {
+        return Err(no(FAILED, None, "no ability".into()));
+    }
+    if f.world.get(caster).is_none() {
+        return Err(no(FAILED, None, "the caster is gone".into()));
+    }
+    let data = f.data;
+    let ability_type = data
+        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
+        .unwrap_or(0);
+    if ability_type == ITEM_TYPE {
+        if !crate::party::item_abilities::has_ability_source(f.world, caster, ability, tag, None) {
             return Err(no(
                 FAILED,
                 Some(REASON_NO_ITEM),
-                "the caster holds no instance of that item ability (AddItemAbilityToMembers made none for it)".into(),
+                "the caster has no source of that item ability (and tag)".into(),
             ));
         }
-    } else if !o.abilities.contains(&ability) {
-        return Err(no(FAILED, None, "the caster does not have the ability".into()));
+        if crate::interface::quickbar::has_party_data(f.world, caster) && !party_can_use_item(f, caster, ability, tag) {
+            return Err(no(FAILED, Some(0), "the caster may not use the ability's item".into()));
+        }
     }
+    let world = &*f.world;
+    let Some(o) = world.get(caster) else {
+        return Err(no(FAILED, None, "the caster is gone".into()));
+    };
     if o.creature.modal.contains(&ability) {
-        return Ok((row, item));
+        return Ok(None);
     }
-    // The use's sub-action 7 fails -8 where the caster's disabled flags (`0x00A64740`, its effects' `Flags`) meet the
-    // command's mask: sub-action 50 carries int 2 = 4 << AbilityType (SHL at 0x007447F8; DAOLib dev/ABILITIES.md,
-    // "Sub-action 50"), so talents, spells, skills and items each have a bit (the scripts' AI reads the same,
-    // `_AI_IsCommandValid`). A paralysed, stunned or slept creature uses none, whoever orders it.
-    // CanUseAbility's own test (0x0071CE90) adds 0x80, EFFECT_FLAG_DISABLE_INPUT, to the type's bit: `(4 << type | 0x80)
-    // & 0x00A64740()`, reason 223888.
-    let mask = disabled_mask(row.ability_type) | crate::effects::FLAG_DISABLE_INPUT;
+    let mask = disabled_mask(ability_type) | crate::effects::FLAG_DISABLE_INPUT;
     if crate::effects::effects_flags(world, data, caster) & mask != 0 {
         return Err(no(
             DISABLED,
@@ -465,7 +544,10 @@ pub fn can_use_ability(
     let rows = world.property_rows.clone().unwrap_or_default();
     let property = |p: i32, kind: i32| crate::world::properties::get(&rows, o, p, kind);
     let mana = property(crate::combat::MANA_STAMINA, crate::combat::CURRENT);
-    let cost = engine_cost(row.cost, property(FATIGUE, crate::world::properties::MODIFIER));
+    let cost = data
+        .and_then(|d| d.m2da_float(TABLE_ABILITIES, "Cost", ability, ""))
+        .unwrap_or(0.0);
+    let cost = engine_cost(cost, property(FATIGUE, crate::world::properties::MODIFIER));
     if !o.creature.modal.contains(&BLOOD_MAGIC) && cost > mana {
         let uses_mana = uses_mana(data, property(CURRENT_CLASS, crate::combat::BASE) as i32);
         return Err(no(
@@ -474,28 +556,32 @@ pub fn can_use_ability(
             format!("costs {cost} and the caster has {mana}"),
         ));
     }
-    if let Some(reason) = crate::combat::conditions_refusal(world, data, &rows, caster, ability, -1) {
+    let (passed, written) = crate::combat::use_conditions(world, data, &rows, caster, ability, -1);
+    if !passed {
         return Err(no(
             FAILED,
-            Some(reason),
-            format!("the ability's conditions are not met (reason {reason})"),
+            written,
+            format!("the ability's conditions are not met (reason {written:?})"),
         ));
     }
+    // The cooldown kept under the tag asked (`Ability_SetCooldown` keeps an item ability's under its item's tag): a
+    // cooldown under another tag is another entry (`CooldownManager::Find` 0x0071C250).
     let now = world.now;
+    let tag = tag.to_ascii_lowercase();
     let left = o
         .creature
         .cooldowns
         .iter()
-        .filter(|((a, t), end)| *a == ability && **end > now && (item == OBJECT_INVALID || *t == item_tag))
+        .filter(|((a, t), end)| *a == ability && **end > now && (ability_type != ITEM_TYPE || *t == tag))
         .map(|(_, end)| end - now)
         .fold(0.0, f64::max);
     if left > 0.0 {
-        return Err(no(FAILED, None, format!("on cooldown, {left:.1} s left")));
+        return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
     if conjuring == Some(ability) {
         return Err(no(FAILED, Some(REASON_CASTING), "the ability is being cast".into()));
     }
-    Ok((row, item))
+    Ok(written)
 }
 
 /// Whether a creature of `class` has mana rather than stamina (`SetClass` 0x0071B070 stores the class as property 27's base and then
@@ -515,14 +601,14 @@ pub fn uses_mana(data: Option<&dyn crate::world::game::Data>, class: i32) -> boo
 /// a disabling effect, a target the ability does not take); the scripts' own refusals (COMMAND_PENDING) come later, as
 /// the command's status. Ok is the ability used.
 pub fn use_item(
-    world: &mut World,
-    data: Option<&dyn crate::world::game::Data>,
+    f: &mut Functions<'_>,
     caster: u32,
     item: u32,
     target: Option<u32>,
     ability: Option<i32>,
     point: Option<[f32; 3]>,
 ) -> Result<i32, String> {
+    let world = &*f.world;
     let tag = {
         let o = world
             .get(item)
@@ -538,7 +624,8 @@ pub fn use_item(
     if item_for_use(world, caster, ability, "", item).is_none() {
         return Err("the item is not in the caster's inventory".into());
     }
-    let (row, _) = check_use_why(world, data, caster, ability, &tag, item).map_err(|(_, why)| why)?;
+    let (row, _) = check_use_why(f, caster, ability, &tag, item).map_err(|(_, why)| why)?;
+    let world = &mut *f.world;
     let target = match (target, point) {
         (Some(t), _) => t,
         (None, Some(_)) => OBJECT_INVALID,
@@ -698,9 +785,10 @@ pub fn ability_pending(
     }
 }
 
-/// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row, or for a `Range` 0 ability
-/// at another creature out of striking reach (attack.rs's `in_striking_reach`, `0x006A3DC0`; the disabled flags, −8, are not
-/// kept yet); else `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core`,
+/// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row (0x007A74B6); −8 where the use's disabled flags (its
+/// int 2, `4 << AbilityType`: [`disabled_mask`]) meet the caster's effects' (0x007A74DA), before the reach; −1 for a `Range` 0
+/// ability at another creature out of striking reach (attack.rs's `in_striking_reach`, 0x007A7553); else
+/// `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core`,
 /// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the
 /// ability, location 0 the target's place or the point. `ability_core` takes the cost here.
 pub fn cast_start(
@@ -715,6 +803,9 @@ pub fn cast_start(
         return Err(FAILED);
     }
     let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
+    if crate::effects::effects_flags(f.world, f.data, caster) & disabled_mask(row.ability_type) != 0 {
+        return Err(DISABLED);
+    }
     if row.range == 0
         && target != caster
         && f.world.get(target).is_some()
@@ -756,16 +847,23 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, tar
     }
 }
 
-/// The direct impact of a use with no cast animation (sub-action 8, `0x007A7440` at 0x007A7629..0x007A77DF), and a
-/// projectile's arrival (`0x007E71C0`): `EVENT_TYPE_ABILITY_CAST_IMPACT` queued, due now, to the caster with the script
-/// `ability_core`: creator and object 0 the caster, object 1 the item (none), object 2 the target and 3 and up any more
-/// hit; its target field the target. Ints as `ability_core` reads them: 0 the ability (also read as the legacy
-/// "resistance"), 1 the combat result (the cast record's +8, as `SetAbilityResult` set it), 2 and 3 written as 0 (the
-/// scripts read `nHit` 0 and the main hand); location 0 the impact's place (the projectile's position, or the target's,
-/// or the point). A cast animation's impact is [`animation_impact`]; a projectile's arrival reads the record the launch
-/// took ([`launch_record`], [`cast_impact_with`]).
+/// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at
+/// 0x007A76AB..0x007A77F1), and a projectile's arrival (`0x007E71C0`, [`cast_impact_with`]): `EVENT_TYPE_ABILITY_CAST_IMPACT`
+/// to the caster with the script `ability_core`: creator and object 0 the caster, object 1 the item (none), object 2 the
+/// target and 3 and up any more hit; its target field the target. Ints as `ability_core` reads them: 0 the ability (also
+/// read as the legacy "resistance"), 1 the combat result (the cast record's +8, as `SetAbilityResult` set it), 2 and 3
+/// written as 0 (the scripts read `nHit` 0 and the main hand); location 0 the impact's place (the projectile's position, or
+/// the target's, or the point). A cast animation's impact is [`animation_impact`]; a projectile's arrival reads the record
+/// the launch took ([`launch_record`], [`cast_impact_with`]).
+///
+/// Sub-action 8 sends it one of two ways. An item ability (`AbilityType` 4, 0x007A7790) used by an active member of the
+/// party (`CCCreature::IsActivePartyMember` 0x006A2CE0, 0x007A779B) has it run at once, the caster's `EventHandler` called
+/// with event 10 inside the sub-action (`CALL` at 0x007A77B6), so it comes before anything already queued; then, the item
+/// still there (0x007A77E5), the caster's place on its stack is let go (0x007A77F1). Any other is queued with no delay
+/// (`AIMaster::AddEventDeltaTime`, 0x007A781A) and its item let go at the use's end. A world driven with no script runner
+/// (the core's tests) has the at-once impact delivered by the dispatcher, due now, as [`Functions::run_event_script`] does.
 pub fn cast_impact(
-    world: &mut World,
+    f: &mut Functions<'_>,
     caster: u32,
     ability: i32,
     target: u32,
@@ -774,17 +872,30 @@ pub fn cast_impact(
     more: &[u32],
 ) {
     // Int 1 from the caster's cast record, as SetAbilityResult filled it (combat.rs's CastRecord; 0 for no creature).
-    let result = world.get(caster).map_or(0, |o| o.creature.cast.resistance);
-    // An item ability used by a party member lets go its item's place as it raises the impact (`UseAbility` 0x007A7440 at 0x007A77F1;
-    // others' impacts are queued and let it go at the use's end). Only an item ability has an item.
-    if crate::party::in_party(world, caster) {
-        crate::items::can_use::release_for_use(world, caster, item);
+    let result = f.world.get(caster).map_or(0, |o| o.creature.cast.resistance);
+    let e = impact_event(f.world, caster, ability, target, item, point, more, result);
+    let item_ability = f
+        .data
+        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
+        .unwrap_or(0)
+        == ITEM_TYPE;
+    if !(item_ability && crate::party::in_party(f.world, caster)) || f.scripts.is_none() {
+        queue_impact(f.world, caster, e);
+        if item_ability && crate::party::in_party(f.world, caster) {
+            crate::items::can_use::release_for_use(f.world, caster, item);
+        }
+        return;
     }
-    cast_impact_with(world, caster, ability, target, item, point, more, result);
+    let name = crate::vm::events::event_script(f.world, f.data, caster, ABILITY_CAST_IMPACT, Some(ABILITY_CORE));
+    if let Err(error) = f.deliver(caster, e, &name) {
+        f.log
+            .push(format!("ABILITY_CAST_IMPACT (ability {ability}) of {caster}: {error}"));
+    }
+    crate::items::can_use::release_for_use(f.world, caster, item);
 }
 
 /// [`cast_impact`] with the combat result given: a projectile's arrival (`0x007E71C0`), whose record is the copy the
-/// launch took ([`launch_record`]), the caster's own reset since.
+/// launch took ([`launch_record`]), the caster's own reset since; always queued with no delay.
 #[allow(clippy::too_many_arguments)]
 pub fn cast_impact_with(
     world: &mut World,
@@ -796,6 +907,22 @@ pub fn cast_impact_with(
     more: &[u32],
     result: i32,
 ) {
+    let e = impact_event(world, caster, ability, target, item, point, more, result);
+    queue_impact(world, caster, e);
+}
+
+/// The CAST_IMPACT event [`cast_impact`] and [`cast_impact_with`] send.
+#[allow(clippy::too_many_arguments)]
+fn impact_event(
+    world: &World,
+    caster: u32,
+    ability: i32,
+    target: u32,
+    item: u32,
+    point: [f32; 3],
+    more: &[u32],
+    result: i32,
+) -> EventData {
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
     e.creator = caster;
     e.target = target;
@@ -808,12 +935,17 @@ pub fn cast_impact_with(
         facing: 0.0,
         orientation: None,
     }];
+    e
+}
+
+/// The impact queued to the caster, due now, with `ability_core` for its script.
+fn queue_impact(world: &mut World, caster: u32, event: EventData) {
     let at = world.now;
     world.queue_to(
         caster,
         Queued {
             at,
-            event: e,
+            event,
             script: Some(ABILITY_CORE.to_owned()),
         },
     );
@@ -1093,12 +1225,31 @@ mod tests {
         }
     }
 
+    /// `usable` over a world and its tables.
+    fn usable_with(world: &mut World, data: &dyn Data, caster: u32, ability: i32) -> Result<(), i32> {
+        let mut f = Functions::new(world);
+        f.data = Some(data);
+        usable(&mut f, caster, ability)
+    }
+
+    /// `check_use_why` over a world and its tables.
+    pub(super) fn check_with(
+        world: &mut World,
+        data: &dyn Data,
+        caster: u32,
+        ability: i32,
+    ) -> Result<(AbilityRow, u32), (i32, String)> {
+        let mut f = Functions::new(world);
+        f.data = Some(data);
+        check_use_why(&mut f, caster, ability, "", OBJECT_INVALID)
+    }
+
     /// An effect made takes its row's flags and animation from effects.gda, and a creature under one that disables its
     /// type's abilities may not use them (-8), until the effect is gone.
     #[test]
     fn a_paralysed_creature_uses_no_ability() {
         let (mut world, _scripts, caster, _) = scene(RESULT_SUCCESS);
-        assert!(usable(&world, Some(&EffectRows), caster, ARCANE_BOLT).is_ok());
+        assert!(usable_with(&mut world, &EffectRows, caster, ARCANE_BOLT).is_ok());
         let mut f = Functions::new(&mut world);
         f.data = Some(&EffectRows);
         let stun = f.new_effect(1027, caster);
@@ -1109,7 +1260,7 @@ mod tests {
         world.get_mut(caster).unwrap().effects.push(paralysis);
         // Spells (bit 16) are among both effects' flags.
         assert_eq!(
-            usable(&world, Some(&EffectRows), caster, ARCANE_BOLT).err(),
+            usable_with(&mut world, &EffectRows, caster, ARCANE_BOLT).err(),
             Some(DISABLED)
         );
         world
@@ -1118,7 +1269,7 @@ mod tests {
             .effects
             .iter_mut()
             .for_each(|e| e.invalid = true);
-        assert!(usable(&world, Some(&EffectRows), caster, ARCANE_BOLT).is_ok());
+        assert!(usable_with(&mut world, &EffectRows, caster, ARCANE_BOLT).is_ok());
     }
 
     /// Arcane Bolt's rows, with Pinning Shot (803: a talent, Conditions 4, a ranged weapon) and a bow (bitm_base row 9,
@@ -1156,20 +1307,12 @@ mod tests {
     #[test]
     fn cant_use_reasons_come_in_the_exes_order() {
         let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
-        let reason = |w: &World, ability: i32, conjuring: Option<i32>| {
-            can_use_ability(
-                w,
-                Some(&ReasonRows),
-                caster,
-                ability,
-                ItemFrom::Use {
-                    tag: "",
-                    given: OBJECT_INVALID,
-                },
-                conjuring,
-            )
-            .map(|_| ())
-            .map_err(|r| r.reason)
+        let reason = |w: &mut World, ability: i32, conjuring: Option<i32>| {
+            let mut f = Functions::new(w);
+            f.data = Some(&ReasonRows);
+            can_use_ability(&mut f, caster, ability, "", conjuring)
+                .map(|_| ())
+                .map_err(|r| r.reason)
         };
         let set = |w: &mut World, property: i32, kind: i32, v: f32| {
             w.get_mut(caster).unwrap().properties.insert((property, kind), v);
@@ -1182,38 +1325,38 @@ mod tests {
             f.new_effect(8, caster)
         };
         world.get_mut(caster).unwrap().effects.push(paralysis);
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
         // An active modal ability is usable with no more said (so it can be turned off).
         world.get_mut(caster).unwrap().creature.modal.push(ARCANE_BOLT);
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Ok(()));
         world.get_mut(caster).unwrap().creature.modal.clear();
         // EFFECT_FLAG_DISABLE_INPUT alone disables every type (CanUseAbility's 0x80).
         let mut input = world.get(caster).unwrap().effects[0].clone();
         input.flags = crate::effects::FLAG_DISABLE_INPUT;
         world.get_mut(caster).unwrap().effects = vec![input];
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
         world.get_mut(caster).unwrap().effects.clear();
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_NO_MANA)));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_NO_MANA)));
         set(&mut world, 27, crate::combat::BASE, 1.0);
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_NO_STAMINA)));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_NO_STAMINA)));
         // Blood Magic excuses the cost.
         world.get_mut(caster).unwrap().creature.modal.push(10_700);
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Ok(()));
         world.get_mut(caster).unwrap().creature.modal.clear();
         // Fatigue raises it: 15 × 1.5 against 20.
         set(&mut world, crate::combat::MANA_STAMINA, crate::combat::CURRENT, 20.0);
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Ok(()));
         // The fatigue's base does not count, only its modifier (slot 6).
         set(&mut world, 41, crate::combat::BASE, 50.0);
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Ok(()));
         set(&mut world, 41, crate::world::properties::MODIFIER, 50.0);
-        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_NO_STAMINA)));
+        assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_NO_STAMINA)));
         set(&mut world, 41, crate::world::properties::MODIFIER, 0.0);
         set(&mut world, 41, crate::combat::BASE, 0.0);
         // Pinning Shot without a bow: its own row's condition, 222425; a sword in the main hand is no bow.
         world.get_mut(caster).unwrap().abilities.insert(PINNING_SHOT);
         assert_eq!(
-            reason(&world, PINNING_SHOT, None),
+            reason(&mut world, PINNING_SHOT, None),
             Err(Some(crate::combat::REASON_RANGED))
         );
         let weapon = |w: &mut World, base: i32| {
@@ -1230,7 +1373,7 @@ mod tests {
         };
         weapon(&mut world, 2);
         assert_eq!(
-            reason(&world, PINNING_SHOT, None),
+            reason(&mut world, PINNING_SHOT, None),
             Err(Some(crate::combat::REASON_RANGED))
         );
         // The conditions come before the cooldown, which has no text.
@@ -1242,20 +1385,20 @@ mod tests {
             .cooldowns
             .insert((PINNING_SHOT, String::new()), 5.0);
         assert_eq!(
-            reason(&world, PINNING_SHOT, None),
+            reason(&mut world, PINNING_SHOT, None),
             Err(Some(crate::combat::REASON_RANGED))
         );
         weapon(&mut world, 9);
-        assert_eq!(reason(&world, PINNING_SHOT, None), Err(None));
+        assert_eq!(reason(&mut world, PINNING_SHOT, None), Err(None));
         // The cooldown before conjuring; conjuring this ability already, 395779; another, nothing.
         world.now = 6.0;
         assert_eq!(
-            reason(&world, PINNING_SHOT, Some(PINNING_SHOT)),
+            reason(&mut world, PINNING_SHOT, Some(PINNING_SHOT)),
             Err(Some(REASON_CASTING))
         );
-        assert_eq!(reason(&world, PINNING_SHOT, Some(ARCANE_BOLT)), Ok(()));
+        assert_eq!(reason(&mut world, PINNING_SHOT, Some(ARCANE_BOLT)), Ok(()));
         // The command's own check gives the same answer, without the conjure.
-        assert!(check_use_why(&world, Some(&ReasonRows), caster, PINNING_SHOT, "", OBJECT_INVALID).is_ok());
+        assert!(check_with(&mut world, &ReasonRows, caster, PINNING_SHOT).is_ok());
     }
 
     #[test]
@@ -1299,29 +1442,25 @@ mod tests {
     #[test]
     fn can_use_checks_ability_cooldown_and_mana() {
         let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
-        {
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&Rows);
-            assert!(usable(f.world, f.data, caster, ARCANE_BOLT).is_ok());
-            assert_eq!(usable(f.world, f.data, caster, 1), Err(FAILED));
-        }
+        assert!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT).is_ok());
+        // An ability with no row is of type 0 and costs nothing: CanUseAbility passes it; the command's builder does not.
+        assert!(usable_with(&mut world, &Rows, caster, 1).is_ok());
+        assert!(check_with(&mut world, &Rows, caster, 1).is_err());
         world
             .get_mut(caster)
             .unwrap()
             .creature
             .cooldowns
             .insert((ARCANE_BOLT, String::new()), 6.0);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
-        assert_eq!(usable(f.world, f.data, caster, ARCANE_BOLT), Err(FAILED));
-        f.world.now = 7.0;
-        assert!(usable(f.world, f.data, caster, ARCANE_BOLT).is_ok());
-        f.world
+        assert_eq!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT), Err(FAILED));
+        world.now = 7.0;
+        assert!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT).is_ok());
+        world
             .get_mut(caster)
             .unwrap()
             .properties
             .insert((crate::combat::MANA_STAMINA, crate::combat::CURRENT), 10.0);
-        assert_eq!(usable(f.world, f.data, caster, ARCANE_BOLT), Err(FAILED));
+        assert_eq!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT), Err(FAILED));
     }
 
     #[test]
@@ -1500,7 +1639,7 @@ mod tests {
         let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
         world.now = 2.0;
         cast_impact(
-            &mut world,
+            &mut Functions::new(&mut world),
             caster,
             ARCANE_BOLT,
             target,
@@ -1519,7 +1658,7 @@ mod tests {
         assert_eq!(q.event.locations[0].position, [10.0, 0.0, 0.0]);
         // Delivered by the dispatcher to ability_core as the caster.
         cast_impact(
-            &mut world,
+            &mut Functions::new(&mut world),
             caster,
             ARCANE_BOLT,
             target,
@@ -1664,6 +1803,7 @@ mod item_tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
+    use super::tests::check_with;
     use super::*;
     use crate::items::ItemData;
     use crate::vm::events::Scripts;
@@ -1746,7 +1886,22 @@ mod item_tests {
             property_vfx: Default::default(),
         });
         world.get_mut(hero).unwrap().inventory.push(item);
+        // Outside the party it has no party data, so its item ability is its own list's (`HasAbilitySource` 0x0071C0A0).
+        world.get_mut(hero).unwrap().abilities.insert(POULTICE);
         (world, hero, item)
+    }
+
+    /// `use_item` over a world and the item rows.
+    fn use_with(
+        world: &mut World,
+        caster: u32,
+        item: u32,
+        ability: Option<i32>,
+        point: Option<[f32; 3]>,
+    ) -> Result<i32, String> {
+        let mut f = Functions::new(world);
+        f.data = Some(&ItemRows);
+        use_item(&mut f, caster, item, None, ability, point)
     }
 
     #[test]
@@ -1766,20 +1921,14 @@ mod item_tests {
         assert_eq!(item_for_use(&world, other, POULTICE, "", OBJECT_INVALID), None);
     }
 
+    /// The builder finds the item (0x00744085, 0x007440BB) and asks CanUseAbility with its tag; no item, no use.
     #[test]
-    fn an_item_ability_needs_its_item_and_a_stack_not_the_ability_nor_mana() {
+    fn the_builder_finds_the_item_before_can_use_ability() {
         let (mut world, hero, item) = scene(3);
-        // The creature does not have the ability: the item is what it uses.
-        assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
-        let (row, found) = check_use_why(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).unwrap();
+        let (row, found) = check_with(&mut world, &ItemRows, hero, POULTICE).unwrap();
         assert_eq!((row.ability_type, found), (ITEM_TYPE, item));
-        assert!(usable(&world, Some(&ItemRows), hero, POULTICE).is_ok());
-        // None left of the stack: refused.
-        world.get_mut(item).unwrap().item.as_mut().unwrap().stack = 0;
-        assert_eq!(usable(&world, Some(&ItemRows), hero, POULTICE), Err(FAILED));
-        // No item at all: refused, and said so.
         world.get_mut(hero).unwrap().inventory.retain(|i| *i != item);
-        let why = check_use_why(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).unwrap_err();
+        let why = check_with(&mut world, &ItemRows, hero, POULTICE).unwrap_err();
         assert!(why.1.contains("no item"), "{}", why.1);
     }
 
@@ -1790,15 +1939,15 @@ mod item_tests {
         let o = world.get_mut(hero).unwrap();
         // Cooling under another tag: this poultice is free. Under its own: not.
         o.creature.cooldowns.insert((POULTICE, "other_potion".into()), 40.0);
-        assert!(check_use_why(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).is_ok());
+        assert!(check_with(&mut world, &ItemRows, hero, POULTICE).is_ok());
         let o = world.get_mut(hero).unwrap();
         o.creature
             .cooldowns
             .insert((POULTICE, "gen_im_cns_pot_hlt_01".into()), 40.0);
-        let why = check_use_why(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).unwrap_err();
+        let why = check_with(&mut world, &ItemRows, hero, POULTICE).unwrap_err();
         assert!(why.1.contains("cooldown"), "{}", why.1);
         world.now = 41.0;
-        assert!(check_use_why(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).is_ok());
+        assert!(check_with(&mut world, &ItemRows, hero, POULTICE).is_ok());
     }
 
     /// ability_core as a recorder of the event objects (the layout it reads: 1 the item at the start and the impact, the
@@ -1845,7 +1994,9 @@ mod item_tests {
         projectile_launched(&mut f, hero, POULTICE, hero, item, [0.0; 3]);
         assert_eq!(objects(&world), [hero, hero, item]);
         world.now = 1.0;
-        cast_impact(&mut world, hero, POULTICE, hero, item, [0.0; 3], &[]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&ItemRows);
+        cast_impact(&mut f, hero, POULTICE, hero, item, [0.0; 3], &[]);
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.objects, [hero, item, hero]);
     }
@@ -1854,37 +2005,25 @@ mod item_tests {
     fn use_item_orders_the_use_or_says_why_not() {
         let (mut world, hero, item) = scene(2);
         // The ability is the item's, the target the user.
-        assert_eq!(
-            use_item(&mut world, Some(&ItemRows), hero, item, None, None, None),
-            Ok(POULTICE)
-        );
+        assert_eq!(use_with(&mut world, hero, item, None, None), Ok(POULTICE));
         let cmd = world.get(hero).unwrap().commands.front().cloned().expect("a command");
         assert_eq!(cmd.kind, USE_ABILITY);
         assert_eq!(cmd.ints, [POULTICE]);
         assert_eq!(cmd.objects, [hero, item]);
         assert_eq!(cmd.strings, ["gen_im_cns_pot_hlt_01"]);
         // Not an item; an item of nobody's here; an item with no ability.
-        let why = use_item(&mut world, Some(&ItemRows), hero, hero, None, None, None).unwrap_err();
+        let why = use_with(&mut world, hero, hero, None, None).unwrap_err();
         assert!(why.contains("not an item"), "{why}");
         let other = world.add(ObjectType::Creature, "other", "other", world.module(), [0.0; 3]);
-        let why = use_item(&mut world, Some(&ItemRows), other, item, None, None, None).unwrap_err();
+        let why = use_with(&mut world, other, item, None, None).unwrap_err();
         assert!(why.contains("not in the caster's inventory"), "{why}");
         world.get_mut(item).unwrap().item.as_mut().unwrap().ability = -1;
-        let why = use_item(&mut world, Some(&ItemRows), hero, item, None, None, None).unwrap_err();
+        let why = use_with(&mut world, hero, item, None, None).unwrap_err();
         assert!(why.contains("no ability"), "{why}");
         // An ability given is checked as any.
-        assert!(use_item(&mut world, Some(&ItemRows), hero, item, None, Some(POULTICE), None).is_ok());
+        assert!(use_with(&mut world, hero, item, Some(POULTICE), None).is_ok());
         // At a point with no target: target -1, which an ability without the ground bit does not take.
-        let why = use_item(
-            &mut world,
-            Some(&ItemRows),
-            hero,
-            item,
-            None,
-            Some(POULTICE),
-            Some([1.0, 2.0, 0.0]),
-        )
-        .unwrap_err();
+        let why = use_with(&mut world, hero, item, Some(POULTICE), Some([1.0, 2.0, 0.0])).unwrap_err();
         assert!(why.contains("not valid"), "{why}");
     }
 }

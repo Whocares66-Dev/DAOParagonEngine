@@ -69,7 +69,6 @@
 
 use crate::input::controls::UnderCursor;
 use crate::scripting::ScriptWorld;
-use crate::scripting::install_data::InstallData;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
@@ -262,9 +261,12 @@ pub fn perform_ability(
         return;
     }
     if world.0.get(caster).is_some() {
-        let data = InstallData::new(install, talks);
-        let from = paragon_core::ItemFrom::Slot(item);
-        if let Err(refusal) = paragon_core::can_use_ability(&world.0, Some(&data), caster, ability, from, conjuring) {
+        // The order's item's tag (`item + 0xB8`), none without one (0x00711B50).
+        let tag = world.0.get(item).map(|o| o.tag.clone()).unwrap_or_default();
+        let refused = crate::scripting::with_functions(world, install, cache, talks, |f| {
+            paragon_core::can_use_ability(f, caster, ability, &tag, conjuring).err()
+        });
+        if let Some(refusal) = refused {
             let why = refusal
                 .reason
                 .and_then(|r| talks.and_then(|t| t.string(r as u32)))
@@ -518,6 +520,7 @@ fn use_ability(
         if let Err(e) = crate::scripting::spending::use_item(
             world,
             install,
+            cache,
             talks,
             caster,
             item,
@@ -548,26 +551,28 @@ fn use_ability(
 /// mode (`GameModeGUI::PerformAbility` 0x00718110, gui.rs) lives on while that mode does: the explore mode's update, which
 /// holds the checks, does not run then, and its leave has been made.
 fn end_checks(
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut targeting: ResMut<AbilityTargeting>,
 ) {
-    let w = &world.0;
-    let mode = w.interface.game_mode;
+    let mode = world.0.interface.game_mode;
     let running = mode.is_explore_or_combat();
     let left = std::mem::replace(&mut targeting.was_running, running) && !running;
     let Some(aim) = targeting.aim.as_ref() else { return };
-    let data = InstallData::new(&install.0, talks.as_deref());
+    let (caster, ability) = (aim.caster, aim.ability);
     // `CheckTargeting` (0x00711E80) does nothing for an aim with no ability (a script's: `g_abilityTargeting_ability` 0), and
     // else ends it when the controlled creature is not its caster or the caster's `CanUseAbility(ability, 0, 0)` is false.
     let ends = left
         || !(running || mode == paragon_core::GameMode::Gui)
         || (running
-            && aim.ability != 0
-            && (paragon_core::controlled(w) != aim.caster
-                || w.get(aim.caster).is_none()
-                || paragon_core::usable(w, Some(&data), aim.caster, aim.ability).is_err()));
+            && ability != 0
+            && (paragon_core::controlled(&world.0) != caster
+                || world.0.get(caster).is_none()
+                || crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    paragon_core::usable(f, caster, ability).is_err()
+                })));
     if ends {
         debug!("aim of {} ended", aim.ability);
         targeting.end();

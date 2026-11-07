@@ -60,9 +60,17 @@ pub fn instance_of<'a>(world: &'a World, who: u32, ability: i32, tag: &str) -> O
     find(world.party_state.item_abilities.get(&who)?, ability, tag)
 }
 
-/// `HasAbilitySource` (0x0071C0A0): the instance exists and, where an item id is given, holds that item.
-fn has_source(world: &World, who: u32, ability: i32, tag: &str, item: Option<u32>) -> bool {
-    instance_of(world, who, ability, tag).is_some_and(|i| item.is_none_or(|id| id == i.item))
+/// `CCCreatureStats::HasAbilitySource` (0x0071C0A0): for a creature with the party's data (stats +0x1B4, tested at
+/// 0x0071C0A8; the jump to it at 0x0071C0AA) `CreatureAbilities::HasItemAbilitySource` (0x0062AA20): an instance of the ability and `tag` whose item
+/// (`SourceItem` +0xB8) is set, not −1, and is `item` where one is given; for one without, the ability in its own ability
+/// list (`HasAbility(ability, 0)` 0x0071BEC0, called at 0x0071C0B8), the tag and the item not asked.
+pub fn has_ability_source(world: &World, who: u32, ability: i32, tag: &str, item: Option<u32>) -> bool {
+    if crate::interface::quickbar::has_party_data(world, who) {
+        instance_of(world, who, ability, tag)
+            .is_some_and(|i| i.item != crate::vm::value::OBJECT_INVALID && item.is_none_or(|id| id == i.item))
+    } else {
+        world.get(who).is_some_and(|o| o.abilities.contains(&ability))
+    }
 }
 
 /// An item's ability and tag, none for an item with no ability (`INVALID_ITEM_ABILITY`, 200000: the test of 0x0063144A).
@@ -105,7 +113,7 @@ fn add_to(world: &mut World, item: u32, to: &[u32], announced: bool) {
     let Some((ability, tag)) = ability_of(world, item) else {
         return;
     };
-    if world.get(world.hero()).is_none() || has_source(world, world.hero(), ability, &tag, None) {
+    if world.get(world.hero()).is_none() || has_ability_source(world, world.hero(), ability, &tag, None) {
         return;
     }
     for &m in to {
@@ -138,7 +146,7 @@ pub(crate) fn on_item_removed(world: &mut World, item: u32, ability: i32, tag: &
     let Some(&first) = members(world).first() else {
         return;
     };
-    if !has_source(world, first, ability, tag, Some(item)) {
+    if !has_ability_source(world, first, ability, tag, Some(item)) {
         return;
     }
     let same = world.backpack(first).iter().copied().find(|&i| {

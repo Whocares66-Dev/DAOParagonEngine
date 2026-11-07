@@ -3,7 +3,6 @@
 //! the host side, which gives them the install's tables and scripts and runs the events a spending raises on the module.
 
 use super::chargen::chargen_event_on;
-use super::install_data::InstallData;
 use super::{ScriptCache, ScriptWorld, with_functions};
 use paragon_core::{Points, Spending, Step};
 
@@ -14,6 +13,7 @@ use paragon_core::{Points, Spending, Step};
 pub fn use_item(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
     caster: u32,
     item: u32,
@@ -21,8 +21,9 @@ pub fn use_item(
     ability: Option<i32>,
     point: Option<[f32; 3]>,
 ) -> Result<i32, String> {
-    let data = InstallData::new(install, talks);
-    paragon_core::use_item(&mut world.0, Some(&data), caster, item, target, ability, point)
+    crate::scripting::with_functions(world, install, cache, talks, |f| {
+        paragon_core::use_item(f, caster, item, target, ability, point)
+    })
 }
 
 /// What a level-up spending did.

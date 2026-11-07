@@ -157,10 +157,15 @@ pub struct Casting {
     /// Used from its place on the target's melee ring (`Range` 0 at another object: the UseAbility
     /// step queues sub-action 4, 0x00743F50; DAOLib dev/TURN_BASED.md), not from `reach` alone.
     melee: bool,
-    /// Loops of the conjure's loop clip and that clip's row (`AbilityRow::conjure_loops`).
-    loops: i32,
+    /// The conjure's loop clip's row (`AbilityRow::conjure_loop_anim`).
     loop_anim: Option<i32>,
     flight: Option<paragon_core::Flight>,
+    /// Whether the use approaches and turns, as its start read the caster's effects (`paragon_core::use_moves`).
+    moves: paragon_core::UseMoves,
+    /// The conjure's seconds as the start computed them (`paragon_core::conjure_seconds`), and the id of its held visual
+    /// effect, 0 for none (the use's int 3, `paragon_core::add_conjure_effect`).
+    conjure: f32,
+    conjure_effect: i32,
     /// The stance the use asks ([`paragon_core::ability_stance`]), and whether its approach has yet had to move, the
     /// first run that must walk being the one that draws or sheathes over the legs (`CSSubActionHandler::ApproachRanged`
     /// 0x007AA200, past its within-band return).
@@ -502,10 +507,14 @@ impl Abilities<'_> {
     }
 
     /// The use begun: the checks, then its state; or the command ended at once.
-    fn begin(&mut self, object: u32, command: &CommandData) -> Option<Casting> {
+    fn begin(&mut self, object: u32, command: &CommandData, body: &Caster<'_>) -> Option<Casting> {
         let now = self.now;
         let ability = command.ints.first().copied().unwrap_or(0);
-        let target = command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID);
+        // An object 0 no object answers is a use on the ground at the command's vector 0 (`paragon_core::use_target`).
+        let target = paragon_core::use_target(
+            &self.world.0,
+            command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID),
+        );
         let point = command.location.map_or(Vec3::ZERO, |l| Vec3::from_array(l.position));
         // The item an item ability is used from: the command's object 1, else found by its string 0's tag (CommandUseAbility's
         // sAbilitySourceItemTag; the UseAbility step, 0x00743F50).
@@ -522,7 +531,7 @@ impl Abilities<'_> {
             }
         ));
         let checked = self.with(|f| {
-            let (mut row, item) = paragon_core::check_use_why(f.world, f.data, object, ability, &tag, given)?;
+            let (mut row, item) = paragon_core::check_use_why(f, object, ability, &tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
             row.projectile = paragon_core::ability_projectile(f, object, &row);
             // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no hostile
@@ -549,9 +558,12 @@ impl Abilities<'_> {
                     paragon_core::ability_stance(f.world, d, object, ability),
                 )
             });
-            Ok((row, item, reach, loops, loop_anim, flight, stance))
+            // The conjure's loop clip counts only where it loops on the caster (`IsAnimationLooping`, 0x0074462A).
+            let looping = loop_anim.is_some_and(|r| f.animation_loops(object, r));
+            let moves = paragon_core::use_moves(f.world, f.data, object, target);
+            Ok((row, item, reach, loops, loop_anim, flight, stance, looping, moves))
         });
-        let (row, item, reach, loops, loop_anim, flight, stance) = match checked {
+        let (row, item, reach, loops, loop_anim, flight, stance, looping, moves) = match checked {
             Ok(c) => c,
             Err((status, why)) => {
                 // A refusal queues no sub-action (`Commands::UseAbilityStart` 0x00743F50), and a command with none ends in
@@ -568,6 +580,26 @@ impl Abilities<'_> {
         // The step's checks passed: it writes the target at the creature's combat data +4 (0x00744204), before the approach.
         self.world.0.ability_target_written(object, target);
         let melee = target != object && row.range == 0 && self.world.0.get(target).is_some();
+        // The conjure's length, its clip's speed and its visual effect, all made by the builder before the approach
+        // (`Commands::UseAbilityStart` 0x00743F50: 0x007445D6..0x0074479A): the start clip's length, the loop clip's where it
+        // loops, `loops` of it, or the command's time.
+        let start = body.clip(row.conjure_anim).map_or(CONJURE_CLIP_SECONDS, |c| c.1);
+        let looped = looping.then(|| {
+            loop_anim
+                .and_then(|r| body.clip(r))
+                .map_or(CONJURE_CLIP_SECONDS, |c| c.1)
+        });
+        let command_time = command.floats.first().copied().unwrap_or(-1.0);
+        let (conjure, effect) = if row.conjure_anim > 0 {
+            let seconds = paragon_core::conjure_seconds(start, looped, loops, command_time);
+            let speed = paragon_core::conjure_speed(start, looped, seconds);
+            let ms = paragon_core::conjure_effect_ms(seconds, speed);
+            let effect = self.with(|f| paragon_core::add_conjure_effect(f, object, row.conjure_vfx, ability, ms));
+            (seconds, effect)
+        } else {
+            // No ConjureAnim: the builder's conjure block is skipped whole, whatever the command's time.
+            (0.0, 0)
+        };
         Some(Casting {
             command: command.id,
             ability,
@@ -578,10 +610,12 @@ impl Abilities<'_> {
             row,
             reach,
             melee,
-            loops,
             loop_anim,
             flight,
             stance,
+            moves,
+            conjure,
+            conjure_effect: effect,
             walked_off: false,
             turning: false,
             approach_begun: false,
@@ -793,6 +827,11 @@ impl Abilities<'_> {
                 self.cast_clip(object, state, body, 0.0)
             }
             CastPhase::Conjure { from, until, loop_from } => {
+                // Every run of the conjure asks the disabling flags again (0x007A66DA).
+                if self.with(|f| paragon_core::conjure_disabled(f.world, f.data, object, state.row.ability_type)) {
+                    self.end(object, &state, paragon_core::DISABLED, body);
+                    return (None, None);
+                }
                 if let Some((from, row)) = loop_from
                     && now >= from
                 {
@@ -871,7 +910,7 @@ impl Abilities<'_> {
         // progress): 4 for a melee use, 15 for another object, 14 for a point; none for the user itself.
         if !state.approach_begun {
             state.approach_begun = true;
-            if state.target != object {
+            if state.moves.approach {
                 let kind = if state.melee {
                     SUBACTION_APPROACH_MELEE
                 } else if state.target == paragon_core::OBJECT_INVALID {
@@ -894,8 +933,9 @@ impl Abilities<'_> {
         );
         // A melee use walks to its place on the target's melee ring, as an attack does (-5 where the
         // ring has no room); any other to within its reach.
-        let (arrived, goal) = if state.turning {
-            // The turn's sub-actions are separate from the approach's: the arrival is not asked again.
+        let (arrived, goal) = if state.turning || !state.moves.approach {
+            // The turn's sub-actions are separate from the approach's: the arrival is not asked again; and a use that queued
+            // no approach (its caster may not move, or the target is itself) is where it is.
             (true, there.truncate())
         } else if state.melee {
             let place = melee_place(
@@ -1006,7 +1046,7 @@ impl Abilities<'_> {
         }
         // In range: stop, turn to face the target, and ask the scripts.
         body.stand();
-        if !state.turn_begun {
+        if !state.turn_begun && state.moves.turn {
             state.turn_begun = true;
             let kind = if state.target == paragon_core::OBJECT_INVALID {
                 SUBACTION_TURN_POINT
@@ -1024,17 +1064,23 @@ impl Abilities<'_> {
         // being on. `TurnToward` also steps the controller itself for a creature not drawn (`turn_toward_update`, the byte +0xAA4).
         // The turn's goal: a point's own (TurnToPoint, sub-action 40, 0x007A6AF0); an object's (TurnToObject, 39, 0x007A69E0,
         // `turn_goal`) its position for an owner with a ranged weapon, else its strike point as seen from the owner.
-        let goal = if state.target == paragon_core::OBJECT_INVALID {
-            Some(there)
+        let goal = if !state.moves.turn {
+            // No turn queued: the use goes on facing as it is.
+            None
+        } else if state.target == paragon_core::OBJECT_INVALID {
+            Some(Some(there))
         } else {
-            self.with(|f| paragon_core::turn_goal(f, object, state.target))
-                .map(Vec3::from_array)
+            Some(
+                self.with(|f| paragon_core::turn_goal(f, object, state.target))
+                    .map(Vec3::from_array),
+            )
         };
-        let Some(goal) = goal else {
+        if let Some(None) = goal {
             self.end(object, &state, paragon_core::FAILED, body);
             return (None, None);
-        };
-        let way = goal - body.at.translation;
+        }
+        let goal = goal.flatten();
+        let way = goal.map_or(Vec3::ZERO, |g| g - body.at.translation);
         // `TurnToward` 0x007A51F0: a way under the float 1e-6 at 0x00B21168 is done at once (0x007A522A).
         if way.truncate().length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
@@ -1062,7 +1108,9 @@ impl Abilities<'_> {
                 }
             }
         }
-        body.face(goal);
+        if let Some(goal) = goal {
+            body.face(goal);
+        }
         let mana = current_of(&self.world.0, object, 8);
         // Sub-action 50's first step begins its progress before the handler runs (`Execute` 0x007A7300), refused or not.
         self.progress_begin(object, SUBACTION_PENDING);
@@ -1079,35 +1127,25 @@ impl Abilities<'_> {
         ));
         // `UseAbilityPending` (0x007A83F0) clears the creature's progress record once it has queued the conjure and the use.
         paragon_core::cast::sub_action_pending_done(&mut self.world.0, object);
-        // The conjure: its start clip, then its loop clip `loops` times.
+        // The conjure (sub-action 7), its first run (`paragon_core::conjure_first_run`): −8 for a disabling effect; with a
+        // ConjureAnim its held visual effect started and the caster's walk dropped.
+        let (ability_type, conjure_anim, effect) =
+            (state.row.ability_type, state.row.conjure_anim, state.conjure_effect);
+        let first = self.with(|f| {
+            let data = f.data;
+            paragon_core::conjure_first_run(f.world, data, object, ability_type, conjure_anim, effect)
+        });
+        match first {
+            Err(status) => {
+                self.end(object, &state, status, body);
+                return (None, None);
+            }
+            Ok(true) => body.walker.drop_walk(),
+            Ok(false) => {}
+        }
         let start = body.clip(state.row.conjure_anim);
         let looped = state.loop_anim.and_then(|r| body.clip(r));
-        let command_time = self
-            .world
-            .0
-            .get(object)
-            .and_then(|o| o.current.as_ref())
-            .and_then(|c| c.floats.first().copied())
-            .unwrap_or(-1.0);
-        let seconds = if state.row.conjure_anim > 0 {
-            paragon_core::conjure_seconds(
-                start.map_or(CONJURE_CLIP_SECONDS, |c| c.1),
-                Some(looped.map_or(CONJURE_CLIP_SECONDS, |c| c.1)),
-                state.loops,
-                command_time,
-            )
-        } else {
-            // No ConjureAnim: the builder's conjure block is skipped whole (0x00743F50), whatever the command's time.
-            0.0
-        };
-        // The conjure's visual effect (ConjureVFX): temporary on the caster for the conjure's
-        // length, started with the conjure where it has an animation (0x007A66A0), so its
-        // duration loops till the cast and its cessation plays then.
-        if state.row.conjure_vfx > 0 && state.row.conjure_anim > 0 {
-            let (row, ability) = (state.row.conjure_vfx, state.ability);
-            let temporary = paragon_core::DURATION_TEMPORARY;
-            self.with(|f| paragon_core::apply_visual_effect(f, object, row, temporary, seconds, ability));
-        }
+        let seconds = state.conjure;
         // The conjure's own draw or sheathe, over its clip, also with no clip for a conjure time of 0; a use with no
         // ConjureAnim has no conjure (0x007A66A0).
         if state.row.conjure_anim > 0
@@ -1163,22 +1201,12 @@ impl Abilities<'_> {
         let mana = current_of(&self.world.0, object, 8);
         self.progress_begin(object, SUBACTION_CAST);
         // Sub-action 8's checks before CAST_START (0x007A7440; DAOLib 5996ac5 dev/ABILITIES.md, "The instant impact with
-        // CastAnim 0 and the other answers of sub-action 8"): a `Range` 0 ability at another object fails with -1 where
-        // that object is a creature out of striking reach (`CCCreature::InStrikingReach` 0x006A3DC0; the ring is not
-        // asked again), at 0x007A74FE-0x007A7553.
-        if target != object
-            && target != paragon_core::OBJECT_INVALID
-            && state.row.range == 0
-            && self.world.0.get(target).is_some()
-            && !self.with(|f| paragon_core::in_striking_reach(f, object, target))
-        {
-            self.say(format!(
-                "{now:.2} s: object {object}'s target {target} is out of striking reach for ability {ability}"
-            ));
-            self.end(object, &state, -1, body);
-            return (None, None);
-        }
+        // CastAnim 0 and the other answers of sub-action 8"), `paragon_core::cast_start`'s: −8 for a disabling effect, then
+        // −1 for a `Range` 0 ability at another creature out of striking reach (the ring is not asked again).
         if let Err(status) = self.with(|f| paragon_core::cast_start(f, object, ability, target, state.item, point)) {
+            self.say(format!(
+                "{now:.2} s: object {object}'s ability {ability} fails before ABILITY_CAST_START ({status})"
+            ));
             self.end(object, &state, status, body);
             return (None, None);
         }
@@ -1532,17 +1560,10 @@ impl Abilities<'_> {
             return None;
         }
         // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), nHit 0.
-        paragon_core::cast_impact(
-            &mut self.world.0,
-            object,
-            ability,
-            target,
-            state.item,
-            to.to_array(),
-            &[],
-        );
+        let item = state.item;
+        self.with(|f| paragon_core::cast_impact(f, object, ability, target, item, to.to_array(), &[]));
         self.say(format!(
-            "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} queued at {target} (health {health:?})"
+            "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} at {target} (health {health:?})"
         ));
         None
     }
@@ -1758,6 +1779,14 @@ pub(super) fn use_abilities(
         if abilities.world.0.update_skipped(object) {
             continue;
         }
+        let mut body = Caster {
+            at,
+            tree: tree.copied(),
+            walker: &mut walker,
+            performer: performer.map(Mut::into_inner),
+            player: player.map(Mut::into_inner),
+            transitions: transitions.map(Mut::into_inner),
+        };
         let state = match casting {
             Some(c) => *c,
             None => {
@@ -1783,19 +1812,11 @@ pub(super) fn use_abilities(
                 else {
                     continue;
                 };
-                let Some(state) = abilities.begin(object, &command) else {
+                let Some(state) = abilities.begin(object, &command, &body) else {
                     continue;
                 };
                 state
             }
-        };
-        let mut body = Caster {
-            at,
-            tree: tree.copied(),
-            walker: &mut walker,
-            performer: performer.map(Mut::into_inner),
-            player: player.map(Mut::into_inner),
-            transitions: transitions.map(Mut::into_inner),
         };
         let (left, launched) = abilities.carry_out(object, state, &mut body);
         // A shape taken this frame (level.rs "changes shape") despawns the creature under the cast: the command is dropped
@@ -1928,10 +1949,15 @@ mod cast_end_tests {
             row: paragon_core::AbilityRow::default(),
             reach: Some(1.0),
             melee: true,
-            loops: 0,
             loop_anim: None,
             flight: None,
             stance: None,
+            moves: paragon_core::UseMoves {
+                approach: true,
+                turn: true,
+            },
+            conjure: 0.0,
+            conjure_effect: 0,
             walked_off: false,
             turning: false,
             approach_begun: false,

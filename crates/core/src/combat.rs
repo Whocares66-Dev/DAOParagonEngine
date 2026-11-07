@@ -268,8 +268,11 @@ pub const REASON_MODE: i32 = 311_941;
 /// Why a creature fails an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility` 0x0071C310
 /// tests them, for CanUseConditionedAbility (819) and for `CanUseAbility` (`kCCCreatureStats_CanUseAbility`, its fourth
 /// test; DAOLib dev/ABILITIES.md, "Why an ability is greyed"): those of abi_base's Conditions also in `asked`; none,
-/// passed (None). Some is the talk-table reason 0x0071C310 writes (abilities.md: 0x364D9 ranged 222425, 0x364DA melee,
-/// 0x364DB shield, 0x4D082 dual, 0x5C674 two-handed, 0x5D8BE group, 0x5D8BF to 0x5D8C1 class, 0x4BE85 mode).
+/// passed. The answer is whether they pass and the talk-table reason 0x0071C310 leaves written through its third argument
+/// (abilities.md: 0x364D9 ranged 222425, 0x364DA melee, 0x364DB shield, 0x4D082 dual, 0x5C674 two-handed, 0x5D8BE group,
+/// 0x5D8BF to 0x5D8C1 class, 0x4BE85 mode): a failure's own, and on a pass the reason of a weapon test that failed before a
+/// later one passed (melee then shield with a shield and no weapon: 0x364DA; the exe writes each failure at once, 0x0071C41B,
+/// 0x0071C43A, 0x0071C458, and nothing clears it), which `CanUseAbility` 0x0071CE90 keeps when its cooldown refuses.
 ///
 /// The weapon bits (melee 0x1, shield 0x2, ranged 0x4, dual weapons 0x40, two-handed 0x80) by the active set's main and
 /// off hand items' class (bitm_base `Type`, +0x6E0, ITEMS.md:517: 2 melee, 3 shield, 6 ranged; two-handed is
@@ -281,50 +284,67 @@ pub const REASON_MODE: i32 = 311_941;
 /// (`CCCreatureAppearance::GetRestrictionGroup` 0x0071A210, row +0x9C) must be non-zero (the columns are apr_base's
 /// AppearanceRestrictionGroup and abi_base's Condition_AppGroup by name [I: hash 0xC7E5BB24 and the row offset are not
 /// matched to them]). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any is asked, need CurrentClass's
-/// (property 27) bit, another class passing; the reason is 0x5D8BF, 0x5D8C0 or 0x5D8C1 [I: which class takes which is
-/// not read; given here in the bits' order, mage, rogue, warrior]. The mode bit (0x10): Condition_Mode, when non-zero,
+/// (property 27) bit, another class passing: a warrior (1) 0x800 (0x0071C536, 0x0071C540, else 0x5D8BF), a mage (2) 0x200
+/// (0x0071C566, 0x0071C570, else 0x5D8C0), a rogue (3) 0x400 (0x0071C596, 0x0071C5A0, else 0x5D8C1). The mode bit (0x10): Condition_Mode, when non-zero,
 /// must be in the creature's active modal abilities (the +0xF8 vector, `CCCreatureStats::HasActiveModalAbility`
 /// 0x0066DD60 called at 0x0071C5F2). The tests in abilities.md's order: weapons, group (0x0071C4BA), class, mode
 /// (0x0071C5BC). Behind the target (0x8) the exe does not test (the scripts do).
-pub(crate) fn conditions_refusal(
+pub(crate) fn use_conditions(
     world: &World,
     data: Option<&dyn crate::world::game::Data>,
     rows: &crate::world::properties::Rows,
     o: u32,
     ability: i32,
     asked: i32,
-) -> Option<i32> {
+) -> (bool, Option<i32>) {
     let column = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
     let mask = column("Conditions") & asked;
+    // The reason as the exe writes it through its third argument: each failed weapon test writes its own at once
+    // (0x0071C41B, 0x0071C43A, 0x0071C458), and a later test that passes does not take it back.
+    let mut written = None;
     if mask == 0 {
-        return None;
+        return (true, written);
     }
     if mask & 0xC7 != 0 {
         let (main, off, two_handed) = crate::items::hand_types(world, data, o);
         let melee = |t: i32| t == 2;
-        let (ok, reason) = if mask & 0x4 != 0 {
-            (main == 6, REASON_RANGED)
+        if mask & 0x4 != 0 {
+            // Ranged decides alone (0x0071C3E0).
+            if main != 6 {
+                return (false, Some(REASON_RANGED));
+            }
         } else {
-            let mut answer = (true, 0);
+            let mut passed = true;
             if mask & 0x1 != 0 {
-                answer = (melee(main) || melee(off) || main == 0, REASON_MELEE);
+                passed = melee(main) || melee(off) || main == 0;
+                if !passed {
+                    written = Some(REASON_MELEE);
+                }
             }
             if mask & 0x2 != 0 {
-                answer = (off == 3, REASON_SHIELD);
+                passed = off == 3;
+                if !passed {
+                    written = Some(REASON_SHIELD);
+                }
             }
             if mask & 0x40 != 0 {
-                answer = (melee(main) && melee(off), REASON_DUAL);
+                // 0x0071C44A: the off hand a melee weapon; 0x0071C44E: the main hand of the off hand's type.
+                passed = melee(off) && main == off;
+                if !passed {
+                    written = Some(REASON_DUAL);
+                }
             }
             if mask & 0x80 != 0 {
+                // 0x0071C467, 0x0071C47A: a two-handed melee main hand passes the weapons whatever the flag before it.
                 if !(melee(main) && two_handed) {
-                    return Some(REASON_TWO_HANDED);
+                    return (false, Some(REASON_TWO_HANDED));
                 }
-                answer = (true, 0);
+                passed = true;
             }
-            answer
-        };
-        if !ok {
-            return Some(reason);
+            // 0x0071C4A4: the last flag decides.
+            if !passed {
+                return (false, written);
+            }
         }
     }
     if mask & 0x100 != 0 {
@@ -333,7 +353,7 @@ pub(crate) fn conditions_refusal(
             .and_then(|c| data.and_then(|d| d.m2da_int(2, "AppearanceRestrictionGroup", c.appearance, "")))
             .unwrap_or(0);
         if column("Condition_AppGroup") & group == 0 {
-            return Some(REASON_APPEARANCE_GROUP);
+            return (false, Some(REASON_APPEARANCE_GROUP));
         }
     }
     // The class bits (0x0071C310's 0xE00 block): the class is property 27's BASE (0x0071B010, slot 5); a warrior
@@ -344,16 +364,16 @@ pub(crate) fn conditions_refusal(
             .get(o)
             .map_or(0.0, |c| crate::world::properties::get(rows, c, 27, BASE)) as i32;
         if let Some(reason) = class_refusal(class, mask) {
-            return Some(reason);
+            return (false, Some(reason));
         }
     }
     if mask & 0x10 != 0 {
         let mode = column("Condition_Mode");
         if mode != 0 && !world.get(o).is_some_and(|c| c.creature.modal.contains(&mode)) {
-            return Some(REASON_MODE);
+            return (false, Some(REASON_MODE));
         }
     }
-    None
+    (true, written)
 }
 
 /// The class condition's refusal (`ForScript_CanUseConditionedAbility` 0x0071C310): the warrior's bit is 0x800, the
@@ -664,11 +684,11 @@ impl Functions<'_> {
     }
 
     /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
-    /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`conditions_refusal`]
+    /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`]
     /// passed.
     fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
         let rows = self.property_rows();
-        conditions_refusal(self.world, self.data, &rows, o, ability, asked).is_none()
+        use_conditions(self.world, self.data, &rows, o, ability, asked).0
     }
 }
 

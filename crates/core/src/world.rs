@@ -450,6 +450,16 @@ pub struct Dying {
     pub due: Option<f64>,
 }
 
+/// An engine event 24 a save held ([`World::restore_location_event`]): when due, to whom, the creature it places (its data's
+/// object 0) and where (floats 0 to 2).
+#[derive(Clone, Copy, Debug)]
+struct LocationEvent {
+    at: f64,
+    receiver: u32,
+    mover: u32,
+    position: [f32; 3],
+}
+
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
@@ -680,6 +690,8 @@ pub struct World {
     /// `destroy_at` when one of that id is added, and dropped once due without one, as `AIMaster::ProcessEvent` (0x0064A8C0)
     /// drops an event no object answers.
     pub restored_destroys: HashMap<u32, f64>,
+    /// A save's engine events 24 ([`World::restore_location_event`]), in the order read, each with when it is due.
+    restored_locations: Vec<LocationEvent>,
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
@@ -844,6 +856,7 @@ impl Default for World {
             spawn_dead_pending: Vec::new(),
             release_shown: Vec::new(),
             restored_destroys: HashMap::new(),
+            restored_locations: Vec::new(),
             registrations: 0,
             pools: Vec::new(),
             pools_due: false,
@@ -999,6 +1012,68 @@ impl World {
             None => {
                 self.restored_destroys.entry(id).or_insert(at);
             }
+        }
+    }
+
+    /// A save's plain engine event read back (`EBAS`: ids 6, 7, 11, 12, 13, 16 and 27, read by 0x0079BF60 from its five
+    /// fields), due `at`, for `target`, as `AIMaster::ProcessEvent` (0x0064A8C0) would deliver it to the target's
+    /// `EventHandler` (slot 0xC8). `CCObject::EventHandler` (0x00698A50) acts on 11 alone, the destroy `DestroyObject` queues
+    /// (0x00696A60), which comes back as the target's pending destroy ([`World::restore_destroy`]). 6, 7, 12 and 13 reach no
+    /// handler that does anything. 27 reaches the creature's (`CCCreature::EventHandler` 0x006A25C0, `CMP EAX, 0x1b` at
+    /// 0x006A25CC, taken at 0x006A25D4), which calls the net layer's slot 0x40 with it (`CNetLayer::RemovePlayer`, which
+    /// returns at once with no session; the call at 0x006A25D6) and runs no script, so it changes nothing a single-player
+    /// game holds. Those are put back as nothing. Answers false for an id it does not put back: 16 (an item's stack used,
+    /// `CCItem::EventHandler`), whose handling is unread here [I] (no caller of `AddEvent` or `AddEventDeltaTime` queues it
+    /// either), and any other.
+    pub fn restore_plain_event(&mut self, id: i32, target: u32, at: f64) -> bool {
+        match id {
+            0xB => {
+                self.restore_destroy(target, at);
+                true
+            }
+            6 | 7 | 12 | 13 | 0x1B => true,
+            _ => false,
+        }
+    }
+
+    /// A save's engine event 24 read back (`SavegameEventID` 24, a script event's record, SCE1, read by 0x0079C000; DAOLib
+    /// dev/SAVES.md), due `at`, for `receiver`, with its data's floats and objects. Nothing in the exe queues one (no caller
+    /// of `AIMaster::AddEvent` 0x0064ACE0 or `AddEventDeltaTime` 0x0064A230 pushes 24), so a save is where it comes from. When
+    /// it falls due, `CCCreature::EventHandler` (0x006A25C0) acts on it alone and runs no script (0x006A2633, event 0x18): see
+    /// [`World::location_events_due`].
+    pub fn restore_location_event(&mut self, receiver: u32, at: f64, floats: &[f32], objects: &[u32]) {
+        let float = |i: usize| floats.get(i).copied().unwrap_or(0.0);
+        self.restored_locations.push(LocationEvent {
+            at,
+            receiver,
+            mover: objects.first().copied().unwrap_or(OBJECT_INVALID),
+            position: [float(0), float(1), float(2)],
+        });
+    }
+
+    /// The engine events 24 due by now, in the order they were read, as `CCCreature::EventHandler` (0x006A25C0, event 0x18
+    /// at 0x006A2633) handles one: floats 0, 1 and 2 of its data the place (0x006A263C..0x006A265B) and object 0 a creature
+    /// (`GetCreatureById` 0x005D58C0); where that creature and the receiver's area (`CCObject::Area` 0x00695180) both exist
+    /// (0x006A267F, 0x006A2683) the creature is placed there through its slot 0xF8 (`CCCreature::SetLocation` 0x006B6BC0
+    /// with (area, &place, 0), the call at 0x006A26AF), its facing kept; the data is then freed (0x006A26B3) and no script
+    /// runs. One whose receiver is gone, or is not a creature, is dropped (`AIMaster::ProcessEvent` 0x0064A8C0 frees an event
+    /// no object answers; any other object's handler passes 24 by).
+    pub fn location_events_due(&mut self) {
+        let now = self.now;
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.restored_locations)
+            .into_iter()
+            .partition(|e| e.at <= now);
+        self.restored_locations = kept;
+        for e in due {
+            let creature = |w: &World, id: u32| w.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
+            if !creature(self, e.receiver) || !creature(self, e.mover) {
+                continue;
+            }
+            let area = self.get(e.receiver).map_or(OBJECT_INVALID, |o| o.area);
+            if self.get(area).is_none_or(|a| a.kind != ObjectType::Area) {
+                continue;
+            }
+            crate::vm::functions::Functions::new(self).set_location(e.mover, area, e.position, None);
         }
     }
 
@@ -2433,6 +2508,7 @@ impl World {
     pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
         crate::effects::projectiles::land_projectiles(self);
         self.destroy_due();
+        self.location_events_due();
         let at = self.queue.iter().position(|(_, q, delayed)| {
             q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind)
         });

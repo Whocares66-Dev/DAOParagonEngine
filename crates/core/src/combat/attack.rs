@@ -641,7 +641,7 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
 pub const FLAG_SWING_DISABLED: i32 = 4;
 
 /// The bit of `GetEffectsFlags` that fails a turn (`CSSubActionHandler::TurnToward` 0x007A51F0, `& 2`): movement disabled.
-const FLAG_TURN_DISABLED: i32 = 2;
+pub(crate) const FLAG_TURN_DISABLED: i32 = 2;
 
 /// The turn's failure, -8 (the same code as the swing's, `ability::DISABLED`).
 pub const TURN_DISABLED: i32 = crate::combat::ability::DISABLED;

@@ -1124,6 +1124,10 @@ const DAY_MS: i64 = paragon_core::DAY_MS;
 /// as a plain `EBAS` entry.
 pub(crate) const DESTROY_EVENT: i32 = 0xB;
 
+/// The engine event `CCCreature::EventHandler` (0x006A25C0) handles itself, placing a creature (`CMP EAX, 0x18` at
+/// 0x006A2630).
+const LOCATION_EVENT: i32 = 0x18;
+
 /// The AI master's queue as the save keeps it (SavegameEventQueue, read back at 0x0064AAD0): each script
 /// event queued again for its target, due as far from now as it was from the save's world timer. An
 /// event whose target isn't in the world (in an area not entered) stays queued, and is dropped when it
@@ -1131,30 +1135,39 @@ pub(crate) const DESTROY_EVENT: i32 = 0xB;
 /// DAOLib dev/LOAD_EVENTS.md).
 ///
 /// A plain entry (`EBAS`: ids 6, 7, 11, 12, 13, 16 and 27, read by 0x0079BF60 from its five fields) is an engine event
-/// with no data, delivered to its target's `EventHandler` (`AIMaster::ProcessEvent` 0x0064A8C0, slot 0xC8). Of those,
-/// `CCObject::EventHandler` (0x00698A50) acts on 11 alone, the destroy `DestroyObject` queues (0x00696A60), which comes back
-/// as the target's pending destroy (`destroy_at`, delivered by `World::destroy_due`, with the handlers' tests of
-/// destroyable and the hero). 6, 7, 12 and 13 reach no handler that does anything (the object's, the creature's 0x006A25C0,
-/// the placeable's 0x0074D030 and the item's 0x00753B10 pass them by; the area's 0x0067F180 and the module's 0x005FF850
-/// run a script only for an event with data), so they are dropped as the engine would drop them. 16 (an item's stack
-/// used, `CCItem::EventHandler`) and 27 (a creature's, `CCCreature::EventHandler`) are not restored: what posts them and
-/// what 27 does are not read [I], and no save seen holds either.
+/// with no data, delivered to its target's `EventHandler` (`AIMaster::ProcessEvent` 0x0064A8C0, slot 0xC8):
+/// [`paragon_core::World::restore_plain_event`] says what each comes to (27 the creature's handler takes to the net layer at
+/// 0x006A25D6 and nothing more; the placeable's handler 0x0074D030 and the item's
+/// 0x00753B10 pass 6, 7, 12 and 13 by too; the area's 0x0067F180 and the module's 0x005FF850 run a script only for an
+/// event with data).
+///
+/// A script event's record (`SCE1`) comes with id 10 or 24 (0x0079C0C0). Id 10 is the script event, queued again for its
+/// target; id 24 is the creature handler's own (0x006A25C0 at 0x006A2633), which places the creature of its data's object 0
+/// (its SetLocation slot called at 0x006A26AF)
+/// at its floats 0 to 2 in the receiver's area and runs no script ([`paragon_core::World::restore_location_event`]).
 pub fn restore_events(world: &mut World, save: &Save) {
     let (day, time) = save.world_timer;
     let (mut queued, mut skipped) = (0, 0);
     for e in &save.events {
         let due_ms = (i64::from(e.day) - i64::from(day)) * DAY_MS + i64::from(e.time) - i64::from(time);
         let Some(s) = &e.script else {
-            match e.id {
-                DESTROY_EVENT => {
-                    world.restore_destroy(e.target, world.now + due_ms.max(0) as f64 / 1000.0);
-                    queued += 1;
-                }
-                6 | 7 | 12 | 13 => {}
-                _ => skipped += 1,
+            if world.restore_plain_event(
+                e.id,
+                e.target,
+                world.now + due_ms.max(0) as f64 / f64::from(paragon_core::MS_PER_SECOND),
+            ) {
+                queued += 1;
+            } else {
+                skipped += 1;
             }
             continue;
         };
+        let at = world.now + due_ms.max(0) as f64 / f64::from(paragon_core::MS_PER_SECOND);
+        if e.id == LOCATION_EVENT {
+            world.restore_location_event(e.target, at, &s.data.floats, &s.data.objects);
+            queued += 1;
+            continue;
+        }
         let mut event = paragon_core::EventData::new(s.kind);
         event.creator = s.creator;
         // The event's own target, apart from the object it is delivered to (a perception event names another).
@@ -1163,7 +1176,6 @@ pub fn restore_events(world: &mut World, save: &Save) {
         event.floats = s.data.floats.clone();
         event.objects = s.data.objects.clone();
         event.strings = s.data.strings.clone();
-        let at = world.now + due_ms.max(0) as f64 / 1000.0;
         world.queue_restored(
             e.target,
             paragon_core::Queued {
@@ -1985,19 +1997,21 @@ mod tests {
         );
         assert_eq!(bar.slots[&(0, 6)].tag, "gen_im_missing", "with its copies");
         assert!(!bar.slots[&(0, 4)].is_item(), "an ability's slot has no copies");
-        // Greyed on the current bar (1): the has-item test, first of CanUseAbility's, whatever the tables.
-        assert_eq!(
-            paragon_core::quickslot_usable(&world, Some(&ItemAbility), hero, 7, None),
-            Err(Some(paragon_core::REASON_NO_ITEM))
-        );
-        // Written back with its copies (the writer 0x0062B1E0), the slot number always.
-        let written = crate::save::capture::quickslots_of(&world, hero);
-        let gone = written.iter().find(|q| (q.bar, q.number) == (0, Some(6))).unwrap();
-        assert_eq!((gone.ability, gone.item_tag.as_str()), (200203, "gen_im_missing"));
         assert!(
             !bar.slots.contains_key(&(0, 0)),
             "slots keep their numbers, not their order"
         );
+        // Greyed on the current bar (1): the has-item test, first of CanUseAbility's, whatever the tables.
+        let usable = {
+            let mut f = paragon_core::Functions::new(&mut world);
+            f.data = Some(&ItemAbility);
+            paragon_core::quickslot_usable(&mut f, hero, 7, None)
+        };
+        assert_eq!(usable, Err(Some(paragon_core::REASON_NO_ITEM)));
+        // Written back with its copies (the writer 0x0062B1E0), the slot number always.
+        let written = crate::save::capture::quickslots_of(&world, hero);
+        let gone = written.iter().find(|q| (q.bar, q.number) == (0, Some(6))).unwrap();
+        assert_eq!((gone.ability, gone.item_tag.as_str()), (200203, "gen_im_missing"));
         let other = world.add_as(
             Some(8),
             ObjectType::Creature,

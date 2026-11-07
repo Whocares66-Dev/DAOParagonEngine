@@ -1204,9 +1204,21 @@ fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let ability = param(&params, "ability").and_then(Value::as_i64).map(|a| a as i32);
     let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
+        let mut cache = std::mem::take(&mut *world.resource_mut::<crate::scripting::ScriptCache>());
         let mut script = world.resource_mut::<ScriptWorld>();
-        crate::scripting::spending::use_item(&mut script, &install, Some(&talks), caster, item, target, ability, None)
-            .map(|ability| json!({ "object": caster, "item": item, "ability": ability }))
+        let used = crate::scripting::spending::use_item(
+            &mut script,
+            &install,
+            &mut cache,
+            Some(&talks),
+            caster,
+            item,
+            target,
+            ability,
+            None,
+        );
+        *world.resource_mut::<crate::scripting::ScriptCache>() = cache;
+        used.map(|ability| json!({ "object": caster, "item": item, "ability": ability }))
             .map_err(bad)
     })
 }
@@ -1230,9 +1242,10 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
         let data = crate::scripting::install_data::InstallData::new(&install, Some(&talks));
+        let mut cache = std::mem::take(&mut *world.resource_mut::<crate::scripting::ScriptCache>());
         let mut script = world.resource_mut::<ScriptWorld>();
-        let w = &mut script.0;
         if let Some(set) = param(&params, "set") {
+            let w = &mut script.0;
             let int = |k: &str| set.get(k).and_then(Value::as_i64).map(|v| v as i32);
             let tag = set.get("tag").and_then(Value::as_str).unwrap_or("");
             // `learn`: the creature is given the ability first, as AddAbility's insert does (a test's spell, #340; no
@@ -1251,6 +1264,24 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 tag,
             );
         }
+        // CanUseAbility for each slot of the bar shown (it may run an item's restriction scripts).
+        let shown: Vec<i32> = script.0.interface.quickbars.get(&o).map_or(Vec::new(), |bar| {
+            bar.slots
+                .keys()
+                .filter(|(b, _)| *b == bar.current)
+                .map(|&(_, n)| n)
+                .collect()
+        });
+        let usable: std::collections::HashMap<i32, Result<(), Option<i32>>> =
+            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                shown
+                    .into_iter()
+                    .map(|n| (n, paragon_core::quickslot_usable(f, o, n, conjuring)))
+                    .collect()
+            });
+        *world.resource_mut::<crate::scripting::ScriptCache>() = cache;
+        let script = world.resource::<ScriptWorld>();
+        let w = &script.0;
         let Some(bar) = w.interface.quickbars.get(&o) else {
             return Ok(json!({ "object": o, "bars": null }));
         };
@@ -1271,7 +1302,7 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     "template": copies.map(|c| c.template.clone()),
                 });
                 if b == bar.current {
-                    let usable = paragon_core::quickslot_usable(w, Some(&data), o, n, conjuring);
+                    let usable = usable.get(&n).cloned().unwrap_or(Err(None));
                     let reason = usable.err().flatten();
                     v["usable"] = json!(usable.is_ok());
                     v["reason"] = json!(reason);
