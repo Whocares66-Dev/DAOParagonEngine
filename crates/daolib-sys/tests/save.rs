@@ -814,3 +814,32 @@ fn a_triggers_outline_and_class_round_trip_through_a_das() {
     assert_eq!(back.geometry, trigger.geometry);
     assert_eq!((back.trigger_type, back.music), (Some(5), Some(music)));
 }
+
+/// `CCPlayer::LoadFromSavegame` (0x0069DBB0): the player's MapZoom (field 16295, set at 0x0069DC81) and LegendVisible (16296,
+/// any byte but 0 true, set at 0x0069DCB1) are kept by a save and read back from it, and a save that does not carry them
+/// (0x0069DC53 taken) has a new party's, 1.0 and false (`CreateParty` 0x0069D200). Through a written blank save, no install.
+#[test]
+fn load_from_savegame_0x0069dbb0_keeps_the_maps_zoom_and_legend() {
+    let write = |zoom: f32, legend: bool| {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            1,
+        );
+        assert_eq!((save.map_zoom, save.map_legend), (1.0, false), "a new party's settings");
+        save.map_zoom = zoom;
+        save.map_legend = legend;
+        let written = save
+            .write_original(&daolib_sys::save::blank().expect("blank"))
+            .expect("written");
+        Save::parse(&written.bytes).expect("reads")
+    };
+    let back = write(0.5, true);
+    assert_eq!((back.map_zoom, back.map_legend), (0.5, true));
+    let back = write(2.25, false);
+    assert_eq!((back.map_zoom, back.map_legend), (2.25, false));
+}
