@@ -1914,8 +1914,13 @@ def cmd_verify(a):
     note = open(a.note, encoding="utf-8").read() if a.note else ""
     cites = lambda text, addr: re.search(r"0x0*%x\b" % int(addr, 16), text, re.I) is not None  # noqa: E731
     rows, bad, untested = [], 0, []
+    batch = None  # the batch's functions: --functions, else the porter's hand-back; without either, every done function
+    if a.functions:
+        batch = {hexaddr(x) for x in a.functions.split(",")}
+    elif a.porter:
+        batch = {hexaddr(x["address"]) for x in json.load(open(a.porter, encoding="utf-8")).get("functions") or []}
     for k, v in sorted(state["nodes"].items()):
-        if v["status"] != "done":
+        if v["status"] != "done" or (batch is not None and k not in batch):
             continue
         for i, d in diff_ids(k, v["answer"]):
             m = re.search(r"^.*%s\b\s*[:\-]\s*(\S.{9,})$" % re.escape(i), note, re.M)
@@ -2100,6 +2105,8 @@ def main():
     v.add_argument("--note", help="the porter's note: lines '<id>: why it was left'")
     v.add_argument("--tree", help="the patched worktree: finds test modules, and counts its tests")
     v.add_argument("--no-tests", action="store_true")
+    v.add_argument("--functions", help="the batch: comma-separated addresses (else --porter's, else every done function)")
+    v.add_argument("--porter", help="the porter's hand-back JSON: its functions are the batch")
     a = ap.parse_args()
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
      "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate}[a.cmd](a)
