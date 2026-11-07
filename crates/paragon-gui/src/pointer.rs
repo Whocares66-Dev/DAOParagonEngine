@@ -1,0 +1,296 @@
+//! What the interface's movies are told of the mouse, and when: the engine's `ScaleformManager` rules, with no player behind them
+//! so each can be tested alone (the host, `paragon/src/ui/gui.rs`, applies the calls these give).
+//!
+//! What was taken from where (addresses are the GOG exe's; DAOLib dev/GUI.md for the scene flags):
+//! - `MouseToViewport` 0x00510850: [`mouse_to_viewport`].
+//! - `MouseOverInterface` 0x00511420: [`Pointer::over_interface`].
+//! - `GuiMovie::SendMouseMove` 0x00518860: [`mouse_move_target`].
+//! - `SendMouseMoves` 0x00515680: [`Pointer::send_mouse_moves`], with `GuiMovie::SyncButtons` 0x00518BD0: [`sync_buttons`].
+//! - `StopMovie` 0x00511940 and `GuiMovie::FinishSceneFromGame` 0x00518CD0: [`finish_scene`].
+//! - `DeliverAllTokens` 0x00511CA0, `GuiMovie::DeliverTokens` 0x00519B00 and `MovieRecord::Step` 0x0051ADA0: [`runs_in_load`].
+//! - `HasViewportChanged` 0x00523A80: [`ViewportCache::changed`].
+//! - `MessageRegistry::DeliverPosted` 0x004D8380: [`next_posted`].
+//!
+//! Containers: the hit list (+0x80), the drag list (+0x90) and the capture (+0xA0) are vectors of movie records in the exe; here
+//! they hold the host's movie indexes. The hit list's order is seen (the walk is front to back and the front is the last), so
+//! it keeps the order the host gives; the drag list's order is seen only in the order of the moves, which is kept. The exe's
+//! bounds-checked accesses answer a default element for an index out of range; every index here is in range by construction.
+
+use std::sync::Mutex;
+
+/// The point GFx is given to let every rollover go: the constant at 0x00AF56E4 (-999.0f), on both axes.
+pub const OFF_SCREEN: (i32, i32) = (-999, -999);
+
+/// The pointer outside the viewport (`MouseToViewport`'s answer).
+pub const OUTSIDE: (i32, i32) = (-1, -1);
+
+/// The renderer record `MouseToViewport` reads through the graphics' slot 0xC8: the enabled byte (+0x24) and the rectangle
+/// (+0x28 left, +0x2C top, +0x30 width, +0x34 height).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Viewport {
+    pub enabled: bool,
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// `MouseToViewport` 0x00510850: the raw pointer in the viewport's coordinates, or `OUTSIDE` when it is not in the rectangle.
+/// With no record, or one not enabled, the raw pair is the answer. The exe's tests, which are kept as they are: x against the
+/// left side only (0x00510893), then y against left + width (0x0051089F, the width added to the left), the top (0x005108A6) and
+/// top + height (0x005108B1).
+pub fn mouse_to_viewport(raw: (i32, i32), viewport: Option<Viewport>) -> (i32, i32) {
+    let Some(v) = viewport.filter(|v| v.enabled) else {
+        return raw;
+    };
+    let (x, y) = raw;
+    if x < v.left || y > v.width + v.left || y < v.top || y > v.height + v.top {
+        return OUTSIDE;
+    }
+    (x - v.left, y - v.top)
+}
+
+/// `GuiMovie+0x38` when the scene has been told to finish (set by `FinishSceneFromGame` 0x00518CD0).
+pub const STATE_FINISHED: u8 = 1;
+/// `GuiMovie+0x38` when the movie is shown (`IsShown` 0x005184D0).
+pub const STATE_SHOWN: u8 = 2;
+/// The scene flag (`GuiMovie+0x24`) that makes the movies behind it get a leave.
+pub const FLAG_MODAL: u8 = 0x20;
+/// The scene flag that keeps a movie running while the loading task runs.
+pub const FLAG_LOADING: u8 = 0x10;
+
+/// The flags the scenes are built with (`GUIScene`'s last argument, the movie record's +0x24; DAOLib dev/GUI.md, the scene table),
+/// by the scene's movie. Scenes with none, and movies that are not a scene's, are 0.
+pub fn scene_flags(movie: &str) -> u8 {
+    match movie {
+        "load_town" | "worldmap" | "load_light" | "load_custom" => FLAG_LOADING,
+        "guiscreenshots" | "guicommunityfeatures" => 0x22,
+        "spellstalents" | "skills" => 0x04,
+        "mainmenu" | "popuplayer" | "savescreen" | "login" | "loginconnecting" | "purchaseconfirm"
+        | "loginnewaccount" | "prccontentmanager" | "loginviewtos" | "contentinstalling" | "itemexamine"
+        | "purchasingcontent" | "credits" | "newgame" => FLAG_MODAL,
+        _ => 0,
+    }
+}
+
+/// `GuiMovie::SendMouseMove` 0x00518860: where the move goes (the off-screen point is sent at 0x005188FD).
+/// The pointer's own point when `inside` is set, the movie's state is
+/// not 1 (finished) and neither coordinate is -1 (0x00518890, 0x00518895, 0x005188A0, 0x005188A8); otherwise `OFF_SCREEN`.
+pub fn mouse_move_target(point: (i32, i32), inside: bool, state: u8) -> (i32, i32) {
+    if !inside || state == STATE_FINISHED || point.0 == -1 || point.1 == -1 {
+        OFF_SCREEN
+    } else {
+        point
+    }
+}
+
+/// A button's call on a movie that `GuiMovie::SyncButtons` 0x00518BD0 makes (the numbers are the engine's: 0 left, 1 right,
+/// 2 middle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonCall {
+    Down(u8),
+    Up(u8),
+}
+
+/// `GuiMovie::SyncButtons` 0x00518BD0, for the buttons left, middle and right in turn: a button that is down and has neither its
+/// plain bit nor its double-click bit in the movie's held mask (+0x34: bit n for button n, bit n+4 for its double click; masks
+/// 0x11, 0x44, 0x22) is pressed; one that is up and has either is released.
+pub fn sync_buttons(held_mask: u8, down: [bool; 3]) -> Vec<ButtonCall> {
+    let [left, middle, right] = down;
+    let mut calls = Vec::new();
+    // Each button's number and its bits in the held mask: left 0 and 0x11, middle 2 and 0x44, right 1 and 0x22 (0x00518BD0).
+    const BUTTONS: [(u8, u8); 3] = [(0, 0x11), (2, 0x44), (1, 0x22)];
+    for (is_down, (button, bits)) in [left, middle, right].into_iter().zip(BUTTONS) {
+        let held = held_mask & bits != 0;
+        if is_down && !held {
+            calls.push(ButtonCall::Down(button));
+        } else if !is_down && held {
+            calls.push(ButtonCall::Up(button));
+        }
+    }
+    calls
+}
+
+/// `StopMovie` 0x00511940 on a movie it has found: the buttons it holds are released (`SyncButtons` with all three up), then
+/// `FinishSceneFromGame` 0x00518CD0 sends the move at (0, 0) with `inside` false, so to `OFF_SCREEN`, before it invokes
+/// `_root.FinishSceneFromGame` and sets the state to `STATE_FINISHED`.
+///
+/// The buttons are released at 0x00511961, before the move.
+pub fn finish_scene(held_mask: u8) -> (Vec<ButtonCall>, (i32, i32)) {
+    (
+        sync_buttons(held_mask, [false; 3]),
+        mouse_move_target((0, 0), false, STATE_SHOWN),
+    )
+}
+
+/// A double click is the button's number plus this, as the engine numbers the events (`DispatchMouseDown` 0x00512340).
+pub const DOUBLE_CLICK: u8 = 4;
+
+/// `GuiMovie::MouseUp` 0x00518A50: the up is sent whatever the mask says (0x00518B27) and the whole mask is cleared, the other
+/// buttons' bits too (0x00518B24, 0x00518BAC): the held and double-click flags after one button's release.
+pub fn after_mouse_up(_held: [bool; 3], _double: [bool; 3]) -> ([bool; 3], [bool; 3]) {
+    ([false; 3], [false; 3])
+}
+
+/// A movie's held-button mask (+0x34, 0x00518BD0): bit n for button n held, bit n + 4 for its double click.
+pub fn held_mask(held: [bool; 3], double: [bool; 3]) -> u8 {
+    // The double-click bits are the plain bits shifted up by the double click's number (`DispatchMouseDown` 0x00512340).
+    const DOUBLE_SHIFT: usize = DOUBLE_CLICK as usize;
+    (0..held.len()).fold(0, |mask, b| {
+        mask | u8::from(held[b]) << b | u8::from(double[b]) << (b + DOUBLE_SHIFT)
+    })
+}
+
+/// What the manager reads of a movie record when it sends the moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MovieInfo {
+    pub flags: u8,
+    pub state: u8,
+}
+
+/// A call `SendMouseMoves` makes on a movie (by the host's index).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Call {
+    /// A mouse move to this point (`OFF_SCREEN` lets the rollovers go).
+    Move { movie: usize, to: (i32, i32) },
+    /// `SyncButtons` with the input's buttons (left, middle, right).
+    Sync { movie: usize, down: [bool; 3] },
+}
+
+/// The manager's pointer state: the movies under the pointer (+0x80, back to front in the set's order: the last is the front),
+/// the movies being dragged (+0x90) and the capture (+0xA0, the movie that took a press).
+#[derive(Default, Debug)]
+pub struct Pointer {
+    hits: Vec<usize>,
+    pub drag: Vec<usize>,
+    pub capture: Option<usize>,
+}
+
+impl Pointer {
+    /// The movie in front under the pointer: the hit list's last (what `SendKeysAndText` 0x00514C90, `ScaleformManager::Update`
+    /// 0x00516760 and the mouse dispatches read).
+    pub fn front(&self) -> Option<usize> {
+        self.hits.last().copied()
+    }
+
+    /// The movies under the pointer, back to front.
+    pub fn hits(&self) -> &[usize] {
+        &self.hits
+    }
+
+    /// `MouseOverInterface` 0x00511420: false while the manager is not active (+0x15); else true unless the hit list is empty
+    /// and there is no capture movie.
+    /// (The capture counts: 0x00511438.)
+    pub fn over_interface(&self, active: bool) -> bool {
+        active && (!self.hits.is_empty() || self.capture.is_some())
+    }
+
+    /// `SendMouseMoves` 0x00515680, once a frame, for the pointer at `cursor` (`MouseToViewport`'s answer) and the movies
+    /// `under` it (`MoviesUnderPoint` 0x00515560: the active movies whose view hit-tests at the point, in set order).
+    /// `buttons` is the input's left, middle and right (`Input::IsDown` 0x36, 0x37, 0x38). The calls come in the exe's order.
+    pub fn send_mouse_moves(
+        &mut self,
+        cursor: (i32, i32),
+        under: Vec<usize>,
+        movies: &[MovieInfo],
+        buttons: [bool; 3],
+    ) -> Vec<Call> {
+        let state = |m: usize| movies.get(m).map_or(0, |i| i.state);
+        let mut calls = Vec::new();
+        // Outside the viewport (0x005156C7, 0x005156CD): every movie in the list is let go and the list is emptied.
+        if cursor == OUTSIDE {
+            for &m in &self.hits {
+                calls.push(Call::Move {
+                    movie: m,
+                    to: mouse_move_target(cursor, false, state(m)),
+                });
+            }
+            self.hits.clear();
+            return calls;
+        }
+        // A movie of the old list that is not in the new one is let go (0x0051579B, the move at 0x005157C5).
+        for &m in &self.hits {
+            if !under.contains(&m) {
+                calls.push(Call::Move {
+                    movie: m,
+                    to: mouse_move_target(cursor, false, state(m)),
+                });
+            }
+        }
+        // The list is the hit test's answer of this frame (0x005157D6), and the moves below are sent every frame (0x0051582D),
+        // to a movie whose state is 1 as a leave all the same.
+        self.hits = under;
+        // Front to back; once a movie with the modal flag has been passed, those behind it are let go (0x00515856).
+        let mut blocked = false;
+        for &m in self.hits.iter().rev() {
+            calls.push(Call::Move {
+                movie: m,
+                to: mouse_move_target(cursor, !blocked, state(m)),
+            });
+            if movies.get(m).is_some_and(|i| i.flags & FLAG_MODAL != 0) {
+                blocked = true;
+            }
+        }
+        for &m in &self.drag {
+            calls.push(Call::Move {
+                movie: m,
+                to: mouse_move_target(cursor, true, state(m)),
+            });
+        }
+        // The capture, when it is shown (0x005158C1, 0x005158CE): moved, its buttons brought to the input's (0x00515959), and
+        // dropped once none is down (0x00515960, 0x00515966, 0x0051596C).
+        if let Some(c) = self.capture
+            && state(c) == STATE_SHOWN
+        {
+            calls.push(Call::Move {
+                movie: c,
+                to: mouse_move_target(cursor, true, state(c)),
+            });
+            calls.push(Call::Sync {
+                movie: c,
+                down: buttons,
+            });
+            if !buttons.contains(&true) {
+                self.capture = None;
+            }
+        }
+        calls
+    }
+}
+
+/// `GuiMovie::DeliverTokens` 0x00519B00 (called for each movie by `DeliverAllTokens` 0x00511CA0) and `MovieRecord::Step`
+/// 0x0051ADA0: while the loading task runs (the flag the update is given: 1 from `UpdateAndRenderLoadingGUITask::Execute`
+/// 0x00528940, 0 from `UpdateGUI` 0x005D5460) only a movie whose scene has the loading flag (+0x24 bit 0x10) is stepped and
+/// given its tokens; the others keep theirs pending.
+///
+/// (The call is made for every movie at 0x00511CF7 with the flag; the gate is at 0x00519B38.)
+pub fn runs_in_load(loading_task: bool, scene_flags: u8) -> bool {
+    !loading_task || scene_flags & FLAG_LOADING != 0
+}
+
+/// The graphics' rectangle and fullscreen byte `GUISystem::HasViewportChanged` 0x00523A80 keeps (+0xF0..+0xFC, +0x100).
+#[derive(Default, Debug)]
+pub struct ViewportCache {
+    rect: [i32; 4],
+    fullscreen: bool,
+}
+
+impl ViewportCache {
+    /// Whether the screen rectangle or the fullscreen flag differs from the last call's (0x00523AAF to 0x00523ADB); both are
+    /// stored as they are now.
+    pub fn changed(&mut self, rect: [i32; 4], fullscreen: bool) -> bool {
+        let changed = self.rect != rect || self.fullscreen != fullscreen;
+        self.rect = rect;
+        self.fullscreen = fullscreen;
+        changed
+    }
+}
+
+/// `MessageRegistry::DeliverPosted` 0x004D8380: the next posted message, the oldest first, taken from the queue; none when it is
+/// empty. The exe tests the count again after each delivery, so a message posted while one is delivered is delivered in the
+/// same pass: the caller loops until this answers none. (The ring buffer's blocks, head and wrap are its own layout: only the
+/// order is seen.)
+pub fn next_posted<T>(queue: &Mutex<Vec<T>>) -> Option<T> {
+    let mut queue = queue.lock().unwrap();
+    if queue.is_empty() { None } else { Some(queue.remove(0)) }
+}

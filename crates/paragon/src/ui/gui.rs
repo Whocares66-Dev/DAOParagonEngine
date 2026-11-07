@@ -35,8 +35,10 @@ use paragon_core::GameMode;
 use paragon_core::chargen::{Select, SelectKind};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
+use paragon_gui::keys::{self, RawKey};
 use paragon_gui::layers::{Layer, Layers};
-use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
+use paragon_gui::player::{Device, ExternalValue, Gui, Host, InitValue, Reply};
+use paragon_gui::pointer::{self, ButtonCall, Call, MovieInfo, Pointer, Viewport, ViewportCache};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
@@ -143,6 +145,8 @@ pub struct GuiInput {
     /// The remote control's last left press, for what the world takes of it (the party picker's scene).
     pub last_press: Option<(f64, f64)>,
     events: Vec<RemoteEvent>,
+    /// The remote control's buttons as they stand (left, right, middle: the engine's numbers), what `Input::IsDown` answers of them.
+    down: [bool; 3],
 }
 
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
@@ -887,9 +891,7 @@ struct Movie {
     finished: bool,
     /// The scene is hidden (HideMovie done): frozen until shown again.
     hid: bool,
-    /// Where the pointer was when the movie was made, until it moves: the movie is not told of it before.
-    pointer_held: Option<(f64, f64)>,
-    /// The pointer is over something of the movie that takes the mouse (`gui.over()`, as at a press), this frame.
+    /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer (`MoviesUnderPoint`).
     over: bool,
     /// The screen the movie was made for, where two scenes share it (the skills' and the spells', `abilities`): the other's
     /// show closes it and makes it again, as the engine's full-screen switch pops the one and shows the other.
@@ -925,9 +927,6 @@ const PAPERDOLL_ART: [(&str, &str); 2] = [
     ("inventory", "_root.instance29"),
     ("characterrecord", "_root.instance37"),
 ];
-
-/// A key pressed (true) or released.
-struct PressedKey(bool);
 
 /// The players, on the main thread (Ruffle's is not Send).
 #[derive(Default)]
@@ -982,7 +981,6 @@ fn spawn_nodes(
             finished: false,
             hid: false,
             shown_for: Screen::None,
-            pointer_held: None,
             over: false,
         });
     }
@@ -2412,6 +2410,16 @@ fn names_have(names: &[String], wanted: &str) -> bool {
     names.iter().any(|n| n == wanted)
 }
 
+/// The window's raw input and the manager's pointer state, in one parameter (a system takes sixteen).
+#[derive(bevy::ecs::system::SystemParam)]
+struct Raw<'w, 's> {
+    wheel: MessageReader<'w, 's, MouseWheel>,
+    keys: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
+    ime: MessageReader<'w, 's, bevy::window::Ime>,
+    pointer: Local<'s, Pointer>,
+    viewport: Local<'s, ViewportCache>,
+}
+
 /// What the movies share with the engine's side, in one parameter (a system takes sixteen).
 #[derive(bevy::ecs::system::SystemParam)]
 struct Shares<'w> {
@@ -2443,8 +2451,7 @@ fn drive(
     windows: Query<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut remote: ResMut<GuiInput>,
-    mut wheel: MessageReader<MouseWheel>,
-    mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
+    mut raw: Raw,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut asked: ResMut<TalkAsked>,
     mut pointer_over: ResMut<crate::ui::hud::PointerOverGui>,
@@ -2482,17 +2489,31 @@ fn drive(
     let dt = time.delta_secs().min(0.1);
     // The views are the interface's rectangle (ResizeView 0x005111B0); the data the movies observe stays the window's.
     let (view_x, view) = pillarbox.interface(size);
-    // The pointer: the window's, or what the remote control set (a test with no window to point at), from the
-    // rectangle's left (inferred: GFx's view places the mouse by its viewport, as it places the picture).
-    let cursor = remote
-        .cursor
-        .or_else(|| {
-            window
-                .physical_cursor_position()
-                .map(|c| (f64::from(c.x), f64::from(c.y)))
-        })
-        .map(|(x, y)| (x - f64::from(view_x), y));
-    let mut notches: f32 = wheel
+    // The pointer: the window's, or what the remote control set (a test with no window to point at), in the interface's
+    // rectangle (`MouseToViewport` 0x00510850); outside it, or with the pointer out of the window, there is none.
+    let raw_pointer = remote.cursor.or_else(|| {
+        window
+            .physical_cursor_position()
+            .map(|c| (f64::from(c.x), f64::from(c.y)))
+    });
+    let viewport = Viewport {
+        enabled: true,
+        left: view_x as i32,
+        top: 0,
+        width: view.0 as i32,
+        height: view.1 as i32,
+    };
+    let at = raw_pointer.map_or(pointer::OUTSIDE, |(x, y)| {
+        pointer::mouse_to_viewport((x as i32, y as i32), Some(viewport))
+    });
+    let cursor = (at != pointer::OUTSIDE).then_some((f64::from(at.0), f64::from(at.1)));
+    // `HasViewportChanged` 0x00523A80: the screen's rectangle or the fullscreen flag differs from the last frame's.
+    let viewport_changed = raw.viewport.changed(
+        [0, 0, size.0 as i32, size.1 as i32],
+        window.mode != bevy::window::WindowMode::Windowed,
+    );
+    let mut notches: f32 = raw
+        .wheel
         .read()
         .map(|e| {
             if e.unit == MouseScrollUnit::Line {
@@ -2518,24 +2539,45 @@ fn drive(
     }
     for event in std::mem::take(&mut remote.events) {
         match event {
-            RemoteEvent::Button(id, down) => button_events.push((id, down)),
+            RemoteEvent::Button(id, down) => {
+                button_events.push((id, down));
+                if let Some(state) = remote.down.get_mut(usize::from(id)) {
+                    *state = down;
+                }
+            }
             RemoteEvent::Wheel(n) => notches += n,
             RemoteEvent::Text(t) => remote_typed.extend(t.chars()),
         }
     }
-    let typed: Vec<char> = remote_typed
-        .into_iter()
-        .chain(
-            keys.read()
-                .filter(|k| k.state.is_pressed())
-                .filter_map(|k| match &k.logical_key {
-                    bevy::input::keyboard::Key::Character(c) => c.chars().next(),
-                    bevy::input::keyboard::Key::Space => Some(' '),
-                    _ => None,
-                })
-                .collect::<Vec<char>>(),
-        )
-        .collect();
+    // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's commits, a test's
+    // typing) and the key records, the modifiers being what is held as each key goes.
+    let held = |a: KeyCode, b: KeyCode| keyboard.pressed(a) || keyboard.pressed(b);
+    let modifiers = keys::modifier_flags(
+        held(KeyCode::ShiftLeft, KeyCode::ShiftRight),
+        held(KeyCode::ControlLeft, KeyCode::ControlRight),
+        held(KeyCode::AltLeft, KeyCode::AltRight),
+    );
+    let mut typed: Vec<char> = remote_typed;
+    let mut records: Vec<RawKey> = Vec::new();
+    for k in raw.keys.read() {
+        if let Some(code) = vk_of(k.key_code) {
+            records.push(RawKey {
+                code,
+                state: if k.state.is_pressed() { keys::KEY_DOWN } else { 0 },
+                flags: modifiers,
+            });
+        }
+        if k.state.is_pressed()
+            && let Some(text) = &k.text
+        {
+            typed.extend(text.chars());
+        }
+    }
+    for event in raw.ime.read() {
+        if let bevy::window::Ime::Commit { value, .. } = event {
+            typed.extend(value.chars());
+        }
+    }
     // A press begins: whether the interface takes it is told below, by the movie it is over.
     for &(id, down) in &button_events {
         if down && let Some(took) = taken.1.get_mut(usize::from(id)) {
@@ -2557,25 +2599,63 @@ fn drive(
     };
     // The characters the front movie's text field cannot take (`FilterKeyboardInput`).
     let illegal = tree.0.lock().unwrap().illegal.clone();
-    let controls: Vec<(PressedKey, Control)> = [
-        (KeyCode::Enter, Control::Enter),
-        (KeyCode::Backspace, Control::Backspace),
-        (KeyCode::Delete, Control::Delete),
-        (KeyCode::ArrowLeft, Control::Left),
-        (KeyCode::ArrowRight, Control::Right),
-    ]
-    .into_iter()
-    .flat_map(|(k, c)| {
-        let mut out = Vec::new();
-        if keyboard.just_pressed(k) {
-            out.push((PressedKey(true), c));
-        }
-        if keyboard.just_released(k) {
-            out.push((PressedKey(false), c));
-        }
-        out
-    })
-    .collect();
+    // `ScaleformManager::Update` 0x00516760: the keys go to the movie in front under the pointer as it stood at the last update,
+    // then the moves (`SendMouseMoves` 0x00515680), then the movies are stepped.
+    let keys_to = raw.pointer.front();
+    let infos: Vec<MovieInfo> = movies
+        .0
+        .iter()
+        .map(|m| MovieInfo {
+            flags: pointer::scene_flags(&m.name),
+            state: if m.finished {
+                pointer::STATE_FINISHED
+            } else if m.gui.is_some() && !m.hid {
+                pointer::STATE_SHOWN
+            } else {
+                0
+            },
+        })
+        .collect();
+    let active: Vec<bool> = {
+        let t = tree.0.lock().unwrap();
+        movies.0.iter().map(|m| !m.hid && screen_open(&m.name, &t)).collect()
+    };
+    // `MoviesUnderPoint` 0x00515560: the movies whose view has a visible shape at the point, in the list's order.
+    let under: Vec<usize> = match cursor {
+        Some((x, y)) => movies
+            .0
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, m)| {
+                let gui = m.gui.as_mut().filter(|g| active[i] && g.is_ready())?;
+                gui.hit_test(x as i32, y as i32, view).then_some(i)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    // The manager's drag list (`StartDragging` 0x005159A0 adds Tooltips, `StopDragging` 0x005129F0 removes it).
+    raw.pointer.drag = if tree.0.lock().unwrap().drag.active {
+        movies
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.name == "tooltips")
+            .map(|(i, _)| i)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // `Input::IsDown` of the three mouse inputs (0x36 left, 0x37 middle, 0x38 right).
+    let [remote_left, remote_right, remote_middle] = remote.down;
+    let buttons = [
+        mouse.pressed(MouseButton::Left) || remote_left,
+        mouse.pressed(MouseButton::Middle) || remote_middle,
+        mouse.pressed(MouseButton::Right) || remote_right,
+    ];
+    let moves = raw.pointer.send_mouse_moves(at, under, &infos, buttons);
+    for (i, m) in movies.0.iter_mut().enumerate() {
+        m.over = raw.pointer.hits().contains(&i);
+    }
     // A popped screen whose movie is not played has nothing to tell.
     tree.0
         .lock()
@@ -2592,41 +2672,13 @@ fn drive(
             .map(|m| m.name.clone());
         tree.0.lock().unwrap().drag.settle(front);
     }
-    // The movie a press or a release is for: the topmost one with something under the pointer (the manager's hit list is the
-    // movies whose view hit-tests true at the point, in draw order, and the back of it is the front: `SendMouseMoves` 0x00515680
-    // fills it through `MoviesUnderPoint` 0x00515560, `DispatchMouseDown` 0x00512340 and `DispatchMouseUp` 0x00512480 take
-    // its last). Made only when a button changed, from where the pointer is now.
-    // The manager's drag list (`StartDragging` 0x005159A0 adds Tooltips, `StopDragging` 0x005129F0 removes it).
-    let drag_list: Vec<&str> = if tree.0.lock().unwrap().drag.active {
-        vec!["tooltips"]
-    } else {
-        Vec::new()
-    };
-    let topmost = match cursor.filter(|_| !button_events.is_empty()) {
-        Some((x, y)) => {
-            let open: Vec<bool> = {
-                let t = tree.0.lock().unwrap();
-                movies
-                    .0
-                    .iter()
-                    .map(|m| !m.hid && screen_open(&m.name, &t) && (!popup || m.name == "popuplayer"))
-                    .collect()
-            };
-            let mut top = None;
-            for (i, movie) in movies.0.iter_mut().enumerate() {
-                if let Some(gui) = movie.gui.as_mut().filter(|_| open[i]) {
-                    gui.mouse_move(x, y);
-                    // The view's hit test (`MoviesUnderPoint`'s `HitTest(x, y, 3)`, 0x00515560): any clip with something drawn at the
-                    // point, as `top_entity(true)` finds, and not only a clip that takes the mouse (`over`): the navbar's and the
-                    // menus' buttons are Ruffle's hit areas, which `over` does not count, and a press that skipped them reached no one.
-                    if !gui.top_entity(true).is_empty() {
-                        top = Some(i);
-                    }
-                }
-            }
-            top
-        }
-        None => None,
+    // The movie a press or a release is for: the front of the manager's hit list, the movies whose view hit-tests true at the
+    // point in draw order, whose back is the front (`DispatchMouseDown` 0x00512340 and `DispatchMouseUp` 0x00512480 take its last).
+    let topmost = raw.pointer.front();
+    // The loading task is the loading screen up, from the load's start until its outro begins.
+    let loading_task = {
+        let t = tree.0.lock().unwrap();
+        t.loading_up && !t.loading_outro
     };
     for (i, movie) in movies.0.iter_mut().enumerate() {
         // A screen being closed is told so first, as `GUISystem::CloseScreen` tells it (0x00511940 → 0x00518CD0,
@@ -2640,10 +2692,7 @@ fn drive(
                 if movie.name == top.movie() {
                     t.finished = true;
                     drop(t);
-                    if let Some(gui) = movie.gui.as_mut() {
-                        gui.invoke("_root", "FinishSceneFromGame", &[]);
-                        movie.finished = true;
-                    }
+                    finish_scene(movie);
                 } else if !names_have(&movie_names, top.movie()) {
                     // The screen's movie is not among those played: nothing to tell.
                     t.finished = true;
@@ -2658,10 +2707,7 @@ fn drive(
                 t.finishing.remove(at);
                 if !screen_open(&movie.name, &t) {
                     drop(t);
-                    if let Some(gui) = movie.gui.as_mut() {
-                        gui.invoke("_root", "FinishSceneFromGame", &[]);
-                        movie.finished = true;
-                    }
+                    finish_scene(movie);
                 }
             }
         }
@@ -2691,11 +2737,8 @@ fn drive(
         movie.hid = false;
         if !open || switched {
             if movie.gui.is_some() || movie.started {
-                if movie.started
-                    && !movie.finished
-                    && let Some(gui) = movie.gui.as_mut()
-                {
-                    gui.invoke("_root", "FinishSceneFromGame", &[]);
+                if movie.started && !movie.finished {
+                    finish_scene(movie);
                 }
                 movie.finished = false;
                 movie.gui = None;
@@ -2795,7 +2838,6 @@ fn drive(
                     movie.gui = Some(gui);
                     movie.size = view;
                     movie.own = movie_size;
-                    movie.pointer_held = cursor;
                 }
                 Err(e) => {
                     error!("gui {}: {e}", movie.name);
@@ -2809,7 +2851,20 @@ fn drive(
         }
         let Some(gui) = movie.gui.as_mut() else { continue };
         movie.elapsed += dt;
-        {
+        // The manager's moves for this movie (`SendMouseMoves`), before it is stepped as the update does (0x00516760).
+        if gui.is_ready() {
+            for call in moves.iter() {
+                if let Call::Move { movie: m, to } = call
+                    && *m == i
+                {
+                    gui.mouse_move(f64::from(to.0), f64::from(to.1));
+                }
+            }
+        }
+        // `MovieRecord::Step` 0x0051ADA0 and `DeliverTokens` 0x00519B00: while the loading task runs only the loading movies
+        // are stepped and given their tokens.
+        let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
+        if runs {
             let _span = bevy::log::info_span!("gui tick").entered();
             gui.tick(f64::from(dt) * 1000.0);
         }
@@ -2834,7 +2889,7 @@ fn drive(
             }
         }
         // The window changed: the view is the new size and the movie is laid out again, as the engine does.
-        if movie.size != view {
+        if movie.size != view || viewport_changed {
             gui.resize(view);
             movie.size = view;
             if let Some(mut image) = images.get_mut(&movie.image) {
@@ -2897,7 +2952,9 @@ fn drive(
         // The data the movie observes, delivered as the engine delivers it.
         tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
-        gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().observed(path));
+        if runs {
+            gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().observed(path));
+        }
         // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
         // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
         if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != crate::ui::map::Leg::None {
@@ -3043,10 +3100,20 @@ fn drive(
             t.invokes = rest;
             mine
         };
+        let stopped = calls
+            .iter()
+            .any(|c| c.object == "_root" && c.method == "FinishSceneFromGame" && c.argument.is_none());
         for call in calls {
+            if call.object == "_root" && call.method == "FinishSceneFromGame" && call.argument.is_none() {
+                continue;
+            }
             let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
             gui.invoke(&call.object, &call.method, &args);
         }
+        if stopped {
+            finish_scene(movie);
+        }
+        let Some(gui) = movie.gui.as_mut() else { continue };
         // The external drag's calls into the movies: Tooltips follows the pointer (`Tooltips.StartDragging(x, y)` after a move
         // to it, 0x0060F3D0), and the movie the drag began in is told it is over (0x0060F5E0).
         {
@@ -3070,43 +3137,31 @@ fn drive(
                 gui.invoke("Behaviour.DragAndDropable", "StopExternalDrag", &[]);
             }
         }
-        // A message box is modal: the other movies get no pointer. A movie made under a pointer that has not moved since is
-        // told of it at its first move, press or turn of the wheel, as GFx is told of the mouse by the engine's events
-        // (inferred: no mouse event is sent where the engine makes a movie, CreateMovieView 0x00514940). Told at once, a
-        // quickbar made again under the pointer (after a conversation or a cutscene) rolled over a slot's icon before the
-        // slot's token said it was empty and hid it, and the error tooltip of an ability of none stayed up (#184).
-        let live = cursor.filter(|_| !popup || movie.name == "popuplayer");
-        // A release the movie cannot be sent at the pointer (the pointer left the window, a message box rose over the bar between
-        // the press and the release) is still sent: left unsent, the bar keeps a slot pressed, and the next move is a drag
-        // that the next click drops off the bar, removing the ability (#278). The manager sends the up to the capture movie
-        // (0x00512340, 0x00518A50; inferred: that this is the movie that took the press).
+        // The pointer is the movie's whenever the manager's frame step (`SendMouseMoves`, above) gave it a move; a press, a
+        // release or a turn of the wheel is the engine's own event, sent at the point where the movie takes it.
+        let live = cursor;
+        // A release the movie cannot be sent at the pointer (the pointer left the viewport) is still sent: left unsent, the bar
+        // keeps a slot pressed, and the next move is a drag that the next click drops off the bar, removing the ability (#278). The
+        // manager sends the up to the capture movie (0x00512340, 0x00518A50).
         if live.is_none() {
-            movie.over = false;
-            let (x, y) = cursor.unwrap_or(movie.pointer_held.unwrap_or((0.0, 0.0)));
+            let (x, y) = (0.0, 0.0);
             for &(id, down) in &button_events {
-                let slot = usize::from(id);
-                if !down && movie.held[slot] {
-                    movie.held[slot] = false;
-                    if id == 0 {
-                        gui.mouse_button(x, y, 0, false);
-                    }
-                    gui.mouse_event("onMouseUp", id);
+                if !down && movie.held[usize::from(id)] {
+                    button_up(gui, &mut movie.held, &mut movie.double, id, x, y);
                 }
             }
         }
         if let Some((x, y)) = live
-            && (movie.pointer_held != Some((x, y)) || !button_events.is_empty() || notches != 0.0)
+            && (!button_events.is_empty() || notches != 0.0)
         {
-            movie.pointer_held = None;
-            gui.mouse_move(x, y);
-            movie.over = gui.over();
             for &(id, down) in &button_events {
                 let slot = usize::from(id);
                 // A movie in the manager's drag list is sent the up too (`DispatchMouseUp` 0x00512480).
-                let dragged = !down && drag_list.contains(&movie.name.as_str());
+                let dragged = !down && raw.pointer.drag.contains(&i);
                 if !press_goes_to(topmost == Some(i), movie.held) && !dragged {
                     continue;
                 }
+                gui.mouse_move(x, y);
                 if down {
                     // The engine's: a second press near the first within 0.4 s is a double click, button + 4.
                     let double = movie.last_press[slot].is_some_and(|(at, (px, py))| {
@@ -3153,31 +3208,47 @@ fn drive(
                     }
                     gui.mouse_event("onMouseDown", if double { id + 4 } else { id });
                     movie.held[slot] = true;
+                    // `DispatchMouseDown` 0x00512340 makes the movie the capture.
+                    raw.pointer.capture = Some(i);
                 }
                 if !down {
-                    movie.held[slot] = false;
-                    if id == 0 {
-                        gui.mouse_button(x, y, 0, false);
-                    }
-                    // A double click's up is sent as button + 4 and then as the plain button.
-                    if movie.double[slot] {
-                        gui.mouse_event("onMouseUp", id + 4);
-                        movie.double[slot] = false;
-                    }
-                    gui.mouse_event("onMouseUp", id);
+                    button_up(gui, &mut movie.held, &mut movie.double, id, x, y);
                 }
             }
-            // The wheel and the keys go to the front screen only, the HUD's movies are not it.
+            // The wheel goes to the front screen only, the HUD's movies are not it.
             if front == Some(i) && notches != 0.0 {
+                gui.mouse_move(x, y);
                 gui.mouse_wheel(f64::from(notches) * 3.0);
             }
         }
-        if front == Some(i) {
-            for c in typed.iter().filter(|c| !illegal.contains(**c)) {
-                gui.text_input(*c);
+        // `SyncButtons` on the capture, brought to the input's buttons (`SendMouseMoves`' last step).
+        for call in moves.iter() {
+            if let Call::Sync { movie: m, down } = call
+                && *m == i
+            {
+                let mask = pointer::held_mask(movie.held, movie.double);
+                let (x, y) = cursor.unwrap_or((0.0, 0.0));
+                for call in pointer::sync_buttons(mask, *down) {
+                    match call {
+                        ButtonCall::Down(id) => {
+                            if id == 0 {
+                                gui.mouse_button(x, y, 0, true);
+                            }
+                            gui.mouse_event("onMouseDown", id);
+                            movie.held[usize::from(id)] = true;
+                        }
+                        ButtonCall::Up(id) => button_up(gui, &mut movie.held, &mut movie.double, id, x, y),
+                    }
+                }
             }
-            for (key, control) in &controls {
-                gui.control(*control, key.0);
+        }
+        // The keys and the typed characters go to the movie in front under the pointer (`SendKeysAndText` 0x00514C90).
+        if keys_to == Some(i) {
+            for c in keys::typed_characters(&typed, &illegal) {
+                gui.text_input(c);
+            }
+            for event in keys::key_events(&records) {
+                gui.key(event);
             }
         }
         for line in gui.take_traces() {
@@ -3209,19 +3280,15 @@ fn drive(
     }
     drop(lending);
     // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
-    pointer_over.over = movies.0.iter().any(|m| m.over && m.gui.is_some());
+    pointer_over.over = raw.pointer.over_interface(true);
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the pointer's.
     {
         let mut t = tree.0.lock().unwrap();
         let cursor_of = |m: &Movie| t.cursors.get(&m.name).map_or("standard", String::as_str).to_owned();
         let live = |m: &&Movie| m.gui.is_some();
-        let capture = movies
-            .0
-            .iter()
-            .filter(live)
-            .find(|m| m.held.iter().any(|h| *h))
-            .map(cursor_of);
-        let topmost = movies.0.iter().filter(live).rfind(|m| m.over).map(cursor_of);
+        let of = |at: Option<usize>| at.and_then(|i| movies.0.get(i)).filter(live).map(cursor_of);
+        let capture = of(raw.pointer.capture);
+        let topmost = of(raw.pointer.front());
         // `GUI.Dragging` (StartDraggingMessage 0x0060F3D0 sets it, StopDragging clears it).
         pointer_over.asked.append(&mut t.cursor_asks);
         let kept = std::mem::take(&mut pointer_over.cursor);
@@ -4980,9 +5047,10 @@ fn actions(
     mut logged: Local<std::collections::HashSet<String>>,
     inputs: Res<crate::input::Inputs>,
 ) {
-    let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     let was_finished = tree.0.lock().unwrap().finished;
-    for message in taken {
+    // `MessageRegistry::DeliverPosted` 0x004D8380: the oldest first, and what is posted while one is delivered is delivered in the
+    // same pass.
+    while let Some(message) = paragon_gui::pointer::next_posted(&messages.0) {
         if stage.message(&message, time.delta_secs()) {
             continue;
         }
@@ -5102,6 +5170,109 @@ fn actions(
         tree.closing = false;
         tree.finished = false;
     }
+}
+
+/// A button released on a movie: the up reaches Ruffle's hit areas (left) and the movie's listeners, a double click's up as
+/// button + 4 and then the plain one.
+fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool; 3], id: u8, x: f64, y: f64) {
+    let slot = usize::from(id);
+    if id == 0 {
+        gui.mouse_button(x, y, 0, false);
+    }
+    if double[slot] {
+        gui.mouse_event("onMouseUp", id + pointer::DOUBLE_CLICK);
+    }
+    gui.mouse_event("onMouseUp", id);
+    // `MouseUp` 0x00518A50 forgets every button's mask.
+    (*held, *double) = pointer::after_mouse_up(*held, *double);
+}
+
+/// `StopMovie` 0x00511940 on a movie: the buttons it holds are released at the pointer, then `FinishSceneFromGame` 0x00518CD0
+/// lets the rollovers go (a move to the off-screen point), invokes `_root.FinishSceneFromGame` and marks the movie finished (its
+/// state 1: the manager's moves let it go from then on).
+fn finish_scene(movie: &mut Movie) {
+    let mask = pointer::held_mask(movie.held, movie.double);
+    let (ups, leave) = pointer::finish_scene(mask);
+    let Some(gui) = movie.gui.as_mut() else { return };
+    for call in ups {
+        if let ButtonCall::Up(id) = call {
+            button_up(gui, &mut movie.held, &mut movie.double, id, 0.0, 0.0);
+        }
+    }
+    // The move off the movie comes before the invoke (0x00518CE7), and the state 1 set after it (0x00518D06) is `finished`, which
+    // the manager's moves read as the off-screen point.
+    gui.mouse_move(f64::from(leave.0), f64::from(leave.1));
+    gui.invoke("_root", "FinishSceneFromGame", &[]);
+    movie.finished = true;
+}
+
+/// The engine's key code (the Windows virtual key) of a key, for the raw input's key records.
+fn vk_of(key: KeyCode) -> Option<u32> {
+    use KeyCode::*;
+    const LETTERS: [KeyCode; 26] = [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR,
+        KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+    ];
+    const DIGITS: [KeyCode; 10] = [
+        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+    ];
+    const PADS: [KeyCode; 10] = [
+        Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9,
+    ];
+    const FUNCTION: [KeyCode; 15] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15];
+    if let Some(i) = LETTERS.iter().position(|k| *k == key) {
+        return Some(0x41 + i as u32);
+    }
+    if let Some(i) = DIGITS.iter().position(|k| *k == key) {
+        return Some(0x30 + i as u32);
+    }
+    if let Some(i) = PADS.iter().position(|k| *k == key) {
+        return Some(0x60 + i as u32);
+    }
+    if let Some(i) = FUNCTION.iter().position(|k| *k == key) {
+        return Some(0x70 + i as u32);
+    }
+    Some(match key {
+        Backspace => 0x08,
+        Tab => 0x09,
+        Enter | NumpadEnter => 0x0D,
+        ShiftLeft | ShiftRight => 0x10,
+        ControlLeft | ControlRight => 0x11,
+        AltLeft | AltRight => 0x12,
+        Pause => 0x13,
+        CapsLock => 0x14,
+        Escape => 0x1B,
+        Space => 0x20,
+        PageUp => 0x21,
+        PageDown => 0x22,
+        End => 0x23,
+        Home => 0x24,
+        ArrowLeft => 0x25,
+        ArrowUp => 0x26,
+        ArrowRight => 0x27,
+        ArrowDown => 0x28,
+        Insert => 0x2D,
+        Delete => 0x2E,
+        NumpadMultiply => 0x6A,
+        NumpadAdd => 0x6B,
+        NumpadSubtract => 0x6D,
+        NumpadDecimal => 0x6E,
+        NumpadDivide => 0x6F,
+        NumLock => 0x90,
+        ScrollLock => 0x91,
+        Semicolon => 0xBA,
+        Equal => 0xBB,
+        Comma => 0xBC,
+        Minus => 0xBD,
+        Period => 0xBE,
+        Slash => 0xBF,
+        Backquote => 0xC0,
+        BracketLeft => 0xDB,
+        Backslash => 0xDC,
+        BracketRight => 0xDD,
+        Quote => 0xDE,
+        _ => return None,
+    })
 }
 
 /// Whether a movie takes a press or a release: it is the topmost under the pointer, or it holds a button from an earlier press

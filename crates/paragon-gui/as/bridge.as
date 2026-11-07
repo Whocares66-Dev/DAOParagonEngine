@@ -308,6 +308,14 @@ flash.external.ExternalInterface.addCallback("daoTarget", null, function(all)
    return t._target;
 });
 
+// Whether a visible shape is under a point (the stage's, not the mouse's): the view's `HitTest(x, y, 3)`
+// (GFxMovie::HitTest_ShapesNoInvisible) that `ScaleformManager::MoviesUnderPoint` 0x00515560 asks of each movie, with no mouse
+// event sent to the movie to ask it.
+flash.external.ExternalInterface.addCallback("daoHit", null, function(x, y)
+{
+   return Mouse.getTopMostEntity(x, y, true) != null;
+});
+
 // The host's: which class the movie's scenes are (`SceneManager.sm_CurrentSceneClass`, set by the movie's `GUISystem.InitMovie`).
 // A movie loaded into this one (the book under the inventory's pages) shares the classes and sets its own there, which this puts back.
 _global.daoSceneClass = function(name)

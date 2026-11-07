@@ -963,6 +963,10 @@ fn update(
     barks: Query<(Entity, &crate::conversation::dialogue::Bark, &Text)>,
     mut names: Local<Names>,
 ) {
+    // `UpdateGUI` 0x005D5460 runs no floaty pass in the loading mode: the requests wait, nothing is made, removed or batched.
+    if !world.0.interface.game_mode.floaty_layer_updates() {
+        return;
+    }
     let (ready, stage, options) = {
         let t = tree.0.lock().unwrap();
         let on = |key: &str| t.options.get(&["GameOptions", key]).as_deref() != Some("0");

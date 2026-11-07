@@ -3,13 +3,14 @@
 
 use crate::bridge::{self, Init};
 use crate::layers::{Layers, MovieTarget};
+use crate::tokens::{self, Pending};
 use ruffle_core::backend::log::LogBackend;
 use ruffle_core::backend::navigator::{
     ErrorResponse, NavigationMethod, NavigatorBackend, NullExecutor, NullSpawner, OwnedFuture, Request, SuccessResponse,
 };
 use ruffle_core::backend::ui::FontDefinition;
 use ruffle_core::events::{
-    KeyDescriptor, KeyLocation, LogicalKey, MouseButton, NamedKey, PhysicalKey, TextControlCode,
+    KeyCode, KeyDescriptor, KeyLocation, LogicalKey, MouseButton, NamedKey, PhysicalKey, TextControlCode,
 };
 use ruffle_core::external::{ExternalInterfaceProvider, FsCommandProvider, Value};
 use ruffle_core::font::FontFileData;
@@ -71,16 +72,6 @@ pub trait Host {
     fn external(&mut self, name: &str, args: &[Value]) -> Value;
 }
 
-/// The keys that edit or move in a text field.
-#[derive(Clone, Copy, Debug)]
-pub enum Control {
-    Enter,
-    Backspace,
-    Delete,
-    Left,
-    Right,
-}
-
 /// What an fscommand answers: `_root.fsc_retval`, and `_root.fsc_retval2` (the tactics' ids).
 pub struct Reply(pub Value, pub Option<Value>);
 
@@ -116,17 +107,22 @@ impl Observers {
     }
 
     fn add(&mut self, id: i64, path: String, delay: f32) {
-        let observer = Observer {
-            id,
-            label: None,
-            path,
-            last: None,
-            delay,
-            waited: 0.0,
-        };
+        // `AddTokenObserverWithID` 0x0051A4A0: an id held keeps its observer, delay and wait, takes the new path (the delay argument
+        // is ignored, 0x0051A59D) and refreshes, so its value is told again; a new id is registered under the label "_cb" and
+        // the id (0x0051A550), and refreshed.
         match self.list.iter_mut().find(|o| o.id == id) {
-            Some(entry) => *entry = observer,
-            None => self.list.push(observer),
+            Some(entry) => {
+                entry.path = path;
+                entry.last = None;
+            }
+            None => self.list.push(Observer {
+                id,
+                label: Some(tokens::batch_label(id)),
+                path,
+                last: None,
+                delay,
+                waited: 0.0,
+            }),
         }
     }
 }
@@ -660,29 +656,34 @@ impl Gui {
         }
     }
 
-    /// A key that edits or moves in a text field, and the key itself for a script that reads `Key.getCode()` (Enter ends
-    /// the popups' text entry).
-    pub fn control(&mut self, key: Control, down: bool) {
-        let (physical, named, text) = match key {
-            Control::Enter => (PhysicalKey::Enter, NamedKey::Enter, TextControlCode::Enter),
-            Control::Backspace => (PhysicalKey::Backspace, NamedKey::Backspace, TextControlCode::Backspace),
-            Control::Delete => (PhysicalKey::Delete, NamedKey::Delete, TextControlCode::Delete),
-            Control::Left => (PhysicalKey::ArrowLeft, NamedKey::ArrowLeft, TextControlCode::MoveLeft),
-            Control::Right => (
-                PhysicalKey::ArrowRight,
-                NamedKey::ArrowRight,
-                TextControlCode::MoveRight,
-            ),
+    /// Whether a visible shape of the movie is under the point, in the viewport's coordinates: the view's `HitTest(x, y, 3)` that
+    /// `MoviesUnderPoint` (0x00515560) asks of each movie. The mouse is not moved to ask.
+    pub fn hit_test(&mut self, x: i32, y: i32, size: (u32, u32)) -> bool {
+        // The stage is the viewport divided by the view's scale factor.
+        let factor = view_scale(size);
+        let at = |v: i32| Value::Number(f64::from(v) / factor);
+        matches!(self.call_bridge(bridge::HIT, vec![at(x), at(y)]), Value::Bool(true))
+    }
+
+    /// A key event of `SendKeysAndText` (0x00514C90), as the player takes it: the mapped code's key goes down or up, and a key that
+    /// edits or moves in a text field is also the text control Ruffle takes for it (GFx edits from the key itself). Ruffle's key
+    /// event carries no modifiers: Shift, Ctrl and Alt reach `Key.isDown` as keys of their own, which the raw input's records
+    /// carry as the exe's do.
+    pub fn key(&mut self, event: crate::keys::KeyEvent) {
+        let Some((physical, logical, location, text)) = key_of(event.code) else {
+            return;
         };
         let key = KeyDescriptor {
             physical_key: physical,
-            logical_key: LogicalKey::Named(named),
-            key_location: KeyLocation::Standard,
+            logical_key: logical,
+            key_location: location,
         };
         let mut player = self.player.lock().unwrap();
-        if down {
+        if event.down {
             player.handle_event(PlayerEvent::KeyDown { key });
-            player.handle_event(PlayerEvent::TextControl { code: text });
+            if let Some(code) = text {
+                player.handle_event(PlayerEvent::TextControl { code });
+            }
         } else {
             player.handle_event(PlayerEvent::KeyUp { key });
         }
@@ -690,6 +691,10 @@ impl Gui {
 
     /// A typed character, for the movie's text fields.
     pub fn text_input(&mut self, c: char) {
+        // The character messages of the editing keys (backspace, tab, enter, escape, delete) are the keys' text controls above.
+        if c.is_control() {
+            return;
+        }
         self.player
             .lock()
             .unwrap()
@@ -735,70 +740,71 @@ impl Gui {
         if !added.is_empty() {
             self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
         }
-        let mut delivered = 0;
-        for _round in 0..11 {
-            let (mut ids, mut values) = (Vec::new(), Vec::new());
-            {
-                let mut observers = self.shared.observers.borrow_mut();
-                if _round == 0 {
-                    for id in removed.iter().filter_map(|v| {
-                        if let Value::Number(n) = v {
-                            Some(*n as i64)
-                        } else {
-                            None
-                        }
-                    }) {
-                        observers.list.retain(|o| o.id != id);
-                    }
-                    for triple in added.chunks(3) {
-                        if let [Value::Number(id), Value::String(path), delay] = triple {
-                            self.shared.traces.borrow_mut().push(format!("observe {id} {path}"));
-                            observers.add(*id as i64, path.clone(), delay_of(delay));
-                        }
-                    }
+        // The token's value now: a path that is not there is an empty string (the portraits of members that are not there hide on
+        // it). A token that is there and blank is the engine's empty string (its string attributes are made empty, as
+        // GameModeCutscene's `SubtitleText` ECString is, 0x006928A0), which Ruffle would make "null": it is marked, and the
+        // bridge's daoSet takes the mark off the batch's values. ("null" showed as a blank key, as the party picker's tooltip
+        // name, #147, kept the tutorial box faded, #162, and was a cutscene's subtitle in the letterbox, #170.)
+        let mut now_of = |path: &str| match value(path) {
+            Some(text) if text.trim().is_empty() => format!("{}{text}", char::from(1)),
+            Some(text) => text,
+            None => String::new(),
+        };
+        let mut pending = Pending::default();
+        {
+            let mut observers = self.shared.observers.borrow_mut();
+            for id in removed.iter().filter_map(|v| {
+                if let Value::Number(n) = v {
+                    Some(*n as i64)
+                } else {
+                    None
                 }
-                for observer in &mut observers.list {
-                    // Told once as it is (a path that is not there as an empty string: the portraits of members that
-                    // are not there hide on it), and again when it changes.
-                    // A token that is there and blank is the engine's empty string (its string attributes are made empty, as
-                    // GameModeCutscene's `SubtitleText` ECString is, 0x006928A0), which Ruffle would make "null": it is
-                    // marked, and the bridge's daoSet takes the mark off the batch's values. ("null" showed as a blank key,
-                    // as the party picker's tooltip name, #147, kept the tutorial box faded, #162, and was a cutscene's
-                    // subtitle in the letterbox, #170.)
-                    let now = match value(&observer.path) {
-                        Some(text) if text.trim().is_empty() => format!("{}{text}", char::from(1)),
-                        Some(text) => text,
-                        None => String::new(),
-                    };
-                    // (The frame's time counts once, in its first round.)
-                    if observer.last.as_ref() != Some(&now) && observer.due(if _round == 0 { dt } else { 0.0 }) {
-                        observer.last = Some(now.clone());
-                        ids.push(Value::Number(observer.id as f64));
-                        values.push(Value::String(now));
-                    }
+            }) {
+                observers.list.retain(|o| o.id != id);
+            }
+            // The batch's triples: id, token path, delay (0x0051A8B0).
+            for triple in added.chunks(3) {
+                if let [Value::Number(id), Value::String(path), delay] = triple {
+                    self.shared.traces.borrow_mut().push(format!("observe {id} {path}"));
+                    observers.add(*id as i64, path.clone(), delay_of(delay));
                 }
             }
-            if ids.is_empty() {
-                break;
+            // Each observer's update queues its value when it has changed (told once as it is, and again when it changes); the
+            // frame's time counts here.
+            for observer in &mut observers.list {
+                let now = now_of(&observer.path);
+                if observer.last.as_ref() != Some(&now) && observer.due(dt) {
+                    observer.last = Some(now.clone());
+                    pending.queue(observer.id, now);
+                }
             }
-            delivered += ids.len();
+        }
+        tokens::deliver(&mut pending, |ids, values, pending| {
+            let ids: Vec<Value> = ids.iter().map(|id| Value::Number(*id as f64)).collect();
+            let values: Vec<Value> = values.iter().map(|v| Value::String(v.clone())).collect();
             self.set_variable("TokenManager.BatchTokenReplacementCallbackIDs", Value::List(ids));
             self.set_variable("TokenManager.BatchTokenReplacementValues", Value::List(values));
             self.invoke("TokenManager", "PerformBatchTokenReplacements", &[]);
-            // A movie's callbacks may add observers: they are read the next round (the engine's up to 11 a frame).
+            // A movie's callbacks may add observers: each queues its first value, which the next round gives.
             let more = numbers(self.get_variable("TokenManager.AddTokenObserverBatchData"));
             if more.is_empty() {
-                break;
+                return;
             }
             self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
             let mut observers = self.shared.observers.borrow_mut();
             for triple in more.chunks(3) {
                 if let [Value::Number(id), Value::String(path), delay] = triple {
                     observers.add(*id as i64, path.clone(), delay_of(delay));
+                    if let Some(observer) = observers.list.iter_mut().find(|o| o.id == *id as i64) {
+                        let now = now_of(&observer.path);
+                        if observer.due(0.0) {
+                            observer.last = Some(now.clone());
+                            pending.queue(observer.id, now);
+                        }
+                    }
                 }
             }
-        }
-        delivered
+        })
     }
 
     /// The engine setting a variable in the movie (`GFxMovieView::SetVariable`), by its path (`_root.a.b`).
@@ -838,6 +844,144 @@ fn quality() -> ruffle_render::quality::StageQuality {
         Ok("8x8") => StageQuality::High8x8,
         Ok("high") => StageQuality::High,
         _ => StageQuality::High16x16,
+    }
+}
+
+/// The player's key for a GFx key code (what `MapKeyCode` 0x00510930 gives; GFx's codes are Flash's numbers for the keys, which
+/// Ruffle's `KeyCode` names): its physical key, logical key, location, and the text control the key makes in a text field. Letters
+/// (A to Z, 0x0051093A) and digits are their characters. None for a code Ruffle has no key for.
+fn key_of(code: u32) -> Option<(PhysicalKey, LogicalKey, KeyLocation, Option<TextControlCode>)> {
+    use PhysicalKey as P;
+    const DIGITS: [PhysicalKey; 10] = [
+        P::Digit0,
+        P::Digit1,
+        P::Digit2,
+        P::Digit3,
+        P::Digit4,
+        P::Digit5,
+        P::Digit6,
+        P::Digit7,
+        P::Digit8,
+        P::Digit9,
+    ];
+    const PADS: [PhysicalKey; 10] = [
+        P::Numpad0,
+        P::Numpad1,
+        P::Numpad2,
+        P::Numpad3,
+        P::Numpad4,
+        P::Numpad5,
+        P::Numpad6,
+        P::Numpad7,
+        P::Numpad8,
+        P::Numpad9,
+    ];
+    const LETTERS: [PhysicalKey; 26] = [
+        P::KeyA,
+        P::KeyB,
+        P::KeyC,
+        P::KeyD,
+        P::KeyE,
+        P::KeyF,
+        P::KeyG,
+        P::KeyH,
+        P::KeyI,
+        P::KeyJ,
+        P::KeyK,
+        P::KeyL,
+        P::KeyM,
+        P::KeyN,
+        P::KeyO,
+        P::KeyP,
+        P::KeyQ,
+        P::KeyR,
+        P::KeyS,
+        P::KeyT,
+        P::KeyU,
+        P::KeyV,
+        P::KeyW,
+        P::KeyX,
+        P::KeyY,
+        P::KeyZ,
+    ];
+    const FUNCTION: [(PhysicalKey, NamedKey); 15] = [
+        (P::F1, NamedKey::F1),
+        (P::F2, NamedKey::F2),
+        (P::F3, NamedKey::F3),
+        (P::F4, NamedKey::F4),
+        (P::F5, NamedKey::F5),
+        (P::F6, NamedKey::F6),
+        (P::F7, NamedKey::F7),
+        (P::F8, NamedKey::F8),
+        (P::F9, NamedKey::F9),
+        (P::F10, NamedKey::F10),
+        (P::F11, NamedKey::F11),
+        (P::F12, NamedKey::F12),
+        (P::F13, NamedKey::F13),
+        (P::F14, NamedKey::F14),
+        (P::F15, NamedKey::F15),
+    ];
+    let named = |p, n| Some((p, LogicalKey::Named(n), KeyLocation::Standard, None));
+    let character = |p: PhysicalKey, c: char| Some((p, LogicalKey::Character(c), KeyLocation::Standard, None));
+    let numpad = |p: PhysicalKey, c: char| Some((p, LogicalKey::Character(c), KeyLocation::Numpad, None));
+    let editing = |p, n, t| Some((p, LogicalKey::Named(n), KeyLocation::Standard, Some(t)));
+    let key = KeyCode::from_code(code);
+    let within = |first: KeyCode, last: KeyCode| (first.value()..=last.value()).contains(&code);
+    if within(KeyCode::A, KeyCode::Z) {
+        let at = (code - KeyCode::A.value()) as usize;
+        return character(LETTERS[at], char::from(b'a' + at as u8));
+    }
+    if within(KeyCode::NUMBER_0, KeyCode::NUMBER_9) {
+        let at = (code - KeyCode::NUMBER_0.value()) as usize;
+        return character(DIGITS[at], char::from(b'0' + at as u8));
+    }
+    if within(KeyCode::NUMPAD_0, KeyCode::NUMPAD_9) {
+        let at = (code - KeyCode::NUMPAD_0.value()) as usize;
+        return numpad(PADS[at], char::from(b'0' + at as u8));
+    }
+    if within(KeyCode::F1, KeyCode::F15) {
+        let (p, n) = FUNCTION[(code - KeyCode::F1.value()) as usize];
+        return named(p, n);
+    }
+    match key {
+        KeyCode::BACKSPACE => editing(P::Backspace, NamedKey::Backspace, TextControlCode::Backspace),
+        KeyCode::TAB => named(P::Tab, NamedKey::Tab),
+        KeyCode::ENTER => editing(P::Enter, NamedKey::Enter, TextControlCode::Enter),
+        KeyCode::SHIFT => named(P::ShiftLeft, NamedKey::Shift),
+        KeyCode::CONTROL => named(P::ControlLeft, NamedKey::Control),
+        KeyCode::ALT => named(P::AltLeft, NamedKey::Alt),
+        KeyCode::CAPS_LOCK => named(P::CapsLock, NamedKey::CapsLock),
+        KeyCode::ESCAPE => named(P::Escape, NamedKey::Escape),
+        KeyCode::SPACE => character(P::Space, ' '),
+        KeyCode::PAGE_UP => named(P::PageUp, NamedKey::PageUp),
+        KeyCode::PAGE_DOWN => named(P::PageDown, NamedKey::PageDown),
+        KeyCode::END => named(P::End, NamedKey::End),
+        KeyCode::HOME => named(P::Home, NamedKey::Home),
+        KeyCode::LEFT => editing(P::ArrowLeft, NamedKey::ArrowLeft, TextControlCode::MoveLeft),
+        KeyCode::UP => named(P::ArrowUp, NamedKey::ArrowUp),
+        KeyCode::RIGHT => editing(P::ArrowRight, NamedKey::ArrowRight, TextControlCode::MoveRight),
+        KeyCode::DOWN => named(P::ArrowDown, NamedKey::ArrowDown),
+        KeyCode::INSERT => named(P::Insert, NamedKey::Insert),
+        KeyCode::DELETE => editing(P::Delete, NamedKey::Delete, TextControlCode::Delete),
+        KeyCode::NUMPAD_MULTIPLY => numpad(P::NumpadMultiply, '*'),
+        KeyCode::NUMPAD_ADD => numpad(P::NumpadAdd, '+'),
+        KeyCode::NUMPAD_SUBTRACT => numpad(P::NumpadSubtract, '-'),
+        KeyCode::NUMPAD_DECIMAL => numpad(P::NumpadDecimal, '.'),
+        KeyCode::NUMPAD_DIVIDE => numpad(P::NumpadDivide, '/'),
+        KeyCode::NUM_LOCK => named(P::NumLock, NamedKey::NumLock),
+        KeyCode::SCROLL_LOCK => named(P::ScrollLock, NamedKey::ScrollLock),
+        KeyCode::SEMICOLON => character(P::Semicolon, ';'),
+        KeyCode::EQUAL => character(P::Equal, '='),
+        KeyCode::COMMA => character(P::Comma, ','),
+        KeyCode::MINUS => character(P::Minus, '-'),
+        KeyCode::PERIOD => character(P::Period, '.'),
+        KeyCode::SLASH => character(P::Slash, '/'),
+        KeyCode::BACKQUOTE => character(P::Backquote, '`'),
+        KeyCode::LEFTBRACKET => character(P::BracketLeft, '['),
+        KeyCode::BACKSLASH => character(P::Backslash, '\\'),
+        KeyCode::RIGHTBRACKET => character(P::BracketRight, ']'),
+        KeyCode::QUOTE => character(P::Quote, '\''),
+        _ => None,
     }
 }
 

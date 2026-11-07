@@ -56,6 +56,12 @@ pub struct ModeSlots {
 }
 
 impl GameMode {
+    /// Whether the floaty layer is updated in this mode: `CClientExoApp::UpdateGUI` 0x005D5460 runs `GUIFloatyLayer::Update`
+    /// after the GUI system's update unless the mode controller's current mode (+0x78) is 9, `GM_LOADING` (0x005D5492).
+    pub const fn floaty_layer_updates(self) -> bool {
+        !matches!(self, GameMode::Loading)
+    }
+
     /// Every mode, in script.ldf's order.
     const ALL: [GameMode; 14] = [
         GameMode::Invalid,

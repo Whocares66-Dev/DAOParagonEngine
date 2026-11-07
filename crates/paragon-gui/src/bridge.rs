@@ -11,6 +11,7 @@
 //! - `daoMouse(kind, button)`: the engine's mouse events to the movies' `Mouse` listeners, with the engine's button
 //!   numbers (0 left, 1 right, 2 middle, +4 a double click);
 //! - `daoOver`: whether the mouse is over something that takes it; `daoTarget`: the path of the topmost entity there;
+//!   `daoHit(x, y)`: whether a visible shape is under a stage point (the view's `HitTest`);
 //!
 //! and defines the properties `_root.fsc_retval` and `fsc_retval2` (the answer to an `fscommand`, which the game's script
 //! reads right after the call and Ruffle's `fscommand` hook cannot set: the getter asks the embedder), `Mouse.LEFT`,
@@ -24,6 +25,7 @@ pub const INVOKE: &str = "daoInvoke";
 pub const MOUSE: &str = "daoMouse";
 pub const OVER: &str = "daoOver";
 pub const TARGET: &str = "daoTarget";
+pub const HIT: &str = "daoHit";
 pub const RETVAL: &str = "daoRetval";
 pub const RETVAL2: &str = "daoRetval2";
 
@@ -129,7 +131,7 @@ mod tests {
 
     #[test]
     fn the_compiled_script_names_what_the_host_calls() {
-        for name in [SET, GET, INVOKE, MOUSE, OVER, TARGET, RETVAL, RETVAL2] {
+        for name in [SET, GET, INVOKE, MOUSE, OVER, TARGET, HIT, RETVAL, RETVAL2] {
             assert!(
                 SCRIPT.windows(name.len()).any(|w| w == name.as_bytes()),
                 "{name} is not in bridge.bin: rerun tools/bridge_as.py"
