@@ -25,6 +25,22 @@ GLAM_FN = {"FromYawPitchRoll": "from_euler", "FromAxisAngle": "from_axis_angle",
            "LookAt": "look_at_rh", "Add": "add", "Subtract": "sub", "Scale": "mul"}
 # Subsystems (dev/exe_ledger.csv) whose constructors and destructors are plumbing: auto-verdict `not-needed`.
 PLUMBING_SUBSYSTEMS = ("Memory", "Multithreading", "Resources")
+# The queue reads rules before plumbing: a function's subsystem class first, its depth second (the overseer, 2026-11-07:
+# a priority queue, not a depth cap; what a budget leaves is deferred and listed, not cut).
+SUBSYSTEM_RANK = {s: 0 for s in ("Game", "AI", "World", "Scripting", "Conversation", "GameModes", "Save")}
+SUBSYSTEM_RANK.update({s: 1 for s in ("Animation", "Camera", "Input", "Messaging", "Physics", "GUI", "Audio", "Video",
+                                      "Rendering", "App")})
+SUBSYSTEM_RANK.update({s: 3 for s in ("Core", "Data", "Resources", "Network", "Tools", "Memory", "Multithreading")})
+
+
+def rank(subsystem):
+    """The queue class of a subsystem: 0 rules, 1 engine, 2 unknown, 3 plumbing."""
+    return SUBSYSTEM_RANK.get(subsystem, 2)
+
+
+def is_plumbing(node):
+    """A node whose reading is spent on plumbing: a plumbing-class subsystem, or scoped out by name as library or stop."""
+    return rank(node.get("subsystem")) == 3 or node.get("scope_rule") in ("library", "stop-name", "daolib-prefix")
 
 VERDICTS_FAIL_NOTE = "different against equivalent or not-needed, and missing against anything else, fail"
 

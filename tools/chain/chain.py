@@ -379,6 +379,9 @@ def ask(prompt, snap, model, max_turns):
     result = out.get("structured_output") or out.get("result")
     if isinstance(result, str):
         result = json.loads(result)
+    with open(os.path.join(CACHE, "usage.jsonl"), "a", encoding="utf-8") as f:  # where the money goes, per call
+        f.write(json.dumps({"t": time.time(), "model": model, "prompt_chars": len(prompt), "turns": out.get("num_turns"),
+                            "usage": out.get("usage"), "cost": out.get("total_cost_usd")}) + chr(10))
     return result, float(out.get("total_cost_usd") or 0)
 
 
@@ -919,7 +922,7 @@ def cmd_run(a):
     with LOCK:
         state = load(a.run)
         for v in state["nodes"].values():
-            if v["status"] == "running" or (a.retry_failed and v["status"] == "failed"):  # a stopped run's are asked again
+            if v["status"] in ("running", "deferred") or (a.retry_failed and v["status"] == "failed"):  # asked again
                 v["status"] = "queued"
         promote(state)
         save(a.run, state)
@@ -933,7 +936,8 @@ def cmd_run(a):
                 nodes = state["nodes"]
                 awaited = {w for v in nodes.values() if v["status"] == "pending" for w in v["waits_on"]}
                 queued = sorted((k for k, v in nodes.items() if v["status"] == "queued" and k not in running),
-                                key=lambda k: (k not in awaited, nodes[k].get("reasks", 0) == 0, nodes[k]["depth"], k))
+                                key=lambda k: (k not in awaited, nodes[k].get("reasks", 0) == 0,
+                               rules.rank(nodes[k].get("subsystem")), nodes[k]["depth"], k))
                 if not queued and not running and any(v["status"] == "pending" for v in nodes.values()) \
                         and (a.limit is None or started < a.limit):
                     break_cycle(state)
@@ -942,8 +946,13 @@ def cmd_run(a):
             spent = sum(v.get("cost_total", 0.0) for v in nodes.values())
             if a.budget is not None and spent >= a.budget and queued:
                 if not running:
-                    print("budget of $%.2f reached ($%.2f spent); %d queued left for the next run" % (a.budget, spent,
-                                                                                                    len(queued)))
+                    with LOCK:
+                        state = load(a.run)
+                        for k in queued:
+                            state["nodes"][k]["status"] = "deferred"
+                        save(a.run, state)
+                    print("budget of $%.2f reached ($%.2f spent); %d deferred to the next run" % (a.budget, spent,
+                                                                                                len(queued)))
                 queued = []
             while queued and len(running) < a.workers and (a.limit is None or started < a.limit or nodes[queued[0]].get("reasks")):
                 k = queued.pop(0)
@@ -1098,6 +1107,19 @@ def reading_summary(nodes):
                                 ", ".join("%s %d" % kv for kv in sorted(why.items())) or "-"))
 
 
+def measurements(nodes):
+    """The numbers each driver iteration is judged by: cost per function, failed, deferred and plumbing shares."""
+    read = [v for v in nodes.values() if v.get("cost_total", 0.0) > 0]
+    cost = sum(v.get("cost_total", 0.0) for v in read)
+    plumb = sum(v.get("cost_total", 0.0) for v in read if rules.is_plumbing(v))
+    n = len(nodes) or 1
+    count = lambda s: sum(1 for v in nodes.values() if v["status"] == s)  # noqa: E731
+    return ("Measurements: %d functions read, $%s per function; failed %d (%.0f%%), deferred %d (%.0f%%); "
+            "readings on plumbing $%.2f (%.0f%% of the cost)." % (
+                len(read), "%.2f" % (cost / len(read)) if read else "-", count("failed"), 100.0 * count("failed") / n,
+                count("deferred"), 100.0 * count("deferred") / n, plumb, 100.0 * plumb / cost if cost else 0))
+
+
 def blocked_by(nodes):
     """For each node above a failed one (by `via`, to the roots), the failed functions below it."""
     out = {}
@@ -1125,7 +1147,7 @@ def cmd_report(a):
         ", ".join(state["roots"]), state["commit"][:10], (state.get("daolib_commit") or "none")[:10],
         state.get("purpose", "port"), state.get("readings", 2)), "",
         "Coverage: " + ", ".join("%s %d" % kv for kv in sorted(c.items())) + "; agents' cost $%.2f" % cost, "",
-        reading_summary(nodes), ""]
+        reading_summary(nodes), "", measurements(nodes), ""]
     done = [(k, v) for k, v in sorted(nodes.items()) if v["status"] == "done"]
     if state.get("previous"):
         prev = load(state["previous"])
@@ -1172,6 +1194,10 @@ def cmd_report(a):
     out += sect("Stopped (subsystem on the stop-list)", ["- %s (%s)%s, needed by %s" % (k, v.get("subsystem"), (" [" + v["scope_note"] + "]") if v.get("scope_note") else "", ", ".join(
         "%s %s" % (x["parent"], x.get("parent_name") or "") for x in v.get("via", []))) for k, v in sorted(nodes.items())
         if v["status"] == "stopped"])
+    out += sect("Deferred (the budget left them; a spec above names them)", [
+        "- %s %s (%s, depth %s), needed by %s" % (k, v.get("name") or "", v.get("subsystem"), v.get("depth"), ", ".join(
+            "%s %s" % (x["parent"], x.get("parent_name") or "") for x in v.get("via", [])))
+        for k, v in sorted(nodes.items()) if v["status"] == "deferred"])
     out += sect("Pending (waiting for)", ["- %s %s: %s" % (k, v.get("name"), ", ".join(v["waits_on"])) for k, v in sorted(nodes.items())
                                           if v["status"] == "pending"])
     out += sect("BLOCKERS: failed nodes (their path's port waits)", [
@@ -1358,8 +1384,10 @@ def cmd_spec(a):
         o += ["| %s | %s | %s | %s |" % (f["object"], f["offset"], f["name"], f["access"]) for f in ans["fields"]]
         o += ["", "## Callees", "", "| callee | script's decision | reached when | what it does here |", "|---|---|---|---|"]
         names = {c["address"]: c["name"] for c in facts["callees"]}
-        o += ["| %s %s | %s | %s | %s |" % (c["address"], names.get(hexaddr(c["address"]), ""), disp.get(hexaddr(c["address"])),
-                                             c["reached_when"], c["note"]) for c in ans["callees"]]
+        node_note = lambda c: ("; **%s in this run**" % nodes[hexaddr(c)]["status"].upper()  # noqa: E731
+                               if nodes.get(hexaddr(c), {}).get("status") in ("deferred", "failed", "queued") else "")
+        o += ["| %s %s | %s%s | %s | %s |" % (c["address"], names.get(hexaddr(c["address"]), ""), disp.get(hexaddr(c["address"])),
+                                               node_note(c["address"]), c["reached_when"], c["note"]) for c in ans["callees"]]
         o += ["| %s %s | library | | |" % (c["address"], c["name"]) for c in facts["callees"] if disp[c["address"]] == "library"]
         if v.get("targets"):
             o += ["", "## Indirect calls", ""] + ["- %s reaches %s" % (s, ", ".join(t)) for s, t in sorted(v["targets"].items())]
