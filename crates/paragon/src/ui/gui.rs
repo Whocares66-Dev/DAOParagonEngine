@@ -2416,6 +2416,7 @@ struct Raw<'w, 's> {
     wheel: MessageReader<'w, 's, MouseWheel>,
     keys: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
     ime: MessageReader<'w, 's, bevy::window::Ime>,
+    focus: MessageReader<'w, 's, bevy::window::WindowFocused>,
     pointer: Local<'s, Pointer>,
     viewport: Local<'s, ViewportCache>,
 }
@@ -2573,9 +2574,51 @@ fn drive(
             typed.extend(text.chars());
         }
     }
+    // The window's focus, as `HandleEvent` 0x009503F0 is told it: SetFocus (type 8) and KillFocus (type 9), to every movie.
+    let focus_events: Vec<bool> = raw.focus.read().map(|f| f.focused).collect();
+    // An input method's events. Under the Korean layout they are the exe's IME messages (type 14, `FUN_009D64C0`: a composition shows in
+    // the text field and a result string is inserted); under another the exe leaves them (answers 0) and a result is typed text.
+    let layout = keyboard_layout();
+    let korean = layout == paragon_gui::ime::KOREAN;
+    let mut ime_messages: Vec<(paragon_gui::ime::Message, paragon_gui::ime::ResultString)> = Vec::new();
     for event in raw.ime.read() {
-        if let bevy::window::Ime::Commit { value, .. } = event {
-            typed.extend(value.chars());
+        use paragon_gui::ime::{self, Message, ResultString};
+        let message = |message, wparam, lparam| Message {
+            kind: 0,
+            message,
+            wparam,
+            lparam,
+        };
+        match event {
+            bevy::window::Ime::Enabled { .. } if korean => {
+                ime_messages.push((
+                    message(ime::WM_IME_STARTCOMPOSITION, 0, 0),
+                    ResultString::Text(String::new()),
+                ));
+            }
+            bevy::window::Ime::Preedit { value, .. } if korean => {
+                if let Some(unit) = value.encode_utf16().next() {
+                    let lparam = ime::CS_INSERTCHAR | ime::CS_NOMOVECARET;
+                    ime_messages.push((
+                        message(ime::WM_IME_COMPOSITION, u32::from(unit), lparam),
+                        ResultString::Text(String::new()),
+                    ));
+                }
+            }
+            bevy::window::Ime::Commit { value, .. } if korean => {
+                ime_messages.push((
+                    message(ime::WM_IME_COMPOSITION, 0, ime::GCS_RESULTSTR),
+                    ResultString::Text(value.clone()),
+                ));
+            }
+            bevy::window::Ime::Disabled { .. } if korean => {
+                ime_messages.push((
+                    message(ime::WM_IME_ENDCOMPOSITION, 0, 0),
+                    ResultString::Text(String::new()),
+                ));
+            }
+            bevy::window::Ime::Commit { value, .. } => typed.extend(value.chars()),
+            _ => {}
         }
     }
     // A press begins: whether the interface takes it is told below, by the movie it is over.
@@ -3248,8 +3291,14 @@ fn drive(
                 }
             }
         }
+        for &focused in &focus_events {
+            gui.set_focus(focused);
+        }
         // The keys and the typed characters go to the movie in front under the pointer (`SendKeysAndText` 0x00514C90).
         if keys_to == Some(i) {
+            for (message, result) in &ime_messages {
+                gui.ime(*message, layout, result.clone());
+            }
             for c in keys::typed_characters(&typed, &illegal) {
                 gui.text_input(c);
             }
@@ -5209,6 +5258,23 @@ fn finish_scene(movie: &mut Movie) {
     gui.mouse_move(f64::from(leave.0), f64::from(leave.1));
     gui.invoke("_root", "FinishSceneFromGame", &[]);
     movie.finished = true;
+}
+
+/// The language of the keyboard layout in use (`GetKeyboardLayout(0)`'s low word, 0x009D655F): 0 where there is none to ask.
+fn keyboard_layout() -> u16 {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetKeyboardLayout(thread: u32) -> isize;
+        }
+        // SAFETY: a plain query of the calling thread's layout; no pointer is passed or kept.
+        (unsafe { GetKeyboardLayout(0) } & 0xFFFF) as u16
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
 }
 
 /// The engine's key code (the Windows virtual key) of a key, for the raw input's key records.

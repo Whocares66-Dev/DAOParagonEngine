@@ -4,10 +4,13 @@
 pub mod atlas;
 pub mod bridge;
 pub mod gfx;
+pub mod ime;
+pub mod input;
 pub mod keys;
 #[cfg(feature = "ruffle")]
 pub mod layers;
 #[cfg(feature = "ruffle")]
 pub mod player;
 pub mod pointer;
+pub mod sticky;
 pub mod tokens;
