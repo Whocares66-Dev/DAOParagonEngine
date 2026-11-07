@@ -994,8 +994,7 @@ impl Abilities<'_> {
         // and the command waits while the angle before the step is over a degree. A creature whose effects' flags have bit 2
         // fails -8. Vanilla's Heal on Wynne facing away takes 85 ms + 4.2 ms a degree longer than facing the target (Eluvian:
         // 269 ms at 55 degrees, 473 at 117, 635 at 160, 703 at 180), the turn clip's `angle / 240` seconds, Wynne's combat flag
-        // being on. INFERRED: the sub-action's own step of the controller's update (the exe's copy, which it skips while a clip
-        // holds the root) is the controller's turn here.
+        // being on. `TurnToward` also steps the controller itself for a creature not drawn (`turn_toward_update`, the byte +0xAA4).
         // The turn's goal: a point's own (TurnToPoint, sub-action 40, 0x007A6AF0); an object's (TurnToObject, 39, 0x007A69E0,
         // `turn_goal`) its position for an owner with a ranged weapon, else its strike point as seen from the owner.
         let goal = if state.target == paragon_core::OBJECT_INVALID {
@@ -1025,6 +1024,12 @@ impl Abilities<'_> {
                     if body.walker.turning.is_none() {
                         body.walker.turning = Some(desired);
                     }
+                    crate::movement::transition::turn_toward_update(
+                        body.walker,
+                        paragon_core::drawn(&self.world.0, object),
+                        desired,
+                        self.world.0.update_ms(object, self.ms),
+                    );
                     return (Some(state), None);
                 }
             }

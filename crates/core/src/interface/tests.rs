@@ -1819,3 +1819,57 @@ fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_ba
     world.leave_movie();
     assert_eq!(world.interface.game_mode, GameMode::Explore);
 }
+
+/// The dialogue mode's leave (`GameModeDialog::Leave` 0x006910D0) zeroes the box walkers are kept out of, so nothing is inside
+/// it, and answers each walker kept (the vector at +0x2F4, which only the destructor clears) for its wait's timer to be set to 0:
+/// the walker is held for a conversation's length (state 4, timer 0x7FFFFFFF, `KeepWalkerOutOfConversation` 0x007A3B90) and lets
+/// go at the leave, its wait running out into a search of its way again.
+#[test]
+fn the_leave_lets_the_kept_walkers_go_and_empties_the_box() {
+    use crate::in_way::Blocked;
+    let mut world = World::default();
+    world.set_game_mode(GameMode::Explore, true);
+    world.set_game_mode(GameMode::Dialog, true);
+    world.keep_out.around([0.0, 0.0, 0.0], [4.0, 2.0, 0.0]);
+    assert!(world.keep_out.contains([2.0, 1.0]) && world.keep_out.contains([-0.9, 2.9]));
+    assert!(
+        !world.keep_out.contains([-1.1, 1.0]),
+        "a metre wider on each side and no more"
+    );
+    let mut walker = Blocked::Clear;
+    assert!(
+        world
+            .keep_out
+            .keep_walker_out(true, Some(walker.state()), 7, [-3.0, 1.0], [1.0, 0.0], 1.5)
+    );
+    walker.keep();
+    assert_eq!(walker, Blocked::Waiting(i32::MAX));
+    world.leave_dialogue();
+    assert!(!world.keep_out.contains([2.0, 1.0]), "the box is gone with the mode");
+    let released = world.take_released_walkers();
+    assert_eq!(released, [7]);
+    assert!(world.take_released_walkers().is_empty());
+    walker.release();
+    assert_eq!(walker, Blocked::Waiting(0));
+    // The wait's clock then runs it out: a search of its way again (state 2).
+    assert!(!walker.tick(16));
+    assert_eq!(walker, Blocked::Repath);
+}
+
+/// The vector is the mode's own and no leave empties it: a later conversation's leave answers a walker kept in an earlier one
+/// too, and sets the timer of what it waits for at that leave (0x006910D0's loop, no clear in any `GameModeDialog` function but the
+/// destructor).
+#[test]
+fn a_later_leave_answers_the_walkers_of_an_earlier_conversation() {
+    let mut world = World::default();
+    world.set_game_mode(GameMode::Explore, true);
+    for _ in 0..2 {
+        world.set_game_mode(GameMode::Dialog, true);
+        world.keep_out.around([0.0; 3], [1.0; 3]);
+        if world.keep_out.kept.is_empty() {
+            world.keep_out.kept.push(9);
+        }
+        world.leave_dialogue();
+        assert_eq!(world.take_released_walkers(), [9]);
+    }
+}

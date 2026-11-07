@@ -75,9 +75,57 @@ impl CameraPose {
         self.over = Some(Pose { at, fov });
     }
 
+    /// The pose put back at a conversation's end (`GameModeDialog::Leave` 0x006910D0: `CameraRig::SetPosition`, `SetOrientation`
+    /// and `SetFOV` with the values `BeginConversation` 0x006913E0 saved). The explore controller then runs after it in the
+    /// same frame and places the rig again, so the put-back shows only where nothing else gave the frame a pose: when the mode
+    /// that follows is not explore (a screen, a movie, a cutscene with no camera of its own).
+    fn restore(&mut self, at: Transform, fov: f32) {
+        if self.explore.is_none() && self.over.is_none() {
+            self.over = Some(Pose { at, fov });
+        }
+    }
+
     /// What the camera shows this frame.
     fn shown(&self) -> Option<Pose> {
         self.over.or(self.explore)
+    }
+}
+
+/// The camera's pose kept for a conversation: saved as the dialogue mode begins (`GameModeDialog::BeginConversation` 0x006913E0
+/// copies the rig's position +0x70, orientation +0x90 and field of view +0xA0 to the mode's +0x180, +0x190 and +0x1A0, at the
+/// conversation's first line, `BeginOnce` 0x007EED30) and handed back when the conversation is gone (`Leave` 0x006910D0,
+/// inside its +0x2BE test, which `BeginConversation` sets).
+#[derive(Default)]
+pub struct KeptPose(Option<Pose>);
+
+impl KeptPose {
+    /// One frame: `begun` is the conversation's dialogue mode begun, `playing` the conversation still there, `camera` what the
+    /// camera shows now (the last frame's, before this frame's rigs are applied). The answer is the pose to put back.
+    pub fn step(&mut self, begun: bool, playing: bool, camera: Option<Pose>) -> Option<Pose> {
+        if playing {
+            if begun && self.0.is_none() {
+                self.0 = camera;
+            }
+            None
+        } else {
+            self.0.take()
+        }
+    }
+}
+
+/// Keeps the camera's pose for a conversation and puts it back as the conversation ends ([`KeptPose`]).
+pub(super) fn keep_conversation_pose(
+    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    mut pose: ResMut<CameraPose>,
+    cameras: Query<(&Transform, &Projection), With<crate::render::render_path::PathCamera>>,
+    mut kept: Local<KeptPose>,
+) {
+    let camera = cameras.iter().next().and_then(|(at, projection)| match projection {
+        Projection::Perspective(p) => Some(Pose { at: *at, fov: p.fov }),
+        _ => None,
+    });
+    if let Some(back) = kept.step(dialogue.begun(), dialogue.is_playing(), camera) {
+        pose.restore(back.at, back.fov);
     }
 }
 
@@ -214,6 +262,52 @@ mod tests {
         *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Free;
         app.update();
         assert_eq!(camera(&mut app), (Vec3::new(1.0, 2.0, 3.0), 1.0));
+    }
+
+    fn pose(x: f32) -> Pose {
+        Pose {
+            at: Transform::from_xyz(x, 0.0, 0.0),
+            fov: 1.0,
+        }
+    }
+
+    /// The camera saved as the mode begins comes back once, as the conversation is gone (Leave 0x006910D0 with +0x2BE set by
+    /// BeginConversation 0x006913E0), not while it plays and not for one that never began (a bark).
+    #[test]
+    fn a_conversations_camera_is_put_back_when_it_ends() {
+        let mut kept = KeptPose::default();
+        assert_eq!(
+            kept.step(false, true, Some(pose(1.0))),
+            None,
+            "no line shown yet: nothing saved"
+        );
+        assert_eq!(kept.step(true, true, Some(pose(1.0))), None, "saved at the first line");
+        assert_eq!(
+            kept.step(true, true, Some(pose(7.0))),
+            None,
+            "the line's camera is not kept over it"
+        );
+        assert_eq!(kept.step(true, false, Some(pose(8.0))), Some(pose(1.0)));
+        assert_eq!(kept.step(true, false, Some(pose(8.0))), None, "once");
+        let mut bark = KeptPose::default();
+        assert_eq!(bark.step(false, true, Some(pose(1.0))), None);
+        assert_eq!(bark.step(false, false, Some(pose(2.0))), None);
+    }
+
+    /// Where the explore controller places the rig after the leave, its pose shows; where it does not, the put-back does.
+    #[test]
+    fn the_put_back_shows_only_where_nothing_else_places_the_camera() {
+        let mut p = CameraPose::default();
+        p.restore(pose(1.0).at, 1.0);
+        assert_eq!(p.shown(), Some(pose(1.0)));
+        let mut p = CameraPose::default();
+        p.set_explore(pose(2.0).at, 1.0);
+        p.restore(pose(1.0).at, 1.0);
+        assert_eq!(p.shown(), Some(pose(2.0)));
+        let mut p = CameraPose::default();
+        p.set(pose(3.0).at, 1.0);
+        p.restore(pose(1.0).at, 1.0);
+        assert_eq!(p.shown(), Some(pose(3.0)));
     }
 
     #[test]

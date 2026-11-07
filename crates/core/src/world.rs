@@ -622,6 +622,12 @@ pub struct World {
     /// action runs and the participants are released; `HasParticipant` 0x007F0930 answers false then). The host sets it
     /// around the end.
     pub conversation_ending: bool,
+    /// The dialogue mode's box that walkers are kept out of, and the walkers it has held (`GameModeDialog` +0x2D0..+0x2E4 and
+    /// +0x2F0; [`crate::cutscene::KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
+    pub keep_out: crate::cutscene::KeepOut,
+    /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait to run out
+    /// ([`crate::in_way::Blocked::release`], through [`World::take_released_walkers`]).
+    released_walkers: Vec<u32>,
     /// The LodManager's pass runs at the next update, not at the end of its third of a second: the exe sets its timer
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
@@ -797,6 +803,8 @@ impl Default for World {
             slice: Default::default(),
             scene_bound: Default::default(),
             conversation_ending: false,
+            keep_out: Default::default(),
+            released_walkers: Vec::new(),
             band_pass_due: false,
             moving: Default::default(),
             move_direction: Default::default(),
@@ -1619,6 +1627,23 @@ impl World {
         self.cutscene_replacements = replacements;
     }
 
+    /// `CClientExoApp::ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)`, 0x005DD34A), then GM_PREGAME
+    /// asked for with the pregame data whose scene is 62, the credits, when `credits` is asked and -1 else (0x005DD4F4: `(credits
+    /// ? 0x3f : 0) - 1`). The start-up list ends with it (`GameModeMovie::Finish` 0x006DC040, once; no list at all
+    /// `PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0 goes there directly), the start menu's own command (362) does the same
+    /// with the script's flag. The module's teardown and the pending module's load are the host's.
+    pub fn return_to_start_menu(&mut self, credits: bool) {
+        self.set_paused(false, false);
+        self.interface.pregame_scene = if credits { 62 } else { -1 };
+        self.set_game_mode(GameMode::Pregame, false);
+    }
+
+    /// The walkers the dialogue mode's leave let go, for the host to set each one's wait to run out
+    /// ([`crate::in_way::Blocked::release`]).
+    pub fn take_released_walkers(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.released_walkers)
+    }
+
     /// The cutscene mode left, the controller's take once it is finished (`Self::take_mode_request`; DAOLib
     /// dev/CUTSCENES.md "Who takes it"). So a conversation asked during the cut follows it directly (event 60: 4, 5),
     /// with no explore between. The host calls it after the cut's end script has run, as `GameModeCutscene::Leave`
@@ -1741,6 +1766,8 @@ impl World {
         if old == GameMode::Dialog {
             self.reactivate_hostiles();
             leave(self);
+            // The leave then zeroes the box and has each walker it kept let go (0x006910D0, after the conversation's deletion).
+            self.released_walkers = self.keep_out.leave();
         }
         self.interface.game_mode = mode;
         // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99).

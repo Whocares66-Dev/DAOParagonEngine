@@ -2100,8 +2100,8 @@ fn follow_dialogue(
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::leader(&world.0)).unwrap_or(Vec3::ZERO);
-                let speaker = place(crate::conversation::dialogue::speaker_of(&world, owner, &line));
-                let stage = line_stage(&cut, &line, shown.0.as_ref(), hero, speaker);
+                let speaker = place(crate::conversation::dialogue::speaker_of(&world, owner, line));
+                let stage = line_stage(&cut, line, shown.0.as_ref(), hero, speaker);
                 let name = if line.cutscene_name.is_empty() {
                     format!("{file} line {at}")
                 } else {
@@ -2119,7 +2119,7 @@ fn follow_dialogue(
                 playing.offset = playing.incoming;
                 playing.no_voice = line.no_vo_in_game;
                 if !playing.has_voice_action() {
-                    dialogue.cut_is_silent(&file, at, time.elapsed_secs());
+                    dialogue.cut_is_silent(file, at, time.elapsed_secs());
                 }
                 if !playing.cut.stage.is_empty() {
                     let file = playing.cut.stage.to_ascii_lowercase();
@@ -2140,6 +2140,28 @@ fn follow_dialogue(
                     &creatures,
                     dialogue.participants_mut(),
                 );
+                // `ShowLine` has the box walkers are kept out of set from the stage as the cut starts (`CutscenePlayer::GetStageBounds`
+                // 0x007D2CA0 into +0x2D0/+0x2E0, 0x0068E4A5): its places' and cameras' points turned by the stage's heading and moved
+                // to its place, widened by a metre. A stage with no file leaves the box as it was.
+                if let Some(file) = &playing.stage_file {
+                    let points: Vec<[f32; 3]> = file
+                        .places
+                        .iter()
+                        .map(|p| p.position)
+                        .chain(file.cameras.iter().map(|c| c.position))
+                        .collect();
+                    let (at, turn) = playing.stage;
+                    let turn = paragon_core::animation::quat::Quat {
+                        x: turn.x,
+                        y: turn.y,
+                        z: turn.z,
+                        w: turn.w,
+                    };
+                    world
+                        .0
+                        .keep_out
+                        .from_stage(paragon_core::cutscene::stage_bounds(&points, at.to_array(), turn));
+                }
                 cutscenes.playing = Some(playing);
             }
             Err(e) => warn!("line cut of {file} line {at}: {e}"),
@@ -2159,6 +2181,12 @@ fn follow_dialogue(
             world.0.hero(),
             paragon_core::OBJECT_INVALID,
         );
+        // The box walkers are kept out of: the speaker's place and the camera partner's, widened by a metre (`ShowLine` 0x0068E250,
+        // 0x0068E3A0-0x0068E43A: set where the speaker is there, and the partner).
+        if let (Some(speaker), Some(partner)) = (world.0.get(speaker), world.0.get(partner)) {
+            let (speaker, partner) = (speaker.position, partner.position);
+            world.0.keep_out.around(speaker, partner);
+        }
         if let Some(participants) = dialogue.participants_mut() {
             admit(&mut world.0, participants, speaker);
             admit(&mut world.0, participants, partner);

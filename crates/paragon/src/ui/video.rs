@@ -65,7 +65,7 @@ pub enum Origin {
     Script,
     /// A cut's APBM: the cut goes on under it.
     Cutscene,
-    /// The start-up list, before the start menu: no mode is asked for, and the world is not frozen.
+    /// The start-up list, before the start menu (the movie mode's own queue, mode 10 asked for at the start); its end goes to the start menu (`Movies::to_start_menu`).
     Startup,
 }
 
@@ -85,6 +85,9 @@ pub struct Movies {
     pub skip: bool,
     /// `[Movies] FirstRun` as the options have it, read once (`Options::first_run`).
     first_run: Option<bool>,
+    /// The start-up list's end goes to the start menu, once (`GameModeMovie` +0x14, set by `PlayStartupMovies` 0x006DC730 and
+    /// cleared by `Finish` 0x006DC040 as it calls `ReturnToStartMenu(0)`).
+    to_start_menu: bool,
     /// What the engine was told of the last movie, for the log and the remote control.
     pub last: Option<String>,
 }
@@ -328,29 +331,34 @@ fn end_first_run(world: Res<ScriptWorld>, mut movies: ResMut<Movies>, mut mode: 
     movies.first_run = Some(false);
 }
 
-/// The start-up list (0x005DD5A0, 0x006DC730, each by `GetStartupMovie` 0x006DBFE0; DAOLib dev/CUTSCENES.md): `[Movies] 0` to `9` of DragonAge.ini queued, names
-/// as given and `(UNASSIGNED)` left out, unless `DisableIntroMovies` is set. Played before the start menu (the menu's movie
-/// waits on them, gui.rs `front_end`'s `movie_playing`). Not modelled: the exe plays them in mode 10 too (`PlayStartupMovies`
-/// 0x006DC730 calls `ForScript_PlayMovie("")` with +0x98 set) and its `Finish` then returns to the start menu
-/// (`CClientExoApp::ReturnToStartMenu(0)` 10645, which unpauses first, `SetPaused(0, 0)` at 0x005DD34A); Paragon's start menu at
-/// launch is the interface's front end (gui.rs), not GM_PREGAME, so the list plays outside any mode and the menu waits for it.
-pub fn startup_movies(world: &mut World) {
-    let options = crate::ui::options::load();
-    let value = |key: &str| options.get(&["Movies", key]);
-    if value("DisableIntroMovies").is_some_and(|v| v.trim() != "0") {
-        info!("start-up movies: DisableIntroMovies is set");
+/// The game's start (`PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0, from `EclipseGame::InitializeGame`): the start-up list
+/// ([`paragon_core::panels::options::Options::startup_movies`], each name queued by `QueueMovie`) is played in the movie mode,
+/// which `PlayStartupMovies` 0x006DC730 asks for with `ForScript_PlayMovie("")`, and its end (`GameModeMovie::Finish` 0x006DC040,
+/// once) is `ReturnToStartMenu(0)` (0x005DD310: unpaused first, then GM_PREGAME, [`play`]); with no list the game goes straight
+/// there. The menu's movie waits on the list (gui.rs `front_end`'s `movie_playing`).
+pub fn start_up(world: &mut World) {
+    let names = crate::ui::options::load().startup_movies();
+    start_with(world, names);
+}
+
+fn start_with(world: &mut World, names: Vec<String>) {
+    if names.is_empty() {
+        info!("start-up movies: none");
+        world.resource_mut::<ScriptWorld>().0.return_to_start_menu(false);
         return;
     }
     let mut movies = world.resource_mut::<Movies>();
-    for n in 0..10 {
-        let Some(name) = value(&n.to_string()).filter(|v| !v.trim().is_empty() && v.trim() != "(UNASSIGNED)") else {
-            continue;
-        };
+    for name in names {
         movies.push(Request {
-            name: name.trim().to_owned(),
+            name,
             origin: Origin::Startup,
         });
     }
+    movies.to_start_menu = true;
+    world
+        .resource_mut::<ScriptWorld>()
+        .0
+        .set_game_mode(GameMode::Movie, false);
 }
 
 /// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
@@ -430,7 +438,7 @@ fn play(
         if movies
             .queue
             .front()
-            .is_some_and(|r| r.origin == Origin::Script && !movie_mode)
+            .is_some_and(|r| matches!(r.origin, Origin::Script | Origin::Startup) && !movie_mode)
         {
             break;
         }
@@ -542,9 +550,14 @@ fn play(
         .iter()
         .map(|a| &a.request)
         .chain(&movies.queue)
-        .any(|r| r.origin == Origin::Script);
+        .any(|r| matches!(r.origin, Origin::Script | Origin::Startup));
     if movie_mode && !script_left {
-        world.0.leave_movie();
+        // The start-up list's `Finish` returns to the start menu, once (0x006DC040 calls `ReturnToStartMenu(0)`).
+        if std::mem::take(&mut movies.to_start_menu) {
+            world.0.return_to_start_menu(false);
+        } else {
+            world.0.leave_movie();
+        }
     }
 }
 
@@ -644,5 +657,44 @@ fn present(
         };
         node.width = Val::Px(fw);
         node.height = Val::Px(fh);
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.init_resource::<Movies>().init_resource::<ScriptWorld>();
+        app
+    }
+
+    /// With no start-up list the game goes straight to the start menu, unpaused first (`ReturnToStartMenu(0)` 0x005DD310,
+    /// `SetPaused(0, 0)` at 0x005DD34A): GM_PREGAME, whose enter clears `FirstRun`.
+    #[test]
+    fn no_list_goes_to_the_start_menu_unpaused() {
+        let mut app = app();
+        app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true, false);
+        start_with(app.world_mut(), Vec::new());
+        let world = &app.world().resource::<ScriptWorld>().0;
+        assert_eq!(world.interface.game_mode, GameMode::Pregame);
+        assert!(!world.paused());
+    }
+
+    /// The list is played in the movie mode (mode 10 asked for at the start) and ends at the start menu, once
+    /// (`GameModeMovie::Finish` 0x006DC040 clears +0x14 as it calls `ReturnToStartMenu(0)`).
+    #[test]
+    fn the_list_is_asked_in_mode_ten_and_marks_its_end_for_the_start_menu() {
+        let mut app = app();
+        start_with(app.world_mut(), vec!["a.bik".into(), "b.bik".into()]);
+        assert_eq!(
+            app.world().resource::<ScriptWorld>().0.interface.game_mode,
+            GameMode::Movie
+        );
+        let movies = app.world().resource::<Movies>();
+        assert_eq!(movies.queue.len(), 2);
+        assert!(movies.queue.iter().all(|r| r.origin == Origin::Startup));
+        assert!(movies.to_start_menu);
     }
 }

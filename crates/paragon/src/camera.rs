@@ -214,7 +214,9 @@ impl Plugin for GameCameraPlugin {
                     (explore::place, crate::conversation::line_camera::dialogue_view)
                         .chain()
                         .in_set(CameraSystems::Write),
-                    rig::apply_pose.in_set(CameraSystems::Apply),
+                    (rig::keep_conversation_pose, rig::apply_pose)
+                        .chain()
+                        .in_set(CameraSystems::Apply),
                 ),
             );
     }

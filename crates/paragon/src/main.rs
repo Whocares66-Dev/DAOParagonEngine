@@ -481,7 +481,7 @@ fn main() -> AppExit {
         });
         app.world_mut().resource_mut::<camera::GameCamera>().set_on(true);
         // The start-up movies ([Movies] 0 to 9 of DragonAge.ini unless DisableIntroMovies), before the menu.
-        ui::video::startup_movies(app.world_mut());
+        ui::video::start_up(app.world_mut());
     }
     // The game's Flash movies over the frame (issue #19, Ruffle): its HUD's set ("hud") unless PARAGON_GUI names
     // others, the start menu and creation before it when the game starts at the menu; PARAGON_GUI=off leaves them out

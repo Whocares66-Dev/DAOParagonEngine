@@ -277,6 +277,11 @@ impl Dialogue {
         self.0.is_some()
     }
 
+    /// The conversation's dialogue mode begun (+0x34, `BeginOnce` 0x007EED30, `BeginConversation` 0x006913E0 run).
+    pub fn begun(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.begun)
+    }
+
     /// The slideshow's picture for the line shown (`Conversation.Picture`): its line's texture
     /// (`ConversationLineSlideShowTexture`, 12218), empty for none (the movie keeps the one before).
     #[cfg(feature = "gui")]
@@ -1707,7 +1712,7 @@ fn begin_bark(
     }
 }
 
-//// The conversations the scripts asked for (BeginConversation, whose command has found the name and opened it:
+/// The conversations the scripts asked for (BeginConversation, whose command has found the name and opened it:
 /// `conversation_to_open`, `Data::conversation_opens`), its owner the target; and BeginSlideshow's, owned by no one and forced.
 fn asked(mut world: ResMut<ScriptWorld>, mut starts: MessageWriter<StartConversation>) {
     if let Some(file) = world.0.interface.slideshow.take() {

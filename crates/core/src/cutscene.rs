@@ -538,6 +538,34 @@ pub const KEPT_STATE: i32 = 4;
 pub const KEPT_TIMER: i32 = i32::MAX;
 
 impl KeepOut {
+    /// The box a line with no cut sets (`GameModeDialog::ShowLine` 0x0068E250, 0x0068E3A0-0x0068E43A): the speaker's place and
+    /// the camera partner's, the least and the most of each axis, widened by 1.0 in x and y (z is stored but never tested).
+    pub fn around(&mut self, speaker: [f32; 3], partner: [f32; 3]) {
+        self.min = [speaker[0].min(partner[0]) - 1.0, speaker[1].min(partner[1]) - 1.0];
+        self.max = [speaker[0].max(partner[0]) + 1.0, speaker[1].max(partner[1]) + 1.0];
+    }
+
+    /// A line's cut sets it from the stage (`CutscenePlayer::GetStageBounds` 0x007D2CA0, written straight into +0x2D0 and +0x2E0
+    /// at 0x0068E4A5): [`stage_bounds`]' answer; where the stage has none (it answers false), the box stands as it was.
+    pub fn from_stage(&mut self, bounds: Option<(Vec3, Vec3)>) {
+        if let Some((min, max)) = bounds {
+            self.min = [min[0], min[1]];
+            self.max = [max[0], max[1]];
+        }
+    }
+
+    /// The dialogue mode's leave (`GameModeDialog::Leave` 0x006910D0, after the conversation is deleted): the box is zeroed
+    /// (+0x2D0..+0x2EC, so nothing is inside it) and the walkers it held are answered, to have their wait's timer set to 0
+    /// ([`crate::in_way::Blocked::release`]; the leave's loop over +0x2F4 does this to each one that still exists). The vector is
+    /// the mode's own, and only its constructors, `AddKeptCreature` (0x0068F820) and the destructor's tidy touch it (every
+    /// `GameModeDialog` function read for +0x2F0): every leave answers every walker ever kept, and a wait begun since for another
+    /// reason has its timer set to 0 too.
+    pub fn leave(&mut self) -> Vec<u32> {
+        self.min = [0.0; 2];
+        self.max = [0.0; 2];
+        self.kept.clone()
+    }
+
     /// `IsPointInBounds` (0x0068CCF0): strictly inside the box in xy.
     pub fn contains(&self, xy: [f32; 2]) -> bool {
         self.min[0] < xy[0] && xy[0] < self.max[0] && self.min[1] < xy[1] && xy[1] < self.max[1]
@@ -1007,6 +1035,27 @@ mod tests {
         assert_eq!(faded_offset([3.0, 0.0, 0.0], 0.0), [3.0, 0.0, 0.0]);
         assert_eq!(faded_offset([3.0, 0.0, 0.0], 1.5), [1.5, 0.0, 0.0]);
         assert_eq!(faded_offset([3.0, 0.0, 0.0], 3.1), [0.0; 3]);
+    }
+
+    /// A line with no cut sets the box from the speaker and the camera partner, a metre wider in x and y; a line's cut sets it from
+    /// the stage (a stage that answers none leaves the box as it was) (ShowLine 0x0068E250, GetStageBounds 0x007D2CA0).
+    #[test]
+    fn the_box_comes_from_the_speaker_and_partner_or_the_stage() {
+        let mut keep = KeepOut::default();
+        keep.around([5.0, 1.0, 9.0], [3.0, 4.0, 0.0]);
+        assert_eq!((keep.min, keep.max), ([2.0, 0.0], [6.0, 5.0]));
+        keep.from_stage(None);
+        assert_eq!((keep.min, keep.max), ([2.0, 0.0], [6.0, 5.0]));
+        keep.from_stage(stage_bounds(
+            &[[0.0, 0.0, 0.0], [4.0, 2.0, 1.0]],
+            [10.0, 0.0, 0.0],
+            Quat::IDENTITY,
+        ));
+        assert_eq!((keep.min, keep.max), ([9.0, -1.0], [15.0, 3.0]));
+        assert!(
+            keep.contains([12.0, 1.0]) && !keep.contains([15.0, 1.0]),
+            "strictly inside"
+        );
     }
 
     /// A walker about to step into a conversation's box from outside is held there, once; one already inside, or heading elsewhere,

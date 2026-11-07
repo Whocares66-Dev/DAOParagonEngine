@@ -188,6 +188,23 @@ pub fn fast_turn(facing: f32, target: f32, dt: f32) -> f32 {
     facing + paragon_core::staging::turn_step(angle.to_degrees(), dt).to_radians()
 }
 
+/// `CSSubActionHandler::TurnToward` (0x007A51F0) runs one `MovementController::Update` (0x00A644E0) itself on a copy of the
+/// creature's frame, and sets the creature's orientation from it, when the byte at the movement controller's +0x74 is clear
+/// (`CMP byte ptr [EDI+0x74], 0` at 0x007A534A). That is the creature's +0xAA4 (the controller sits at creature +0xA30), the
+/// byte `CCCreature::SetVisible` stores its argument in (0x006AA8E2); the move update tests it too (0x007A94EC). A creature drawn has its
+/// controller stepped by its own update alone (the anim controller's, `walk`); one not drawn gets this step too, in the command's
+/// step. After `SetDesiredFacing` (0x00A638B0: state 4 from idle, the angle over [`TURN_ANGLE`]) the update's state 4 turns by
+/// `TurnTowardMovement` ([`fast_turn`]) for the creature's update milliseconds (`MoveUpdateFrame` +0x34, `ObjectTimer` +8,
+/// whole). Only the facing is written back: the step's place is dropped, as the exe's is. A creature moving (states 1, 2) or
+/// stopping (3) is turned toward its way by its own update, not toward the facing asked.
+pub fn turn_toward_update(walker: &mut Walker, drawn: bool, target: f32, update_ms: f32) {
+    if drawn || !matches!(walker.motion, Motion::Idle | Motion::Turning) {
+        return;
+    }
+    let dt = paragon_core::movement::ms_seconds(update_ms as i32);
+    walker.facing = fast_turn(walker.facing, target, dt);
+}
+
 /// The angle from one facing to another, radians, -pi to pi (positive to the left).
 pub fn turn_between(from: f32, to: f32) -> f32 {
     (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI

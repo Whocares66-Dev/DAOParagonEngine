@@ -1275,7 +1275,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
     // made: no fallback, an empty list too. Its outline is the saved points plus its place (`CCTrigger::LoadFromStruct`
     // 0x0079A7E0).
     area.triggers = if saved.whole {
-        saved.triggers.iter().map(|s| saved_trigger(s)).collect()
+        saved.triggers.iter().map(saved_trigger).collect()
     } else {
         older_triggers(&area.triggers, &saved.triggers)
     };

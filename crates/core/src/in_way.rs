@@ -84,6 +84,30 @@ impl Blocked {
         }
     }
 
+    /// The state number the exe keeps (`[creature+0xA40]` +0): 0 nothing, 2 search again, 3 settling, 4 waiting.
+    pub fn state(&self) -> i32 {
+        match self {
+            Blocked::Clear => 0,
+            Blocked::Repath => 2,      // MoveUpdate 0x007A9130 tests state 2
+            Blocked::Settling(_) => 3, // MoveUpdate 0x007A9130 sets state 3
+            Blocked::Waiting(_) => 4,  // 0x007A3B90 sets state 4
+        }
+    }
+
+    /// `KeepWalkerOutOfConversation` (0x007A3B90) holds a walker: state 4 with the timer 0x7FFFFFFF.
+    pub fn keep(&mut self) {
+        *self = Blocked::Waiting(crate::cutscene::KEPT_TIMER);
+    }
+
+    /// `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4), whatever the state
+    /// has become; a state with no timer (nothing, search again) has nothing to set.
+    pub fn release(&mut self) {
+        match self {
+            Blocked::Settling(t) | Blocked::Waiting(t) => *t = 0,
+            Blocked::Clear | Blocked::Repath => {}
+        }
+    }
+
     /// A fresh search by the move update (flag 3, or state 2): state 3 for [`SETTLE_MS`] (0x007A92A1).
     pub fn searched(&mut self) {
         *self = Blocked::Settling(SETTLE_MS);

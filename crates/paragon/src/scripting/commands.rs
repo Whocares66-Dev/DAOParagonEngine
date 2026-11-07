@@ -201,9 +201,15 @@ pub(crate) fn carry_out(
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
     let mut motions = Vec::new();
+    // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave` 0x006910D0's loop over
+    // +0x2F4), before the creature's movement tick below counts it.
+    let released = world.0.take_released_walkers();
     for (_, object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion, gate, _) in
         &mut creatures
     {
+        if released.contains(&object.0) {
+            performer.blocked.release();
+        }
         // A shot's arrows away fly on as their own objects (`CProjectile`, 0x007E9170), the shooter's state whatever it is:
         // dead, held or between commands.
         if !performer.arrows_away.is_empty() && !world.0.world_held() {
@@ -729,6 +735,26 @@ pub(crate) fn carry_out(
                     );
                 }
             }
+            // The move update's walk part then keeps the walker out of a conversation's space (`KeepWalkerOutOfConversation`
+            // 0x007A3B90, called at 0x007A961A after the in-the-way reaction): in the dialogue mode only, a walker outside the box
+            // whose point two personal spaces ahead (`CCCreature::PersonalSpace` 0x006A21A0, slot 0x9C) is inside it is held, state
+            // 4 with a timer of 0x7FFFFFFF, and listed for the mode's leave.
+            if world.0.interface.game_mode == paragon_core::GameMode::Dialog && walker.path.get(walker.next).is_some() {
+                let appearance = world.0.get(object.0).map_or(0, |o| o.appearance);
+                let data = InstallData::new(&install.0, None);
+                let space = paragon_core::per_space_of(Some(&data), appearance);
+                let forward = at.rotation * Vec3::Y;
+                if world.0.keep_out.keep_walker_out(
+                    true,
+                    Some(performer.blocked.state()),
+                    object.0,
+                    [at.translation.x, at.translation.y],
+                    [forward.x, forward.y],
+                    space,
+                ) {
+                    performer.blocked.keep();
+                }
+            }
             // A walk through places: its run (0x007A9BD0) after the in-the-way pass, its move update's band and standing count
             // its own; ended by its answer. The sub-action runs in its creature's update, which the world's time slice
             // paces (`ai_slice`, World_Update 0x0064B010): not this frame's, nothing of it runs, its search included.
@@ -807,6 +833,15 @@ pub(crate) fn carry_out(
                     trace_lines.push(format!("{now:.2} s: object {} stood too long", object.0));
                     continue;
                 }
+                // A turn in flight (sub-action 42, `TurnToward` 0x007A51F0) steps again each run.
+                if let Some(target) = walker.turning {
+                    crate::movement::transition::turn_toward_update(
+                        &mut walker,
+                        paragon_core::drawn(&world.0, object.0),
+                        target,
+                        update_ms,
+                    );
+                }
                 if performer.band.is_some()
                     || walker.next < walker.path.len()
                     || walker.speed > 0.01
@@ -840,7 +875,14 @@ pub(crate) fn carry_out(
                         performer.talking = Some((target, file));
                         performer.moving = true;
                         walker.running = false;
-                        walker.turning = Some((-way.x).atan2(way.y));
+                        let target = (-way.x).atan2(way.y);
+                        walker.turning = Some(target);
+                        crate::movement::transition::turn_toward_update(
+                            &mut walker,
+                            paragon_core::drawn(&world.0, object.0),
+                            target,
+                            update_ms,
+                        );
                         continue;
                     }
                     None => begin_talk(&mut world.0, &mut performer, target, object.0, file),
@@ -863,6 +905,12 @@ pub(crate) fn carry_out(
                 performer.moving = true;
                 walker.running = false;
                 walker.turning = Some(location);
+                crate::movement::transition::turn_toward_update(
+                    &mut walker,
+                    paragon_core::drawn(&world.0, object.0),
+                    location,
+                    update_ms,
+                );
                 continue;
             }
             // An interaction's walk or turn done goes on to its next step (`interact::after_walk`), the command not ended.
@@ -1176,7 +1224,14 @@ pub(crate) fn carry_out(
         // sets its state 0 before the shared end: the walker's own stop when the turn is done.
         if command.kind == TURN {
             // CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the engine's.
-            walker.turning = Some(carry_out::turn_to(&command));
+            let target = carry_out::turn_to(&command);
+            walker.turning = Some(target);
+            crate::movement::transition::turn_toward_update(
+                &mut walker,
+                paragon_core::drawn(&world.0, object.0),
+                target,
+                update_ms,
+            );
             performer.moving = true;
             // The standing turn, its clip over 30 degrees out of combat, is the movement controller's (state 4:
             // movement/walk.rs); the command is done once faced.

@@ -678,9 +678,8 @@ impl Attacking<'_> {
             // facing (`SetDesiredFacing`, state 4, movement/walk.rs: over 30 degrees its turn clip, 59 or 61, at 120
             // degrees a second, 240 with the combat flag, else the fast turn), the same turn an ability's is
             // (abilities.rs), and the command waits while the angle is over a degree. A creature whose effects' flags have
-            // bit 2 fails -8 (0x007A5260). `TurnToward` also runs one `MovementController::Update` itself on a copy of the
-            // controller's inputs and sets the orientation from it (0x007A51F0, when the creature's byte +0xAA4 is clear);
-            // here the walker's own update of the frame is the turn's only step: an open difference on #169, kept from master.
+            // bit 2 fails -8 (0x007A5260). `TurnToward` also runs one `MovementController::Update` itself and sets the
+            // orientation from it, for a creature not drawn (byte +0xAA4, `turn_toward_update`).
             let wait = turn_between(body.walker.facing, desired).abs().to_degrees() > TURN_ANGLE;
             if wait || state.turning {
                 if wait
@@ -694,6 +693,14 @@ impl Attacking<'_> {
                 state.turning = true;
                 if wait && body.walker.turning.is_none() {
                     body.walker.turning = Some(desired);
+                }
+                if wait {
+                    crate::movement::transition::turn_toward_update(
+                        body.walker,
+                        paragon_core::drawn(&self.world.0, object),
+                        desired,
+                        self.world.0.update_ms(object, self.ms),
+                    );
                 }
             }
             // The script world's facing is the drawn one's (walk.rs draws the walker's when the creature stands).

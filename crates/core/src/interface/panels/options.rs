@@ -336,6 +336,21 @@ impl Options {
         true
     }
 
+    /// The start-up list (`GameModeMovie::PlayStartupMovies` 0x006DC730, each name by `CClientOptions::GetStartupMovie` 0x006DBFE0):
+    /// `[Movies] 0` to `9` as given, a name that is empty or `(UNASSIGNED)` left out, none at all where `DisableIntroMovies` is
+    /// set (the byte at +0x530).
+    pub fn startup_movies(&self) -> Vec<String> {
+        let value = |key: &str| self.get(&["Movies", key]);
+        if value("DisableIntroMovies").is_some_and(|v| v.trim() != "0") {
+            return Vec::new();
+        }
+        (0..10)
+            .filter_map(|n| value(&n.to_string()))
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty() && v != "(UNASSIGNED)")
+            .collect()
+    }
+
     /// `SetClientOptionMessage <option> <value>`.
     pub fn set(&mut self, option: &str, value: &str) {
         let index = value.trim().parse::<usize>().ok();
@@ -474,5 +489,31 @@ mod kept_extra_tests {
         assert!(text.contains("CompletedTraining=5"), "{text}");
         let back = Options::from_texts(Some("[GameOptions]\nShowTutorials=1\n"), Some(&text));
         assert_eq!(back.get(&["GameOptions", "CompletedTraining"]).as_deref(), Some("5"));
+    }
+}
+
+#[cfg(test)]
+mod startup_list_tests {
+    use super::*;
+
+    /// The start-up list is the ini's `[Movies]` 0 to 9 in order, with the unassigned left out and none where the intro is
+    /// disabled (PlayStartupMovies 0x006DC730).
+    #[test]
+    fn the_startup_list_is_the_inis_in_order() {
+        let ini = "[Movies]
+0=a.bik
+1=(UNASSIGNED)
+2=b.bik
+3=
+";
+        assert_eq!(
+            Options::from_texts(Some(ini), None).startup_movies(),
+            ["a.bik", "b.bik"]
+        );
+        let off = format!(
+            "{ini}DisableIntroMovies=1
+"
+        );
+        assert!(Options::from_texts(Some(&off), None).startup_movies().is_empty());
     }
 }
