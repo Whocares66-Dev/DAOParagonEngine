@@ -112,6 +112,15 @@ pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
     speed > run_speed - 1e-6
 }
 
+/// The walker's next waypoint once a search under way has grown its path (RequestPath 0x0073EA80 answering 2, 3 or 7 to the
+/// move update 0x007A9130, which then goes on at 0x007A935F with `MovementPath::NextWaypoint` 0x00A625E0 as it stands). The
+/// driver writes the path in place (the legs append, the passes rewrite from the follower's index on: `Smoother::follow`, W.44),
+/// and nothing in RequestPath or the move update sets the path's index (+0x88), so the walker keeps heading for the waypoint
+/// index it had. Only `AdvanceWaypoint` (0x00A63E10) moves it. Clamped to the path, which still holds its start at 0.
+pub fn grown_path_next(next: usize, len: usize) -> usize {
+    next.clamp(1, len.saturating_sub(1).max(1))
+}
+
 fn unit(v: [f32; 2]) -> [f32; 2] {
     let l = v[0].hypot(v[1]);
     if l > 0.0 { [v[0] / l, v[1] / l] } else { [0.0, 0.0] }

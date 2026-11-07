@@ -259,13 +259,14 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                 return Walk::Going(None);
             }
             PathAnswer::Path { points: path, done } if growing => {
-                // The path as this call leaves it, walked on from where the walker is.
+                // The path as this call leaves it, the walker heading for the waypoint index it had
+                // (`paragon_core::movement::grown_path_next`).
                 if !done {
                     approach.search = Some((goal.to_array(), calls));
                     approach.growing = true;
                 }
                 if path.len() > 1 {
-                    cx.walker.next = super::route::next_along(&path, cx.here.extend(cx.z));
+                    cx.walker.next = paragon_core::movement::grown_path_next(cx.walker.next, path.len());
                     cx.walker.path = path;
                 }
             }

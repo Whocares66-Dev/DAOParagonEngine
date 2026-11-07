@@ -157,11 +157,12 @@ impl Host<'_, '_> {
                 }
                 // 1 at the head: the path found before stands, flag 4 cleared.
                 PathAnswer::Found => walk.searching = false,
-                // 2 and 3 of a path already given: the path as this call leaves it, walked on from where the walker is.
+                // 2 and 3 of a path already given: the path as this call leaves it, the slot's next waypoint index kept
+                // (`paragon_core::movement::grown_path_next`).
                 PathAnswer::Path { points, done } if growing => {
                     walk.searching = !done;
                     if points.len() > 1 {
-                        slot.next = super::route::next_along(&points, from);
+                        slot.next = paragon_core::movement::grown_path_next(slot.next, points.len());
                         slot.path = points;
                     }
                 }

@@ -548,7 +548,7 @@ pub(super) fn grow_path(
     match answer {
         PathAnswer::Path { points, done } => {
             if points.len() > 1 {
-                body.walker.next = next_along(&points, here);
+                body.walker.next = paragon_core::movement::grown_path_next(body.walker.next, points.len());
                 body.walker.path = points;
             }
             if !done {
@@ -567,23 +567,6 @@ pub(super) fn grow_path(
             true
         }
     }
-}
-
-/// The index of the point a walker at `at` heads for along `path`: the end of the segment nearest it (at least 1).
-pub(super) fn next_along(path: &[Vec3], at: Vec3) -> usize {
-    let distance = |a: Vec3, b: Vec3| {
-        let ab = (b - a).truncate();
-        let t = if ab.length_squared() > 0.0 {
-            ((at - a).truncate().dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        (a.truncate() + ab * t).distance_squared(at.truncate())
-    };
-    path.windows(2)
-        .enumerate()
-        .min_by(|(_, x), (_, y)| distance(x[0], x[1]).total_cmp(&distance(y[0], y[1])))
-        .map_or(1, |(i, _)| i + 1)
 }
 
 /// One RequestPath call (`CCObject::RequestPath` 0x0073EA80, [`crate::movement::walkgrid::WalkGrid::request`]) for a
