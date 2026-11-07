@@ -230,6 +230,16 @@ pub struct Walker {
     /// The start clip is locked (`MovementAnimController` +0x6E: its event 23 `MvmtLock` until its 24 `MvmtUnlock`): the
     /// controller stopping does not cut it.
     pub start_locked: bool,
+    /// Its path's search between RequestPath's calls (the path object at `[creature+0xA40]`,
+    /// `crate::movement::walkgrid::PathSearch`): kept while it answers, cleared with the path ([`Walker::stop`]).
+    pub search: Option<crate::movement::walkgrid::PathSearch>,
+    /// The model's level of detail when it was last built (`MovementController` +0x2C, the params' +0xC, which
+    /// `CCCreature::SetupMovementPath` 0x006A2A40 writes at 0x006A2AB5 from the model holder's level, called at the end of
+    /// `CCCreature::BuildModel` 0x006BDC70 and by `CCCreature::SetLocation` 0x006B6BC0): the path search's far-goal byte asks
+    /// it ([`paragon_core::approach::goal_far_from_camera_focus`]). None is the holder's -1 (`AnimBase::AnimBase` 0x00A60C7C),
+    /// the level a holder has until a band pass gives it one: a creature's first figure is built with its spawn, before
+    /// Paragon's band pass (`lod_bands`) has run for it. A figure built again takes the level its band draws then.
+    pub model_lod: Option<i32>,
 }
 
 /// The six leaves of the combat movement tree (`walkf`, `walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr`), apr_base's
@@ -295,6 +305,8 @@ impl Walker {
     /// drops a walk calls this one, so the controller never keeps a state with no path (`Motion::Moving` forever).
     pub fn stop(&mut self, request_stop: bool) {
         self.path.clear();
+        // `MovementPath::Clear` (0x00A62F30) zeroes the search's record with the waypoints.
+        self.search = None;
         self.next = 0;
         self.desired = None;
         if !request_stop {
@@ -5046,9 +5058,16 @@ fn keep_through_redress(
         }
     }
     let mut pause = performer.pause;
+    // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
+    let level = e
+        .get::<crate::scripting::ScriptObject>()
+        .map(|o| o.0)
+        .zip(e.world().get_resource::<crate::scripting::ScriptWorld>())
+        .map(|(id, w)| crate::creature::model_lod::lod_of_band(paragon_core::band(&w.0, id)) as i32);
     if let Some(mut walker) = e.get_mut::<Walker>() {
         let new = std::mem::replace(&mut *walker, old_walk);
         walker.refigure(new);
+        walker.model_lod = level;
         if let Some(to) = stance {
             pause = to.pause;
             walker.walk = to.walk.map(|(node, _)| node);
@@ -7824,6 +7843,10 @@ pub fn spawn_character(
     match redraw.and_then(|e| drawn.get_mut(e).ok()) {
         Some((_, performer, Some(mut kept))) => {
             kept.refigure(state);
+            // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): the controller takes the model's level now.
+            kept.model_lod = script_world
+                .as_ref()
+                .map(|w| crate::creature::model_lod::lod_of_band(paragon_core::band(&w.0, w.0.hero())) as i32);
             // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop`
             // 0x00A63AF0): a shape taken ends the walk; a new figure of the same row walks on.
             if shape_changed && let Some(mut performer) = performer {

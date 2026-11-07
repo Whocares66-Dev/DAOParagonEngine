@@ -18,14 +18,14 @@ use paragon_core::in_way::Blocked;
 use paragon_core::multi_move::{EVENT_REACHED, Mover, MultiMove, PathSlots};
 use paragon_core::{CommandData, EventData, Queued, SUCCESSFUL};
 
-/// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search's calls so far, and the
-/// in-the-way state the path object carries.
+/// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between RequestPath's
+/// calls, and the in-the-way state the path object carries.
 #[derive(Debug, Default)]
 pub(super) struct SlotPath {
     path: Vec<Vec3>,
     next: usize,
-    /// RequestPath's calls since the search was asked afresh ([`PathAnswer::due`]: before its call the search answers 4).
-    calls: usize,
+    /// The slot's search ([`crate::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
+    search: Option<crate::movement::walkgrid::PathSearch>,
     blocked: Blocked,
 }
 
@@ -60,7 +60,7 @@ impl Points {
 struct Host<'a, 'b> {
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
-    grid: Option<&'a crate::movement::walk::Grid>,
+    grid: Option<&'a mut crate::movement::walk::Grid>,
     object: u32,
     body: &'a mut Body<'b>,
     slots: &'a mut PathSlots<SlotPath>,
@@ -97,7 +97,7 @@ impl Host<'_, '_> {
                 // sub-action has begun (a walk under way is not set to stopping).
                 slot.path.clear();
                 slot.next = 0;
-                slot.calls = 0;
+                slot.search = None;
                 // The blocked state settles for 200 ms after a fresh search (0x007A92A1-0x007A92A7, while
                 // `s_reactToBlockersInCombat` is 1, as in the image).
                 slot.blocked.searched();
@@ -107,8 +107,8 @@ impl Host<'_, '_> {
             }
             // Without flag 3, `MovementPath::Cancel` 0x00A62960 acts only on a path whose +0x18 is 2, which nothing sets: the
             // search goes on with its ends.
-            let slot = self.slots.current();
-            slot.calls += 1;
+            // A path this search has given grows by this call (the answers 2 and 3 keep flag 4 set, 0x007A9130).
+            let growing = !fresh && !self.slots.current().path.is_empty();
             // Bit 8 of the flags: the search starts from vector 4 (the look-ahead's), else from the creature.
             let from = if flags & 8 != 0 {
                 Vec3::from_array(walk.ahead_from)
@@ -116,43 +116,58 @@ impl Host<'_, '_> {
                 here
             };
             let goal = Vec3::from_array(walk.goal);
-            let answer = self.grid.map_or(PathAnswer::NoPath, |g| {
-                request_path(
+            let slot = self.slots.current();
+            let answer = match self.grid.as_deref_mut() {
+                Some(g) => request_path(
                     &mut self.world.0,
                     self.install,
                     g,
+                    &mut slot.search,
                     self.object,
+                    slot.next,
+                    self.body.walker.model_lod,
                     from.truncate(),
                     goal.truncate(),
-                )
-            });
+                ),
+                None => PathAnswer::NoPath,
+            };
             walk.new_goal = false;
-            let slot = self.slots.current();
-            if !answer.due(slot.calls) {
-                // Answer 4: still searching (flags 0 and 4 set, 0x007A9471); the walker's state is left as it is.
-                walk.searching = true;
-                walk.begun = true;
-                return 0;
-            }
             match answer {
+                // Answer 4: still searching (flags 0 and 4 set, 0x007A9471); the walker's state is left as it is.
+                PathAnswer::Searching => {
+                    walk.searching = true;
+                    walk.begun = true;
+                    return 0;
+                }
                 // 5 or 8: `StopMovement(true)`, -4.
                 PathAnswer::NoPath => {
                     slot.path.clear();
                     slot.next = 0;
+                    slot.search = None;
                     self.body.walker.stop(true);
                     return -4;
                 }
                 // 6: flag 4 set, `HoldAtWaypoint` and `StopMovement(false)`: the slot's path cleared, -9.
-                PathAnswer::Barred { .. } => {
+                PathAnswer::Barred(_) => {
                     walk.searching = true;
                     slot.path.clear();
                     slot.next = 0;
+                    slot.search = None;
                     return -9;
                 }
-                // 1 (and 2, 3, 7): walked. Paragon's search gives the whole path when due: its growth over the later calls
-                // (`route::grow_path`) is not taken for these walks.
-                PathAnswer::Path { points, .. } => {
-                    walk.searching = false;
+                // 1 at the head: the path found before stands, flag 4 cleared.
+                PathAnswer::Found => walk.searching = false,
+                // 2 and 3 of a path already given: the path as this call leaves it, walked on from where the walker is.
+                PathAnswer::Path { points, done } if growing => {
+                    walk.searching = !done;
+                    if points.len() > 1 {
+                        slot.next = super::route::next_along(&points, from);
+                        slot.path = points;
+                    }
+                }
+                // 1 clears flag 4; 2, 3 and 7 walk with it set, the later calls making the path longer.
+                PathAnswer::Path { points, done } => {
+                    walk.searching = !done;
                     // `SetMoving` (0x007A935F) where the controller is not moving: run or walk decided on the path found
                     // (#277, `paragon_core::performing::runs`). INFERRED (#169): the path's next waypoint after a fresh
                     // search, which 0x007A935F also tests for 0, is taken as not 0, so only the controller's state decides.
@@ -206,6 +221,7 @@ impl Host<'_, '_> {
         let slot = self.slots.current();
         slot.path.clear();
         slot.next = 0;
+        slot.search = None;
         self.body.walker.stop(true);
     }
 }
@@ -252,7 +268,7 @@ pub(super) fn step(
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
-    grid: Option<&crate::movement::walk::Grid>,
+    grid: Option<&mut crate::movement::walk::Grid>,
     object: u32,
     body: &mut Body<'_>,
     ms: f32,
@@ -270,7 +286,7 @@ pub(super) fn step(
     // The first run (flag 0 clear) makes each place its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and 0, as
     // `move_update::plain_goal`), from where the creature stands.
     let goals: Option<Vec<[f32; 3]>> = (!points.walk.begun).then(|| {
-        let Some(g) = grid else {
+        let Some(g) = grid.as_deref() else {
             return points.walk.places.clone();
         };
         let probe = with_functions(world, install, cache, talks, |f| f.safe_probe(object, false));
@@ -299,6 +315,7 @@ pub(super) fn step(
         let slot = slots.current();
         slot.path = std::mem::take(&mut body.walker.path);
         slot.next = body.walker.next;
+        slot.search = body.walker.search.take();
         slot.blocked = body.performer.blocked;
     }
     let mut host = Host {
@@ -321,6 +338,7 @@ pub(super) fn step(
     let slot = slots.current();
     body.walker.path = std::mem::take(&mut slot.path);
     body.walker.next = slot.next;
+    body.walker.search = slot.search.take();
     body.performer.blocked = slot.blocked;
     let at = world.0.now;
     for (index, count) in reached {

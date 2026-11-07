@@ -19,8 +19,8 @@
 //! first level's block regions and a fine A* between each two of its points ([`WalkGrid::search_route`]); the
 //! fine A* keeps the node nearest the goal where it fails, and two stretches in a row that fail end the search short
 //! of the goal, as found; the second coarse level restricts and halves the first's search (see [`WalkGrid::coarse_route`]).
-//! The committed points are smoothed as the engine does ([`crate::movement::walksmooth`]). Each A* call's 3 ms stopwatch
-//! (DAOLib's dev/PATHFINDING.md section 11) is counted in expansions ([`Mover::budget`], [`EXPANSIONS_IN_3_MS`]).
+//! The committed points are smoothed as the engine does ([`crate::movement::walksmooth`]). Each A* call has its stopwatch
+//! (DAOLib's dev/PATHFINDING.md section 11; [`Mover::budget`]).
 //! Creature stamps (`PlaceObstacle` 0x006A3BC0: kind 6, kind 5 for a ghost, and the crowding ring in bits 6 and 7;
 //! DAOLib's dev/PATHFINDING.md section 12) are written by the `stamps` module alone, for the host's `creature_stamps`; the
 //! readers here ([`Mover::class`], the kind 5 and 6 tests, the ring) see them. Not ported: the physics rays (stand-ins are marked).
@@ -80,17 +80,14 @@ const STEP_HEIGHT: f32 = 0.5;
 pub struct Mover {
     pub size: f32,
     pub class: u8,
-    /// The limit of every A* call of the search (the second level's, the first level's, each fine leg's), in expansions.
-    /// The engine's is time: the search object's +0xD0, which RequestPath sets to 0.003 s, doubled for a creature whose
-    /// AI level is over 3 (0x0073EDEA, the float 0xB1B7E0); each call restarts the stopwatch (+0xCC) and, after each
-    /// neighbour, stops when the limit is below the time elapsed (0x00A53440, 0x00A555B0): a coarse level then has no
-    /// route (5), a fine leg has failed (path +0x48 one more; two in a row give up, 1). DAOLib dev/PATHFINDING.md section
-    /// 11. Paragon's search runs faster than the engine's, so the same clock here gives up far later than vanilla's and
-    /// by the machine's load (#300: vanilla's hero gives up at Fort Drakon's locked door, where a search that does not
-    /// found the way round through shut doors and looped on one); the count of the call's expansions (the heap's pops,
-    /// its +0x38) stands for the time, the cap measured against vanilla's ([`EXPANSIONS_IN_3_MS`], inferred), taken
-    /// after each neighbour as the engine's clock is. None is no limit: the stand-in mover's and the tests'.
-    pub budget: Option<u32>,
+    /// The time limit of every A* call of the search (the second level's, the first level's, each fine leg's), in
+    /// seconds: the search object's +0xD0, RequestPath's one argument to the step (0x0073EE4B; the limit's sum at
+    /// 0x0073EDEA, `crate::scripting::route::mover_of`). Each call restarts the stopwatch (+0xCC, the limiter's slot +4 at
+    /// the head of `AbstractSearch::Search` 0x00A53440 and of the fine search 0x00A555B0) and, after each neighbour, stops
+    /// when the limit is below the time elapsed (the limiter's slot +0x10): a coarse level then has no route (5), a fine
+    /// leg has failed (path +0x48 one more; two in a row give up). DAOLib dev/PATHFINDING.md section 11. None is no limit:
+    /// a walk no creature makes ([`Mover::default`]) and the tests.
+    pub budget: Option<f32>,
 }
 
 impl Default for Mover {
@@ -105,32 +102,24 @@ impl Default for Mover {
     }
 }
 
-/// What an A* call of the engine's expands in its 3 ms (RequestPath's limit, 0x0073EDEA), in Paragon's expansions:
-/// measured against 650 of vanilla's searches on Fort Drakon's second floor (#300; Eluvian's `geometry walk` from
-/// five creatures and the hero, the same pairs bisected in Paragon on the floor's save). Every search vanilla finished
-/// needs at most 537 here; the one vanilla gave up on for its time (the hero's leg into the locked door,
-/// cli210ip_door_blocked) needs 7258. Any cap between reproduces them all; this one is near their geometric middle
-/// (inferred: the count stands for the time, and one floor's searches for every area's). Twice this over AI level 3.
-pub const EXPANSIONS_IN_3_MS: u32 = 2000;
-
-/// An A* call's stopwatch ([`Mover::budget`]), in expansions: out once the call has expanded more than its limit.
+/// An A* call's stopwatch ([`Mover::budget`]): started with the call, out once its limit is below the time elapsed (the
+/// comparison after each neighbour, `limit < elapsed`, in `AbstractSearch::Search` 0x00A53440).
 struct Stopwatch {
-    expanded: u32,
-    limit: Option<u32>,
+    started: std::time::Instant,
+    limit: Option<f32>,
 }
 
 impl Stopwatch {
-    fn start(limit: Option<u32>) -> Self {
-        Self { expanded: 0, limit }
-    }
-
-    /// A node popped and expanded (the heap's pop, 0x00A55160, counts at +0x38).
-    fn expand(&mut self) {
-        self.expanded += 1;
+    fn start(limit: Option<f32>) -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            limit,
+        }
     }
 
     fn out(&self) -> bool {
-        self.limit.is_some_and(|limit| self.expanded > limit)
+        self.limit
+            .is_some_and(|limit| limit < self.started.elapsed().as_secs_f32())
     }
 }
 
@@ -173,14 +162,11 @@ impl Mover {
     }
 }
 
-/// A path as RequestPath answers it.
+/// A path as RequestPath's calls end with it, for a walk no creature makes ([`WalkGrid::find_route_on`]).
 #[derive(Clone, Debug)]
 pub struct Route {
     /// The points, the first the start the search used, the last the goal it used.
     pub points: Vec<Vec3>,
-    /// Where the creature is to be put (SetPosition 0x00695540) before it walks: only a NearestFree
-    /// hit for a start that was not free moves it; a fan search's hit changes the path's start alone.
-    pub moved_start: Option<Vec2>,
     /// The engine's answer 6 (`PATH_ACTION_REQUIRED`): a stretch of the search has a cell of kind 7, a shut
     /// door's, on its path, which RequestPath refuses: the fine search's path builder (0x00A54EF0) looks along
     /// the path from its end for such a cell and keeps only it, and 0x00A4D1F0 answers 6 and notes the cell for it
@@ -188,25 +174,29 @@ pub struct Route {
     /// empty, as the engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
     /// ([`WalkGrid::stamper`]), the object the scripts are then told to use.
     pub barred: Option<Vec2>,
-    /// The RequestPath call on which this answer comes (one call an update: the move update 0x007A9130 calls RequestPath
-    /// 0x0073EA80 once, and on answer 4, still searching, neither walks nor counts the standing, and asks again on the
-    /// next update, 0x007A9240). 1 for the answers RequestPath makes before the search's driver steps (already there,
-    /// the straight walk 0x00A4BB80, answer 1 at once). Otherwise the driver's own count: for the answer 6 the call of
-    /// the leg that ended on the door ([`Found::calls`]); for a path the call of its first leg ([`Found::first_leg`]),
-    /// whose answer 3 (0x00A4D1F0's every successful return) the move update walks (0x007A935F), the setup's calls
-    /// before it answering 4 (0x00A4D8E0: the super A* and the first level's plan, a call each). The host asks again
-    /// each update and takes the answer once its search has had this many calls (scripting/route.rs, `request_path`). The
-    /// physics line's call is taken as 1 (inferred: not read which call a search that fails gets there on).
+}
+
+/// RequestPath's calls for the tests ([`WalkGrid::find_route`]): the [`Route`], the call each answer came on and where the
+/// creature was moved.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub struct Traced {
+    pub points: Vec<Vec3>,
+    /// Where the creature is to be put (SetPosition 0x00695540) before it walks: only a NearestFree
+    /// hit for a start that was not free moves it; a fan search's hit changes the path's start alone.
+    pub moved_start: Option<Vec2>,
+    pub barred: Option<Vec2>,
+    /// The RequestPath call on which the path was first walked (the first answer neither 4 nor 5: the straight walk's or
+    /// the setup's 7 on call 1, else the first leg's 3 after the setup's 4s, 0x00A4D8E0), or the 6's.
     pub call: usize,
-    /// The path as it stands after each driver call that changed it, for a search that took several legs ([`Found::trace`]);
-    /// empty for the answers that come whole (the straight walk, the fallbacks), whose path is `points`.
+    /// The path as it stood after each call that changed it, the call first; the last is `points`.
     pub trace: Vec<(usize, Vec<Vec3>)>,
 }
 
-impl Route {
-    /// The path the engine's path object holds after `calls` driver calls: the latest [`Route::trace`] entry made by then,
+#[cfg(test)]
+impl Traced {
+    /// The path the engine's path object holds after `calls` driver calls: the latest [`Traced::trace`] entry made by then,
     /// else `points` (a path that came whole, or a search asked past its end).
-    #[cfg(test)]
     pub fn points_at(&self, calls: usize) -> &[Vec3] {
         self.trace
             .iter()
@@ -1088,9 +1078,8 @@ impl WalkGrid {
         });
         let mut best = (start_guess, start);
         let mut reached = false;
-        let mut clock = Stopwatch::start(m.budget);
+        let clock = Stopwatch::start(m.budget);
         'search: while let Some(top) = open.pop() {
-            clock.expand();
             let (r, c) = ((top.key as i32) / self.columns, (top.key as i32) % self.columns);
             if (r, c) == goal {
                 reached = true;
@@ -1429,70 +1418,94 @@ impl WalkGrid {
     ///   (`route[n / 2]` of the engine's goal-first route, 0x00A4A080), the start keeping its entrance's own place
     ///   (0x00A4A840 is not called then); the rest is [`Self::replan`]'s. Shorter, the first level plans to the goal,
     ///   both ends' places overwritten by their cells.
+    #[cfg(test)]
     fn plan(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Planned {
-        let (Some((sb, _)), Some((gb, _))) = (self.block_of(start.0, start.1), self.block_of(goal.0, goal.1)) else {
+        let Some((from, to)) = self.end_nodes(start, goal) else {
             return Planned::Nowhere;
         };
-        let (Some(sr), Some(gr)) = (self.region_of(start.0, start.1), self.region_of(goal.0, goal.1)) else {
-            return Planned::Nowhere;
-        };
-        if (sb, sr) == (gb, gr) {
+        if from == to {
             return Planned::Same;
         }
-        let from = (sb, sr as u8);
-        let mut to = (gb, gr as u8);
-        let mut supers = Vec::new();
-        let mut mask: Option<HashSet<(u32, u8)>> = None;
-        let mut midway = false;
-        if let (Some(a), Some(b)) = (self.super_node(from), self.super_node(to))
-            && a != b
-        {
-            let Some(route) = self.super_route(a, b, start, goal, m) else {
-                return Planned::Nowhere;
-            };
-            if route.len() > SUPER_MASK_OVER {
-                mask = Some(route.iter().copied().collect());
-            }
-            if route.len() >= SUPER_MIDPOINT_AT {
-                // The engine's route is goal-first: its index n / 2 is, in the start-first order kept here, n - 1 - n / 2.
-                let Some(middle) = self.entrance_under(route[route.len() - 1 - route.len() / 2]) else {
-                    return Planned::Nowhere;
-                };
-                to = middle;
-                midway = true;
-            }
-            supers = route;
-        }
-        let (from_cell, to_cell) = if midway {
-            (self.node_cell(from), self.node_cell(to))
-        } else {
-            (start, goal)
+        let supers = match self.super_setup(from, to, start, goal, m) {
+            Some(None) => return Planned::Nowhere,
+            Some(Some(route)) => route,
+            None => Vec::new(),
         };
-        match self.first_level_route(from, to, from_cell, to_cell, mask.as_ref(), m) {
+        match self.first_setup(from, to, start, goal, &supers, m) {
             Some(nodes) => Planned::Route(Plan { nodes, supers }),
             None => Planned::Nowhere,
         }
+    }
+
+    /// The ends' first-level nodes, their blocks and regions (0x00A4D8E0's head): none for an end with none (the answer 8).
+    fn end_nodes(&self, start: (i32, i32), goal: (i32, i32)) -> Option<((u32, u8), (u32, u8))> {
+        let ((sb, _), (gb, _)) = (self.block_of(start.0, start.1)?, self.block_of(goal.0, goal.1)?);
+        let (sr, gr) = (self.region_of(start.0, start.1)?, self.region_of(goal.0, goal.1)?);
+        Some(((sb, sr as u8), (gb, gr as u8)))
+    }
+
+    /// The setup's super A* (0x00A4D8E0 on a two-level grid whose ends' parents differ, with no super route yet): a call
+    /// of its own, answering 4 with the route (the active byte left clear) or 5 with none. None where there is no
+    /// second-level search to make (one level, or the same parent).
+    fn super_setup(
+        &self,
+        from: (u32, u8),
+        to: (u32, u8),
+        start: (i32, i32),
+        goal: (i32, i32),
+        m: Mover,
+    ) -> Option<Option<Vec<(u32, u8)>>> {
+        let (a, b) = (self.super_node(from)?, self.super_node(to)?);
+        (a != b).then(|| self.super_route(a, b, start, goal, m))
+    }
+
+    /// The setup's first-level A* over the super route made (0x00A4D8E0's other branch, a call of its own): the route's
+    /// nodes, start first; none is the answer 5. A super route of more than 5 nodes masks the first level to its corridor;
+    /// of 26 or more the plan is to the entrance under its middle node, the start keeping its entrance's own place.
+    fn first_setup(
+        &self,
+        from: (u32, u8),
+        to: (u32, u8),
+        start: (i32, i32),
+        goal: (i32, i32),
+        supers: &[(u32, u8)],
+        m: Mover,
+    ) -> Option<Vec<(u32, u8)>> {
+        let mask: Option<HashSet<(u32, u8)>> =
+            (supers.len() > SUPER_MASK_OVER).then(|| supers.iter().copied().collect());
+        let (to, from_cell, to_cell) = if supers.len() >= SUPER_MIDPOINT_AT {
+            // The engine's route is goal-first: its index n / 2 is, in the start-first order kept here, n - 1 - n / 2.
+            let middle = self.entrance_under(supers[supers.len() - 1 - supers.len() / 2])?;
+            (middle, self.node_cell(from), self.node_cell(middle))
+        } else {
+            (to, start, goal)
+        };
+        self.first_level_route(from, to, from_cell, to_cell, mask.as_ref(), m)
     }
 
     /// The rest of a long route (0x00A4DDA0, run on the driver's 10th call when the super route has 26 nodes or
     /// more; pf3 section 2c): the last two nodes of the half route are dropped, the first level plans again from the
     /// new tail to the goal's node with the goal's place overwritten by its cell (the tail keeps its entrance's), kept
     /// to the super nodes between the tail's parent and the goal, and what it finds is appended without the node that
-    /// joins. A goal with no region, or a plan that fails, leaves the half route as it is (the engine answers 8 or
-    /// appends nothing).
-    fn replan(&self, nodes: &mut Vec<(u32, u8)>, supers: &[(u32, u8)], goal: (i32, i32), m: Mover) {
-        let Some((gb, _)) = self.block_of(goal.0, goal.1) else {
-            return;
-        };
+    /// joins; a plan that fails appends nothing.
+    ///
+    /// Its answer (`ReplanLongRoute` 0x00A4DDA0): 4 once planned, whether or not the search found the rest (its result is
+    /// not tested); 8 for a goal with no region, before anything is dropped; 5 for a goal with no block, after the two
+    /// nodes are dropped. True for the 4.
+    fn replan(&self, nodes: &mut Vec<(u32, u8)>, supers: &[(u32, u8)], goal: (i32, i32), m: Mover) -> bool {
         let Some(gr) = self.region_of(goal.0, goal.1) else {
-            return;
+            return false;
         };
-        if nodes.len() < 3 {
-            return;
-        }
+        let block = self.block_of(goal.0, goal.1).map(|(b, _)| b);
         nodes.pop();
         nodes.pop();
-        let tail = nodes[nodes.len() - 1];
+        let Some(gb) = block else {
+            return false;
+        };
+        // The engine takes the half route's back() with no test; a route of 26 super nodes or more leaves it nodes.
+        let Some(&tail) = nodes.last() else {
+            return true;
+        };
         // The super route in the order the engine keeps it, goal-first, up to the tail's parent; ours is start-first.
         let corridor: HashSet<(u32, u8)> = match self.super_node(tail).and_then(|s| supers.iter().position(|n| *n == s))
         {
@@ -1507,6 +1520,7 @@ impl WalkGrid {
                 }
             }
         }
+        true
     }
 
     /// The coarse route between two cells as cells (see [`Self::plan`]): a cell for each node, the start's and
@@ -1538,190 +1552,40 @@ impl WalkGrid {
         }
     }
 
-    /// RequestPath's search (0x00A4E1B0 and 0x00A4D1F0) between two cells: the coarse plan ([`Self::plan`]), then the
-    /// legs the driver runs one a call, as the engine runs them (lib-agent-2's pf3 section 2):
-    ///
-    /// - Between cells of one region of a block (or on a grid with no coarse level) the walk is one fine search.
-    /// - A leg runs from where the last ended to the next route node's entrance cell, skipping a node on a cell of
-    ///   kind 8 or more (0x00A4D1F0 steps the index on while the cell is over 7), and the last runs to the goal itself.
-    /// - A leg that cannot reach its end ends at the node the fine search kept ([`WalkGrid::fine_search`]) and the
-    ///   next leg starts from there; two legs in a row falling short end the whole search there, as found (the answer
-    ///   1, "gave up part way": the count at the path's +0x48, its flag at +1). A last leg that falls short ends it
-    ///   too. A leg that gets to its end resets the count. The leg after a failed one is searched with the cell
-    ///   penalties off.
-    /// - A leg whose path holds a cell of kind 7 is the answer 6, the barred cell the one nearest its end (see the
-    ///   comment in the loop: 0x00A54EF0 keeps only that cell as the path and 0x00A4D1F0 answers 6 for it).
-    /// - **The corner commit** (0x00A4D4A5 to 0x00A4D4CB, 0x00A4C140, 0x00A4BAA0): a leg that reached its entrance with
-    ///   another leg to follow past it commits only part of its path when the turn there is sharp (the squared
-    ///   difference of the unit directions leg start to entrance, entrance to next entrance, 1.0 or more): the run of the
-    ///   path's cells at its end that lie in the entrance's block, halved, and halved again if the angle at the entrance
-    ///   is obtuse (run >> 2 over run >> 1, 0x00A4BAA0); the next leg starts at the cell where the commit stops, so it
-    ///   rounds the corner. The three points are the leg's start and end and the next entrance's cell (0x00A4D1F0, which
-    ///   calls 0x00A4C140 at 0x00A4D576 and 0x00A4BAA0 at 0x00A4D691).
-    /// - A long route over the second level (26 nodes or more) is planned to its middle only; on the driver's
-    ///   [`REPLAN_CALL`]th call the rest is planned ([`Self::replan`]).
+    /// RequestPath's search (0x00A4E1B0 and 0x00A4D1F0) between two cells, its driver's calls run to the end: the coarse
+    /// plan, then the legs and the smoothing passes one a call, as [`Driver::step`] says (lib-agent-2's pf3 section 2).
     #[cfg(test)]
     pub fn search_route(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Found> {
-        self.search_route_from(start, goal, None, m, true)
-    }
-
-    /// [`WalkGrid::search_route`] with the exact ends, whose points the path starts and (reached) ends with, and the
-    /// engine's smoothing ([`crate::movement::walksmooth`]) of the points as the legs commit them, or none of it.
-    ///
-    /// Each A* call stops at the mover's budget ([`Mover::budget`]): the engine's wall-clock stopwatch restarted at each
-    /// call, 3 ms (6 ms over AI level 3; RequestPath 0x0073EA80, 0x0073EDEA; DAOLib's dev/PATHFINDING.md section 11),
-    /// counted in expansions ([`EXPANSIONS_IN_3_MS`]); a fine leg that runs out counts as a failed one. A mover with no
-    /// budget (the stand-in's, the tests') searches without one.
-    pub fn search_route_from(
-        &self,
-        start: (i32, i32),
-        goal: (i32, i32),
-        ends: Option<(Vec2, Vec2)>,
-        m: Mover,
-        smooth: bool,
-    ) -> Option<Found> {
-        self.index(start.0, start.1)?;
-        self.index(goal.0, goal.1)?;
-        let (mut nodes, supers, mut calls) = match self.plan(start, goal, m) {
-            Planned::Nowhere if !self.levels.is_empty() => return None,
-            Planned::Route(Plan { nodes, supers }) => {
-                // The super A* is call 1 where there is one, the first level's plan the next.
-                let calls = if supers.is_empty() { 1 } else { 2 };
-                (nodes, supers, calls)
+        let mut driver = Driver::new(start, goal, None, m, true);
+        let mut first_leg = 0;
+        loop {
+            let slice = driver.step(self, m, None, false);
+            if first_leg == 0 && slice != Slice::Searching {
+                first_leg = driver.calls;
             }
-            _ => (Vec::new(), Vec::new(), 0),
-        };
-        let mut cells = vec![start];
-        let mut smoother = crate::movement::walksmooth::Smoother::new(self, m, smooth);
-        let on_ground = |p: Vec2| p.extend(self.ground(p));
-        let mut done: Option<bool> = None;
-        // The cell the next leg starts from (P+0x28), the index of the node it was last aimed at (P+0x2C), the failed
-        // legs in a row (P+0x48).
-        let (mut at, mut index, mut failed, mut first_leg) = (start, 0usize, 0u32, true);
-        let mut first_call = 0;
-        // The path object's points as each call leaves them (`Found::trace`).
-        let mut trace: Vec<(usize, Vec<Vec3>)> = Vec::new();
-        let complete = loop {
-            if !smoother.points.is_empty() && trace.last().is_none_or(|(_, last)| *last != smoother.points) {
-                trace.push((calls, smoother.points.clone()));
-            }
-            calls += 1;
-            if let Some(complete) = done {
-                if smoother.is_settled() || calls > 100_000 {
-                    break complete;
+            match slice {
+                Slice::NoPath => return None,
+                Slice::Barred(cell) => {
+                    return Some(Found {
+                        cells: driver.cells,
+                        complete: false,
+                        barred: Some(cell),
+                        calls: driver.calls,
+                        first_leg,
+                    });
                 }
-                smoother.step(calls, true);
-                continue;
-            }
-            if calls == REPLAN_CALL && supers.len() >= SUPER_MIDPOINT_AT {
-                self.replan(&mut nodes, &supers, goal, m);
-                continue;
-            }
-            // The driver's choice between a leg and a pass over the points so far (0x00A4E1B0).
-            if !smoother.points.is_empty() && !smoother.step(calls, false) {
-                continue;
-            }
-            // The leg's end: the next node whose entrance cell is walkable, else the goal.
-            let n = nodes.len();
-            index += 1;
-            let target = loop {
-                if index + 1 >= n {
-                    index = n.saturating_sub(1);
-                    break goal;
+                Slice::Done { complete } => {
+                    return Some(Found {
+                        cells: driver.cells,
+                        complete,
+                        barred: None,
+                        calls: driver.calls,
+                        first_leg,
+                    });
                 }
-                let cell = self.node_cell(nodes[index]);
-                if self.kind(cell.0, cell.1) > 7 {
-                    index += 1;
-                    continue;
-                }
-                break cell;
-            };
-            // The route's last node (RunLeg 0x00A4D1F0's `P+0x2C == count - 1`): a walk with no route nodes (both ends in one
-            // region) has none, so its one leg is the goal's but its failure is not the last leg's end (0x00A4D7C8 counts it
-            // a failed leg and returns 3 with the search still going).
-            let routed = n > 0;
-            let last = routed && index + 1 >= n;
-            if first_leg {
-                first_call = calls;
+                Slice::Searching | Slice::Partial => {}
             }
-            let (path, reached) = self.fine_search(at, target, m, failed == 0)?;
-            let end = *path.last()?;
-            // The fine search ends by building its path (0x00A54EF0) from the goal or the kept node back to the start, and
-            // then looks along it from that end for a cell the environment calls the barred kind (MapSearchEnvironment's
-            // slot 3, 0x00A45570: kind 7): the first it finds replaces the whole path (the path is that one cell), which
-            // 0x00A4D1F0 then sees is kind 7 and answers 6 with. So a shut door's cell anywhere on a leg's path,
-            // the start's included, bars the walk, the cell the one nearest the leg's end.
-            if let Some(&barred) = path.iter().rev().find(|&&(r, c)| self.kind(r, c) == 7) {
-                return Some(Found {
-                    cells,
-                    points: Vec::new(),
-                    complete: false,
-                    barred: Some(barred),
-                    calls,
-                    first_leg: first_call,
-                    trace: Vec::new(),
-                });
-            }
-            // The commit stops `cut` cells short of the leg's end where the corner is sharp (V[cut] of the engine's
-            // goal-first path is the next leg's start; V[cut + 1] and on are committed).
-            let mut cut = 0;
-            // 0x00A4D4A5 to 0x00A4D4B0 and 0x00A4D58A: the route has an element after the leg's (P+0x2C + 1 < count), which
-            // may be the goal's own node: a leg to the last entrance before the goal commits by the corner too.
-            if reached && index + 1 < n {
-                cut = self.corner_cut(&path, self.node_cell(nodes[index + 1]));
-            }
-            let committed = path.len().saturating_sub(1 + cut);
-            // The first leg's start is the path's first point already (the exact start position); a later leg's is the
-            // cell the last commit stopped at, not yet in it.
-            let skip = usize::from(first_leg);
-            let mut appended: Vec<(i32, i32)> = if committed > skip {
-                path[skip..committed].to_vec()
-            } else {
-                Vec::new()
-            };
-            let was_first = first_leg;
-            first_leg = false;
-            // With no route nodes the next leg starts from the walk's own start again (0x00A4D2E0 reads P+0x50), not from
-            // where the failed one stopped.
-            let stopped = path[path.len() - 1 - cut];
-            at = if routed { stopped } else { start };
-            let mut ending = None;
-            if !reached && !last {
-                failed += 1;
-                if failed > 1 {
-                    // Gave up; the node the commit stopped at is the path's end (the engine's is the exact position).
-                    appended.push(stopped);
-                    ending = Some(false);
-                }
-            } else {
-                failed = 0;
-                if last || !routed {
-                    appended.push(end);
-                    ending = Some(reached);
-                }
-            }
-            cells.extend_from_slice(&appended);
-            // The exact start leads the first leg's points, the exact goal follows the last leg once smoothed.
-            let mut new_points: Vec<Vec3> = Vec::new();
-            if was_first {
-                new_points.push(ends.map_or_else(|| self.centre(start.0, start.1), |e| on_ground(e.0)));
-            }
-            let goal_point = ends.filter(|_| ending == Some(true)).map(|e| on_ground(e.1));
-            // The last leg's goal cell is never appended (cut 0, V[0]); the exact goal follows its smoothing instead.
-            let kept = appended.len() - usize::from(goal_point.is_some() && (last || !routed));
-            new_points.extend(appended[..kept].iter().map(|&(r, c)| self.centre(r, c)));
-            smoother.leg(new_points, goal_point);
-            done = ending;
-        };
-        Some(Found {
-            cells,
-            points: smoother.points,
-            complete,
-            barred: None,
-            calls,
-            first_leg: first_call,
-            trace,
-        })
+        }
     }
 
     /// How many cells short of a leg's end the commit stops (0x00A4D4A5 to 0x00A4D4CB): 0 unless the turn from the leg
@@ -1748,64 +1612,11 @@ impl WalkGrid {
         cut
     }
 
-    /// A path from one point of the level to another, each point on the ground; None where nothing
-    /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size, `scene` the level's collision for
-    /// the last fallback: see [`WalkGrid::find_route_on`].
-    pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&Ground>, rng: &mut Randoms) -> Option<Vec<Vec3>> {
-        // A path barred by a door (answer 6) is no path here: the click's walk goes nowhere.
-        self.find_route_on(from, to, Mover::default(), scene, rng)
-            .filter(|r| r.barred.is_none())
-            .map(|r| r.points)
-    }
-
-    /// RequestPath's order (CCObject::RequestPath 0x0073EA80) for a mover over this grid:
-    ///
-    /// 1. a goal that is not free ([`WalkGrid::is_free`]) takes NearestFree within [`GOAL_REACH`]
-    ///    back toward the start; none found, it stays as it is;
-    /// 2. a start that is not free takes the fan search within [`START_REACH`] toward the goal (the
-    ///    path's start changes, the creature is not moved), else NearestFree within the same (the
-    ///    creature is moved there, `Route::moved_start`); neither, it stays and the search runs
-    ///    from the blocked cell;
-    /// 3. the mover's own stamp and its walk-to target's are lifted (LiftObstacle 0x00A627D0) and put
-    ///    back after: the host searches [`WalkGrid::lifted`] for a creature that has a stamp;
-    /// 4. a straight walk ([`WalkGrid::direct`]) is tried, a two-point path if it passes; else the
-    ///    fine search; and if that finds nothing and the ends are within 0.5 m of a height, the physics
-    ///    straight line (WalkLine 0x00685920) with the mover's personal space ([`WalkGrid::walk_line`]): a path if
-    ///    clear (answer 1), else none (answer 5). A fine path over a kind 7 cell is answer 6 ([`Route::barred`]);
-    ///    the engine's other answers (7 and the rest) are not made here.
-    ///
-    /// A path of one point is the start already at the goal.
-    ///
-    /// `scene` is the level's collision, which the last fallback's physics line is cast through; none, the line is
-    /// clear, as the engine's is with no physics world (0x006851D0 answers 1 when area +0x62C is null).
-    pub fn find_route_on(
-        &self,
-        from: Vec2,
-        to: Vec2,
-        m: Mover,
-        scene: Option<&Ground>,
-        rng: &mut Randoms,
-    ) -> Option<Route> {
-        self.find_route_with(from, to, m, true, scene, rng)
-    }
-
-    /// [`WalkGrid::find_route_on`] with no level collision (the grid's own tests).
-    #[cfg(test)]
-    pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Route> {
-        self.find_route_with(from, to, m, true, None, &mut Randoms::default())
-    }
-
-    /// [`WalkGrid::find_route_on`], with the engine's smoothing of the points ([`crate::movement::walksmooth`], 0x00A4C790) or, off,
-    /// the search's cells as they are (the survey's raw measure in doors.rs).
-    pub fn find_route_with(
-        &self,
-        from: Vec2,
-        to: Vec2,
-        m: Mover,
-        smooth: bool,
-        scene: Option<&Ground>,
-        rng: &mut Randoms,
-    ) -> Option<Route> {
+    /// RequestPath's ends (0x0073EA80, on a call with no search under way): a goal that is not free takes NearestFree within
+    /// [`GOAL_REACH`] back toward the start (none found, it stays); a start that is not free takes the fan search within
+    /// [`START_REACH`] toward the goal (the path's start alone changes), else NearestFree within the same (the creature is
+    /// moved there: the third), else stays. The start, the goal and the creature's new place.
+    fn request_ends(&self, from: Vec2, to: Vec2, m: Mover, rng: &mut Randoms) -> (Vec2, Vec2, Option<Vec2>) {
         let (mut start, mut goal) = (from, to);
         let dir = (goal - start).normalize_or_zero();
         if !self.is_free(goal, m.stamp_radius()) {
@@ -1823,84 +1634,544 @@ impl WalkGrid {
                 moved_start = Some(s);
             }
         }
-        let on_ground = |p: Vec2| p.extend(self.ground(p));
-        let (a, b) = (self.cell_of(start), self.cell_of(goal));
-        // Already there: a path of one point.
-        if start.distance(goal) < 0.01 {
-            return Some(Route {
-                points: vec![on_ground(start)],
-                moved_start,
-                barred: None,
-                call: 1,
-                trace: Vec::new(),
-            });
+        (start, goal, moved_start)
+    }
+
+    /// One RequestPath call (CCObject::RequestPath 0x0073EA80) for a creature's walk, its search kept in `search` between
+    /// calls ([`PathSearch`]); the mover's own stamp is lifted in place by the caller about the call (LiftObstacle
+    /// 0x00A627D0 at 0x0073ED63, PlaceObstacle 0x006A3BC0 at 0x0073EF7B, whatever the answer):
+    ///
+    /// - a search that has answered 1 answers 1 at once and does nothing (0x0073EAFD);
+    /// - a call that finds no search under way ([`PathSearch::under_way`], 0x0073D6E0) settles the ends
+    ///   ([`WalkGrid::request_ends`]) and starts a search; one under way keeps its ends;
+    /// - the straight walk of the ends ([`WalkGrid::direct`], 0x00A626F0) is tried on every call: passing, the answer is 1
+    ///   with the two points (0x00A62F30 clears the path first);
+    /// - else one call of the driver (0x00A62640 -> 0x00A4E1B0), `follower` the walker's next waypoint along the path the
+    ///   last call gave it ([`Driver::step`]), the far-goal byte taken first from `far` and the search's goal
+    ///   (`MovementPath::Step` stores `IsGoalFarFromCameraFocus` 0x007C4B80 at P+0x8C): a slice of the search, each A* in it
+    ///   held to the mover's budget
+    ///   ([`Mover::budget`]); its 1, 2, 3, 4, 6 and 7 are the answer (0x0073EE52-0x0073EE82);
+    /// - a 5 or 8 with the ends within 0.5 m of a height (0x0073EEA2, the float at 0x00B1B7B4) takes the physics line
+    ///   ([`WalkGrid::walk_line`]): 1 if clear, the path cleared and made the two ends (0x0073EF0E-0x0073EF57), else 5.
+    ///
+    /// A start within 0.01 m of the goal answers a path of one point, which Paragon's callers read as the sub-actions' own
+    /// answer 1 for a creature in reach before they call the move update (sub-actions 4, 14 and 15: slot 33 or the band
+    /// 0x007A3090, DAOLib dev/PATHFINDING.md "Every walk's search").
+    #[allow(clippy::too_many_arguments)]
+    pub fn request(
+        &self,
+        search: &mut Option<PathSearch>,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        follower: Option<usize>,
+        far: &dyn Fn(Vec2) -> bool,
+        scene: Option<&Ground>,
+        rng: &mut Randoms,
+    ) -> Request {
+        self.request_with(search, from, to, m, follower, far, true, scene, rng)
+    }
+
+    /// [`WalkGrid::request`], with the engine's smoothing or, off, the search's cells as they are (the survey's raw
+    /// measure in doors.rs).
+    #[allow(clippy::too_many_arguments)]
+    fn request_with(
+        &self,
+        search: &mut Option<PathSearch>,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        follower: Option<usize>,
+        far: &dyn Fn(Vec2) -> bool,
+        smooth: bool,
+        scene: Option<&Ground>,
+        rng: &mut Randoms,
+    ) -> Request {
+        if search.as_ref().is_some_and(PathSearch::found) {
+            return Request {
+                answer: Answer::Found,
+                moved_start: None,
+            };
         }
-        if self.direct(start, goal, m) {
-            return Some(Route {
-                points: vec![on_ground(start), on_ground(goal)],
-                moved_start,
-                barred: None,
-                call: 1,
-                trace: Vec::new(),
-            });
+        let mut moved_start = None;
+        if !search.as_ref().is_some_and(PathSearch::under_way) {
+            let (start, goal, moved) = self.request_ends(from, to, m, rng);
+            moved_start = moved;
+            *search = Some(PathSearch::new(self, start, goal, m, smooth));
         }
-        let found = self.search_route_from(a, b, Some((start, goal)), m, smooth);
-        // Answer 6: a stretch of the search ended on a shut door's cell (kind 7); no path is made.
-        if let Some(Found {
-            barred: Some((r, c)),
-            calls,
-            ..
-        }) = &found
-        {
-            let at = self.centre(*r, *c);
-            return Some(Route {
-                points: Vec::new(),
+        let Some(s) = search.as_mut() else {
+            return Request {
+                answer: Answer::NoPath,
                 moved_start,
-                barred: Some(Vec2::new(at.x, at.y)),
-                call: (*calls).max(1),
-                trace: Vec::new(),
-            });
-        }
-        let Some(Found {
-            cells,
-            points,
-            first_leg,
-            trace,
-            ..
-        }) = found.filter(|f| f.complete || f.cells.len() > 1)
-        else {
-            // The last fallback: a straight line the physics walk test passes, the ends within 0.5 m
-            // of a height (0x00B1B7B4).
-            return self.walk_line(start, goal, m, scene).then(|| Route {
-                points: vec![on_ground(start), on_ground(goal)],
-                moved_start,
-                barred: None,
-                call: 1,
-                trace: Vec::new(),
-            });
+            };
         };
-        if cells.len() == 1 {
-            // Both ends in one cell, a straight walk the cell's kind refused (a shut door's): two points.
-            return Some(Route {
-                points: vec![on_ground(start), on_ground(goal)],
-                moved_start,
-                barred: None,
-                call: first_leg.max(1),
-                trace: Vec::new(),
-            });
+        let (start, goal) = (s.start, s.goal);
+        let on_ground = |p: Vec2| p.extend(self.ground(p));
+        let straight = || Answer::Path {
+            points: vec![on_ground(start), on_ground(goal)],
+            done: true,
+        };
+        let answer = if start.distance(goal) < 0.01 {
+            // Already there: a path of one point.
+            Answer::Path {
+                points: vec![on_ground(start)],
+                done: true,
+            }
+        } else if self.direct(start, goal, m) {
+            straight()
+        } else {
+            match s.driver.step(self, m, follower, far(goal)) {
+                Slice::Searching => Answer::Searching,
+                Slice::Partial => Answer::Path {
+                    points: s.driver.smoother.points.clone(),
+                    done: false,
+                },
+                Slice::Barred((r, c)) => Answer::Barred(self.centre(r, c).truncate()),
+                // A goal the search could not reach ends the path at the nearest cell it could, given up: the 1 all the same.
+                Slice::Done { .. } => Answer::Path {
+                    points: s.driver.smoother.points.clone(),
+                    done: true,
+                },
+                // The last fallback: a straight line the physics walk test passes.
+                Slice::NoPath => {
+                    if self.walk_line(start, goal, m, scene) {
+                        straight()
+                    } else {
+                        Answer::NoPath
+                    }
+                }
+            }
+        };
+        if matches!(answer, Answer::Path { done: true, .. }) {
+            s.found = true;
         }
-        // A goal the search could not reach ends the path at the nearest cell it could (see [`WalkGrid::search_route`]).
-        Some(Route {
-            points,
-            moved_start,
-            barred: None,
-            call: first_leg.max(1),
-            trace,
-        })
+        Request { answer, moved_start }
+    }
+
+    /// A path from one point of the level to another, each point on the ground; None where nothing
+    /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size, `scene` the level's collision for
+    /// the last fallback: see [`WalkGrid::find_route_on`].
+    pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&Ground>, rng: &mut Randoms) -> Option<Vec<Vec3>> {
+        // A path barred by a door (answer 6) is no path here: the click's walk goes nowhere.
+        self.find_route_on(from, to, Mover::default(), scene, rng)
+            .filter(|r| r.barred.is_none())
+            .map(|r| r.points)
+    }
+
+    /// RequestPath's calls (CCObject::RequestPath 0x0073EA80, [`WalkGrid::request`]) made one after another until the
+    /// search answers other than 4 or a path not done, for a walk with no creature's search to keep and no walker
+    /// following it (a click's path in a level shown without scripts, the survey in doors.rs): the path as the 1 gives it
+    /// ([`Route`]); none for a 5 or 8; the 6's barred cell. No stamp is lifted here, and no creature moved: a creature's
+    /// search is [`WalkGrid::request`]'s.
+    ///
+    /// `scene` is the level's collision, which the last fallback's physics line is cast through; none, the line is
+    /// clear, as the engine's is with no physics world (0x006851D0 answers 1 when area +0x62C is null).
+    pub fn find_route_on(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        scene: Option<&Ground>,
+        rng: &mut Randoms,
+    ) -> Option<Route> {
+        self.find_route_with(from, to, m, true, scene, rng)
+    }
+
+    /// [`WalkGrid::find_route_on`] with no level collision, and each call's answer kept (the grid's own tests).
+    #[cfg(test)]
+    pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Traced> {
+        let (mut search, mut rng) = (None, Randoms::default());
+        let (mut moved_start, mut first) = (None, None);
+        let mut trace: Vec<(usize, Vec<Vec3>)> = Vec::new();
+        for call in 1.. {
+            let request = self.request_with(&mut search, from, to, m, None, &|_| false, true, None, &mut rng);
+            moved_start = moved_start.or(request.moved_start);
+            match request.answer {
+                Answer::Searching => {}
+                Answer::Path { points, done } => {
+                    let first = *first.get_or_insert(call);
+                    if trace.last().is_none_or(|(_, last)| *last != points) {
+                        trace.push((call, points.clone()));
+                    }
+                    if done {
+                        return Some(Traced {
+                            points,
+                            moved_start,
+                            barred: None,
+                            call: first,
+                            trace,
+                        });
+                    }
+                }
+                Answer::Barred(at) => {
+                    return Some(Traced {
+                        points: Vec::new(),
+                        moved_start,
+                        barred: Some(at),
+                        call,
+                        trace: Vec::new(),
+                    });
+                }
+                Answer::NoPath | Answer::Found => return None,
+            }
+        }
+        None
+    }
+
+    /// [`WalkGrid::find_route_on`], with the engine's smoothing of the points ([`crate::movement::walksmooth`], 0x00A4C790) or, off,
+    /// the search's cells as they are (the survey's raw measure in doors.rs).
+    pub fn find_route_with(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        smooth: bool,
+        scene: Option<&Ground>,
+        rng: &mut Randoms,
+    ) -> Option<Route> {
+        let mut search = None;
+        loop {
+            match self
+                .request_with(&mut search, from, to, m, None, &|_| false, smooth, scene, rng)
+                .answer
+            {
+                Answer::Searching | Answer::Path { done: false, .. } => {}
+                Answer::Path { points, done: true } => return Some(Route { points, barred: None }),
+                Answer::Barred(at) => {
+                    return Some(Route {
+                        points: Vec::new(),
+                        barred: Some(at),
+                    });
+                }
+                Answer::NoPath | Answer::Found => return None,
+            }
+        }
     }
 }
 
-/// The coarse level's plan for a walk (0x00A4D8E0's first two calls, [`WalkGrid::plan`]).
+/// What one call of the search's driver answers (`Pathfinding::Pathfinder::Step` 0x00A4E1B0).
+#[derive(Clone, Debug, PartialEq)]
+enum Slice {
+    /// 4: the setup's call (the super A*, or the first level's plan), no path yet.
+    Searching,
+    /// 2, 3 or 7's leg: a leg or a smoothing pass made, the path as it stands walked while the later calls go on.
+    Partial,
+    /// 1: the path is done, the goal reached (`complete`) or the search given up part way; its passes settled.
+    Done { complete: bool },
+    /// 5 or 8: no route, or an end with no region.
+    NoPath,
+    /// 6: a leg's path ends on a cell of kind 7, a shut door's (the cell).
+    Barred((i32, i32)),
+}
+
+/// The driver's state between its calls (the path record at MovementPath +0x14 and the search's output points): the setup's
+/// routes, the call counter, the legs' place along the route and the smoothing's window. One call is one step
+/// ([`Driver::step`]), as RequestPath makes one a call ([`WalkGrid::request`]).
+#[derive(Clone, Debug)]
+struct Driver {
+    start: (i32, i32),
+    goal: (i32, i32),
+    /// The exact ends, which the path starts and (reached) ends with.
+    ends: Option<(Vec2, Vec2)>,
+    /// P+0x24: the calls so far, counted first thing on each (0x00A4E1C9).
+    calls: usize,
+    /// P+0: the setup's active byte, set by the first level's plan (0x00A4DD2F) or by one region for both ends (7,
+    /// 0x00A4DA71); the super A* leaves it clear.
+    active: bool,
+    /// P+0x14: the second level's route, start first; empty where it was not searched.
+    supers: Vec<(u32, u8)>,
+    /// P+4: the first level's route, start first.
+    nodes: Vec<(u32, u8)>,
+    /// The cells walked, the start first.
+    cells: Vec<(i32, i32)>,
+    /// The output points and the smoothing's window.
+    smoother: crate::movement::walksmooth::Smoother,
+    /// Whether the last leg has been made, and whether it reached the goal.
+    done: Option<bool>,
+    /// P+0x28: the cell the next leg starts from; P+0x2C: the index of the node it was last aimed at; P+0x48: the failed
+    /// legs in a row.
+    at: (i32, i32),
+    index: usize,
+    failed: u32,
+    first_leg: bool,
+}
+
+impl Driver {
+    fn new(start: (i32, i32), goal: (i32, i32), ends: Option<(Vec2, Vec2)>, m: Mover, smooth: bool) -> Self {
+        Self {
+            start,
+            goal,
+            ends,
+            calls: 0,
+            active: false,
+            supers: Vec::new(),
+            nodes: Vec::new(),
+            cells: vec![start],
+            smoother: crate::movement::walksmooth::Smoother::new(m, smooth),
+            done: None,
+            at: start,
+            index: 0,
+            failed: 0,
+            first_leg: true,
+        }
+    }
+
+    /// One call of the driver (0x00A4E1B0 and the leg 0x00A4D1F0), as the engine runs them (lib-agent-2's pf3 section 2):
+    ///
+    /// - The counter goes up first; a done path whose passes have settled answers 1 (`IsSmoothingDone` 0x00A4C4A0), a
+    ///   done one not yet settled takes a pass.
+    /// - While the active byte is clear the setup runs ([`WalkGrid::super_setup`], [`WalkGrid::first_setup`], a call
+    ///   each, 4); both ends in one region of a block (or a grid with no coarse level) is the fine search alone, whose
+    ///   leg runs in the same call (7).
+    /// - On the [`REPLAN_CALL`]th call a long route's rest is planned ([`WalkGrid::replan`]), answering 4, 8 or 5.
+    /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so does a
+    ///   call of a done path with no pass to make.
+    /// - A call after the setup is a leg only where the smoothing does not take it for a pass
+    ///   ([`crate::movement::walksmooth::Smoother::step`]).
+    /// - A leg runs from where the last ended to the next route node's entrance cell, skipping a node on a cell of
+    ///   kind 8 or more (0x00A4D1F0 steps the index on while the cell is over 7), and the last runs to the goal itself.
+    /// - A leg that cannot reach its end ends at the node the fine search kept ([`WalkGrid::fine_search`]) and the
+    ///   next leg starts from there; two legs in a row falling short end the whole search there, as found (the answer
+    ///   1, "gave up part way": the count at the path's +0x48, its flag at +1). A last leg that falls short ends it
+    ///   too. A leg that gets to its end resets the count. The leg after a failed one is searched with the cell
+    ///   penalties off.
+    /// - A leg whose path holds a cell of kind 7 is the answer 6, the barred cell the one nearest its end (see the
+    ///   comment in the leg: 0x00A54EF0 keeps only that cell as the path and 0x00A4D1F0 answers 6 for it); it clears the
+    ///   active byte.
+    /// - **The corner commit** (0x00A4D4A5 to 0x00A4D4CB, 0x00A4C140, 0x00A4BAA0): a leg that reached its entrance with
+    ///   another leg to follow past it commits only part of its path when the turn there is sharp (the squared
+    ///   difference of the unit directions leg start to entrance, entrance to next entrance, 1.0 or more): the run of the
+    ///   path's cells at its end that lie in the entrance's block, halved, and halved again if the angle at the entrance
+    ///   is obtuse (run >> 2 over run >> 1, 0x00A4BAA0); the next leg starts at the cell where the commit stops, so it
+    ///   rounds the corner. The three points are the leg's start and end and the next entrance's cell (0x00A4D1F0, which
+    ///   calls 0x00A4C140 at 0x00A4D576 and 0x00A4BAA0 at 0x00A4D691).
+    ///
+    /// `follower` is the walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0), which the call
+    /// first takes into the smoothing's W.44 (`max`, 0x00A4E1B0's head); none for a search no walker follows, whose done
+    /// path ends by [`crate::movement::walksmooth::Smoother::is_settled_unfollowed`].
+    fn step(&mut self, grid: &WalkGrid, m: Mover, follower: Option<usize>, far: bool) -> Slice {
+        self.calls += 1;
+        if let Some(next) = follower {
+            self.smoother.follow(next);
+        }
+        if let Some(complete) = self.done {
+            let settled = match follower {
+                Some(_) => self.smoother.is_settled(far),
+                None => self.smoother.is_settled_unfollowed() || self.calls > 100_000,
+            };
+            if settled {
+                return Slice::Done { complete };
+            }
+            self.smoother.step(grid, self.calls, true, far);
+            return Slice::Partial;
+        }
+        if !self.active {
+            if grid.index(self.start.0, self.start.1).is_none() || grid.index(self.goal.0, self.goal.1).is_none() {
+                return Slice::NoPath;
+            }
+            match grid.end_nodes(self.start, self.goal) {
+                // No coarse level: the fine search alone.
+                None if grid.levels.is_empty() => self.active = true,
+                None => return Slice::NoPath,
+                // 7: one node for both ends, the leg in this call.
+                Some((from, to)) if from == to => self.active = true,
+                Some((from, to)) => {
+                    if self.supers.is_empty()
+                        && let Some(route) = grid.super_setup(from, to, self.start, self.goal, m)
+                    {
+                        return match route {
+                            Some(route) => {
+                                self.supers = route;
+                                Slice::Searching
+                            }
+                            None => Slice::NoPath,
+                        };
+                    }
+                    return match grid.first_setup(from, to, self.start, self.goal, &self.supers, m) {
+                        Some(nodes) => {
+                            self.nodes = nodes;
+                            self.active = true;
+                            Slice::Searching
+                        }
+                        None => Slice::NoPath,
+                    };
+                }
+            }
+        }
+        if self.calls == REPLAN_CALL && self.supers.len() >= SUPER_MIDPOINT_AT {
+            // `ReplanLongRoute` answers 4 (the move update walks nothing that update), or 8 or 5.
+            return if grid.replan(&mut self.nodes, &self.supers, self.goal, m) {
+                Slice::Searching
+            } else {
+                Slice::NoPath
+            };
+        }
+        // The driver's choice between a leg and a pass over the points so far (0x00A4E1B0).
+        if !self.smoother.points.is_empty() && !self.smoother.step(grid, self.calls, false, far) {
+            return Slice::Partial;
+        }
+        self.leg(grid, m, far)
+    }
+
+    /// A leg (0x00A4D1F0): see [`Driver::step`].
+    fn leg(&mut self, grid: &WalkGrid, m: Mover, far: bool) -> Slice {
+        let on_ground = |p: Vec2| p.extend(grid.ground(p));
+        // The leg's end: the next node whose entrance cell is walkable, else the goal.
+        let n = self.nodes.len();
+        self.index += 1;
+        let target = loop {
+            if self.index + 1 >= n {
+                self.index = n.saturating_sub(1);
+                break self.goal;
+            }
+            let cell = grid.node_cell(self.nodes[self.index]);
+            if grid.kind(cell.0, cell.1) > 7 {
+                self.index += 1;
+                continue;
+            }
+            break cell;
+        };
+        // The route's last node (RunLeg 0x00A4D1F0's `P+0x2C == count - 1`): a walk with no route nodes (both ends in one
+        // region) has none, so its one leg is the goal's but its failure is not the last leg's end (0x00A4D7C8 counts it
+        // a failed leg and returns 3 with the search still going).
+        let routed = n > 0;
+        let last = routed && self.index + 1 >= n;
+        let Some((path, reached)) = grid.fine_search(self.at, target, m, self.failed == 0) else {
+            return Slice::NoPath;
+        };
+        let Some(&end) = path.last() else {
+            return Slice::NoPath;
+        };
+        // The fine search ends by building its path (0x00A54EF0) from the goal or the kept node back to the start, and
+        // then looks along it from that end for a cell the environment calls the barred kind (MapSearchEnvironment's
+        // slot 3, 0x00A45570: kind 7): the first it finds replaces the whole path (the path is that one cell), which
+        // 0x00A4D1F0 then sees is kind 7 and answers 6 with, clearing the active byte. So a shut door's cell anywhere on a
+        // leg's path, the start's included, bars the walk, the cell the one nearest the leg's end.
+        if let Some(&barred) = path.iter().rev().find(|&&(r, c)| grid.kind(r, c) == 7) {
+            self.active = false;
+            return Slice::Barred(barred);
+        }
+        // The commit stops `cut` cells short of the leg's end where the corner is sharp (V[cut] of the engine's
+        // goal-first path is the next leg's start; V[cut + 1] and on are committed).
+        let mut cut = 0;
+        // 0x00A4D4A5 to 0x00A4D4B0 and 0x00A4D58A: the route has an element after the leg's (P+0x2C + 1 < count), which
+        // may be the goal's own node: a leg to the last entrance before the goal commits by the corner too; not with the
+        // far-goal byte set.
+        if reached && self.index + 1 < n && !far {
+            cut = grid.corner_cut(&path, grid.node_cell(self.nodes[self.index + 1]));
+        }
+        let committed = path.len().saturating_sub(1 + cut);
+        // The first leg's start is the path's first point already (the exact start position); a later leg's is the
+        // cell the last commit stopped at, not yet in it.
+        let skip = usize::from(self.first_leg);
+        let mut appended: Vec<(i32, i32)> = if committed > skip {
+            path[skip..committed].to_vec()
+        } else {
+            Vec::new()
+        };
+        let was_first = self.first_leg;
+        self.first_leg = false;
+        // With no route nodes the next leg starts from the walk's own start again (0x00A4D2E0 reads P+0x50), not from
+        // where the failed one stopped.
+        let stopped = path[path.len() - 1 - cut];
+        self.at = if routed { stopped } else { self.start };
+        let mut ending = None;
+        if !reached && !last {
+            self.failed += 1;
+            if self.failed > 1 {
+                // Gave up; the node the commit stopped at is the path's end (the engine's is the exact position).
+                appended.push(stopped);
+                ending = Some(false);
+            }
+        } else {
+            self.failed = 0;
+            if last || !routed {
+                appended.push(end);
+                ending = Some(reached);
+            }
+        }
+        self.cells.extend_from_slice(&appended);
+        // The exact start leads the first leg's points, the exact goal follows the last leg once smoothed.
+        let mut new_points: Vec<Vec3> = Vec::new();
+        if was_first {
+            new_points.push(
+                self.ends
+                    .map_or_else(|| grid.centre(self.start.0, self.start.1), |e| on_ground(e.0)),
+            );
+        }
+        let goal_point = self.ends.filter(|_| ending == Some(true)).map(|e| on_ground(e.1));
+        // The last leg's goal cell is never appended (cut 0, V[0]); the exact goal follows its smoothing instead.
+        let kept = appended.len() - usize::from(goal_point.is_some() && (last || !routed));
+        new_points.extend(appended[..kept].iter().map(|&(r, c)| grid.centre(r, c)));
+        self.smoother.leg(grid, new_points, goal_point);
+        self.done = ending;
+        Slice::Partial
+    }
+}
+
+/// A creature's path search between RequestPath's calls (`CCObject::RequestPath` 0x0073EA80, once an update from the move
+/// update 0x007A9130): the path object's (`[creature+0xA40]`, a `MovementPath`) ends, kept while a search is under way
+/// (0x0073D6E0), its found byte (+0x9D) and its driver's state ([`WalkGrid::request`]). It lives with the walker whose path
+/// it makes, and goes with the walker's path when that is cleared (`MovementPath::Clear` 0x00A62F30, which every stop and
+/// a fresh search's free reach).
+#[derive(Clone, Debug)]
+pub struct PathSearch {
+    /// MovementPath +0x60 and +0x30: the ends settled by the call that found no search under way.
+    start: Vec2,
+    goal: Vec2,
+    /// +0x9D: the answer 1 was given (`SetFound` 0x00A62810); every later call answers 1 at once (0x0073EAFD).
+    found: bool,
+    driver: Driver,
+}
+
+impl PathSearch {
+    fn new(grid: &WalkGrid, start: Vec2, goal: Vec2, m: Mover, smooth: bool) -> Self {
+        Self {
+            start,
+            goal,
+            found: false,
+            driver: Driver::new(grid.cell_of(start), grid.cell_of(goal), Some((start, goal)), m, smooth),
+        }
+    }
+
+    /// `MovementPath::HasPathSearch` (0x0073D6E0): the driver's active byte set or its super route made; the ends are then
+    /// kept.
+    fn under_way(&self) -> bool {
+        self.driver.active || !self.driver.supers.is_empty()
+    }
+
+    /// Whether the search has answered 1: every later call answers 1 and changes nothing.
+    pub fn found(&self) -> bool {
+        self.found
+    }
+}
+
+/// What a RequestPath call answers ([`WalkGrid::request`]), and what the move update does with it (0x007A9130).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// 4: still searching. The move update returns 0 with nothing walked or counted, and asks again on the next update.
+    Searching,
+    /// 1 (`done`) or 2, 3 and 7: the path as this call leaves it, the start first (one point: already there). The move
+    /// update walks it; while it is not done the search is asked again each update and the path grows.
+    Path { points: Vec<Vec3>, done: bool },
+    /// 1 at the head (0x0073EAFD): found by an earlier call; the path given then stands.
+    Found,
+    /// 5 or 8: no path.
+    NoPath,
+    /// 6: a shut door's cell (its middle) ends a leg; no path.
+    Barred(Vec2),
+}
+
+/// A RequestPath call's answer, and where the creature is to be put before it walks: a start that was not free moved by
+/// NearestFree (SetPosition 0x00695540, on the call that settles the ends).
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub answer: Answer,
+    pub moved_start: Option<Vec2>,
+}
+
+/// The coarse level's plan for a walk (0x00A4D8E0's first two calls, [`WalkGrid::plan`]), for the tests.
+#[cfg(test)]
 enum Planned {
     /// No region for an end (the answer 8) or no route (5).
     Nowhere,
@@ -1910,6 +2181,7 @@ enum Planned {
 }
 
 /// A first-level route and the second-level route it was planned over.
+#[cfg(test)]
 struct Plan {
     /// The first level's route, start first (to the entrance under the super route's middle node if that is 26 nodes
     /// or more): a node is a block and its region.
@@ -1963,18 +2235,17 @@ fn corner_is_obtuse(p1: (i32, i32), p2: (i32, i32), p3: (i32, i32)) -> bool {
 /// The route's nodes, the start first (the engine's output is goal-first and its callers reverse it); the popped goal
 /// ends it. The records are the engine's (0x00A52470): a node unseen is pushed, an open one relaxed only by a lower g,
 /// a closed one skipped (no reopening). The start's f is its estimate unweighted. The order of the open list is
-/// [`EngineHeap`]'s. Not modelled: the budget asked after each neighbour (mover+0xD0, whose values are not read),
-/// over which the engine ends with no route.
+/// [`EngineHeap`]'s. The stopwatch is asked after each neighbour ([`Mover::budget`]): out, there is no route.
 fn coarse_astar(
     from: (u32, u8),
     to: (u32, u8),
     edges: impl Fn((u32, u8)) -> Vec<(u32, u8)>,
     step: impl Fn((u32, u8), (u32, u8)) -> f32,
     guess: impl Fn((u32, u8)) -> f32,
-    budget: Option<u32>,
+    budget: Option<f32>,
 ) -> Option<Vec<(u32, u8)>> {
     // The call's stopwatch (0x00A53440): out of time, the level has no route (5).
-    let mut clock = Stopwatch::start(budget);
+    let clock = Stopwatch::start(budget);
     // Records by node: a dense key for the heap.
     let mut keys: HashMap<(u32, u8), usize> = HashMap::new();
     let mut nodes: Vec<(u32, u8)> = vec![from];
@@ -1988,7 +2259,6 @@ fn coarse_astar(
         key: 0,
     });
     while let Some(top) = open.pop() {
-        clock.expand();
         let node = nodes[top.key];
         if node == to {
             let mut route = vec![node];
@@ -2035,10 +2305,8 @@ fn coarse_astar(
 
 /// A search's outcome ([`WalkGrid::search_route`]).
 #[derive(Debug)]
+#[cfg(test)]
 pub struct Found {
-    /// The path's points, smoothed by the engine's passes ([`crate::movement::walksmooth`]) and led and ended by the exact
-    /// ends (the goal only where `complete`).
-    pub points: Vec<Vec3>,
     /// The cells walked, the start first; the last is the goal's where `complete`, else where the search gave up.
     pub cells: Vec<(i32, i32)>,
     /// Whether the goal was reached.
@@ -2052,11 +2320,6 @@ pub struct Found {
     /// The driver's call on which the first leg ran (0 where none did): the first answer that is not 4, a path's
     /// first walk (the leg's 3, 0x00A4D1F0) or the 6 of a door on the first leg.
     pub first_leg: usize,
-    /// The path as the engine's path object holds it after each driver call that changed it (the call, the points): the
-    /// path the move update walks on answer 3 is the one the call made, so the walker has the first leg's alone (a
-    /// partial path) on the first leg's call and a longer one as each later leg commits (0x00A4D1F0, one leg a call,
-    /// with the smoothing passes of 0x00A4E1B0 between). The last entry is `points`.
-    pub trace: Vec<(usize, Vec<Vec3>)>,
 }
 
 /// An entry of the open list: its f, its g (for the tie) and the key of the node it stands for.
@@ -2186,6 +2449,11 @@ pub(crate) mod tests {
 
     /// For the smoothing's tests ([`crate::movement::walksmooth`]).
     impl WalkGrid {
+        /// Whether two grids hold the same cells (kinds, counters, the crowding ring).
+        pub(crate) fn same_bytes(&self, other: &WalkGrid) -> bool {
+            self.bytes == other.bytes
+        }
+
         pub(crate) fn test_grid(bytes: Vec<u8>, side: i32) -> WalkGrid {
             make(bytes, side)
         }
@@ -2581,7 +2849,7 @@ pub(crate) mod tests {
     #[test]
     fn a_search_out_of_time_gives_up() {
         let spent = Mover {
-            budget: Some(0),
+            budget: Some(-1.0),
             ..Mover::default()
         };
         let g = row_of_blocks();
@@ -3019,6 +3287,47 @@ pub(crate) mod tests {
     /// walks it, 0x007A935F), so the walker has the first leg's committed cells alone on the first leg's call, and the
     /// later legs (0x00A4D1F0, one a call, 0x00A4E1B0) lengthen it until it reaches the goal (the vanilla wolf's 6-point,
     /// 8.3 m path that grew to 18 points over half a second, #429). `points_at` is the path a walker has after n calls.
+    /// The traced vanilla walk of #429 (a brought wolf standing while its request answers 4 for several updates): a search
+    /// that needs several RequestPath calls (0x0073EA80, one an update) answers 4 on each of its setup's calls (the second
+    /// level's A*, then the first level's, 0x00A4D8E0) and gives the walker nothing to walk until its first leg's stretch,
+    /// a part of the way only, which the later calls lengthen.
+    #[test]
+    fn a_search_that_needs_several_calls_answers_4_on_each_until_its_first_stretch() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).truncate(), g.centre(1, 8 * 8 - 3).truncate());
+        let mut search = None;
+        let mut call = || {
+            g.request(
+                &mut search,
+                a,
+                b,
+                Mover::default(),
+                Some(0),
+                &|_| false,
+                None,
+                &mut Randoms::default(),
+            )
+            .answer
+        };
+        let (first, second, third) = (call(), call(), call());
+        assert_eq!(
+            (first, second),
+            (Answer::Searching, Answer::Searching),
+            "the setup's two calls"
+        );
+        let Answer::Path { points, done: false } = third else {
+            panic!("the first leg's stretch: {third:?}");
+        };
+        assert!(
+            points.len() >= 2 && points.last().unwrap().truncate().distance(b) > 4.0,
+            "{points:?}"
+        );
+        assert!(
+            matches!(call(), Answer::Path { done: false, .. }),
+            "the later calls go on with it"
+        );
+    }
+
     #[test]
     fn a_long_route_answers_with_a_partial_path_first_and_the_later_calls_lengthen_it_to_the_goal() {
         let (start, goal) = ((1, 1), (1, 8 * 8 - 3));

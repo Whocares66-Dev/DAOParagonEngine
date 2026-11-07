@@ -181,9 +181,11 @@ pub struct Approach {
     pub begun: bool,
     /// The goal was chosen again this update (SetApproachGoal sets flag 3 0x007A6D82): the path is searched again.
     pub regoaled: bool,
-    /// A path search still answering 4 (RequestPath 0x0073EA80 called once an update by the move update): the goal it keeps (new
-    /// ends only when the walker is idle) and the calls it has had.
+    /// A path search under way, answering 4 or a path not yet done (RequestPath 0x0073EA80 called once an update by the move
+    /// update while flag 4 is set): the goal it keeps (new ends only when the walker is idle) and the calls it has had.
     pub search: Option<([f32; 2], usize)>,
+    /// The search under way has given the walker its path, which its later calls make longer.
+    pub growing: bool,
     /// How long the walker has stood (the approach's counter).
     pub stall: crate::Stall,
     /// The creature-in-the-way reaction's last answer, for the trace.
@@ -345,17 +347,18 @@ pub fn look_ahead_approach(
 /// `MovementPath::IsGoalFarFromCameraFocus` (0x007C4B80, called by `MovementPath::Step` 0x00A62640 each time the search steps, which
 /// stores it in the path's byte +0x8C): the walk's goal is farther in the plane than `FAR_FROM_FOCUS` from the camera rig's focus
 /// ([`crate::interface::mode_effects::distance_to_focus_2d`], `GameModes::DistanceToFocus2D` 0x007C4A10) while the mover's
-/// parameter word +0xC (`MovementController` +0x2C) is above 2. The byte's one reader is the leg's corner commit
-/// (0x00A4D4A5: a leg commits part of its path only where the byte is clear). INFERRED (#169): what the parameter word +0xC is (its
-/// constructor value is -1 and its writer was not found; the search's time-budget scale reads the creature's AI level, +0x2B0, near
-/// by, so it is taken as the level: the party's controlled creature and its members are above 2, a monster's is not).
+/// parameter word +0xC (`MovementController` +0x2C, -1 from `MovementParameters`' constructor 0x00A62845) is above 2
+/// (0x007C4B8F). Its readers: the leg's corner commit (0x00A4D4A5: a leg commits part of its path only where the byte is clear),
+/// the driver's choice of the window and corner passes, and `IsSmoothingDone` (0x00A4C4A0: a done path with the byte set is
+/// settled). The word is the creature's model level of detail when its model was built or it was placed
+/// (`CCCreature::SetupMovementPath` 0x006A2A40 writes the model holder's slot 0x64 there at 0x006A2AB5, called from
+/// `CCCreature::BuildModel` 0x006BDC70 and `CCCreature::SetLocation` 0x006B6BC0), so `level` is that level, 3 the farthest.
 pub fn goal_far_from_camera_focus(level: i32, goal: [f32; 3], focus: Option<[f32; 3]>) -> bool {
     level > 2 && crate::interface::mode_effects::distance_to_focus_2d(goal, focus) > FAR_FROM_FOCUS
 }
 
-/// The distance a goal must be past from the camera's focus (the float at 0x00B22B10, read as stored in the image: 0), so any goal
-/// that is not exactly under the focus is far.
-pub const FAR_FROM_FOCUS: f32 = 0.0;
+/// The distance a goal must be past from the camera's focus, in metres (the double at 0x00B22B10, 29.0, compared at 0x007C4BB2).
+pub const FAR_FROM_FOCUS: f32 = 29.0;
 
 #[cfg(test)]
 mod tests {
@@ -569,13 +572,14 @@ mod tests {
         assert_eq!(path[4], target);
     }
 
-    /// A walk's goal is far from the camera's focus only for a mover of a level above 2, and never with no camera rig to measure
-    /// from.
+    /// A walk's goal is far from the camera's focus (0x007C4B80) only past 29 m and for a mover whose model was built at the
+    /// farthest level of detail (3), and never with no camera rig to measure from.
     #[test]
-    fn a_goal_is_far_from_the_focus_only_for_a_party_level_mover_with_a_rig() {
-        let goal = [10.0, 0.0, 0.0];
-        assert!(goal_far_from_camera_focus(4, goal, Some([0.0; 3])));
-        assert!(!goal_far_from_camera_focus(1, goal, Some([0.0; 3])));
-        assert!(!goal_far_from_camera_focus(4, goal, None));
+    fn a_goal_is_far_from_the_focus_only_past_29_m_for_a_far_model_with_a_rig() {
+        let (far, near) = ([30.0, 0.0, 0.0], [28.0, 0.0, 0.0]);
+        assert!(goal_far_from_camera_focus(3, far, Some([0.0; 3])));
+        assert!(!goal_far_from_camera_focus(3, near, Some([0.0; 3])));
+        assert!(!goal_far_from_camera_focus(2, far, Some([0.0; 3])));
+        assert!(!goal_far_from_camera_focus(3, far, None));
     }
 }

@@ -170,7 +170,7 @@ pub(crate) fn show_active(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn carry_out(
     time: Res<Time>,
-    grid: Option<Res<crate::movement::walk::Grid>>,
+    mut grid: Option<ResMut<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
@@ -191,6 +191,9 @@ pub(crate) fn carry_out(
     mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
 ) {
     let now = creature_clock(&world);
+    // RequestPath lifts and puts back a mover's stamp in place (`route::request_path`): not a change the grid's other readers
+    // are told of, as the stamps' own sync's are not (`creature_stamps::sync`).
+    let mut grid = grid.as_mut().map(|g| g.bypass_change_detection());
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
@@ -258,7 +261,7 @@ pub(crate) fn carry_out(
                 ground: ground.as_deref(),
                 now,
                 ms: update_ms,
-                grid: grid.as_deref(),
+                grid: grid.as_deref_mut(),
                 world: &mut world,
                 install: &install.0,
                 cache: &mut cache,
@@ -470,23 +473,12 @@ pub(crate) fn carry_out(
                 &install.0,
                 &mut cache,
                 talks.as_deref(),
-                grid.as_deref(),
+                grid.as_deref_mut(),
                 object.0,
                 &mut body,
                 now,
             );
             continue;
-        }
-        // A path the search is still making longer takes its next call's (the move update's RequestPath, once an update).
-        if performer.growing.is_some() {
-            let mut body = Body {
-                performer: &mut performer,
-                player: &mut player,
-                transitions: &mut transitions,
-                at: &at,
-                walker: &mut walker,
-            };
-            super::route::grow_path(&world, object.0, &mut body);
         }
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
         // on a move under way): the same command, its way found again from where it is, run or
@@ -541,7 +533,7 @@ pub(crate) fn carry_out(
                 &install.0,
                 &mut cache,
                 talks.as_deref(),
-                grid.as_deref(),
+                grid.as_deref_mut(),
                 object.0,
                 &mut body,
                 now,
@@ -632,12 +624,27 @@ pub(crate) fn carry_out(
                     &install.0,
                     &mut cache,
                     talks.as_deref(),
-                    grid.as_deref(),
+                    grid.as_deref_mut(),
                     object.0,
                     &mut body,
                     now,
                 );
                 continue;
+            }
+            // A path the search is still making longer takes this update's call of RequestPath (flag 4, the move update's
+            // search block after its waiting and re-path tests and before its walk part, 0x007A9240-0x007A93D5); a 4 or a
+            // failure returns before the walk part.
+            if performer.points.is_none() && performer.growing.is_some() {
+                let mut body = Body {
+                    performer: &mut performer,
+                    player: &mut player,
+                    transitions: &mut transitions,
+                    at: &at,
+                    walker: &mut walker,
+                };
+                if super::route::grow_path(&mut world, &install.0, grid.as_deref_mut(), object.0, &mut body) {
+                    continue;
+                }
             }
             let mut met_controlled = false;
             // The walk part's look at who is in its way (0x007A95DF: out of combat 0x007A3810, then 0x007A3A20 on 1; in
@@ -714,7 +721,7 @@ pub(crate) fn carry_out(
                     &install.0,
                     &mut cache,
                     talks.as_deref(),
-                    grid.as_deref(),
+                    grid.as_deref_mut(),
                     object.0,
                     &mut body,
                     time.delta_secs() * 1000.0,
@@ -991,7 +998,7 @@ pub(crate) fn carry_out(
                 ground: ground.as_deref(),
                 now,
                 ms: update_ms,
-                grid: grid.as_deref(),
+                grid: grid.as_deref_mut(),
                 world: &mut world,
                 install: &install.0,
                 cache: &mut cache,
@@ -1084,7 +1091,7 @@ pub(crate) fn carry_out(
                 &install.0,
                 &mut cache,
                 talks.as_deref(),
-                grid.as_deref(),
+                grid.as_deref_mut(),
                 object.0,
                 &mut body,
                 now,
@@ -1119,7 +1126,7 @@ pub(crate) fn carry_out(
                             &install.0,
                             &mut cache,
                             talks.as_deref(),
-                            grid.as_deref(),
+                            grid.as_deref_mut(),
                             object.0,
                             &mut body,
                             now,
@@ -1204,7 +1211,7 @@ pub(crate) fn carry_out(
                 &install.0,
                 &mut cache,
                 talks.as_deref(),
-                grid.as_deref(),
+                grid.as_deref_mut(),
                 object.0,
                 &mut body,
                 time.delta_secs() * 1000.0,
@@ -1286,7 +1293,7 @@ pub(crate) fn carry_out(
                 &install.0,
                 &mut cache,
                 talks.as_deref(),
-                grid.as_deref(),
+                grid.as_deref_mut(),
                 object.0,
                 &mut body,
                 now,
@@ -1368,32 +1375,33 @@ pub(crate) fn carry_out(
                     &install.0,
                     &mut cache,
                     talks.as_deref(),
-                    grid.as_deref(),
+                    grid.as_deref_mut(),
                     object.0,
                     &mut body,
                     now,
                 );
                 continue;
             }
-            let path = grid.as_ref().and_then(|g| {
+            let path = grid.as_deref_mut().and_then(|g| {
                 if let Some(space) = flee {
                     // The mover as the pathfinder sees it, its class too: a ghost (the wisps) minds no creature's stamp (kind 6).
                     let mover = mover_of(&install.0, &world.0, object.0);
                     // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and puts it
-                    // back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3); the target's is not lifted (DAOLib
-                    // dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight
+                    // back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3), in place; the target's is not lifted
+                    // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight
                     // walk (Direct 0x00A626F0) fails at its first sample.
-                    let lifted = g.0.lifted(object.0);
-                    let grid = lifted.as_ref().unwrap_or(&g.0);
-                    let goal = paragon_core::flee_goal(
-                        here.to_array(),
-                        there.to_array(),
-                        away,
-                        space,
-                        &mut |n| world.0.random_below(n),
-                        &|p, strict| grid.is_free_with(Vec2::from_array(p), space * 0.5, false, strict),
-                        &|p| grid.direct(here, Vec2::from_array(p), mover),
-                    )?;
+                    let goal = g.0.with_lifted(object.0, |grid| {
+                        paragon_core::flee_goal(
+                            here.to_array(),
+                            there.to_array(),
+                            away,
+                            space,
+                            &mut |n| world.0.random_below(n),
+                            // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
+                            &|p, strict| grid.is_free_with(Vec2::from_array(p), space * 0.5, false, strict),
+                            &|p| grid.direct(here, Vec2::from_array(p), mover),
+                        )
+                    })?;
                     let goal = Vec2::from_array(goal);
                     Some(vec![at.translation, goal.extend(g.0.ground(goal))])
                 } else {
@@ -1554,7 +1562,7 @@ pub(crate) fn carry_out(
                 &install.0,
                 &mut cache,
                 talks.as_deref(),
-                grid.as_deref(),
+                grid.as_deref_mut(),
                 object.0,
                 &mut body,
                 now,

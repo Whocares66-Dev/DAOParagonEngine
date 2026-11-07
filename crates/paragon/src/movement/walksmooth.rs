@@ -10,9 +10,14 @@
 //! - [`Smoother::corner_pass`] (0x00A4C930, run by 0x00A4D030 and 0x00A4D110) works near the follower: it drops
 //!   duplicates, spikes and collinear points and cuts a corner to the midpoints of its edges.
 //!
-//! [`Smoother::step`] is the driver's choice (0x00A4E1B0) between a leg and a pass on each call. Not ported: the
-//! follower's next waypoint (P+0x88) is fixed at 0, because Paragon plans a whole path before anything follows it
-//! ([`Smoother::is_settled`] says how that ends the passes), and P+0x8C, the far-goal byte (DAOLib PATHFINDING.md ca9e2e4: set when the goal is more than 29 m from the explore camera's focus; with it set the engine skips the between-leg passes and the corner commit), which is not modelled: Paragon always runs them.
+//! [`Smoother::step`] is the driver's choice (0x00A4E1B0) between a leg and a pass on each call. The smoother is kept with
+//! its search between RequestPath's calls (`crate::movement::walkgrid::PathSearch`), and each call first takes the
+//! walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0) into W.44 ([`Smoother::follow`]):
+//! the passes work just ahead of the walker and end once it has walked them to the end ([`Smoother::is_settled`]).
+//!
+//! P+0x8C, the far-goal byte (`MovementPath::IsGoalFarFromCameraFocus` 0x007C4B80, stored by `MovementPath::Step` 0x00A62640
+//! before each driver call: `paragon_core::approach::goal_far_from_camera_focus`), is each call's `far`: set, the driver skips
+//! the window and corner passes, the leg its corner commit, and a done path is settled at once.
 
 use crate::movement::walkgrid::{Mover, WalkGrid};
 use bevy::prelude::*;
@@ -46,8 +51,8 @@ fn far(a: Vec3, b: Vec3, tolerance: f32) -> bool {
 }
 
 /// The output point vector and the smoothing's window over it (the path record's fields +0x30 to +0x44).
-pub struct Smoother<'a> {
-    grid: &'a WalkGrid,
+#[derive(Clone, Debug)]
+pub struct Smoother {
     mover: Mover,
     pub points: Vec<Vec3>,
     /// Off, the points are only appended (the survey's raw cells).
@@ -60,14 +65,13 @@ pub struct Smoother<'a> {
     settled: i64,
     /// W.40: the corner pass's iteration counter.
     iterations: i64,
-    /// W.44: the follower's next waypoint, fixed at 0.
+    /// W.44: the follower's next waypoint as the driver last took it ([`Smoother::follow`]).
     base: i64,
 }
 
-impl<'a> Smoother<'a> {
-    pub fn new(grid: &'a WalkGrid, mover: Mover, enabled: bool) -> Self {
+impl Smoother {
+    pub fn new(mover: Mover, enabled: bool) -> Self {
         Self {
-            grid,
             mover,
             points: Vec::new(),
             enabled,
@@ -83,8 +87,8 @@ impl<'a> Smoother<'a> {
         self.points.len() as i64
     }
 
-    fn walks(&self, a: Vec3, b: Vec3) -> bool {
-        self.grid.direct(a.truncate(), b.truncate(), self.mover)
+    fn walks(&self, grid: &WalkGrid, a: Vec3, b: Vec3) -> bool {
+        grid.direct(a.truncate(), b.truncate(), self.mover)
     }
 
     /// The append of a leg (0x00A4C630 and the calls round it in 0x00A4D1F0): the first leg starts with the exact
@@ -92,13 +96,13 @@ impl<'a> Smoother<'a> {
     /// The last leg's exact goal, `goal`, is appended after its Smooth (0x00A4D888), so it is outside the leg's
     /// smoothed range: the window slide and the tail's collapse of the driver's later calls take it in
     /// ([`Smoother::step`]). The leg's goal cell is not among `new_points` (cut 0: V[0] is never appended).
-    pub fn leg(&mut self, new_points: impl IntoIterator<Item = Vec3>, goal: Option<Vec3>) {
+    pub fn leg(&mut self, grid: &WalkGrid, new_points: impl IntoIterator<Item = Vec3>, goal: Option<Vec3>) {
         let first = self.points.is_empty();
         let old_last = (self.len() - 1).max(0);
         self.points.extend(new_points);
         if self.enabled && !self.points.is_empty() {
             let last = self.len() - 1;
-            self.smooth(old_last, last);
+            self.smooth(grid, old_last, last);
             if first {
                 // 0x00A4D7AA to 0x00A4D7CE.
                 self.tail = self.len() - 1;
@@ -109,7 +113,7 @@ impl<'a> Smoother<'a> {
     }
 
     /// Smooth (0x00A4C790) over `lo..=hi`: the points removed (negative if re-spacing added more).
-    pub fn smooth(&mut self, lo: i64, hi: i64) -> i64 {
+    pub fn smooth(&mut self, grid: &WalkGrid, lo: i64, hi: i64) -> i64 {
         let (mut lo, mut hi, mut total) = (lo, hi, 0);
         'again: loop {
             hi = hi.min(self.len() - 1);
@@ -123,25 +127,25 @@ impl<'a> Smoother<'a> {
                 run += euclid(at(self, i - 1), at(self, i));
                 let o = octile(at(self, lo), at(self, i));
                 if o > run + TOLERANCE || o < run - TOLERANCE {
-                    let r = self.collapse(lo, i);
+                    let r = self.collapse(grid, lo, i);
                     total += r;
                     (lo, hi) = (i - r, hi - r);
                     continue 'again;
                 }
                 i += 1;
             }
-            return total + self.collapse(lo, hi);
+            return total + self.collapse(grid, lo, hi);
         }
     }
 
     /// Collapse (0x00A4C2A0) over `lo..=hi`: the net points removed.
-    pub fn collapse(&mut self, lo: i64, hi: i64) -> i64 {
+    pub fn collapse(&mut self, grid: &WalkGrid, lo: i64, hi: i64) -> i64 {
         let n = hi - lo;
         if n < 2 || hi >= self.len() || lo < 0 {
             return 0;
         }
         let (p0, p1) = (self.points[lo as usize], self.points[hi as usize]);
-        if self.walks(p0, p1) {
+        if self.walks(grid, p0, p1) {
             self.points.drain(lo as usize + 1..hi as usize);
             let mut added = 0;
             if far(p0, p1, 2.0 * SMOOTH_SIZE) {
@@ -155,14 +159,14 @@ impl<'a> Smoother<'a> {
             return n - 1 - added;
         }
         let mid = hi - n / 2;
-        let r1 = self.collapse(lo, mid);
-        r1 + self.collapse(mid - r1, hi - r1)
+        let r1 = self.collapse(grid, lo, mid);
+        r1 + self.collapse(grid, mid - r1, hi - r1)
     }
 
     /// The corner pass (0x00A4C930) on `prev`, `cur`, `next` with tolerance `tol`: the points it inserted and whether
     /// it changed anything. INFERRED (the reading marks them): 0x00A4BB00 is the obtuse test, and the point written
     /// first by a blocked cut is the one on the previous side.
-    pub fn corner_pass(&mut self, prev: i64, cur: i64, next: i64, tol: f32) -> (i64, bool) {
+    pub fn corner_pass(&mut self, grid: &WalkGrid, prev: i64, cur: i64, next: i64, tol: f32) -> (i64, bool) {
         let n = self.len();
         if [prev, cur, next].iter().any(|&i| i < 0 || i >= n) {
             return (0, false);
@@ -195,7 +199,7 @@ impl<'a> Smoother<'a> {
             (true, c)
         };
         let mut inserted = 0;
-        if self.walks(a2, c2) {
+        if self.walks(grid, a2, c2) {
             let mut written = false;
             if !short_a {
                 self.points[cur as usize] = a2;
@@ -237,7 +241,7 @@ impl<'a> Smoother<'a> {
     }
 
     /// 0x00A4D030 and 0x00A4D110: the corner pass over the window near the follower, and the window's bookkeeping.
-    fn corner_window(&mut self) {
+    fn corner_window(&mut self, grid: &WalkGrid) {
         let before = self.len();
         let mut end = self.len().min(self.tail);
         if end - self.base - 1 > 10 {
@@ -245,7 +249,7 @@ impl<'a> Smoother<'a> {
         }
         let (mut total, mut i) = (0, self.base + 1);
         while i < end - 1 {
-            let (inserted, changed) = self.corner_pass(i - 1, i, i + 1, CORNER);
+            let (inserted, changed) = self.corner_pass(grid, i - 1, i, i + 1, CORNER);
             i += inserted;
             total += inserted + i64::from(changed);
             end = end.min(self.len());
@@ -261,19 +265,32 @@ impl<'a> Smoother<'a> {
         }
     }
 
-    /// 0x00A4C4A0 asks W.30 and W.3C to have reached the last point (or P+0x8C, the far-goal byte, to be set: goal more than 29 m
-    /// from the camera's focus, DAOLib ca9e2e4; not modelled, Paragon always runs the passes). INFERRED, the follower model: Paragon plans a whole path before anything follows it, so the follower's
-    /// next waypoint (W.44) stays at 0, and the corner pass cannot get past 0x00A4BA70's `W.3C - W.44 > 5`; the path
-    /// is finished when the window is at the end and the corner pass is settled by that test (the same as the engine's
-    /// own end once its follower has walked on). Moving the base on as the corner pass settles was measured worse
-    /// against the running game's walks (West Brecilian at 2%: 205 of 480 against 364).
-    pub fn is_settled(&self) -> bool {
+    /// The head of each driver call (0x00A4E1B0): W.44 takes the follower's next waypoint where that is further on
+    /// (`max(P+0x88, W.44)`).
+    pub fn follow(&mut self, next: usize) {
+        self.base = self.base.max(next as i64);
+    }
+
+    /// `IsSmoothingDone` (0x00A4C4A0) of a done path: the far-goal byte `far` set, or the window's start W.30 and the corner
+    /// pass's W.3C both at the last point. The corner pass moves W.3C on only within 5 points of the follower (0x00A4BA70),
+    /// so a walker's path is settled once it has walked near its end.
+    pub fn is_settled(&self, far: bool) -> bool {
+        !self.enabled || far || (self.tail >= self.len() - 1 && self.settled >= self.len() - 1)
+    }
+
+    /// The end of a search with no walker following it (a path made whole, `WalkGrid::search_route_from`): W.44 stays 0,
+    /// so the corner pass cannot get past 0x00A4BA70's `W.3C - W.44 > 5`, and the path is taken as finished when the window
+    /// is at the end and the corner pass is settled by that test. The engine has no such search (every RequestPath has its
+    /// walker): this end is Paragon's, for a path no creature walks, measured against the running game's walks (West
+    /// Brecilian at 2%: 205 of 480 against 364 when the base was moved on as the corner pass settled).
+    pub fn is_settled_unfollowed(&self) -> bool {
         !self.enabled || (self.tail >= self.len() - 1 && (self.settled >= self.len() - 1 || self.corner_settled()))
     }
 
     /// The driver's choice (0x00A4E1B0) on a slice: true where it runs a leg, false where it ran a pass instead.
-    /// `slice` is the call counter (P+0x24), `done` that the last leg has been made.
-    pub fn step(&mut self, slice: usize, done: bool) -> bool {
+    /// `slice` is the call counter (P+0x24), `done` that the last leg has been made, `far` the far-goal byte (P+0x8C), which
+    /// skips the window and the corner and tail passes (0x00A4E2A7-0x00A4E2F0).
+    pub fn step(&mut self, grid: &WalkGrid, slice: usize, done: bool, far: bool) -> bool {
         if !self.enabled {
             return !done;
         }
@@ -281,11 +298,12 @@ impl<'a> Smoother<'a> {
         if !(done || n - self.base >= 2) {
             return true;
         }
-        if !(self.tail - self.base > 2 || self.tail >= n - 1) {
+        // `CanCornerPass` 0x00A4C580: true where W.30 - W.44 > 2 (`CMP ECX, 0x2; JG`) or W.30 is at the last point.
+        if !far && !(self.tail - self.base > 2 || self.tail >= n - 1) {
             // `CanCornerPass` (0x00A4C580) answers false (the tail is under 3 past the follower's waypoint and not at the last
             // point): SlideWindow (0x00A4CE40).
             let hi = (self.tail + 10).min(n - 1);
-            let r = self.smooth(self.tail, hi);
+            let r = self.smooth(grid, self.tail, hi);
             self.tail = hi - r;
             self.run_end = self.tail;
             self.settled = self.settled.min(self.tail);
@@ -295,13 +313,16 @@ impl<'a> Smoother<'a> {
             return true;
         }
         // An odd slice, or the path is done.
+        if far {
+            return !done;
+        }
         if !self.corner_settled() {
-            self.corner_window();
+            self.corner_window(grid);
             return false;
         }
         if self.tail_bends(done) {
             // FinalCollapse (0x00A4C5E0).
-            let r = self.collapse(self.tail, self.run_end);
+            let r = self.collapse(grid, self.tail, self.run_end);
             self.run_end -= r;
             self.tail = self.run_end;
             self.settled = self.settled.min(self.tail);
@@ -361,7 +382,6 @@ mod tests {
         // Four points on a clear line 9 m long: the interior goes, and the gap (over 2 * SMOOTH_SIZE, whatever the
         // mover's size) is respaced by k = trunc(9 / 2) = 4 points, so the net removal is 2 - 4.
         let mut s = Smoother::new(
-            &g,
             Mover {
                 size: 0.25,
                 class: 0,
@@ -370,7 +390,7 @@ mod tests {
             true,
         );
         s.points = pts(&[(2.0, 2.0), (5.0, 2.0), (8.0, 2.0), (11.0, 2.0)]);
-        assert_eq!(s.collapse(0, 3), -2);
+        assert_eq!(s.collapse(&g, 0, 3), -2);
         assert_eq!(s.points.len(), 6);
         assert!(
             s.points
@@ -379,11 +399,10 @@ mod tests {
         );
         // A line under 4 m: just the two ends, a small mover's size notwithstanding.
         s.points = pts(&[(2.0, 2.0), (3.5, 2.0), (5.0, 2.0), (5.5, 2.0)]);
-        assert_eq!(s.collapse(0, 3), 2);
+        assert_eq!(s.collapse(&g, 0, 3), 2);
         assert_eq!(s.points.len(), 2);
         // A short line: just the two ends.
         let mut s = Smoother::new(
-            &g,
             Mover {
                 size: 1.0,
                 class: 0,
@@ -392,7 +411,7 @@ mod tests {
             true,
         );
         s.points = pts(&[(2.0, 2.0), (2.5, 2.0), (3.0, 2.0)]);
-        assert_eq!(s.collapse(0, 2), 1);
+        assert_eq!(s.collapse(&g, 0, 2), 1);
         assert_eq!(s.points.len(), 2);
     }
 
@@ -408,7 +427,7 @@ mod tests {
             class: 0,
             budget: None,
         };
-        let mut s = Smoother::new(&g, mover, true);
+        let mut s = Smoother::new(mover, true);
         s.points = pts(&[
             (1.0, 1.0),
             (1.0, 6.0),
@@ -418,11 +437,11 @@ mod tests {
             (6.0, 1.0),
         ]);
         let ends = (s.points[0], s.points[5]);
-        assert!(!s.walks(ends.0, ends.1));
-        s.collapse(0, 5);
+        assert!(!s.walks(&g, ends.0, ends.1));
+        s.collapse(&g, 0, 5);
         assert_eq!((s.points[0], *s.points.last().expect("end")), ends);
         assert!(s.points.iter().any(|p| p.y > 10.0), "the bend is kept: {:?}", s.points);
-        assert!(s.points.windows(2).all(|w| s.walks(w[0], w[1])), "{:?}", s.points);
+        assert!(s.points.windows(2).all(|w| s.walks(&g, w[0], w[1])), "{:?}", s.points);
     }
 
     #[test]
@@ -434,7 +453,7 @@ mod tests {
             budget: None,
         };
         // Collinear points are one octile chain: no break, the final collapse leaves the ends.
-        let mut s = Smoother::new(&g, mover, true);
+        let mut s = Smoother::new(mover, true);
         s.points = pts(&[
             (1.0, 1.0),
             (1.5, 1.0),
@@ -444,10 +463,10 @@ mod tests {
             (3.5, 1.0),
             (4.0, 1.0),
         ]);
-        assert_eq!(s.smooth(0, 6), 5);
+        assert_eq!(s.smooth(&g, 0, 6), 5);
         assert_eq!(s.points.len(), 2);
         // A zigzag is longer than its octile distance: it breaks the run and is collapsed where it is clear.
-        let mut s = Smoother::new(&g, mover, true);
+        let mut s = Smoother::new(mover, true);
         s.points = pts(&[
             (1.0, 1.0),
             (1.5, 1.5),
@@ -458,21 +477,20 @@ mod tests {
             (4.0, 1.0),
         ]);
         let before = s.points.clone();
-        s.smooth(0, 6);
+        s.smooth(&g, 0, 6);
         assert!(s.points.len() <= 4, "{:?}", s.points);
         assert!(length(&s.points) < length(&before));
         assert_eq!((s.points[0], *s.points.last().expect("end")), (before[0], before[6]));
         // Under three points: nothing.
-        let mut s = Smoother::new(&g, mover, true);
+        let mut s = Smoother::new(mover, true);
         s.points = pts(&[(1.0, 1.0), (1.5, 1.0)]);
-        assert_eq!(s.smooth(0, 1), 0);
+        assert_eq!(s.smooth(&g, 0, 1), 0);
     }
 
     #[test]
     fn the_corner_pass_drops_a_duplicate_and_a_collinear_point_and_cuts_a_corner_to_the_midpoints() {
         let g = open(40);
         let mut s = Smoother::new(
-            &g,
             Mover {
                 size: 1.0,
                 class: 0,
@@ -482,24 +500,24 @@ mod tests {
         );
         // A duplicate: the middle point is on the first.
         s.points = pts(&[(1.0, 1.0), (1.0, 1.0), (3.0, 1.0)]);
-        assert_eq!(s.corner_pass(0, 1, 2, CORNER), (0, true));
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
         assert_eq!(s.points.len(), 2);
         // Collinear with the ends within SMOOTH_SIZE (2 m): dropped; farther: kept.
         s.points = pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]);
-        assert_eq!(s.corner_pass(0, 1, 2, CORNER), (0, true));
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
         assert_eq!(s.points.len(), 2);
         s.points = pts(&[(1.0, 1.0), (2.5, 1.0), (4.0, 1.0)]);
-        assert_eq!(s.corner_pass(0, 1, 2, CORNER), (0, false));
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, false));
         assert_eq!(s.points.len(), 3);
         // A right-angle corner with 6 m edges, cut to the midpoints of its edges.
         s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
-        assert_eq!(s.corner_pass(0, 1, 2, CORNER), (2, true));
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (2, true));
         assert_eq!(s.points.len(), 4);
         assert!(euclid(s.points[1], Vec3::new(4.0, 1.0, 0.0)) < 1e-4);
         assert!(euclid(s.points[2], Vec3::new(7.0, 4.0, 0.0)) < 1e-4);
         // A corner with short edges (2 m, under 3): the ends themselves are tried, and the corner goes if clear.
         s.points = pts(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0)]);
-        assert_eq!(s.corner_pass(0, 1, 2, CORNER), (0, true));
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
         assert_eq!(s.points.len(), 2);
     }
 
@@ -509,7 +527,6 @@ mod tests {
         let mut g = open(40);
         g.set_kind(5, 11, 8);
         let mut s = Smoother::new(
-            &g,
             Mover {
                 size: 0.25,
                 class: 0,
@@ -518,8 +535,8 @@ mod tests {
             true,
         );
         s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
-        assert!(!s.walks(Vec3::new(4.0, 1.0, 0.0), Vec3::new(7.0, 4.0, 0.0)));
-        assert_eq!(s.corner_pass(0, 1, 2, CORNER), (1, true));
+        assert!(!s.walks(&g, Vec3::new(4.0, 1.0, 0.0), Vec3::new(7.0, 4.0, 0.0)));
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (1, true));
         assert_eq!(s.points.len(), 4);
         assert!(euclid(s.points[1], Vec3::new(6.5, 1.0, 0.0)) < 1e-3, "{:?}", s.points);
         assert!(euclid(s.points[2], Vec3::new(7.0, 1.5, 0.0)) < 1e-3, "{:?}", s.points);
@@ -529,7 +546,6 @@ mod tests {
     fn the_driver_runs_a_leg_on_an_even_slice_and_settles_a_done_path_to_its_ends() {
         let g = open(40);
         let mut s = Smoother::new(
-            &g,
             Mover {
                 size: 4.0,
                 class: 0,
@@ -538,14 +554,15 @@ mod tests {
             true,
         );
         s.leg(
+            &g,
             pts(&[(1.0, 1.0), (1.5, 1.5), (2.0, 1.0), (2.5, 1.5), (3.0, 1.0)]),
             Some(Vec3::new(3.5, 1.0, 0.0)),
         );
         let mut slice = 0;
-        while !s.is_settled() {
+        while !s.is_settled_unfollowed() {
             slice += 1;
             assert!(slice < 100, "never settles: {:?}", s.points);
-            assert!(!s.step(slice, true));
+            assert!(!s.step(&g, slice, true, false));
         }
         // The zigzag is gone and what is left is on the line, goal last (a collinear point may stay, as no pass drops
         // one that is farther than the size from its neighbours).
@@ -559,7 +576,6 @@ mod tests {
     fn the_exact_goal_is_appended_after_the_legs_smoothing_and_the_driver_takes_it_in_afterwards() {
         let g = open(40);
         let mut s = Smoother::new(
-            &g,
             Mover {
                 size: 4.0,
                 class: 0,
@@ -569,6 +585,7 @@ mod tests {
         );
         // A leg ending off the line of its goal by a knee: the goal is not in the leg's own Smooth.
         s.leg(
+            &g,
             pts(&[(1.0, 1.0), (1.5, 1.0), (2.0, 1.0)]),
             Some(Vec3::new(2.0, 5.0, 0.0)),
         );
@@ -584,12 +601,12 @@ mod tests {
             "the goal is not yet in the range"
         );
         // done does not end the path: the window has not reached the goal.
-        assert!(!s.is_settled());
+        assert!(!s.is_settled_unfollowed());
         let mut slice = 0;
-        while !s.is_settled() {
+        while !s.is_settled_unfollowed() {
             slice += 1;
             assert!(slice < 100);
-            s.step(slice, true);
+            s.step(&g, slice, true, false);
         }
         // The window's Smooth took the goal in: the knee (2, 1) is cut where the straight walk is clear.
         assert_eq!(*s.points.last().expect("goal"), Vec3::new(2.0, 5.0, 0.0));
@@ -597,11 +614,46 @@ mod tests {
         assert!(length(&s.points) <= 4.0 + 1.0 + 1e-3);
     }
 
+    /// The passes of a done path work just ahead of its walker (W.44, the path's next waypoint, 0x00A4E1B0's head): the
+    /// path is not settled (`IsSmoothingDone` 0x00A4C4A0) while the walker stands at its start, and settles once the walker
+    /// is at its end.
+    #[test]
+    fn a_done_path_settles_only_as_its_walker_walks_it() {
+        let g = open(60);
+        let mut s = Smoother::new(
+            Mover {
+                size: 4.0,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
+        let mut list = Vec::new();
+        for i in 0..20 {
+            let x = 10.0 + 1.5 * i as f32;
+            list.push((x, 10.0));
+            list.push((x + 0.75, 12.0));
+        }
+        s.leg(&g, pts(&list), Some(Vec3::new(40.0, 11.0, 0.0)));
+        for slice in 1..200 {
+            s.follow(0);
+            s.step(&g, slice, true, false);
+        }
+        assert!(!s.is_settled(false), "a walker at the start holds the passes near it");
+        let mut slice = 200;
+        while !s.is_settled(false) {
+            slice += 1;
+            assert!(slice < 1000, "never settles: {:?}", s.points);
+            s.follow(s.points.len() - 1);
+            s.step(&g, slice, true, false);
+        }
+        assert_eq!(*s.points.last().expect("goal"), Vec3::new(40.0, 11.0, 0.0));
+    }
+
     #[test]
     fn a_long_done_path_is_settled_only_when_the_window_is_at_its_end_and_the_corner_pass_settled() {
         let g = open(60);
         let mut s = Smoother::new(
-            &g,
             Mover {
                 size: 4.0,
                 class: 0,
@@ -616,13 +668,13 @@ mod tests {
             list.push((x, 10.0));
             list.push((x + 0.75, 12.0));
         }
-        s.leg(pts(&list), Some(Vec3::new(40.0, 11.0, 0.0)));
+        s.leg(&g, pts(&list), Some(Vec3::new(40.0, 11.0, 0.0)));
         let mut slice = 0;
-        while !s.is_settled() {
+        while !s.is_settled_unfollowed() {
             assert!(s.tail < s.len() - 1 || !s.corner_settled());
             slice += 1;
             assert!(slice < 1000, "never settles: {:?}", s.points);
-            s.step(slice, true);
+            s.step(&g, slice, true, false);
         }
         // The window is at the end, the goal in it, and the corner pass settled as 0x00A4BA70 says.
         assert!(s.tail >= s.len() - 1 && s.corner_settled());

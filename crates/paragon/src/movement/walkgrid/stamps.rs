@@ -148,15 +148,19 @@ impl WalkGrid {
         self.creatures.placed.keys().copied()
     }
 
-    /// The grid with a creature's stamp lifted, for its own RequestPath (0x0073ED63 lifts the mover's before the search
-    /// and the end 0x0073EF7B puts it back): a copy, since the search reads the grid shared. None where it has no stamp
-    /// (the grid itself is then the search's).
-    pub fn lifted(&self, object: u32) -> Option<WalkGrid> {
-        self.creatures.placed.contains_key(&object).then(|| {
-            let mut grid = self.clone();
-            grid.lift_creature(object);
-            grid
-        })
+    /// Runs `f` over the grid with a creature's own stamp lifted in place, then puts the stamp back as it was: RequestPath's
+    /// `LiftObstacle` before its search (0x00A627D0 at 0x0073ED63) and `PlaceObstacle` after it whatever the answer
+    /// (0x006A3BC0 at 0x0073EF7B), and the away goal's the same about its candidates (0x007A553C, 0x007A596D, 0x007A59A3).
+    /// The stamp written again is the one lifted: where the call moved the creature (RequestPath's NearestFree start), the
+    /// host's stamp sync moves it after (`crate::movement::creature_stamps`), as the engine's SetPosition does.
+    pub fn with_lifted<T>(&mut self, object: u32, f: impl FnOnce(&WalkGrid) -> T) -> T {
+        let Some(stamp) = self.creatures.placed.get(&object).map(|p| p.stamp) else {
+            return f(self);
+        };
+        self.lift_creature(object);
+        let out = f(self);
+        self.place_creature(object, stamp);
+        out
     }
 }
 
@@ -321,9 +325,12 @@ mod tests {
         // The search goes round it.
         let route = g.find_route(a, b, human).expect("a route");
         assert!(route.points.len() > 2, "{:?}", route.points);
-        // The grid with its stamp lifted is free to walk through.
-        assert!(g.lifted(1).expect("lifted").direct(a, b, human));
-        assert!(g.lifted(2).is_none());
+        // Lifted in place for its own search, the grid is free to walk through; the stamp is back after, and a creature
+        // with no stamp lifts nothing.
+        let before = g.clone();
+        assert!(g.with_lifted(1, |lifted| lifted.direct(a, b, human)));
+        assert!(g.same_bytes(&before) && g.creature_stamp(1).is_some());
+        assert!(!g.with_lifted(2, |same| same.direct(a, b, human)));
     }
 
     /// #429, the Wilds wolves: a wolf whose start lies inside another standing creature's hard stamp and crowd ring (two
@@ -347,9 +354,13 @@ mod tests {
         g.place_creature(1, at(12.0, 8.3, 0.8));
         let (r, c) = g.cell_of(start);
         assert!(g.kind(r, c) >= 5, "the start cell is stamped");
-        let lifted = g.lifted(1).expect("the mover's own stamp lifted");
-        for grid in [&g, &lifted] {
-            let route = grid.find_route(start, goal, wolf).expect("a route");
+        for lift in [false, true] {
+            let route = if lift {
+                g.with_lifted(1, |lifted| lifted.find_route(start, goal, wolf))
+            } else {
+                g.find_route(start, goal, wolf)
+            }
+            .expect("a route");
             assert!(route.barred.is_none());
             let end = route.points.last().unwrap().truncate();
             assert!(
@@ -380,18 +391,18 @@ mod tests {
         let (start, goal) = (Vec2::new(12.0, 8.3), Vec2::new(29.1, 18.4));
         g.place_creature(2, at(12.1, 8.2, 0.8));
         g.place_creature(1, at(12.0, 8.3, 1.2));
-        let lifted = g.lifted(1).expect("the mover's own stamp lifted");
-        let route = lifted.find_route(start, goal, bear).expect("a route");
+        let (route, direct) = g.with_lifted(1, |lifted| {
+            (
+                lifted.find_route(start, goal, bear).expect("a route"),
+                lifted.direct(start, goal, bear),
+            )
+        });
         let end = route.points.last().unwrap().truncate();
         assert!(
             end.distance(goal) < 0.6,
             "the whole route reaches the goal, ended at {end}"
         );
-        assert!(
-            route.points.len() > 2 || lifted.direct(start, goal, bear),
-            "{:?}",
-            route.points
-        );
+        assert!(route.points.len() > 2 || direct, "{:?}", route.points);
     }
 
     #[test]

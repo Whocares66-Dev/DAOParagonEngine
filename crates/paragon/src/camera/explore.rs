@@ -393,6 +393,7 @@ pub(crate) fn place(
         .step_ease(live.into(), dt)
         .unwrap_or([live.x + game.pan[0], live.y + game.pan[1], focus_z]);
     game.focus = Some(focus);
+    crate::camera::publish_focus(game.focus);
     game.target_was = Some([live.x, live.y]);
     let focus = Vec3::from(focus);
     // The explore update's last step before the rig's: a blocked tactical view lets go (`ReleaseBlockedTactical` 0x0076FBC0).

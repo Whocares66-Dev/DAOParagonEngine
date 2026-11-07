@@ -34,6 +34,23 @@ use paragon_core::camera::{Camera as CameraState, RESET_PITCH};
 #[derive(Resource, Deref, DerefMut)]
 pub struct GameCamera(CameraState);
 
+/// The camera rig's focus as the explore update last set it ([`GameCamera`]'s `focus`), for the path search's far-goal byte
+/// (`GameModes::DistanceToFocus2D` 0x007C4A10 reads the game modes' rig, `[[0x00C327EC]+0x114]+0x60`, slot 12, from anywhere):
+/// none before the explore camera has run.
+static FOCUS: std::sync::RwLock<Option<[f32; 3]>> = std::sync::RwLock::new(None);
+
+/// The camera rig's focus ([`FOCUS`]).
+pub fn focus() -> Option<[f32; 3]> {
+    FOCUS.read().ok().and_then(|f| *f)
+}
+
+/// Sets the focus [`focus`] answers.
+pub(crate) fn publish_focus(focus: Option<[f32; 3]>) {
+    if let Ok(mut f) = FOCUS.write() {
+        *f = focus;
+    }
+}
+
 impl Default for GameCamera {
     fn default() -> Self {
         Self(CameraState {

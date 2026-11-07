@@ -28,7 +28,7 @@ pub(super) struct Cx<'a> {
     pub(super) z: f32,
     pub(super) world: &'a mut paragon_core::World,
     pub(super) install: &'a daolib_sys::Index,
-    pub(super) grid: Option<&'a crate::movement::walk::Grid>,
+    pub(super) grid: Option<&'a mut crate::movement::walk::Grid>,
     pub(super) walker: &'a mut crate::world::level::Walker,
     /// The creature's blocked state (`[creature+0xA40]`'s +0), the move update's creature-in-the-way reaction's.
     pub(super) blocked: &'a mut paragon_core::in_way::Blocked,
@@ -136,7 +136,7 @@ pub(super) enum Walk {
 /// the goal has moved ([`paragon_core::approach::goal_moved`]), the walk is over or a search is under way, and the standing
 /// counter (-4). `flag` is the sub-action's flag 1 ([`super::performer::run_flag`]'s account), deciding run or walk where the
 /// walk starts (#277; the walker's state is kept while it walks, inferred: 0x00A630E0's flags +0x75/+0x76 read as "moving").
-pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, flag: bool) -> Walk {
+pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bool) -> Walk {
     if approach.timed_out() {
         return Walk::Ended(TIMEOUT);
     }
@@ -160,7 +160,7 @@ pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, flag: bool) 
     if chosen
         && cx.look_ahead
         && approach.goal.is_some()
-        && let Some(grid) = cx.grid
+        && let Some(grid) = cx.grid.as_deref()
     {
         let mover = mover_of(cx.install, cx.world, cx.object);
         let mut path: Vec<[f32; 3]> = cx.walker.path.iter().map(|p| p.to_array()).collect();
@@ -223,22 +223,57 @@ pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, flag: bool) 
             Some((g, c)) if !block.settles => (Vec2::from_array(g), c + 1),
             _ => (goal, 1),
         };
-        let answer = cx.grid.map_or(PathAnswer::NoPath, |g| {
-            request_path(cx.world, cx.install, g, cx.object, cx.here, goal)
-        });
-        if !answer.due(calls) {
-            approach.search = Some((goal.to_array(), calls));
-            // The answer 4 on the fresh call makes the held waypoint the path (`FinishDirectPath` 0x00A62C30, 0x007A9450):
-            // the walker goes on to it, and no farther, until the new path comes; a later call leaves the walker alone.
-            if let Some(held) = held {
-                cx.walker.path = vec![held, held];
-                cx.walker.next = 1;
+        // A path this search has already given grows by this call (the answers 2 and 3 keep flag 4 set, 0x007A9130);
+        // a fresh search's first path is a walk begun.
+        let growing = approach.growing && !block.settles;
+        let answer = match cx.grid.as_deref_mut() {
+            Some(g) => {
+                let (next, level) = (cx.walker.next, cx.walker.model_lod);
+                request_path(
+                    cx.world,
+                    cx.install,
+                    g,
+                    &mut cx.walker.search,
+                    cx.object,
+                    next,
+                    level,
+                    cx.here,
+                    goal,
+                )
             }
-            return Walk::Going(None);
-        }
+            None => PathAnswer::NoPath,
+        };
         approach.search = None;
+        approach.growing = false;
         match answer {
-            PathAnswer::Path { points: path, .. } if path.len() >= 2 => {
+            PathAnswer::Searching => {
+                approach.search = Some((goal.to_array(), calls));
+                // A 4 after a path was given (a long route's rest planned, `ReplanLongRoute` 0x00A4DDA0) leaves it growing.
+                approach.growing = growing;
+                // The answer 4 on the fresh call makes the held waypoint the path (`FinishDirectPath` 0x00A62C30, 0x007A9450):
+                // the walker goes on to it, and no farther, until the new path comes; a later call leaves the walker alone.
+                if let Some(held) = held {
+                    cx.walker.path = vec![held, held];
+                    cx.walker.next = 1;
+                }
+                return Walk::Going(None);
+            }
+            PathAnswer::Path { points: path, done } if growing => {
+                // The path as this call leaves it, walked on from where the walker is.
+                if !done {
+                    approach.search = Some((goal.to_array(), calls));
+                    approach.growing = true;
+                }
+                if path.len() > 1 {
+                    cx.walker.next = super::route::next_along(&path, cx.here.extend(cx.z));
+                    cx.walker.path = path;
+                }
+            }
+            PathAnswer::Path { points: path, done } if path.len() > 1 => {
+                if !done {
+                    approach.search = Some((goal.to_array(), calls));
+                    approach.growing = true;
+                }
                 if walked {
                     cx.walker.running = runs(flag, fighting(cx.world, cx.object), &path);
                 }
@@ -252,6 +287,9 @@ pub(super) fn walk(approach: &mut Approach, cx: Cx<'_>, goal: Vec2, flag: bool) 
                 cx.walker.path = path;
                 cx.walker.next = 1;
             }
+            // A search found before (a walk walked out, asked again with no new goal): the 1 at RequestPath's head, the
+            // path it gave standing (0x0073EAFD).
+            PathAnswer::Found => {}
             _ => return Walk::Ended(cx.world.no_path_status(cx.object)),
         }
     }

@@ -350,7 +350,7 @@ struct Abilities<'a> {
     now: f32,
     /// The frame's milliseconds, the creature's own (`Time`).
     ms: f32,
-    grid: Option<&'a crate::movement::walk::Grid>,
+    grid: Option<&'a mut crate::movement::walk::Grid>,
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
     cache: &'a mut ScriptCache,
@@ -876,7 +876,7 @@ impl Abilities<'_> {
                 self.install,
                 self.cache,
                 self.talks,
-                self.grid,
+                self.grid.as_deref(),
                 object,
                 target,
             );
@@ -916,7 +916,7 @@ impl Abilities<'_> {
                     self.install,
                     self.cache,
                     self.talks,
-                    self.grid,
+                    self.grid.as_deref(),
                     object,
                     here.truncate(),
                     there,
@@ -952,7 +952,7 @@ impl Abilities<'_> {
                 z: here.z,
                 world: &mut self.world.0,
                 install: self.install,
-                grid: self.grid,
+                grid: self.grid.as_deref_mut(),
                 walker: &mut *body.walker,
                 blocked: body.performer.as_deref_mut().map_or(&mut unblocked, |p| &mut p.blocked),
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
@@ -1511,7 +1511,7 @@ fn destination(world: &World, target: u32, point: Vec3, seen: Vec3) -> Vec3 {
 pub(super) fn use_abilities(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,
-    grid: Option<Res<crate::movement::walk::Grid>>,
+    mut grid: Option<ResMut<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
@@ -1558,7 +1558,8 @@ pub(super) fn use_abilities(
         ground: ground.as_deref(),
         now,
         ms: time.delta_secs() * 1000.0,
-        grid: grid.as_deref(),
+        // An approach's RequestPath lifts and puts back its mover's stamp in place, unannounced (`route::request_path`).
+        grid: grid.as_mut().map(|g| g.bypass_change_detection()),
         world: &mut world,
         install: &install.0,
         cache: &mut cache,
@@ -1575,8 +1576,9 @@ pub(super) fn use_abilities(
     paragon_core::fly_projectiles(&mut abilities.world.0, Some(&data), &mut |a, b, m| {
         ground.and_then(|g| g.arrow_ray(a, b, m))
     });
-    let grid = abilities.grid;
-    abilities.with(|f| ring_walls_refresh(grid, f));
+    let grid = abilities.grid.take();
+    abilities.with(|f| ring_walls_refresh(grid.as_deref(), f));
+    abilities.grid = grid;
     // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
     for (entity, mut p, mut at, drawn_as_model) in &mut projectiles {
         if let Some(health) = p.struck {
