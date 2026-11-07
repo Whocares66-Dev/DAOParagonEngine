@@ -1674,6 +1674,11 @@ def roots_of(nodes, k, seen=None):
     return set().union(*(roots_of(nodes, v["parent"], seen) for v in via if v["parent"] in nodes))
 
 
+# A field whose name says it holds a collection (the readers name fields from the exe's use of them).
+CONTAINER = re.compile(r"(?i)list|vector|array|\bmap\b|\bset\b|queue|table|pool|begin|_end\b|\bend\b|count|size|capacity|"
+                       r"entries|items|slots")
+
+
 def cmd_spec(a):
     """One markdown per audited function: the porter's brief, from the reading itself."""
     state = load(a.run)
@@ -1721,6 +1726,14 @@ def cmd_spec(a):
               for b in ans["branches"]]
         o += ["", "## Fields", "", "| object | offset | name | access |", "|---|---|---|---|"]
         o += ["| %s | %s | %s | %s |" % (f["object"], f["offset"], f["name"], f["access"]) for f in ans["fields"]]
+        held = [f for f in ans["fields"] if CONTAINER.search(f["name"])]
+        if held:
+            o += ["", "## Containers (answer each in the port)", "",
+                  "For each: is its order, its duplicates or its growth observable to the game's mechanics, visuals, scripts, saves or "
+                  "data (its API: what a mod could rely on)? "
+                  "If so, port it exactly. If not, use the Rust structure that fits, and say in the code why the change cannot "
+                  "be seen. Never keep the exe's container only because the exe has it.", ""]
+            o += ["- %s %s %s (%s)" % (f["object"], f["offset"], f["name"], f["access"]) for f in held]
         o += ["", "## Callees", "", "| callee | script's decision | reached when | what it does here |", "|---|---|---|---|"]
         names = {c["address"]: c["name"] for c in facts["callees"]}
         node_note = lambda c: ("; **%s in this run**" % nodes[hexaddr(c)]["status"].upper()  # noqa: E731
@@ -1742,6 +1755,13 @@ def cmd_spec(a):
         o += ["", "## Differences to port", ""]
         o += ["- **%s** at %s: %s. Observable: %s. Vanilla: %s. Paragon: %s. Fix: %s." % (i, d["vanilla_address"], d["what"],
               d["observable"], d["vanilla"], d["paragon"], d["fix"]) for i, d in diff_ids(k, ans)] or ["(none)"]
+        if ans["differences"]:
+            o += ["", "## Contracts (each one a test through the public API, in crates/<crate>/tests/)", "",
+                  "Each difference's observable is a contract of the game (its mechanics, visuals, scripts, saves or data). "
+                  "Pin each with an integration test that uses only the public API (core's pub functions and World, script "
+                  "commands, a save round trip, a data read), named for this function and citing the instruction; "
+                  "`verify` checks it.", ""]
+            o += ["- %s %s: %s" % (i, d["vanilla_address"], d["observable"]) for i, d in diff_ids(k, ans)]
         if ans["inferred"]:
             o += ["", "## Inferred", ""] + ["- %s [%s] (tried: %s)" % (i["what"], i["address"], i["tried"]) for i in ans["inferred"]]
         for r in sorted(roots_of(nodes, k)):
@@ -1899,6 +1919,8 @@ def cmd_verify(a):
         if is_added:
             (added_tests if in_test else added).append(text)
     code, tests = "\n".join(added), "\n".join(added_tests)
+    is_contract = lambda f: re.search(r"(^|/)crates/[^/]+/tests/", f.replace(os.sep, "/")) is not None  # noqa: E731
+    contracts = "\n".join(text for f, n, is_added, text, _, _ in files(a.patch, all_ext=True) if is_added and is_contract(f))
     if a.tree:  # the tree's test code counts too: a branch may be tested by a test already there
         for root, _, fs in os.walk(os.path.join(a.tree, "crates")):
             for fn in fs:
@@ -1907,6 +1929,8 @@ def cmd_verify(a):
                     with open(p, encoding="utf-8", errors="replace") as fh:
                         text = fh.read()
                     i = text.find("#[cfg(test)]")
+                    if is_contract(os.path.relpath(p, a.tree)):
+                        contracts += "\n" + text
                     if "tests" in p.replace(os.sep, "/").split("/") or fn == "tests.rs":
                         tests += "\n" + text
                     elif i >= 0:
@@ -1924,7 +1948,10 @@ def cmd_verify(a):
             continue
         for i, d in diff_ids(k, v["answer"]):
             m = re.search(r"^.*%s\b\s*[:\-]\s*(\S.{9,})$" % re.escape(i), note, re.M)
-            if cites(code, d["vanilla_address"]):
+            if cites(code, d["vanilla_address"]) and not cites(contracts, d["vanilla_address"]) and not a.no_tests:
+                st = "OK, NO CONTRACT TEST (crates/<crate>/tests/ citing it)"
+                bad += 1
+            elif cites(code, d["vanilla_address"]):
                 st = "OK"
             elif m:
                 st = "LEFT"
@@ -1941,7 +1968,7 @@ def cmd_verify(a):
                 untested.append("%s %s: %d of %d branches untested: %s" % (k, v.get("name"), len(miss), len(v["answer"]["branches"]),
                                                                           ", ".join(miss)))
     print("\n".join(rows))
-    print("%d differences, %d not cited on an added line nor left in the note" % (len(rows), bad))
+    print("%d differences, %d failing: not cited on an added line nor left in the note, or with no contract test" % (len(rows), bad))
     if untested:
         print("Branches no test cites by address (the spec's branch table is the test list):")
         print("\n".join("- " + u for u in untested))
