@@ -32,6 +32,7 @@ import argparse
 import concurrent.futures
 import copy
 import csv
+import hashlib
 import io
 import json
 import os
@@ -412,16 +413,19 @@ def build_prompt(addr, facts, info, retry_text):
         decompile=cut(facts["decompile"]), disassembly=cut(facts["disassembly"]), retry=retry_text)
 
 
-def ask(prompt, snap, model, max_turns, addr=None):
+EXE_TOOLS = ["mcp__ghidra-dao__get_code", "mcp__ghidra-dao__get_task_status", "mcp__ghidra-dao__xrefs",
+             "mcp__ghidra-dao__get_data_at", "mcp__ghidra-dao__get_function_signature",
+             "mcp__ghidra-dao__search_functions_by_name", "Read", "Grep", "Glob"]
+
+
+def ask(prompt, snap, model, max_turns, addr=None, schema=None, tools=None):
     system, prompt = prompt
+    tools = EXE_TOOLS + ["Bash(python " + ADDRLIB.replace("\\", "/") + ":*)"] if tools is None else tools
     cmd = ["claude", "-p", "--output-format", "json", "--model", model, "--max-turns", str(max_turns),
            "--append-system-prompt", system,
-           "--json-schema", open(SCHEMA, encoding="utf-8").read(),
+           "--json-schema", schema or open(SCHEMA, encoding="utf-8").read(),
            "--mcp-config", MCP, "--strict-mcp-config",
-           "--allowedTools", "mcp__ghidra-dao__get_code", "mcp__ghidra-dao__get_task_status",
-           "mcp__ghidra-dao__xrefs", "mcp__ghidra-dao__get_data_at", "mcp__ghidra-dao__get_function_signature",
-           "mcp__ghidra-dao__search_functions_by_name", "Read", "Grep", "Glob",
-           "Bash(python " + ADDRLIB.replace("\\", "/") + ":*)",
+           "--allowedTools", *tools,
            "--add-dir", snap, DAOLIB_DEV]
     home = os.path.join(CACHE, "agent-cwd")  # empty: no project instructions, memory or git status in the prompt
     os.makedirs(home, exist_ok=True)
@@ -663,52 +667,208 @@ def double_reasons(facts, first, nodes, addr, critical, opus_over):
     return why
 
 
-def answers_path(state, addr):
-    d = os.path.join(CACHE, "answers", "%s-%s" % (state["commit"][:12], (state.get("daolib_commit") or "none")[:12]))
+EXE_KEYS = ("summary", "branches", "fields", "callees", "indirect_calls", "inferred")
+CMP_KEYS = ("paragon", "verdict", "daolib_handoff", "shader_handoff", "differences")
+
+
+def half_path(kind, addr):
+    d = os.path.join(CACHE, kind)
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, addr + ".json")
 
 
-def changed_between(repo, old, new, paths):
-    """The paths (relative to repo) that differ between two commits; None when a commit is unknown (then nothing is
-    trusted)."""
-    if not paths:
-        return []
-    try:
-        out = subprocess.run(["git", "-C", repo, "diff", "--name-only", old, new, "--", *sorted(paths)], check=True,
-                             capture_output=True, text=True).stdout
-    except (subprocess.CalledProcessError, OSError):
+def write_json(path, value):
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(value, f, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def get_exe(addr):
+    """The stored exe reading of a function, or None."""
+    p = half_path("exe", addr)
+    if not os.path.isfile(p):
         return None
-    return [x for x in out.splitlines() if x]
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
 
 
-def carry_answer(state, addr, hits):
-    """An earlier commit's answer for this function, copied to this commit's cache when every file it rests on is the same
-    in both: the files its answer cites, and the files that cite the function now. The newest such answer is taken;
-    the copy names where it came from. Returns the path copied to, or None."""
-    here = answers_path(state, addr)
-    root = os.path.join(CACHE, "answers")
-    dirs = sorted((d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, addr + ".json"))
-                   and os.path.join(root, d) != os.path.dirname(here)),
-                  key=lambda d: -os.path.getmtime(os.path.join(root, d, addr + ".json")))
+def put_exe(addr, answer, readings, targets, unresolved, why, source):
+    """Store the exe half; a reading of more readers replaces one of fewer, never the reverse."""
+    old = get_exe(addr)
+    if old and old["readings"] > readings:
+        return
+    write_json(half_path("exe", addr), {"address": addr, "name": answer.get("name"), "exe": {k: answer.get(k) for k in EXE_KEYS},
+                                        "readings": readings, "targets": targets, "unresolved": unresolved,
+                                        "double_read": why, "source": source})
+
+
+def file_hashes(snap, paths):
+    """path -> sha1 of its content in the snapshot (None when it is not there)."""
+    out = {}
+    for p in sorted(paths):
+        f = os.path.join(snap, p.replace("/", os.sep))
+        out[p] = hashlib.sha1(open(f, "rb").read()).hexdigest() if os.path.isfile(f) else None
+    return out
+
+
+def rests_on(answer, hits):
+    """The files a comparison rests on: those its answer cites, and those that cite the function now."""
+    cited = {p["file"] for p in answer.get("paragon") or []}
+    core = ((answer.get("daolib_handoff") or {}).get("core") or "").rsplit(":", 1)[0]
+    return cited | {h.split(":", 1)[0] for h in hits} | ({core} if core.startswith("daolib/") else set())
+
+
+def get_cmp(addr, snap, hits):
+    """The newest stored comparison whose files are all unchanged in this snapshot, with every file that cites the
+    function now among them; else None."""
+    p = half_path("cmp", addr)
+    if not os.path.isfile(p):
+        return None
+    with open(p, encoding="utf-8") as f:
+        recs = json.load(f)
     now = {h.split(":", 1)[0] for h in hits}
-    for d in dirs:
-        old_p, old_d = d.split("-", 1)
-        with open(os.path.join(root, d, addr + ".json"), encoding="utf-8") as f:
-            hit = json.load(f)
-        cited = {p["file"] for a in hit.get("readings_answers") or [hit["answer"]] for p in a.get("paragon") or []} | now
-        mine = {c for c in cited if not c.startswith("daolib/")}
-        lib = {c[len("daolib/"):] for c in cited if c.startswith("daolib/")}
-        a = changed_between(REPO, old_p, state["commit"], mine)
-        b = changed_between(DAOLIB, old_d, state.get("daolib_commit") or old_d, lib) if lib else []
-        if a is None or b is None or a or b:
-            continue
-        hit["carried_from"] = "%s (no cited or citing file changed: %d Paragon, %d DAOLib)" % (d, len(mine), len(lib))
-        with open(here + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(hit, f, indent=1)
-        os.replace(here + ".tmp", here)
-        return here
+    for r in reversed(recs):
+        if now <= set(r["files"]) and file_hashes(snap, r["files"]) == r["files"]:
+            return r
     return None
+
+
+def put_cmp(addr, snap, answer, hits, source):
+    p = half_path("cmp", addr)
+    recs = json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else []
+    files = file_hashes(snap, rests_on(answer, hits))
+    recs = [r for r in recs if r["files"] != files] + [{"files": files, "cmp": {k: answer.get(k) for k in CMP_KEYS},
+                                                         "source": source}]
+    write_json(p, recs[-20:])
+
+
+def compose(ex, cmp, addr):
+    return dict(ex["exe"], address=addr, name=ex.get("name"), **cmp)
+
+
+CMP_SYSTEM = """You compare ONE function of Dragon Age: Origins' exe (DAOrigins.exe, GOG 1.05), already read, against
+Paragon, its Rust port. The function's exe reading in the message was settled by independent readers and checked
+against the instructions: take it as the exe's behaviour, and do not read the exe again (you have no Ghidra tools).
+
+1. Find where Paragon (crates/core is the rules, crates/paragon/src the app, native/ the shim) or DAOLib's core
+   (daolib/src/dao/core, which Paragon calls through the shim) does this function's work, in the snapshot at {snap}.
+   Cite code lines (.rs, .cpp, .h), not comments. The script's grep and the lines around each hit are in the message.
+2. Verdict, judged by what a player or a state diff of the two games would see:
+   - equivalent: every observable the same; the structure may differ (an idiomatic port is expected to);
+   - different: a condition, value, order of effects or timing that would be seen differs;
+   - missing: Paragon does not do it;  not-needed: nothing observable depends on it;
+   - daolib: the work belongs in DAOLib core; give core's file:line, or what core lacks, in daolib_handoff;
+   - shader: the work is a draw call whose shader decides it; name the family and pass in shader_handoff.
+3. A difference names its observable and the instruction of this function it rests on (vanilla_address, one of the
+   branch or call sites in the reading). A structural difference with no observable is not a difference.
+
+Answer with the JSON object only."""
+
+CMP_PROMPT = """Function: {addr} {name}.
+
+Its settled exe reading:
+{exe}
+
+The snapshot's lines citing this function:
+{candidates}
+
+The snapshot's code around each citation:
+{around}
+{retry}"""
+
+
+def cmp_schema():
+    full = json.load(open(SCHEMA, encoding="utf-8"))
+    keep = ("address",) + CMP_KEYS
+    return json.dumps(dict(full, properties={k: v for k, v in full["properties"].items() if k in keep},
+                           required=[k for k in full["required"] if k in keep]))
+
+
+def fill_literals(ex, facts):
+    """Branches stored before the schema asked for literals get the operands of the instruction feeding their jump."""
+    dl = rules.parse_dis(facts.get("disassembly"))
+    for b in ex["exe"].get("branches") or []:
+        if not b.get("literals") and b.get("operator") != "switch" and is_addr(b.get("address", "")):
+            i = rules.flag_setter(dl, int(b["address"], 16))
+            if i is not None:
+                b["literals"] = rules.split_ins(dl[i][1])[1]
+    return ex
+
+
+NEUTRAL_CMP = {"paragon": [], "verdict": "missing", "daolib_handoff": {"core": "", "lacks": ""},
+               "shader_handoff": {"family": "", "pass": ""}, "differences": []}
+
+
+def recheck(addr, facts, ex, info, opts):
+    """The comparison half again, by one reader given the settled exe reading: asked, checked as a whole answer (the exe
+    half included, so every rule applies) and sent back until it is complete or the retries are spent."""
+    retry, cost, errors, answer = "", 0.0, [], None
+    ex = fill_literals(ex, facts)
+    stale = check(addr, facts, compose(ex, dict(NEUTRAL_CMP), addr), info, set())[0]  # the exe half's own, not this reader's
+    attempt = 0
+    for attempt in range(opts["retries"] + 1):
+        msg = CMP_PROMPT.format(addr=addr, name=facts["name"], exe=json.dumps(ex["exe"], indent=1)[:60000],
+                                candidates="\n".join(info["candidates"]) or "(no line cites it)",
+                                around=around(info["snap"], info["candidates"]), retry=retry)
+        try:
+            got, c = ask((CMP_SYSTEM.format(snap=info["snap"]), msg), info["snap"], opts["model"], opts["max_turns"], addr,
+                         schema=cmp_schema(), tools=["Read", "Grep", "Glob"])
+            cost += c
+            answer = compose(ex, {k: got.get(k) for k in CMP_KEYS}, addr)
+            errors = [e for e in check(addr, facts, answer, info, set())[0] if e not in stale]
+        except Exception as e:  # a crash is an error to retry, not a pass
+            errors = ["The run failed: %s" % e]
+        if not errors:
+            break
+        retry = ("\nYOUR PREVIOUS ANSWER WAS INCOMPLETE. Fix all of these and answer again:\n- " + "\n- ".join(errors)
+                 + "\n\nYour previous answer:\n" + json.dumps({k: (answer or {}).get(k) for k in CMP_KEYS}, indent=1)[:30000] + "\n")
+    return {"answer": answer, "errors": errors, "cost": cost, "attempts": attempt + 1, "exe_stale": stale}
+
+
+def cmd_migrate(a):
+    """Every answer read so far into the two halves: the per-commit answers caches (exe half by address, the most readers
+    winning; comparison with the file hashes at the commit it was read at, from git), so nothing read is paid again."""
+    if a.run:
+        state = load(a.run)
+        n = 0
+        for k, v in sorted(state["nodes"].items()):
+            rs = [r for r in v.get("readings") or [] if r]
+            if v["status"] == "done" and v.get("answer") and len(rs) >= 2:
+                put_exe(k, v["answer"], len(rs), v.get("targets") or {}, v.get("unresolved") or [], v.get("double_read") or [],
+                        "migrated from run " + os.path.basename(a.run.rstrip("\\/")))
+                facts = _cached("facts", k) or {}
+                put_cmp(k, state["snapshot"], v["answer"], candidates(state["snapshot"], k, facts.get("name") or v.get("name")),
+                        "migrated from run " + os.path.basename(a.run.rstrip("\\/")))
+                n += 1
+        return print("migrated %d settled answers of %s" % (n, a.run))
+    root = os.path.join(CACHE, "answers")
+    n_exe = n_cmp = 0
+    for d in sorted(os.listdir(root), key=lambda d: os.path.getmtime(os.path.join(root, d))):
+        commit, dl = d.split("-", 1)
+        for fn in sorted(os.listdir(os.path.join(root, d))):
+            if not fn.endswith(".json"):
+                continue
+            addr = fn[:-5]
+            hit = json.load(open(os.path.join(root, d, fn), encoding="utf-8"))
+            ans = hit["answer"]
+            put_exe(addr, ans, hit["readings"], hit.get("targets") or {}, hit.get("unresolved") or [], hit.get("double_read") or [],
+                    "migrated from answers/" + d)
+            n_exe += 1
+            files = {}
+            for path in rests_on(ans, []):
+                repo, rel, ref = (DAOLIB, path[len("daolib/"):], dl) if path.startswith("daolib/") else (REPO, path, commit)
+                try:
+                    blob = subprocess.run(["git", "-C", repo, "show", "%s:%s" % (ref, rel)], check=True, capture_output=True).stdout
+                    files[path] = hashlib.sha1(blob).hexdigest()
+                except (subprocess.CalledProcessError, OSError):
+                    files[path] = None
+            p = half_path("cmp", addr)
+            recs = json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else []
+            if not any(r["files"] == files for r in recs):
+                recs.append({"files": files, "cmp": {k: ans.get(k) for k in CMP_KEYS}, "source": "migrated from answers/" + d})
+                write_json(p, recs[-20:])
+                n_cmp += 1
+    print("migrated: %d exe readings stored (most readers kept), %d comparisons" % (n_exe, n_cmp))
 
 
 def reading(addr, facts, info, opts, start_text=""):
@@ -745,22 +905,32 @@ def work(run, addr, opts):
     sc = rules.scope(facts["name"], facts, node.get("subsystem") or (ledger(state["snapshot"]).get(addr) or {}).get("subsystem"), LIBRARY)
     if sc:
         return finish_scoped(run, addr, facts, sc)
-    cache = answers_path(state, addr)
-    if not os.path.isfile(cache) and not node.get("context"):
-        carry_answer(state, addr, candidates(snap, addr, facts["name"]))
-    if os.path.isfile(cache) and not node.get("context"):
-        with open(cache, encoding="utf-8") as f:
-            hit = json.load(f)
-        hit_why = hit.get("double_read")
+    ex = None if node.get("context") else get_exe(addr)
+    if ex:
+        why = ex.get("double_read") or []
         if mode == "auto":
-            hit_why = double_reasons(facts, hit["readings_answers"][0], state["nodes"], addr, critical, opts["opus_over"])
-            usable = hit["readings"] >= 2 or not hit_why
+            usable = ex["readings"] >= 2 or not double_reasons(facts, compose(ex, {k: None for k in CMP_KEYS}, addr),
+                                                               state["nodes"], addr, critical, opts["opus_over"])
         else:
-            usable = hit["readings"] >= n
-        if usable:
-            return finish(run, addr, status="done", name=facts["name"], answer=hit["answer"], readings=hit["readings_answers"],
-                          targets=hit["targets"], unresolved=hit["unresolved"], cached=True, facts=facts,
-                          double_read=hit_why if hit["readings"] >= 2 else [])
+            usable = ex["readings"] >= n
+        if not usable:
+            ex = None
+    if ex:
+        hits = candidates(snap, addr, facts["name"])
+        rec = get_cmp(addr, snap, hits)
+        if rec:
+            return finish(run, addr, status="done", name=facts["name"], answer=compose(ex, rec["cmp"], addr), readings=[],
+                          targets=ex["targets"], unresolved=ex["unresolved"], cached=True, facts=facts, double_read=why)
+        info = {"snap": snap, "readings": 1, "ledger": ledger(snap).get(addr), "via": node.get("via", []), "candidates": hits,
+                "context": None, "vtables": None, "model": opts["model"]}
+        r = recheck(addr, facts, ex, info, opts)
+        if r["errors"]:
+            return finish(run, addr, status="failed", name=facts["name"], error=r["errors"], cost=r["cost"],
+                          attempts=[r["attempts"]], recheck=True)
+        put_cmp(addr, snap, r["answer"], hits, "recheck at " + state["commit"][:10])
+        return finish(run, addr, status="done", name=facts["name"], answer=r["answer"], readings=[], targets=ex["targets"],
+                      unresolved=ex["unresolved"], cost=r["cost"], attempts=[r["attempts"]], facts=facts, double_read=why,
+                      recheck=True, exe_stale=r["exe_stale"], error=None)
     cls = facts["name"].rsplit("::", 1)[0] if "::" in facts["name"] else None
     info = {"snap": snap, "readings": n, "ledger": ledger(snap).get(addr), "via": node.get("via", []),
             "candidates": candidates(snap, addr, facts["name"]), "context": node.get("context"),
@@ -827,10 +997,8 @@ def work(run, addr, opts):
     targets = union_targets(rs[0]["derived"]["targets"], rs[-1]["derived"]["targets"])
     resolved = {s for s, t in targets.items() if t}
     unresolved = list({u["site"]: u for r in rs for u in r["derived"]["unresolved"] if u["site"] not in resolved}.values())
-    with open(cache + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"readings": n, "answer": answer, "readings_answers": [r["answer"] for r in rs], "targets": targets,
-                   "unresolved": unresolved, "double_read": why if n == 2 else []}, f)
-    os.replace(cache + ".tmp", cache)
+    put_exe(addr, answer, n, targets, unresolved, why if n == 2 else [], "read at " + state["commit"][:10])
+    put_cmp(addr, snap, answer, info["candidates"], "read at " + state["commit"][:10])
     return finish(run, addr, status="done", name=facts["name"], answer=answer, readings=[r["answer"] for r in rs],
                   targets=targets, unresolved=unresolved, cost=cost, attempts=attempts, reconcile=rec, model=info["model"],
                   retried=retried, facts=facts, settled=settled, double_read=why if n == 2 else [])
@@ -905,6 +1073,10 @@ def third(run, addr, opts):
     for X in (A, B):
         dis, sa, sc, notes = pair(X, C)
         if not dis:
+            settled = merge(sa, sc, facts)
+            put_exe(addr, settled, 3, node.get("targets") or {}, node.get("unresolved") or [], ["third reading"],
+                    "2 of 3 at " + state["commit"][:10])
+            put_cmp(addr, snap, settled, info["candidates"], "2 of 3 at " + state["commit"][:10])
             return finish(run, addr, status="done", name=facts["name"], answer=merge(sa, sc, facts), readings=[A, B, C],
                           targets={}, unresolved=[], third=True, settled=notes, cost=r["cost"], attempts=[r["attempts"]],
                           facts=facts, error=None)
@@ -1234,6 +1406,37 @@ def blocked_by(nodes):
     return out
 
 
+def cmd_prefetch(a):
+    """Fill the facts cache from the ledger (the working tree's dev/exe_ledger.csv): every function of a subsystem of
+    rank <= --rank (rules.rank: 0 rules, 1 engine), rules first; file-format readers, stop names and library plumbing
+    are skipped as rules.scope skips them. One Ghidra request at a time, so other users of the server are not held up;
+    stop it any time, a later one resumes where it stopped (the cache is per address)."""
+    rows = []
+    with open(os.path.join(REPO, "dev", "exe_ledger.csv"), encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if rules.rank(r["subsystem"]) <= a.rank and not name_prescope(r["name"]):
+                rows.append((rules.rank(r["subsystem"]), r["subsystem"], hexaddr(r["gog"]), r["name"]))
+    rows.sort()
+    todo = [r for r in rows if _cached("facts", r[2]) is None]
+    print("%d engine functions, %d cached, %d to fetch" % (len(rows), len(rows) - len(todo), len(todo)), flush=True)
+    t0, done, took = time.time(), 0, []
+    for rank, sub, addr, name in todo[:a.limit] if a.limit else todo:
+        t = time.time()
+        try:
+            exe().facts(addr)
+        except Exception as e:  # a function Ghidra cannot decompile is noted and passed; the agents' path asks again
+            print("%s %s: %s" % (addr, name, str(e)[:160]), flush=True)
+        dt = time.time() - t
+        took.append(dt)
+        median = sorted(took)[len(took) // 2]
+        # Yield to the server's other users: never more than half its time, and back off while it is busy.
+        time.sleep(a.backoff if len(took) > 10 and dt > 3 * median else dt * a.share)
+        done += 1
+        if done % 100 == 0:
+            print("%d of %d, %.1f s each" % (done, len(todo), (time.time() - t0) / done), flush=True)
+    print("done: %d fetched in %.0f s" % (done, time.time() - t0), flush=True)
+
+
 def cmd_usage(a):
     """usage.jsonl summarised: per call the turns, the input split into fresh, cache-written and cache-read, the output."""
     rows = []
@@ -1384,9 +1587,14 @@ def cmd_reconcile(a):
                     st["dissolved"][sc[1]] = st["dissolved"].get(sc[1], 0) + 1
                 continue
         rs = v.get("readings") or []
-        if len(rs) != 2 or None in rs:
+        pair = lambda x, y: rules.compare((x, {"targets": {}}), (y, {"targets": {}}), facts, line_source(state["snapshot"]))  # noqa: E731
+        if len(rs) == 3 and None not in rs and was == "failed":  # 2 of 3, as the third reading is taken
+            tries = [pair(rs[0], rs[2]), pair(rs[1], rs[2]), pair(rs[0], rs[1])]
+            dis, sa, sb, notes = next((t for t in tries if not t[0]), tries[-1])
+        elif len(rs) != 2 or None in rs:
             continue
-        dis, sa, sb, notes = rules.compare((rs[0], {"targets": {}}), (rs[1], {"targets": {}}), facts, line_source(state["snapshot"]))
+        else:
+            dis, sa, sb, notes = pair(rs[0], rs[1])
         keys = {point_key(d[0]) for d in dis}
         for o in old:
             c = o.split()[0]
@@ -1414,6 +1622,10 @@ def cmd_reconcile(a):
         v["answer"], v["status"] = answer, "done"
         v.pop("error", None)
         v.pop("reconcile_now", None)
+        v.pop("person_only", None)
+        put_exe(k, answer, len(rs), v.get("targets") or {}, v.get("unresolved") or [], v.get("double_read") or [],
+                "reconciled at " + state["commit"][:10])
+        put_cmp(k, state["snapshot"], answer, candidates(state["snapshot"], k, facts["name"]), "reconciled at " + state["commit"][:10])
         if was == "failed":
             st["recovered"].append(k)
             when = {hexaddr(c["address"]): c["reached_when"] for c in answer["callees"] if is_addr(c["address"])}
@@ -1535,9 +1747,10 @@ def cmd_spec(a):
         for r in sorted(roots_of(nodes, k)):
             if r in orders:
                 o += ["", orders[r].rstrip()]
-        # The code itself, from the facts: the porter works from it as the second reading, not from the summary alone.
-        o += ["", "## Decompile (Ghidra; the disassembly wins where they disagree)", "", "```c", facts["decompile"].rstrip(), "```",
-              "", "## Disassembly", "", "```", facts["disassembly"].rstrip(), "```"]
+        # The code itself is stored once, in the facts cache; the porter reads it there (decompile and disassembly; the
+        # disassembly wins where they disagree), not a copy pasted here.
+        o += ["", "## Code", "", "Decompile and disassembly of %s: %s (keys value.decompile, value.disassembly)." % (
+            k, os.path.join(CACHE, "facts", k + ".json"))]
         with open(os.path.join(d, "%s.md" % k), "w", encoding="utf-8") as f:
             f.write("\n".join(o) + "\n")
         n += 1
@@ -1868,6 +2081,12 @@ def main():
     da = sp.add_parser("diffaudit")
     da.add_argument("run")
     da.add_argument("audit", help="a hand audit's markdown: its difference tables cite exe addresses (0x00XXXXXX)")
+    sp.add_parser("migrate").add_argument("--run", help="a run folder: its settled answers, else every per-commit cache")
+    pf = sp.add_parser("prefetch")
+    pf.add_argument("--rank", type=int, default=1, help="0: rule subsystems only; 1: and the engine's (default)")
+    pf.add_argument("--limit", type=int)
+    pf.add_argument("--share", type=float, default=1.0, help="sleep this many times each fetch's own time after it (1: half the server)")
+    pf.add_argument("--backoff", type=float, default=30.0, help="seconds to wait when a fetch is 3x slower than the median")
     po = sp.add_parser("porter")
     po.add_argument("run")
     po.add_argument("handback", help="the porter's JSON: functions (address, verdict, branches, fields) and disputes")
@@ -1883,7 +2102,7 @@ def main():
     v.add_argument("--no-tests", action="store_true")
     a = ap.parse_args()
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
-     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter}[a.cmd](a)
+     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate}[a.cmd](a)
 
 
 if __name__ == "__main__":

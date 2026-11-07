@@ -138,6 +138,24 @@ CMPOP = {"eq": "==", "ne": "!=", "a": ">", "ae": ">=", "b": "<", "be": "<=", "g"
 INVERSE = {"eq": "ne", "ne": "eq", "a": "be", "be": "a", "ae": "b", "b": "ae", "g": "le", "le": "g", "ge": "l", "l": "ge"}
 
 
+def flag_setter(dis, addr):
+    """The index of the instruction that sets the flags the conditional jump at addr reads, within 8 before it and with
+    no call, return or jump between; None when there is none or a float compare sets them."""
+    idx = {a: i for i, (a, _) in enumerate(dis)}
+    i = idx.get(addr)
+    if i is None or (JMAP.get(split_ins(dis[i][1])[0]) is None and split_ins(dis[i][1])[0] not in ("JP", "JPE", "JNP", "JPO")):
+        return None
+    for j in range(i - 1, max(-1, i - 9), -1):
+        m, _ = split_ins(dis[j][1])
+        if m in FLOATS:
+            return None
+        if m in FLAG_SETTERS:
+            return j
+        if m == "CALL" or m == "RET" or m.startswith("J"):
+            return None
+    return None
+
+
 def branch_info(dis, addr):
     """What the instruction states about the jump at addr: the operators it can be read as when taken, those of its
     inverse, and the nonzero immediates of the CMP or TEST that sets its flags. None when the instruction cannot be
@@ -458,7 +476,14 @@ def compare(a, b, facts, source=None):
         xs, ys = set(ca[1]), set(cb[1])
         lx, ly = {lit_norm(o) for o in x.get("literals") or []}, {lit_norm(o) for o in y.get("literals") or []}
         if lx and ly:  # both readers' literals are checked against the instruction: the interpretations are read, not compared
-            if lx != ly:
+            fs = flag_setter(dl, int(k, 16))
+            flag = dl[fs][1] if fs is not None else None
+            have = {lit_norm(o) for o in split_ins(flag)[1]} if flag else set()
+            if lx != ly and have and lx <= have and ly <= have:
+                notes.append(("literals", "%s: %s and %s are both operands of %s: settled to it" % (k, sorted(lx), sorted(ly),
+                                                                                                    flag)))
+                x["literals"] = y["literals"] = list(split_ins(flag)[1])
+            elif lx != ly:
                 dis.append(("branch %s (literal operands)" % k, sorted(lx), sorted(ly)))
             elif not (xs <= ys or ys <= xs):
                 notes.append(("interpretation", "%s: operands read as %s and %s of the literals %s (to be read)"

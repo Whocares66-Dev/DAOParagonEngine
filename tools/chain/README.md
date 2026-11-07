@@ -28,7 +28,11 @@ Never for a function the script judges small and straight-line (at most 40 instr
 
 Using it bends the user's two-readings rule of 2026-10-31, so it needs the user's go-ahead; it exists on cost grounds: about $2 a function with two readings, about $0.55 with one, about $1.1 with auto, as the parity plan records.
 
-Facts are cached by address and answers by (address, Paragon commit, DAOLib commit), outside any run (`$CHAIN_CACHE`, else `%LOCALAPPDATA%\paragon-chain`), so a function shared by chains is read once per commit. State is in `<run>/state.json`: a stopped run resumes, its `running` nodes asked again.
+Everything is cached outside any run (`$CHAIN_CACHE`, else `%LOCALAPPDATA%\paragon-chain`), so nothing read is paid for twice:
+- `facts/<addr>.json`: the decompile, disassembly and call graph, fetched from Ghidra once per address. `prefetch` fills it in the background for the ledger's engine subsystems, rules first, yielding to the server's other users; specs point here instead of copying the code.
+- `exe/<addr>.json`: the exe half of a reading (summary, branches, fields, callees, indirect calls, inferences), stored by address alone once its readings are reconciled. The exe never changes, so it is never read again.
+- `cmp/<addr>.json`: the comparison half (Paragon's lines, verdict, hand-offs, differences), with the content hashes of the files it rests on: those it cites and those that cite the function. When one of them changes, a smaller one-reading call is given the settled exe half and the Paragon lines, reads no exe, and answers the comparison again.
+- `migrate [--run R]` moves older answers (per-commit caches, a run's settled nodes) into the halves; `usage` summarises each call's turns, tokens and cost. State is in `<run>/state.json`: a stopped run resumes, its `running` nodes asked again.
 
 ```
 python tools/chain/chain.py new    <run> <addr> [<addr>...] [--purpose port|triage] [--readings auto|1|2] [--critical <addr>,...] [--stop Rendering,...] [--paragon origin/master]
