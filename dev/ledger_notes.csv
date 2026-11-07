@@ -3036,6 +3036,7 @@ gog,decision,note
 0x00523bf0,replaced,"GUI::GUISystem::OpenScreen: OpenScreen (OpenMovie by the scene's filename, layer and flags) and PlayOutroByName: ui/gui.rs makes a movie's player when its screen opens, and plays the Outro of the loading and saving scenes (0x005119F0)."
 0x00523c70,replaced,"GUI::GUISystem::PlayOutroByName: OpenScreen (OpenMovie by the scene's filename, layer and flags) and PlayOutroByName: ui/gui.rs makes a movie's player when its screen opens, and plays the Outro of the loading and saving scenes (0x005119F0)."
 0x00523cf0,replaced,GUI::GUISystem::RegisterHandler_Message: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
+0x00523d50,not-needed,handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUISystem::RegisterHandler_SetCursorMessage)
 0x00523dd0,replaced,"GUI::GUISystem::Initialize: GUISystem::Initialize (the manager, the GUI token object, GUIManager), RegisterMessageHandlers and the 44 handler registrations: the 'GUI' root of the data tree (ui/tree.rs) and the match in ui/gui.rs dispatch."
 0x00523eb0,replaced,"GUI::GUISystem::RegisterMessageHandlers: GUISystem::Initialize (the manager, the GUI token object, GUIManager), RegisterMessageHandlers and the 44 handler registrations: the 'GUI' root of the data tree (ui/tree.rs) and the match in ui/gui.rs dispatch."
 0x00523ed0,replaced,"GUI::GUISystem::SceneIdByName: The scene map (AddScene, Scene by id, SceneIdByName): ui/scenes.rs's table and ui/tree.rs's Screen enum."
@@ -3070,12 +3071,15 @@ gog,decision,note
 0x00525300,not-needed,"GUI::RunClientScriptMessage::RunClientScriptMessage(const RunClientScriptMessage&): Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
 0x00525370,not-needed,"GUI::RunScriptMessage::RunScriptMessage: Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
 0x005253d0,not-needed,"GUI::RunScriptMessage::RunScriptMessage(const RunScriptMessage&): Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
+0x00525440,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::SetCursorMessage)"
+0x005254a0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::SetCursorMessage(const SetCursorMessage&))"
 0x00525510,replaced,"GUI::PrintToConsoleMessage::Create: The console and log messages' stream read and default message (PrintToConsole text, 2, 5.0; PrintToLog text, 13; PrintToLogWindow text, text, 1; the Run messages' text): the text messages' schemas in core's interface/panels/messages.rs. The exe has no handler for the five developer-console messages."
 0x00525590,replaced,"GUI::PrintToLogMessage::CreateDefault: The console and log messages' stream read and default message (PrintToConsole text, 2, 5.0; PrintToLog text, 13; PrintToLogWindow text, text, 1; the Run messages' text): the text messages' schemas in core's interface/panels/messages.rs. The exe has no handler for the five developer-console messages."
 0x00525600,replaced,"GUI::PrintToLogWindowMessage::CreateDefault: The console and log messages' stream read and default message (PrintToConsole text, 2, 5.0; PrintToLog text, 13; PrintToLogWindow text, text, 1; the Run messages' text): the text messages' schemas in core's interface/panels/messages.rs. The exe has no handler for the five developer-console messages."
 0x00525670,replaced,"GUI::RunConsoleCommandMessage::CreateDefault: The console and log messages' stream read and default message (PrintToConsole text, 2, 5.0; PrintToLog text, 13; PrintToLogWindow text, text, 1; the Run messages' text): the text messages' schemas in core's interface/panels/messages.rs. The exe has no handler for the five developer-console messages."
 0x005256e0,replaced,"GUI::RunClientScriptMessage::CreateDefault: The console and log messages' stream read and default message (PrintToConsole text, 2, 5.0; PrintToLog text, 13; PrintToLogWindow text, text, 1; the Run messages' text): the text messages' schemas in core's interface/panels/messages.rs. The exe has no handler for the five developer-console messages."
 0x00525750,replaced,"GUI::RunScriptMessage::CreateDefault: The console and log messages' stream read and default message (PrintToConsole text, 2, 5.0; PrintToLog text, 13; PrintToLogWindow text, text, 1; the Run messages' text): the text messages' schemas in core's interface/panels/messages.rs. The exe has no handler for the five developer-console messages."
+0x005257c0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::CreateDefault)"
 0x00525830,not-needed,"GUI::PrintToConsoleMessage::GetType: Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
 0x00525870,not-needed,"GUI::PrintToConsoleMessage::Clone: Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
 0x005258e0,not-needed,"GUI::PrintToConsoleMessage::InitType: Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
@@ -3095,6 +3099,9 @@ gog,decision,note
 0x00525d20,not-needed,"GUI::RunScriptMessage::GetType: Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
 0x00525d60,not-needed,"GUI::RunScriptMessage::Clone: Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
 0x00525dd0,not-needed,"GUI::RunScriptMessage::InitType: Message class plumbing (constructor, copy, GetType, InitType): the text messages are a schema (core's interface/panels/messages.rs)."
+0x00525e30,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::GetType)"
+0x00525e60,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::Clone)"
+0x00525ed0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::InitType)"
 0x00525ef0,replaced,"Messages::RegisterText<PrintToConsoleMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00525fb0,replaced,"Messages::RegisterText<PrintToLogMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00526070,replaced,"Messages::RegisterText<PrintToLogWindowMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
@@ -5992,6 +5999,8 @@ gog,decision,note
 0x00607d30,not-needed,SetSoundSetMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607da0,not-needed,"GUI::TestSoundSetMessage::CreateDefault: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00607e20,not-needed,PlaySoundSetEntryMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607ea0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::CreateDefault)"
+0x00607f10,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::CreateDefault)"
 0x00607f90,not-needed,"GUI::DialogBoxClosedMessage::CreateDefault: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00607ff0,not-needed,GUI::ForceInventoryRefreshMessage::CreateDefault: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00608050,not-needed,GUI::InvokeCallbackMessage::InvokeCallbackMessage: Constructor or copy constructor of a GUI class (the data it sets is in ui/tree.rs and ui/scenes.rs): construction plumbing.
@@ -6102,6 +6111,14 @@ gog,decision,note
 0x00609fa0,not-needed,"GUI::TestSoundSetMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x0060a010,not-needed,"GUI::TestSoundSetMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x0060a030,not-needed,"GUI::TestSoundSetMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x0060a0a0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::GetType)"
+0x0060a0d0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::Clone)"
+0x0060a140,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::InitType)"
+0x0060a160,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::GetName)"
+0x0060a1d0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::GetType)"
+0x0060a200,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::Clone)"
+0x0060a270,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::InitType)"
+0x0060a290,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::GetName)"
 0x0060a300,not-needed,RotatePaperdollLeftMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0060a370,not-needed,RotatePaperdollLeftMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0060a3e0,not-needed,RotatePaperdollRightMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -6192,6 +6209,11 @@ gog,decision,note
 0x0060dbb0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_SetSoundSetMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060dc60,not-needed,"DragonAgeGUISystem::RegisterHandler_TestSoundSetMessage: files a member-function handler in the message registry; Paragon dispatches the GUI's messages by a match (ui/gui.rs, GUI.TestSoundSet)."
 0x0060dcf0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ForceInventoryRefreshMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
+0x0060e690,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor'`adjustor{28}')
+0x0060e6a0,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor'`adjustor{32}')
+0x0060e6b0,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor'`adjustor{8}')
+0x0060e6c0,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::~DragData)
+0x0060e820,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor')
 0x0060e840,replaced,"GUI::HighlightInfo::HighlightInfo: The attributes this constructor names are read from the interface tree's written values (ui/tree.rs), PortraitTint from the portraits row (core interface/views.rs)"
 0x0060e990,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
 0x0060e9a0,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
@@ -6206,6 +6228,8 @@ gog,decision,note
 0x0060f790,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ToggleFullScreenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x0060f840,replaced,GUI::DragonAgeGUISystem::RegisterHandler_SelectNextCharacterMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060f8f0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_SelectPreviousCharacterMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
+0x0060f9a0,not-needed,handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::DragonAgeGUISystem::RegisterHandler_StartDraggingMessage)
+0x0060fa30,not-needed,handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::DragonAgeGUISystem::RegisterHandler_StopDraggingMessage)
 0x0060fc50,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0060fcc0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0060fcd0,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::HighlightInfo*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -8798,6 +8822,20 @@ gog,decision,note
 0x00716f90,not-needed,HideBookBackMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00717000,not-needed,HideBookBackMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00717020,not-needed,HideBookBackMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00717150,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::~GUIBookback)
+0x007171e0,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::`scalar deleting destructor'`adjustor{28}')
+0x007171f0,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::`scalar deleting destructor'`adjustor{32}')
+0x00717200,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::`scalar deleting destructor'`adjustor{8}')
+0x00717210,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::GetClassInfo)"
+0x00717240,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::GUIBookback(const GUIBookback&))"
+0x007172a0,not-needed,handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage)
+0x00717320,not-needed,handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUIBookback::RegisterHandler_ShowBookFrontMessage)
+0x007173a0,not-needed,handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUIBookback::RegisterHandler_HideBookFrontMessage)
+0x00717420,not-needed,handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUIBookback::RegisterHandler_HideBookBackMessage)
+0x007174a0,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::Clone)"
+0x00717510,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::`scalar deleting destructor')
+0x00717530,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::RegisterMessageHandlers)"
+0x00717560,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::RegisterClass)"
 0x007175b0,replaced,"Messages::RegisterText<ShowBookContentsMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00717670,replaced,"Messages::RegisterText<ShowBookFrontMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00717730,replaced,"Messages::RegisterText<HideBookFrontMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
@@ -9490,6 +9528,7 @@ gog,decision,note
 0x00731920,replaced,"HandleMessage_ForceInventoryRefreshMessage: refreshes a FilteredGroupedItemView after its source changed; Paragon makes each list from the world every frame (ui/gui.rs, panels/item_list.rs refresh)."
 0x00731960,replaced,"HandleMessage_PartyPlotItemsChangedMessage: refreshes a FilteredGroupedItemView after its source changed; Paragon makes each list from the world every frame (ui/gui.rs, panels/item_list.rs refresh)."
 0x007319a0,replaced,"HandleMessage_ContainerChangedMessage: refreshes a FilteredGroupedItemView after its source changed; Paragon makes each list from the world every frame (ui/gui.rs, panels/item_list.rs refresh)."
+0x007319e0,replaced,"the inventory follows the selected character: its item list is read from `Tree::selected_char` each time, so SetCreatureId and the refresh need no call; the portrait refresh it also starts waits for the hero-file reader (DAOLib #326) (GUI::GUIInventory::HandleMessage_SelectedGUICharacterChangedMessage)"
 0x00731db0,not-needed,GUI::GUIInventory::RegisterHandler_PartyBackpackChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x00731e30,not-needed,GUI::GUIInventory::RegisterHandler_PartyPlotItemsChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x00731eb0,not-needed,GUI::GUIInventory::RegisterHandler_ContainerChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
@@ -15049,43 +15088,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00523d50,not-needed,"handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUISystem::RegisterHandler_SetCursorMessage)"
-0x00525440,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::SetCursorMessage)"
-0x005254a0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::SetCursorMessage(const SetCursorMessage&))"
-0x005257c0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::CreateDefault)"
-0x00525e30,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::GetType)"
-0x00525e60,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::Clone)"
-0x00525ed0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::SetCursorMessage::InitType)"
-0x00607ea0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::CreateDefault)"
-0x00607f10,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::CreateDefault)"
-0x0060a0a0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::GetType)"
-0x0060a0d0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::Clone)"
-0x0060a140,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::InitType)"
-0x0060a160,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StartDraggingMessage::GetName)"
-0x0060a1d0,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::GetType)"
-0x0060a200,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::Clone)"
-0x0060a270,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::InitType)"
-0x0060a290,not-needed,"message class plumbing (constructor, copy, factory, RTTI, clone): Rust types and the name routing in ui/messages.rs stand for it (GUI::StopDraggingMessage::GetName)"
-0x0060e690,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor'`adjustor{28}')"
-0x0060e6a0,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor'`adjustor{32}')"
-0x0060e6b0,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor'`adjustor{8}')"
-0x0060e6c0,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::~DragData)"
-0x0060e820,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor')"
-0x0060f9a0,not-needed,"handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::DragonAgeGUISystem::RegisterHandler_StartDraggingMessage)"
-0x0060fa30,not-needed,"handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::DragonAgeGUISystem::RegisterHandler_StopDraggingMessage)"
-0x00717150,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::~GUIBookback)"
-0x007171e0,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::`scalar deleting destructor'`adjustor{28}')"
-0x007171f0,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::`scalar deleting destructor'`adjustor{32}')"
-0x00717200,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::`scalar deleting destructor'`adjustor{8}')"
-0x00717210,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::GetClassInfo)"
-0x00717240,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::GUIBookback(const GUIBookback&))"
-0x007172a0,not-needed,"handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage)"
-0x00717320,not-needed,"handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUIBookback::RegisterHandler_ShowBookFrontMessage)"
-0x007173a0,not-needed,"handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUIBookback::RegisterHandler_HideBookFrontMessage)"
-0x00717420,not-needed,"handler registration into the message registry: Paragon routes messages by name in ui/gui.rs `dispatch` (GUI::GUIBookback::RegisterHandler_HideBookBackMessage)"
-0x007174a0,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::Clone)"
-0x00717510,not-needed,"destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::GUIBookback::`scalar deleting destructor')"
-0x00717530,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::RegisterMessageHandlers)"
-0x00717560,not-needed,"scene class plumbing (RTTI, clone, copy, message-handler and class registration): the book's state is `BookBack` in core and the tree (GUI::GUIBookback::RegisterClass)"
-0x007319e0,replaced,"the inventory follows the selected character: its item list is read from `Tree::selected_char` each time, so SetCreatureId and the refresh need no call; the portrait refresh it also starts waits for the hero-file reader (DAOLib #326) (GUI::GUIInventory::HandleMessage_SelectedGUICharacterChangedMessage)"
-0x006c63f0,ported,"GameModeLoading::SetLoadKind: chooses the scene and begins the load state machine; it has no time or frame count. ui/loadscreen.rs SHOWN_LEAST, SHOWN_MOST and CALM_FRAMES are our own gates for the background pipeline compiles, with no exe counterpart."
