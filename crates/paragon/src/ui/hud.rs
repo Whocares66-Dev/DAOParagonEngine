@@ -105,7 +105,7 @@ impl Plugin for HudPlugin {
                 Update,
                 (
                     drop_stale_selection.before(pick).before(quickbar_keys),
-                    pick.before(crate::movement::walk::click_route),
+                    pick,
                     double_click.after(pick).after(crate::movement::follow::mark_controlled),
                     center_on_party,
                     quickbar_keys,

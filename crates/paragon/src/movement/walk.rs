@@ -43,9 +43,12 @@ impl Plugin for WalkPlugin {
                 (
                     toggle_overlay,
                     // The click's move order (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 -> `GameModeExplore::MoveTo`
-                    // 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) follows the HUD's pick (`hud::pick`, after the
-                    // interface's update, F5), so after the world pass.
-                    click_route.after(crate::frame::WorldPassSet),
+                    // 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) is sent in `DispatchInput` (0x00412EB0:
+                    // `Messages::Send` 0x004D20C0 calls the handler at once, the input mapper's own call), before `FrameUpdate`, so
+                    // the command it queues is stepped in this same frame's world pass and the movement controller moves the creature
+                    // in the next. The steering (`UpdatePlayerSteering`, `drive_leader`) gives its orders in the mode's update,
+                    // after the world pass.
+                    click_route.in_set(crate::frame::InputDispatchSet),
                     draw_route,
                     // The movement controller is the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's
                     // `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before `World_Update` (the events,
@@ -361,7 +364,6 @@ pub(crate) fn click_route(
         With<crate::movement::follow::Controlled>,
     >,
     mut world: ResMut<crate::scripting::ScriptWorld>,
-    taken: Res<crate::ui::hud::ClickTaken>,
     (install, mut cache, talks): (
         Option<Res<Install>>,
         ResMut<crate::scripting::ScriptCache>,
@@ -372,7 +374,6 @@ pub(crate) fn click_route(
     // The act button's release on no object (controls.rs): the ground walked to, the pick's point where the level has
     // a collision scene, else the walk grid's ground under the cursor.
     let Some(clicked) = ground_click.0 else { return };
-    let _ = &taken;
     let (hit, height) = match clicked {
         crate::input::controls::Clicked::At(at) => (at.truncate(), Some(at.z)),
         crate::input::controls::Clicked::Cursor(cursor) => {
@@ -1556,5 +1557,35 @@ mod physics_tests {
         assert!(ray_clear(None, &probe, [0.0, 0.0, 3.0]));
         let point_probe = paragon_core::SafeProbe { half: 0.0, ..probe };
         assert!(!ray_clear(None, &point_probe, [0.0; 3]));
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+    use bevy::ecs::schedule::Schedules;
+
+    /// The click's move order is sent in `DispatchInput` (0x00412EB0, `Messages::Send` 0x004D20C0 calling
+    /// `HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 at once), before the world pass: the command it queues is stepped
+    /// in the same frame's world pass and the controller moves the creature in the next, one frame, as the exe's. The order is
+    /// in the input dispatch set, before the world pass's.
+    #[test]
+    fn the_click_route_is_sent_in_the_input_dispatch_before_the_world_pass() {
+        let mut app = App::new();
+        app.add_plugins(crate::frame::FrameOrderPlugin).add_plugins(WalkPlugin);
+        let world = app.world_mut();
+        let mut schedules = world.remove_resource::<Schedules>().unwrap();
+        let update = schedules.get_mut(Update).unwrap();
+        update.initialize(world).unwrap();
+        let keys = update
+            .graph()
+            .systems_in_set(crate::frame::InputDispatchSet.intern())
+            .unwrap();
+        // The walk plugin's one system of the set is the click's; the schedule hides names without Bevy's debug feature.
+        assert_eq!(
+            keys.len(),
+            1,
+            "click_route is the walk plugin's system in the input dispatch set"
+        );
     }
 }

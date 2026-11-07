@@ -203,9 +203,7 @@ impl Plugin for GameCameraPlugin {
             )
             .add_systems(
                 Update,
-                crate::movement::steer::drive_leader
-                    .in_set(crate::frame::ModeUpdateSet)
-                    .before(crate::movement::walk::click_route),
+                crate::movement::steer::drive_leader.in_set(crate::frame::ModeUpdateSet),
             )
             .add_systems(
                 PostUpdate,
