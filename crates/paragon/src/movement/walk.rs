@@ -42,7 +42,10 @@ impl Plugin for WalkPlugin {
                 Update,
                 (
                     toggle_overlay,
-                    click_route,
+                    // The click's move order (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 -> `GameModeExplore::MoveTo`
+                    // 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) follows the HUD's pick (`hud::pick`, after the
+                    // interface's update, F5), so after the world pass.
+                    click_route.after(crate::frame::WorldPassSet),
                     draw_route,
                     // The movement controller is the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's
                     // `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before `World_Update` (the events,
@@ -52,18 +55,17 @@ impl Plugin for WalkPlugin {
                     // creatures after it (creature/root_motion.rs, `UpdateMovement`'s own). And before a line's cut starts
                     // (`follow_dialogue`): the mode's update, which binds the cut's actors and `HardStop`s them (0x007F2460),
                     // follows the creatures' updates.
-                    (
-                        crate::movement::command_end::apply_command_ends,
-                        set_transitions,
-                        set_offsets,
-                        set_locks,
-                        walk,
-                    )
+                    (crate::movement::command_end::apply_command_ends, walk)
                         .chain()
                         .before(crate::scripting::run_scripts)
                         .after(crate::creature::update_gate::UpdateGateSet)
                         .before(crate::conversation::cutscene::load)
-                        .before(crate::creature::root_motion::RootMotionSet),
+                        .before(crate::creature::root_motion::RootMotionSet)
+                        .in_set(crate::frame::WorldPassSet),
+                    // The movement controller's clip events (`OnAnimEvent` 0x00A6BFA0 cases 0x19 and 0x1A), delivered at V3b
+                    // (`DispatchAnimationEvents` 0x0069A600) before the controller (V3c) and before the AI of the frame: in
+                    // front of the whole world pass, where they once ran after the commands.
+                    (set_transitions, set_offsets, set_locks).in_set(crate::frame::ClipEventSet),
                     crate::movement::ground::placeable_shapes,
                     keep_current,
                 ),

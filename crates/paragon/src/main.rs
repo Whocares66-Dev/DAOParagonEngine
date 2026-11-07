@@ -12,6 +12,7 @@ mod camera;
 mod conversation;
 mod coords;
 mod creature;
+mod frame;
 mod input;
 mod movement;
 mod render;
@@ -419,6 +420,7 @@ fn main() -> AppExit {
         render::arrows::ArrowsPlugin,
     ))
     .add_plugins(render::display_gamma::DisplayGammaPlugin)
+    .add_plugins(frame::FrameOrderPlugin)
     .add_plugins(creature::clipset::ClipSetPlugin)
     .add_plugins(creature::pose_gate::PoseGatePlugin)
     .add_plugins((

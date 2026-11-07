@@ -41,7 +41,16 @@ impl Plugin for TiltPlugin {
     fn build(&self, app: &mut App) {
         // The gate the tilt (and `walk`) read, `ThrottleUpdate` 0x006A5200 (add_plugins takes 16 in a tuple).
         app.add_plugins(crate::creature::update_gate::UpdateGatePlugin);
-        app.add_systems(Update, tilt.after(crate::creature::update_gate::UpdateGateSet));
+        // `UpdateBodyTilt` (0x006A7AE0) follows the movement (`UpdateMovement` 0x006BB890, with the root motion) in
+        // `RefreshIsInParty` (0x006BD4D0): after the controller and the root motion have placed and turned the creature, and, as the
+        // client pass, before the world's pass (`run_scripts`).
+        app.add_systems(
+            Update,
+            tilt.after(crate::creature::update_gate::UpdateGateSet)
+                .after(crate::creature::root_motion::RootMotionSet)
+                .before(crate::scripting::run_scripts)
+                .in_set(crate::frame::WorldPassSet),
+        );
     }
 }
 

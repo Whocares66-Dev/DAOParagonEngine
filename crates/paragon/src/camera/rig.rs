@@ -121,6 +121,7 @@ pub(super) fn resolve_rig(
 /// free one returns.
 pub(super) fn apply_pose(
     rig: Res<CameraRig>,
+    shake: Res<crate::camera::CameraShake>,
     mut pose: ResMut<CameraPose>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
     mut before: Local<(CameraRig, Option<Pose>)>,
@@ -152,8 +153,14 @@ pub(super) fn apply_pose(
         return;
     }
     let Some(shown) = shown else { return };
+    // The shake turns the view as `FrameUpdate` (0x005D7560) composes it after the mode's update, whichever rig holds the camera:
+    // orientation x FromYawPitchRoll(k x x, k x y, 0), a yaw about the camera's own up and a pitch about its right (Bevy's local Y
+    // and X, the game's local Z and X of the rig's frame, a proper rotation).
+    let (yaw, pitch) = shake.view_turn();
+    let turned = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
     for (mut at, mut projection) in &mut cameras {
         *at = shown.at;
+        at.rotation *= turned;
         if let Projection::Perspective(p) = projection.as_mut()
             && (p.fov - shown.fov).abs() > 1e-6
         {
@@ -170,6 +177,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<CameraRig>()
             .init_resource::<CameraPose>()
+            .init_resource::<crate::camera::CameraShake>()
             .add_systems(Update, apply_pose);
         app.world_mut().spawn((
             crate::render::render_path::PathCamera,
@@ -220,5 +228,61 @@ mod tests {
         // The pose is the frame's: with none worked out, the camera stays.
         app.update();
         assert_eq!(camera(&mut app), (Vec3::new(4.0, 4.0, 4.0), 0.8));
+    }
+}
+
+#[cfg(test)]
+mod shake_tests {
+    use super::*;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.init_resource::<CameraRig>()
+            .init_resource::<CameraPose>()
+            .init_resource::<crate::camera::CameraShake>()
+            .add_systems(Update, apply_pose);
+        app.world_mut().spawn((
+            crate::render::render_path::PathCamera,
+            Transform::default(),
+            Projection::Perspective(PerspectiveProjection::default()),
+        ));
+        app
+    }
+
+    /// `FrameUpdate` (0x005D7560) turns the rig's orientation by the shake's offset, 50 degrees a unit (0x00B00610), about the
+    /// camera's up for x and its right for y: a running shake moves the view, a finished one leaves it.
+    #[test]
+    fn a_shake_turns_the_view_by_its_offset_about_the_cameras_own_axes() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Explore;
+        let base = Transform::from_xyz(4.0, 4.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y);
+        let mut shake = paragon_core::camera::CameraShake::default();
+        // Frequency 0: sin(0) = 0 for x, cos(0) = 1 for y, amplitude 0.1: the first update's offset is (0, 0.1).
+        assert!(shake.start([0.0, 0.0], [0.5, 0.1], 1.0));
+        shake.update(0.01);
+        assert_eq!(shake.offset(), [0.0, 0.1, 0.0]);
+        **app.world_mut().resource_mut::<crate::camera::CameraShake>() = shake;
+        app.world_mut().resource_mut::<CameraPose>().set_explore(base, 1.0);
+        app.update();
+        let mut q = app
+            .world_mut()
+            .query_filtered::<&Transform, With<crate::render::render_path::PathCamera>>();
+        let shown = *q.single(app.world()).unwrap();
+        let turned = shown.rotation * base.rotation.inverse();
+        // Pitch only: the angle between the two views is 0.1 x 50 = 5 degrees, about the camera's own right.
+        assert!(
+            (shown.rotation.angle_between(base.rotation) - 5f32.to_radians()).abs() < 1e-4,
+            "{turned:?}"
+        );
+        let (axis, _) = (base.rotation.inverse() * shown.rotation).to_axis_angle();
+        assert!((axis - Vec3::X).length() < 1e-4, "{axis:?}");
+        // Looking up for a positive pitch: the forward moves toward the camera's up.
+        assert!(shown.forward().dot(*base.up()) > base.forward().dot(*base.up()));
+        // No shake, no turn.
+        **app.world_mut().resource_mut::<crate::camera::CameraShake>() = Default::default();
+        app.world_mut().resource_mut::<CameraPose>().set_explore(base, 1.0);
+        app.update();
+        let shown = *q.single(app.world()).unwrap();
+        assert_eq!(shown.rotation, base.rotation);
     }
 }

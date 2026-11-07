@@ -433,7 +433,8 @@ impl Plugin for ScriptPlugin {
                     crate::save::savegame::end_loading,
                     crate::save::capture::autosave,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(crate::frame::WorldPassSet),
             )
             .add_systems(
                 Update,
@@ -444,7 +445,7 @@ impl Plugin for ScriptPlugin {
             .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
-            .add_systems(Update, (apply_mode_trees.before(play_rows), death_hooks).after(die))
+            .add_systems(Update, (apply_mode_trees.before(play_rows), death_hooks.after(die)))
             // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30
             // at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the state turns would
             // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's approach, #375).
@@ -466,8 +467,14 @@ impl Plugin for ScriptPlugin {
                     fade_corpses,
                     tutorial_pause,
                     load_step_pause,
-                    game_time_scale,
-                    lod_bands,
+                    // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are read
+                    // first: the scale of the frame; and `LodManager::Update` (0x00619060) after the camera's update.
+                    game_time_scale
+                        .after(crate::frame::ModeUpdateSet)
+                        .after(crate::frame::ClipEventSet),
+                    lod_bands
+                        .in_set(crate::frame::ModeUpdateSet)
+                        .after(crate::camera::CameraUpdateSet),
                     // `ClientAIMaster::Update` (0x0064A2D0) runs each object's `UpdateFade` before its slot 0x160: the list the
                     // gate reads is this frame's.
                     scene_fades.before(crate::creature::update_gate::UpdateGateSet),
@@ -506,13 +513,13 @@ fn load_step_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual
 /// the game is paused (the world timer's speed 0), and a value of 0 or more is the game clock's speed (the world timer's +0x54;
 /// the animation manager and the effects take it from the same clock). Only a deathblow's slow motion moves it from 1.0
 /// (core's `time_scale`).
-fn game_time_scale(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>>, real: Res<Time<Real>>) {
-    let scale = &mut world.0.interface.time_scale;
-    scale.advance(if time.is_paused() { 0.0 } else { real.delta_secs() });
-    let current = scale.current();
-    if current >= 0.0 && time.relative_speed() != current {
-        time.set_relative_speed(current);
-    }
+fn game_time_scale(
+    mut world: ResMut<ScriptWorld>,
+    mut time: ResMut<Time<Virtual>>,
+    real: Res<Time<Real>>,
+    mut step: ResMut<crate::frame::AnimationStep>,
+) {
+    step.0 = crate::frame::step_time_scale(&mut world.0.interface.time_scale, &mut time, real.delta_secs());
 }
 
 /// The game is paused when the tutorials' control pauses it (`TutorialControl::paused`, set by a tutorial that allows pausing),

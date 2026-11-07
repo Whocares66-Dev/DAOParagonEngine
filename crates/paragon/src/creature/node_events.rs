@@ -59,7 +59,8 @@ impl Plugin for NodeEventsPlugin {
                 Update,
                 (hide_show_nodes, vfx_instants, game_speeds)
                     .before(crate::creature::update_gate::UpdateGateSet)
-                    .before(crate::scripting::run_scripts),
+                    .before(crate::scripting::run_scripts)
+                    .in_set(crate::frame::ClipEventSet),
             );
     }
 }

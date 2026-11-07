@@ -279,7 +279,9 @@ impl Plugin for GuiPlugin {
                     crate::ui::tactics::sync,
                     refresh_tree,
                     over_frame,
+                    // `UpdateGUI` (0x0052A470, F5) is after the world pass and the mode's update (F3).
                     drive
+                        .after(crate::frame::ModeUpdateSet)
                         .before(crate::ui::hud::pick)
                         .after(crate::ui::floaty::FloatyUpdate),
                     crate::ui::party::pointer.before(crate::ui::hud::pick),

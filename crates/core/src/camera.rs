@@ -30,6 +30,8 @@ pub const FOV_TACTICAL: f32 = 42.5;
 pub const SUBSTEP: f32 = 0.015;
 /// The scene camera manager's longest step (0x00C038F4).
 pub const MANAGER_STEP: f32 = 0.15;
+/// Degrees of view turn per unit of the shake's offset: the double at 0x00B00610 that `FrameUpdate` (0x005D7560) multiplies it by.
+pub const SHAKE_DEGREES: f32 = 50.0;
 
 /// The wheel's step a notch over MouseZoomSensitivity (0x00C0E008), and the zoom keys' notches a second over it
 /// (0x00B02CD0).
@@ -1246,6 +1248,18 @@ impl CameraShake {
     /// The offset `update` last made.
     pub fn offset(&self) -> [f32; 3] {
         self.offset
+    }
+
+    /// The turn the shake gives the view, (yaw, pitch) in radians: `CClientExoApp::FrameUpdate` (0x005D7560) builds
+    /// `Quaternion::FromYawPitchRoll(SHAKE_DEGREES x offset.x, SHAKE_DEGREES x offset.y, 0)` (0x004EE200, degrees scaled by
+    /// 0.0174533), turned about the rig's own up (yaw) and right (pitch) axes, and multiplies it onto the rig's orientation
+    /// (`orientation x shake x FromYawPitchRoll(0, 90, 0)`, the last a fixed change of the scene camera's frame) every frame, in
+    /// every mode.
+    pub fn view_turn(&self) -> (f32, f32) {
+        (
+            (SHAKE_DEGREES * self.offset[0]).to_radians(),
+            (SHAKE_DEGREES * self.offset[1]).to_radians(),
+        )
     }
 }
 

@@ -217,7 +217,8 @@ pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32)
 }
 
 /// The root motion's frame in `Update`: the movement controller runs before it (its stop or turn begun or cut, its
-/// facing change written), and the creature's place and facing are final after it.
+/// facing change written), and the creature's place and facing are final after it. The body tilt (`UpdateBodyTilt`
+/// 0x006A7AE0, after the movement in `RefreshIsInParty` 0x006BD4D0) runs after it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RootMotionSet;
 
@@ -228,7 +229,10 @@ impl Plugin for RootMotionPlugin {
         // `UpdateMovement`'s (slot 0x110 of the client pass), so before the world's pass (`run_scripts`) as the controller is.
         app.add_systems(
             Update,
-            apply.in_set(RootMotionSet).before(crate::scripting::run_scripts),
+            apply
+                .in_set(RootMotionSet)
+                .in_set(crate::frame::WorldPassSet)
+                .before(crate::scripting::run_scripts),
         );
     }
 }
@@ -248,6 +252,7 @@ fn apply(
             &mut Transform,
             Option<&mut crate::world::level::Walker>,
             Option<&crate::scripting::ScriptObject>,
+            Option<&crate::creature::update_gate::UpdateGate>,
         ),
         Without<crate::conversation::cutscene::Acting>,
     >,
@@ -258,7 +263,7 @@ fn apply(
     if script.0.world_held() {
         return;
     }
-    let dt = time.delta_secs();
+    let frame = time.delta_secs();
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
@@ -269,10 +274,16 @@ fn apply(
         .chain(
             moved
                 .iter()
-                .filter_map(|(_, _, at, _, o)| o.map(|o| (o.0, at.translation.to_array()))),
+                .filter_map(|(_, _, at, _, o, _)| o.map(|o| (o.0, at.translation.to_array()))),
         )
         .collect();
-    for (entity, mut motion, mut transform, walker, object) in &mut moved {
+    for (entity, mut motion, mut transform, walker, object, gate) in &mut moved {
+        // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot 0x110 of
+        // `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A throttled frame
+        // returns before the movement (0x006BD4D0 dispatches the clip events and ends), so the root motion does not step.
+        let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame) else {
+            continue;
+        };
         // The controller's turn this frame, for a clip that does not turn by itself.
         let delta = std::mem::take(&mut motion.facing_delta);
         if !motion.turns {

@@ -188,14 +188,24 @@ impl Plugin for GameCameraPlugin {
                     .before(TransformSystems::Propagate),
             )
             .init_resource::<crate::conversation::line_camera::LodOrigin>()
+            // The mode's update after the world pass (`GameModeExplore::Update` 0x00712F90, `GameMode::Update` 0x00694640): the
+            // player's steering (`UpdatePlayerSteering`, its orders first stepped next frame) and the camera's controller
+            // and rig, the shake's step last in the rig's (`CameraRig::Update` 0x006C4C60 ends with `CameraRigShake::Update`).
+            .configure_sets(Update, CameraUpdateSet.in_set(crate::frame::ModeUpdateSet))
             .add_systems(
                 Update,
                 (
-                    shake_camera,
                     zoom::script_zoom.before(explore::controls),
                     explore::controls,
-                    crate::movement::steer::drive_leader.before(crate::movement::walk::click_route),
-                ),
+                    shake_camera.after(explore::controls),
+                )
+                    .in_set(CameraUpdateSet),
+            )
+            .add_systems(
+                Update,
+                crate::movement::steer::drive_leader
+                    .in_set(crate::frame::ModeUpdateSet)
+                    .before(crate::movement::walk::click_route),
             )
             .add_systems(
                 PostUpdate,
@@ -209,6 +219,11 @@ impl Plugin for GameCameraPlugin {
             );
     }
 }
+
+/// The camera's controller and rig update in `Update` (`UpdateCamera`, `CameraRig::Update` 0x006C4C60), in [`crate::frame::ModeUpdateSet`];
+/// what reads the camera after the rig (`LodManager::Update`) runs after it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CameraUpdateSet;
 
 /// The frame's camera in three steps, before the transforms are propagated: the rig resolved, the systems of each rig
 /// writing the pose (only the active rig's writes), the pose applied to the camera.

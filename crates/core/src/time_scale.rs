@@ -106,9 +106,35 @@ impl TimeScale {
     }
 }
 
+/// The longest step the animation clock takes: the double at 0x00AE7D70 (0.1) that `AnimationManager::Update` (0x0080E280)
+/// caps `now - last` with. The world timer caps its own frame with the same constant (`WorldTimer::Update` 0x00A358F0, over it
+/// 0x00AE7BD8, 0.1 as a float), so both clocks stand at 0.1 s a frame.
+pub const ANIMATION_STEP_MAX: f32 = 0.1;
+
+/// The animation clock's step for a frame (`AnimationManager::Update` 0x0080E280, called by `EclipseGame::FrameStep` 0x004025C0
+/// after `CClientExoApp::FrameUpdate` has set the manager's scale, `SetTimeScale` slot 0x18, from the fade's current value in
+/// the same frame): the real seconds since the last frame, capped at [`ANIMATION_STEP_MAX`], times the scale just set; the
+/// frame delta is 0 while the game is paused (+0x74 set, which leaves 0x68 at 0). The world timer takes the speed `FrameUpdate`
+/// stores (+0x54) only at its next `Advance`, a frame later.
+pub fn animation_step(real: f32, scale: f32, paused: bool) -> f32 {
+    if paused {
+        0.0
+    } else {
+        real.min(ANIMATION_STEP_MAX) * scale
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x0080E280: the real step capped at 0.1 s, then scaled by the scale of this frame; none while paused.
+    #[test]
+    fn the_animation_step_is_capped_then_scaled_and_stops_while_paused() {
+        assert!((animation_step(0.5, 0.5, false) - 0.05).abs() < 1e-7);
+        assert!((animation_step(0.02, 0.5, false) - 0.01).abs() < 1e-7);
+        assert_eq!(animation_step(0.5, 0.5, true), 0.0);
+    }
 
     /// Only a creature that holds the scale (a deathblow's) changes it, and when the last lets go the world is at full
     /// speed at once (0x005D81C0, 0x005D8240).
