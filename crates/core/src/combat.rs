@@ -32,8 +32,8 @@ pub(crate) use crate::world::properties::{BASE, CURRENT, TOTAL};
 
 /// script.ldf's `PROPERTY_DEPLETABLE_HEALTH` and `PROPERTY_DEPLETABLE_MANA_STAMINA` (a creature
 /// has mana or stamina by its class, one property for both).
-pub(crate) const HEALTH: i32 = 7;
-pub(crate) const MANA_STAMINA: i32 = 8;
+pub const HEALTH: i32 = 7;
+pub const MANA_STAMINA: i32 = 8;
 /// script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`.
 const MANA_STAM_DEPLETED: i32 = 64;
 
