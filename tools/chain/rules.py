@@ -393,7 +393,59 @@ def settle_verdict(A, B, facts=None, source=None):
     return None, None
 
 
-def compare(a, b, facts, source=None):
+WIDTH = {"float": 1, "double": 4, "dword": 0, "word": 2, "byte": 3}  # index into the consts reader's data values
+
+
+def window_memory(dl, site, before=6):
+    """{address: width} of the absolute memory operands of the jump's flag setter and the `before` instructions ahead of it."""
+    i = flag_setter(dl, site)
+    if i is None:
+        return {}
+    out = {}
+    for _, text in dl[max(0, i - before):i + 1]:
+        for m in re.finditer(r"(?i)\b(float|double|dword|word|byte)?\s*(?:ptr\s*)?\[0x([0-9a-f]{6,8})\]", text):
+            out["0x%08X" % int(m.group(2), 16)] = (m.group(1) or "dword").lower()
+    return out
+
+
+def operand_number(o):
+    """A reader's constant operand as a number, or None: const:N, const:0.25, imm:65, or a bare number."""
+    m = re.fullmatch(r"(?:const:|imm:)?(-?(?:0x[0-9a-f]+|\d+(?:\.\d*)?(?:e-?\d+)?))f?", o.strip().lower())
+    if not m:
+        return None
+    v = m.group(1)
+    return float(int(v, 16)) if v.lstrip("-").startswith("0x") else float(v)
+
+
+def operand_address(o):
+    m = re.search(r"(?i)0x([0-9a-f]{6,8})\b", o)
+    return "0x%08X" % int(m.group(1), 16) if m else None
+
+
+def settle_memory(xo, yo, mem, values):
+    """Which side's differing operands are the instruction's: 'x', 'y', 'both' (one operand two ways), or None."""
+    if not mem or values is None:
+        return None
+    stored = {}
+    for addr, width in mem.items():
+        vals = (values(addr) or {}).get("values") or []
+        if len(vals) > WIDTH[width]:
+            stored[addr] = vals[WIDTH[width]]
+
+    def fits(ops):
+        for o in ops:
+            ad = operand_address(o)
+            if ad in mem:
+                continue
+            n = operand_number(o)
+            if n is None or not any(abs(n - v) <= 1e-6 * max(1.0, abs(v)) for v in stored.values()):
+                return False
+        return True
+    fx, fy = fits(xo), fits(yo)
+    return "both" if fx and fy else "x" if fx else "y" if fy else None
+
+
+def compare(a, b, facts, source=None, values=None):
     """Reconcile two readings (answer, derived) of one function. Returns (disagreements, answer A, answer B, notes):
     the disagreements are (what, A, B) and the node fails when there are any; the answers are copies with the
     settlements applied, ready to merge; the notes are (rule, text) for each settlement."""
@@ -486,11 +538,12 @@ def compare(a, b, facts, source=None):
         if lx and ly:  # both readers' literals are checked against the instruction: the interpretations are read, not compared
             fs = flag_setter(dl, int(k, 16))
             flag = dl[fs][1] if fs is not None else None
-            have = {lit_norm(o) for o in split_ins(flag)[1]} if flag else set()
+            # A float compare's values are the FLD/FCOM chain's ahead of its TEST AH: the window's operands count.
+            have = {lit_norm(o) for _, t in (dl[max(0, fs - 6):fs + 1] if fs is not None else []) for o in split_ins(t)[1]}
             if lx != ly and have and lx <= have and ly <= have:
                 notes.append(("literals", "%s: %s and %s are both operands of %s: settled to it" % (k, sorted(lx), sorted(ly),
                                                                                                     flag)))
-                x["literals"] = y["literals"] = list(split_ins(flag)[1])
+                x["literals"] = y["literals"] = sorted(set(x["literals"]) | set(y["literals"]))
             elif lx != ly:
                 dis.append(("branch %s (literal operands)" % k, sorted(lx), sorted(ly)))
             elif not (xs <= ys or ys <= xs):
@@ -510,6 +563,14 @@ def compare(a, b, facts, source=None):
                                   [o for o in good["operands"] if is_const(canon_op(o))]
                 notes.append(("immediate", "%s: %s settled to %s by %s" % (k, "B" if cx == imm else "A", sorted(imm), info["flag"])))
                 continue
+        side = settle_memory(xo, yo, window_memory(dl, int(k, 16)), values)
+        if side:
+            if side != "both":
+                good, bad = (x, y) if side == "x" else (y, x)
+                bad["operands"] = list(good["operands"])
+            notes.append(("memory", "%s: operands %s / %s settled by the stored values the instructions read (%s)"
+                          % (k, sorted(xo), sorted(yo), "one operand two ways" if side == "both" else "the other names none of them")))
+            continue
         dis.append(("branch %s (operands)" % k, (ca[0], tuple(sorted(xs))), (cb[0], tuple(sorted(ys)))))
 
     ta, tb = a[1].get("targets", {}), b[1].get("targets", {})
@@ -523,7 +584,7 @@ def compare(a, b, facts, source=None):
 def lit_norm(o):
     """An instruction operand as written, in one spelling: size words dropped, no spaces, lower case, an immediate as a
     number, the terms inside brackets sorted with hex numbers unpadded."""
-    o = re.sub(r"\b(byte|word|dword|qword|xmmword|tbyte)\s+ptr\b|\bptr\b", "", o.strip().lower())
+    o = re.sub(r"\b(byte|word|dword|qword|xmmword|tbyte|float|double)\s+ptr\b|\bptr\b", "", o.strip().lower())
     o = re.sub(r"\s+", "", o)
     n = imm_of(o)
     if n is not None:

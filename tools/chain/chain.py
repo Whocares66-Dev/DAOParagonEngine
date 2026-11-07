@@ -962,7 +962,7 @@ def work(run, addr, opts):
                       cost=cost, attempts=attempts, model=info["model"], retried=retried, facts=facts, double_read=why)
     rec = None
     if n == 2:
-        dis = rules.compare((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]), facts, line_source(snap))[0]
+        dis = compare_readings((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]), facts, line_source(snap))[0]
         if dis:
             rec = {"first": [list(map(str, d)) for d in dis]}
 
@@ -980,7 +980,7 @@ def work(run, addr, opts):
             if any(r["errors"] for r in rs2):
                 return finish(run, addr, status="failed", name=facts["name"], error=[e for r in rs2 for e in r["errors"]],
                               readings=[r["answer"] for r in rs2], cost=cost, attempts=attempts, reconcile=rec, model=info["model"])
-            dis = rules.compare((rs2[0]["answer"], rs2[0]["derived"]), (rs2[1]["answer"], rs2[1]["derived"]), facts, line_source(snap))[0]
+            dis = compare_readings((rs2[0]["answer"], rs2[0]["derived"]), (rs2[1]["answer"], rs2[1]["derived"]), facts, line_source(snap))[0]
             rec["after"] = [list(map(str, d)) for d in dis]
             if dis:
                 return finish(run, addr, status="failed", name=facts["name"], readings=[r["answer"] for r in rs2],
@@ -989,7 +989,7 @@ def work(run, addr, opts):
             rs = rs2
     settled = []
     if n == 2:
-        _, sa, sb, settled = rules.compare((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]), facts,
+        _, sa, sb, settled = compare_readings((rs[0]["answer"], rs[0]["derived"]), (rs[1]["answer"], rs[1]["derived"]), facts,
                                          line_source(snap))
         answer = merge(sa, sb, facts)
     else:
@@ -1002,6 +1002,11 @@ def work(run, addr, opts):
     return finish(run, addr, status="done", name=facts["name"], answer=answer, readings=[r["answer"] for r in rs],
                   targets=targets, unresolved=unresolved, cost=cost, attempts=attempts, reconcile=rec, model=info["model"],
                   retried=retried, facts=facts, settled=settled, double_read=why if n == 2 else [])
+
+
+def compare_readings(a, b, facts, source=None):
+    """rules.compare with the stored values of memory operands, read from the exe (cached by address)."""
+    return rules.compare(a, b, facts, source, values=lambda addr: exe().consts([addr]).get(addr))
 
 
 def line_source(snap):
@@ -1047,14 +1052,14 @@ def third(run, addr, opts):
     """A third, blind reading on the big model of a failed node, given only the residual factual disagreements (no reading's
     answer). It is reconciled mechanically with each of the first two; the node is done when the third agrees completely with
     one of them (every disputed point then stands on two of three readings, the answer from that pair), else it goes to the
-    report's person-only list."""
+    report's unresolved list, for a deeper read."""
     with LOCK:
         state = load(run)
         node = json.loads(json.dumps(state["nodes"][addr]))
     snap, src = state["snapshot"], line_source(state["snapshot"])
     facts = exe().facts(addr)
     A, B = node["readings"][:2]
-    pair = lambda x, y: rules.compare((x, {"targets": {}}), (y, {"targets": {}}), facts, src)  # noqa: E731
+    pair = lambda x, y: compare_readings((x, {"targets": {}}), (y, {"targets": {}}), facts, src)  # noqa: E731
     dis0, sa, sb, notes0 = pair(A, B)
     if not dis0:  # the two now agree under the current rules (the failure was an indirect site's or an older rule's)
         settled = merge(sa, sb, facts)
@@ -1087,7 +1092,7 @@ def third(run, addr, opts):
                           facts=facts, error=None)
     return finish(run, addr, status="failed", name=facts["name"], readings=[A, B, C], person_only=True,
                   third_points=[list(map(str, d)) for d in dis0], cost=r["cost"], attempts=[r["attempts"]],
-                  error=["person-only: three readings, no two agree on every disputed point: "
+                  error=["unresolved: three readings, no two agree, and the instruction and the stored values do not settle: "
                          + "; ".join("%s: %s / %s" % tuple(d) for d in dis0)])
 
 
@@ -1533,7 +1538,7 @@ def cmd_report(a):
     out += sect("Pending (waiting for)", ["- %s %s: %s" % (k, v.get("name"), ", ".join(v["waits_on"])) for k, v in sorted(nodes.items())
                                           if v["status"] == "pending"])
     out += sect("BLOCKERS: failed nodes (their path's port waits)", [
-        "- BLOCKER %s %s%s: %s" % (k, v.get("name"), " [PERSON-ONLY]" if v.get("person_only") else "", "; ".join(
+        "- BLOCKER %s %s%s: %s" % (k, v.get("name"), " [UNRESOLVED: a deeper read]" if v.get("person_only") else "", "; ".join(
             "%s: %s / %s" % tuple(d) for d in v["reconcile_now"]) if v.get("reconcile_now") else v.get("error"))
         for k, v in sorted(nodes.items()) if v["status"] == "failed" and k not in rules.DEFERRED_BY_RULE])
     out += sect("Deferred by rule (failed readings that block nothing)", [
@@ -1541,7 +1546,7 @@ def cmd_report(a):
         if nodes.get(k, {}).get("status") == "failed"])
     out += sect("Blocked paths (a failed function is below)", ["- %s %s: blocked by %s" % (k, nodes[k].get("name"), ", ".join(b))
                                                                 for k, b in sorted(blocked_by(nodes).items())])
-    out += sect("Person-only (three readings, no agreement)", ["- %s %s: %s" % (k, v.get("name"), v.get("error"))
+    out += sect("Unresolved (three readings, no agreement; a deeper read is next)", ["- %s %s: %s" % (k, v.get("name"), v.get("error"))
                                                                 for k, v in sorted(nodes.items()) if v.get("person_only")])
     out += sect("Settled by rule (verdicts, operators, immediates, fields found in a callee or on a path, interpretations)", [
         "- %s %s [%s] %s" % (k, v.get("name"), r, t) for k, v in sorted(nodes.items()) for r, t in v.get("settled") or []])
@@ -1592,7 +1597,7 @@ def cmd_reconcile(a):
                     st["dissolved"][sc[1]] = st["dissolved"].get(sc[1], 0) + 1
                 continue
         rs = v.get("readings") or []
-        pair = lambda x, y: rules.compare((x, {"targets": {}}), (y, {"targets": {}}), facts, line_source(state["snapshot"]))  # noqa: E731
+        pair = lambda x, y: compare_readings((x, {"targets": {}}), (y, {"targets": {}}), facts, line_source(state["snapshot"]))  # noqa: E731
         if len(rs) == 3 and None not in rs and was == "failed":  # 2 of 3, as the third reading is taken
             tries = [pair(rs[0], rs[2]), pair(rs[1], rs[2]), pair(rs[0], rs[1])]
             dis, sa, sb, notes = next((t for t in tries if not t[0]), tries[-1])
@@ -1707,7 +1712,7 @@ def cmd_spec(a):
         if v["status"] == "failed":
             with open(os.path.join(d, k + ".md"), "w", encoding="utf-8") as f:
                 f.write("# BLOCKER %s %s\n\nThe readings disagree%s; this function and every path above it (%s) wait for a "
-                        "decision.\n\n%s\n" % (k, v.get("name"), " (person-only)" if v.get("person_only") else "",
+                        "decision.\n\n%s\n" % (k, v.get("name"), " (unresolved: a deeper read is next)" if v.get("person_only") else "",
                                                  ", ".join(x for x, b in sorted(blocked.items()) if k in b) or "none",
                                                  "\n".join("- %s: %s / %s" % tuple(x) for x in v.get("reconcile_now") or [])
                                                  or str(v.get("error"))))
@@ -1885,7 +1890,7 @@ def cmd_porter(a):
             print("COPIED %s %s: %d of %d branches are the settled reading's words; the porter's reading must be its own"
                   % (k, v.get("name"), len(copied), len(x["branches"])))
             continue
-        dis = rules.compare((settled, {"targets": {}}), (mine, {"targets": {}}), facts, src)[0]
+        dis = compare_readings((settled, {"targets": {}}), (mine, {"targets": {}}), facts, src)[0]
         if dis:
             bad += 1
             print("DISAGREES %s %s: the port stops until the porter or the settled reading is shown wrong" % (k, v.get("name")))
@@ -2095,7 +2100,7 @@ def run_args(r):
     r.add_argument("--readings", choices=("1", "2", "auto"), help="override the run's (port: auto, triage: 1)")
     r.add_argument("--max-turns", type=int, default=80)
     r.add_argument("--retry-failed", action="store_true", help="ask the failed nodes again")
-    r.add_argument("--third", action="store_true", help="a third blind reading (big model) of each failed node, given only the residual factual disagreements; done when it agrees completely with one of the first two, else person-only")
+    r.add_argument("--third", action="store_true", help="a third blind reading (big model) of each failed node, given only the residual factual disagreements; done when it agrees completely with one of the first two, else unresolved, for a deeper read")
 
 
 def main():
