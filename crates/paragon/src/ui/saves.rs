@@ -193,8 +193,11 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
 /// The player's characters: those of the profile and those the own saves are of, each with its newest save's details,
 /// newest first: the engine's refresh (0x006CFB60) gathers each character folder's newest save over the four kinds
 /// (0x006CEFF0, `SaveLoadProxy::FindNewestSaveOfKind` 0x006CDE50 once a kind, keeping the newer `*.das`) and inserts each record before the first one older (0x006CEA00, the key at the record's +0x58), the
-/// folders in their listing's order.
-fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
+/// folders in their listing's order. `for_import`: the module being played ("" before one is loaded), for the hero import's
+/// list (`RefreshHeroes(1)`), which leaves out the heroes whose newest save's modules hold it
+/// ([`paragon_core::panels::saves::import_leaves_out`]).
+fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) -> Vec<HeroEntry> {
+    let overrides = for_import.and_then(|_| crate::scripting::install_data::module_overrides(install));
     let mut names: Vec<String> = Vec::new();
     let own_root = daolib_sys::save::own_characters_dir();
     for characters in daolib_sys::save::characters_dirs().into_iter().chain([own_root]) {
@@ -213,7 +216,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
     hero_folders(&mut names);
     let mut heroes: Vec<(u64, HeroEntry)> = names
         .into_iter()
-        .map(|name| {
+        .filter_map(|name| {
             let newest = saves_of(install, &name, true, talks).into_iter().next();
             let at = newest.as_ref().map_or(0, |e| e.at);
             // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
@@ -233,11 +236,14 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
                     // An own save's sidecar keeps what the original's `.das.met` does (write_meta).
                     if let Some(stem) = e.load.strip_prefix("paragon:") {
                         let own: OwnMeta = serde_json::from_slice(&std::fs::read(meta_path(stem)).ok()?).ok()?;
+                        // The modules the engine writes into a single-player save's metadata (core's `SaveMeta` defaults).
                         return Some(daolib_sys::save::Meta {
                             class: own.class_id,
                             race: own.race,
                             gender: own.gender,
                             background: own.background,
+                            modules: "single player;".into(),
+                            module_overrides: "SP;".into(),
                             ..Default::default()
                         });
                     }
@@ -246,6 +252,17 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
                     daolib_sys::save::Meta::parse(&std::fs::read(met).ok()?).ok()
                 })
                 .unwrap_or_default();
+            if let Some(current) = for_import {
+                let current = (!current.is_empty()).then_some(current);
+                if paragon_core::panels::saves::import_leaves_out(
+                    &meta.modules,
+                    &meta.module_overrides,
+                    current,
+                    overrides.as_deref(),
+                ) {
+                    return None;
+                }
+            }
             let hero = HeroEntry {
                 race: row_name(5, meta.race, "Name"),
                 gender: row_name(92, meta.gender, "Name"),
@@ -267,7 +284,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
                 screenshot: newest.map(|e| e.screenshot).unwrap_or_default(),
                 name,
             };
-            (at, hero)
+            Some((at, hero))
         })
         .collect();
     heroes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -318,7 +335,7 @@ pub fn refresh(
     choose: bool,
 ) {
     let mut t = tree.0.lock().unwrap();
-    t.saves.heroes = heroes(install, talks);
+    t.saves.heroes = heroes(install, talks, None);
     if choose {
         t.saves.hero = if t.front_end == 0 {
             t.saves.heroes.first().map(|h| h.name.clone()).unwrap_or_default()
@@ -333,6 +350,22 @@ pub fn refresh(
         .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
         .map_or(0, |a| a.1 as i32);
     list_saves(&mut t.saves, class_id, world.0.play_time(), install, talks);
+}
+
+/// `SaveLoadProxy::HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): the hero list made again for the import
+/// (`RefreshHeroes(1)` 0x006CFB60, [`heroes`] with the module being played), and, the list left with no hero, the creation
+/// screen's ImportEnabled set to 0 ([`paragon_core::panels::saves::import_enabled_after_refresh`]; the screen's attribute is
+/// the tree's `chargen_import` once the screen is open). The saves' list is not made again.
+fn refresh_for_import(
+    tree: &crate::ui::gui::SharedTree,
+    world: &ScriptWorld,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) {
+    let heroes = heroes(install, talks, Some(&world.0.module_name));
+    let mut t = tree.0.lock().unwrap();
+    t.chargen_import = paragon_core::panels::saves::import_enabled_after_refresh(t.chargen_import, heroes.len());
+    t.saves.heroes = heroes;
 }
 
 /// The current hero's saves listed again (`SaveLoadProxy::RefreshSaves` 0x006D1160): every kind but in the save screen's
@@ -418,6 +451,7 @@ pub fn message(
             refresh(tree, world, install, talks, matches!(mode, 1 | 2));
         }
         "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, false),
+        "SaveLoad.RefreshHeroesForImport" => refresh_for_import(tree, world, install, talks),
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
         "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
         "SaveLoad.SelectHero" => {

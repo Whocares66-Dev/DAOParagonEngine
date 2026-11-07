@@ -124,10 +124,13 @@ struct WriteCtx
     {
         if (before.hero)
             CollectCreature(*before.hero);
-        for (const auto &c : before.party.pool)
-            CollectCreature(c);
-        CollectItems(before.party.backpack);
-        CollectItems(before.party.plotItems);
+        if (before.party)
+        {
+            for (const auto &c : before.party->pool)
+                CollectCreature(c);
+            CollectItems(before.party->backpack);
+            CollectItems(before.party->plotItems);
+        }
         for (const auto &a : before.areas)
         {
             for (const auto &c : a.creatures)
@@ -1661,12 +1664,18 @@ extern "C"
                 save.campaign.resource = L"single player";
                 save.idPools = {{1, 0x3FFFFFFFu}, {0, 0}, {2, 0x7FFFFFFFu}};
             }
-            if (fresh)
-                save.party.id = ctx.Claim(top->party.id);
+            // The PartyList is written where the model has a party and left out where it has none.
+            if (top->has_party && !save.party)
+                save.party.emplace();
+            else if (!top->has_party)
+                save.party.reset();
+            if (fresh && save.party)
+                save.party->id = ctx.Claim(top->party.id);
             PutCampaign(save.campaign, top->campaign);
             ctx.module = save.campaign.resource;
             PutCreature(ctx, *save.hero, top->hero, fresh);
-            PutParty(ctx, save.party, top->party);
+            if (save.party)
+                PutParty(ctx, *save.party, top->party);
             save.timePlayedSeconds = top->seconds_played;
             save.mapZoom = top->map_zoom;
             save.mapLegend = top->map_legend;

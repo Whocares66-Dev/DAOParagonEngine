@@ -1,0 +1,63 @@
+//! Contracts of the hero import's list (`SaveLoadProxy::RefreshHeroes(1)` 0x006CFB60, run by
+//! `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0), through core's public API alone.
+
+use paragon_core::panels::saves::{import_enabled_after_refresh, import_leaves_out};
+
+fn rows(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    rows.iter().map(|(m, o)| ((*m).into(), (*o).into())).collect()
+}
+
+/// `RefreshHeroes` (0x006CFB60, the module-list test after 0x006D0075): a hero whose newest save's module list holds the
+/// module being played is left out of the import, and one whose list does not stays. With no ModuleOverrides table (the
+/// install without add-ins: `GdaStore::FindTableByName` 0x004E0590 answers none) this test alone decides.
+#[test]
+fn refresh_heroes_0x006cfb60_leaves_out_a_hero_whose_modules_hold_the_current_one() {
+    assert!(import_leaves_out("single player;", "SP;", Some("single player"), None));
+    assert!(!import_leaves_out(
+        "dao_prc_ep_1;",
+        "ep1_;",
+        Some("single player"),
+        None
+    ));
+}
+
+/// `RefreshHeroes` (0x006CFB60, 0x006D0075's guard): with no module loaded the list is not narrowed by the module test, and a
+/// save with no module list at all (`HasField(0x41A9)` false, 0x006CFD27) is always kept.
+#[test]
+fn refresh_heroes_0x006cfb60_keeps_a_hero_with_no_module_list_or_no_module_played() {
+    assert!(!import_leaves_out("single player;", "SP;", None, None));
+    assert!(!import_leaves_out("", "", Some("single player"), None));
+}
+
+/// `RefreshHeroes` (0x006CFB60 at 0x006D0040): a module that has a row in the ModuleOverrides table is judged by its
+/// overrides alone: the hero stays only where each of its save's overrides is one the row allows, whatever its module list
+/// says (a row's list is split at ',' and trimmed, the save's at ';', so spaces and empty pieces do not matter).
+#[test]
+fn refresh_heroes_0x006cfb60_judges_a_module_with_a_row_by_its_overrides() {
+    let table = rows(&[("OTHER", "x_"), (" DAO_PRC_DRK ", "drk_, dao_")]);
+    let current = Some("DAO_PRC_DRK");
+    assert!(import_leaves_out("single player;", "SP;", current, Some(&table)));
+    assert!(import_leaves_out("DAO_PRC_DRK;", "drk_;SP;", current, Some(&table)));
+    assert!(!import_leaves_out(
+        "single player;",
+        "drk_;dao_;;",
+        current,
+        Some(&table)
+    ));
+    // A module with no row falls back to the module list (0x006D0075).
+    assert!(import_leaves_out(
+        "single player;",
+        "SP;",
+        Some("single player"),
+        Some(&table)
+    ));
+}
+
+/// `HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): a list with no hero in it turns the creation screen's import
+/// off (its ImportEnabled, +0xC8, set to 0 through the vtable's +0x54); one with heroes leaves the screen as it was.
+#[test]
+fn refresh_heroes_for_import_0x006d08a0_turns_import_off_for_an_empty_list() {
+    assert!(!import_enabled_after_refresh(true, 0));
+    assert!(import_enabled_after_refresh(true, 2));
+    assert!(!import_enabled_after_refresh(false, 2));
+}

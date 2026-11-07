@@ -1055,11 +1055,11 @@ pub fn import_hero(
     save: &Save,
     appearance_only: bool,
 ) -> bool {
-    // A save the shim opened has the hero's record (`dl_save_open` refuses one without SavegamePlayerCharChar); whether it
-    // had a party list the shim does not say (core's `Read` leaves the party empty without one), so it is taken as there.
+    // A save the shim opened has the hero's record (`dl_save_open` refuses one without SavegamePlayerCharChar); its party
+    // list (16003, `GetPartyListStruct` 0x00642F60) it may lack.
     let saved = paragon_core::chargen::SavedHero {
         has_hero: true,
-        has_party: true,
+        has_party: save.has_party,
     };
     let mut cache = crate::scripting::ScriptCache::default();
     let load_hero = |w: &mut World, hero: u32| {

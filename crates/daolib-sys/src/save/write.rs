@@ -804,6 +804,7 @@ impl Save {
         let mut top: sys::dl_sv_top = zeroed();
         top.campaign = campaign(&mut a, &self.campaign);
         top.hero = creature(&mut a, &self.hero);
+        top.has_party = self.has_party.into();
         top.party = party(&mut a, &self.party);
         top.seconds_played = self.seconds_played;
         top.build = self.build;

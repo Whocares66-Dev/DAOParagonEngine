@@ -379,6 +379,8 @@ fn meta_of(world: &World) -> Meta {
         background: paragon_core::property(w, h, 37, 1) as i32,
         // Not written: the file's own rides along (dl_save_meta_write).
         story: String::new(),
+        modules: String::new(),
+        module_overrides: String::new(),
     }
 }
 

@@ -2014,6 +2014,8 @@ extern "C"
     {
         dl_sv_campaign campaign;
         dl_sv_creature hero;
+        // The save has a PartyList (16003); without one `party` is empty (GetPartyListStruct 0x00642F60 answers no struct).
+        uint8_t has_party;
         dl_sv_party party;
         int32_t seconds_played;
         int32_t build;
@@ -2052,6 +2054,10 @@ extern "C"
         // The journal's story so far (16511, `SaveLoadProxy::ReadMetaStoryText` 0x006CC270), read only: a write leaves the
         // file's.
         char story[8192];
+        // The modules the save was made in (16809, "single player;") and their overrides (16810, "SP;"), which
+        // `SaveLoadProxy::RefreshHeroes` (0x006CFB60) reads for the hero import, read only: a write leaves the file's.
+        char modules[256];
+        char module_overrides[256];
     } dl_save_meta;
 
     int dl_save_meta_parse(const uint8_t *data, size_t len, dl_save_meta *out);

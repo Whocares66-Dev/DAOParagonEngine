@@ -9143,7 +9143,9 @@ extern "C"
             auto &t = out->top;
             t.campaign = CampaignView(a, s.campaign);
             t.hero = Creature(a, *s.hero);
-            t.party = PartyView(a, s.party);
+            // The save's PartyList (16003) may be absent; GetPartyListStruct (0x00642F60) then answers no struct.
+            t.has_party = s.party.has_value();
+            t.party = PartyView(a, s.party ? *s.party : sv::Party{});
             t.seconds_played = s.timePlayedSeconds;
             t.map_zoom = s.mapZoom;
             t.map_legend = s.mapLegend;
@@ -9227,6 +9229,8 @@ extern "C"
             put(out->character, sizeof out->character, meta->character);
             put(out->name, sizeof out->name, meta->name);
             put(out->story, sizeof out->story, meta->story);
+            put(out->modules, sizeof out->modules, meta->modules);
+            put(out->module_overrides, sizeof out->module_overrides, meta->moduleOverrides);
             return 1;
         });
     }

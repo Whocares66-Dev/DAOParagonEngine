@@ -656,6 +656,9 @@ fn blank_metadata_takes_every_field_it_is_given() {
         background: 5,
         // The blank's story, none: a write leaves the file's.
         story: String::new(),
+        // The blank's: a single-player save's module list and its overrides, which a write leaves as the file has them.
+        modules: "single player;".into(),
+        module_overrides: "SP;".into(),
     };
     let out = meta.write(None).expect("written");
     let again = Meta::parse(&out).expect("reads");
@@ -842,4 +845,40 @@ fn load_from_savegame_0x0069dbb0_keeps_the_maps_zoom_and_legend() {
     assert_eq!((back.map_zoom, back.map_legend), (0.5, true));
     let back = write(2.25, false);
     assert_eq!((back.map_zoom, back.map_legend), (2.25, false));
+}
+
+/// `GetPartyListStruct` (0x00642F60, the PartyList's 16003 pushed at 0x00642F7B): a save with a PartyList, even an empty
+/// one, reads as having a party, which `CreateHeroFromChargen` (0x0069DF70) needs. The shim tells the two apart from core's
+/// optional party (DAOLib c68b2c15, whose own test holds the none case: writing a save never removes a list its original
+/// has, so a save without one is not made here). No install or profile is read.
+#[test]
+fn party_list_0x00642f60_an_empty_party_list_reads_as_present() {
+    let blank = daolib_sys::save::blank().expect("blank");
+    let mut save = Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        0,
+    );
+    save.hero.id = 4;
+    save.hero.template = "default_player".into();
+    save.hero.tag = "player".into();
+    assert!(save.has_party, "a save of Paragon's own has its party");
+    let written = save.write_original(&blank).expect("written");
+    let back = Save::parse(&written.bytes).expect("reads");
+    assert!(back.has_party && back.party.pool.is_empty());
+}
+
+/// `SaveLoadProxy::RefreshHeroes` (0x006CFB60) reads a save's module list (16809 at 0x006CFD27) and its overrides (16810,
+/// 0x006CFD56) from the `.met`: a metadata made over core's blank carries a single-player save's, "single player;" and "SP;",
+/// and they come back through the shim.
+#[test]
+fn refresh_heroes_0x006cfb60_reads_a_metas_module_list_and_overrides() {
+    let bytes = Meta::default().write(None).expect("written");
+    let meta = Meta::parse(&bytes).expect("reads");
+    assert_eq!(meta.modules, "single player;");
+    assert_eq!(meta.module_overrides, "SP;");
 }

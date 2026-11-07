@@ -667,6 +667,7 @@ mod sys {
     pub struct dl_sv_top {
         pub campaign: dl_sv_campaign,
         pub hero: dl_sv_creature,
+        pub has_party: u8,
         pub party: dl_sv_party,
         pub seconds_played: i32,
         pub build: i32,
@@ -698,6 +699,8 @@ mod sys {
         pub character: [c_char; 128],
         pub name: [c_char; 128],
         pub story: [c_char; 8192],
+        pub modules: [c_char; 256],
+        pub module_overrides: [c_char; 256],
     }
 
     /// A save written (`dl_save_write`): opaque.
@@ -2204,6 +2207,12 @@ pub struct Meta {
     /// leaves the file's.
     #[serde(default)]
     pub story: String,
+    /// The modules the save was made in (16809, "single player;") and their overrides (16810, "SP;"), which the hero import
+    /// lists a hero by (`SaveLoadProxy::RefreshHeroes` 0x006CFB60); a write leaves the file's.
+    #[serde(default)]
+    pub modules: String,
+    #[serde(default)]
+    pub module_overrides: String,
 }
 
 impl Meta {
@@ -2224,6 +2233,8 @@ impl Meta {
             character: cs(m.character.as_ptr()),
             name: cs(m.name.as_ptr()),
             story: cs(m.story.as_ptr()),
+            modules: cs(m.modules.as_ptr()),
+            module_overrides: cs(m.module_overrides.as_ptr()),
         })
     }
 }
@@ -2240,6 +2251,10 @@ pub struct Save {
     pub campaign: SavedCampaign,
     pub hero: SavedCreature,
     pub party: SavedParty,
+    /// Whether the file had a PartyList (16003), which `GetPartyListStruct` (0x00642F60) answers no struct without: the hero
+    /// import refuses such a save (`CreateHeroFromChargen` 0x0069DF70). A save of Paragon's own always has one.
+    #[serde(default = "has_party_by_default")]
+    pub has_party: bool,
     /// The seconds played (SavegamePlayerTimePlayed).
     pub seconds_played: i32,
     /// The build that wrote the save (SavegameVersion's BuildNumber 16770) and its SaveVersionInternal (16771), which a load
@@ -2281,6 +2296,10 @@ fn new_party_map_zoom() -> f32 {
     1.0
 }
 
+fn has_party_by_default() -> bool {
+    true
+}
+
 /// An add-in a save was made with (core's `AddIn`): its uid and its name in each of the ten languages, in core's
 /// `AddInLanguage` order (English, French, Italian, German, Spanish, Polish, Russian, Pseudo, Czech, Hungarian).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -2306,6 +2325,7 @@ impl Save {
             campaign,
             hero,
             party,
+            has_party: true,
             seconds_played,
             build: 0,
             save_version: 0,
@@ -2364,6 +2384,7 @@ impl Save {
             areas: Vec::new(),
             campaign: campaign(&top.campaign),
             hero: creature(&top.hero),
+            has_party: top.has_party != 0,
             party: party(&top.party),
             area_tags: strings(top.area_tags, top.area_tag_count),
             file: Some(handle),
