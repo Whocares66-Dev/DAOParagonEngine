@@ -669,6 +669,48 @@ def answers_path(state, addr):
     return os.path.join(d, addr + ".json")
 
 
+def changed_between(repo, old, new, paths):
+    """The paths (relative to repo) that differ between two commits; None when a commit is unknown (then nothing is
+    trusted)."""
+    if not paths:
+        return []
+    try:
+        out = subprocess.run(["git", "-C", repo, "diff", "--name-only", old, new, "--", *sorted(paths)], check=True,
+                             capture_output=True, text=True).stdout
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    return [x for x in out.splitlines() if x]
+
+
+def carry_answer(state, addr, hits):
+    """An earlier commit's answer for this function, copied to this commit's cache when every file it rests on is the same
+    in both: the files its answer cites, and the files that cite the function now. The newest such answer is taken;
+    the copy names where it came from. Returns the path copied to, or None."""
+    here = answers_path(state, addr)
+    root = os.path.join(CACHE, "answers")
+    dirs = sorted((d for d in os.listdir(root) if os.path.isfile(os.path.join(root, d, addr + ".json"))
+                   and os.path.join(root, d) != os.path.dirname(here)),
+                  key=lambda d: -os.path.getmtime(os.path.join(root, d, addr + ".json")))
+    now = {h.split(":", 1)[0] for h in hits}
+    for d in dirs:
+        old_p, old_d = d.split("-", 1)
+        with open(os.path.join(root, d, addr + ".json"), encoding="utf-8") as f:
+            hit = json.load(f)
+        cited = {p["file"] for a in hit.get("readings_answers") or [hit["answer"]] for p in a.get("paragon") or []} | now
+        mine = {c for c in cited if not c.startswith("daolib/")}
+        lib = {c[len("daolib/"):] for c in cited if c.startswith("daolib/")}
+        a = changed_between(REPO, old_p, state["commit"], mine)
+        b = changed_between(DAOLIB, old_d, state.get("daolib_commit") or old_d, lib) if lib else []
+        if a is None or b is None or a or b:
+            continue
+        hit["carried_from"] = "%s (no cited or citing file changed: %d Paragon, %d DAOLib)" % (d, len(mine), len(lib))
+        with open(here + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(hit, f, indent=1)
+        os.replace(here + ".tmp", here)
+        return here
+    return None
+
+
 def reading(addr, facts, info, opts, start_text=""):
     """One reader: asked, checked and sent back until the answer is complete or the retries are spent."""
     dumped, retry_text, answer, errors, derived, cost = set(), start_text, None, [], None, 0.0
@@ -704,6 +746,8 @@ def work(run, addr, opts):
     if sc:
         return finish_scoped(run, addr, facts, sc)
     cache = answers_path(state, addr)
+    if not os.path.isfile(cache) and not node.get("context"):
+        carry_answer(state, addr, candidates(snap, addr, facts["name"]))
     if os.path.isfile(cache) and not node.get("context"):
         with open(cache, encoding="utf-8") as f:
             hit = json.load(f)
