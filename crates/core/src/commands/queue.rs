@@ -451,18 +451,41 @@ impl World {
 
     /// `ClearAllCommands(1, 0)`, the hard clear, as the engine runs it on a creature taken out of its area
     /// (`CCCreature::RemoveFromArea` 0x006B6E60, slot 0xFC): the queued commands not static freed, the command under way
-    /// ended as cleared (COMMAND_COMPLETE with -2) unless static (`Functions::clear`'s hard case). Whether there was
-    /// anything to clear.
+    /// ended as cleared (COMMAND_COMPLETE with -2) unless static. Whether there was anything to clear.
     pub fn clear_all_commands_hard(&mut self, object: u32) -> bool {
+        self.clear_all_commands_with(object, true, false)
+    }
+
+    /// `CCObject::ForScript_ClearAllCommands(hard, and_static)` (0x0073C930): every queued command not static (+0xC == 0,
+    /// 0x0073C985) freed with no COMMAND_COMPLETE, a static one kept, then `ClearCurrentCommand(-2, 0, hard, and_static)`
+    /// ([`World::clear_current_command`]). Whether anything was freed or cleared.
+    pub fn clear_all_commands_with(&mut self, object: u32, hard: bool, and_static: bool) -> bool {
         let Some(o) = self.get_mut(object) else { return false };
         let queued = o.commands.len();
         o.commands.retain(|c| c.is_static);
-        let current = o.current.take_if(|c| !c.is_static);
-        let had = o.commands.len() < queued || current.is_some();
-        if let Some(c) = current {
-            self.command_ended(object, &c, CLEARED, false);
+        let freed = o.commands.len() < queued;
+        self.clear_current_command(object, hard, and_static) || freed
+    }
+
+    /// `CCObject::ClearCurrentCommand(-2, 0, a4, a5)` (0x0073C730), the clear's half that ends the command under way as
+    /// cleared (`Commands::End` 0x0064A510, COMMAND_COMPLETE with -2, queued): nothing with none under way (0x0073C73D). A
+    /// static one (+0xC == 1) is a candidate only with `a5` (0x0073C74B-0x0073C759, 0x0073C752 the immediate test: the immediate argument, 0 here, is the
+    /// other way in; its one caller passing 1 is StepCommands' own end, 0x0073D377 and 0x0073D436, which the step's ends
+    /// run themselves). A candidate is cleared when its sub-action list is empty (0x0073C76D, a finished command), with
+    /// `a4` 1 (0x0073C776), or when its front sub-action's byte +4 is 0 (0x0073C77F, [`interruptible`]). The callers:
+    /// `ClearAllCommands(x, y)` passes (x, y) (0x0073C9C6), `ClearCurrentCommand`'s script handler (1, 0) (0x0065BF8A), and
+    /// `RemoveCommand` (1, 0) (0x0073CA0D). Whether it was cleared.
+    pub fn clear_current_command(&mut self, object: u32, a4: bool, a5: bool) -> bool {
+        let Some(o) = self.get_mut(object) else { return false };
+        let Some(c) = o.current.as_ref() else { return false };
+        let candidate = !c.is_static || a5;
+        let gives_way = a4 || o.finished.is_some_and(|(id, _)| id == c.id) || interruptible(c);
+        if !(candidate && gives_way) {
+            return false;
         }
-        had
+        let Some(c) = o.current.take() else { return false };
+        self.command_ended(object, &c, CLEARED, false);
+        true
     }
 
     /// A command taken off as under way ended: `command_completed`, then a pending deactivation
@@ -508,9 +531,9 @@ impl World {
             return;
         }
         o.active = false;
-        // ClearAllCommands(1, 1): nothing is under way now; what waits is dropped, silently (its
-        // treatment of queued commands is not read).
-        o.commands.clear();
+        // ClearAllCommands(1, 1) (0x0073C930): nothing is under way now; what waits not static is dropped, silently
+        // (0x0073C985), a static one kept.
+        o.commands.retain(|c| c.is_static);
         if immediate {
             self.deactivated_at_end.insert(object, (done.kind, status));
         }
@@ -655,22 +678,9 @@ impl Functions<'_> {
     /// soft clear, only where its running step is interruptible (`interruptible`) or there is none, a finished command's
     /// list being empty (ClearCurrentCommand(result, immediate, a3, a4): cleared where the list is empty, or a3 is 1, or a3
     /// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
-    /// Whether there was anything to clear.
+    /// Whether there was anything to clear ([`World::clear_all_commands_with`]).
     pub(super) fn clear(&mut self, object: u32, hard: bool) -> bool {
-        let Some(o) = self.world.get_mut(object) else {
-            return false;
-        };
-        let queued = o.commands.len();
-        o.commands.retain(|c| c.is_static);
-        let cleared = o.current.as_ref().is_some_and(|c| {
-            !c.is_static && (hard || o.finished.is_some_and(|(id, _)| id == c.id) || interruptible(c))
-        });
-        let current = if cleared { o.current.take() } else { None };
-        let had = o.commands.len() < queued || current.is_some();
-        if let Some(c) = current {
-            self.world.command_ended(object, &c, CLEARED, false);
-        }
-        had
+        self.world.clear_all_commands_with(object, hard, false)
     }
 
     /// The add behaviour of a command of `kind` given to an object (QueueCommand, 0x0073CD10):

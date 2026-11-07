@@ -408,6 +408,9 @@ pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>)
     if !crate::creature_update::updates_free(f.world, leader) {
         return;
     }
+    // The update's seconds are its `ObjectTimer` milliseconds times the double at 0x00AE7118 (0x006BE5B8, `[ESP+0x28]`), which
+    // `CCParty::Update` adds raw to both clocks at its head: `update_secs`, all the time since the creature's last update.
+    // The call is the statue block's (0x006BE85F the controlled flag, 0x006BE876), so only an update that runs it counts.
     let seconds = f.world.update_secs(leader, seconds);
     let state = &mut f.world.party_state.follow;
     state.timer += seconds;

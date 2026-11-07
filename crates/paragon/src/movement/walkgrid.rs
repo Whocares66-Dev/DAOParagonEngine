@@ -339,16 +339,35 @@ impl WalkGrid {
         self.kind(row, column) < 7
     }
 
-    /// A cell's height in metres.
+    /// A cell's height in metres (`Grid::CellHeight` 0x00A492D0): 0 off the grid (0x00A492E6-0x00A492F9) or where the
+    /// grid has no heights (0x00A492DD).
     pub fn height(&self, row: i32, column: i32) -> f32 {
         self.index(row, column)
-            .map_or(0.0, |i| f32::from(self.heights[i]) * self.height_unit)
+            .and_then(|i| self.heights.get(i))
+            .map_or(0.0, |&h| f32::from(h) * self.height_unit)
     }
 
     /// The cell a point of the level (x, y) is in, as (row, column).
     pub fn cell_of(&self, p: Vec2) -> (i32, i32) {
         let local = (p - self.base) / self.cell;
         (local.y.floor() as i32, local.x.floor() as i32)
+    }
+
+    /// The cell a point is in as `Grid::RowOfPoint` (0x00A49410) and `ColumnOfPoint` (0x00A49440) give it:
+    /// trunc((v - padding - base) / cell + 0.5) (the double 0.5 at 0x00AE70F8, padding half a cell), a negative one
+    /// taken as 0 (0x00A4942F `SETL`), so a point below the grid's base reads its first row or column.
+    pub fn point_cell(&self, p: Vec2) -> (i32, i32) {
+        // 0x00A49420 `FADD double [0x00AE70F8]`: 0.5, and the padding half a cell.
+        let to_cell = |v: f32, base: f32| (((v - self.cell * 0.5 - base) / self.cell + 0.5).trunc() as i32).max(0);
+        (to_cell(p.y, self.base.y), to_cell(p.x, self.base.x))
+    }
+
+    /// `Pathfinding::World::GetCellHeight` (0x00A473A0): the height of the cell a point is in, by `RowOfPoint` and
+    /// `ColumnOfPoint` ([`Self::point_cell`]) and `CellHeight` ([`Self::height`]); 0 for a grid with no rows or columns
+    /// (0x00A473BB, 0x00A473C1).
+    pub fn cell_height(&self, p: Vec2) -> f32 {
+        let (row, column) = self.point_cell(p);
+        self.height(row, column)
     }
 
     /// A cell's middle on the ground, in the level's space.
@@ -454,8 +473,6 @@ impl WalkGrid {
             let kind = self.kind(r, c);
             kind >= 8 || kind == 7 || (kind == 6 && m.class == 0) || (kind == 5 && m.class != 0)
         };
-        // A negative cell is taken as 0 (0x00A49410, 0x00A49440: DAOLib LY08, two readings).
-        let to_cell = |v: f32, base: f32| (((v - self.cell * 0.5 - base) / self.cell + 0.5).trunc() as i32).max(0);
         let length = (to - from).length();
         let step = if length > 0.0 { self.cell * 0.5 / length } else { 2.0 };
         let mut counts = [0u32; 9];
@@ -464,7 +481,8 @@ impl WalkGrid {
         while t <= 1.0 {
             let p = from.lerp(to, t);
             t += step;
-            let (r, c) = (to_cell(p.y, self.base.y), to_cell(p.x, self.base.x));
+            // A negative cell is taken as 0 (0x00A49410, 0x00A49440: DAOLib LY08, two readings).
+            let (r, c) = self.point_cell(p);
             if self.placeable_counter(r, c) != 0 {
                 return false;
             }
@@ -2495,6 +2513,21 @@ pub(crate) mod tests {
         assert_eq!(g.sound_byte(Vec2::new(5.0, 5.0)), 0);
         g.sounds = Arc::new(Vec::new());
         assert_eq!(g.sound_byte(Vec2::new(0.25, 0.25)), 0);
+    }
+
+    /// `GetCellHeight` (0x00A473A0): a point below the grid's base reads its first row and column (`RowOfPoint` 0x00A4942F
+    /// takes a negative cell as 0); one past its far edge, or a grid with no heights, reads 0 (`CellHeight` 0x00A492E6,
+    /// 0x00A492DD).
+    #[test]
+    fn a_cell_height_below_the_base_is_the_first_cells() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.heights = Arc::new(vec![4, 0, 0, 0]);
+        g.height_unit = 0.5;
+        assert_eq!(g.cell_height(Vec2::new(0.25, 0.25)), 2.0);
+        assert_eq!(g.cell_height(Vec2::new(-3.0, -3.0)), 2.0);
+        assert_eq!(g.cell_height(Vec2::new(5.0, 0.25)), 0.0);
+        g.heights = Arc::new(Vec::new());
+        assert_eq!(g.cell_height(Vec2::new(0.25, 0.25)), 0.0);
     }
 
     /// A 10 by 10 grid of 0.5 m cells, all kind 0 but a wall of kind 7 across column 5 from row 2 up,

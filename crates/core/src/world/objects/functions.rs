@@ -1144,15 +1144,20 @@ impl World {
     /// ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's.
     pub(crate) fn set_active(&mut self, o: u32, active: bool) {
         let kept = !active && crate::party::in_party(self, o);
+        let mut changed = false;
         if let Some(x) = self.get_mut(o) {
             x.deactivating = false;
             if !kept {
+                changed = x.active != active;
                 x.active = active;
             }
-            if !active && !kept {
-                x.commands.clear();
-                x.current = None;
-            }
+        }
+        // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
+        // active byte is written): what waits not static is freed, a static queued command kept, and the command under
+        // way ended as cleared whatever it is ([`World::clear_all_commands_with`], 0x0073C730 with a4 and a5 1), its
+        // COMMAND_COMPLETE queued.
+        if !active && changed {
+            self.clear_all_commands_with(o, true, true);
         }
         if !kept {
             // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.

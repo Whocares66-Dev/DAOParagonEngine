@@ -1,0 +1,116 @@
+//! The corpse-decay contracts of a creature's update (`CCCreature::UpdateCorpseDecay` 0x006BC670, with
+//! `SEffectsHolder::HasTopDeathEffect` 0x0079F4A0): when a corpse's clock runs, when it fades and when it is gone.
+
+mod common;
+
+use common::{creature, set_health, world};
+use paragon_core::{DURATION_DEATH, EffectData, Functions, World, decay_corpse_hidden, decay_corpses_shown};
+
+/// No tables: every appearance's DecayBehaviour is 0 (it decays).
+struct NoTables;
+
+impl paragon_core::Data for NoTables {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A death effect (duration type 6), its flag 3 (DEATH raised, the effect's +0x54 flags) as given.
+fn death_effect(raised: bool, invalid: bool) -> EffectData {
+    EffectData {
+        duration_type: DURATION_DEATH,
+        marks: vec![0, 0, 0, i32::from(raised)],
+        invalid,
+        ..EffectData::default()
+    }
+}
+
+/// A dead creature holding `effects`.
+fn corpse(w: &mut World, area: u32, effects: Vec<EffectData>) -> u32 {
+    let c = creature(w, area, 0, [0.0; 3]);
+    set_health(w, c, 0.0);
+    w.get_mut(c).unwrap().effects = effects;
+    c
+}
+
+/// `n` frames of `seconds`, both halves of the decay's update and the destroys due.
+fn run(w: &mut World, seconds: f32, n: usize) {
+    for _ in 0..n {
+        w.now += f64::from(seconds);
+        let mut f = Functions::new(w);
+        f.data = Some(&NoTables);
+        decay_corpses_shown(&mut f, seconds);
+        for id in f.world.update_order() {
+            decay_corpse_hidden(&mut f, id, seconds);
+        }
+        w.destroy_due();
+    }
+}
+
+/// `UpdateCorpseDecay` 0x006BC691 (`HasTopDeathEffect(+0x70, true)`, its flag test 0x0079F4C9-0x0079F4CB): a dead creature
+/// whose death effect has not yet raised DEATH counts no decay time, however long it lies; once its DEATH is raised the
+/// clock runs and the corpse goes.
+#[test]
+fn update_corpse_decay_waits_for_the_death_to_be_raised() {
+    let (mut w, area) = world();
+    let c = corpse(&mut w, area, vec![death_effect(false, false)]);
+    run(&mut w, 1.0, 70);
+    assert_eq!(w.get(c).unwrap().creature.decay.dead_ms, 0.0);
+    w.get_mut(c).unwrap().effects[0].marks[3] = 1;
+    run(&mut w, 1.0, 70);
+    assert!(w.get(c).is_none(), "decayed once its DEATH was raised");
+}
+
+/// `HasTopDeathEffect` 0x0079F4C0: the top effect is chosen among every listed effect, invalid ones too
+/// (`FindTopAnimationEffect` 0x00A64640 tests no validity; the latest of equal priority wins), and an invalid top answers
+/// no (0x0079F4B4, 0x0079F4BA the death duration): a corpse whose latest death effect is invalid does not decay, though it
+/// holds an earlier valid one.
+#[test]
+fn has_top_death_effect_answers_no_for_an_invalid_top() {
+    let (mut w, area) = world();
+    let c = corpse(&mut w, area, vec![death_effect(true, false), death_effect(true, true)]);
+    run(&mut w, 1.0, 70);
+    assert_eq!(w.get(c).unwrap().creature.decay.dead_ms, 0.0);
+}
+
+/// `UpdateCorpseDecay` 0x006BC67F: a living creature's update changes nothing, so one revived while it waited to fade keeps
+/// its place on the pending list and counts toward CorpseLimit (0x006BC6D7): with a limit of 0 the next corpse is cut to
+/// delay 0 (`SetDecayDelay`, 0x0069F360) and starts to fade at once.
+#[test]
+fn update_corpse_decay_leaves_a_revived_creature_on_the_pending_list() {
+    let (mut w, area) = world();
+    w.decay.limit = 0;
+    let revived = corpse(&mut w, area, vec![death_effect(true, false)]);
+    run(&mut w, 1.0, 1);
+    set_health(&mut w, revived, 5.0);
+    run(&mut w, 1.0, 1);
+    let next = corpse(&mut w, area, vec![death_effect(true, false)]);
+    run(&mut w, 1.0, 1);
+    let d = &w.get(next).unwrap().creature.decay;
+    assert!(d.delay_set, "cut to delay 0 by the revived creature's entry");
+    assert!(d.fade.is_some(), "fading at once");
+}
+
+/// `UpdateCorpseDecay` 0x006BC6F9: at the end the fade is turned off (`SetFade(0.0, false)`, +0x1A4 false) and
+/// `DecayCorpse(true)` runs whatever the step did before (its own once-only guard, +0x794); the corpse is gone as the
+/// step's destroy falls due.
+#[test]
+fn update_corpse_decay_turns_the_fade_off_at_the_end() {
+    let (mut w, area) = world();
+    let c = corpse(&mut w, area, vec![death_effect(true, false)]);
+    run(&mut w, 1.0, 59);
+    assert!(
+        w.get(c).unwrap().creature.decay.fade.is_some(),
+        "fading in its last 2 s"
+    );
+    run(&mut w, 0.5, 2);
+    assert!(w.get(c).is_none_or(|o| o.creature.decay.fade.is_none()));
+    run(&mut w, 1.0, 1);
+    assert!(w.get(c).is_none());
+}

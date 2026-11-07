@@ -117,6 +117,11 @@ impl CreatureHost for Host<'_> {
         self.grid
             .is_none_or(|g| g.0.triangle_clear(wedge.map(Vec2::from_array)))
     }
+    // `GetCellHeight` (0x00A473A0): the cell the point is in (`RowOfPoint`, `ColumnOfPoint`) and its height (`CellHeight`);
+    // 0 where the area has no walk grid (0x00A473EA).
+    fn cell_height(&self, at: [f32; 2]) -> f32 {
+        self.grid.map_or(0.0, |g| g.0.cell_height(Vec2::from_array(at)))
+    }
     fn playing(&self, _id: u32) -> Option<i32> {
         self.playing
     }

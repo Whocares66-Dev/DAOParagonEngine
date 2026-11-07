@@ -22,12 +22,14 @@
 //!   the step cut into pieces of 0.25 m, each ray starting high enough for the climb a capsule makes over a piece.
 //! - **The eye-to-eye ray** (0x0067C530, DAOLib dev/COLLISION.md): mask 0x24, z + 1.8 at both ends.
 //! - **A creature's room** (0x00695D70 over ChunkManager slot 2, 0x005D1E00, DAOLib dev/COLLISION.md
-//!   section 3): a ray from (x, y, z + 2.0) straight down, unbounded, mask 0x20 (static geometry), the
+//!   section 3): a ray from (x, y, z + h + 2.0) straight down, unbounded, mask 0x20 (static geometry), the
 //!   first hit whose actor has a room id; the id is the actor record's EnvRoomID, the same numbering
-//!   as the layout's room list and each `.rml`'s EnvRoomVisibilityList. [`Ground::room_of`] casts it
-//!   once for a creature and keeps it while the creature stands still. INFERRED: the order hits are
-//!   taken in (nearest first here; the engine's report order is not read), the offset slot 0x1B0(0)
-//!   added to z (taken as 0), and the hit's flags bit 2 that the engine also skips (not read).
+//!   as the layout's room list and each `.rml`'s EnvRoomVisibilityList; h is the object's `GetHeight(0)`
+//!   (slot 0x1B0, added at 0x00695DA5: [`paragon_core::get_height`]). [`Ground::room_of`] casts it
+//!   once for a creature and keeps it while the creature stands still. `IAreaLayout::RoomAt` (0x005D1E00) takes
+//!   the hits in the order the scene's RaycastAllRay (slot 0x20, 0x005D1EB7) lists them, where the shim takes the
+//!   nearest first; it passes over a hit whose flags (+0x20) have bit 2 (0x005D1F16), which the shim does not; and
+//!   with no room hit it answers the layout's slot 0x14 (0x005D1F7D), where the shim answers none.
 //! - **The area query's room test** (0x00685B50, lib-agent-2's reading): [`Ground::views`], a
 //!   newcomer in the perceiver's room or in one its room sees; a perceiver in no room sees no one.
 //! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's are
@@ -103,6 +105,8 @@ pub struct GroundScene {
     connects: HashMap<i32, Vec<i32>>,
     /// A creature's room as last cast, with the position it was cast at.
     rooms: Mutex<HashMap<u32, ([f32; 3], Option<i32>)>>,
+    /// The install, for the tables an object's `GetHeight` reads (its room's ray, [`Ground::room_of`]); none in a test.
+    install: Option<Arc<Index>>,
     /// Each placeable shape's prop, with the script object it belongs to and whether it blocks sight
     /// (`CCPlaceable::BlocksSight`: placeable base type 1 or 8).
     owners: Mutex<HashMap<u32, (u32, bool)>>,
@@ -159,7 +163,7 @@ impl Ground {
 
     /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
     /// [`current`] either way.
-    pub fn read(install: &Index, level: &str) -> Option<Self> {
+    pub fn read(install: &Arc<Index>, level: &str) -> Option<Self> {
         let _phase = daolib_sys::profile::phase("Ground::read");
         // PARAGON_NO_GROUND: no collision, the walk grid's heights as before (for comparing pictures).
         let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
@@ -207,6 +211,7 @@ impl Ground {
                 sees: sees_connects.0,
                 connects: sees_connects.1,
                 rooms: Mutex::default(),
+                install: Some(install.clone()),
                 owners: Mutex::default(),
             }))),
             Err(e) => {
@@ -617,16 +622,26 @@ impl Ground {
             .is_ok_and(|c| c.cast(from, to, SIGHT_MASK).is_none())
     }
 
-    /// The room a creature stands in (see the module), cast once while it stays where it is; none for no room.
+    /// The room a creature stands in (see the module), cast once while it stays where it is; none for no room. The ray
+    /// starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5, [`paragon_core::get_height`]: a placeable
+    /// has a model where its type names one, as the level draws it).
     pub fn room_of(&self, world: &paragon_core::World, id: u32) -> Option<i32> {
-        let at = world.get(id)?.position;
+        let o = world.get(id)?;
+        let at = o.position;
         let mut kept = self.0.rooms.lock().ok()?;
         if let Some((was, room)) = kept.get(&id)
             && *was == at
         {
             return *room;
         }
-        let room = self.0.collision.read().ok()?.room_at(at);
+        let height = self.0.install.as_deref().map_or(0.0, |install| {
+            let data = crate::scripting::install_data::InstallData::new(install, None);
+            let has_model = o.kind != paragon_core::ObjectType::Placeable
+                || crate::world::area::placeable_model(install, &o.resref).is_some();
+            paragon_core::get_height(world, Some(&data), id, has_model)
+        });
+        let [x, y, z] = at;
+        let room = self.0.collision.read().ok()?.room_at([x, y, z + height]);
         kept.insert(id, (at, room));
         room
     }
@@ -1072,6 +1087,7 @@ mod tests {
             sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
             connects: HashMap::default(),
             rooms: Mutex::default(),
+            install: None,
             owners: Mutex::default(),
         }))
     }
@@ -1468,7 +1484,7 @@ mod tests {
         };
         let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
         let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let ground = Ground::read(&install, &level).expect("scene");
+        let ground = Ground::read(&Arc::new(install), &level).expect("scene");
         let samples: Vec<[f32; 4]> =
             serde_json::from_str(&std::fs::read_to_string(&track).expect("track")).expect("json");
         let (h, r) = std::env::var("PARAGON_TRACK_CAPSULE")

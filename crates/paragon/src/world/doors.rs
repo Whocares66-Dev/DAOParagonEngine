@@ -815,7 +815,7 @@ mod tests {
             let install = daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index")))
                 .expect("index");
             let layout = crate::world::area::Area::read(&install, &name).expect("area").layout;
-            crate::movement::ground::Ground::read(&install, &layout)
+            crate::movement::ground::Ground::read(&std::sync::Arc::new(install), &layout)
         };
         if let Ok(out) = std::env::var("PARAGON_SURVEY_DUMP") {
             let stride: i32 = std::env::var("PARAGON_SURVEY_STRIDE")

@@ -64,3 +64,42 @@ pub const PLACEABLE_ACTION: &str = "placeable_action";
 /// A placeable's maximum health (+0x670), as SetMaxHealth keeps it (combat.rs); its health is
 /// "health" (+0x66C).
 pub const MAX_HEALTH: &str = "max_health";
+
+/// What an object's `GetHeight(0)` (slot 0x1B0) answers: how far above its place `CCObject::UpdateRoom` (0x00695D70, the
+/// call at 0x00695DA5) starts the ray that finds its room. By class:
+/// - a creature (`CCCreature::GetHeight` 0x006A1A30): its appearance's height (`[+0x7B0]+0x64`, 0x006A1A6B), which
+///   `CAppearance::SizeFromAprBase` (0x00748A40) reads from its apr_base row: `Height`, or `Height_F` where the
+///   appearance's gender byte +0x50 is 2 (0x00748A7C), 1.8 where the row has none (the float at 0x00AFEBA0). The
+///   appearance object is made with the creature (`InitMembers` 0x006B4114) and the argument is 0 here, so the head
+///   node's height and the 1.75 after it (0x006A1A82 onward) are not reached from this call;
+/// - a placeable (`CCPlaceable::GetHeight` 0x00750F80): its +0x6C8, `GetModelTopHeight` (0x0074CC80) as its model
+///   loaded: the placeable_types (table 93, 0x0074CCC6) `Height` where it has a model (0x0074CCA1) and the row gives a
+///   non-zero one ([`placeables::model_top_height`]); the model's box (`GetWorldBoundingBoxCorners` 0x00543010) is not
+///   given, so a type with no such height reads 0;
+/// - any other object (`CCObject::GetHeight` 0x0069A030): 0.
+///
+/// `has_model` is whether the host built the object's model.
+pub fn get_height(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    id: u32,
+    has_model: bool,
+) -> f32 {
+    let Some(o) = world.get(id) else { return 0.0 };
+    match o.kind {
+        crate::world::ObjectType::Creature => {
+            // 0x00748A7C `CMP byte [ESI+0x50], 0x2`: the female column.
+            let female = o.state.get("gender").copied() == Some(2);
+            let column = if female { "Height_F" } else { "Height" };
+            data.and_then(|d| d.m2da_float(crate::tables::TABLE_APPEARANCE, column, o.appearance, ""))
+                // 0x00AFEBA0: the default height, 1.8.
+                .unwrap_or(1.8)
+        }
+        crate::world::ObjectType::Placeable if has_model => {
+            // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
+            let table = data.and_then(|d| d.m2da_float(93, "Height", o.appearance, ""));
+            placeables::model_top_height(table, None, o.position[2])
+        }
+        _ => 0.0,
+    }
+}

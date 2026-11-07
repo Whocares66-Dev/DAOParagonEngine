@@ -264,7 +264,7 @@ pub use world::objects::placeables::{
     IS_BODY_BAG, action_unless_plot, jump_point_of_placeable, model_top_height, patch_covers, placeable_ai_level,
     placeable_turn, placeable_turn_to, set_is_body_bag, shows_interactive_effect,
 };
-pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
+pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, get_height};
 pub use world::placement::{Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, segment_clear_of_creatures};
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};

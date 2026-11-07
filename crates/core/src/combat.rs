@@ -128,8 +128,6 @@ pub struct CreatureData {
     /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
     /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
     pub head: Option<f32>,
-    /// Whether each one perceived was hostile when last announced (APPEAR) (perception.rs).
-    pub announced: HashMap<u32, bool>,
     /// The byte at creature +0xB80: seen by the party. Set when an active party member's `AddPerceived` (0x006B3240, the
     /// APPEAR path, 0x006B3291) takes this creature into its list; cleared when the controlled creature's update loses it
     /// (`UpdatePerception` 0x006B89B0, 0x006B8C2F), and at the creature's making (`InitMembers` 0x006B4070, 0x006B4163). The
@@ -458,7 +456,7 @@ impl Functions<'_> {
     /// current was above 0 and is now at or below it, and the creature has EVENT_TYPE_MANA_STAM_DEPLETED (64, 0x40) enabled
     /// (`IsEventEnabled`): that event is queued through `AIMaster::AddEventDeltaTime` (0x0064ACE0), no delay, the creature its
     /// creator and target. Nothing else; a total that falls through the engine link does not notify.
-    fn mana_changed(&mut self, o: u32, p: i32, old: f32) {
+    pub(crate) fn mana_changed(&mut self, o: u32, p: i32, old: f32) {
         if p != MANA_STAMINA || old <= 0.0 {
             return;
         }
@@ -585,7 +583,6 @@ impl Functions<'_> {
     pub(crate) fn clear_perception_list(&mut self, o: u32) {
         if let Some(c) = self.creature_data_mut(o) {
             c.perceived.clear();
-            c.announced.clear();
             c.pending.clear();
         }
     }

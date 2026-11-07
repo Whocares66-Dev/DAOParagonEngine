@@ -228,15 +228,25 @@ pub(crate) fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
 
 /// `UpdateCorpseDecay` (0x006BC670) for one creature, `seconds` after its last.
 fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
-    // `UpdateCorpseDecay`'s first test is `IsDead` (slot 0x1D0, 0x006A3660).
+    // `UpdateCorpseDecay`'s first test is `IsDead` (slot 0x1D0, 0x006A3660): a living creature returns at once
+    // (0x006BC67F), its clock, fade, step and the pending list as they are. A revived one keeps its id on the list (the
+    // list's only other remover is the creature's destructor, 0x006BB154), where it counts toward the limit; its clock was
+    // reset by the health handler (`revive`), the step byte and the fade are not.
     if !f.world.creature_dead(id) {
-        // Revived (the health handler sets +0xC88 to 0): the decay starts again.
-        if let Some(o) = f.world.get_mut(id) {
-            o.creature.decay = CorpseDecay::default();
-        }
-        f.world.decay.pending.retain(|&p| p != id);
         return;
     }
+    // Then the top death effect, with its flag 3 (0x006BC691 `HasTopDeathEffect(+0x70, true)`): a creature still falling,
+    // whose DEATH has not been raised, counts no time.
+    if !f
+        .world
+        .get(id)
+        .is_some_and(|o| crate::effects::has_top_death_effect(f.data, o, true))
+    {
+        return;
+    }
+    // `SyncAlign::SetRate(+0x744, 0.0)` comes next (0x006BC69F): it stops a sync-align record's rate where the corpse has
+    // one. No creature holds a record in the world (`animation::sync_align` is the record's rule; a paired animation's host
+    // binds none yet), so there is no rate to stop.
     if !decayable(f, id) {
         return;
     }
@@ -248,25 +258,26 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     o.creature.decay.dead_ms += f64::from(seconds) * 1000.0;
     let (dead, stepped) = (o.creature.decay.dead_ms, o.creature.decay.stepped);
     if dead >= total {
-        o.creature.decay.fade = Some(0.0);
-        f.world.decay.pending.retain(|&p| p != id);
-        if !stepped {
-            step(f, id, true);
-        }
-        // The end of `UpdateCorpseDecay` (0x006BC670): a pooled creature is deactivated (slot 0x140(0), `SetActive`), which
-        // makes it available again for `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
+        // The end (0x006BC6F9): `SetFade(0.0, false)` turns the fade off (+0x1A4 false), then `DecayCorpse(true)`, which
+        // carries its own once-only guard (+0x794), then the pooled creature's `SetActive(0)` (0x006BC7B4), and last the
+        // id off the pending list.
+        o.creature.decay.fade = None;
+        step(f, id, true);
+        // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
+        // `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
         if f.world.get(id).is_some_and(|o| o.creature.pool.is_some()) {
             f.world.set_active(id, false);
         }
+        f.world.decay.pending.retain(|&p| p != id);
         return;
     }
     let left = total - dead;
     if left < FADE_MS {
         o.creature.decay.fade = Some((left / FADE_MS) as f32);
-        f.world.decay.pending.retain(|&p| p != id);
         if left <= STEP_LEFT_MS && !stepped {
             step(f, id, false);
         }
+        f.world.decay.pending.retain(|&p| p != id);
     } else if !f.world.decay.pending.contains(&id) {
         f.world.decay.pending.push(id);
     }
@@ -300,6 +311,12 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
         w.get_mut(c).unwrap().appearance = appearance;
         w.set_dead_for_test(c, true);
+        // Its death effect, DEATH raised (flag 3): what `HasTopDeathEffect(true)` asks before any decay (0x006BC691).
+        w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
+            duration_type: crate::effects::DURATION_DEATH,
+            marks: vec![0, 0, 0, 1],
+            ..Default::default()
+        });
         c
     }
 
@@ -368,9 +385,10 @@ mod tests {
         assert!(w.get(c).is_none());
         let d = corpse(&mut w, 0);
         w.decay.total_ms = 5000.0;
-        // Faded by 5 s, but with no bag the step waits for 15 s dead (0x3A98).
+        // Faded by 5 s, the fade then off (SetFade(0, false), 0x006BC6F9), but with no bag the step waits for 15 s dead
+        // (0x3A98).
         run(&mut w, 1.0, 14);
-        assert!(w.get(d).is_some_and(|o| o.creature.decay.fade == Some(0.0)));
+        assert!(w.get(d).is_some_and(|o| o.creature.decay.fade.is_none()));
         run(&mut w, 1.0, 2);
         assert!(w.get(d).is_none());
     }
@@ -392,13 +410,15 @@ mod tests {
     }
 
     #[test]
-    fn a_living_creature_starts_again_and_a_bag_outlives_its_creature() {
+    fn a_living_creature_is_left_as_it_is_and_a_bag_outlives_its_creature() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         run(&mut w, 1.0, 5);
+        let before = w.get(c).unwrap().creature.decay.clone();
         w.set_dead_for_test(c, false);
         run(&mut w, 1.0, 1);
-        assert_eq!(w.get(c).unwrap().creature.decay, CorpseDecay::default());
+        // UpdateCorpseDecay returns for the living (0x006BC67F): only the health handler resets the clock.
+        assert_eq!(w.get(c).unwrap().creature.decay, before);
         w.set_dead_for_test(c, true);
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);

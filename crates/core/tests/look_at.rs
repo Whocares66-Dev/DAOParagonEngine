@@ -244,17 +244,3 @@ fn look_at_apply_0x006ca990_ends_returning_in_off() {
     automatic.finish_apply();
     assert_eq!(automatic.mode, Mode::Automatic);
 }
-
-/// CCCreature::UpdateIdleTwitch 0x006AB6E0: a twitch is queued, and the look-at disabled with it (0x006AB8D7), in the explore, combat
-/// and GUI modes only.
-#[test]
-fn cccreature_update_idle_twitch_0x006ab6e0_disables_the_look_at_with_a_twitch() {
-    use paragon_core::GameMode;
-    use paragon_core::idle_twitch::{picks_twitch, queued_commands};
-    for mode in [GameMode::Explore, GameMode::Combat, GameMode::Gui] {
-        assert!(picks_twitch(mode));
-        assert!(!queued_commands(false, mode, 0).is_empty());
-    }
-    assert!(!picks_twitch(GameMode::Dialog));
-    assert!(queued_commands(false, GameMode::Dialog, 0).is_empty());
-}

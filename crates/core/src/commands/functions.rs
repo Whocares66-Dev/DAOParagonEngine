@@ -263,12 +263,17 @@ impl Functions<'_> {
                     o.commands.remove(i);
                 }
             }
-            // ClearAllCommands 0x0065BDE0: handler (DAOLib dev/script_commands)
+            // ClearAllCommands 0x0065BDE0: handler (DAOLib dev/script_commands). Hard is the int being exactly 1
+            // (0x0065BE3E `CMP [ESP+0x8], 0x1; SETZ`); the result is 1 whenever the object exists (0x0065BE3C, 0x0065BE50
+            // `MOV ESI, 0x1`), whatever the clear did, else 0.
             538 => {
                 let object = m.pop_object()?;
-                let hard = m.pop_int()? != 0;
-                let had = self.clear(object, hard);
-                m.push(Value::Int(had.into()));
+                let hard = m.pop_int()? == 1;
+                let exists = self.world.get(object).is_some();
+                if exists {
+                    self.clear(object, hard);
+                }
+                m.push(Value::Int(exists.into()));
             }
             // GetCommandQueueSize 0x0066D1C0: handler (DAOLib dev/script_commands)
             724 => {
@@ -629,12 +634,10 @@ impl Functions<'_> {
             }
             // ClearCurrentCommand 0x0065BF50: handler (DAOLib dev/script_commands)
             540 => {
-                // The command under way ends as cleared (COMMAND_FAILED_COMMAND_CLEARED).
+                // `ClearCurrentCommand(-2, 0, 1, 0)` (0x0065BF8A): the command under way ends as cleared
+                // (COMMAND_FAILED_COMMAND_CLEARED) unless static (0x0073C759), whatever its step.
                 let object = m.pop_object()?;
-                let current = self.world.get_mut(object).and_then(|o| o.current.take());
-                if let Some(c) = current {
-                    self.world.command_ended(object, &c, CLEARED, false);
-                }
+                self.world.clear_current_command(object, true, false);
             }
             // CommandEquipItem 0x00651150, CommandEquipItem 0x0066F8B0: handler (DAOLib dev/script_commands)
             562 | 563 => {

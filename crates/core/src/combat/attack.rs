@@ -1268,7 +1268,7 @@ pub fn deathblow_choice(
     {
         return choice(0, 0, victim, "the target's current command is static".into());
     }
-    if crate::effects::has_top_death_effect(Some(data), o) {
+    if crate::effects::has_top_death_effect(Some(data), o, false) {
         return choice(0, 0, None, "the target is under a death effect".into());
     }
     if target_playing.is_some_and(|a| data.m2da_int_hashed(0, ANIM_STATE_HASH as i32, a) == Some(1)) {

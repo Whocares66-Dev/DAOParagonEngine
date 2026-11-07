@@ -683,7 +683,7 @@ fn an_idle_twitch_gives_way_to_a_soft_clear_and_a_scripts_animation_does_not() {
     use crate::idle_twitch::queued_commands;
     let mut w = World::default();
     let c = creature(&mut w);
-    let twitch = queued_commands(false, crate::GameMode::Explore, 1).remove(0);
+    let twitch = queued_commands(false, crate::idle_twitch::TWITCH_FIRST + 1).remove(0);
     w.add_command(c, twitch);
     w.start_next(c);
     let wait = call_with(&mut w, c, 578, &[F(1.0)]).remove(0);

@@ -676,6 +676,16 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
     assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
     f.world.set_dead_for_test(first, true);
     f.world.get_mut(first).unwrap().creature.decay.dead_ms = 59_000.0;
+    // Its death effect, DEATH raised: UpdateCorpseDecay decays nothing else (0x006BC691).
+    f.world
+        .get_mut(first)
+        .unwrap()
+        .effects
+        .push(crate::effects::EffectData {
+            duration_type: crate::effects::DURATION_DEATH,
+            marks: vec![0, 0, 0, 1],
+            ..Default::default()
+        });
     f.world.now += 2.0;
     crate::combat::decay::decay_corpses(&mut f, 2.0);
     f.world.destroy_due();

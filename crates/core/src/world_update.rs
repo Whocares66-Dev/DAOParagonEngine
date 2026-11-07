@@ -55,6 +55,11 @@ pub trait CreatureHost {
     fn wedge_clear(&self, _wedge: [[f32; 2]; 3]) -> bool {
         true
     }
+    /// The height of the walk grid's cell a point is in (`Pathfinding::World::GetCellHeight` 0x00A473A0); 0 with no grid
+    /// (0x00A473EA) or off it.
+    fn cell_height(&self, _at: [f32; 2]) -> f32 {
+        0.0
+    }
     /// The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), if it has a body.
     fn playing(&self, _id: u32) -> Option<i32> {
         None
@@ -142,9 +147,11 @@ pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn
     crate::world::properties::regenerate_one(f, id, crate::ai_slice::secs_of_ms(ms));
     let ring_clear = |c: [f32; 2], r: f32| host.ring_clear(c, r);
     let wedge_clear = |t: [[f32; 2]; 3]| host.wedge_clear(t);
+    let cell_height = |at: [f32; 2]| host.cell_height(at);
     let walls = crate::combat::melee_ring::RingWalls {
         ring_clear: &ring_clear,
         wedge_clear: &wedge_clear,
+        cell_height: &cell_height,
     };
     crate::combat::melee_ring::refresh_rings(f, id, &walls);
 }

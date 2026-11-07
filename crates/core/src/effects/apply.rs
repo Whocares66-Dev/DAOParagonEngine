@@ -34,16 +34,26 @@ fn start_visual(e: &mut EffectData, holder: u32) {
 const TYPE_2: i32 = 2;
 const TYPE_2_ENGINE_INT: i32 = 0x47B;
 
-/// `SEffectsHolder::HasTopDeathEffect(0)` (0x0079F4A0): the holder's top effect (its slot 17's list, +0x158) is a valid one of
-/// the death duration (+0x28 == 6, +0x48 == 0).
-pub fn has_top_death_effect(data: Option<&dyn crate::world::game::Data>, o: &crate::world::Object) -> bool {
-    super::animation::top_animation_effect(data, o).is_some_and(|t| t.duration_type == DURATION_DEATH)
+/// `SEffectsHolder::HasTopDeathEffect(requireFlag3)` (0x0079F4A0): the holder's top effect (its slot 17's list, +0x158),
+/// chosen over every effect listed, invalid ones too, is there (0x0079F4B4), of the death duration (0x0079F4BA, +0x28 == 6)
+/// and valid (0x0079F4C0, +0x48 == 0); with `require_flag3` (0x0079F4C9) its flag 3 must also be 1 (0x0079F4CB
+/// `CDataArrays::GetFlag(+0x54, 3)`), which the death's end sets as DEATH is raised ([`super::death::DEATH_RAISED_MARK`]).
+pub fn has_top_death_effect(
+    data: Option<&dyn crate::world::game::Data>,
+    o: &crate::world::Object,
+    require_flag3: bool,
+) -> bool {
+    super::animation::top_animation_effect(data, o).is_some_and(|t| {
+        t.duration_type == DURATION_DEATH
+            && !t.invalid
+            && (!require_flag3 || t.marks.get(super::death::DEATH_RAISED_MARK) == Some(&1))
+    })
 }
 
 /// [`has_top_death_effect`] or a simulated death held: the apply of a SimulateDeath calls the holder's death hook only without
 /// them (0x007A0E30: `!HasTopDeathEffect(holder, false) && !HasSimulateDeath(0)`).
 fn holds_death_state(o: &crate::world::Object, data: Option<&dyn crate::world::game::Data>) -> bool {
-    has_top_death_effect(data, o) || o.effects.iter().any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
+    has_top_death_effect(data, o, false) || o.effects.iter().any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
 }
 
 /// Whether the effects manager has handlers for a type (`InitHandlerTables` 0x007A1820: apply and remove entries for 1, 2 and

@@ -79,11 +79,10 @@ pub fn picks_twitch(mode: GameMode) -> bool {
 /// the back of its queue, in order:
 /// - while the combat trees are on (the mover's byte +0xF9, creature +0xB29, which `SetCombatTrees` sets through
 ///   `MovementController::SetCombatSpeed` 0xA631D0), a PlayAnimation 111 `unarmed_exit` with flag 3 set;
-/// - the twitch, `PickPauseTwitchAnimation` (0x006A01E0) giving row 640 + `pick` % 5 in the explore, combat and GUI modes
-///   and 0 (nothing queued) in any other: a PlayAnimation with int 2 (nLoops) -1, int 5 (the lead) 400 ms, flag 4 (play
-///   next) and flag 7 (interruptible) set. Here the commands' ints are [animation, nLoops, play next, blend in, next,
-///   lead] (`PlayingAnimation::new`).
-pub fn queued_commands(combat_trees: bool, mode: GameMode, pick: u32) -> Vec<CommandData> {
+/// - the twitch `row`, [`pick_pause_twitch`]'s, where it is not 0 (0x006AB848): a PlayAnimation with int 2 (nLoops) -1, int
+///   5 (the lead) 400 ms, flag 4 (play next) and flag 7 (interruptible) set. Here the commands' ints are [animation,
+///   nLoops, play next, blend in, next, lead] (`PlayingAnimation::new`).
+pub fn queued_commands(combat_trees: bool, row: i32) -> Vec<CommandData> {
     let mut queued = Vec::new();
     if combat_trees {
         let mut flags = vec![false; 4];
@@ -95,17 +94,29 @@ pub fn queued_commands(combat_trees: bool, mode: GameMode, pick: u32) -> Vec<Com
             ..CommandData::default()
         });
     }
-    if picks_twitch(mode) {
+    if row != 0 {
         let mut flags = vec![false; 8];
         flags[crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG] = true;
         queued.push(CommandData {
             kind: PLAY_ANIMATION,
-            ints: vec![TWITCH_FIRST + (pick % 5) as i32, -1, 1, 1, 0, 400],
+            // `UpdateIdleTwitch` 0x006AB6E0 (0x006AB866-0x006AB8C5): int 2 -1, int 5 400.
+            ints: vec![row, -1, 1, 1, 0, 400],
             flags,
             ..CommandData::default()
         });
     }
     queued
+}
+
+/// `PickPauseTwitchAnimation` (0x006A01E0): in the explore, combat and GUI modes (0, 1 and 3) row 640 + `rand() % 5`, the
+/// C runtime's draw taken only then; 0 in any other mode, with no draw.
+pub fn pick_pause_twitch(mode: GameMode, random: &mut crate::random::Randoms) -> i32 {
+    if picks_twitch(mode) {
+        // 0x006A01E0: `rand() % 5 + 0x280`.
+        TWITCH_FIRST + (random.crt_rand() % 5) as i32
+    } else {
+        0
+    }
 }
 
 /// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, whether its pause is its
@@ -204,27 +215,25 @@ pub fn update(
     if left > 0 {
         return;
     }
-    // Every path out of the expired countdown reloads it (0x006AB8DC).
+    // 0x006AB7B8 no blend-tree ability; 0x006AB7C9 `0x006A8580(0, 0)`, the weapons brought back to the template's state
+    // (the twitch waits for the next countdown); 0x006AB7DC no weapon drawn. Then the queuing, the twitch's pick drawn
+    // after the 111 is queued and before the reload (0x006AB83F).
+    if !blend_tree
+        && crate::world::creature::recheck_weapons_drawn(world, object, false) == crate::world::creature::Recheck::Same
+        && !drawn
+    {
+        let row = pick_pause_twitch(party.mode, &mut world.random);
+        for command in queued_commands(frame.combat_trees, row) {
+            world.add_command(object, command);
+        }
+        // A queued twitch disables the creature's look-at (0x006AB8CC `GetLookAt`, 0x006AB8D7 `LookAt::Disable`): it goes
+        // back to neutral for the twitch. No twitch (0x006AB848), no disable.
+        if row != 0 {
+            world.look_at_disabled.push(object);
+        }
+    }
+    // Every path out of the expired countdown reloads it last (0x006AB8E0), so its draw follows the pick's.
     *countdown = Some(countdown_ms(base, world.random.crt_rand(), 0));
-    if blend_tree {
-        return;
-    }
-    // 0x006A8580(0, 0): the weapons brought back to the template's state; the twitch waits for the next countdown.
-    if crate::world::creature::recheck_weapons_drawn(world, object, false) != crate::world::creature::Recheck::Same {
-        return;
-    }
-    if drawn {
-        return;
-    }
-    let pick = world.random.crt_rand();
-    for command in queued_commands(frame.combat_trees, party.mode, pick) {
-        world.add_command(object, command);
-    }
-    // A queued twitch disables the creature's look-at (0x006AB8CC `GetLookAt`, 0x006AB8D7 `LookAt::Disable`): it goes back to
-    // neutral for the twitch.
-    if picks_twitch(party.mode) {
-        world.look_at_disabled.push(object);
-    }
 }
 
 #[cfg(test)]
@@ -283,17 +292,18 @@ mod tests {
     /// (0x006AB7E2 to 0x006AB8C5, 0x006A01E0).
     #[test]
     fn a_twitch_is_queued_in_its_modes_after_the_unarmed_exit_where_the_combat_trees_are_on() {
-        for pick in 0..40 {
-            let q = queued_commands(false, GameMode::Explore, pick);
+        let mut random = crate::random::Randoms::default();
+        for _ in 0..40 {
+            let q = queued_commands(false, pick_pause_twitch(GameMode::Explore, &mut random));
             assert_eq!(q.len(), 1);
             assert!((640..645).contains(&q[0].ints[0]));
             assert!(q[0].flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
             assert_eq!(q[0].ints[1], -1);
         }
-        let q = queued_commands(true, GameMode::Gui, 3);
+        let q = queued_commands(true, TWITCH_FIRST + 3);
         assert_eq!(q.iter().map(|c| c.ints[0]).collect::<Vec<_>>(), [UNARMED_EXIT, 643]);
         for mode in [GameMode::Dead, GameMode::Dialog, GameMode::Cutscene, GameMode::Invalid] {
-            assert!(queued_commands(false, mode, 0).is_empty());
+            assert!(queued_commands(false, pick_pause_twitch(mode, &mut random)).is_empty());
         }
     }
 

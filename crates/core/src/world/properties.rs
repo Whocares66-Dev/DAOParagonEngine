@@ -812,6 +812,10 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     // strictly past the period (EBP 0x7D0 in combat, 0xBB8 out, 0x0071B0F5 / 0x0071B101); 0x0071B1D2-0x0071B1DD the
     // health's current above 0 (`FCOMP`, `TEST AH, 0x5; JP` past the step) before `RegenerateAll` at 0x0071B1E2.
     o.creature.regenerate_ms += own_ms;
+    // The currents of health and mana or stamina before the steps, 0 for one the creature lacks (0x0071B12F, 0x0071B167),
+    // for the two notifications after them.
+    let was_dead = get(&rows, o, crate::combat::HEALTH, CURRENT) <= 0.0;
+    let old_mana = get(&rows, o, crate::combat::MANA_STAMINA, CURRENT);
     while o.creature.regenerate_ms > every {
         o.creature.regenerate_ms -= every;
         // Each step asks the health (property 7) first: a creature at 0 or below counts its time and gains nothing.
@@ -835,6 +839,14 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
             set(&rows, o, *p, CURRENT, now + step);
         }
     }
+    // After the loop, whether or not a step ran, `NotifyPropertyChanged(7, oldHealth, 1)` and `(8, oldMana, 1)`
+    // (0x0071B201, 0x0071B214, 0x00719A00): the health handler, then the mana or stamina one, which raises
+    // MANA_STAM_DEPLETED for a negative regeneration that took the current from above 0 to 0 or below. The stats' dirty
+    // byte the step sets (stats+0x1B0) only tells `RefreshCreatureAttributes` (0x0071E300) to copy the
+    // properties into the interface's attribute mirror; Paragon's readers read the properties themselves, so it has no
+    // mirror to refresh.
+    f.health_changed(id, was_dead, true);
+    f.mana_changed(id, crate::combat::MANA_STAMINA, old_mana);
 }
 
 /// The cooldowns' tick and every creature's regeneration in the pass's order so far, then the rest by id: what a test of

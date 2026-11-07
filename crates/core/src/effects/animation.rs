@@ -37,6 +37,9 @@ pub fn animation_priority(data: Option<&dyn crate::world::game::Data>, e: &Effec
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
 /// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0x00A64640 scans from the back and
 /// keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read inferred.
+/// Invalid ones (+0x48) count: the scan tests no validity, and an effect made invalid stays the top until its removal
+/// (`EffectList::RemoveEffect` 0x00A64840 scans again only then), so the callers that need a valid top test it
+/// (`HasTopDeathEffect` 0x0079F4C0, `CCCreature::Update` 0x006BE70A).
 /// (`EffectsHolder::GetTopEffectAnimation` 0x0079F240 and `GetTopEffectAnimationPriority` 0x0079F270 read its +0x34 and
 /// `GetAnimationPriority`; the holder's slot 17 gives the list.)
 pub fn top_animation_effect<'a>(
@@ -44,7 +47,7 @@ pub fn top_animation_effect<'a>(
     o: &'a crate::world::Object,
 ) -> Option<&'a EffectData> {
     let mut top: Option<(&EffectData, i32)> = None;
-    for e in o.effects.iter().filter(|e| !e.invalid) {
+    for e in &o.effects {
         let p = animation_priority(data, e);
         if p > 0 && top.is_none_or(|(_, q)| p >= q) {
             top = Some((e, p));
@@ -87,12 +90,13 @@ pub fn update_execute_effect(world: &mut World, data: Option<&dyn crate::world::
     let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
         return false;
     };
+    // 0x006BE706 the top there, 0x006BE70A `CMP [EBX+0x48], 0; JNZ` valid, then 0x006BE714 `0x0073C650(0x20)`.
+    let Some(top) = top_animation_effect(data, o).filter(|t| !t.invalid).cloned() else {
+        return false;
+    };
     if has_execute_effect(o) {
         return false;
     }
-    let Some(top) = top_animation_effect(data, o).cloned() else {
-        return false;
-    };
     queue_execute_effect(world, data, creature, &top);
     true
 }
@@ -298,8 +302,8 @@ pub fn pose_end_row(data: &dyn crate::world::game::Data, row: i32) -> i32 {
     end
 }
 
-/// Whether sub-action 51 still has an effect to show (0x004621C0's top, compared at 0x007AACB7): any valid effect with an
-/// animation priority above 0, the deaths too, which `die` draws rather than the pose (a feign death holds its 32).
+/// Whether sub-action 51 still has an effect to show (0x004621C0's top, compared at 0x007AACB7): any effect with an
+/// animation priority above 0, an invalid one too (0x007AAC10 tests no validity), the deaths too, which `die` draws rather than the pose (a feign death holds its 32).
 pub fn shows_an_effect(world: &World, object: u32, data: &dyn crate::world::game::Data) -> bool {
     world
         .get(object)
@@ -385,7 +389,7 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game:
     // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
     // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.
     let Some(o) = world.get(object) else { return false };
-    if !crate::effects::has_top_death_effect(Some(data), o) || world.health_of(object) <= 0 {
+    if !crate::effects::has_top_death_effect(Some(data), o, false) || world.health_of(object) <= 0 {
         return false;
     }
     let Some(row) = playing.filter(|&r| r != crate::performing::PAUSE_ROW) else {

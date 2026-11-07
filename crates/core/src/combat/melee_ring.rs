@@ -29,8 +29,8 @@
 //!
 //! The facing vector is the creature's orientation vector (+0x130, `SignedAngleBetween` 0x004D4D10 against +Y gives the bearing
 //! the arc is marked from); Paragon derives it from `facing`, the same where the vector is horizontal and unit. The near-only places (+9, `RefreshMeleeRing`
-//! `0x006AC510`): read 2026-10-24 (DAOLib dev note `pa2-melee-ring-master.md`); the walls are kept ([`RingWalls`]), the slope over
-//! 60 degrees is not (the host has no walk-mesh slope yet). The stand point's inward retry is read (`MeleeRing::StandPoint`
+//! `0x006AC510`): read 2026-10-24 (DAOLib dev note `pa2-melee-ring-master.md`); the walls and the slope over
+//! 60 degrees are kept ([`RingWalls`], `mark_near`). The stand point's inward retry is read (`MeleeRing::StandPoint`
 //! `0x007CBA90`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies, the stand point's retry"): the step is
 //! max(0.1 * (den - dist), 0.01), a floor, and it gives up when r <= dist. A place is released only through a command's end
 //! (`0x007CC060` has two callers, `0x006A3610` the command end and `0x007CC5E5` the choice's own release):
@@ -623,10 +623,15 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
 /// `0x00A46FC0(area, centre, radius, 0, 0)` (no cell of kind 7 or 8 and up about the centre: the whole ring is open), and
 /// `wedge_clear([centre, v_i, v_i+1])` is `0x00A471E0` (no such cell's middle in the place's triangle, by
 /// `Geometry::PointInTriangle` `0x004EB070`). Both answer true where the level has no walk grid (host adaptation: the exe's
-/// answer 0 there would make every place near-only, as `ring_fits` takes every point as fitting).
+/// answer 0 there, 0x00A471C6 and 0x00A47389, would make every place near-only, as `ring_fits` takes every point as
+/// fitting). `cell_height(at)` is `Pathfinding::World::GetCellHeight` (`0x00A473A0`: the height of the walk grid's cell the
+/// point is in, by `RowOfPoint`, `ColumnOfPoint` and `CellHeight`), 0 where the level has no walk grid or the point is off
+/// it (0x00A473EA `FLDZ`, `CellHeight` 0x00A49316), as the exe has it: the slope pass then reads a ring above z 0 against
+/// the ground at 0.
 pub struct RingWalls<'a> {
     pub ring_clear: &'a dyn Fn([f32; 2], f32) -> bool,
     pub wedge_clear: &'a dyn Fn([[f32; 2]; 3]) -> bool,
+    pub cell_height: &'a dyn Fn([f32; 2]) -> f32,
 }
 
 fn open_ring(_: [f32; 2], _: f32) -> bool {
@@ -637,36 +642,74 @@ fn open_wedge(_: [[f32; 2]; 3]) -> bool {
     true
 }
 
+fn no_height(_: [f32; 2]) -> f32 {
+    0.0
+}
+
 impl RingWalls<'static> {
-    /// No walls anywhere: no place is ever near-only.
+    /// No walls anywhere and every cell's height 0 (`GetCellHeight` with no walk grid, 0x00A473EA): no place is near-only
+    /// for a ring at z 0.
     pub fn open() -> Self {
         Self {
             ring_clear: &open_ring,
             wedge_clear: &open_wedge,
+            cell_height: &no_height,
         }
     }
+}
+
+/// `RefreshMeleeRing`'s slope limit: a place whose middle is more than this many degrees above or below the ring's centre is
+/// near-only (the double at 0x00B03BF8, compared at 0x006AC892: `|Elevation| > 60`).
+const SLOPE_DEGREES: f32 = 60.0;
+/// `Vector3::Normalized` (0x00451A30): a vector whose squared length is not above this (the float at 0x00AE7094) gives
+/// (1, 0, 0), whose elevation is 0.
+const NORMALIZE_EPSILON: f32 = 1e-6;
+
+/// `Vector3::Elevation` (0x004EE5A0) of a direction: `atan2(z, sqrt(x² + y²))` in degrees, of the direction as
+/// `Vector3::Normalized` gives it (0x00451A30: (1, 0, 0) for one too short).
+fn elevation_degrees([x, y, z]: [f32; 3]) -> f32 {
+    if x * x + y * y + z * z <= NORMALIZE_EPSILON {
+        return 0.0;
+    }
+    z.atan2(x.hypot(y)).to_degrees()
 }
 
 /// The near-only marks of one ring (`RefreshMeleeRing` `0x006AC510`, after the disabled arc `0x007CB240`): where the whole ring
 /// is clear (`0x00A46FC0` with the ring's stored radius, flags 0 and 0) every mark goes (`MeleeRing::ClearNearOnly`
 /// `0x007CB1A0`); else each place the arc leaves open is near-only exactly when a wall cell's middle lies in its triangle
 /// (`0x00A471E0` over the centre and the place's two vertices, centre + (sin 9i, cos 9i) * radius), a disabled place keeping
-/// its old mark. The slope test that follows (a place's middle over 60 degrees from the centre, `Vector::Elevation`) is not
-/// kept: the host has no walk-mesh height between cells yet.
+/// its old mark. Then, either way, the slope pass (0x006AC7C7-0x006AC8BD): each place neither disabled (+8, 0x006AC7DC) nor
+/// near-only (+9, 0x006AC7F8) takes its middle (`MeleeRing::PlaceMiddle` 0x007CB620, halfway between its two vertices) at
+/// the walk grid's cell height there (0x006AC846, [`RingWalls::cell_height`]) and is near-only when that point is more than
+/// 60 degrees above or below the ring's centre (0x006AC880 `Vector3::Elevation` of the normalised difference, 0x006AC89D; the mark 0x006AC8B2).
 fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
     let centre = [g.centre[0], g.centre[1]];
-    if (walls.ring_clear)(centre, g.radius) {
-        ring.near = [false; PLACES];
-        return;
-    }
     let disabled = disabled_places(&g.data, face).unwrap_or([true; PLACES]);
     let vertex = |i: usize| {
         let a = (i as f32 * STEP).to_radians();
         [centre[0] + a.sin() * g.radius, centre[1] + a.cos() * g.radius]
     };
+    if (walls.ring_clear)(centre, g.radius) {
+        ring.near = [false; PLACES];
+    } else {
+        for (p, closed) in disabled.iter().enumerate() {
+            if !closed {
+                ring.near[p] = !(walls.wedge_clear)([centre, vertex(p), vertex((p + 1) % PLACES)]);
+            }
+        }
+    }
     for (p, closed) in disabled.iter().enumerate() {
-        if !closed {
-            ring.near[p] = !(walls.wedge_clear)([centre, vertex(p), vertex((p + 1) % PLACES)]);
+        if *closed || ring.near[p] {
+            continue;
+        }
+        let (a, b) = (vertex(p), vertex((p + 1) % PLACES));
+        // `PlaceMiddle` (0x007CB620): the two vertices summed, then `Vector3::DivideScalar` by 2.0.
+        let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let z = (walls.cell_height)(middle);
+        let [cx, cy, cz] = g.centre;
+        let d = [middle[0] - cx, middle[1] - cy, z - cz];
+        if elevation_degrees(d).abs() > SLOPE_DEGREES {
+            ring.near[p] = true;
         }
     }
 }
@@ -1039,6 +1082,7 @@ mod tests {
         let walls = RingWalls {
             ring_clear: &ring_clear,
             wedge_clear: &wedge_clear,
+            cell_height: &|_| 0.0,
         };
         // The first claim, from the east, on a ring nobody holds: no marks yet, so it takes its own bearing's place.
         let first = creature(&mut world, [5.0, 0.0, 0.0]);
@@ -1070,6 +1114,33 @@ mod tests {
         // With no wall about the centre at all, every mark goes.
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         assert!(world.melee.by_target.get(&target).unwrap()[0].near.iter().all(|n| !*n));
+    }
+
+    /// `RefreshMeleeRing` 0x006AC579 and 0x006AC583: a ring left with no claimant, and not UpdateAlways, is emptied
+    /// (`MeleeRing::Clear` 0x007CBDD0), its near-only marks with it, though the walls that made them are still there; while
+    /// it has a claimant the walls' marks are made (0x006AC659 not taken, the wedge loop 0x006AC67F, 0x006AC69E and
+    /// 0x006AC787, its index checks 0x006AC68A, 0x006AC6A8, 0x006AC6CA, 0x006AC6F3, 0x006AC716 and 0x006AC749 always in
+    /// range).
+    #[test]
+    fn a_ring_with_no_claimant_is_emptied_of_its_marks() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let ring_clear = |_: [f32; 2], _: f32| false;
+        let wedge_clear = |t: [[f32; 2]; 3]| t.iter().all(|p| p[0] <= 0.2);
+        let walls = RingWalls {
+            ring_clear: &ring_clear,
+            wedge_clear: &wedge_clear,
+            cell_height: &|_| 0.0,
+        };
+        let a = creature(&mut world, [5.0, 0.0, 0.0]);
+        spot(&mut world, a, target, &|_| true).unwrap();
+        refresh_bodies(&mut Functions::new(&mut world), &walls);
+        assert!(world.melee.by_target.get(&target).unwrap()[0].near.iter().any(|n| *n));
+        world.melee.release(a, Some(target));
+        refresh_bodies(&mut Functions::new(&mut world), &walls);
+        // Paragon lets such a ring go altogether; either way no place is near-only to the next claim.
+        let rings = world.melee.by_target.get(&target);
+        assert!(rings.is_none_or(|r| r[0].near.iter().all(|n| !*n)));
     }
 
     /// A target's death releases nothing (`0x007CC060` has two callers, the command end and the choice): the claims stay until
@@ -1350,7 +1421,9 @@ mod tests {
 
     /// The ring answers with the creatures its owner perceives standing on it, whether or not they attack (0x007CC4F0 reads
     /// the places' body marks, not their claims); the whole ring is 0 to 359.99 (combat_h.nss), equal ends no place, a ring
-    /// that does not exist nobody, and each body once however many places it covers.
+    /// that does not exist nobody, and each body once however many places it covers. The bodies come from `RefreshMeleeRing`'s
+    /// walk of the perceived set (0x006AC8F8 a first id, 0x006AC90A not the owner's own, 0x006AC91E a creature, 0x006AC971 the
+    /// next).
     #[test]
     fn the_ring_lists_the_perceived_bodies_on_it_each_once() {
         let mut world = World::default();

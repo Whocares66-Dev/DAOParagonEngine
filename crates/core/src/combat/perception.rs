@@ -353,8 +353,10 @@ fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>
 
 /// `CCCreature::SendPerceptionAppear` (0x006AFCF0): APPEAR is raised unless the perceiver has switched type 25 off (the
 /// gate 0x00698490(25)) or, the other not being an active party member (checked in ECX, 0x006AFD1F), either has
-/// `Combatant` (+0xBD4) = 1. Used by the pending announcement, `appear` and `TriggerPerception`.
-fn send_appear(world: &mut World, perceiver: u32, other: u32, ints: Vec<i32>) {
+/// `Combatant` (+0xBD4) = 1. Used by the pending announcement, `appear`, the stealthed newcomer and `TriggerPerception`.
+/// Its ints are the event's own: int 0 the perceiver's `IsHostileTo(other)` (0x006AFDAE) and int 1 the other's stealth
+/// flag (+0x7F0), both read as it is sent, then the caller's two bytes `a3` and `a4`.
+fn send_appear(world: &mut World, perceiver: u32, other: u32, a3: bool, a4: bool) {
     let combatant = |id: u32| {
         world
             .get(id)
@@ -365,6 +367,12 @@ fn send_appear(world: &mut World, perceiver: u32, other: u32, ints: Vec<i32>) {
     if suppressed || crate::vm::events::gated(world, perceiver, APPEAR) {
         return;
     }
+    let ints = vec![
+        hostile_to(world, perceiver, other).into(),
+        stealthed(world, other).into(),
+        a3.into(),
+        a4.into(),
+    ];
     send(world, APPEAR, perceiver, other, ints);
 }
 
@@ -480,12 +488,10 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     }
 }
 
-/// Puts `other` in `perceiver`'s list, remembering the hostility announced, and raises APPEAR
+/// Puts `other` in `perceiver`'s list and raises APPEAR
 /// (`0x006B3240`): the list changes before the event is queued, so its handler sees it. Nothing
 /// for one already perceived.
 pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
-    let hostile = hostile_to(world, perceiver, other);
-    let stealth = stealthed(world, other);
     let Some(c) = world.get_mut(perceiver).map(|o| &mut o.creature) else {
         return;
     };
@@ -493,14 +499,13 @@ pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
         return;
     }
     c.perceived.push(other);
-    c.announced.insert(other, hostile);
     // `AddPerceived` marks what an active party member takes in as seen by the party (0x006B3291).
     if crate::party::in_party(world, perceiver)
         && let Some(o) = world.get_mut(other)
     {
         o.creature.seen_by_party = true;
     }
-    send_appear(world, perceiver, other, vec![hostile.into(), stealth.into(), 0, 0]);
+    send_appear(world, perceiver, other, false, false);
 }
 
 /// `TriggerPerception`'s add (`0x006B32A0` to `CCCreature::AddPerceived` `0x006B3240`): `EVENT_TYPE_PERCEPTION_APPEAR` is always raised
@@ -517,7 +522,7 @@ pub(crate) fn trigger(world: &mut World, perceiver: u32, other: u32) {
     {
         return;
     }
-    send_appear(world, perceiver, other, vec![1, 1, 0, 0]);
+    send_appear(world, perceiver, other, false, false);
 }
 
 /// [`perceive_with`] with every newcomer taken as in view of the perceiver's room: `sight` answers whether the first
@@ -674,77 +679,84 @@ fn update(
     };
     let mut stealth_seen = false;
 
-    // Who is lost (`0x006A8D60` with its second argument 1; DAOLib dev/COMBAT.md, "Staying perceived"): gone, in another
-    // area, dead, inactive (the other's slot 0x6C, +0x2C5 set and +0x421 clear), or 60 m away or more on the ground
-    // (the float at 0x00ADEF18 against the 2D distance, 0x006A8E4C-0x006A8E5E), or stealthed and hostile to the
-    // perceiver (`0x006A44D0`: the other's +0x7F0 and `IsObjectHostile`; a stealthed friend never ends it).
-    // There is no tracking exception: a creature the party tracks beyond 60 m is dropped here, and the newcomer scan
-    // below, run after this loop in the same call, may hold it again in the party's tracked set (not the perceiver's).
-    let lost = |o: u32| match world.get(o) {
-        None => true,
-        Some(x) => {
-            // `CRoom::SeesRoom` (0x00A285D0) of the perceiver's room on the other's (+0x41C) comes first (0x006A8D60).
-            !view(world, perceiver, o)
-                || x.area != area
-                || world.creature_dead(o)
-                || !x.active
-                || ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
-                || (stealthed(world, o) && hostile_to(world, perceiver, o))
-        }
-    };
-    let (gone, kept): (Vec<u32>, Vec<u32>) = perceived.iter().partition(|&&o| lost(o));
-
     // (1) The pending list (+0xC28), which SetGroupHostility and SetGroupId fill (group_changed,
-    // group_hostility_changed; DAOLib dev/script_commands/reaction.md): each one still perceived
-    // is announced again, APPEAR with int 2 = 1, its hostility as it is now. A reaction override
+    // group_hostility_changed; DAOLib dev/script_commands/reaction.md): before the lost are let go, each id on it that
+    // still resolves to a creature (0x006B8AAF, `GetCreatureById`) is announced again in the list's own order,
+    // `SendPerceptionAppear(other, 1, 0)` (0x006B8AB8): APPEAR with int 2 = 1, its hostility as it is now. One lost in this
+    // same update gets its APPEAR and then its DISAPPEAR; the list is then emptied (0x005198D0). A reaction override
     // (SetReactionOverride, ResetReaction) fills nothing, so it is announced by no event.
     let pending = world
         .get_mut(perceiver)
         .map(|p| std::mem::take(&mut p.creature.pending))
         .unwrap_or_default();
-    for o in kept.into_iter().filter(|o| pending.contains(o)) {
-        let hostile = hostile_to(world, perceiver, o);
-        if let Some(p) = world.get_mut(perceiver) {
-            p.creature.announced.insert(o, hostile);
+    for o in pending {
+        if world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+            send_appear(world, perceiver, o, true, false);
         }
-        let stealth = stealthed(world, o);
-        send_appear(world, perceiver, o, vec![hostile.into(), stealth.into(), 1, 0]);
     }
 
-    // (2) The lost: out of the list, then DISAPPEAR, int 0 hostile (as last announced for one
-    // destroyed). The event is built only when the perceiver has not switched type 26 off (the gate 0x00698490(26),
-    // EnablevEvent) and it is not suppressed (0x006B8B3B-0x006B8B88): never for a lost creature ACTIVE in the party
-    // (`0x006A2CE0`), else when the perceiver's or the lost one's +0xBD4 is 1: the template's `Combatant` (0
+    // (2) The lost, walked in the perceived set's order (+0xC18 is a `std::set<uint>`, 0x006B8AE1: ascending id), so their
+    // DISAPPEARs queue in that order. Who is lost is `IsStillPerceived` (0x006A8D60, its second argument 1; DAOLib
+    // dev/COMBAT.md, "Staying perceived"): gone (0x006A8D9C), in another area (0x006A8DAE), in a room the perceiver's does
+    // not see (0x006A8DC4, `CRoom::SeesRoom` 0x00A285D0 of the perceiver's room on the other's +0x41C), inactive
+    // (0x006A8DEB, the other's slot 0x6C), dead (0x006A8DFF), 60 m away or more on the ground (0x006A8E65, the float at
+    // 0x00ADEF18 against the 2D distance), or stealthed and hostile to the perceiver (0x006A8E79, `0x006A44D0`: the
+    // other's +0x7F0 and `IsObjectHostile`; a stealthed friend never ends it). Only that last test sets the stealth
+    // out-byte, so only a creature passing every other test arms the countdown (0x006B8C00). With the second argument 1
+    // no line of sight is asked (0x006A8E8E). There is no tracking exception: a creature the party tracks beyond 60 m is
+    // dropped here, and the newcomer scan below, run after this loop in the same call, may hold it again in the party's
+    // tracked set (not the perceiver's).
+    let still = |o: u32| -> Result<(), bool> {
+        let Some(x) = world.get(o) else { return Err(false) };
+        if x.area != area
+            || !view(world, perceiver, o)
+            || !x.active
+            || world.creature_dead(o)
+            || ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
+        {
+            return Err(false);
+        }
+        if stealthed(world, o) && hostile_to(world, perceiver, o) {
+            return Err(true);
+        }
+        Ok(())
+    };
+    let mut walk = perceived;
+    walk.sort_unstable();
+    let gone: Vec<(u32, bool)> = walk
+        .into_iter()
+        .filter_map(|o| still(o).err().map(|s| (o, s)))
+        .collect();
+    // The DISAPPEAR is built only when the perceiver has not switched type 26 off (0x006B8B81, the gate 0x00698490(26),
+    // EnablevEvent) and it is not suppressed (0x006B8B4F-0x006B8B88): never for a lost creature that is gone or ACTIVE in
+    // the party (`0x006A2CE0`), else when the perceiver's or the lost one's +0xBD4 is 1: the template's `Combatant` (0
     // combatant, 1 non-combatant; the template load, slot 23 0x006C06F0: DAOLib dev/PROPERTIES.md:40,
     // SCRIPT_COMMANDS.md:114), not saved, a load takes it from the template. It has no other writer: the only stores to
-    // the dword +0xBD4 in the exe are the template load's (0x006C08E7) and 0 at 0x006B44E4 (0x006B4070, which makes the combat data).
-    for o in gone {
-        // A creature lost for its stealth arms the countdown at once (the DISAPPEAR pass of 0x006B89B0).
-        if world.get(o).is_some() && stealthed(world, o) && hostile_to(world, perceiver, o) {
+    // the dword +0xBD4 in the exe are the template load's (0x006C08E7) and 0 at 0x006B44E4 (0x006B4070, which makes the
+    // combat data). Its int 0 is `IsHostileTo` (0x006B8BCA), which is 0 for a creature gone (`IsCreatureHostile` 0x0064B900
+    // answers 0 for a null one, 0x0064B914).
+    for (o, stealth) in gone {
+        let exists = world.get(o).is_some();
+        let combatant = |id: u32| world.get(id).map(|x| x.state.get("combatant").copied().unwrap_or(0));
+        let suppressed =
+            exists && !crate::party::in_party(world, o) && (combatant(perceiver) == Some(1) || combatant(o) == Some(1));
+        if !suppressed && !crate::vm::events::gated(world, perceiver, DISAPPEAR) {
+            let hostile = exists && hostile_to(world, perceiver, o);
+            send(world, DISAPPEAR, perceiver, o, vec![hostile.into()]);
+        }
+        // Lost for its stealth alone: the countdown is armed at once (0x006B8C00 `ResetStealthCheckCountdown(id, true)`).
+        if stealth {
             stealth_seen = true;
             arm(world, perceiver, o, true);
         }
-        let announced = world.get_mut(perceiver).and_then(|p| {
-            p.creature.perceived.retain(|&x| x != o);
-            p.creature.announced.remove(&o)
-        });
-        // The controlled creature's loss of it takes the mark away (0x006B8C1B..0x006B8C2F).
+        // The controlled creature's loss of it takes the mark away (0x006B8C1D, 0x006B8C2D).
         if crate::party::controlled(world) == perceiver
             && let Some(x) = world.get_mut(o)
         {
             x.creature.seen_by_party = false;
         }
-        let hostile = if world.get(o).is_some() {
-            hostile_to(world, perceiver, o)
-        } else {
-            announced.unwrap_or(false)
-        };
-        let combatant = |id: u32| world.get(id).map(|x| x.state.get("combatant").copied().unwrap_or(0));
-        let suppressed = world.get(o).is_some()
-            && !crate::party::in_party(world, o)
-            && (combatant(perceiver) == Some(1) || combatant(o) == Some(1));
-        if !suppressed && !crate::vm::events::gated(world, perceiver, DISAPPEAR) {
-            send(world, DISAPPEAR, perceiver, o, vec![hostile.into()]);
+        if let Some(p) = world.get_mut(perceiver) {
+            p.creature.perceived.retain(|&x| x != o);
         }
     }
 
@@ -803,7 +815,9 @@ fn update(
             let every = leader && party.appear_every_update;
             arm(world, perceiver, o, false);
             if expired || every {
-                send_appear(world, perceiver, o, vec![0, 1, 0, every.into()]);
+                // 0x006B8952 `SendPerceptionAppear(candidate, 0, flag)`: its int 0 the perceiver's hostility to it (true
+                // on this path, 0x006B887A) and int 1 its stealth, as `send_appear` reads them.
+                send_appear(world, perceiver, o, false, every);
             }
             continue;
         }
@@ -953,11 +967,11 @@ mod tests {
         let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         perceive(&mut w, SEE);
-        // The engine rolls nothing: the first sighting raises APPEAR with bStealthed = 1 (int 0 is 0 there), the foe
+        // The engine rolls nothing: the first sighting raises APPEAR with bStealthed = 1 (int 0 its hostility, 0x006B8952), the foe
         // not entering the set.
         assert_eq!(
             events(&mut w),
-            [(me, APPEAR, foe, vec![0, 1, 0, 0]), (foe, APPEAR, me, vec![1, 0, 0, 0])]
+            [(me, APPEAR, foe, vec![1, 1, 0, 0]), (foe, APPEAR, me, vec![1, 0, 0, 0])]
         );
         assert!(!perceives(&w, me, foe));
         let (mut w, _, me, friend) = setup(0, [5.0, 0.0, 0.0]);
@@ -1014,15 +1028,14 @@ mod tests {
             [(me, DISAPPEAR, foe, vec![1]), (foe, DISAPPEAR, me, vec![1])]
         );
 
-        // Destroyed: DISAPPEAR with its id, hostile as last announced.
+        // Destroyed: DISAPPEAR with its id, hostile 0 (IsHostileTo of a creature gone, 0x006B8BCA).
         w.get_mut(foe).unwrap().area = area;
         perceive(&mut w, SEE);
         events(&mut w);
         w.destroy(foe);
         perceive(&mut w, SEE);
-        assert_eq!(events(&mut w), [(me, DISAPPEAR, foe, vec![1])]);
+        assert_eq!(events(&mut w), [(me, DISAPPEAR, foe, vec![0])]);
         assert!(w.get(me).unwrap().creature.perceived.is_empty());
-        assert!(w.get(me).unwrap().creature.announced.is_empty());
     }
 
     /// A teleport is a move like any other to perception (#267). SetPosition (CCCreature vfunction32, 0x006B5EF0, ID
@@ -1645,7 +1658,7 @@ mod tests {
             .filter(|e| e.0 == hero && e.1 == APPEAR)
             .collect();
         assert_eq!(to_hero.len(), 2);
-        assert_eq!(to_hero[0].3, vec![0, 1, 0, 1]);
+        assert_eq!(to_hero[0].3, vec![1, 1, 0, 1]);
     }
 
     #[test]
