@@ -102,6 +102,8 @@ pub(crate) fn gate(
 ) {
     let held = world.0.world_held();
     let dt = time.delta_secs();
+    // A cut's suspension or release turned these on (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
+    let turned_on = std::mem::take(&mut world.0.shown_on);
     let party: HashSet<u32> = members_in_order(&world.0).into_iter().collect();
     let mut flags = Vec::new();
     let mut pass = Vec::new();
@@ -124,6 +126,9 @@ pub(crate) fn gate(
             commands.entity(entity).insert(UpdateGate::default());
             continue;
         };
+        if turned_on.contains(&object.0) {
+            gate.wake();
+        }
         let listed = paragon_core::client_listed(&world.0, object.0);
         // `SetVisible(true)` stores the throttle's wake-up value (0x006A5200): the first update back runs at once.
         if listed && !gate.listed {

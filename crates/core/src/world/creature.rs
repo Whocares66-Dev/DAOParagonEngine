@@ -976,7 +976,7 @@ pub(crate) fn raises_item_removed(world: &crate::world::World, holder: u32) -> b
     !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature) || crate::party::in_party(world, holder)
 }
 
-/// `CCCreature::GetShownInRoom` (0x006A0E70, vtable +0x138; `GETISVISIBLE` and the safe-location discs ask it): the object's room
+/// `CCCreature::GetShownInRoom` (0x006A0E70, vtable +0x138; the safe-location discs ask it; `GETISVISIBLE` does not, it reads the byte +0x23C itself): the object's room
 /// flag (`CCObject::GetShownInRoom`, +0x23C, [`refresh_shown_in_room`]) and, besides, either it is in the party (+0x4F8) or its
 /// stealth word (+0x7F0) is 0: a stealthed creature outside the party is not shown even in a room in view.
 pub fn shown_in_room(world: &crate::world::World, creature: u32) -> bool {
@@ -1015,6 +1015,43 @@ pub fn refresh_shown_in_room(world: &mut crate::world::World, creature: u32, dar
         creature,
         darkness.is_some_and(|d| d < crate::room_rules::DARK_SEEN_BEFORE),
     )
+}
+
+/// `CCArea::SuspendForCutscene` (0x0067C980, `CutscenePlayer::Update` 0x007E3F76 with 1, once the cut's actors are bound), the
+/// part over the area's object list (+0x694, [`crate::World`]'s objects of `area`): a party member's flag is turned off
+/// (slot 0x134, [`set_shown_in_room`]) and its +0x23D cleared, so the creature update stops making it from its room; every other
+/// object takes `emit` (the cut player passes 1). The rooms, the area's update and +0x608 are the host's (world/rooms.rs).
+/// The objects turned on are filed in `World::shown_on`, for the host to wake their throttles.
+pub fn suspend_for_cutscene(world: &mut crate::world::World, area: u32, emit: bool) {
+    for id in world.ids() {
+        if !world.get(id).is_some_and(|o| o.kind.is_object() && o.area == area) {
+            continue;
+        }
+        let party = crate::party::in_party(world, id);
+        if set_shown_in_room(world, id, if party { false } else { emit }) {
+            world.shown_on.push(id);
+        }
+        if party && let Some(o) = world.get_mut(id) {
+            o.shown_automatic = false;
+        }
+    }
+}
+
+/// `CCArea::ResumeAfterCutscene` (0x0067CAD0, `CutscenePlayer` teardown 0x007E1784), the part over the area's object list: every
+/// object is shown and takes its automatic showing back (+0x23D set), so the creature update makes the flag from its room again.
+/// The objects turned on are filed as [`suspend_for_cutscene`] files them.
+pub fn resume_after_cutscene(world: &mut crate::world::World, area: u32) {
+    for id in world.ids() {
+        if !world.get(id).is_some_and(|o| o.kind.is_object() && o.area == area) {
+            continue;
+        }
+        if set_shown_in_room(world, id, true) {
+            world.shown_on.push(id);
+        }
+        if let Some(o) = world.get_mut(id) {
+            o.shown_automatic = true;
+        }
+    }
 }
 
 /// `CCCreature::IsWithinCameraRange` (0x006A3E80): the object's own test (`CCObject::IsWithinCameraRange`, the camera's, which the

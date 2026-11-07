@@ -254,8 +254,8 @@ pub use world::creature::{
 };
 pub use world::creature::{
     appearance_has_turn_attacks, can_bleed, has_paralyze_effect, has_poison_effect, minimap_flags,
-    refresh_shown_in_room, set_shown_in_room, set_statue, shown_in_room, shows_creature_interactive_effect,
-    within_camera_range,
+    refresh_shown_in_room, resume_after_cutscene, set_shown_in_room, set_statue, shown_in_room,
+    shows_creature_interactive_effect, suspend_for_cutscene, within_camera_range,
 };
 pub use world::doors;
 pub use world::game::{Data, ObjectTemplate};

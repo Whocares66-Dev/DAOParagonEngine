@@ -540,6 +540,9 @@ pub struct World {
     /// SetOrientation, SetFacingPosition, SetFacingObject) since the host last took them, so it
     /// moves what shows them to the script's place and facing instead of reading its own back.
     pub placed: Vec<u32>,
+    /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::suspend_for_cutscene`]), since the
+    /// host last took them: it wakes their update throttles (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
+    pub shown_on: Vec<u32>,
     /// Objects listening to another's events: (target, listener, event type).
     listeners: Vec<(u32, u32, i32)>,
     /// The plot flags set, by plot and flag.
@@ -789,6 +792,7 @@ impl Default for World {
             dialog_deactivated: Vec::new(),
             visible_order: Vec::new(),
             placed: Vec::new(),
+            shown_on: Vec::new(),
             cutscene: None,
             cutscene_replacements: Vec::new(),
             conversation: None,

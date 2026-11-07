@@ -1797,6 +1797,7 @@ fn bind(
         acted.entity = Some(entity);
         acted.figure = true;
     }
+    suspend_area(world, playing);
     info!(
         "cutscene {}: {} actors bound to the area's creatures, {} figures",
         playing.name,
@@ -1907,7 +1908,40 @@ fn release(
             );
         }
     }
+    resume_area(world, &playing);
     info!("cutscene {} let go at {:.2} s", playing.name, playing.t);
+}
+
+/// `CutscenePlayer::Update` state 2 (0x007E3F4A-0x007E4017): with the flags byte +0x99's bit 1 set, as `Start` 0x007CD0D0 sets it,
+/// the area suspended with `emit` 1 (0x007E3F76, `CCArea::SuspendForCutscene` 0x0067C980: [`paragon_core::suspend_for_cutscene`];
+/// its rooms are world/rooms.rs'), then, with bit 2 clear, each object the player bound shown (slot 0x134 with 1,
+/// 0x007E4089-0x007E409F). Bit 2 is zero from the constructor (`CutscenePlayer::CutscenePlayer` stores 0 at +0x99) and no method sets it (the setters read
+/// are 0x007CD010 for bit 0 and `Start` for bit 1), so the branch is always this one. The area is the player's own (+0x0), which
+/// `CutscenePlayer::Load` (0x007E1A00-0x007E1A5E) takes from `CCModule::CurrentArea` (0x005FE470, [`paragon_core::current_area`])
+/// when the cut is made; the same area stands when it starts.
+fn suspend_area(world: &mut ScriptWorld, playing: &Playing) {
+    if let Some(area) = paragon_core::current_area(&world.0) {
+        paragon_core::suspend_for_cutscene(&mut world.0, area, true);
+    }
+    for object in playing.bound_objects() {
+        if paragon_core::set_shown_in_room(&mut world.0, object, true) {
+            world.0.shown_on.push(object);
+        }
+    }
+}
+
+/// The teardown's end (`CutscenePlayer::Teardown` 0x007E10A0): each object it bound has its automatic showing back (+0x23D set,
+/// 0x007E1336, before it is put back), and after them the area is resumed (0x007E1784, `CCArea::ResumeAfterCutscene`
+/// 0x0067CAD0: [`paragon_core::resume_after_cutscene`]).
+fn resume_area(world: &mut ScriptWorld, playing: &Playing) {
+    for object in playing.bound_objects() {
+        if let Some(o) = world.0.get_mut(object) {
+            o.shown_automatic = true;
+        }
+    }
+    if let Some(area) = paragon_core::current_area(&world.0) {
+        paragon_core::resume_after_cutscene(&mut world.0, area);
+    }
 }
 
 /// A script's LoadCutscene asks (World::ask_cutscene): the player is built before the mode is requested
