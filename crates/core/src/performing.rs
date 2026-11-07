@@ -541,6 +541,65 @@ pub fn clip_file(
     }
 }
 
+/// The trees a row's clip is searched in, by what they are (the animation set's list, `AnimBase` +0x64, searched from index 0).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TreeSlot {
+    /// The trees the creature's modes and abilities applied (an active mode's abi_base `BlendTree`).
+    Applied,
+    /// The weapon style's (the appearance entry's +0x28: CombatModelTree, or the weapon set's tree put in its place).
+    Style,
+    /// The creature's own (the entry's +0xC: ModelTree).
+    Own,
+    /// The entry's +0x7C (AmbientOverride, hash 0x367842F0 at `AppearanceEntry::Load` 0x00748370).
+    Extra,
+}
+
+/// The order `CCCreature::SetCombatTrees` (0x006A7F30) leaves the trees in. On: the style tree before the own
+/// (`SwapTreesIfOutOfOrder(+0x28, +0xC)` 0x006A8171 taken), +0x7C moved last (`MoveTreeToPosition(+0x7C, 0x7FFFFFFF)`
+/// 0x006A81BC), then each active mode's BlendTree moved to the front (0x006A823C). Off: the own before the style, the own then
+/// +0x7C moved to the front (`MoveTreeToPosition` calls at 0x006A818B, 0x006A8194), ahead of any mode's tree; the modes' trees keep their place ahead of the style's.
+pub fn tree_order(combat_trees: bool) -> [TreeSlot; 4] {
+    if combat_trees {
+        [TreeSlot::Applied, TreeSlot::Style, TreeSlot::Own, TreeSlot::Extra]
+    } else {
+        [TreeSlot::Extra, TreeSlot::Own, TreeSlot::Applied, TreeSlot::Style]
+    }
+}
+
+/// Whether `SetCombatTrees` plays the current animation again after reordering (0x006A82DA): the name of the tree its clip is
+/// found in (`AnimBase::GetClipRootTreeName` 0x00A5F440, none read as empty) differs, without case, from before.
+pub fn combat_trees_replay(before: Option<&str>, after: Option<&str>) -> bool {
+    !before.unwrap_or("").eq_ignore_ascii_case(after.unwrap_or(""))
+}
+
+/// The blend rate `SetCombatTrees` replays the current animation at (`Play(anim, 1.0, 2.5, 1)`: the float at 0x00B03B08 loaded at
+/// 0x006A82DC, the call at 0x006A8301).
+pub const COMBAT_TREES_REPLAY_BLEND: f32 = 2.5;
+
+/// What `SetWeaponState` (0x007A4F90) is asked: a mode of 0 does nothing (0x007A4FBD), 2 sheathes and any other draws (0x007A4FC8).
+/// The weapons wanted drawn, or none for the mode that does nothing.
+pub fn weapon_state_wanted(mode: i32) -> Option<bool> {
+    // `SetWeaponState` (0x007A4F90): the mode is tested for 0 (0x007A4FBD) and compared with 2 (0x007A4FC3).
+    (mode != 0).then_some(mode != 2)
+}
+
+/// `SetWeaponState` with the weapons already as asked (0x007A4FDD taken): the combat flag (`CCCreature` +0xB29) already
+/// `wanted` returns (0x007A509F), a weapon set record that is not `s_weaponSetNone` returns (0x007A50CC); otherwise
+/// `SetCombatTrees(wanted)`: the argument, none if it makes no call.
+pub fn as_asked_trees(combat_flag: bool, wanted: bool, has_weapon_set: bool) -> Option<bool> {
+    (combat_flag != wanted && !has_weapon_set).then_some(wanted)
+}
+
+/// What `SetWeaponState`'s overlay path (0x007A4F90 with its overlay set, weapons not as asked) leaves the combat trees:
+/// the argument of the last `SetCombatTrees` it makes, none if it makes none. With no animation for the draw or sheathe row
+/// (`HasAnimation` false, 0x007A5002) the trees follow `wanted`; whether the overlay clip played or was declined inside
+/// `PlayOverlayAnimation` changes nothing here. Then, unless in combat (`IsInCombat`, 0x007A502E) or sheathing (0x007A5036),
+/// `SetCombatTrees(1)`.
+pub fn overlay_path_trees(has_clip: bool, in_combat: bool, wanted: bool) -> Option<bool> {
+    let after_clip = (!has_clip).then_some(wanted);
+    if !in_combat && wanted { Some(true) } else { after_clip }
+}
+
 /// Which tree a row's clip comes from: the creature's own (its set's), the effect creator's lent override tree, or its sustained
 /// mode's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

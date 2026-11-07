@@ -34,16 +34,18 @@ pub(super) fn stance(
         &mut crate::world::level::Walker,
         &mut AnimationPlayer,
         &mut ClipSet,
+        Option<&crate::world::level::ClipTree>,
     )>,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
     install: Option<Res<crate::world::level::Install>>,
     pass: Res<super::world_pass::PassCreature>,
+    mut replays: MessageWriter<super::performer::ReplayRow>,
 ) {
     let now = creature_clock(&world);
     let mut turn = creatures.iter_many_mut(&pass.entities);
     while let Some(item) = turn.fetch_next() {
         // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
-        let Ok((entity, object, mut performer, mut walker, mut player, mut transitions)) = item else {
+        let Ok((entity, object, mut performer, mut walker, mut player, mut transitions, clip_tree)) = item else {
             continue;
         };
         let weapons = weapons.of(entity);
@@ -109,7 +111,31 @@ pub(super) fn stance(
         }) else {
             continue;
         };
+        // The animation playing (AnimBase +0x13C) and the file its row comes from, before and after the trees' order changes: the
+        // exe replays it where the tree it is found in changed (0x006A82DA), whatever the animation is, and not otherwise.
+        let current = performer
+            .current_row(transitions.main())
+            .or(idle.then_some(crate::creature::clipset::PAUSE_ROW))
+            .filter(|_| !moving);
+        let file_of = |performer: &Performer, row: i32| {
+            install
+                .as_ref()
+                .zip(clip_tree)
+                .and_then(|(i, tree)| super::performer::row_file(&i.0, tree, performer, row))
+                .map(|(file, _)| file)
+        };
+        let before = current.and_then(|row| file_of(&performer, row));
+        let old_pause = performer.pause;
         performer.clips.set_combat_trees(fighting);
+        let after = current.and_then(|row| file_of(&performer, row));
+        let replay = current.filter(|&row| {
+            if row == crate::creature::clipset::PAUSE_ROW {
+                // The pause's clip is the stance's (its own trees' pause, `Stance::pause`): replayed where that changed.
+                to.pause != old_pause
+            } else {
+                paragon_core::performing::combat_trees_replay(before.as_deref(), after.as_deref())
+            }
+        });
         performer.pause = to.pause;
         if performer.walk.is_some() {
             performer.walk = to.walk;
@@ -124,8 +150,16 @@ pub(super) fn stance(
         walker.clip_speed = to.clip_speed;
         walker.run_speed = to.run_speed;
         walker.run_clip_speed = to.run_clip_speed;
-        if idle {
-            transitions.play(&mut player, to.pause, BLEND).repeat();
+        match replay {
+            Some(row) if row == crate::creature::clipset::PAUSE_ROW => {
+                let blend =
+                    std::time::Duration::from_secs_f32(1.0 / paragon_core::performing::COMBAT_TREES_REPLAY_BLEND);
+                transitions.play(&mut player, to.pause, blend).repeat();
+            }
+            Some(row) => {
+                replays.write(super::performer::ReplayRow { object: object.0, row });
+            }
+            None => {}
         }
     }
 }

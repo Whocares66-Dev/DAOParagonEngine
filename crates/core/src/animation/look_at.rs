@@ -369,10 +369,14 @@ impl Switches {
         if self.loaded { self.alternate } else { self.primary }
     }
 
-    /// `CCCreature::SetCombatTrees` (0x006A7F30): bytes 8 and 9 are 1 out of combat and 0 in it.
+    /// `CCCreature::SetCombatTrees` (0x006A7F30): byte +0xA (body) is stored 0 (0x006A7FC7), bytes 8 and 9 are 1 out of combat and
+    /// 0 in it (0x006A7FCA).
     pub fn set_stance(&mut self, combat: bool) {
-        self.primary[0] = !combat;
-        self.primary[1] = !combat;
+        // 0x006A7FC7: the body byte (+0xA) is stored 0, the eyes and head after it (0x006A7FCA).
+        let [eyes, head, body] = &mut self.primary;
+        *body = false;
+        *eyes = !combat;
+        *head = !combat;
     }
 }
 

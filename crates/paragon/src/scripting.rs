@@ -416,6 +416,7 @@ impl Plugin for ScriptPlugin {
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
             .add_message::<PlayRow>()
             .add_message::<performer::PlayRowNow>()
+            .add_message::<performer::ReplayRow>()
             .add_systems(
                 Update,
                 (

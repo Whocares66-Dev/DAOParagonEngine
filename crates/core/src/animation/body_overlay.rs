@@ -67,6 +67,11 @@ impl WeightRequests {
     }
 }
 
+/// The blend `SetCombatTrees` (0x006A7F30) asks both slots again with (`SetBodyOverlayWeightSlot0(3.0)` 0x006A6D90 and
+/// `...Slot1(3.0)` 0x006A6F60, the float 0x00AE7130): the overlay's weight fades over it as the combat trees go on or off,
+/// the combat flag (`CCCreature` +0xB29) being what gives both slots 0 while set.
+pub const COMBAT_TREES_BLEND: f32 = 3.0;
+
 /// What `CCCreature::SetBodyOverlayWeightSlot0` (0x006A6D90) reads.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Slot0 {

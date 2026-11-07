@@ -297,23 +297,34 @@ pub(crate) fn set_weapon_state(
     mode: i32,
     now: f32,
 ) {
-    // 0x007A4F90: `if (mode == 0) return`, `wanted = mode != 2`.
-    if mode == 0 {
+    // 0x007A4FBD: a mode of 0 returns; 0x007A4FC8: 2 sheathes.
+    let Some(wanted) = paragon_core::performing::weapon_state_wanted(mode) else {
         return;
-    }
-    // 0x007A4F90: `bVar6 = mode != 2` (2 sheathes).
-    let wanted = mode != 2;
+    };
     let Some(o) = world.get(object) else {
         return;
     };
     if paragon_core::weapons_drawn(o) != wanted {
-        overlay_stance(world, performer, player, object, wanted, now);
+        // The overlay path: the clip of row 108 or 109 where the creature has one (`HasAnimation`, 0x007A5002), played over the legs
+        // unless `PlayOverlayAnimation` declines (`play_overlay`); the combat trees by `overlay_path_trees` (0x007A5002,
+        // 0x007A502E, 0x007A5036). A declined overlay changes nothing.
+        let in_combat = o.state.get("combat_state").copied().unwrap_or(0) == 1;
+        let has_clip = performer
+            .clips
+            .contains_key(&paragon_core::performing::overlay_row(wanted));
+        // The `PlayOverlayAnimation` call (0x007A5013, 3.0 blend, not forced) is the clip's play.
+        if has_clip {
+            play_overlay(world, performer, player, object, wanted, now);
+        }
+        if let Some(on) = paragon_core::performing::overlay_path_trees(has_clip, in_combat, wanted) {
+            performer.stance_wanted = on;
+        }
         return;
     }
     // 0x007A4F90: `CCCombatData::s_weaponSetNone` is a record of -1 (0x00AD2F73's initialiser).
     let has_weapon_set = o.state.get(paragon_core::WEAPON_RECORD).copied().unwrap_or(-1) != -1;
-    if performer.stance_wanted != wanted && !has_weapon_set {
-        performer.stance_wanted = wanted;
+    if let Some(on) = paragon_core::performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set) {
+        performer.stance_wanted = on;
     }
 }
 
@@ -328,12 +339,31 @@ pub(crate) fn overlay_stance(
     drawn: bool,
     now: f32,
 ) {
+    if play_overlay(world, performer, player, object, drawn, now) {
+        if drawn {
+            performer.stance_wanted = true;
+        }
+    } else {
+        // No overlay clip, or the weapons already as asked: nothing to wait for.
+        performer.stance_wanted = drawn;
+    }
+}
+
+/// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only where the
+/// weapons are not as asked, the creature has the clip and the opposite row is not under way (the draw only while the sheathe
+/// is at weight 0 and the other way about, lib-agent-2, layer2). Whether the clip was played.
+fn play_overlay(
+    world: &paragon_core::World,
+    performer: &mut Performer,
+    player: &mut AnimationPlayer,
+    object: u32,
+    drawn: bool,
+    now: f32,
+) -> bool {
     let Some(was) = world.get(object).map(paragon_core::weapons_drawn) else {
-        return;
+        return false;
     };
     let row = paragon_core::performing::overlay_row(drawn);
-    // The draw (108) only while the sheathe (109) is at weight 0 and the other way about (lib-agent-2, layer2; rows 100 and 101 are
-    // not played here).
     let blocked =
         paragon_core::performing::overlay_blocked(performer.upper.is_some(), performer.drawing.map(|d| d.1), drawn);
     if was != drawn
@@ -343,13 +373,9 @@ pub(crate) fn overlay_stance(
         player.play(node).set_weight(0.0);
         performer.upper = Some((node, now, seconds));
         performer.drawing = Some((now, row, 0));
-        if drawn {
-            performer.stance_wanted = true;
-        }
-    } else {
-        // No overlay clip, or the weapons already as asked: nothing to wait for.
-        performer.stance_wanted = drawn;
+        return true;
     }
+    false
 }
 
 /// The events of a draw or sheathing clip under way, raised as the clip reaches them (`CCCreature::OnEquipAnimationEvent`
@@ -1006,6 +1032,14 @@ pub struct PlayRowNow {
     pub row: i32,
 }
 
+/// The current animation played again after `SetCombatTrees` (0x006A7F30 at 0x006A8301: `Play(anim, 1.0, 2.5, 1)`): as [`PlayRow`]
+/// with the blend rate [`paragon_core::performing::COMBAT_TREES_REPLAY_BLEND`] in place of the fifth-of-the-clip code.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ReplayRow {
+    pub object: u32,
+    pub row: i32,
+}
+
 pub(crate) use paragon_core::performing::{row_loops, row_transition};
 
 /// The row a creature is placed in as its next animation (`ChooseAmbientIdle` 0x006A26D0's `SetNextAnimation`): played at
@@ -1037,6 +1071,7 @@ pub(super) fn play_rows(
     mut world: ResMut<ScriptWorld>,
     mut asked: MessageReader<PlayRow>,
     mut asked_now: MessageReader<PlayRowNow>,
+    mut replayed: MessageReader<ReplayRow>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
     mut creatures: Query<(
@@ -1049,19 +1084,32 @@ pub(super) fn play_rows(
         &crate::world::level::ClipTree,
     )>,
 ) {
-    let mut asked: Vec<(PlayRow, bool)> = asked.read().map(|a| (*a, false)).collect();
+    // Each ask with the blend code it plays at: the fifth of the clip, the jump (-1.0), or `SetCombatTrees`' replay rate.
+    let mut asked: Vec<(PlayRow, f32)> = asked
+        .read()
+        .map(|a| (*a, paragon_core::performing::BLEND_CODE_FIFTH))
+        .collect();
     asked.extend(asked_now.read().map(|a| {
         (
             PlayRow {
                 object: a.object,
                 row: a.row,
             },
-            true,
+            -1.0,
+        )
+    }));
+    asked.extend(replayed.read().map(|a| {
+        (
+            PlayRow {
+                object: a.object,
+                row: a.row,
+            },
+            paragon_core::performing::COMBAT_TREES_REPLAY_BLEND,
         )
     }));
     let data = InstallData::new(&install.0, None);
     for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
-        let Some((row, instant)) = asked
+        let Some((row, code)) = asked
             .iter()
             .rev()
             .find(|a| a.0.object == object.0)
@@ -1102,7 +1150,7 @@ pub(super) fn play_rows(
         } else {
             None
         };
-        let lengths = if instant {
+        let lengths = if code == -1.0 {
             std::collections::HashMap::new()
         } else {
             paragon_core::performing::death_chain_lengths(&data, row, |r| load(&mut performer, r).map(|c| c.1))
@@ -1125,11 +1173,7 @@ pub(super) fn play_rows(
             )
         };
         // The code -2.0 fades over a fifth of the step; -1.0 is the weight jumping at once (`CCCreature::Play`).
-        let blend_code = if instant {
-            -1.0
-        } else {
-            paragon_core::performing::BLEND_CODE_FIFTH
-        };
+        let blend_code = code;
         let has = |r: i32| (r == row && own.is_some()) || replacement.is_some_and(|(alt, _)| r == alt);
         let Some(played) = paragon_core::animation::play::play(
             &mut world.0,
@@ -1979,7 +2023,7 @@ pub(super) fn fetch_clips(
 /// `Performer` if it is not there; its node and seconds, or none for a creature with no clip for the row.
 pub(crate) use paragon_core::performing::clip_file;
 
-use paragon_core::performing::Tree;
+use paragon_core::performing::{Tree, TreeSlot};
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
 /// searched first [inferred: the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which
@@ -2009,17 +2053,43 @@ pub(crate) fn row_file(
     if let Some(file) = borrowed {
         return Some((file, Tree::Lent));
     }
-    let mode = performer.applied_clip(install, row);
-    if let Some(file) = mode {
-        return Some((file, Tree::Mode));
+    // The trees in the order `SetCombatTrees` left them (0x006A7F30, `paragon_core::performing::tree_order`).
+    for slot in paragon_core::performing::tree_order(performer.clips.combat_trees()) {
+        let found = match slot {
+            TreeSlot::Applied => performer.applied_clip(install, row).map(|file| (file, Tree::Mode)),
+            TreeSlot::Style => tree
+                .style
+                .and_then(|style| install.anim_clip_in_tree(style, row))
+                .map(|file| (file, Tree::Own)),
+            // The own tree is the creature's whole set but the weapon style's and the entry's +0x7C, as the shim reads it.
+            TreeSlot::Own => install
+                .anim_clip(tree.appearance, tree.gender, row)
+                .map(|file| (file, Tree::Own)),
+            TreeSlot::Extra => ambient_clip(install, tree, row).map(|file| (file, Tree::Own)),
+        };
+        if found.is_some() {
+            return found;
+        }
     }
-    let combat_trees = performer.clips.combat_trees();
-    clip_file(
-        combat_trees,
-        || tree.style.and_then(|style| install.anim_clip_in_tree(style, row)),
-        || install.anim_clip(tree.appearance, tree.gender, row),
-    )
-    .map(|file| (file, Tree::Own))
+    None
+}
+
+/// The row's clip in the appearance's AmbientOverride tree (the entry's +0x7C, `AppearanceEntry::Load` 0x00748370), a female's
+/// `_fem` tree first as the set adds them.
+fn ambient_clip(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> Option<String> {
+    let name = install
+        .worksheet_cell(TABLE_APPEARANCE_ROWS, tree.appearance, "AmbientOverride")
+        .ok()
+        .and_then(|c| c.text().map(str::to_owned))
+        .filter(|n| !n.is_empty())?;
+    // A female's tree is the `_fem` one (`LoadAppearanceTree` 0x006A1470; core's `FemaleTree`): gender 2.
+    if tree.gender == 2 {
+        let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
+        if let Some(file) = install.anim_clip_in_tree(&format!("{stem}_fem.anb"), row) {
+            return Some(file);
+        }
+    }
+    install.anim_clip_in_tree(&name, row)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2343,6 +2413,7 @@ mod figure_tests {
     fn a_stance_runs_through_shape_changes_in_combat() {
         let mut app = App::new();
         app.init_resource::<ScriptWorld>()
+            .add_message::<ReplayRow>()
             .add_systems(Update, (stance, hang_weapons).chain());
         let (entity, id) = creature(&mut app);
         // The stance is the creature's turn's (its step's head, world_pass.rs): its turn every frame here.
@@ -2374,6 +2445,72 @@ mod figure_tests {
         );
         assert!(app.world().get::<Weapons>(drawn.figure).is_some());
         assert!(dangling(app.world_mut()).is_empty());
+    }
+
+    /// A draw on the move out of combat (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108): the overlay clip
+    /// plays and `SetCombatTrees(1)` follows (0x007A502E, 0x007A5036), so the walker takes the combat set's speed, and it holds
+    /// it through the events that draw the weapons and the frames after: nothing of the stance's writers gives the exploring
+    /// set back while the creature is out of combat with its weapons drawn.
+    #[test]
+    fn a_draw_on_the_move_holds_the_combat_set() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .add_message::<ReplayRow>()
+            .add_systems(Update, (stance, hang_weapons).chain());
+        let (entity, id) = creature(&mut app);
+        app.insert_resource(crate::scripting::world_pass::PassCreature {
+            id,
+            entities: vec![entity],
+            ambient: false,
+        });
+        let stance_of = |speed: f32| super::Stance {
+            pause: AnimationNodeIndex::new(1),
+            walk: Some((AnimationNodeIndex::new(3), 1.0)),
+            speed,
+            clip_speed: 1.0,
+            run: Some((AnimationNodeIndex::new(4), 1.0)),
+            run_speed: speed,
+            run_clip_speed: 1.0,
+        };
+        {
+            let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
+            performer.exploring = Some(stance_of(1.54));
+            performer.fighting = Some(stance_of(4.66));
+            performer.clips.insert(108, (AnimationNodeIndex::new(2), 1.0));
+            performer.walk = Some((AnimationNodeIndex::new(3), 1.0));
+        }
+        app.world_mut()
+            .get_mut::<crate::world::level::Walker>(entity)
+            .unwrap()
+            .walk = Some(AnimationNodeIndex::new(3));
+        // The first frame: out of combat, weapons sheathed, the exploring set.
+        hands(&mut app, id, false);
+        app.update();
+        let speed = |app: &App| {
+            app.world()
+                .get::<crate::world::level::Walker>(entity)
+                .unwrap()
+                .walk_speed
+        };
+        // The draw on the move: `ApproachRanged`'s `SetWeaponState(1, overlay 1)`.
+        app.world_mut().resource_scope(|world, mut script: Mut<ScriptWorld>| {
+            let mut performer = std::mem::replace(
+                &mut *world.get_mut::<Performer>(entity).unwrap(),
+                Performer::new(AnimationNodeIndex::new(1), HashMap::default()),
+            );
+            let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
+            set_weapon_state(&mut script.0, &mut performer, &mut player, id, 1, 0.0);
+            *world.get_mut::<Performer>(entity).unwrap() = performer;
+            *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
+        });
+        app.update();
+        assert_eq!(speed(&app), 4.66, "the draw switches to the combat set");
+        // EquipR raises the hand's byte 0.2 s in; the frames after, and the clip's end, take nothing back.
+        hands(&mut app, id, true);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(speed(&app), 4.66, "the combat set holds with the weapons drawn");
     }
 
     /// A weapon's draw clip under way (its events at 0 and 0.5 s of a 1 s clip) when the shape changes: the events that come
