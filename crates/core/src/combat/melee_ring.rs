@@ -48,10 +48,11 @@
 //! old marks and `0x007CB200` the guard marks (+0x14) of that id. Read: `0x007CB700` (the place's middle direction against the
 //! direction to the point: stop when the dot product is negative), `0x007CB790` (the body's circle meets one of the place's
 //! triangle's three edges, or the point is in the triangle), and the guard marks, symmetric about the bearing place by the run's
-//! count (`MarkMargin` 0x007CB920, `body_places` and `refresh_bodies`). Inferred: that the marks are rebuilt each refresh (the exe
-//! clears a body only when `UpdatePerception` finds it gone, so a body's order of marking may differ where two bodies' guards
-//! meet), and a ring with bodies and no claimant being let go (the exe empties it, `MeleeRing::Clear`; an UpdateAlways ring of a
-//! claimed target keeps them). The claimants are a list of their own (`+0x30`), so a claimant whose places a body has taken is still
+//! count (`MarkMargin` 0x007CB920, `body_places` and `refresh_bodies`). The marks are kept from one refresh to the next: each
+//! refresh clears and marks again only the creatures the owner perceives, in ascending id, and a body the owner no longer
+//! perceives keeps its places until `UpdatePerception` (0x006B89B0) loses it and takes it off every ring (`MeleeRings::ClearBody`
+//! 0x007CBC50, [`clear_body`]); a ring with no claimant is emptied, bodies and all (`MeleeRing::Clear` 0x007CBDD0), unless
+//! UpdateAlways. The claimants are a list of their own (`+0x30`), so a claimant whose places a body has taken is still
 //! the ring's.
 //!
 //! `Stall` is the approach's standing rule (`0x007A9130`, DAOLib dev/TURN_BASED.md, "What ends an
@@ -100,6 +101,9 @@ const MARGIN: i32 = 2;
 /// guard the table's rows never reach (`MeleeRing::ValidateCountIndex` 0x007CAD00 leaves the places' count index at 0, the 40 of 0x00B230F8,
 /// whatever it held).
 const MIN_RADIUS: f32 = 1e-6;
+/// The squared distance from a ring's centre at or below which `MarkPerceivedBody` leaves a body's point where it is (the
+/// float at 0x00B23120, compared at 0x007CC95E).
+const NEAR_CENTRE: f32 = 1e-6;
 
 /// A ring's stored radius from its space: clamped (`ClampRadius`), then the 0.1 (`BuildPlaces` 0x007CB400).
 fn ring_radius(space: f32) -> f32 {
@@ -172,6 +176,57 @@ impl Ring {
         self.claim[p] = OBJECT_INVALID;
         self.margin[p] = OBJECT_INVALID;
         self.guard[p] = OBJECT_INVALID;
+    }
+
+    /// `MeleeRing::ClearBody` (0x007CBBF0): only `who`'s marks go, each place it stood on back to no body (0x007CBC19:
+    /// distance 65505.0, body -1), then its guard marks (`ClearBodyMargin` 0x007CB200); every other body's stay.
+    fn clear_body(&mut self, who: u32) {
+        for p in 0..PLACES {
+            if self.body[p] == who {
+                self.body[p] = OBJECT_INVALID;
+                self.body_distance[p] = NO_BODY;
+            }
+            if self.guard[p] == who {
+                self.guard[p] = OBJECT_INVALID;
+            }
+        }
+    }
+
+    /// `MeleeRing::Clear` (0x007CBDD0) as a ring with no claimant gets it: its near-only marks, bodies and guard marks gone.
+    fn clear(&mut self) {
+        self.near = [false; PLACES];
+        self.body = [OBJECT_INVALID; PLACES];
+        self.body_distance = [NO_BODY; PLACES];
+        self.guard = [OBJECT_INVALID; PLACES];
+    }
+
+    /// `MeleeRing::MarkPerceivedBody` (0x007CC870) of one perceived creature at `at`, `space` its PersonalSpace: its old marks
+    /// taken off first (`ClearBody`, 0x007CC8A5), then the places [`body_places`] lists for it (none: nothing more,
+    /// 0x007CCA1F) each taking it where it is nearer the centre than the body there (0x007CCA64, 0x007CCA70), every listed
+    /// place losing its claim, margin and guard marks, and its guard marks (`MarkMargin` 0x007CB920) on the free places
+    /// beyond a span of the list's count n, symmetric about the place of the unadjusted point, h = (n - 1) >> 1: from p - h
+    /// - 1 and p + h + 1, `MARGIN` places outward each.
+    fn mark_perceived_body(&mut self, g: &Geom, who: u32, at: [f32; 3], space: f32) {
+        self.clear_body(who);
+        let centre = [g.centre[0], g.centre[1]];
+        let run = body_places(centre, g.radius, [at[0], at[1]], space, &self.near);
+        if run.is_empty() {
+            return;
+        }
+        let distance = (at[0] - centre[0]).hypot(at[1] - centre[1]);
+        for &p in &run {
+            self.mark_body(p, who, distance);
+        }
+        let place = place_of(centre, [at[0], at[1]]);
+        let h = (run.len() as i32 - 1) >> 1;
+        for i in 0..MARGIN {
+            for p in [place - h - 1 - i, place + h + 1 + i] {
+                let p = p.rem_euclid(PLACES as i32) as usize;
+                if self.guard[p] == OBJECT_INVALID {
+                    self.guard[p] = who;
+                }
+            }
+        }
     }
 }
 
@@ -583,7 +638,10 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
             centre[1] + a.to_radians().cos() * radius,
         ]
     };
-    let point = if d < radius && d > 0.0 {
+    // `MarkPerceivedBody` (0x007CC870) puts the point on the radius only when it lies inside it (0x007CC934) and its squared
+    // distance from the centre, at the ring's height, is above 1e-6 (0x007CC969 against the float at 0x00B23120): a body
+    // within a millimetre of the centre stays where it is.
+    let point = if d < radius && dx * dx + dy * dy > NEAR_CENTRE {
         [centre[0] + dx / d * radius, centre[1] + dy / d * radius]
     } else {
         at
@@ -626,9 +684,8 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
 /// The host's walk grid as `RefreshMeleeRing` (`0x006AC510`) asks it for a ring's walls: `ring_clear(centre, radius)` is
 /// `0x00A46FC0(area, centre, radius, 0, 0)` (no cell of kind 7 or 8 and up about the centre: the whole ring is open), and
 /// `wedge_clear([centre, v_i, v_i+1])` is `0x00A471E0` (no such cell's middle in the place's triangle, by
-/// `Geometry::PointInTriangle` `0x004EB070`). Both answer true where the level has no walk grid (host adaptation: the exe's
-/// answer 0 there, 0x00A471C6 and 0x00A47389, would make every place near-only, as `ring_fits` takes every point as
-/// fitting). `cell_height(at)` is `Pathfinding::World::GetCellHeight` (`0x00A473A0`: the height of the walk grid's cell the
+/// `Geometry::PointInTriangle` `0x004EB070`). Both answer false where the area has no walk grid or one of no cells
+/// (0x00A46FE0, 0x00A4720E), so every place the arc leaves open is near-only there. `cell_height(at)` is `Pathfinding::World::GetCellHeight` (`0x00A473A0`: the height of the walk grid's cell the
 /// point is in, by `RowOfPoint`, `ColumnOfPoint` and `CellHeight`), 0 where the level has no walk grid or the point is off
 /// it (0x00A473EA `FLDZ`, `CellHeight` 0x00A49316), as the exe has it: the slope pass then reads a ring above z 0 against
 /// the ground at 0.
@@ -745,61 +802,45 @@ pub fn refresh_rings(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'_>) {
             }
         }
     }
-    let nears: Vec<[bool; PLACES]> = f
-        .world
-        .melee
-        .by_target
-        .get(&owner)
-        .map_or_else(Vec::new, |r| r.iter().map(|r| r.near).collect());
-    let perceived = f
+    // The bodies: the owner's perceived set (+0xC18, a `std::set`) walked in ascending id (0x006AC8F8 the first, 0x006AC971
+    // the next; the owner's own id ends the walk, 0x006AC90A, and is never in it), each id that resolves to a creature
+    // (0x006AC91E, `GetCreatureById`) marked with its place and PersonalSpace (slot 0x9C). The order is seen: a body marked
+    // earlier keeps a place against a later one at the same distance, and keeps a guard mark the later one would have made.
+    let mut perceived = f
         .world
         .get(owner)
         .map_or_else(Vec::new, |o| o.creature.perceived.clone());
-    let mut marks = Vec::new();
-    for (i, g) in geoms.iter().enumerate() {
-        let centre = [g.centre[0], g.centre[1]];
-        let near = nears.get(i).copied().unwrap_or([false; PLACES]);
-        let mut bodies = Vec::new();
-        for &who in &perceived {
-            if who == owner || f.world.get(who).is_none() || f.world.creature_dead(who) {
-                continue;
-            }
-            let at = f.world.get(who).map_or([0.0; 3], |o| o.position);
-            let b = ring_data(f, who);
-            let run = body_places(centre, g.radius, [at[0], at[1]], b.space, &near);
-            if !run.is_empty() {
-                let place = place_of(centre, [at[0], at[1]]);
-                bodies.push((who, (at[0] - centre[0]).hypot(at[1] - centre[1]), place, run));
-            }
-        }
-        marks.push(bodies);
-    }
+    perceived.sort_unstable();
+    let bodies: Vec<(u32, [f32; 3], f32)> = perceived
+        .into_iter()
+        .filter(|&who| who != owner)
+        .filter_map(|who| {
+            let o = f.world.get(who).filter(|o| o.kind == crate::ObjectType::Creature)?;
+            Some((who, o.position, ring_data(f, who).space))
+        })
+        .collect();
     let Some(rings) = f.world.melee.by_target.get_mut(&owner) else {
         return;
     };
     for (i, ring) in rings.iter_mut().enumerate() {
-        ring.body = [OBJECT_INVALID; PLACES];
-        ring.body_distance = [NO_BODY; PLACES];
-        ring.guard = [OBJECT_INVALID; PLACES];
-        // A ring with no claimant is emptied unless UpdateAlways (`MeleeRing::Clear`).
-        if ring.empty() && !geoms.get(i).is_some_and(|g| g.data.always) {
+        // A ring with no claimant (0x006AC579) that is not UpdateAlways (0x006AC583) is emptied (`MeleeRing::Clear`
+        // 0x007CBDD0), bodies and all.
+        let Some(g) = geoms.get(i).filter(|g| !ring.empty() || g.data.always) else {
+            ring.clear();
             continue;
+        };
+        for &(who, at, space) in &bodies {
+            ring.mark_perceived_body(g, who, at, space);
         }
-        for (who, distance, place, run) in marks.get(i).into_iter().flatten() {
-            for &p in run {
-                ring.mark_body(p, *who, *distance);
-            }
-            // `MarkMargin` 0x007CB920: guard marks (+0x14) on the free places beyond a span of the list's count n, symmetric about
-            // the place of the unadjusted point, h = (n - 1) >> 1: from p - h - 1 and p + h + 1, `MARGIN` places outward each.
-            let h = (run.len() as i32 - 1) >> 1;
-            for i in 0..MARGIN {
-                for p in [*place - h - 1 - i, *place + h + 1 + i] {
-                    let p = p.rem_euclid(PLACES as i32) as usize;
-                    if ring.guard[p] == OBJECT_INVALID {
-                        ring.guard[p] = *who;
-                    }
-                }
-            }
+    }
+}
+
+/// `MeleeRings::ClearBody` (0x007CBC50): `who` taken off every ring of `owner` ([`Ring::clear_body`]), as `UpdatePerception`
+/// (0x006B89B0) does for each creature it loses: until then a body keeps the places it was last marked on.
+pub(crate) fn clear_body(world: &mut World, owner: u32, who: u32) {
+    if let Some(rings) = world.melee.by_target.get_mut(&owner) {
+        for ring in rings {
+            ring.clear_body(who);
         }
     }
 }
@@ -1272,10 +1313,15 @@ mod tests {
         let b = creature(&mut world, [-5.0, 0.0, 0.0]);
         let got = spot(&mut world, b, target, &|_| true).unwrap();
         assert!(apart(got, held) >= 0.7, "{got:?} {held:?}");
-        // A body does not keep its own places from itself, nor does it count once it is far off.
+        // A body far off covers nothing; one no longer perceived keeps its places until perception lets it go
+        // (`ClearBody` 0x007CBBF0 for that id alone).
         let far = creature(&mut world, [30.0, 30.0, 0.0]);
         world.get_mut(target).unwrap().creature.perceived = vec![far];
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        assert!(!ring.body.contains(&far) && ring.body.contains(&body));
+        clear_body(&mut world, target, body);
+        clear_body(&mut world, target, on_first);
         let ring = &world.melee.by_target.get(&target).unwrap()[0];
         assert!(ring.body.iter().all(|b| *b == OBJECT_INVALID));
     }

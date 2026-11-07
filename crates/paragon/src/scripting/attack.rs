@@ -76,12 +76,9 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
 /// `MeleeRing::PointFits` 0x007CB0E0: ground under a 60 degree slope, and no cell within the attacker's PersonalSpace
 /// unwalkable or under a creature's stamp: IsFree 0x00A46FC0 with flags 1 and 0, `WalkGrid::is_free_with`; the radius is the
 /// claim's `space`, passed by `MeleeRing::Claim` 0x007CC2B0 through `MeleeRing::StandPoint` 0x007CBA90, read 2026-10-24; the
-/// slope is not tested). Any point where the level has no walk grid.
+/// slope is not tested). No point where the area has no walk grid: IsFree answers 0 for an area with none (0x00A46FE0).
 fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, p: [f32; 2], space: f32) -> bool {
-    let Some(g) = grid else {
-        return true;
-    };
-    g.is_free_with(Vec2::from_array(p), space, true, false)
+    grid.is_some_and(|g| g.is_free_with(Vec2::from_array(p), space, true, false))
 }
 
 /// `CCCreature::MeleeRingSpot` (0x006A8EE0) over the walk grid: `claim` run with the attacker's own creature stamp lifted from

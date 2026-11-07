@@ -127,13 +127,22 @@ impl<'a> Functions<'a> {
         let kind = e.kind;
         let ran = self.handle_event(object, e, name);
         let mut heard = Ok(());
-        if !crate::vm::events::gated(self.world, object, crate::vm::events::LISTENER) {
-            for listener in self.world.listeners_of(object, kind) {
-                let mut e = EventData::new(crate::vm::events::LISTENER);
-                e.creator = object;
-                let name = crate::vm::events::event_script(self.world, self.data, listener, e.kind, None);
-                heard = heard.and(self.deliver(listener, e, &name));
-            }
+        // The listeners, as `events::tell_listeners` walks them: the list read again at each pass and the object's LISTENER
+        // gate asked before each one, an area or the module told through its own script with no gate and no target.
+        let mut next = 0;
+        while let Some(listener) = crate::vm::events::next_listener(self.world, object, kind, &mut next) {
+            let mut e = EventData::new(crate::vm::events::LISTENER);
+            e.creator = object;
+            heard = heard.and(match self.world.get(listener).map(|o| o.kind) {
+                Some(ObjectType::Area | ObjectType::Module) => {
+                    let name = self.world.get(listener).map(|o| o.script.clone()).unwrap_or_default();
+                    self.handle_event(listener, e, &name)
+                }
+                _ => {
+                    let name = crate::vm::events::event_script(self.world, self.data, listener, e.kind, None);
+                    self.deliver(listener, e, &name)
+                }
+            });
         }
         ran.and(heard)
     }
@@ -578,11 +587,10 @@ impl Host for Functions<'_> {
             }
             223 => {
                 // GetArea (0x00655000, objects.md): the object's area by `GetObjectById`, so an
-                // area, the module or the party gives OBJECT_INVALID, not itself or the module.
+                // area, the module or the party gives OBJECT_INVALID, not itself or the module; an item's is its
+                // holder's at the time of asking (`World::area_of`; `CCItem::GetArea` 0x00753047 the holder by id, 0x00753050 its own GetArea).
                 let object = m.pop_object()?;
-                m.push(Value::Object(
-                    self.world.object(object).map_or(OBJECT_INVALID, |o| o.area),
-                ));
+                m.push(Value::Object(self.world.area_of(object)));
             }
             // GetModule 0x00669850: handler (DAOLib dev/script_commands)
             224 => m.push(Value::Object(self.world.module())),
@@ -612,9 +620,10 @@ impl Host for Functions<'_> {
                 }
             }
             105 => {
-                // Queued for now; bProcessImmediate's running it inside the call is not done yet. With it the engine
-                // delivers at once (`DeliverNow`, 0x0064AD80, at 0x00657EFC); without, through AddEventDeltaTime(0, 0)
-                // (0x00657EDE), which waits while the world is held (`World::queue_delayed`).
+                // With bProcessImmediate the engine delivers at once (`AIMaster::DeliverNow` 0x0064AD80, which calls
+                // `ProcessEvent` before it returns, 0x0064ADD0): the object's script runs inside the call, before the
+                // calling script goes on (`run_event_script`); without, through AddEventDeltaTime(0, 0) (0x00657EDE), which
+                // waits for the next drain and while the world is held (`World::queue_delayed`).
                 // The object is the queue's recipient, apart from the event: its target field (+0x28) is not written here
                 // (0x00657E40 passes the id to 0x0064ACE0 alone), so an event copied from another keeps its target, as
                 // a trap's ENTER does for the creature that stepped in; delivery fills a target of -1 with the receiver
@@ -622,15 +631,15 @@ impl Host for Functions<'_> {
                 let object = m.pop_object()?;
                 let e = self.pop_event(m)?;
                 let immediate = m.pop_int()? != 0;
-                let at = self.world.now;
-                let queued = Queued {
-                    at,
-                    event: e,
-                    script: None,
-                };
                 if immediate {
-                    self.world.queue_to(object, queued);
+                    self.run_event_script(object, e);
                 } else {
+                    let at = self.world.now;
+                    let queued = Queued {
+                        at,
+                        event: e,
+                        script: None,
+                    };
                     self.world.queue_delayed_to(object, queued);
                 }
             }
@@ -745,11 +754,17 @@ impl Host for Functions<'_> {
                 let object = m.pop_object()?;
                 let e = self.pop_event(m)?;
                 let script = m.pop_string()?;
-                let at = self.world.now + f64::from(seconds.max(0.0));
                 let script = (!script.is_empty()).then(|| script.to_string());
                 // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object
-                // receives it; the event's own target field is left as it was (see SignalEvent).
-                self.world.queue_delayed_to(object, Queued { at, event: e, script });
+                // receives it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the
+                // timer's whole days and milliseconds of the seconds (`SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds`
+                // 0x00A35CF0, as DELAYEVENT 0x00657F30 passes them): a negative count is none, the milliseconds truncated, and exactly one day's
+                // seconds is no day and a whole day's milliseconds, which AddTime refuses, so nothing is queued.
+                let (days, ms) = (
+                    crate::world::seconds_to_days(seconds),
+                    crate::world::seconds_to_day_milliseconds(seconds),
+                );
+                self.world.add_event_delta_time(object, days, ms, e, script);
             }
             _ => unreachable!("arity() lists only these"),
         }

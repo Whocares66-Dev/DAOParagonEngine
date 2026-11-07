@@ -6,7 +6,7 @@ mod common;
 
 use common::{call, creature, events, world};
 use paragon_core::Value::{Int as I, Object as O};
-use paragon_core::{APPEAR, DISAPPEAR, World, begin_perception, perceive_one};
+use paragon_core::{APPEAR, DISAPPEAR, Survival, World, begin_perception, perceive_one};
 
 /// Every room in view, every sight clear.
 fn see(_: &World, _: u32, _: u32) -> bool {
@@ -111,4 +111,49 @@ fn find_perception_newcomers_tells_a_stealthed_hostile_as_hostile() {
     let mine: Vec<_> = events(&mut w).into_iter().filter(|e| e.0 == me).collect();
     assert_eq!(mine, [(me, APPEAR, foe, vec![1, 1, 0, 0])]);
     assert!(!w.get(me).unwrap().creature.perceived.contains(&foe));
+}
+
+/// `AddPerceived` (0x006B3240) marks what an active party member takes in as seen by the party (0x006B328B, the other there
+/// 0x006B328F) whether or not it was put in the set: TriggerPerception (166) on a stealthed hostile skips the insert
+/// (0x006B324D) and still marks it, so its selection ring is drawn.
+#[test]
+fn add_perceived_0x006b3240_marks_a_stealthed_hostile_seen_by_the_party() {
+    let (mut w, me, foe) = member_and_foe([5.0, 0.0, 0.0]);
+    w.get_mut(foe).unwrap().state.insert("stealth", 1);
+    common::set_health(&mut w, me, 10.0);
+    common::set_health(&mut w, foe, 10.0);
+    assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+    assert!(!w.get(me).unwrap().creature.perceived.contains(&foe));
+    assert!(w.get(foe).unwrap().creature.seen_by_party);
+}
+
+/// `FindPerceptionNewcomers` 0x006B87A9: a candidate that is not Trackable is never tracked by the party's leader, Sense
+/// Darkspawn or no; the level (0x006B87EE) and the darkspawn tests (0x006B8805 the race, 0x006B880F the party's flag 0x20)
+/// are reached only past it. Out of the leader's own range (0x006B879B) and of sight, a darkspawn is held in the party's
+/// tracked set only while it may be tracked (0x006B895F).
+#[test]
+fn find_perception_newcomers_tracks_only_a_trackable_darkspawn() {
+    fn blind(_: &World, _: u32, _: u32) -> bool {
+        false
+    }
+    for trackable in [1, 0] {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().active = true;
+        common::set_health(&mut w, hero, 10.0);
+        let ogre = creature(&mut w, area, 1, [40.0, 0.0, 0.0]);
+        common::set_health(&mut w, ogre, 10.0);
+        w.get_mut(ogre).unwrap().state.insert("race", 7);
+        w.get_mut(ogre).unwrap().state.insert("can_be_tracked", trackable);
+        w.survival = Survival {
+            range: 45.0,
+            darkspawn: true,
+            ..Survival::default()
+        };
+        let Some(frame) = begin_perception(&mut w, &see) else {
+            panic!("no frame")
+        };
+        perceive_one(&mut w, &frame, hero, &see, &blind);
+        assert_eq!(w.tracked.contains(&ogre), trackable == 1, "Trackable {trackable}");
+    }
 }

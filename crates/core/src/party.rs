@@ -2720,10 +2720,10 @@ mod tests {
         assert!(near(spot, [-1.5, -1.0, 0.0]), "{spot:?}");
         let spot = crate::party::follow::would_be_location(&w, b, hero).unwrap();
         assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
-        // One in neither list: count - 2 (the exe's count), here slot 1.
+        // One in neither list: -1 (0x00631DE4), past the table, the leader's own place.
         let stranger = w.add(ObjectType::Creature, "s", "", area, [0.0; 3]);
         let spot = crate::party::follow::would_be_location(&w, stranger, hero).unwrap();
-        assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
+        assert!(near(spot, [0.0, 0.0, 0.0]), "{spot:?}");
         // The controlled creature itself: past the table, the leader's own place.
         w.get_mut(hero).unwrap().position = [3.0, 4.0, 0.0];
         assert_eq!(

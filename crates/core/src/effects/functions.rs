@@ -696,20 +696,17 @@ impl Functions<'_> {
                 let me = m.caller;
                 let delay = delay.wrapping_add(self.random(150));
                 let (_, time_of_day) = self.world.world_timer();
-                let due = i64::from(delay) < crate::world::DAY_MS && i64::from(time_of_day) + i64::from(delay) >= 0;
-                if self.world.get(me).is_some() && due {
+                // The day's bound is AddEventDeltaTime's own ([`World::add_event_delta_time`]); a negative delay is due that
+                // far in the past and, being non-zero, goes before the events due with it (0x0064AD56).
+                if self.world.get(me).is_some() && i64::from(time_of_day) + i64::from(delay) >= 0 {
                     let mut e = EventData::new(1066);
                     (e.creator, e.target) = (me, me);
                     e.ints = vec![ability];
                     e.objects = vec![caster, target, l.area];
                     e.floats = l.position.to_vec();
                     e.strings = vec![m.script.clone()];
-                    let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
-                    self.world.queue_delayed(crate::vm::events::Queued {
-                        at,
-                        event: e,
-                        script: Some(m.script.clone()),
-                    });
+                    let script = Some(m.script.clone());
+                    self.world.add_event_delta_time(me, 0, delay, e, script);
                 }
             }
             _ => unreachable!("arity() lists only these"),

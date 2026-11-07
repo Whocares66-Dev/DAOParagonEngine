@@ -355,12 +355,13 @@ impl WalkGrid {
         (local.y.floor() as i32, local.x.floor() as i32)
     }
 
-    /// The cell a point is in as `Grid::RowOfPoint` (0x00A49410) and `ColumnOfPoint` (0x00A49440) give it:
-    /// trunc((v - padding - base) / cell + 0.5) (the double 0.5 at 0x00AE70F8, padding half a cell), a negative one
-    /// taken as 0 (0x00A4942F `SETL`), so a point below the grid's base reads its first row or column.
+    /// The cell a point is in as `Grid::RowOfPoint` (0x00A49410) and `ColumnOfPoint` (0x00A49440) give it
+    /// ([`paragon_core::grid_cell::cell_index`], the padding half a cell): a point below the grid's base reads its first
+    /// row or column.
     pub fn point_cell(&self, p: Vec2) -> (i32, i32) {
-        // 0x00A49420 `FADD double [0x00AE70F8]`: 0.5, and the padding half a cell.
-        let to_cell = |v: f32, base: f32| (((v - self.cell * 0.5 - base) / self.cell + 0.5).trunc() as i32).max(0);
+        // The padding half a cell, as before (the 0.5 the index adds is the double at 0x00AE70F8).
+        let padding = self.cell * 0.5;
+        let to_cell = |v: f32, base: f32| paragon_core::grid_cell::cell_index(v, base, padding, self.cell);
         (to_cell(p.y, self.base.y), to_cell(p.x, self.base.x))
     }
 
@@ -400,23 +401,31 @@ impl WalkGrid {
         self.is_free_with(p, stamp_radius * 0.5, false, false)
     }
 
-    /// IsFree (0x00A46FC0) with its two flags: `stamps` counts kind 6 as blocking too (flagA), `crowd`
-    /// a crowding count over 0 (flagB). The cells the box of the point +- `r` touches, indices
-    /// floor((coord - base) / cell) (the exe's `(coord - base - 0.25) / cell + 0.5`, the same for
-    /// 0.5 m cells), clamped to 0 below and not above, so cells off the grid read 9; a blocking cell
-    /// blocks only if its middle is within `r` of the point, or within one cell of it. The height is
-    /// not used. A grid of no cells answers free.
-    pub fn is_free_with(&self, p: Vec2, r: f32, stamps: bool, crowd: bool) -> bool {
-        if self.columns <= 0 || self.rows <= 0 || !p.is_finite() {
+    /// IsFree (`Pathfinding::Grid::CircleClear` 0x00A46FC0) with its two flags: `stamps` counts kind 6 as blocking too
+    /// (flagA, 0x00A470F1), `counted` a placeable count over 0 (flagB, `CellCounter` 0x00A49160, bits 4 and 5; 0x00A47108).
+    /// A grid of no columns or rows is not clear (0x00A46FF4, 0x00A46FFE), and a box whose x is unbounded or not a number
+    /// is (0x00A47053, 0x00A47068: x alone is tested). The cells are those the box of the point +- `r` touches, both
+    /// corners by `RowOfPoint` and `ColumnOfPoint` ([`Self::point_cell`]: a negative index taken as 0, the high corner's
+    /// too, so a box just below the grid's base still tests its first row or column; 0x00A470C2), cells off the grid
+    /// reading 9; a blocking cell (kind 8 and up 0x00A470E3, 7 0x00A470E7) blocks only if its middle is within `r` of the
+    /// point (0x00A47146) or within one cell of it (0x00A47192). The height is not used.
+    pub fn is_free_with(&self, p: Vec2, r: f32, stamps: bool, counted: bool) -> bool {
+        if self.columns <= 0 || self.rows <= 0 {
+            return false;
+        }
+        // `s_infinityClear` (0x00C4C0C0): the bound the box's x is held within.
+        let bounded = p.x - r < f32::INFINITY && -f32::INFINITY < p.x + r;
+        if !bounded {
             return true;
         }
-        let low = ((p - r - self.base) / self.cell).floor().max(Vec2::ZERO);
-        let high = ((p + r - self.base) / self.cell).floor();
-        for row in low.y as i32..=high.y as i32 {
-            for column in low.x as i32..=high.x as i32 {
+        let (row_lo, column_lo) = self.point_cell(p - r);
+        let (row_hi, column_hi) = self.point_cell(p + r);
+        for row in row_lo..=row_hi {
+            for column in column_lo..=column_hi {
                 let kind = self.kind(row, column);
-                let blocked =
-                    kind >= 8 || kind == 7 || (stamps && kind == 6) || (crowd && self.crowd_counter(row, column) > 0);
+                // `CircleClear` 0x00A46FC0's walls: kind 8 and up, 7, and 6 with flagA.
+                let walled = kind >= 8 || kind == 7 || (stamps && kind == 6);
+                let blocked = walled || (counted && self.placeable_counter(row, column) > 0);
                 if blocked {
                     let d = self.centre_of(row, column).distance(p);
                     if d <= r || d < self.cell {
@@ -429,25 +438,33 @@ impl WalkGrid {
     }
 
     /// 0x00A471E0 (read 2026-10-24, for the melee ring's near-only places, `CCCreature::RefreshMeleeRing` 0x006AC510): false when
-    /// a cell of kind 7 or 8 and up, among those the triangle's box touches (indices as [`WalkGrid::is_free_with`]'s), has its
+    /// a cell of kind 7 (0x00A47323) or 8 and up (0x00A4731F), among those the triangle's box touches (both corners as
+    /// [`WalkGrid::is_free_with`]'s, by `RowOfPoint` and `ColumnOfPoint`, a negative index taken as 0; 0x00A47306), has its
     /// middle (0x00A49B70) in the triangle `t` by `Geometry::PointInTriangle` (0x004EB070: three cross products, each at least 0,
-    /// the winding of a ring's places, centre then two vertices clockwise from +Y). Creature stamps (kind 6) and the counters are
-    /// not looked at. A grid of no cells answers clear (the exe's answer 0 with no grid is left to the caller).
+    /// the winding of a ring's places, centre then two vertices clockwise from +Y; 0x00A4735D). Creature stamps (kind 6) and the
+    /// counters are not looked at. A grid of no columns or rows is not clear (0x00A47222, 0x00A4722C), and a box whose x is
+    /// unbounded or not a number is (0x00A47297, 0x00A472AC).
     pub fn triangle_clear(&self, t: [Vec2; 3]) -> bool {
-        if self.columns <= 0 || self.rows <= 0 || !t.iter().all(|p| p.is_finite()) {
+        if self.columns <= 0 || self.rows <= 0 {
+            return false;
+        }
+        let [a, b, c] = t;
+        let (min, max) = (a.min(b).min(c), a.max(b).max(c));
+        // `s_infinityClear` (0x00C4C0C0), as in `is_free_with`.
+        let bounded = min.x < f32::INFINITY && -f32::INFINITY < max.x;
+        if !bounded {
             return true;
         }
-        let (a, b, c) = (t[0], t[1], t[2]);
         let inside = |p: Vec2| {
             let f1 = (p.x - a.x) * (b.y - a.y) - (b.x - a.x) * (p.y - a.y);
             let f2 = (p.x - b.x) * (c.y - b.y) - (p.y - b.y) * (c.x - b.x);
             let f3 = (a.y - c.y) * (p.x - c.x) - (p.y - c.y) * (a.x - c.x);
             f1 >= 0.0 && f2 >= 0.0 && f3 >= 0.0
         };
-        let low = ((a.min(b).min(c) - self.base) / self.cell).floor().max(Vec2::ZERO);
-        let high = ((a.max(b).max(c) - self.base) / self.cell).floor();
-        for row in low.y as i32..=high.y as i32 {
-            for column in low.x as i32..=high.x as i32 {
+        let (row_lo, column_lo) = self.point_cell(min);
+        let (row_hi, column_hi) = self.point_cell(max);
+        for row in row_lo..=row_hi {
+            for column in column_lo..=column_hi {
                 if self.kind(row, column) >= 7 && inside(self.centre_of(row, column)) {
                     return false;
                 }
@@ -2631,7 +2648,8 @@ pub(crate) mod tests {
     }
 
     /// 0x00A471E0: a wall cell's middle inside the triangle (clockwise from +Y, as a ring's places run) blocks it; one outside,
-    /// or a creature stamp (kind 6) inside, does not.
+    /// or a creature stamp (kind 6) inside, does not. The box's cells are scanned row by row (0x00A47312 a row's columns,
+    /// 0x00A47366 the next column, 0x00A4736F the next row).
     #[test]
     fn triangle_clear_looks_for_wall_middles_inside() {
         // The wall of kind 7 across column 5 (x 2.5 to 3.0, middles at x 2.75) from row 2 (y 1.0) up.
@@ -2666,6 +2684,8 @@ pub(crate) mod tests {
         assert!(!g.is_free(spot, human.size));
     }
 
+    /// IsFree (0x00A46FC0) scans the box's cells row by row (0x00A470D2 a row's columns, 0x00A4719B the next column, 0x00A471A8
+    /// the next row); flagA off (0x00A470ED) leaves kind 6 open.
     #[test]
     fn is_free_blocks_by_kind_and_by_distance_to_the_cells_middle() {
         let g = grid();
@@ -2690,14 +2710,46 @@ pub(crate) mod tests {
             assert_eq!(g.is_free(p, 0.5), plain, "kind {kind}");
             assert_eq!(g.is_free_with(p, 0.25, true, false), counted, "kind {kind} counted");
         }
-        // Counters do not block unless asked: crowding bits 6 and 7.
+        // Counters do not block unless asked (0x00A470F7), and flagB asks the placeable counter, bits 4 and 5 (`CellCounter`
+        // 0x00A49160, 0x00A47108), not the crowding ring's bits 6 and 7.
         g.set_kind(5, 5, 1);
         g.bytes[5 * 10 + 5] |= 0x40;
         assert!(g.is_free(p, 0.5));
-        assert!(!g.is_free_with(p, 0.25, false, true));
+        assert!(g.is_free_with(p, 0.25, false, true), "the crowding ring is not flagB's");
+        g.bytes[5 * 10 + 5] |= 0x10;
+        assert!(g.is_free(p, 0.5));
+        assert!(!g.is_free_with(p, 0.25, false, true), "a placeable's count is");
         // Off the grid far away: free; the base's corner within a cell of a point off the top: not.
         assert!(g.is_free(Vec2::new(-5.0, -5.0), 0.5));
         assert!(g.is_free(Vec2::new(50.0, 50.0), 0.5));
+    }
+
+    /// CircleClear (0x00A46FC0) and TriangleClear (0x00A471E0) answer for a grid of no cells as for an area with none: not
+    /// clear (0x00A46FF4, 0x00A46FFE, 0x00A47222, 0x00A4722C), so a melee ring there has every open place near-only; a box
+    /// whose x is not a number is clear (0x00A47053, 0x00A47068, 0x00A47297, 0x00A472AC).
+    #[test]
+    fn an_empty_grid_is_not_clear_and_an_unbounded_box_is() {
+        let empty = make(Vec::new(), 0);
+        assert!(!empty.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false));
+        assert!(!empty.triangle_clear([Vec2::ZERO, Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.0)]));
+        let g = grid();
+        assert!(g.is_free_with(Vec2::new(f32::NAN, 1.0), 0.5, false, false));
+        assert!(g.triangle_clear([Vec2::new(f32::NAN, 0.0), Vec2::ZERO, Vec2::new(1.0, 0.0)]));
+    }
+
+    /// CircleClear's high corner is taken as `RowOfPoint` and `ColumnOfPoint` give it, a negative index as 0 (0x00A470C2): a
+    /// box ending just below the grid's base still tests the first row and column, and a wall there within a cell of the
+    /// point blocks it (0x00A47192).
+    #[test]
+    fn a_box_just_below_the_base_tests_the_first_cell() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(0, 0, 8);
+        // The box's top at y -0.05, below the base; the wall's middle (0.25, 0.25) 0.4 m away, within a cell.
+        assert!(!g.is_free_with(Vec2::new(0.25, -0.15), 0.1, false, false));
+        assert!(
+            g.is_free_with(Vec2::new(0.25, -3.0), 0.1, false, false),
+            "far off, the wall's middle is beyond a cell"
+        );
     }
 
     #[test]

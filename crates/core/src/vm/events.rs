@@ -456,20 +456,62 @@ fn deliver_event(
     {
         o.commands.retain(|c| kept.contains(&c.id));
     }
-    if gated(world, target, LISTENER) {
-        return;
-    }
-    for listener in world.listeners_of(target, kind) {
-        if world.get(listener).is_none() || gated(world, listener, LISTENER) {
-            continue;
-        }
-        let name = event_script(world, data, listener, LISTENER, None);
-        if name.is_empty() {
-            continue;
-        }
+    tell_listeners(world, scripts, data, done, target, kind);
+}
+
+/// The listeners' part of `CCObject::DeliverEventScript` (0x006985F0) once the object's own script has run: each listener
+/// of its events of `kind` (`FindEventEntry` 0x00697350) is sent EVENT_TYPE_LISTENER with the object as its creator.
+/// The list is read again at each pass (0x0069880E) and the object's own LISTENER gate asked before each listener
+/// (0x00698724), so a listener's script that switches the type off on the object, or changes the list, is seen by the
+/// listeners after it. A listener that is no object is passed over (0x00698712). An object listener gets it as its own
+/// event (`RunEventScript`, so through this same delivery: its gate, its target set to it); an area or the module through
+/// its own script alone (`RunAreaEventScript` 0x0067D6D0, `CCModule::RunEventScripts`, its own script first), with no gate and no target set
+/// (0x006987A6, 0x006987D1).
+fn tell_listeners(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+    done: &mut Dispatched,
+    target: u32,
+    kind: i32,
+) {
+    let mut next = 0;
+    while let Some(listener) = next_listener(world, target, kind, &mut next) {
         let mut heard = EventData::new(LISTENER);
-        (heard.creator, heard.target) = (target, listener);
-        run_logged(world, scripts, data, done, &name, listener, heard);
+        heard.creator = target;
+        match world.get(listener).map(|o| o.kind) {
+            Some(crate::world::ObjectType::Area | crate::world::ObjectType::Module) => {
+                let name = world.get(listener).map(|o| o.script.clone()).unwrap_or_default();
+                if !name.is_empty() {
+                    run_logged(world, scripts, data, done, &name, listener, heard);
+                }
+            }
+            _ => {
+                let at = world.now;
+                let queued = Queued {
+                    at,
+                    event: heard,
+                    script: None,
+                };
+                deliver_event(world, scripts, data, done, listener, queued);
+            }
+        }
+    }
+}
+
+/// The next listener of `object`'s events of `kind` to tell, from index `*next` of the list as it is now, moving `*next`
+/// on: none once the list is passed or the object has switched LISTENER off (0x00698724, asked before each listener). A
+/// listener that is no object is passed over (0x00698712).
+pub(crate) fn next_listener(world: &World, object: u32, kind: i32, next: &mut usize) -> Option<u32> {
+    loop {
+        let listener = *world.listeners_of(object, kind).get(*next)?;
+        *next += 1;
+        if gated(world, object, LISTENER) {
+            continue;
+        }
+        if world.get(listener).is_some() {
+            return Some(listener);
+        }
     }
 }
 

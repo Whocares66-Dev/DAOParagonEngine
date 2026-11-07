@@ -59,3 +59,114 @@ fn refresh_melee_ring_reads_no_walk_grid_as_ground_at_zero() {
     let raised = second_from_the_east(4.0, &no_grid);
     assert!(raised.is_none_or(|p| p[0] <= 0.0), "{raised:?}");
 }
+
+/// The bearing of a point from the origin, in degrees clockwise from +Y.
+fn bearing(p: [f32; 2]) -> f32 {
+    p[0].atan2(p[1]).to_degrees().rem_euclid(360.0)
+}
+
+/// A target at the origin whose ring a first attacker from the south has claimed (so the ring is kept and refreshed), and
+/// the bodies it perceives, each where given.
+fn target_with_bodies(bodies: &[[f32; 3]]) -> (World, u32, Vec<u32>) {
+    let (mut w, area) = world();
+    let target = creature(&mut w, area, 0, [0.0; 3]);
+    common::set_health(&mut w, target, 10.0);
+    let first = creature(&mut w, area, 0, [0.0, -5.0, 0.0]);
+    melee_ring_spot(&mut Functions::new(&mut w), first, target, true, &|_| true).unwrap();
+    let ids: Vec<u32> = bodies
+        .iter()
+        .map(|&at| {
+            let body = creature(&mut w, area, 0, at);
+            common::set_health(&mut w, body, 10.0);
+            body
+        })
+        .collect();
+    w.get_mut(target).unwrap().creature.perceived = ids.clone();
+    (w, target, ids)
+}
+
+/// `RefreshMeleeRing` walks the owner's perceived set in ascending id (0x006AC8F8 the first, 0x006AC90A not the owner,
+/// 0x006AC91E a creature, 0x006AC971 the next), whatever order they were perceived in: of two bodies on the same spot the
+/// lower id keeps the places (`MarkPerceivedBody` 0x007CCA64, 0x007CCA70: an equal distance does not take a place) and the
+/// guard marks, so the higher, claiming a place itself, is turned away from the one under its own bearing. The ring is kept
+/// (0x006AC579, 0x006AC583) and its walls asked (0x006AC659, every place in range: 0x006AC67F, 0x006AC68A, 0x006AC69E,
+/// 0x006AC6A8, 0x006AC6CA, 0x006AC6F3, 0x006AC716, 0x006AC749, 0x006AC787; 0x006AC592 the static +Y) before the bodies.
+#[test]
+fn refresh_melee_ring_0x006ac510_marks_bodies_in_ascending_id() {
+    let (mut w, target, ids) = target_with_bodies(&[[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+    let (low, high) = (ids[0], ids[1]);
+    w.get_mut(target).unwrap().creature.perceived = vec![high, low];
+    refresh(&mut w, target, &RingWalls::open());
+    let spot = melee_ring_spot(&mut Functions::new(&mut w), high, target, true, &|_| true).unwrap();
+    assert!(
+        (bearing(spot) - 90.0).abs() > 9.0,
+        "the lower id holds the places east: {spot:?}"
+    );
+}
+
+/// A perceived body keeps its places from one refresh to the next until the owner's perception loses it: `MeleeRing::ClearBody`
+/// (0x007CBC19) is called for that id alone, at `MarkPerceivedBody`'s head and by `UpdatePerception`'s loss
+/// (`MeleeRings::ClearBody` 0x007CBC50). One that dies still blocks its places (the refresh asks no death), and is let go once
+/// perception drops it. `ClearBody` walks every place of the ring (0x007CBBFA its count, 0x007CBC05, 0x007CBC1E and
+/// 0x007CBC41 the index in range).
+#[test]
+fn melee_ring_clear_body_0x007cbbf0_frees_a_body_only_when_perception_loses_it() {
+    let (mut w, target, ids) = target_with_bodies(&[[1.0, 0.0, 0.0]]);
+    let body = ids[0];
+    w.get_mut(target).unwrap().active = true;
+    refresh(&mut w, target, &RingWalls::open());
+    common::set_health(&mut w, body, 0.0);
+    refresh(&mut w, target, &RingWalls::open());
+    let area = w.get(target).unwrap().area;
+    let second = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+    let fits = |_: [f32; 2]| true;
+    let spot = melee_ring_spot(&mut Functions::new(&mut w), second, target, true, &fits).unwrap();
+    assert!(
+        (bearing(spot) - 90.0).abs() > 9.0,
+        "the dead body still holds the east: {spot:?}"
+    );
+    let see = |_: &World, _: u32, _: u32| true;
+    let frame = paragon_core::begin_perception(&mut w, &see).unwrap();
+    paragon_core::perceive_one(&mut w, &frame, target, &see, &see);
+    assert!(!w.get(target).unwrap().creature.perceived.contains(&body));
+    refresh(&mut w, target, &RingWalls::open());
+    let spot = melee_ring_spot(&mut Functions::new(&mut w), second, target, true, &fits).unwrap();
+    assert!((bearing(spot) - 90.0).abs() < 9.0, "let go, the east is free: {spot:?}");
+}
+
+/// `MarkPerceivedBody` puts a body inside the radius on it (0x007CC934) only when its squared distance from the centre is
+/// above 1e-6 (0x007CC969): one within a millimetre of the centre stays there, and covers every place it faces, half the
+/// ring, so an attacker from the north is sent to the far side. The marking (0x007CCA10, 0x007CCA1F, 0x007CCA35, 0x007CCA41,
+/// 0x007CCA4D, 0x007CCA89, 0x007CCA8F) walks the places listed.
+#[test]
+fn mark_perceived_body_0x007cc870_leaves_a_body_at_the_centre_unclamped() {
+    let (mut w, target, _) = target_with_bodies(&[[0.0005, 0.0, 0.0]]);
+    refresh(&mut w, target, &RingWalls::open());
+    let area = w.get(target).unwrap().area;
+    let north = creature(&mut w, area, 0, [0.3, 5.0, 0.0]);
+    let spot = melee_ring_spot(&mut Functions::new(&mut w), north, target, true, &|_| true).unwrap();
+    assert!(spot[0] < 0.0, "the eastern half is covered: {spot:?}");
+}
+
+/// Where the area has no walk grid the grid's tests are not clear: `CircleClear` answers 0 (0x00A46FE0 no entry in the area's
+/// grid map, 0x00A46FEA no grid) and so does `TriangleClear` (0x00A4720E, 0x00A47218), so `RefreshMeleeRing` makes every
+/// place its arc leaves open near-only, and an attacker from outside the stand radius is given no place.
+#[test]
+fn refresh_melee_ring_without_a_walk_grid_leaves_no_place_from_afar() {
+    let (mut w, target, _) = target_with_bodies(&[]);
+    let not_clear = |_: [f32; 2], _: f32| false;
+    let no_wedge = |_: [[f32; 2]; 3]| false;
+    let no_height = |_: [f32; 2]| 0.0;
+    let walls = RingWalls {
+        ring_clear: &not_clear,
+        wedge_clear: &no_wedge,
+        cell_height: &no_height,
+    };
+    refresh(&mut w, target, &walls);
+    let area = w.get(target).unwrap().area;
+    let far = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+    assert_eq!(
+        melee_ring_spot(&mut Functions::new(&mut w), far, target, true, &|_| true),
+        None
+    );
+}

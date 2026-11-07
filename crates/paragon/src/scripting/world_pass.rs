@@ -107,15 +107,16 @@ impl CreatureHost for Host<'_> {
         })
     }
     // The walls of a melee ring as `CCCreature::RefreshMeleeRing` (0x006AC510) asks the walk grid for them: the whole ring
-    // clear (0x00A46FC0 with the ring's radius and flags 0 and 0) and a place's wedge clear (0x00A471E0); open everywhere
-    // where the level has no walk grid.
+    // clear (0x00A46FC0 with the ring's radius and flags 0 and 0) and a place's wedge clear (0x00A471E0); neither is clear
+    // where the area has no walk grid (0x00A46FE0, 0x00A4720E: no entry in the area's grid map), so every open place is
+    // near-only there.
     fn ring_clear(&self, centre: [f32; 2], radius: f32) -> bool {
         self.grid
-            .is_none_or(|g| g.0.is_free_with(Vec2::from_array(centre), radius, false, false))
+            .is_some_and(|g| g.0.is_free_with(Vec2::from_array(centre), radius, false, false))
     }
     fn wedge_clear(&self, wedge: [[f32; 2]; 3]) -> bool {
         self.grid
-            .is_none_or(|g| g.0.triangle_clear(wedge.map(Vec2::from_array)))
+            .is_some_and(|g| g.0.triangle_clear(wedge.map(Vec2::from_array)))
     }
     // `GetCellHeight` (0x00A473A0): the cell the point is in (`RowOfPoint`, `ColumnOfPoint`) and its height (`CellHeight`);
     // 0 where the area has no walk grid (0x00A473EA).
@@ -283,4 +284,23 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         log_slice(report, c.time.elapsed_secs());
     }
     core.apply(world);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where the area has no walk grid, `CircleClear` and `TriangleClear` are not clear (0x00A46FE0 and 0x00A46FEA, no entry or
+    /// no grid in the area's grid map; 0x00A4720E and 0x00A47218), so a melee ring there has every open place near-only.
+    #[test]
+    fn no_walk_grid_is_not_clear() {
+        let host = Host {
+            ground: None,
+            doors: &[],
+            grid: None,
+            playing: None,
+        };
+        assert!(!host.ring_clear([0.0, 0.0], 1.0));
+        assert!(!host.wedge_clear([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]]));
+    }
 }

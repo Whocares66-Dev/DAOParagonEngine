@@ -1141,8 +1141,14 @@ impl World {
     /// creature in the active party is not deactivated: it only clears its +0x421 (0x00631830, 0x006B5D9C-0x006B5DC6, DAOLib
     /// dev/PARTY.md), so it stays active with its commands. A deactivation pending is cleared either way (0x00698CD0), and a
     /// deactivation's ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the death's
-    /// ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's.
+    /// ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. Activating a creature that is
+    /// active with a deactivation pending only takes the pending mark away (0x006B5DD2 +0x2C5 and 0x006B5DDB +0x421 both set, +0x421
+    /// cleared and the call returns): its scene, commands and the rest are left as they are.
     pub(crate) fn set_active(&mut self, o: u32, active: bool) {
+        if active && let Some(x) = self.get_mut(o).filter(|x| x.active && x.deactivating) {
+            x.deactivating = false;
+            return;
+        }
         let kept = !active && crate::party::in_party(self, o);
         let mut changed = false;
         if let Some(x) = self.get_mut(o) {

@@ -100,11 +100,12 @@ impl Functions<'_> {
             self.log
                 .push(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
         }
-        // After the event: the blend tree off, queued when the creature has no current command, else applied at once.
+        // After the event: the blend tree off, queued when the creature has no command at the head of its list (0x0073C600
+        // answering 0 only for an empty list, 0x0073C60A: a queued one counts as its current), else applied at once.
+        let queued = crate::commands::current_command_type(self.world, creature) == 0;
         if let Some(tree) = self.blend_tree(ability)
             && let Some(o) = self.world.get_mut(creature)
         {
-            let queued = o.current.is_none();
             o.creature.blend_tree_changes.push(BlendTreeChange {
                 tree,
                 on: false,

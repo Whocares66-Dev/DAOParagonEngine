@@ -35,6 +35,7 @@ pub mod drive;
 mod effects;
 pub mod end_shared;
 pub mod geodesic;
+pub mod grid_cell;
 pub mod idle_twitch;
 pub mod in_way;
 mod interface;
@@ -89,10 +90,10 @@ pub use combat::attack::{
     SwingTiming, TARGET_DESTROYED, TURN_DISABLED, TURN_TOWARD_DONE, TurnRun, ability_projectile, arrow_stopped_by,
     arrow_sweep_skip, attack_impact, attack_pending, attack_sight_ray, block_arrow, combat_humanoid,
     combat_humanoid_look, deathblow_choice, has_los_mask, has_ranged_weapon, head_height, impact_hand, in_ranged_reach,
-    in_striking_reach, miss_destination, per_space, per_space_of, placeable_strike_point, ranged_flight,
-    ranged_flight_seconds, ranged_projectile, ranged_projectile_crust, ranged_range, ranged_run, ranged_sight_offset,
-    ranged_spaces, reach, script_placement, sight_cut, sight_ray, sight_ray_from, swing_run_failure, swing_timing,
-    turn_disabled, turn_toward_run,
+    in_striking_reach, line_of_sight_passes, miss_destination, per_space, per_space_of, placeable_strike_point,
+    ranged_flight, ranged_flight_seconds, ranged_projectile, ranged_projectile_crust, ranged_range, ranged_run,
+    ranged_sight_offset, ranged_spaces, reach, script_placement, sight_cut, sight_ray, sight_ray_from,
+    swing_run_failure, swing_timing, turn_disabled, turn_toward_run,
 };
 pub use combat::attack::{
     LUNGE_MS, NO_SHOOTER, PENDING_TURN_BLEND, PENDING_TURN_LEFT, PENDING_TURN_RIGHT, PLAY_REFUSED, PendingTurn,
@@ -133,7 +134,7 @@ pub use commands::{
     SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_CAST,
     SUBACTION_CONJURE, SUBACTION_EXECUTE_EFFECT, SUBACTION_MOVE_POINTS, SUBACTION_PENDING, SUBACTION_SWING,
     SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT, SUBACTION_WAIT, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN,
-    USE_ABILITY, USE_OBJECT, WAIT, mirror_facing,
+    USE_ABILITY, USE_OBJECT, WAIT, current_command_type, mirror_facing,
 };
 #[cfg(test)]
 pub(crate) use creature_update::raise_update_events;

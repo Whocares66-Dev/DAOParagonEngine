@@ -4,11 +4,41 @@
 
 mod common;
 
-use common::{creature, world};
+use common::{call, creature, world};
+use paragon_core::Value::{Int as I, Object as O};
 use paragon_core::{
-    CREATURE_SIGHT_MASK, DEFAULT_HEAD, Functions, ObjectType, PLACEABLE_SIGHT_MASK, PLC_AT_DEST_AREA_TAG, World,
-    attack_sight_ray, doors, has_los_mask, head_height, sight_ray,
+    CREATURE_SIGHT_MASK, DEFAULT_HEAD, Functions, OBJECT_INVALID, ObjectType, PLACEABLE_SIGHT_MASK,
+    PLC_AT_DEST_AREA_TAG, World, attack_sight_ray, doors, has_los_mask, head_height, line_of_sight_passes, sight_ray,
 };
+
+/// What `CCArea::LineOfSight`'s closest hit does to the sight (0x0067C3F0): a shape that is not a placeable's, the level's,
+/// blocks (0x0067C4B2); a placeable's lets it through when it is the one ignored (0x0067C4BB) or does not block sight
+/// (0x0067C4D6), and blocks when no placeable is found for it (0x0067C4CB), so a script's line of sight through a shape
+/// whose owner is gone is blocked. A block copies the hit out only where the caller gave a buffer (0x0067C4E2), none here.
+#[test]
+fn line_of_sight_0x0067c3f0_blocks_on_a_hit_with_no_placeable() {
+    assert!(!line_of_sight_passes(false, None, OBJECT_INVALID), "the level's shape");
+    assert!(
+        !line_of_sight_passes(true, None, OBJECT_INVALID),
+        "a placeable's shape with its owner not found"
+    );
+    assert!(
+        line_of_sight_passes(true, Some((7, false)), OBJECT_INVALID),
+        "a see-through placeable"
+    );
+    assert!(!line_of_sight_passes(true, Some((7, true)), OBJECT_INVALID), "a door");
+    assert!(line_of_sight_passes(true, Some((7, true)), 7), "the door ignored");
+}
+
+/// With no scene to cast in (0x0067C428 no scene instance, 0x0067C436 no physics scene) or no hit (0x0067C4AB), the ray is
+/// clear: CheckLineOfSightObject (46) between two creatures of one area, with no level loaded, answers TRUE.
+#[test]
+fn line_of_sight_0x0067c3f0_is_clear_with_no_scene() {
+    let (mut w, area) = world();
+    let a = creature(&mut w, area, 0, [0.0; 3]);
+    let b = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+    assert_eq!(call(&mut w, a, 46, &[O(a), O(b)]), [I(1)]);
+}
 
 fn close(a: [f32; 3], b: [f32; 3]) -> bool {
     (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5)

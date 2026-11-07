@@ -4226,11 +4226,10 @@ fn screen_message(
         // (ForScript_SwitchWeaponSet(-1): the set the movie sends is not read) and refreshes its quickbar (0x0071D4A0).
         // INFERRED (#169): that the GUI's SelectedChar message reaches that handler (the data path's routing not read).
         "SelectedChar.SwitchWeaponSet" => {
-            let busy = world
-                .0
-                .get(who)
-                .and_then(|o| o.current.as_ref())
-                .is_some_and(|c| matches!(c.kind, paragon_core::ATTACK | paragon_core::USE_ABILITY));
+            let busy = matches!(
+                paragon_core::current_command_type(&world.0, who),
+                paragon_core::ATTACK | paragon_core::USE_ABILITY
+            );
             if busy {
                 world.0.clear_all_commands_hard(who);
             }

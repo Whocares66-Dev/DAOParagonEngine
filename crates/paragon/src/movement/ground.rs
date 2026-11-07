@@ -451,23 +451,21 @@ impl Ground {
     }
 
     /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib
-    /// dev/script_commands/math.md): the closest hit of the ray under mask 0x24 decides. None: seen. The level
-    /// (no prop): not. A placeable: seen unless it blocks sight (`CCPlaceable::BlocksSight`: a door, base type 1
-    /// or 8). Creatures are outside the mask. Unlike [`Ground::sees`] a see-through placeable hides what is behind it.
+    /// dev/script_commands/math.md): the closest hit of the ray under mask 0x24 decides, as
+    /// [`paragon_core::line_of_sight_passes`] says, with no object ignored (CHECKLINEOFSIGHTOBJECT 0x00668DB0 passes -1). None:
+    /// seen (0x0067C4AB). Creatures are outside the mask.
     pub fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
             return true;
         };
-        match hit.prop {
-            None => false,
-            Some(prop) => self
-                .0
-                .owners
-                .lock()
-                .ok()
-                .and_then(|o| o.get(&prop).copied())
-                .is_none_or(|(_, blocks)| !blocks),
-        }
+        paragon_core::line_of_sight_passes(hit.bits0 & 0x4 != 0, self.owner_of(&hit), paragon_core::OBJECT_INVALID)
+    }
+
+    /// The placeable a hit's shape belongs to, with whether it blocks sight; none for the level's shapes or one whose owner
+    /// is not known.
+    fn owner_of(&self, hit: &daolib_sys::Hit) -> Option<(u32, bool)> {
+        let prop = hit.prop?;
+        self.0.owners.lock().ok().and_then(|o| o.get(&prop).copied())
     }
 
     /// The explore camera's sweep (0x006490B0 over SweepCapsule 0x0082F600, DAOLib dev/COLLISION.md section 6): a capsule of
@@ -765,13 +763,7 @@ impl Ground {
         if off < 0.1 {
             return true;
         }
-        if hit.bits0 & 0x4 != 0
-            && let Some(prop) = hit.prop
-            && let Some((owner, blocks)) = self.0.owners.lock().ok().and_then(|o| o.get(&prop).copied())
-        {
-            return owner == ignore || !blocks;
-        }
-        false
+        paragon_core::line_of_sight_passes(hit.bits0 & 0x4 != 0, self.owner_of(&hit), ignore)
     }
 
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each

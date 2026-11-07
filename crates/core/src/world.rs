@@ -1026,6 +1026,22 @@ impl World {
         self.get(id).filter(|o| o.kind.is_object())
     }
 
+    /// An object's area as its own `GetArea` answers it (the script's GetArea 0x00655000 asks the object by
+    /// `GetObjectById`, then its vtable slot 0xA0): a CCObject's own (`CCObject::GetArea` 0x00695CD0); an item's asked of
+    /// its holder at each call (`CCItem::GetArea` 0x00753030), so a held item follows its holder into another area: none
+    /// with no holder (0x0075303B, the location +0x4E8 null), none where the holder is not an object `GetObjectById` finds
+    /// (0x0075304E: the party's inventory answers none, the party not being a CCObject), else the holder's area.
+    /// OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party).
+    pub fn area_of(&self, id: u32) -> u32 {
+        let Some(o) = self.object(id) else {
+            return OBJECT_INVALID;
+        };
+        match &o.item {
+            None => o.area,
+            Some(item) => self.object(item.owner).map_or(OBJECT_INVALID, |holder| holder.area),
+        }
+    }
+
     pub fn object_mut(&mut self, id: u32) -> Option<&mut Object> {
         self.get_mut(id).filter(|o| o.kind.is_object())
     }
@@ -2159,6 +2175,33 @@ impl World {
     /// creature (`AIMaster::AddEventDeltaTime(0, 0, creature, aoe, 10, event)` at 0x00698850; aoe.rs).
     pub(crate) fn queue_delayed_to(&mut self, to: u32, queued: Queued) {
         self.push_queued(to, queued, true);
+    }
+
+    /// `AIMaster::AddEventDeltaTime` (0x0064ACE0) with its delay as the exe takes it, whole days and milliseconds apart:
+    /// `event` (to run `script` where one is given) queued to `to`, due the delay from now (`WorldTimer::AddTime` 0x00A35B90),
+    /// waiting while the world is held. Nothing is queued, and false answered, when the milliseconds are not below a day
+    /// (AddTime's -2, a signed compare, 0x0064AD32). Which end of its time the event goes to is decided by the milliseconds
+    /// alone (0x0064AD56, `TEST EDI, EDI; JBE`): none goes through `AddEventNow`, behind the events due with it, whatever the
+    /// days; any other, a negative count included, through `AddEventLater`, before them.
+    pub fn add_event_delta_time(
+        &mut self,
+        to: u32,
+        days: i32,
+        ms: i32,
+        event: crate::vm::events::EventData,
+        script: Option<String>,
+    ) -> bool {
+        if i64::from(ms) >= DAY_MS {
+            return false;
+        }
+        let at = self.now + (i64::from(days) * DAY_MS + i64::from(ms)) as f64 / 1000.0;
+        let queued = Queued { at, event, script };
+        if ms == 0 {
+            self.insert_now(to, queued, true);
+        } else {
+            self.insert_later(to, queued, true);
+        }
+        true
     }
 
     /// Puts an event in the queue by the engine's rule. The queue is the AI master's one list, ordered by time (the

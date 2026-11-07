@@ -5,7 +5,24 @@ mod common;
 
 use common::{call, creature, events, world};
 use paragon_core::Value::{Int as I, Object as O};
-use paragon_core::{CLEARED, COMMAND_COMPLETE, CommandData, EXECUTE_EFFECT, WAIT, World};
+use paragon_core::{ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EXECUTE_EFFECT, WAIT, World, current_command_type};
+
+/// `GetCurrentCommandType` (0x0073C600) reads the type of the command at the head of the object's list (+0x2DC), which holds
+/// a command not yet begun as well as one under way: a creature with an attack queued and none begun answers ATTACK (so the
+/// weapon-set swap clears it, and a modal ability's blend tree comes off at once); only an empty list answers 0
+/// (0x0073C60A).
+#[test]
+fn get_current_command_type_0x0073c600_counts_a_queued_head() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    assert_eq!(current_command_type(&w, c), 0);
+    w.get_mut(c).unwrap().commands.push_back(CommandData {
+        kind: ATTACK,
+        ..CommandData::default()
+    });
+    assert!(w.get(c).unwrap().current.is_none());
+    assert_eq!(current_command_type(&w, c), ATTACK);
+}
 
 /// A creature with a command of `kind` under way, static or not, and a static and a plain one waiting.
 fn busy(kind: i32, is_static: bool) -> (World, u32) {

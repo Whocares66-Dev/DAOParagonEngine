@@ -300,14 +300,15 @@ impl crate::vm::functions::Functions<'_> {
 
 /// Whether the party's tracking has `o` (the newcomers loop of `0x006B8540`, 0x006B87A2-0x006B8820): a Trackable
 /// creature (+0xB94, default 1) whose Level, `Attributes[15]` (the float of element 15 of the vector at +0x534, read by
-/// 0x00478290 and truncated by `_ftol` 0x008E34F0), is at most the stored threshold (+0x428), or a darkspawn (race 7)
-/// with Sense Darkspawn (flag 0x20). That the float equals property 15's total, which is read here and truncated
+/// 0x00478290 and truncated by `_ftol` 0x008E34F0), is at most the stored threshold (+0x428) (0x006B87EE), or, still
+/// Trackable, a darkspawn (race 7, 0x006B8805) with Sense Darkspawn (flag 0x20, 0x006B880F): one not Trackable is never
+/// tracked (0x006B87A9 jumps past both tests). That the float equals property 15's total, which is read here and truncated
 /// (`as i32` truncates), is inferred: the Attributes vector is the interface's mirror and its refresh was not read.
 fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     let Some(x) = world.get(o) else { return false };
     let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;
     let level = crate::world::properties::property(world, o, 15, crate::world::properties::TOTAL) as i32;
-    (trackable && level <= s.detect) || (s.darkspawn && x.state.get("race").copied().unwrap_or(0) == RACE_DARKSPAWN)
+    trackable && (level <= s.detect || (s.darkspawn && x.state.get("race").copied().unwrap_or(0) == RACE_DARKSPAWN))
 }
 
 /// `0x006A3690`: arms the countdown, unless `force` is not given and it runs, when `other` is on the other side of the
@@ -498,14 +499,23 @@ pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
     if c.perceived.contains(&other) {
         return;
     }
-    c.perceived.push(other);
-    // `AddPerceived` marks what an active party member takes in as seen by the party (0x006B3291).
+    add_perceived(world, perceiver, other, false);
+}
+
+/// `CCCreature::AddPerceived` (0x006B3240) with its skip flag: `other` put in the perceived set unless `skip_insert`
+/// (0x006B324D), APPEAR raised either way (`SendPerceptionAppear(other, 0, 0)`), then, for a perceiver in the active
+/// party (0x006B328B), `other` marked seen by the party (+0xB80 = 1, 0x006B3291) whether or not it was put in.
+fn add_perceived(world: &mut World, perceiver: u32, other: u32, skip_insert: bool) {
+    if !skip_insert && let Some(o) = world.get_mut(perceiver) {
+        o.creature.perceived.push(other);
+    }
+    send_appear(world, perceiver, other, false, false);
+    // 0x006B328F: nothing for a missing `other`.
     if crate::party::in_party(world, perceiver)
         && let Some(o) = world.get_mut(other)
     {
         o.creature.seen_by_party = true;
     }
-    send_appear(world, perceiver, other, false, false);
 }
 
 /// `TriggerPerception`'s add (`0x006B32A0` to `CCCreature::AddPerceived` `0x006B3240`): `EVENT_TYPE_PERCEPTION_APPEAR` is always raised
@@ -522,7 +532,7 @@ pub(crate) fn trigger(world: &mut World, perceiver: u32, other: u32) {
     {
         return;
     }
-    send_appear(world, perceiver, other, false, false);
+    add_perceived(world, perceiver, other, true);
 }
 
 /// [`perceive_with`] with every newcomer taken as in view of the perceiver's room: `sight` answers whether the first
@@ -755,6 +765,8 @@ fn update(
         {
             x.creature.seen_by_party = false;
         }
+        // Its body off the perceiver's melee rings (`MeleeRings::ClearBody` 0x007CBC50, after the DISAPPEAR).
+        crate::combat::melee_ring::clear_body(world, perceiver, o);
         if let Some(p) = world.get_mut(perceiver) {
             p.creature.perceived.retain(|&x| x != o);
         }

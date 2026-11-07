@@ -1196,6 +1196,15 @@ pub fn ranged_sight_offset(f: &Functions<'_>, creature: u32) -> f32 {
     }
 }
 
+/// What the closest hit of `CCArea::LineOfSight`'s ray (0x0067C3F0) does to the sight, true where it lets it through: a hit
+/// whose shape is not a placeable's (its group bits lack 4, 0x0067C4B2), the level's included, blocks; a placeable's lets it
+/// through when it is the object ignored (0x0067C4BB) or does not block sight (`CCPlaceable::BlocksSight` 0x0067A670, a door
+/// or base type 8; 0x0067C4D6), and blocks when no placeable is found for it (`GetPlaceableById` null, 0x0067C4CB). `owner` is
+/// the placeable found, with whether it blocks sight.
+pub fn line_of_sight_passes(placeable_shape: bool, owner: Option<(u32, bool)>, ignore: u32) -> bool {
+    placeable_shape && owner.is_some_and(|(id, blocks)| id == ignore || !blocks)
+}
+
 /// [`sight_ray`] from `attacker` to `target` with no start given, the shift its own; none where either is gone or the attacker
 /// is in no area (`Combat::LineOfSight` answers false at 0x0067C77D: its slot 0xA0, the area, null).
 pub fn attack_sight_ray(f: &Functions<'_>, attacker: u32, target: u32) -> Option<SightRay> {

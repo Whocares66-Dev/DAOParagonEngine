@@ -166,15 +166,19 @@ fn distance_3d(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// A follower's slot behind `leader` as the exe counts it (0x00631D90, checked by lib-agent-2):
 /// with i its index in the active party, i - 1, the one at index 0 taking the leader's (L - 1, L
 /// -1 for a leader outside it); one not in the party count - 1 + j, j its index among the
-/// non-party followers, -1 in neither (so a creature in neither gets count - 2). Negative is past
+/// non-party followers; -1 in neither (0x00631DE4 `JL` on the +0x260 vector's index, then `OR EAX, -1`). Negative is past
 /// the table, as the exe's unsigned compare takes it.
 pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
     let party = members_in_order(world);
     let index = |list: &[u32], o: u32| list.iter().position(|&m| m == o).map_or(-1, |i| i as i32);
+    // 0x00631DAF: index 0 takes the leader's; 0x00631DBA: a positive index less one.
     match index(&party, follower) {
         0 => index(&party, leader) - 1,
         i if i > 0 => i - 1,
-        _ => party.len() as i32 - 1 + index(&non_party(world), follower),
+        _ => match index(&non_party(world), follower) {
+            j if j < 0 => -1,
+            j => party.len() as i32 - 1 + j,
+        },
     }
 }
 

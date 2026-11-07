@@ -153,6 +153,16 @@ pub const SUBACTION_PENDING: u32 = 50;
 /// ExecuteEffect's, which shows a creature's top effect (0x007AAC10).
 pub const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 
+/// `CCObject::GetCurrentCommandType` (0x0073C600): the type of the command at the head of the object's list (+0x2DC),
+/// the one it is doing or, with none begun, the next queued (the list holds both); 0 for an empty list (0x0073C60A) or
+/// no object.
+pub fn current_command_type(world: &crate::World, o: u32) -> i32 {
+    world
+        .get(o)
+        .and_then(|o| o.current.as_ref().or(o.commands.front()))
+        .map_or(0, |c| c.kind)
+}
+
 /// A command: its type and its arguments, each kind by index as the constructor took them (an
 /// animation's id, loops, play-next and blend-in; a wait's seconds; a move's location and run).
 #[derive(Clone, Debug, Default, PartialEq)]

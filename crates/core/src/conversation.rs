@@ -598,9 +598,10 @@ pub const AMBIENT_CONTINUE: i32 = 1026;
 
 /// `Conversation::SendAmbientContinue` (0x007F26F0): the creature is told its ambient behaviour may go on, event 0x402 with
 /// itself as target, creator and object 0, at the end of a conversation or a staged scene (`ReleaseLookAt` 0x007F2800). The
-/// exe delivers it at once (`AIMaster::DeliverNow`, 0x007F2764) and then calls the creature's vtable slot 0x15C (a creature
-/// without ENABLED is put back on pause, DAOLib AI.md); here it is queued for the world's now, which the next drain delivers.
-pub fn send_ambient_continue(world: &mut World, creature: u32) {
+/// exe delivers it at once (`AIMaster::DeliverNow`, 0x007F2764, which processes it before it returns, 0x0064ADD0): the
+/// creature's ambient handler runs inside the call, before the slot 0x15C call that follows (a creature without ENABLED is
+/// put back on pause, DAOLib AI.md).
+pub fn send_ambient_continue(f: &mut crate::vm::functions::Functions<'_>, creature: u32) {
     if creature == crate::OBJECT_INVALID {
         return;
     }
@@ -608,12 +609,7 @@ pub fn send_ambient_continue(world: &mut World, creature: u32) {
     e.target = creature;
     e.creator = creature;
     e.objects = vec![creature];
-    let at = world.now;
-    world.queue(crate::Queued {
-        at,
-        event: e,
-        script: None,
-    });
+    f.run_event_script(creature, e);
 }
 
 /// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at 0x004E85F2, registers it
@@ -700,7 +696,7 @@ impl crate::vm::functions::Functions<'_> {
         }
         let ambient = state & AMBIENT_ENABLED != 0 && !pooled;
         if ambient {
-            send_ambient_continue(self.world, creature);
+            send_ambient_continue(self, creature);
         }
         let play_pause = self.spawn_dead(creature);
         let shown = ReleaseShown {
@@ -1720,9 +1716,13 @@ mod tests {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
         let before = world.queue_len();
-        send_ambient_continue(&mut world, c);
+        // With no script runner the event is left due now for the dispatcher (`run_event_script`).
+        send_ambient_continue(&mut crate::vm::functions::Functions::new(&mut world), c);
         assert_eq!(world.queue_len(), before + 1);
-        send_ambient_continue(&mut world, crate::OBJECT_INVALID);
+        send_ambient_continue(
+            &mut crate::vm::functions::Functions::new(&mut world),
+            crate::OBJECT_INVALID,
+        );
         assert_eq!(world.queue_len(), before + 1);
     }
 
