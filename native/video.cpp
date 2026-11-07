@@ -16,6 +16,7 @@ extern "C"
 }
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -98,43 +99,60 @@ uint8_t Clamp(int v)
     return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
 }
 
-// A planar 4:2:0 frame (with or without alpha) as RGBA: BT.601, in the range the frame says.
+// One output channel of binkAlpha.psh / binkNoAlpha.psh (shaders.erf; `fxc /dumpbin`: ps_2_0, `dp4 c, (Y, cR, cB, 1)` with the
+// rows c1, c2 and c3 the listing defines), and the 8-bit back buffer's clamp and round of what the pixel shader writes.
+uint8_t Channel(float y, float cr, float cb, float kY, float kCr, float kCb, float k1)
+{
+    float v = kY * y + kCr * cr + kCb * cb + k1;
+    v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+    return static_cast<uint8_t>(v * 255.0f + 0.5f);
+}
+
+// A chroma plane's value at a luma pixel, as the sampler gives it: the half-size plane read bilinearly at the pixel's centre
+// (DrawFrame 0x004D6C50 sets every plane's min, mag and mip filters to the engine's 2, linear, and its addressing to 7), clamped
+// at the edges.
+float ChromaAt(const uint8_t *plane, ptrdiff_t stride, int cw, int ch, int x, int y)
+{
+    const float fx = (static_cast<float>(x) + 0.5f) * 0.5f - 0.5f;
+    const float fy = (static_cast<float>(y) + 0.5f) * 0.5f - 0.5f;
+    const int x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
+    const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
+    auto at = [&](int xx, int yy) {
+        xx = xx < 0 ? 0 : (xx >= cw ? cw - 1 : xx);
+        yy = yy < 0 ? 0 : (yy >= ch ? ch - 1 : yy);
+        return static_cast<float>(plane[static_cast<ptrdiff_t>(yy) * stride + xx]) / 255.0f;
+    };
+    const float top = at(x0, y0) * (1.0f - tx) + at(x0 + 1, y0) * tx;
+    const float bottom = at(x0, y0 + 1) * (1.0f - tx) + at(x0 + 1, y0 + 1) * tx;
+    return top * (1.0f - ty) + bottom * ty;
+}
+
+// A planar 4:2:0 frame (with or without alpha) as RGBA, as the game's Bink pixel shaders make it (binkAlpha.psh, binkNoAlpha.psh):
+// the one matrix and offsets their listings define whatever range the frame says, the chroma read bilinearly, and the alpha
+// the alpha plane's (at the draw alpha of 1.0 `MoviePlayerInternal::Draw` gives), 1 where there is none.
 void ToRgba(const AVFrame *f, std::vector<uint8_t> &out)
 {
     const int w = f->width, h = f->height;
     out.resize(static_cast<size_t>(w) * h * 4);
-    const bool full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
     const bool alpha = f->format == AV_PIX_FMT_YUVA420P;
     const bool gray = f->format == AV_PIX_FMT_GRAY8;
+    const int cw = (w + 1) / 2, ch = (h + 1) / 2;
+    // The neutral chroma a frame without planes gives.
+    const float neutral = 128.0f / 255.0f;
     for (int y = 0; y < h; ++y)
     {
         const uint8_t *py = f->data[0] + static_cast<ptrdiff_t>(y) * f->linesize[0];
-        const uint8_t *pu = gray ? nullptr : f->data[1] + static_cast<ptrdiff_t>(y / 2) * f->linesize[1];
-        const uint8_t *pv = gray ? nullptr : f->data[2] + static_cast<ptrdiff_t>(y / 2) * f->linesize[2];
         const uint8_t *pa = alpha ? f->data[3] + static_cast<ptrdiff_t>(y) * f->linesize[3] : nullptr;
         uint8_t *o = out.data() + static_cast<size_t>(y) * w * 4;
         for (int x = 0; x < w; ++x)
         {
-            int c = py[x];
-            const int d = gray ? 0 : pu[x / 2] - 128;
-            const int e = gray ? 0 : pv[x / 2] - 128;
-            int r, g, b;
-            if (full)
-            {
-                r = c + ((91881 * e) >> 16);
-                g = c - ((22554 * d + 46802 * e) >> 16);
-                b = c + ((116130 * d) >> 16);
-            }
-            else
-            {
-                c = ((c - 16) * 76309) >> 16;
-                r = c + ((104597 * e) >> 16);
-                g = c - ((25675 * d + 53279 * e) >> 16);
-                b = c + ((132201 * d) >> 16);
-            }
-            o[0] = Clamp(r);
-            o[1] = Clamp(g);
-            o[2] = Clamp(b);
+            const float lum = static_cast<float>(py[x]) / 255.0f;
+            // The shader's cR (sampler 1) is the frame's V plane and its cB (sampler 2) the U plane.
+            const float cr = gray ? neutral : ChromaAt(f->data[2], f->linesize[2], cw, ch, x, y);
+            const float cb = gray ? neutral : ChromaAt(f->data[1], f->linesize[1], cw, ch, x, y);
+            o[0] = Channel(lum, cr, cb, 1.16412354f, 1.59579468f, 0.0f, -0.87065506f);
+            o[1] = Channel(lum, cr, cb, 1.16412354f, -0.813476562f, -0.391448975f, 0.529705048f);
+            o[2] = Channel(lum, cr, cb, 1.16412354f, 0.0f, 2.01782227f, -1.08166885f);
             o[3] = pa ? pa[x] : 255;
             o += 4;
         }

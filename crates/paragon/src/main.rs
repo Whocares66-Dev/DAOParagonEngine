@@ -395,6 +395,7 @@ fn main() -> AppExit {
         render::pillarbox::PillarboxPlugin,
         save::saving::SavingPlugin,
     ))
+    .add_plugins(render::screenshot::ScreenshotPlugin)
     .add_plugins((
         ui::hud::HudPlugin,
         render::frame_space::FrameSpacePlugin,

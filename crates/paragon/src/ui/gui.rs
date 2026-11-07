@@ -2711,6 +2711,12 @@ fn drive(
                 }
             }
         }
+        // Which movies are drawn is `IGraphicsInternal::DisplayMovies` (0x00528640): nothing while the screenshot's hide-the-interface
+        // flag (+0x154, set only by `RequestScreenshot` 0x00527F90) or `s_suppressMovies` (0x00C31646, never written) is set, and a
+        // movie only with its view's slot 0x24 true and slot 0xBC(1) true or the entry's flag set. Covered here: each movie's
+        // shown-or-hidden state (`open` and `hid` below, the engine's HideMovie/CloseScreen) and the HUD hide key (`interface_hidden`).
+        // No counterpart: the screenshot's hide flag (Paragon's screenshot keeps the interface, render/screenshot.rs), and the
+        // reference set and slots 0x24/0xBC, which are Scaleform view state that a Ruffle player has no separate copy of.
         // A scene the engine hides is frozen, not closed (`GUISystem::HideScreen` 0x00523CB0, `HideMovie` 0x00511990): the
         // pointer moved off it to (-999, -999) so every rollover lets go (0x00518860, 0x005188FD), one zero-time frame
         // for the roll-outs to land, then it is neither drawn nor stepped, its contexts staying pushed, and not started

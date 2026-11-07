@@ -79,6 +79,7 @@ use bevy::light::{
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::shader::{ShaderDefVal, ShaderSettings};
+use paragon_core::shadow_maps::ShadowMaps;
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
 /// at every detail the game starts with.
@@ -115,9 +116,9 @@ impl Plugin for SunShadowPlugin {
     }
 }
 
-/// The level's shaders' shadow module (dao_shadow.wesl), held so their imports resolve.
+/// The level's shaders' shadow module (dao_shadow.wesl), held so their imports resolve, and given its blur switch again where
+/// the level changes.
 #[derive(Resource)]
-#[expect(dead_code, reason = "held for the shader cache, never read")]
 struct ShadowLibrary(Handle<Shader>);
 
 /// The shadow module's switch for the near map's blur (BlurPartition 0x004518E0). A module's own
@@ -125,7 +126,7 @@ struct ShadowLibrary(Handle<Shader>);
 const NEAR_BLUR: &str = "SHADOW_NEAR_BLUR";
 
 fn load_library(mut commands: Commands, assets: Res<AssetServer>, quality: Res<Quality>) {
-    let blur = quality.0.is_some_and(|maps| maps.near_blurred);
+    let blur = quality.maps().is_some_and(|maps| maps.near_blurred);
     commands.insert_resource(ShadowLibrary(
         assets
             .load_builder()
@@ -136,18 +137,32 @@ fn load_library(mut commands: Commands, assets: Res<AssetServer>, quality: Res<Q
     ));
 }
 
-/// The maps by the game's options as it starts (0x00455580, with the detail stored first by
-/// 0x004556E0): their side, VideoOptions.GraphicsDetailLevel 1 and 2 giving 512 and 3 giving 1024,
-/// the reaches 10 and 30 m at each, 0 none; none too with VideoOptions.EnableShadows off (inferred:
-/// the option's reader, CClientOptions at 0x005EBB11, is not followed to the maps). The near map
-/// is blurred at 2 and 3 (0x004518E0).
-#[derive(Resource, Clone, Copy)]
-struct Quality(Option<Maps>);
+/// The sun's maps: the flag and level the options give (`paragon_core::shadow_maps`: `SetEnabled` 0x00451800, set at the start and
+/// again where the options change, `CClientOptions::ApplyChangedOptions` 0x005E1370 in ui/options_menu.rs), and from them the maps'
+/// side, level 1 and 2 giving 512 and 3 giving 1024, the reaches 10 and 30 m at each, none at level 0. The near map is blurred at
+/// 2 and 3 (0x004518E0).
+#[derive(Resource, Clone, Copy, PartialEq, Eq)]
+pub struct Quality(pub ShadowMaps);
 
 #[derive(Clone, Copy, Debug)]
 struct Maps {
     size: usize,
     near_blurred: bool,
+}
+
+impl Quality {
+    fn maps(&self) -> Option<Maps> {
+        match self.0.detail() {
+            _ if !self.0.enabled() => None,
+            0 => None,
+            detail => Some(Maps {
+                // The sides by the level (0x00455580, the level stored first by 0x004556E0).
+                size: if detail == 3 { 1024 } else { 512 },
+                // The near map's blur (0x004518E0).
+                near_blurred: detail >= 2,
+            }),
+        }
+    }
 }
 
 /// VideoOptions.GraphicsDetailLevel, clamped to 0 to 3 as the start-up's reader does before giving it (0x0040E4F0).
@@ -156,22 +171,13 @@ pub fn graphics_detail() -> i32 {
 }
 
 pub fn detail_of(options: &crate::ui::options::Options) -> i32 {
-    (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3)
+    paragon_core::shadow_maps::graphics_detail_of(options)
 }
 
 fn read_quality(mut commands: Commands) {
-    let options = crate::ui::options::load();
-    let detail = detail_of(&options);
-    let maps = match detail {
-        _ if options.number("VideoOptions.EnableShadows") == 0.0 => None,
-        0 => None,
-        detail => Some(Maps {
-            size: if detail == 3 { 1024 } else { 512 },
-            near_blurred: detail >= 2,
-        }),
-    };
-    info!("sun's shadow maps on the vanilla path: {maps:?}");
-    commands.insert_resource(Quality(maps));
+    let quality = Quality(ShadowMaps::at_start(&crate::ui::options::load()));
+    info!("sun's shadow maps on the vanilla path: {:?}", quality.maps());
+    commands.insert_resource(quality);
 }
 
 /// The sun of the vanilla path: a light that gives no light, there for its shadow maps, which the
@@ -297,17 +303,29 @@ fn apply(
     mut commands: Commands,
     path: Res<RenderPath>,
     quality: Res<Quality>,
+    library: Res<ShadowLibrary>,
+    mut shaders: ResMut<Assets<Shader>>,
     mut map: ResMut<DirectionalLightShadowMap>,
-    mut suns: Query<&mut DirectionalLight, Added<VanillaSun>>,
+    mut suns: Query<(&mut DirectionalLight, Ref<VanillaSun>)>,
     all: Query<(Entity, Has<CastsShadow>), (With<Sorted>, Without<Dome>)>,
     added: Query<(Entity, Has<CastsShadow>), (Added<Sorted>, Without<Dome>)>,
 ) {
-    for mut sun in &mut suns {
-        sun.shadow_maps_enabled = quality.0.is_some();
+    let maps = quality.maps();
+    for (mut sun, vanilla) in &mut suns {
+        if vanilla.is_added() || quality.is_changed() {
+            sun.shadow_maps_enabled = maps.is_some();
+        }
     }
-    if path.is_changed() {
+    if quality.is_changed()
+        && let Some(mut shader) = shaders.get_mut(&library.0)
+    {
+        let blur = maps.is_some_and(|m| m.near_blurred);
+        shader.shader_defs = vec![ShaderDefVal::Bool(NEAR_BLUR.into(), blur)];
+    }
+    if path.is_changed() || quality.is_changed() {
         map.size = match *path {
-            RenderPath::Vanilla => quality.0.map_or(512, |m| m.size),
+            // 512 is the side with no maps (0x00455580), as the level 1 and 2 give.
+            RenderPath::Vanilla => maps.map_or(512, |m| m.size),
             RenderPath::Enhanced => 2048,
         };
     }

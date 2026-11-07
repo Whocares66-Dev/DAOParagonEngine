@@ -50,6 +50,7 @@ pub fn apply(
     mut volumes: ResMut<Volumes>,
     mut gamma: ResMut<crate::render::display_gamma::GammaOption>,
     definitions: Res<crate::world::level::MaterialDefinitions>,
+    mut shadows: ResMut<crate::render::shadow::Quality>,
 ) {
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
@@ -94,6 +95,13 @@ pub fn apply(
     if daolib_sys::texture_quality() != quality {
         daolib_sys::set_texture_quality(quality);
         info!("texture quality {quality}: mips follow now, the texture folder at the next start");
+    }
+    // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370: `EnableShadows` ->
+    // `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).
+    let mut next = *shadows;
+    next.0.apply_changed_options(&t.options);
+    if next != *shadows {
+        *shadows = next;
     }
     let detail = crate::render::shadow::detail_of(&t.options);
     if definitions.0.detail() != detail {

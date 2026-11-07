@@ -18,6 +18,7 @@ pub(crate) mod material;
 pub(crate) mod material_fade;
 pub(crate) mod pillarbox;
 pub(crate) mod render_path;
+pub(crate) mod screenshot;
 pub(crate) mod shadow;
 pub(crate) mod sky;
 pub(crate) mod state;
