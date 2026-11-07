@@ -16,7 +16,38 @@ const EVENT_DEATH: i32 = 4;
 pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
     let now = world.now;
     if let Some(d) = world.dying.iter_mut().find(|d| d.creature == creature) {
-        d.due = now + f64::from(seconds);
+        d.due = Some(now + f64::from(seconds));
+    }
+}
+
+/// The effect's flag 3 (`CDataArrays::SetFlag(3, 1)` on the effect's +0x54 arrays): sub-action 51 sets it as it raises DEATH
+/// (0x007AB42A) and reads it each tick of a death (0x007AB3BD..0x007AB3D6, its own flag 1 then set, which holds DEATH back at
+/// 0x007AB40F), so a death effect raises DEATH once whatever becomes of its command. The apply sets it as well on an effect
+/// whose type has effects.gda's `CameraFollow` (0x007A0ED7). The index is the `push 0x3` of
+/// `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
+pub(crate) const DEATH_RAISED_MARK: usize = 3;
+
+/// The creature's ExecuteEffect (32) ended before its step was out (any end but success: a clear that takes static commands,
+/// `ClearCurrentCommand` 0x0073C730 from `ClearAllCommands(_, 1)`, or a deactivation): its death waits for the command again,
+/// which the creature's update queues for the death effect still on top (0x006BE6FF, `crate::update_execute_effect`).
+pub(crate) fn death_command_ended(world: &mut World, creature: u32) {
+    if let Some(d) = world.dying.iter_mut().find(|d| d.creature == creature) {
+        d.due = None;
+    }
+}
+
+/// The creature's ExecuteEffect (32) begun (`StepCommands` 0x0073D320 starting it): a death waiting for it starts its step
+/// afresh, its sub-action's first tick (0x007AACD3..0x007AB30B) the host's to play again (`World::death_restarts`), whose
+/// [`play_death`] gives the step's time; [`DEATH_DELAY`] stands where the host plays none.
+pub(crate) fn death_command_started(world: &mut World, creature: u32) {
+    let now = world.now;
+    if let Some(d) = world
+        .dying
+        .iter_mut()
+        .find(|d| d.creature == creature && d.due.is_none())
+    {
+        d.due = Some(now + DEATH_DELAY);
+        world.death_restarts.push(creature);
     }
 }
 
@@ -37,6 +68,14 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
         .find(|d| d.creature == creature)
         .map_or(OBJECT_INVALID, |d| d.killer);
     dying.retain(|d| d.creature != creature);
+    // The death effect remembers that DEATH was raised (its flag 3, 0x007AB42A), so a 32 begun again over it raises none.
+    if let Some(e) = functions.world.get_mut(creature).and_then(|o| {
+        o.effects
+            .iter_mut()
+            .find(|e| e.duration_type == DURATION_DEATH && !e.invalid)
+    }) {
+        put(&mut e.marks, DEATH_RAISED_MARK, 0, 1);
+    }
     let mut event = EventData::new(EVENT_DEATH);
     event.creator = killer;
     event.target = creature;
@@ -90,6 +129,104 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
         })
 }
 
+/// How sub-action 51's first tick plays its death's row (0x007AB18C..0x007AB30B).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeathPlay {
+    /// A looping row (the creature already in the row's state: SkipToStateLoop gave its loop): played at blend -2.0, the
+    /// float 0x00AFF63C (a fifth of its step's length, 0x00694FE0), the step's time 0, so DEATH comes at once
+    /// (0x007AB2D9..0x007AB302).
+    Loop,
+    /// An unsync death's row played at blend 2.5 (the float 0x00B03B08), its step the row's AnimationStepLength
+    /// (0x007AB1D4..0x007AB24A).
+    Once,
+    /// As `Once`, at blend -3.0 (the float 0x00AF553C: a twentieth of the step's length, 0x00694FE0) for a creature of
+    /// appearance 0x4E29 (the appearance record's word +0x58, as the paperdoll reads it: 0x007AB1F0..0x007AB225).
+    OnceShort,
+    /// A sync death (its engine int 3 is 0, 0x007AB1B5): played through 0x007A7290 (the React at 3.0, scripting/death.rs).
+    Sync,
+    /// The effect's flag 0 set: no row played, the step the row's AnimationStepLength, the flag cleared
+    /// (0x007AB24E..0x007AB26C).
+    Held,
+}
+
+/// anim_base's Dead, which `CSSubActionHandler::ExecuteEffect` (0x007AAC10, `mov [esp+0x1c], 0x3` at 0x007AB09F) puts in the
+/// effect's place, an id of the exe's own.
+pub(crate) const DEAD: i32 = 3;
+
+/// The appearance whose death is played at blend -3.0 (`cmp ax, 0x4E29` at 0x007AB1FA).
+const SHORT_BLEND_APPEARANCE: i32 = 0x4E29;
+
+/// The row sub-action 51's first tick plays for a creature's death and how (`CSSubActionHandler::ExecuteEffect` 0x007AAC10,
+/// read whole from the disassembly): the death effect's animation (+0x34, 0x007AACD8) through `SkipToStateLoop` (0x00696060,
+/// at 0x007AACFD) from the creature's next animation `current` (0x00695700) where the effect's flag 0 is 0, so a creature
+/// already lying in the row's state goes to the state's loop and is finished at once. The loop test is `IsAnimationLooping`
+/// (0x00695390, at 0x007AB193), made before the flag's; a [`DeathPlay::Held`] step clears the flag. None for a creature with no
+/// valid death effect.
+pub fn death_step(
+    world: &mut World,
+    data: &dyn crate::world::game::Data,
+    creature: u32,
+    current: i32,
+) -> Option<(i32, DeathPlay)> {
+    let mut f = Functions::new(world);
+    f.data = Some(data);
+    let step = death_step_of(&f, data, creature, current)?;
+    if step.1 == DeathPlay::Held
+        && let Some(e) = world
+            .get_mut(creature)
+            .and_then(|o| o.effects.iter_mut().find(|e| e.kind == TYPE_DEATH && !e.invalid))
+    {
+        put(&mut e.marks, 0, 0, 0);
+    }
+    Some(step)
+}
+
+fn death_step_of(
+    f: &Functions<'_>,
+    data: &dyn crate::world::game::Data,
+    creature: u32,
+    current: i32,
+) -> Option<(i32, DeathPlay)> {
+    let world = &*f.world;
+    let o = world.get(creature)?;
+    let e = o.effects.iter().find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
+    let (animation, sync) = death_shown(world, creature)?;
+    let held = e.marks.first().copied().unwrap_or(0) != 0;
+    let loops = |r: i32| f.animation_loops(creature, r);
+    let rows = crate::animation::StateRows {
+        state: &|r| {
+            data.m2da_int(crate::commands::animation::TABLE_ANIMATIONS, "State", r, "")
+                .unwrap_or(0)
+        },
+        loops: &loops,
+        transition_to: &|r| crate::performing::row_transition(data, r),
+    };
+    let mut row = if held {
+        animation
+    } else {
+        crate::animation::skip_to_state_loop(&rows, current, animation)
+    };
+    // An effect not sync (`CGameEffect::IsSync` 0x00A653D0, at 0x007AAF6E) on a creature whose effects disable its movement
+    // or combat and whose next animation is of state 1 (0x005CA710) shows Dead (3) at once (0x007AB09F): `test al, 0x5` at
+    // 0x007AB086 and `cmp eax, 0x1` at 0x007AB09A in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
+    let disabled = super::effects_flags(world, Some(data), creature) & 5 != 0;
+    if !crate::sync::is_sync(data, e) && disabled && (rows.state)(current) == 1 {
+        row = DEAD;
+    }
+    let play = if loops(row) {
+        DeathPlay::Loop
+    } else if held {
+        DeathPlay::Held
+    } else if sync {
+        DeathPlay::Sync
+    } else if o.appearance == SHORT_BLEND_APPEARANCE {
+        DeathPlay::OnceShort
+    } else {
+        DeathPlay::Once
+    };
+    Some((row, play))
+}
+
 /// The creature local the engine reads for a creature placed dead (its well-known variable 4, key
 /// {0,4}: lib-agent-2-spawndead.md).
 pub const SPAWN_DEAD: &str = "CREATURE_SPAWN_DEAD";
@@ -126,11 +263,15 @@ impl Functions<'_> {
     /// Not modelled: the reader's save and restore of the active bytes around it, and the obstacle
     /// and physics controller dropped (Paragon keeps neither). The corpse decay the variable refuses (0x006A3AD0) is
     /// decay.rs's, which reads it. A save's load does not run it (#20).
-    pub fn spawn_dead(&mut self, o: u32) {
+    ///
+    /// Answers whether the variable was set (not 0): `ApplySpawnDead` returns it (0x006BF710's `iVar7 != 0`), and a release
+    /// passes it to `ReplayEffectAnimation` as its playPause (0x007F2B17).
+    pub fn spawn_dead(&mut self, o: u32) -> bool {
         let Some(c) = self.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
-            return;
+            return false;
         };
-        match c.locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0) {
+        let value = c.locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0);
+        match value {
             1 => {
                 // The health written 0 runs the health handler (flag 1), whose death branch applies the death effect unless the
                 // creature is immortal (combat.rs `health_changed`).
@@ -151,6 +292,7 @@ impl Functions<'_> {
             -1 => self.remove_effects_where(o, |e| e.kind == TYPE_SIMULATE_DEATH),
             _ => {}
         }
+        value != 0
     }
 
     /// `SEffectsHolder::ApplyDeathEffect` (slot 0x50, 0x007A1A40): a death effect (type 7) of duration type 6, the holder its own
@@ -231,7 +373,7 @@ impl Functions<'_> {
             self.world.dying.push(crate::world::Dying {
                 creature: target,
                 killer,
-                due: now + DEATH_DELAY,
+                due: Some(now + DEATH_DELAY),
             });
         }
         // The party's Deselect is not here: it runs at DEATH, after the event script (`finish_death`).

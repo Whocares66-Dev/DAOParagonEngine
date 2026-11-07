@@ -22,12 +22,12 @@ pub(super) const PLAYER: u8 = 0x15;
 /// creature's PerSpace (the script command has no object).
 const LOCATION_SAFE_RADIUS: f32 = 0.5;
 /// GetSafeLocation's search radius (0x0065B0D0 pushes the float at 0x00AE72FC).
-const GET_SAFE_LOCATION_RADIUS: f32 = 20.0;
+pub(crate) const GET_SAFE_LOCATION_RADIUS: f32 = 20.0;
 
 /// How far a safe SetPosition searches for a safe spot (0xAE7308).
 pub(super) const SAFE_POSITION_REACH: f32 = 5.0;
-/// The move a creature's body is put back on the ground after (0xAF70B0).
-const SNAP_MOVE: f32 = 0.05;
+/// The move a creature's body is put back on the ground after (the float at 0x00AF70B0).
+pub(crate) const SNAP_MOVE: f32 = 0.05;
 
 /// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its key
 /// in the object's state and its default: the template's where the host gives it, else as
@@ -1166,7 +1166,9 @@ impl World {
             crate::party::active_changed(self, o, active);
         }
         if !active && !kept {
-            self.dying.retain(|d| d.creature != o);
+            // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
+            // the creature active again queues (`crate::effects::death::death_command_ended`).
+            crate::effects::death::death_command_ended(self, o);
             // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes available
             // again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's +0x5D, the
             // Decapitate event 0x006AAC20; the host's "decapitated" state, which nothing sets yet: INFERRED, #169).

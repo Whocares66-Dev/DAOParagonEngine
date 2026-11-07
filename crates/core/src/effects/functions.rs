@@ -335,12 +335,27 @@ impl Functions<'_> {
                 let creator = m.pop_object()?;
                 let duration_type = m.pop_int()?;
                 let id = m.pop_int()?;
-                let found: Vec<EffectData> = self
-                    .effects_on(object, kind, ability, creator)
-                    .into_iter()
-                    .filter(|e| duration_type == 0 || e.duration_type == duration_type)
-                    .filter(|e| id < 0 || e.id == id)
-                    .collect();
+                // GetEffects (`ScriptCommand::GetEffectsOrHasEffects` 0x00673D70, command 0x2C8): an ability of -1 is taken as 0
+                // (0x00673DD0), then the holder's `EffectsHolder::CollectMatchingEffects` (0x00A64D10), which asks
+                // `EffectList::CollectMatchingEffects` (0x00A64950) with includeInvalid 0: valid effects only, the type (0
+                // any), the creator (-1 any), the ability (0 any), the id (-1 any) and the duration type (0 any), each
+                // otherwise exactly. So an effect listed invalid, a refused one before its holder's next age among them, is
+                // not given back.
+                let ability = if ability == -1 { 0 } else { ability };
+                let found: Vec<EffectData> = self.world.get(object).map_or_else(Vec::new, |o| {
+                    o.effects
+                        .iter()
+                        .filter(|e| {
+                            !e.invalid
+                                && (kind == 0 || e.kind == kind)
+                                && (creator == OBJECT_INVALID || e.creator == creator)
+                                && (ability == 0 || e.ability == ability)
+                                && (id == -1 || e.id == id)
+                                && (duration_type == 0 || e.duration_type == duration_type)
+                        })
+                        .cloned()
+                        .collect()
+                });
                 let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
                 m.push(Value::Array(0x53, handles));
             }

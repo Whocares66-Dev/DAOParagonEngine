@@ -68,8 +68,9 @@ impl crate::world::game::Data for AppearClips {
 
 /// SetObjectActive (140) deactivating with no animation is SetActive(false) at once, whose ClearAllCommands(1, 1)
 /// (0x0073C930 -> 0x0073C730) ends a static command under way: a death not yet finished (a ghost's, deactivated by its
-/// own DEATH handler) raises no DEATH of the engine's; another creature's death is left, and so is the death of one in
-/// the active party, which SetActive(false) does not deactivate (0x006B5D90).
+/// own DEATH handler) raises no DEATH of the engine's while it stays so, its step waiting for an ExecuteEffect that only an
+/// update of the creature active again queues (0x006BE6FF); another creature's death is left, and so is the death of one
+/// in the active party, which SetActive(false) does not deactivate (0x006B5D90).
 #[test]
 fn deactivating_ends_a_death_under_way() {
     let mut world = World::default();
@@ -79,7 +80,7 @@ fn deactivating_ends_a_death_under_way() {
     let dying = |creature, killer| crate::world::Dying {
         creature,
         killer,
-        due: 0.0,
+        due: Some(0.0),
     };
     world.dying.push(dying(ghost, other));
     world.dying.push(dying(other, ghost));
@@ -93,7 +94,11 @@ fn deactivating_ends_a_death_under_way() {
     ];
     run(&mut world, ghost, ops);
     assert!(!world.get(ghost).unwrap().active);
-    assert_eq!(world.dying, [dying(other, ghost)]);
+    let waiting = crate::world::Dying {
+        due: None,
+        ..dying(ghost, other)
+    };
+    assert_eq!(world.dying, [waiting, dying(other, ghost)]);
     // In the active party: the death goes on.
     world.get_mut(other).unwrap().state.insert("follower_state", 1);
     let ops = vec![
@@ -105,7 +110,7 @@ fn deactivating_ends_a_death_under_way() {
         Op::Retn,
     ];
     run(&mut world, other, ops);
-    assert_eq!(world.dying, [dying(other, ghost)]);
+    assert_eq!(world.dying, [waiting, dying(other, ghost)]);
     // And it stays active with its commands (0x006B5D90 only clears +0x421).
     let o = world.get(other).unwrap();
     assert!(o.active && !o.deactivating);
@@ -2224,6 +2229,8 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     assert_eq!(world.instant_visuals.len(), 1);
     let (target, e) = &world.instant_visuals[0];
     assert_eq!((*target, e.ints.as_slice(), e.creator), (c, &[1514][..], c));
+    // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
+    crate::effects::expire_effects(&mut Functions::new(&mut world));
     assert!(world.get(c).unwrap().effects.is_empty());
 }
 

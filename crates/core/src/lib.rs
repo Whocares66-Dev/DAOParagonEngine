@@ -138,14 +138,16 @@ pub use effects::animation::{
 };
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
 pub use effects::death::plays_dead;
-pub use effects::death::{SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, finish_death, play_death};
+pub use effects::death::{
+    DeathPlay, SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, death_step, finish_death, play_death,
+};
 pub use effects::holder::{SUMMON_LINK, has_effect_of_type, saved_effects, summon_effect_object};
 pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_effect_rows};
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
-    DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, FLAG_DISABLE_COMBAT,
-    TYPE_VISUAL_EFFECT, apply_visual_effect, common_effect_flags, effect_counter, effects_flags, expire_effects,
-    hold_inactive_effects, remove_visual_effects, restore_effect_counter,
+    DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EngineArguments,
+    FLAG_DISABLE_COMBAT, TYPE_VISUAL_EFFECT, apply_visual_effect, common_effect_flags, effect_counter, effects_flags,
+    expire_effects, hold_inactive_effects, remove_visual_effects, restore_effect_counter,
 };
 pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};

@@ -116,6 +116,30 @@ impl Functions<'_> {
         })
     }
 
+    /// `CCObject::ReplayEffectAnimation(playPause)` (0x006964D0), as a conversation's or a cut's release runs it (0x007F2B22):
+    /// the row it plays on the creature at once (`vfunction45(row, 1.0, -1.0)` then `SetNextAnimation`; blend -1.0 is the
+    /// weight set at once, DAOLib dev/ANIMATION.md), if any. The top effect's animation (`EffectsHolder::GetTopEffectAnimation`
+    /// 0x0079F240, its +0x34) followed along TransitionTo (`GdaTables::GetAnimTransitionTo`) until a looping row
+    /// ([`Self::animation_loops`], 0x00695390), at most five steps, and played only if it ends on one; with no top effect
+    /// animation, the pause (1) where `play_pause` is set, else nothing.
+    pub(crate) fn replay_effect_animation(&self, creature: u32, play_pause: bool) -> Option<i32> {
+        let o = self.world.get(creature)?;
+        let mut row = top_animation_effect(self.data, o).map_or(0, |e| e.animation);
+        if row == 0 {
+            return play_pause.then_some(crate::performing::PAUSE_ROW);
+        }
+        let transition = |r: i32| self.data.map_or(0, |d| crate::performing::row_transition(d, r));
+        let mut loops = self.animation_loops(creature, row);
+        for _ in 0..5 {
+            if loops {
+                break;
+            }
+            row = transition(row);
+            loops = self.animation_loops(creature, row);
+        }
+        (row != 0 && loops).then_some(row)
+    }
+
     /// The holder's slot 0x1C, `CCObject::QueueEffectAnimation` (0x006977C0): an effect whose animation priority
     /// ([`animation_priority`]) is above 0 queues ExecuteEffect (`CCObject::QueueExecuteEffect` 0x00695F20) where the creature
     /// has none current or queued (0x0073C650(0x20)), or where the effect is INSTANT (+0x28 == 1) and ranks with or above the
@@ -234,18 +258,30 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
     use crate::performing::{row_loops, row_transition};
     let e = top_shown(world, object, data)?;
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
-    if e.marks.first().copied().unwrap_or(0) != 0 {
-        return Some(animation);
-    }
-    let rows = crate::animation::StateRows {
-        state: &|r| {
-            data.m2da_int(crate::commands::animation::TABLE_ANIMATIONS, "State", r, "")
-                .unwrap_or(0)
-        },
-        loops: &|r| row_loops(data, r),
-        transition_to: &|r| row_transition(data, r),
+    let state = |r| {
+        data.m2da_int(crate::commands::animation::TABLE_ANIMATIONS, "State", r, "")
+            .unwrap_or(0)
     };
-    Some(crate::animation::skip_to_state_loop(&rows, current, animation))
+    let row = if e.marks.first().copied().unwrap_or(0) != 0 {
+        animation
+    } else {
+        let rows = crate::animation::StateRows {
+            state: &state,
+            loops: &|r| row_loops(data, r),
+            transition_to: &|r| row_transition(data, r),
+        };
+        crate::animation::skip_to_state_loop(&rows, current, animation)
+    };
+    // An effect not sync (`CGameEffect::IsSync` 0x00A653D0, at 0x007AAF6E) on a creature whose effects disable its movement or
+    // combat (`GetEffectsFlags` & 5, 0x007AB07A..0x007AB088) and whose next animation is of state 1 (0x005CA710) shows Dead (3)
+    // in its place (0x007AB09F); not the paralysis, whose branch comes first (0x007AB02E), nor a row of 0, which fails the
+    // step (0x007AB06C).
+    // `test al, 0x5` and `cmp eax, 0x1` in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
+    let disabled = super::effects_flags(world, Some(data), object) & 5 != 0;
+    if e.kind != EFFECT_PARALYZE && row != 0 && !crate::sync::is_sync(data, e) && disabled && state(current) == 1 {
+        return Some(super::death::DEAD);
+    }
+    Some(row)
 }
 
 /// The row a pose goes on to when its effect is gone (the effect's animation `row` as shown): its TransitionTo, once more past a

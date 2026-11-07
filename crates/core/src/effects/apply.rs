@@ -106,28 +106,58 @@ impl Functions<'_> {
         self.hold_effect(target, e);
     }
 
-    /// Puts an effect on whatever holds it (an object, or an area for one applied at a location),
-    /// as the effects manager does (0x007A1920): a scripted type's APPLY_EFFECT, a native type
-    /// handled here, an instant one then gone.
+    /// Puts an effect on whatever holds it (an object, or an area for one applied at a location), as
+    /// `EffectsManager::AddEffect` (0x007A1920) does: its result `r` starts as the effect's invalid word (+0x48); a second
+    /// valid effect of duration type 6 makes it 1 (`EffectList::CollectMatchingEffects` 0x00A64950 over duration type 6, the
+    /// invalid ones left out: includeInvalid 0); with `r` still 0 the effect is applied ([`Self::apply_listed`],
+    /// `EffectsManager::ApplyEffect` 0x007A0E30); a 1 marks it invalid (`SetInvalidWord(1)`); and then, whatever the result,
+    /// it is put in the holder's list (`EffectList::AddEffect` 0x00A64900). So a refused or instant effect is listed too,
+    /// invalid or not, until the holder's next age drops it ([`crate::effects::expire_effects`], `AgeEffect` 0x007A0B10).
+    /// The type-6 test comes before the death's rewrite of the duration type below: it is the duration the caller gave.
     pub(super) fn hold_effect(&mut self, target: u32, mut e: EffectData) {
-        let now = self.world.now;
         if self.world.get(target).is_none() {
             return;
         }
-        // AddEffect (0x007A1920, at 0x007A197B-0x007A19C0): an effect of duration type 6 is refused when the holder has one
-        // already (the matcher walk 0x00A64950 over duration type 6): it is marked invalid (0x00424030), not applied, and
-        // still put in the list (0x00A64900). Before the type-7 rewrite below: the type is the duration the caller gave.
-        if e.duration_type == DURATION_DEATH
-            && self
-                .world
-                .get(target)
-                .is_some_and(|o| o.effects.iter().any(|x| x.duration_type == DURATION_DEATH))
-        {
+        let death_held = e.duration_type == DURATION_DEATH
+            && self.world.get(target).is_some_and(|o| {
+                o.effects
+                    .iter()
+                    .any(|x| x.duration_type == DURATION_DEATH && !x.invalid)
+            });
+        let kept = if e.invalid || death_held {
             e.invalid = true;
-            if let Some(o) = self.world.get_mut(target) {
-                o.effects.push(e);
-            }
-            return;
+            false
+        } else {
+            self.apply_listed(target, &mut e)
+        };
+        let (id, kind) = (e.id, e.kind);
+        let Some(o) = self.world.get_mut(target) else { return };
+        o.effects.push(e);
+        // What follows the add for an effect the apply kept: the host's visual and pose, and the upkeep sum.
+        if kept {
+            self.world.effect_poses.push((target, id, true));
+            self.upkeep_sum(target, kind, None);
+        }
+    }
+
+    /// `EffectsManager::ApplyEffect` (0x007A0E30) on an effect about to be listed: whether it was applied and stands (its
+    /// answer 0 on a valid effect that is not INSTANT; an instant one is played and listed, then dropped by its first age).
+    /// Its first test (0x007A0E58..0x007A0E85): an effect already invalid, or of type 0, is marked invalid and answers 3,
+    /// applied in no part. Then a type whose row has effects.gda's `CameraFollow` (the column hash 0xB996F185, read with
+    /// `CRules::GetBool(0x88, …)` at 0x007A0EA4) has the effect's flag 3 set (`CDataArrays::SetFlag(3, 1)`, 0x007A0ED7); the
+    /// explore camera's follow of the holder (`SetObjectFollowed`) is the host's (camera/explore.rs).
+    fn apply_listed(&mut self, target: u32, e: &mut EffectData) -> bool {
+        let now = self.world.now;
+        if e.kind == 0 {
+            e.invalid = true;
+            return false;
+        }
+        let follows = self
+            .data
+            .and_then(|d| d.m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, ""))
+            .is_some_and(|f| f != 0);
+        if follows {
+            put(&mut e.marks, super::death::DEATH_RAISED_MARK, 0, 1);
         }
         if e.kind == TYPE_DEATH {
             // The exe's native death handler (0x007A12E0) makes it a death effect first, then
@@ -144,7 +174,7 @@ impl Functions<'_> {
             }
         }
         if e.kind == TYPE_VISUAL_EFFECT {
-            start_visual(&mut e, target);
+            start_visual(e, target);
         }
         // A temporary effect's age is the manager's update step added to its elapsed time (`EffectsManager::Update` 0x007A1500 runs
         // `AgeEffect` 0x007A0B10 over every effect, which here is the end time on the world's clock, so no pass is made; `CGameEffect::AddElapsed`
@@ -153,13 +183,19 @@ impl Functions<'_> {
             e.ends = Some(now + f64::from(e.duration));
         }
         let scripted = !has_handler(e.kind) || e.kind == TYPE_DEATH;
-        if scripted && self.sync_refused(target, &e) {
-            return;
-        }
-        if scripted && !self.raise_effect_event(EVENT_APPLY, target, &e) {
+        // A refused sync effect is marked invalid (0x007A0F21..0x007A10FA) and raises no APPLY_EFFECT (the raise is gated on
+        // +0x48 at 0x007A1104); a script that marks it invalid in its APPLY_EFFECT leaves it so. Either way the apply goes on
+        // to the upkeep sum and the lengthening below and answers 3 at the invalid test (0x007A1260).
+        if scripted && self.sync_refused(target, e) {
+            e.invalid = true;
+        } else if scripted && !self.raise_effect_event(EVENT_APPLY, target, e) {
+            e.invalid = true;
             // The sum still counts the refused effect (no test of the invalid word after the script, 0x007A1114).
-            self.upkeep_sum(target, e.kind, Some(&e));
-            return;
+            self.upkeep_sum(target, e.kind, Some(e));
+        }
+        if e.invalid {
+            self.animate_effect(target, e);
+            return false;
         }
         if e.kind == TYPE_DEATH {
             self.apply_death_natively(target, e.creator);
@@ -171,25 +207,21 @@ impl Functions<'_> {
         // here, before the effect is listed; type 2's (0x007A01A0) sets engine int 0 and starts its visual as type 4's does.
         if e.kind == TYPE_2 {
             put(&mut e.engine.ints, 0, 0, TYPE_2_ENGINE_INT);
-            start_visual(&mut e, target);
+            start_visual(e, target);
         }
-        if self.world.apply_native_numbers(target, &e) == 1 {
+        if self.world.apply_native_numbers(target, e) == 1 {
             e.invalid = true;
-            if let Some(o) = self.world.get_mut(target) {
-                o.effects.push(e);
-            }
-            return;
+            return false;
         }
-        if !self.animate_effect(target, &mut e) {
-            return;
+        // An instant effect with an animation whose type the holder already holds is marked invalid (0x007A11F0..0x007A1203).
+        if !self.animate_effect(target, e) {
+            e.invalid = true;
+            return false;
         }
         // EFFECT_TYPE_SIMULATE_DEATH (0x415), with no top death effect and no simulated death held: the holder's slot 0x78,
         // `SEffectsHolder_OnDeath` 0x006B3620 (the look-at neutral, the movement stopped, the corpse no obstacle: the host's, from
         // `World::death_notices`), before the effect is queued (0x007A1226).
-        if e.kind == TYPE_SIMULATE_DEATH
-            && !e.invalid
-            && self.world.get(target).is_some_and(|o| !holds_death_state(o, self.data))
-        {
+        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(target).is_some_and(|o| !holds_death_state(o, self.data)) {
             self.world.death_notices.push(target);
         }
         // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
@@ -197,20 +229,18 @@ impl Functions<'_> {
         // before the effect is listed: the manager's apply 0x007A0E30 has no list add (0x0079F180 at 0x007A12A2 is
         // `TryStartEffectAnimation`, which starts a sync animation through holder slots 0x68 and 0x70, the host's); the add is the
         // caller's (`EffectsManager::AddEffect` 0x007A1920, after the apply returns), so the top effect it compares with is another.
-        self.execute_effect(target, &e);
+        self.execute_effect(target, e);
         // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
         if e.kind == TYPE_AOE {
-            self.apply_area_of_effect(target, &mut e);
+            self.apply_area_of_effect(target, e);
         }
-        // The other native types (visual effects, areas of effect, camera shakes, paralysis,
-        // movement rates, alpha) are kept, so GetHasEffects sees them; a visual effect the host
-        // draws from the list (paragon's vfx.rs), what the others show or do is not played yet.
-        // An instant visual effect is never kept, so it goes to the host to play once.
+        // An instant effect is listed like any other and dropped silently by the holder's first age after it (`AgeEffect`
+        // 0x007A0B10 answers 1 for an INSTANT effect started); its visual is the host's to play once, never held.
         if e.duration_type == DURATION_INSTANT {
             if e.kind == TYPE_VISUAL_EFFECT {
-                self.world.instant_visuals.push((target, e));
+                self.world.instant_visuals.push((target, e.clone()));
             }
-            return;
+            return false;
         }
         // A visual effect's own row (its int 0), else the row any held effect carries in its engine int 2
         // (EffectsHolder::RaiseApplyEffect 0x0079FE90, `EffectData::visual_row`).
@@ -222,13 +252,7 @@ impl Functions<'_> {
         if let Some(row) = row {
             self.world.applied_visuals.push((target, e.id, row));
         }
-        if let Some(o) = self.world.get_mut(target) {
-            let id = e.id;
-            let kind = e.kind;
-            o.effects.push(e);
-            self.world.effect_poses.push((target, id, true));
-            self.upkeep_sum(target, kind, None);
-        }
+        true
     }
 
     /// After an apply or removal of an upkeep effect (type 0x3F8) the engine sums float 0 of the holder's upkeep effects and

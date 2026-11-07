@@ -394,6 +394,26 @@ impl Functions<'_> {
         landed
     }
 
+    /// `CCObject::SetPosition(p, 0)` (0x00695540) of a creature at run time, as the engine's own callers make it (a release,
+    /// 0x007F2948): the snap (0x006B1790, [`Self::snap_placement`]) for a move over 0.05 m (0xAF70B0) outside the loading mode
+    /// (0x006B5F76), else the place as given; kept for the host to move.
+    pub(crate) fn set_position_run_time(&mut self, object: u32, p: [f32; 3]) {
+        let Some(was) = self.world.get(object).map(|o| o.position) else {
+            return;
+        };
+        let moved = was.iter().zip(&p).map(|(a, b)| (b - a) * (b - a)).sum::<f32>().sqrt()
+            > crate::world::objects::functions::SNAP_MOVE;
+        let p = if moved && self.world.interface.game_mode != crate::GameMode::Loading {
+            self.snap_placement(object, p)
+        } else {
+            p
+        };
+        if let Some(o) = self.world.get_mut(object) {
+            o.position = p;
+        }
+        self.world.place(object);
+    }
+
     /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
     /// (`CCCreature::CreatePhysicsController` 0x006B1ED0, DAOLib-independent reading in the movement batch, section 3): it
     /// exists for a creature that is active (`vtable[0x6C]`, +0x2C5 set and +0x421 clear: [`Object::is_active`]), not

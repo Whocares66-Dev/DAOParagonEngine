@@ -93,6 +93,10 @@ pub trait Scripts {
     fn plot_flag(&mut self, world: &mut World, plot: &str, flag: i32, owner: u32) -> bool;
     /// A plot's flag set as the engine sets it (`SetPlotFlag` 0x0075F7E0).
     fn set_plot_flag(&mut self, world: &mut World, plot: &str, flag: i32, value: bool, owner: u32);
+    /// A participant's release (`Conversation::ReleaseParticipant` 0x007F0790 to `ReleaseLookAtByObjectId` 0x007F2D50, a
+    /// tail jump to `ReleaseLookAt` 0x007F2800 at 0x007F2D75), made inside the call that lets it go:
+    /// [`crate::vm::functions::Functions::release_look_at`] with the install's data and scripts.
+    fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<ReleaseShown>;
 }
 
 /// `IsLineAvailable` fails once this many lines were passed over in a row (`Conversation` +0x90, 0x007F0D30).
@@ -612,6 +616,83 @@ pub fn send_ambient_continue(world: &mut World, creature: u32) {
     });
 }
 
+/// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at 0x004E85F2, registers it
+/// with key 1; `ReleaseLookAt` reads key {0, 1} at 0x007F297D), and its ENABLED bit (`test al, 1` at 0x007F298A).
+const AMBIENT_SYSTEM_STATE: &str = "AMBIENT_SYSTEM_STATE";
+const AMBIENT_ENABLED: i32 = 0x01;
+
+/// What `Conversation::ReleaseLookAt` (0x007F2800) plays on a creature it lets go, for the host to play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReleaseShown {
+    /// The pause made the creature's current animation at blend 2.5 (`AnimBase::SetCurrentAnimation(1, 1.0, [0x00B03B08],
+    /// 0.0, "", "", loop 1)`, 0x007F29E0..0x007F2A10), where the creature was not handed to its ambient behaviour. Either way
+    /// the current animation is then applied again (`ReapplyCurrentAnimation` 0x00A5FDA0).
+    pub pause: bool,
+    /// The row `ReplayEffectAnimation` (0x006964D0, at 0x007F2B22) then plays at once, if any.
+    pub replay: Option<i32>,
+}
+
+impl crate::vm::functions::Functions<'_> {
+    /// `Conversation::ReleaseLookAt` (0x007F2800) on a creature, as far as the world holds it (the look-at, the physics
+    /// controller, the light subset and the appearance's rebuild at 0x007F2881 are the host's):
+    /// - With a controlled creature's area (0x005D6B30 at 0x007F288C): a party-pool member (`CCParty::IsInPartyPool`
+    ///   0x006316F0) is put at `CCArea::GetSafeLocation(its place, 20.0 [0x00AE72FC], its mover, reachable 1, &out, snap 1,
+    ///   creatureCheck 0, 0.0)` (0x007F28B8..0x007F2902), and left where it stands when none is found (`cmp eax, 1`); any other
+    ///   is put on the ground under its own place (`CCCreature::SnapToGround` 0x006A5DE0 from its own +0x120..+0x128, whose
+    ///   guard against a far ground compares with the ground cached under that same place, `RefreshGroundCache` 0x006954C0,
+    ///   so it does not bite here). Both through `SetPosition(p, 0)` (0x00695540): the run-time snap for a move over 0.05 m.
+    /// - The ambient choice (0x007F294D..0x007F2A35): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in
+    ///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
+    ///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
+    /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
+    ///
+    /// What it plays is handed to the host in `World::release_shown`, with `current`, the creature's row before the release
+    /// where the caller knows it (the row `ReapplyCurrentAnimation` 0x00A5FDA0 applies again when the pause was not made
+    /// current).
+    pub fn release_look_at(&mut self, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
+        let o = self
+            .world
+            .get(creature)
+            .filter(|o| o.kind == crate::ObjectType::Creature)?;
+        let (place, state) = (
+            o.position,
+            o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
+        );
+        let [x, y, z] = place;
+        let pooled = crate::party::in_pool(self.world, creature);
+        let area = crate::party::selection::controlled_area(self.world);
+        if self.world.get(area).is_some() {
+            let to = if pooled {
+                self.data
+                    .and_then(|d| {
+                        d.safe_location(
+                            place,
+                            crate::world::objects::functions::GET_SAFE_LOCATION_RADIUS,
+                            &self.safe_probe(creature, false),
+                        )
+                    })
+                    .flatten()
+            } else {
+                Some([x, y, self.data.and_then(|d| d.ground_height(place)).unwrap_or(z)])
+            };
+            if let Some(to) = to {
+                self.set_position_run_time(creature, to);
+            }
+        }
+        let ambient = state & AMBIENT_ENABLED != 0 && !pooled;
+        if ambient {
+            send_ambient_continue(self.world, creature);
+        }
+        let play_pause = self.spawn_dead(creature);
+        let shown = ReleaseShown {
+            pause: !ambient,
+            replay: self.replay_effect_animation(creature, play_pause),
+        };
+        self.world.release_shown.push((creature, shown, current));
+        Some(shown)
+    }
+}
+
 /// `Conversation::HasConvHeader` (0x007EF150): a `.dlg`'s bytes are a conversation when they are longer than 0x1C and begin
 /// `GFF `, `V4.0`, then (at 12 and 16) `CONV`, `V0.1`.
 pub fn has_conv_header(data: &[u8]) -> bool {
@@ -919,6 +1000,49 @@ mod tests {
     use super::*;
     use crate::world::ObjectType;
 
+    /// `Conversation::ReleaseLookAt` (0x007F2800): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in the party
+    /// pool is handed back to its ambient behaviour (AMBIENT_CONTINUE, 1026, to itself); any other, the hero with the bit set
+    /// among them, has the pause made current. Its CREATURE_SPAWN_DEAD then decides the replay: set, the pause is played again
+    /// where no effect shows an animation.
+    #[test]
+    fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let npc = world.add(ObjectType::Creature, "npc", "npc", area, [0.0; 3]);
+        let hero = world.hero();
+        for o in [npc, hero] {
+            world
+                .get_mut(o)
+                .unwrap()
+                .locals
+                .ints
+                .insert(AMBIENT_SYSTEM_STATE.into(), AMBIENT_ENABLED);
+        }
+        let mut f = crate::vm::functions::Functions::new(&mut world);
+        let shown = f.release_look_at(npc, None).unwrap();
+        assert_eq!(
+            shown,
+            ReleaseShown {
+                pause: false,
+                replay: None
+            }
+        );
+        let shown = f.release_look_at(hero, None).unwrap();
+        assert!(shown.pause && shown.replay.is_none());
+        f.world
+            .get_mut(npc)
+            .unwrap()
+            .locals
+            .ints
+            .insert(crate::SPAWN_DEAD.into(), -1);
+        assert_eq!(f.release_look_at(npc, None).unwrap().replay, Some(1));
+        let mut told = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            told.push((to, q.event.kind));
+        }
+        assert_eq!(told, [(npc, AMBIENT_CONTINUE), (npc, AMBIENT_CONTINUE)]);
+    }
+
     #[derive(Clone, Default)]
     struct C {
         plot: String,
@@ -1015,6 +1139,9 @@ mod tests {
         }
         fn set_plot_flag(&mut self, _: &mut World, plot: &str, flag: i32, value: bool, _: u32) {
             self.set.push((plot.to_string(), flag, value));
+        }
+        fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<ReleaseShown> {
+            crate::vm::functions::Functions::new(world).release_look_at(creature, None)
         }
     }
 

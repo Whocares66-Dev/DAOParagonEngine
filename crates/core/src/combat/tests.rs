@@ -968,6 +968,8 @@ fn body_bag_spawned_for_the_dead_with_loot() {
         (ObjectType::Placeable, BODY_BAG, [3.0, 4.0, 5.0])
     );
     assert!(b.inventory.is_empty());
+    // The bag is plot (its slot 0x164, `ForScript_SetPlot` 0x00699FD0, at 0x006A9343): IsPlot answers TRUE.
+    assert_eq!(call(&mut w, c, 217, &[O(bag)]), [I(1)]);
     assert_eq!(w.get(loot).unwrap().item.as_ref().unwrap().owner, c);
     assert_eq!(w.get(c).unwrap().inventory, [kept, loot]);
     // Spawned again, the same bag; forced, a living creature gets one too.

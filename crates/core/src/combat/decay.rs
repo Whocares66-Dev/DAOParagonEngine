@@ -109,7 +109,9 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
 /// decay, nor a pooled one (+0xB60). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
 /// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
 /// bag stays (the creature's destroy leaves it, `World::destroy`). Of the bag's placing at the corpse (0x007526F0) only
-/// its model is played (`dress_body_bag`): the bag was made at the corpse's place; its update (0x0069B900) is not.
+/// its model is played (`dress_body_bag`): the bag was made at the corpse's place. The step's last call, `CCObject::AddInteractiveEffect`
+/// (0x0069B900) on the bag, is the bag's interactive shimmer, which Paragon derives each frame rather than adds
+/// (`crate::world::creature` `shows_creature_interactive_effect`).
 fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     let Some(o) = f.world.get(creature) else { return };
     let bag = o.state.get("body_bag").map(|&b| b as u32);

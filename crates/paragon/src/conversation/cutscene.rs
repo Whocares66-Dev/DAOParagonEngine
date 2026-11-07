@@ -45,8 +45,8 @@
 //!   voice. The clock never waits for a voice.
 //! - A script's cutscene ends at its last frame, or skipped (Space or Escape) to its next skip
 //!   marker (47) first and only then to its end (0x00691D60). Its creatures go back to where they
-//!   were bound, the game goes back to exploring, and its end script (CutsceneEndScript) runs by
-//!   ExecuteScript on no object (0x006925E9).
+//!   were bound and are released (ReleaseLookAt 0x007F2800), its end script (CutsceneEndScript) runs on no object with the
+//!   world still held and the mode still 5 (0x006925E9), and then the controller takes the next mode (`finish`).
 //! - A line's cut holds its last frame until the conversation's next line; the replies wait for
 //!   the line's timer (RunTime - 0.3 s; dialogue.rs's `RepliesHeld`), and Space seeks to its next
 //!   skip marker, else offers them at once (0x0068DC10). Its end script never runs. As it is let
@@ -60,8 +60,9 @@
 //!
 //! - While it lasts the area is suspended (world/rooms.rs, render/vfx/emitter.rs: 0x0067C980), its LOD origin is the cut's own
 //!   ([`Playing::lod_position`]), and a follower's animations are cut down by table 289 (0x007E33C0). Its mode's Enter also
-//!   clears type-2 effects' visuals in the area (0x007F2FF0): nothing to do here, for no type-2 effect exists (effects.gda
-//!   has no row 2, script.ldf no constant).
+//!   clears type-2 effects' visuals in the area (0x007F2FF0, core's `World::set_game_mode`): type 2 is the engine's own
+//!   interactive shimmer (`CCObject::AddInteractiveEffect` 0x0069B900 adds it, innate), which Paragon draws from a derived
+//!   state (core `shows_creature_interactive_effect`), not as an effect.
 //!
 //! Not yet: a stage camera's LookingFrom and LookingAt targets; links to another actor (27),
 //! cloth physics (36) (carried from core, with nothing to act on); a BlendGad clip's travel
@@ -73,14 +74,15 @@
 //! (the GUI's slot 0x88, 0x00610860) and its leave hides it (slot 0x8C, 0x00610870); seen in play. gui.rs plays it in
 //! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
-use crate::conversation::participants::{Participants, Released as LetGo, admit, bind_effects, erase, release_effects};
+use crate::conversation::participants::{
+    Participants, Released as LetGo, admit, bind_effects, erase, let_go, release_effects,
+};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
-use paragon_core::GameMode;
 
 use paragon_core::animation::quat::Quat as CoreQuat;
 pub use paragon_core::cutscene::frame_time;
@@ -161,12 +163,14 @@ impl Plugin for CutscenePlugin {
                     drive_weapons,
                     drive_gore,
                     hold_replies,
-                    settle,
                     show_subtitle,
                 )
                     .chain()
                     .before(crate::conversation::dialogue::DialogueUpdate),
             )
+            // A release plays its clip inside `ReleaseLookAt` (0x007F2800): after the conversation's systems, whose releases
+            // (a participant removed, the end, an ambient line) are made there, so each plays in the frame it is made.
+            .add_systems(Update, settle.after(crate::conversation::dialogue::DialogueSystems))
             .add_systems(
                 PostUpdate,
                 (
@@ -418,6 +422,11 @@ struct Acted {
     prepared: bool,
     /// Whether its clips were added to a graph (and the actor marked `CutPrepared`).
     on_graph: bool,
+    /// Its creature's current animation row as the cut took it over: the AnimBase's current one, which a release applies again
+    /// (`ReapplyCurrentAnimation` 0x00A5FDA0). The cut's own animation actions leave that row as it was: no function of the
+    /// cutscene player calls `AnimBase::SetCurrentAnimation` (0x00A5FCC0, whose callers are 0x00695932, 0x00699045, AnimBase's
+    /// own and the movement controller's).
+    row_before: Option<i32>,
 }
 
 /// An ActionLinkToActor live before its end: the target actor's id, the node (a `weaponparts.gda` row, or a crust hook's id when
@@ -463,6 +472,18 @@ pub struct CutHidden;
 /// A creature a cutscene let go, its pause and its walker's facing to be given back (`settle`).
 #[derive(Component)]
 struct Released;
+
+/// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800, core's `release_look_at`) has the creature play, in order:
+/// its current row applied again at once (`ReapplyCurrentAnimation` 0x00A5FDA0: the pause where the release made it current,
+/// else the row it had, `before` where known, else `now`, the row it plays now), then the row `ReplayEffectAnimation` asks.
+fn release_rows(shown: paragon_core::conversation::ReleaseShown, before: Option<i32>, now: i32) -> Vec<i32> {
+    let current = if shown.pause {
+        paragon_core::performing::PAUSE_ROW
+    } else {
+        before.unwrap_or(now)
+    };
+    std::iter::once(current).chain(shown.replay).collect()
+}
 
 /// An action's curve at a time; 0 for a curve it lacks.
 fn sample(action: &CutsceneAction, curve: usize, time: f32) -> f32 {
@@ -1855,18 +1876,33 @@ fn release(
             }
         }
     } else {
-        let released: Vec<LetGo> = playing
-            .actors
-            .iter()
-            .filter_map(|a| a.object)
-            .map(|id| LetGo {
-                id,
-                froze: playing.froze.contains(&id),
-            })
-            .collect();
-        release_effects(&mut world.0, &released);
+        // Its ReleaseLookAt, CREATURE_SPAWN_DEAD with it, in `finish`.
+        for id in playing.actors.iter().filter_map(|a| a.object) {
+            let_go(
+                &mut world.0,
+                &LetGo {
+                    id,
+                    froze: playing.froze.contains(&id),
+                },
+            );
+        }
     }
     info!("cutscene {} let go at {:.2} s", playing.name, playing.t);
+}
+
+/// A script's LoadCutscene asks (World::ask_cutscene): the player is built before the mode is requested
+/// (`GameModeCutsceneData::Create` 0x00692150), so a cut that fails to load, or needs an area when none is current, asks for
+/// none and nothing happens (no event 60, #367 review 3.4); one that reads asks for mode 5 (`World::load_cutscene`), at once or
+/// on the stack behind the mode playing.
+fn take_asked(world: &mut ScriptWorld, install: &daolib_sys::Index, area_shown: bool) {
+    for (name, replacements) in std::mem::take(&mut world.0.cutscenes_asked) {
+        let stem = name.strip_suffix(".cut").unwrap_or(&name);
+        match install.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b)) {
+            Ok(c) if c.area_required && !area_shown => warn!("cutscene {stem}: no area current"),
+            Ok(_) => world.0.load_cutscene(name, replacements),
+            Err(e) => warn!("cutscene {stem}: {e}"),
+        }
+    }
 }
 
 /// A script's cutscene loaded (LoadCutscene): read and bound, or, where it does not read, ended at
@@ -1878,42 +1914,38 @@ fn release(
 pub(crate) fn load(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<ScriptCache>,
     mut cutscenes: ResMut<Cutscenes>,
     shown: Res<crate::world::level::AreaToShow>,
     creatures: Query<(Entity, &ScriptObject, &Transform)>,
+    mut controlled: Query<(
+        Entity,
+        &ScriptObject,
+        &mut crate::scripting::performer::Performer,
+        &mut crate::world::level::Walker,
+    )>,
 ) {
-    // A script's LoadCutscene asks (World::ask_cutscene): the player is built before the mode is requested, so a cut that
-    // does not read, or needs an area when none is current, asks for none and nothing happens (no event 60, #367 review 3.4).
-    for (name, replacements) in std::mem::take(&mut world.0.cutscenes_asked) {
-        let stem = name.strip_suffix(".cut").unwrap_or(&name);
-        match install.0.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b)) {
-            Ok(c) if c.area_required && shown.0.is_none() => warn!("cutscene {stem}: no area current"),
-            Ok(_) => world.0.load_cutscene(name, replacements),
-            Err(e) => warn!("cutscene {stem}: {e}"),
-        }
-    }
+    take_asked(&mut world, &install.0, shown.0.is_some());
     let Some(name) = world.0.cutscene.take() else { return };
     let replacements = std::mem::take(&mut world.0.cutscene_replacements);
     let stem = name.strip_suffix(".cut").unwrap_or(&name).to_owned();
-    // One playing is let go first (a script's runs its end script).
+    // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing here:
+    // the take hands a cut over only once the one playing has finished (`World::mode_request_waits`).
     if let Some(old) = cutscenes.playing.take() {
-        finish(&mut commands, old, &mut world, &install.0, &mut cache, talks.as_deref());
+        release(&mut commands, old, &mut world, None);
     }
     let cut = install.0.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b));
     let cut = match cut {
         // Its area required and none current: the player fails to load and nothing happens.
         Ok(c) if c.area_required && shown.0.is_none() => {
             warn!("cutscene {stem}: no area current");
-            world.0.set_game_mode(GameMode::Explore, true);
+            world.0.leave_cutscene();
             return;
         }
         Ok(c) => c,
         Err(e) => {
             warn!("cutscene {stem}: {e}");
-            world.0.set_game_mode(GameMode::Explore, true);
+            world.0.leave_cutscene();
             return;
         }
     };
@@ -1929,14 +1961,28 @@ pub(crate) fn load(
             &cut.end_script
         }
     );
+    // `GameModeCutscene::Enter` (0x00692980) stops the controlled creature's movement controller (`MovementController::HardStop`
+    // 0x00A63AF0 on its +0xA30) before the player starts and binds its actors: a hero walking when the cut began stands
+    // through it. HardStop stops the controller alone: its move command stays current (the world held through the cut,
+    // its sub-action next runs at the creature's first update after it).
+    let hero = paragon_core::controlled(&world.0);
+    for (entity, object, mut performer, mut walker) in &mut controlled {
+        if object.0 == hero {
+            crate::scripting::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+        }
+    }
     let mut playing = Playing::new(stem.clone(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
     bind(&mut commands, &mut playing, &mut world, &replacements, &creatures, None);
     cutscenes.playing = Some(playing);
 }
 
-/// A cutscene's end: let go, and for a script's the game back to exploring (the mode the engine
-/// returns to is the controller's, not read; exploring in play) and its end script run on no
-/// object.
+/// A cutscene's end, as `GameModeCutscene::Leave` (0x00692450) makes a script's: the player torn down (its creatures put
+/// back and each released, `Conversation::ReleaseLookAt` 0x007F2800: core's `release_look_at`, its clip for `settle`), then
+/// its end script run (`CVirtualMachine::RunScript(script, -1, 0, -1)` at 0x006925E9) on no object with the world still
+/// held and the mode still 5, then the world let go and the controller's take (`World::leave_cutscene`). So the script sees
+/// GetGameMode 5 and a standing clock, and a cut or a conversation it asks for is on the stack by the take and is taken
+/// there, with no explore between (one event 60). A line's cut has no end script and is not released here (its
+/// participants are, dialogue.rs).
 fn finish(
     commands: &mut Commands,
     playing: Playing,
@@ -1944,21 +1990,28 @@ fn finish(
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
+    area_shown: bool,
 ) {
     let script = playing.line.is_none().then(|| playing.cut.end_script.clone());
+    let bound: Vec<(u32, Option<i32>)> = playing
+        .actors
+        .iter()
+        .filter(|_| playing.line.is_none())
+        .filter_map(|a| Some((a.object?, a.row_before)))
+        .collect();
     release(commands, playing, world, None);
     let Some(script) = script else { return };
-    // The cutscene mode's own end drops to the base mode; a conversation that took the mode meanwhile keeps it
-    // (a mode request waits for the mode before it, DAOLib CUTSCENES.md "Who takes it").
-    if matches!(world.0.interface.game_mode, GameMode::Cutscene | GameMode::Explore) {
-        world.0.set_game_mode(GameMode::Explore, true);
+    for (object, row_before) in bound {
+        crate::scripting::with_functions(world, install, cache, talks, |f| f.release_look_at(object, row_before));
     }
-    if script.is_empty() {
-        return;
+    if !script.is_empty() {
+        // A LoadCutscene the script makes is resolved now, its cut read, so its request is on the stack for the take.
+        if let Err(e) = crate::scripting::run_now(world, install, cache, talks, &script, paragon_core::OBJECT_INVALID) {
+            warn!("cutscene end script {script}: {e}");
+        }
+        take_asked(world, install, area_shown);
     }
-    if let Err(e) = crate::scripting::run_now(world, install, cache, talks, &script, paragon_core::OBJECT_INVALID) {
-        warn!("cutscene end script {script}: {e}");
-    }
+    world.0.leave_cutscene();
 }
 
 /// A conversation line's cut let go at once, for an area transition (transition.rs): the conversation
@@ -1978,6 +2031,8 @@ pub fn let_go_line(mut commands: Commands, mut cutscenes: ResMut<Cutscenes>, mut
 fn follow_dialogue(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
     time: Res<Time>,
     mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
     mut world: ResMut<ScriptWorld>,
@@ -2015,7 +2070,12 @@ fn follow_dialogue(
     {
         let speaker = crate::conversation::dialogue::speaker_of(&world, *owner, line);
         let released = participants.release_others(speaker, paragon_core::leader(&world.0));
-        release_effects(&mut world.0, &released);
+        let mut scripts = crate::conversation::dialogue::Installed {
+            install: &install.0,
+            cache: &mut cache,
+            talks: talks.as_deref(),
+        };
+        release_effects(&mut world.0, &mut scripts, &released);
     }
     // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5).
     if let Some((ref file, at, ref line, owner)) = current
@@ -2104,7 +2164,12 @@ fn follow_dialogue(
             admit(&mut world.0, participants, partner);
             let (mut released, erased) = participants.remove_marked();
             released.extend(participants.release_all(false));
-            release_effects(&mut world.0, &released);
+            let mut scripts = crate::conversation::dialogue::Installed {
+                install: &install.0,
+                cache: &mut cache,
+                talks: talks.as_deref(),
+            };
+            release_effects(&mut world.0, &mut scripts, &released);
             erase(&mut world.0, &erased);
         }
     }
@@ -2542,6 +2607,7 @@ fn prepare(
         }
         player.stop_all();
         if let Some(mut transitions) = transitions {
+            acted.row_before = transitions.row();
             *transitions = ClipSet::new();
         }
         debug!(
@@ -2644,6 +2710,7 @@ fn advance(
     mut sounds: MessageWriter<CutsceneSound>,
     speaking: Query<&crate::audio::Speaking>,
     mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
+    shown: Res<crate::world::level::AreaToShow>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
@@ -2857,41 +2924,86 @@ fn advance(
             &install.0,
             &mut cache,
             talks.as_deref(),
+            shown.0.is_some(),
         );
     }
 }
 
-/// A creature let go has its pause back and its walker turned as it was left.
+/// A creature let go has its walker turned as it was left, and its animation back: a line cut's actor its pause; a creature
+/// released (`World::release_shown`, each release made inside the call that let it go: a script cut's end, a conversation's
+/// participants) what its release asked ([`release_rows`]): its current row applied again at once
+/// (`AnimBase::ReapplyCurrentAnimation` 0x00A5FDA0: `SetCurrentAnimation(0, 1.0, 2.5, …)` then the row at -1.0, the weight set
+/// at once; looping, its last argument 1), then the row `ReplayEffectAnimation` (0x006964D0) asks, at once (-1.0).
+#[allow(clippy::type_complexity)]
 fn settle(
     mut commands: Commands,
-    mut released: Query<
-        (
-            Entity,
-            &Transform,
-            Option<&mut AnimationPlayer>,
-            Option<&mut ClipSet>,
-            Option<&crate::scripting::performer::Performer>,
-            Option<&mut crate::world::level::Walker>,
-        ),
-        With<Released>,
-    >,
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut released: Query<(
+        Entity,
+        &Transform,
+        Option<&mut AnimationPlayer>,
+        Option<&mut ClipSet>,
+        Option<&mut crate::scripting::performer::Performer>,
+        Option<&mut crate::world::level::Walker>,
+        Option<&ScriptObject>,
+        Has<Released>,
+        Option<(
+            &AnimationGraphHandle,
+            &crate::world::level::ClipRest,
+            &crate::world::level::ClipTree,
+        )>,
+    )>,
 ) {
-    for (entity, at, player, transitions, performer, walker) in &mut released {
+    let mut shown: HashMap<u32, (paragon_core::conversation::ReleaseShown, Option<i32>)> = HashMap::default();
+    for (object, s, before) in std::mem::take(&mut world.0.release_shown) {
+        shown.insert(object, (s, before));
+    }
+    for (entity, at, player, transitions, performer, walker, object, cut_let_go, figure) in &mut released {
+        let release = object.and_then(|o| shown.get(&o.0)).copied();
+        if !cut_let_go && release.is_none() {
+            continue;
+        }
         if let Some(mut walker) = walker {
             walker.facing = at.rotation.to_euler(EulerRot::ZYX).0;
             walker.path.clear();
             walker.next = 0;
             walker.speed = 0.0;
         }
-        if let Some(mut player) = player {
+        if let (Some(mut player), Some(mut transitions), Some(mut performer)) = (player, transitions, performer) {
             player.stop_all();
-            if let (Some(mut transitions), Some(performer)) = (transitions, performer) {
-                transitions
-                    .play(&mut player, performer.pause, std::time::Duration::ZERO)
-                    .repeat();
+            let now = transitions.row().unwrap_or(paragon_core::performing::PAUSE_ROW);
+            let rows = release.map_or(vec![paragon_core::performing::PAUSE_ROW], |(s, before)| {
+                release_rows(s, before, now)
+            });
+            for row in rows {
+                let node = match figure {
+                    Some((graph, rest, tree)) => crate::scripting::performer::load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        row,
+                    )
+                    .map(|c| c.0),
+                    None => performer.clips.get(&row).map(|c| c.0),
+                }
+                .or((row == paragon_core::performing::PAUSE_ROW).then_some(performer.pause));
+                if let Some(node) = node {
+                    transitions
+                        .play_row(&mut player, row, node, std::time::Duration::ZERO)
+                        .repeat();
+                }
             }
         }
-        commands.entity(entity).try_remove::<Released>();
+        if cut_let_go {
+            commands.entity(entity).try_remove::<Released>();
+        }
     }
 }
 
@@ -3003,6 +3115,26 @@ fn drive_frame_effects(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ReapplyCurrentAnimation` (0x00A5FDA0) after the ambient choice (`test al, 1` at 0x007F298A): a release that made the
+    /// pause current reapplies the pause; one that handed the creature to its ambient behaviour reapplies the row it had (the
+    /// row it plays now where that is not known); `ReplayEffectAnimation`'s row follows either way.
+    #[test]
+    fn a_release_reapplies_the_pause_or_the_row_it_had() {
+        use paragon_core::conversation::ReleaseShown;
+        let pause_row = paragon_core::performing::PAUSE_ROW;
+        let pause = ReleaseShown {
+            pause: true,
+            replay: Some(3),
+        };
+        let ambient = ReleaseShown {
+            pause: false,
+            replay: None,
+        };
+        assert_eq!(release_rows(pause, Some(640), 7), [pause_row, 3]);
+        assert_eq!(release_rows(ambient, Some(640), 7), [640]);
+        assert_eq!(release_rows(ambient, None, 7), [7]);
+    }
     use daolib_sys::{CurveVertex, CutsceneCurve};
 
     /// A conversation's cut puts the party's followers on its stage: the actors `HENCHMAN <n>` and `HENCH:<tag>` bind the

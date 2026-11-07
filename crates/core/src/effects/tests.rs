@@ -116,6 +116,9 @@ fn visual_effects_kept_handed_over_and_taken_at_death() {
     ops.extend(call(1514, DURATION_INSTANT, 200_254));
     ops.push(Op::Retn);
     run(&mut world, c, ops);
+    // The holder's age drops the instant one, listed meanwhile; its visual was handed over to play once.
+    world.get_mut(c).unwrap().state.insert("ai_level", 0);
+    expire(&mut world);
     let kept: Vec<_> = world
         .get(c)
         .unwrap()
@@ -703,7 +706,15 @@ fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
     apply_with_data(&mut world, spider, hero, 1014, DURATION_TEMPORARY, 5.0, Some(&SyncRows));
     let log = apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
     assert!(log.iter().any(|l| l.contains("refused")), "{log:?}");
-    assert!(world.get(hero).unwrap().effects.iter().all(|e| e.kind != 1042));
+    // Refused: it does not hold (listed invalid until the prey's next age, 0x007A1920).
+    assert!(
+        world
+            .get(hero)
+            .unwrap()
+            .effects
+            .iter()
+            .all(|e| e.kind != 1042 || e.invalid)
+    );
     assert!(world.get(spider).unwrap().effects.is_empty());
     // Standing, within Distance and a metre, the prey is overwhelmed.
     world.get_mut(hero).unwrap().effects.clear();
@@ -714,7 +725,7 @@ fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
     world.get_mut(hero).unwrap().effects.clear();
     world.get_mut(hero).unwrap().position = [0.0, 3.2, 0.0];
     apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
-    assert!(world.get(hero).unwrap().effects.is_empty());
+    assert!(world.get(hero).unwrap().effects.iter().all(|e| e.invalid));
 }
 
 /// effects.gda's knockdown (priority 981, animation 148) and damage rows; the clip of row 148 is 7/6 s in appearance 27's tree
@@ -1093,9 +1104,11 @@ fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].duration_type, DURATION_TEMPORARY);
     assert!(held[0].ends.is_some_and(|t| (t - world.now - 7.0 / 6.0).abs() < 1e-6));
-    // One already held: the new instant one is invalid, not added.
+    // One already held: the new instant one is made invalid (0x007A11F0), listed until the holder's next age, and does not
+    // hold.
     apply_with_data(&mut world, keeper, keeper, 1014, DURATION_INSTANT, 0.0, Some(&rows));
-    assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+    let held = &world.get(keeper).unwrap().effects;
+    assert_eq!(held.iter().filter(|e| !e.invalid).count(), 1);
     // A human's tree is longer; a knockdown given a TEMPORARY duration is lengthened by the clip (the 0.5 s knockdown's
     // get-up came at 1.85 s in Eluvian).
     let human = creature(&mut world, "keeper");
@@ -1113,7 +1126,7 @@ fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
         .unwrap()
         .ends;
     assert!(stun.is_some_and(|t| (t - world.now - 2.0).abs() < 1e-4));
-    // An effect with no animation or priority stays instant, never kept.
+    // An effect with no animation or priority stays instant: listed, and gone with the invalid one at the holder's next age.
     apply_with_data(
         &mut world,
         keeper,
@@ -1123,6 +1136,9 @@ fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
         0.0,
         Some(&rows),
     );
+    let instant = world.get(keeper).unwrap().effects.last().unwrap();
+    assert_eq!((instant.kind, instant.duration_type), (TYPE_DAMAGE, DURATION_INSTANT));
+    expire(&mut world);
     assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
 }
 
@@ -1135,14 +1151,18 @@ fn applied_through_the_targets_script() {
     let log = apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
     assert_eq!(log, ["33", "1013", "42", "1", "0"]);
     assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
-    // Marked invalid: dropped. Ids are the game's, one counter (effect_access.md).
+    // Marked invalid: it does not hold, listed invalid until the holder's next age (0x007A1920, 0x007A0B10). Ids are the
+    // game's, one counter (effect_access.md).
     let log = apply(&mut world, keeper, rejecter, TYPE_DAMAGE, 3, 0.0);
     assert_eq!(log, ["33", "1013", "42", "2", "0"]);
-    assert!(world.get(rejecter).unwrap().effects.is_empty());
-    // Instant: its APPLY_EFFECT runs, it is never kept.
+    assert!(world.get(rejecter).unwrap().effects.iter().all(|e| e.invalid));
+    // Instant: its APPLY_EFFECT runs; it is listed, and the holder's next age drops it.
     let log = apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_INSTANT, 0.0);
     assert_eq!(log, ["33", "1013", "42", "3", "1"]);
+    assert_eq!(world.get(keeper).unwrap().effects.len(), 2);
+    expire(&mut world);
     assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+    assert!(world.get(rejecter).unwrap().effects.is_empty());
     // A native type (a visual effect, 4): no event, kept.
     assert!(apply(&mut world, keeper, keeper, 4, 3, 0.0).is_empty());
     assert_eq!(world.get(keeper).unwrap().effects.len(), 2);
@@ -1370,7 +1390,7 @@ fn death_kills_and_hands_the_death_on() {
         [crate::world::Dying {
             creature: victim,
             killer,
-            due: 1.0 + DEATH_DELAY
+            due: Some(1.0 + DEATH_DELAY)
         }]
     );
     // An unsync death (int 1 is 0): Die, 0x005CA740's fallback with no table.
@@ -1395,7 +1415,7 @@ fn death_kills_and_hands_the_death_on() {
     let spared = creature(&mut world, "rejecter");
     apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);
     let o = world.get(spared).unwrap();
-    assert!(!world.is_dead(spared) && o.effects.is_empty() && world.dying.is_empty());
+    assert!(!world.is_dead(spared) && o.effects.iter().all(|e| e.invalid) && world.dying.is_empty());
 }
 
 /// Table 102's row 3 (React 321) and table 103's row 1 (React 250): the death animations 0x005CA740 reads.
@@ -1437,12 +1457,15 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     f.deathblow_death(attacker, target, 3);
     f.deathblow_death(attacker, plain, 0);
     assert!(!world.is_dead(target));
+    // The second death effect is refused (0x007A1920, a valid duration type 6 held already): listed, marked invalid, until
+    // the target's next age drops it (0x007A0B10).
+    let o = world.get(target).unwrap();
+    assert_eq!(o.effects.len(), 2);
+    assert!(!o.effects[0].invalid && o.effects[1].invalid);
     expire(&mut world);
     let o = world.get(target).unwrap();
     assert!(world.is_dead(target));
-    // The second death effect is refused (0x007A1920, duration type 6 held already): kept in the list, marked invalid.
-    assert_eq!(o.effects.len(), 2);
-    assert!(!o.effects[0].invalid && o.effects[1].invalid);
+    assert_eq!(o.effects.len(), 1);
     let e = &o.effects[0];
     assert_eq!(
         (e.kind, e.duration_type, e.creator, e.ints.clone(), e.animation),
@@ -1454,7 +1477,7 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
         crate::world::Dying {
             creature: target,
             killer: attacker,
-            due: 5.0 + DEATH_DELAY
+            due: Some(5.0 + DEATH_DELAY)
         }
     );
     let e = &world.get(plain).unwrap().effects[0];
@@ -2008,7 +2031,8 @@ fn a_sync_effect_refused_for_distance_ends_its_partners_effect_of_the_ability() 
     world.get_mut(hero).unwrap().position = [0.0, 3.2, 0.0];
     apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
     assert!(world.get(hero).unwrap().effects.is_empty());
-    assert!(world.get(spider).unwrap().effects.is_empty());
+    // The refused OVERWHELMING does not hold: listed invalid until the spider's next age.
+    assert!(world.get(spider).unwrap().effects.iter().all(|e| e.invalid));
 }
 
 /// A TEMPORARY effect's clip lengthens it unless the clip loops, which the clip node's own flag in the creature's tree says
@@ -2317,4 +2341,196 @@ fn effects_age_in_their_creatures_own_update() {
         "five inactive seconds added"
     );
     assert_eq!(world.get(c).unwrap().effects.len(), 1);
+}
+/// `GetEffects` (712) of every effect on an object, as a script asks it (`ScriptCommand::GetEffectsOrHasEffects` 0x00673D70).
+fn get_effects(world: &mut World, o: u32) -> usize {
+    let int = |i| Op::Const(Value::Int(i));
+    let ops = vec![
+        int(-1),
+        int(0),
+        Op::Const(Value::Object(OBJECT_INVALID)),
+        int(0),
+        int(0),
+        Op::Const(Value::Object(o)),
+        Op::Action { command: 712, args: 6 },
+        Op::Retn,
+    ];
+    match &run(world, o, ops)[..] {
+        [Value::Array(_, held)] => held.len(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `EffectsManager::AddEffect` (0x007A1920) lists every effect it is given, and `AgeEffect` (0x007A0B10) drops at the holder's
+/// next update, silently, each one that does not hold: one of type 0, refused at the apply's entry (0x007A0E58: invalid,
+/// answer 3, no APPLY_EFFECT); one its script marked invalid; and an instant one, applied and gone. Scripts never see the
+/// invalid ones (`CollectMatchingEffects` 0x00A64950 with includeInvalid 0), and a holder whose update is held keeps them.
+#[test]
+fn every_effect_is_listed_and_what_does_not_hold_goes_at_the_holders_next_age() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    let rejecter = creature(&mut world, "rejecter");
+    assert!(
+        apply(&mut world, keeper, keeper, 0, 3, 0.0).is_empty(),
+        "type 0 raises nothing"
+    );
+    assert_eq!(apply(&mut world, keeper, rejecter, TYPE_DAMAGE, 3, 0.0)[0], "33");
+    apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_INSTANT, 0.0);
+    let listed = |w: &World, o: u32| w.get(o).unwrap().effects.len();
+    assert_eq!((listed(&world, keeper), listed(&world, rejecter)), (2, 1));
+    assert!(world.get(keeper).unwrap().effects[0].invalid && world.get(rejecter).unwrap().effects[0].invalid);
+    // GetEffects passes over the invalid ones: the keeper's instant damage alone is seen until it ages.
+    assert_eq!(
+        (get_effects(&mut world, keeper), get_effects(&mut world, rejecter)),
+        (1, 0)
+    );
+    // The rejecter's update is held (a conversation's freeze): its list stands until it updates.
+    world.frozen.insert(rejecter);
+    assert!(
+        expire(&mut world).is_empty(),
+        "no REMOVE_EFFECT for an effect dropped by its age"
+    );
+    assert_eq!((listed(&world, keeper), listed(&world, rejecter)), (0, 1));
+    world.frozen.remove(&rejecter);
+    assert!(expire(&mut world).is_empty());
+    assert_eq!(listed(&world, rejecter), 0);
+}
+
+/// AddEffect's refusal of a second death (0x007A1920, `CollectMatchingEffects(…, 6)` with includeInvalid 0) counts only a
+/// valid death effect: one listed invalid does not stop the next.
+#[test]
+fn a_death_listed_invalid_does_not_refuse_the_next() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let victim = creature(&mut world, "rejecter");
+    apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
+    assert!(world.get(victim).unwrap().effects.iter().all(|e| e.invalid));
+    world.get_mut(victim).unwrap().script = "keeper".into();
+    assert_eq!(
+        apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0)[0],
+        "33",
+        "applied: its APPLY_EFFECT runs"
+    );
+    assert!(
+        world
+            .get(victim)
+            .unwrap()
+            .effects
+            .iter()
+            .any(|e| e.kind == TYPE_DEATH && !e.invalid)
+    );
+}
+
+/// A death's step and its DEATH belong to its ExecuteEffect (sub-action 51, 0x007AAC10): a clear that takes the command
+/// before DEATH leaves the death waiting, with no DEATH however long; the creature's update queues the command again for the
+/// death on top (0x006BE6FF) and its first tick starts the step afresh, which the host plays again (`death_restarts`). DEATH
+/// is raised once: the death effect keeps that it was (its flag 3, 0x007AB42A), so a command begun again after it raises
+/// none. A creature whose update is held (a conversation's freeze) gets its DEATH at its first update after.
+#[test]
+fn a_deaths_command_cleared_before_death_waits_for_it_and_death_comes_once() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let victim = creature(&mut world, "keeper");
+    let rows = DeathRows;
+    world.now = 1.0;
+    apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
+    world.start_next(victim);
+    expire(&mut world);
+    world.clear_all_commands(victim);
+    world.now = 1.0 + 10.0 * DEATH_DELAY;
+    assert!(expire(&mut world).is_empty(), "no DEATH with its command gone");
+    assert!(update_execute_effect(&mut world, Some(&rows), victim));
+    world.start_next(victim);
+    assert_eq!(std::mem::take(&mut world.death_restarts), [victim]);
+    assert!(expire(&mut world).is_empty(), "the step starts afresh");
+    world.now += DEATH_DELAY;
+    world.frozen.insert(victim);
+    assert!(expire(&mut world).is_empty(), "held: no DEATH");
+    world.frozen.remove(&victim);
+    assert_eq!(expire(&mut world).first().map(String::as_str), Some("4"));
+    // Cleared and begun again after its DEATH: none more.
+    world.clear_all_commands(victim);
+    assert!(update_execute_effect(&mut world, Some(&rows), victim));
+    world.start_next(victim);
+    assert!(world.death_restarts.is_empty() && world.dying.is_empty());
+    world.now += 10.0;
+    assert!(expire(&mut world).iter().all(|l| l != "4"));
+}
+
+/// The animation table's rows the first tick of a death reads: Die (250) and Dead (3) of one lying state, Dead looping, Die
+/// going on to it; the pause (1) of none, and a row (10) of state 1.
+struct DeathStates;
+
+impl crate::world::game::Data for DeathStates {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (0, "State", 250 | 3) => Some(2),
+            (0, "State", 10) => Some(1),
+            (0, "Type", 3) => Some(1),
+            (0, "TransitionTo", 250) => Some(3),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Sub-action 51's first tick (`CSSubActionHandler::ExecuteEffect` 0x007AAC10): a standing creature plays its death's row
+/// at 2.5 for its step, at -3.0 for the appearance 0x4E29; one already lying in the row's state goes to the state's loop
+/// (`SkipToStateLoop` 0x00696060) and is finished at once; an effect whose flag 0 is set plays nothing, and the flag is
+/// cleared.
+#[test]
+fn a_deaths_first_tick_skips_to_the_loop_for_a_creature_already_down() {
+    use super::death::{DeathPlay, death_step};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().effects.push(EffectData {
+        kind: TYPE_DEATH,
+        duration_type: DURATION_DEATH,
+        animation: 250,
+        engine: EngineArguments {
+            ints: vec![0, 0, 0, 1],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let rows = DeathStates;
+    assert_eq!(death_step(&mut world, &rows, c, 1), Some((250, DeathPlay::Once)));
+    assert_eq!(death_step(&mut world, &rows, c, 3), Some((3, DeathPlay::Loop)));
+    world.get_mut(c).unwrap().appearance = 0x4E29;
+    assert_eq!(death_step(&mut world, &rows, c, 1), Some((250, DeathPlay::OnceShort)));
+    world.get_mut(c).unwrap().effects[0].marks = vec![1];
+    assert_eq!(death_step(&mut world, &rows, c, 3), Some((250, DeathPlay::Held)));
+    assert_eq!(
+        death_step(&mut world, &rows, c, 1),
+        Some((250, DeathPlay::OnceShort)),
+        "the flag cleared"
+    );
+    // Effects disabling movement (GetEffectsFlags & 5) on a creature in a state-1 row: Dead at once (0x007AB09F).
+    world.get_mut(c).unwrap().effects[0].flags = 1;
+    assert_eq!(death_step(&mut world, &rows, c, 10), Some((3, DeathPlay::Loop)));
+}
+
+/// `ReplayEffectAnimation` (0x006964D0), as a release runs it: the top effect's animation on along TransitionTo to its loop,
+/// played; with no effect animation the pause only when asked (the spawn-dead variable set), else nothing.
+#[test]
+fn a_release_replays_the_top_effects_loop_or_the_pause_when_asked() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let rows = DeathStates;
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&rows);
+    assert_eq!(f.replay_effect_animation(c, false), None);
+    assert_eq!(f.replay_effect_animation(c, true), Some(1));
+    f.world.get_mut(c).unwrap().effects.push(EffectData {
+        kind: TYPE_DEATH,
+        duration_type: DURATION_DEATH,
+        animation: 250,
+        ..Default::default()
+    });
+    assert_eq!(f.replay_effect_animation(c, false), Some(3), "Die on to Dead, the loop");
 }

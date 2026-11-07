@@ -185,18 +185,35 @@ pub fn enters_dialogue(world: &mut ScriptWorld, object: u32) {
     });
 }
 
-/// What releasing a creature does (`ReleaseLookAt` 0x007F2800, as far as the world holds it): its own update back where the
-/// bind took it, its CREATURE_SPAWN_DEAD read again (0x007F2B12), and its looks built again from what it has equipped
-/// (RebuildAppearanceFromEquipment, at 0x007F2881: the cut's worn-set dropped).
-pub fn release_effects(world: &mut paragon_core::World, released: &[Released]) {
+/// What releasing a creature does, inside the call that lets it go (`ReleaseParticipant` 0x007F0790 calls
+/// `ReleaseLookAtByObjectId` 0x007F2D50 at 0x007F0839, which jumps to `ReleaseLookAt` 0x007F2800 at 0x007F2D75): its own update
+/// back where the bind took it, its looks built again from what it has equipped (RebuildAppearanceFromEquipment, at
+/// 0x007F2881: the cut's worn-set dropped), and the rest of the release, core's `release_look_at` through `scripts` (the
+/// placement, AMBIENT_CONTINUE or the pause, CREATURE_SPAWN_DEAD, the effect's animation replayed). Answers each release's
+/// result; what it plays is in `World::release_shown`, which cutscene.rs `settle` plays.
+pub fn release_effects(
+    world: &mut paragon_core::World,
+    scripts: &mut dyn paragon_core::conversation::Scripts,
+    released: &[Released],
+) -> Vec<(u32, paragon_core::conversation::ReleaseShown)> {
+    let mut shown = Vec::new();
     for r in released {
-        if r.froze {
-            world.frozen.remove(&r.id);
+        let_go(world, r);
+        if let Some(s) = scripts.release_look_at(world, r.id) {
+            shown.push((r.id, s));
         }
-        world.spawn_dead_pending.push(r.id);
-        if let Some(o) = world.get_mut(r.id) {
-            o.state.remove(crate::creature::character::CUT_WORN);
-        }
+    }
+    shown
+}
+
+/// [`release_effects`] without its ReleaseLookAt: a script cut's release runs core's `release_look_at` itself, in its own
+/// order (cutscene.rs `finish`: before the end script).
+pub fn let_go(world: &mut paragon_core::World, r: &Released) {
+    if r.froze {
+        world.frozen.remove(&r.id);
+    }
+    if let Some(o) = world.get_mut(r.id) {
+        o.state.remove(crate::creature::character::CUT_WORN);
     }
 }
 
@@ -227,6 +244,54 @@ mod tests {
         assert!(
             o.commands.len() == 1 && o.commands[0].is_static,
             "only the static queued one stays"
+        );
+    }
+
+    /// Scripts with no install: the release made through core's rule alone.
+    struct Bare;
+
+    impl paragon_core::conversation::Scripts for Bare {
+        fn run(&mut self, _: &mut paragon_core::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Ok(None)
+        }
+        fn plot_flag(&mut self, _: &mut paragon_core::World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut paragon_core::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(
+            &mut self,
+            world: &mut paragon_core::World,
+            creature: u32,
+        ) -> Option<paragon_core::conversation::ReleaseShown> {
+            paragon_core::Functions::new(world).release_look_at(creature, None)
+        }
+    }
+
+    /// A participant let go is released inside the call (`ReleaseParticipant` 0x007F0790 → `ReleaseLookAtByObjectId`
+    /// 0x007F2D50 → `ReleaseLookAt` 0x007F2800): as `release_effects` returns, an ambient creature's AMBIENT_CONTINUE (the
+    /// ENABLED bit, `test al, 1` at 0x007F298A) is already queued and its clip handed over, in the same frame the conversation
+    /// lets it go; its worn-set is dropped and no spawn-dead read is left for later.
+    #[test]
+    fn a_released_participant_is_released_in_the_same_call() {
+        let mut world = paragon_core::World::default();
+        let c = world.add(paragon_core::ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let o = world.get_mut(c).unwrap();
+        o.state.insert(crate::creature::character::CUT_WORN, 1);
+        o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), 1);
+        let mut list = Participants::default();
+        assert!(list.bind(c));
+        let shown = release_effects(&mut world, &mut Bare, &list.release_all(false));
+        assert_eq!(shown.len(), 1);
+        assert!(!shown[0].1.pause, "handed to its ambient behaviour");
+        assert!(world.has_queued(paragon_core::conversation::AMBIENT_CONTINUE));
+        assert_eq!(world.release_shown.len(), 1);
+        assert!(world.spawn_dead_pending.is_empty());
+        assert!(
+            !world
+                .get(c)
+                .unwrap()
+                .state
+                .contains_key(crate::creature::character::CUT_WORN)
         );
     }
 

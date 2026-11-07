@@ -728,7 +728,7 @@ pub(crate) fn run_scripts(
     if world.0.interface.game_mode.is_explore_or_combat() {
         world.0.interface.color_fade.explore_update(time.delta_secs());
     }
-    // CREATURE_SPAWN_DEAD for the creatures placed or let go since the last frame (Functions::spawn_dead).
+    // CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead).
     for object in std::mem::take(&mut world.0.spawn_dead_pending) {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
             f.spawn_dead(object)

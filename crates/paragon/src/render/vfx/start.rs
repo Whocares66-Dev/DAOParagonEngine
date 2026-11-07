@@ -76,15 +76,16 @@ pub(crate) struct OwnerParts<'w, 's> {
 pub(crate) struct MoveMarkers(paragon_core::move_marker::AreaSlots);
 
 /// Each creature's area slot brought up to date, as its update does; and the party's members' slots let go as dialogue mode
-/// begins (`GameModeDialog::Enter` 0x0068FE40: `CCParty::RemoveMembersAreaEntries` 0x006300B0, `ReleaseAreaSlot` of each
-/// member of the active party, +0x234), the update then reserving again for whoever still has a move target.
+/// or a script's cutscene begins (`GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980, step 8:
+/// `CCParty::RemoveMembersAreaEntries` 0x006300B0, `CCCreature::ReleaseAreaSlot` 0x006A0D40 of each member of the active party,
+/// +0x234), the update then reserving again for whoever still has a move target.
 pub(crate) fn update_move_markers(
     world: Res<ScriptWorld>,
     mut markers: ResMut<MoveMarkers>,
     mut mode: Local<paragon_core::GameMode>,
 ) {
     let now = world.0.interface.game_mode;
-    if now == paragon_core::GameMode::Dialog && *mode != now {
+    if matches!(now, paragon_core::GameMode::Dialog | paragon_core::GameMode::Cutscene) && *mode != now {
         markers.0.release_party(&world.0);
     }
     *mode = now;
@@ -531,6 +532,12 @@ const EFFECT_TYPE_AOE: i32 = 5;
 /// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
 /// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
 pub(crate) fn visual_of(e: &paragon_core::EffectData) -> Option<i64> {
+    // An effect listed invalid (refused by its apply, `EffectsManager::AddEffect` 0x007A1920 lists it all the same) started no
+    // visual (0x007A0E30 answers 3 before any handler), and an instant one's visual is played once from
+    // `World::instant_visuals`: neither is held, though each stays listed until its holder's next age.
+    if e.invalid || e.duration_type == paragon_core::DURATION_INSTANT {
+        return None;
+    }
     // An innate visual stopped by its holder's death draws nothing: the diff above plays its cessation, and its
     // restart at revival starts it fresh (death's apply 0x007A12E0 / 0x007A0C50, its removal 0x007A1410; DAOLib
     // EFFECTS.md 06c6d5b).

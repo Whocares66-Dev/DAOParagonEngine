@@ -5,8 +5,11 @@
 //!
 //! As the engine plays them (lib-agent-2's readings, DAOLib dev/ on the movie's path and player):
 //! - the script command PlayMovie (173, ForScript_PlayMovie 0x006DC680) queues the name as given, extension and all,
-//!   and asks for game mode 10 (GameModeMovie: the world frozen, not interruptible); the queue is played one movie at a
-//!   time and the mode before comes back when it is empty. A name that resolves to no file is skipped silently;
+//!   (a non-empty one) and asks for game mode 10 whatever the name (GameModeMovie: no world pass, slot 18 false, but no
+//!   hold of the world clocks either: its Enter 0x006DBDA0 calls no `SetWorldClocksStopped`, so delayed events and effects'
+//!   ends fall due through it; not interruptible); the queue is played one movie at a time while the mode is 10 (its Update
+//!   0x006DC200), and when it is empty `Finish` (0x006DC040) ends the mode: the controller's take, the stack first, then the
+//!   base slot (`World::leave_movie`). A name that resolves to no file is skipped silently;
 //! - a cut's APBM (type 42, field 5740) appends ".bik" to a name with no "." (0x007DCF20) and plays through the same
 //!   player, the cut's clock and voices going on under it. It has no stop time (1e10 never ends it): the movie ends with
 //!   itself or with the cut (0x007CE880);
@@ -21,8 +24,8 @@
 //!   from the constructor, 0x00468D00) asks to cover; Paragon's player never covers). `Update` 0x004685A0's pacing (BinkWait, frames
 //!   skipped while behind, a looping movie back to its first key frame, the end clearing the playing flag) is the clock above.
 //!
-//! Not read: the skip key (SkipMovieMessage stops the current movie, refused while the ini's [Movies] FirstRun is 1;
-//! Space and Escape are taken here).
+//! The skip (SkipMovieMessage, which Paragon's input sends for Space or Escape) stops the current movie, and is refused while
+//! the ini's [Movies] FirstRun is set (0x006DC130), which the start menu's mode clears (`GameModePregame::Enter` 0x0064CB50 (at 0x0064CCE2)).
 
 use crate::audio::audio_device::AddDeviceAudio;
 use crate::scripting::ScriptWorld;
@@ -50,7 +53,8 @@ impl Plugin for VideoPlugin {
         app.init_resource::<Movies>()
             .add_device_audio::<MovieSound>()
             .add_systems(PreUpdate, keys.after(bevy::input::InputSystems))
-            .add_systems(Update, (take, play, present).chain());
+            .add_systems(Update, (take, play, present).chain())
+            .add_systems(Update, end_first_run);
     }
 }
 
@@ -79,10 +83,8 @@ pub struct Movies {
     active: Option<Active>,
     /// A skip asked for from outside (the remote control).
     pub skip: bool,
-    /// The game mode before a script's movie, to be put back.
-    return_mode: Option<GameMode>,
-    /// The world's clock was stopped for a script's movie (mode 10 freezes the world).
-    froze: bool,
+    /// `[Movies] FirstRun` as the options have it, read once (`Options::first_run`).
+    first_run: Option<bool>,
     /// What the engine was told of the last movie, for the log and the remote control.
     pub last: Option<String>,
 }
@@ -288,9 +290,10 @@ fn decode(mut video: Video, frames: SyncSender<Frame>, stream: Arc<Stream>, fail
     stream.done.store(true, Ordering::Relaxed);
 }
 
-/// `SkipMovieMessage` (Escape or Space) while a movie plays skips it. Not a cut's movie: the message is let through by
-/// the movie mode's group alone (0x006DC130), and a cut plays its movie in cutscene mode, whose skip is the cut's
-/// (cutscene.rs), which stops the movie with it.
+/// `SkipMovieMessage` (Escape or Space) while a movie plays skips it, unless `[Movies] FirstRun` is set
+/// (`GameModeMovie::HandleMessage_SkipMovieMessage` 0x006DC130: `Finish` only with `ClientOptions`+0x540 clear). Not a cut's
+/// movie: the message is let through by the movie mode's group alone, and a cut plays its movie in cutscene mode, whose skip
+/// is the cut's (cutscene.rs), which stops the movie with it.
 fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Movies>) {
     let asked = keys.read().any(|m| *m == crate::input::KeyMessage::SkipMovie);
     if movies
@@ -300,15 +303,37 @@ fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Mo
     {
         return;
     }
-    if asked {
+    let first_run = *movies
+        .first_run
+        .get_or_insert_with(|| crate::ui::options::load().first_run());
+    if asked && !first_run {
         movies.skip = true;
     }
 }
 
+/// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved (Paragon's own file:
+/// `ui::options::commit`), so the next run's movies can be skipped.
+fn end_first_run(world: Res<ScriptWorld>, mut movies: ResMut<Movies>, mut mode: Local<Option<GameMode>>) {
+    let now = world.0.interface.game_mode;
+    let entered = now == GameMode::Pregame && *mode != Some(now);
+    *mode = Some(now);
+    if !entered {
+        return;
+    }
+    let mut options = crate::ui::options::load();
+    if options.end_first_run() {
+        crate::ui::options::commit(&mut options);
+        info!("movies: FirstRun cleared by the start menu's mode");
+    }
+    movies.first_run = Some(false);
+}
+
 /// The start-up list (0x005DD5A0, 0x006DC730, each by `GetStartupMovie` 0x006DBFE0; DAOLib dev/CUTSCENES.md): `[Movies] 0` to `9` of DragonAge.ini queued, names
 /// as given and `(UNASSIGNED)` left out, unless `DisableIntroMovies` is set. Played before the start menu (the menu's movie
-/// waits on them, gui.rs). Not modelled: the skip refused while `FirstRun` is 1, and FirstRun's clearing (the ini is not
-/// written).
+/// waits on them, gui.rs `front_end`'s `movie_playing`). Not modelled: the exe plays them in mode 10 too (`PlayStartupMovies`
+/// 0x006DC730 calls `ForScript_PlayMovie("")` with +0x98 set) and its `Finish` then returns to the start menu
+/// (`CClientExoApp::ReturnToStartMenu(0)` 10645, which unpauses first, `SetPaused(0, 0)` at 0x005DD34A); Paragon's start menu at
+/// launch is the interface's front end (gui.rs), not GM_PREGAME, so the list plays outside any mode and the menu waits for it.
 pub fn startup_movies(world: &mut World) {
     let options = crate::ui::options::load();
     let value = |key: &str| options.get(&["Movies", key]);
@@ -328,28 +353,9 @@ pub fn startup_movies(world: &mut World) {
     }
 }
 
-/// The requests of the script's queue and the interface.
+/// The script's queue (`GameModeMovie::QueueMovie` 0x006DC660 queues at once, whatever the mode; the mode's Update plays it).
 fn take(mut movies: ResMut<Movies>, mut world: ResMut<ScriptWorld>) {
-    // A script's cutscene takes no request until it ends, a conversation none until it is over: the movie mode's request
-    // waits on the controller's stack and is taken as the cut or the conversation is left (World::set_game_mode; DAOLib
-    // dev/CUTSCENES.md "Who takes it"; GameModeDialog's slots 10 to 12, #251), and the movies with it.
-    if world.0.mode_request_waits(GameMode::Movie) {
-        return;
-    }
-    let queued = std::mem::take(&mut world.0.interface.movies);
-    if !queued.is_empty() && movies.return_mode.is_none() {
-        // The movie mode was asked: the mode left is the one to go back to (not the movie mode itself, nor a cut or a
-        // conversation that has ended into it: the controller's base slot then).
-        let left = world.0.interface.previous_game_mode;
-        movies.return_mode = Some(
-            if matches!(left, GameMode::Movie | GameMode::Cutscene | GameMode::Dialog) {
-                world.0.interface.base_mode
-            } else {
-                left
-            },
-        );
-    }
-    for name in queued {
+    for name in std::mem::take(&mut world.0.interface.movies) {
         movies.push(Request {
             name,
             origin: Origin::Script,
@@ -393,7 +399,6 @@ fn play(
     mut images: ResMut<Assets<Image>>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     mut world: ResMut<ScriptWorld>,
-    mut clock: ResMut<Time<Virtual>>,
 ) {
     // The one playing ends: asked, its movie over, or its cut gone past its stop.
     let skip = std::mem::take(&mut movies.skip);
@@ -418,7 +423,17 @@ fn play(
             movies.last = Some(stop(&mut commands, done));
         }
     }
+    // A script's movie plays only in its mode (`GameModeMovie::Update` 0x006DC200 pops the queue): one asked under a cut or a
+    // conversation waits for the mode, which waits on the controller's stack.
+    let movie_mode = world.0.interface.game_mode == GameMode::Movie;
     while movies.active.is_none() {
+        if movies
+            .queue
+            .front()
+            .is_some_and(|r| r.origin == Origin::Script && !movie_mode)
+        {
+            break;
+        }
         let Some(next) = movies.queue.pop_front() else { break };
         // A cut's movie whose cut is gone is not played.
         if next.origin == Origin::Cutscene && cutscenes.playing.is_none() {
@@ -518,24 +533,18 @@ fn play(
             ended: false,
         });
     }
-    // The world is frozen while a script's movie plays (mode 10's slots 18 and 19).
-    let script_movie = movies
+    // `Finish` (0x006DC040) with the queue empty: the mode is over (+0x84 cleared, `IsFinished` 0x006DC3A0) and the controller
+    // takes the next, the stack first, then the base slot. A PlayMovie with an empty name asks the mode with nothing queued,
+    // which ends so at its first update. The world's clock runs on through the mode: only its pass is skipped
+    // (`World::update_held`), so a delayed event or an effect's end due meanwhile comes at the first pass after.
+    let script_left = movies
         .active
-        .as_ref()
-        .is_some_and(|a| a.request.origin == Origin::Script);
-    if script_movie && !clock.is_paused() {
-        clock.pause();
-        movies.froze = true;
-    } else if !script_movie && std::mem::take(&mut movies.froze) {
-        clock.unpause();
-    }
-    // The mode back once a script's queue is played out.
-    if movies.active.is_none()
-        && movies.queue.is_empty()
-        && let Some(mode) = movies.return_mode.take()
-        && world.0.interface.game_mode == GameMode::Movie
-    {
-        world.0.set_game_mode(mode, false);
+        .iter()
+        .map(|a| &a.request)
+        .chain(&movies.queue)
+        .any(|r| r.origin == Origin::Script);
+    if movie_mode && !script_left {
+        world.0.leave_movie();
     }
 }
 

@@ -1087,11 +1087,7 @@ pub struct SwingTiming {
 /// 0x0069501A `MOV EAX, 0x51eb851f` / `IMUL ECX` / `SAR EDX, 0x5` / `SHR EAX, 0x1f` / `ADD EAX, EDX`: ms x 20 / 100, truncated
 /// toward 0).
 pub fn blend_length_ms(ms: i32) -> i32 {
-    // 0x00694FE0: 0x00694FE4 `MOV ECX, 0x14`, 0x0069501A `MOV EAX, 0x51eb851f`, 0x00695021 `SAR EDX, 0x5`, 0x00695026 `SHR EAX, 0x1f`.
-    let x = ms.wrapping_mul(0x14);
-    let high = ((i64::from(x) * 0x51EB_851F) >> i32::BITS) as i32;
-    let q = high >> 0x5;
-    q + ((q as u32) >> 0x1f) as i32
+    crate::performing::blend_length_ms(ms, crate::performing::BLEND_CODE_FIFTH)
 }
 
 /// [`SwingTiming`] for a clip of `length` seconds (none: the creature has none to play) and the scripts' `duration` (none

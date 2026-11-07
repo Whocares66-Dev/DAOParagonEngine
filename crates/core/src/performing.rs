@@ -163,6 +163,30 @@ pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0)
 }
 
+/// The play call's blend code for a fade over a fifth of the step (the float at 0x00AFF63C).
+pub const BLEND_CODE_FIFTH: f32 = -2.0;
+/// The play call's blend code for a fade over a twentieth of the step (the float at 0x00AF553C).
+pub const BLEND_CODE_TWENTIETH: f32 = -3.0;
+/// How near a blend must be to a code for `Animation::BlendLength` to take it as that code (the double at 0x00AE09B0).
+const BLEND_CODE_NEAR: f64 = 1.0e-6;
+
+/// `Animation::BlendLength` (0x00694FE0): the fade of a play call whose blend is a code, in whole milliseconds of the step
+/// `step_ms`. A code within [`BLEND_CODE_NEAR`] of -2.0 (the double at 0x00AF2660) fades over 0x14 per cent of the step; one
+/// within it of -3.0 (the double at 0x00AFEBB0) over 5 per cent (`mov ecx, 0x5` at 0x0069504C); any other code over 0x14 per
+/// cent. The per cent is `imul ecx, [esp+4]`, then the signed division by a hundred the exe makes as `imul 0x51EB851F;
+/// sar edx, 5` (0x00695015..0x00695029), which truncates toward zero as Rust's does.
+pub fn blend_length_ms(step_ms: i32, code: f32) -> i32 {
+    let near = |c: f32| (f64::from(code) - f64::from(c)).abs() <= BLEND_CODE_NEAR;
+    // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `Animation::BlendLength` (0x00694FE0).
+    let percent = if !near(BLEND_CODE_FIFTH) && near(BLEND_CODE_TWENTIETH) {
+        0x5
+    } else {
+        0x14
+    };
+    // The hundred the magic multiply divides by, as 0x14 * 5 (0x00694FE0).
+    step_ms.wrapping_mul(percent) / (0x14 * 0x5)
+}
+
 /// The length of sub-action 48's clip step: `L - L * 20 / 100` in integer milliseconds.
 pub fn stance_step(seconds: f32) -> f32 {
     let ms = (seconds * 1000.0).round() as i32;
@@ -629,6 +653,15 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Animation::BlendLength` (0x00694FE0): -2.0 fades over a fifth of the step and -3.0 over a twentieth (the branch to
+    /// `mov ecx, 0x5` at 0x0069504C), in whole milliseconds truncated; any other code is taken as -2.0.
+    #[test]
+    fn a_blend_code_fades_over_its_share_of_the_step() {
+        assert_eq!(blend_length_ms(1999, BLEND_CODE_FIFTH), 399);
+        assert_eq!(blend_length_ms(1999, BLEND_CODE_TWENTIETH), 99);
+        assert_eq!(blend_length_ms(1999, -7.0), 399);
+    }
 
     /// A creature that has switched to two weapons lands off-hand blows with off-hand rows: the mask follows its weapon style now
     /// (`GetSwingResults` 0x006A40D0), so an off-hand-only hit asks for the off hand's rows, and any other style takes any row.

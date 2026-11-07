@@ -101,7 +101,7 @@ fn change_area(world: &mut World) {
     let start = found.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
     info!("area transition to {tag} at {waypoint}: level {}", area.layout);
     world.resource_scope(|world, mut dialogue: Mut<crate::conversation::dialogue::Dialogue>| {
-        dialogue.stop(&mut world.resource_mut::<ScriptWorld>());
+        dialogue.stop(world);
     });
     // The stopped conversation's line cut let go now, its actors put back and unfrozen before the
     // party is placed in the area entered: let go a frame later, its release would put the party

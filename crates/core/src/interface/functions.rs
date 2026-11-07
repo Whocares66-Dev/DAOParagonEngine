@@ -604,16 +604,20 @@ impl Functions<'_> {
         if command == 173 {
             // PlayMovie(sMovie) (0x0065ECB0, ForScript_PlayMovie 0x006DC680, DAOLib
             // dev/script_commands/cutscene.md): the name as given is queued when it is not empty
-            // and the game asks for mode 10; the host plays the queue (paragon's video.rs) and puts
-            // the mode back as it empties.
+            // (`GameModeMovie::QueueMovie` 0x006DC660), and mode 10 is asked unforced whatever the name (0x006DC6CE), so an
+            // empty name gives a movie mode that finds its queue empty and finishes at its first update (0x006DC200). The
+            // host plays the queue (paragon's video.rs) and ends the mode as it empties (`World::leave_movie`). Not modelled:
+            // the mode's no-movies byte (+0x99, ClientOptions+0x6C4 read by the constructor 0x006DC62D), under which nothing is
+            // queued nor asked; the exe names that offset in no other code (a search for +0x6C4 finds the constructor alone), so no
+            // ini key is known to fill it.
             let name = match m.pop()? {
                 Value::String(s) | Value::Resource(s) => s.to_string(),
                 _ => String::new(),
             };
             if !name.is_empty() {
                 self.world.interface.movies.push(name.clone());
-                self.world.set_game_mode(GameMode::Movie, false);
             }
+            self.world.set_game_mode(GameMode::Movie, false);
             self.log.push(format!("gui: movie {name}"));
             return Ok(());
         }

@@ -9,9 +9,9 @@
 //! event's effect 0 (`GetCurrentEffect`), and is kept on the target's list after it unless the
 //! script said it does not hold (`SetIsCurrentEffectValid(FALSE)`): during the event the effect is
 //! not yet in `GetEffects`. Removing one of those (`RemoveEffect` and kin, or its time running out) raises
-//! `EVENT_TYPE_REMOVE_EFFECT` (34) at once the same way, then takes it out; a native type's removal raises none. An instant effect runs
-//! its APPLY and is never kept; a temporary one ends at its duration, when the host calls
-//! [`expire_effects`].
+//! `EVENT_TYPE_REMOVE_EFFECT` (34) at once the same way, then takes it out; a native type's removal raises none. Every effect applied is
+//! listed (`EffectsManager::AddEffect` 0x007A1920), a refused one invalid; an instant one, and any invalid one, is dropped by
+//! its holder's next age; one of duration type 2 ends at its duration; both when the host calls [`expire_effects`].
 
 pub(crate) mod animation;
 mod apply;
@@ -37,7 +37,7 @@ use death::finish_death;
 pub const EFFECT: u8 = 0x13;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`, `_TEMPORARY` and `_DEATH`.
-pub(crate) const DURATION_INSTANT: i32 = 1;
+pub const DURATION_INSTANT: i32 = 1;
 pub const DURATION_TEMPORARY: i32 = 2;
 pub const DURATION_DEATH: i32 = 6;
 
@@ -279,18 +279,26 @@ pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i3
     });
 }
 
-/// Ends every temporary effect whose time is up by the world's clock (`World::now`), each with its
-/// REMOVE_EFFECT event on its holder's script, brings each creature dying down to health 0
-/// ([`Functions::drop_dying_health`]), and finishes each death left in `World::dying`
-/// [`DEATH_DELAY`] or more ago ([`finish_death`]). The host calls this each frame, after moving
-/// the clock on; nothing else expires effects.
-/// (`SEffectsHolder::UpdateEffects` 0x007A1800 is the exe's call of `EffectsManager::Update` 0x007A1500 from an object's update.)
+/// Each holder's update of its effects (`SEffectsHolder::UpdateEffects` 0x007A1800 running `EffectsManager::Update`
+/// 0x007A1500), in the world pass's order ([`crate::world::World::update_order`]). `Update` walks the list with `AgeEffect`
+/// (0x007A0B10) through `ForEachMatchingEffect` (0x0079F5D0) and takes off, silently (`EffectList::RemoveEffect`, no
+/// REMOVE_EFFECT), each effect it answers 1 for: one listed invalid (`+0x48 == 1`: refused by its apply or by its script), and
+/// an INSTANT one once started (`+0x28 == 1` with +0x50 set), which its first age starts. One of duration type 2 whose time is up
+/// ends with its REMOVE_EFFECT (`EndEffect` 0x007A0A90), by the world's clock (`World::now`). Then each creature dying is
+/// brought down to health 0 ([`Functions::drop_dying_health`]), and each death whose step is out is finished
+/// ([`finish_death`]). The host calls this each frame, after moving the clock on; nothing else ages effects.
 ///
-/// A creature's effects age in its own update alone (`CCCreature::Update` 0x006BE4B0, `AgeEffect` 0x007A0B10 adding the
-/// update's `ObjectTimer` milliseconds): one the update does not reach this frame (sliced out, at level -1, inactive, a
-/// conversation's participant) keeps its effects, and its next update ends every one whose time has passed meanwhile, as
-/// the elapsed time it is given is all the time since its last. The holders are taken in the world pass's order
-/// ([`crate::world::World::update_order`]).
+/// A creature's effects age in its own update alone (`CCCreature::Update` 0x006BE4B0, `AgeEffect` adding the update's
+/// `ObjectTimer` milliseconds): one the update does not reach this frame (sliced out, at level -1, inactive, a conversation's
+/// participant) keeps its effects, listed invalid and instant ones too, and its next update ends every one whose time has
+/// passed meanwhile, as the elapsed time it is given is all the time since its last. Its death's step and DEATH are its
+/// ExecuteEffect's (sub-action 51, 0x007AAC10, run by that same update), so a creature not updated (frozen by a
+/// conversation, `World::is_frozen`) gets its DEATH at its first update after.
+///
+/// An effect's first age starts it (+0x50 = 1, 0x007A0B71) unless its visual is not yet started (`IsVisualUnstarted`
+/// 0x0079F330: the handle +0x74 found in the VfxManager and the visual's +0x444 still 0); an INSTANT effect waits so for
+/// its visual before it is dropped. The host starts a visual on the frame it is asked (`World::instant_visuals`), so its
+/// first age finds it started.
 pub fn expire_effects(functions: &mut Functions<'_>) {
     let now = functions.world.now;
     let mut due = Vec::new();
@@ -305,7 +313,8 @@ pub fn expire_effects(functions: &mut Functions<'_>) {
         if !ages {
             continue;
         }
-        if let Some(o) = functions.world.get(holder) {
+        if let Some(o) = functions.world.get_mut(holder) {
+            o.effects.retain(|e| !e.invalid && e.duration_type != DURATION_INSTANT);
             due.extend(
                 o.effects
                     .iter()
@@ -328,7 +337,7 @@ pub fn expire_effects(functions: &mut Functions<'_>) {
         .world
         .dying
         .iter()
-        .filter(|d| now >= d.due)
+        .filter(|d| d.due.is_some_and(|t| now >= t) && crate::creature_update::updates(functions.world, d.creature))
         .map(|d| d.creature)
         .collect();
     for creature in finished {

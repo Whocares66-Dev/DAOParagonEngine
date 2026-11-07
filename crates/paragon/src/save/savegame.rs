@@ -1473,7 +1473,7 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     }
     // The conversation under way and its line's cut let go, with the world they belong to.
     world.resource_scope(|world, mut dialogue: Mut<crate::conversation::dialogue::Dialogue>| {
-        dialogue.stop(&mut world.resource_mut::<crate::scripting::ScriptWorld>());
+        dialogue.stop(world);
     });
     // And the conversations asked and waiting (#245: Jowan's wake-up, asked in the mage origin's tower behind its opening
     // cutscene, was taken in Flemeth's hut once the save was loaded, its owner's id another object's there).
@@ -1571,7 +1571,7 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     let game = world.resource::<GameDir>().0.clone();
     let area = Area::read(&install, "char_stage")?;
     world.resource_scope(|world, mut dialogue: Mut<crate::conversation::dialogue::Dialogue>| {
-        dialogue.stop(&mut world.resource_mut::<crate::scripting::ScriptWorld>());
+        dialogue.stop(world);
     });
     crate::conversation::dialogue::let_go_requests(world);
     if let Err(e) = world.run_system_cached(crate::conversation::cutscene::let_go_line) {

@@ -683,7 +683,8 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
     world.set_game_mode(GameMode::Explore, true);
     world.set_game_mode(GameMode::Cutscene, true);
     told(&mut world);
-    assert!(world.mode_request_waits(GameMode::Dialog) && !world.mode_request_waits(GameMode::Cutscene));
+    // A second cut waits too (C5: `IsFinished` 0x006922D0 holds the take until the first has ended).
+    assert!(world.mode_request_waits(GameMode::Dialog) && world.mode_request_waits(GameMode::Cutscene));
     world.set_game_mode(GameMode::Dialog, true);
     world.set_game_mode(GameMode::Combat, false);
     assert_eq!(world.interface.game_mode, GameMode::Cutscene);
@@ -1754,4 +1755,67 @@ fn a_lost_ability_is_emptied_from_the_current_quickbar_only() {
         k
     };
     assert_eq!(held, [(0, 3), (1, 9)]);
+}
+
+/// A second LoadCutscene while a cut plays waits on the controller's stack (GameModeCutscene's `IsFinished` 0x006922D0 holds
+/// the take), and the first cut's end takes it straight: cutscene to cutscene, one event 60 (5, 5), the world held through,
+/// and no explore between, so explore's enter (its auto level-up, 0x0070E966) does not run. That is also how a cut the first
+/// one's end script loads follows it (`GameModeCutscene::Leave` 0x00692450 runs the script before the take).
+#[test]
+fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
+    let mut world = World::default();
+    let change = crate::world::GAMEMODE_CHANGE;
+    world.set_game_mode(GameMode::Explore, true);
+    world.load_cutscene("first".into(), Vec::new());
+    assert_eq!(world.cutscene.take().as_deref(), Some("first"));
+    told(&mut world);
+    world.interface.auto_level_requests.clear();
+    world.load_cutscene("second".into(), Vec::new());
+    assert!(world.cutscene.is_none(), "the first plays on");
+    assert!(told(&mut world).is_empty());
+    world.leave_cutscene();
+    assert_eq!(world.cutscene.as_deref(), Some("second"));
+    assert_eq!(
+        told(&mut world),
+        [(change, GameMode::Cutscene, vec![GameMode::Cutscene])]
+    );
+    assert!(world.world_held());
+    assert!(world.interface.auto_level_requests.is_empty());
+}
+
+/// The movie mode (GameModeMovie, vftable 0x00B11604: slots 10 and 12 false, 11 `IsFinished` 0x006DC3A0) takes no request
+/// while its queue plays; its end (`Finish` 0x006DC040) is the controller's take, the stack first, then the base slot, not
+/// the mode it was entered from. It holds no world clock (its Enter 0x006DBDA0 calls no `SetWorldClocksStopped`): the
+/// world's time runs on through it, only its pass is skipped. PlayMovie asks for it whatever the name (0x006DC6CE).
+#[test]
+fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_base() {
+    let mut world = World::default();
+    let change = crate::world::GAMEMODE_CHANGE;
+    world.set_game_mode(GameMode::Combat, false);
+    world.enter_gui_mode(false);
+    let play = |name: &str| {
+        vec![
+            Op::Const(Value::String(name.into())),
+            Op::Action { command: 173, args: 1 },
+            Op::Retn,
+        ]
+    };
+    run(&mut world, play(""));
+    assert_eq!(world.interface.game_mode, GameMode::Movie);
+    assert!(world.interface.movies.is_empty(), "an empty name queues nothing");
+    told(&mut world);
+    world.tick(10.0);
+    world.tick(15.0);
+    assert_eq!(world.now, 15.0, "the world's clock runs through a movie");
+    assert!(world.update_held(world.module()), "but its pass is skipped");
+    world.set_game_mode(GameMode::Pregame, false);
+    world.set_game_mode(GameMode::Explore, false);
+    assert_eq!(world.interface.game_mode, GameMode::Movie);
+    world.leave_movie();
+    assert_eq!(told(&mut world), [(change, GameMode::Pregame, vec![GameMode::Movie])]);
+    // With nothing on the stack, the base slot (explore, asked meanwhile), not the screen the movie came from.
+    world.set_game_mode(GameMode::Movie, false);
+    told(&mut world);
+    world.leave_movie();
+    assert_eq!(world.interface.game_mode, GameMode::Explore);
 }

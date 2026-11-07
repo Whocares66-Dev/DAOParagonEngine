@@ -1857,7 +1857,7 @@ pub(crate) fn row_file(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn load_row(
+pub(crate) fn load_row(
     install: &daolib_sys::Index,
     graphs: &mut Assets<AnimationGraph>,
     clip_assets: &mut Assets<AnimationClip>,

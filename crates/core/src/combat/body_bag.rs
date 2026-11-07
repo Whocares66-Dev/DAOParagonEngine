@@ -83,6 +83,9 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
         b.active = true;
         b.script = BODY_BAG_SCRIPT.to_owned();
         b.state.insert("interactive", 1);
+        // The bag's vtable slot 0x164 with 1 (0x006A9343..0x006A934D): `CCObject::ForScript_SetPlot` (0x00699FD0, CCPlaceable's
+        // vftable 0x00B1C084 + 0x164), so the bag is plot (IsPlot; the scripts' plot tests leave it be).
+        b.state.insert("plot", 1);
         b.state.insert("body_bag_of", creature as i32);
         // The creature's appearance, which the bag keeps (`CacheBodyBagAppearanceType` 0x0074CB30 caches it at +0x668 on the first
         // ask; INFERRED: taken as made here) for its use radius ([`crate::doors::body_bag_radius`]).

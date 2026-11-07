@@ -8,8 +8,9 @@ pub type Values = BTreeMap<String, String>;
 
 /// Values Paragon keeps in its own file beside the options the screen shows: the training modes seen (`ClientOptions` +0x1C8, a
 /// bit word `SetTrainingMode` 0x00692E90 adds to), which the game saves into DragonAge.ini and Paragon, which never writes
-/// that file, keeps here.
-pub const KEPT_EXTRA: &[&str] = &["GameOptions.CompletedTraining"];
+/// that file, keeps here; and `[Movies] FirstRun` (`ClientOptions` +0x540), which `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2) clears and
+/// saves (`SaveToDragonAgeIni`).
+pub const KEPT_EXTRA: &[&str] = &["GameOptions.CompletedTraining", "Movies.FirstRun"];
 
 /// The options the game keeps, with the values it starts with, by tab group (the movie's: Game 0, Online 1, Controls 2,
 /// Audio 3, Video 4). Stand-ins where the file lacks a key: the engine's own defaults are in `CClientOptions` and not read.
@@ -316,6 +317,25 @@ impl Options {
         }
     }
 
+    /// `[Movies] FirstRun` (`ClientOptions` +0x540): set unless the file says 0, for `CClientOptions::CClientOptions` writes 1
+    /// there before the ini is read (0x005EC1A1). While it is set a movie's skip is refused
+    /// (`GameModeMovie::HandleMessage_SkipMovieMessage` 0x006DC130, at 0x006DC139).
+    pub fn first_run(&self) -> bool {
+        self.values
+            .get("Movies.FirstRun")
+            .is_none_or(|v| v.trim().parse::<i32>().ok().is_none_or(|n| n != 0))
+    }
+
+    /// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared (slot 0x54 with 0) and the options saved
+    /// (`CClientOptions::SaveToDragonAgeIni`; here Paragon's own file, the caller's `commit`). Whether it was set.
+    pub fn end_first_run(&mut self) -> bool {
+        if !self.first_run() {
+            return false;
+        }
+        self.values.insert("Movies.FirstRun".to_owned(), "0".to_owned());
+        true
+    }
+
     /// `SetClientOptionMessage <option> <value>`.
     pub fn set(&mut self, option: &str, value: &str) {
         let index = value.trim().parse::<usize>().ok();
@@ -390,6 +410,19 @@ mod tests {
             loaded: true,
             window: (0, 0),
         }
+    }
+
+    /// `[Movies] FirstRun` is set unless the file says 0 (`CClientOptions::CClientOptions` writes 1 before the ini is read,
+    /// 0x005EC1A1), and the start menu's mode clears it (`GameModePregame::Enter` 0x0064CB50 (at 0x0064CCE2)), once, into Paragon's own file.
+    #[test]
+    fn first_run_is_set_until_the_start_menu_clears_it() {
+        let mut o = options();
+        assert!(o.first_run(), "no key: the constructor's 1");
+        assert!(o.end_first_run() && !o.first_run());
+        assert!(!o.end_first_run(), "cleared once");
+        assert!(o.commit().contains("FirstRun=0"));
+        let o = Options::from_texts(Some("[Movies]\nFirstRun=0\n"), None);
+        assert!(!o.first_run());
     }
 
     #[test]

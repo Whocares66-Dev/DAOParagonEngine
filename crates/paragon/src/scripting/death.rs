@@ -18,6 +18,7 @@ use super::{ScriptObject, ScriptWorld, creature_clock};
 use crate::creature::anim::{StepRows, animation_step_length};
 use crate::creature::clipset::{ClipSet, Next};
 use bevy::prelude::*;
+use paragon_core::DeathPlay;
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its enhanced material made its own.
 #[derive(Component)]
@@ -161,6 +162,8 @@ pub(super) fn die(
 ) {
     let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
+    // The deaths whose ExecuteEffect began again after a clear: its first tick is played again (core `death_command_started`).
+    let restarted: Vec<u32> = std::mem::take(&mut world.0.death_restarts);
     for (entity, object, mut performer, mut player, mut transitions, mut walker, dying, place, figure) in &mut creatures
     {
         let dead = world.0.creature_dead(object.0);
@@ -172,17 +175,21 @@ pub(super) fn die(
                 transitions.play(&mut player, pause, BLEND).repeat();
             }
             // The death's clip played out: the clip set's Done rule hands it to the loop.
-            (Some(_), true) => {}
-            (None, true) => {
+            (Some(_), true) if !restarted.contains(&object.0) => {}
+            (_, true) => {
                 commands.entity(entity).remove::<Casting>();
                 performer.until = None;
                 performer.attack = None;
                 // A death in a start clip must not become a stop clip over the corpse (inferred, #169: the controller's
                 // answer to a death is unread; HardStop 0x00A63AF0 is the idle-at-once it is taken as).
                 super::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
-                // The death effect's animation and whether it is a sync death; a creature dead with none (its health
-                // set to 0 alone) plays Die.
-                let (row, sync) = paragon_core::death_shown(&world.0, object.0).unwrap_or((DIE, false));
+                // Sub-action 51's first tick (`paragon_core::death_step`): the death's row through SkipToStateLoop from the
+                // creature's current row, and how it plays; a creature dead with no death effect (its health set to 0
+                // alone) plays Die.
+                let current = transitions.row().unwrap_or(0);
+                let (row, play) =
+                    paragon_core::death_step(&mut world.0, &data, object.0, current).unwrap_or((DIE, DeathPlay::Once));
+                let sync = play == DeathPlay::Sync;
                 let pause = performer.pause;
                 let mut clip_of = |row: i32| match figure {
                     Some((graph, rest, tree)) => load_row(
@@ -205,7 +212,7 @@ pub(super) fn die(
                 // chain of lengths to the first loop. The clip events 0x1F and 0x20 (a sync death's) are not read here
                 // (inferred, #169): no killer's rows added.
                 let lengths = paragon_core::performing::death_chain_lengths(&data, shown, |r| clip_of(r).map(|c| c.1));
-                let step_seconds = animation_step_length(
+                let step_ms = animation_step_length(
                     &StepRows {
                         length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
                         has_node: &|r| lengths.contains_key(&r),
@@ -215,11 +222,31 @@ pub(super) fn die(
                         killer: None,
                     },
                     shown,
-                ) as f32
-                    / 1000.0;
-                if let Some((node, _)) = clip {
+                );
+                let step_seconds = std::time::Duration::from_millis(u64::try_from(step_ms).unwrap_or(0)).as_secs_f32();
+                // The blend codes -2.0 and -3.0 fade over a share of the step (`Animation::BlendLength` 0x00694FE0).
+                let code = |blend: f32| {
+                    let ms = paragon_core::performing::blend_length_ms(step_ms, blend);
+                    std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+                };
+                let blend = match play {
+                    DeathPlay::Loop => code(paragon_core::performing::BLEND_CODE_FIFTH),
+                    DeathPlay::OnceShort => code(paragon_core::performing::BLEND_CODE_TWENTIETH),
+                    DeathPlay::Sync => TRANSITION_BLEND,
+                    DeathPlay::Once | DeathPlay::Held => BLEND,
+                };
+                if play == DeathPlay::Held {
+                    // The effect's flag 0 set: no row played, only the step's time.
+                    paragon_core::play_death(&mut world.0, object.0, step_seconds);
+                } else if play == DeathPlay::Loop
+                    && let Some((node, _)) = clip
+                {
+                    // Already in the row's state: its loop, and the step's time 0, so DEATH at once.
+                    transitions.play_row(&mut player, shown, node, blend).repeat();
+                    paragon_core::play_death(&mut world.0, object.0, 0.0);
+                } else if let Some((node, _)) = clip {
                     let seconds = step_seconds;
-                    transitions.play_row(&mut player, shown, node, if sync { TRANSITION_BLEND } else { BLEND });
+                    transitions.play_row(&mut player, shown, node, blend);
                     // The death's clip on to its TransitionTo and the first loop, the dead loop (3) where there is none.
                     // Not Done's own: a death row is State 1, which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0,
                     // 0x00694E90: weight 0, the clip stopped, nothing played). The dead loop comes from the ExecuteEffect
@@ -247,7 +274,9 @@ pub(super) fn die(
                 // A death clip with a gob track moves the dying creature (the deathblow's `sw_dblow_die_v1`), by its root
                 // motion through the controller (#402), with no placement lerp [INFERRED: the death effect's placement,
                 // if any, is not read].
-                if let (Some((_, _, tree)), Some((_, length))) = (figure, clip) {
+                if play != DeathPlay::Held
+                    && let (Some((_, _, tree)), Some((_, length))) = (figure, clip)
+                {
                     super::performer::effects::start_motion(
                         &mut commands,
                         entity,

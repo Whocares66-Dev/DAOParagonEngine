@@ -181,7 +181,11 @@ impl World {
                 o.creature.attack_target = Some(t);
             }
             o.deactivating |= pending;
+            let execute_effect = next.kind == crate::commands::EXECUTE_EFFECT;
             o.current = Some(next);
+            if execute_effect {
+                crate::effects::death::death_command_started(self, object);
+            }
         }
         self.get(object)?.current.as_ref()
     }
@@ -579,6 +583,11 @@ impl World {
         // DeathblowEnd's (0x00747360): the time scale, the camera's follow and the controller given back, the safe place asked.
         if done.kind == crate::commands::DEATHBLOW {
             self.deathblow_ended(object, done);
+        }
+        // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
+        // (`crate::effects::death::death_command_ended`).
+        if done.kind == crate::commands::EXECUTE_EFFECT && status != SUCCESSFUL {
+            crate::effects::death::death_command_ended(self, object);
         }
         if done.kind == USE_ABILITY {
             self.ability_target_ended(object);

@@ -436,8 +436,11 @@ pub struct Dying {
     pub creature: u32,
     /// The death effect's creator, the killer EVENT_TYPE_DEATH carries.
     pub killer: u32,
-    /// When the death is finished (the world's time).
-    pub due: f64,
+    /// When the death is finished (the world's time): the end of its ExecuteEffect's step (sub-action 51, 0x007AAC10, whose
+    /// first tick sets the timer and whose later ticks raise DEATH once it is out). None while that command is gone, ended
+    /// before DEATH by a clear of static commands (`ClearCurrentCommand` 0x0073C730) or a deactivation: no DEATH comes until
+    /// the creature's update queues the command again (0x006BE6FF) and its first tick starts the step afresh.
+    pub due: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -595,6 +598,10 @@ pub struct World {
     /// Creatures a death effect took, for the host to play their death (effects.rs). `expire_effects` finishes each
     /// `effects::DEATH_DELAY` after it was taken; a host playing the death animation moves the time with `play_death`.
     pub dying: Vec<Dying>,
+    /// The dying creatures whose ExecuteEffect began again after it was cleared, for the host to play the step's first tick
+    /// once more (sub-action 51's start, 0x007AACD3..0x007AB30B: the death's row through SkipToStateLoop) and give its time
+    /// with `play_death`.
+    pub death_restarts: Vec<u32>,
     /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
     pub decay: crate::combat::decay::Decays,
     /// Objects whose update the engine skips while a conversation plays: its owner and the
@@ -636,10 +643,14 @@ pub struct World {
     /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
     /// (`Functions::deathblow_safe_places`).
     pub deathblow_ends: Vec<u32>,
-    /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed
-    /// (after its instance is read) and the creatures a conversation or staged scene lets go; the
-    /// host runs them before the next dispatch, so before a placed creature's SPAWN.
+    /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed (after its instance is
+    /// read); the host runs them before the next dispatch, so before a placed creature's SPAWN. A creature a conversation or
+    /// staged scene lets go has it read in its release (`Functions::release_look_at`).
     pub spawn_dead_pending: Vec<u32>,
+    /// What each release made (`Functions::release_look_at`, run inside the call that lets the creature go) asks the creature's
+    /// model to play, with its current row before the release where the caller knows it: for the host to play on the
+    /// creature's entity, as `instant_visuals` and `death_notices` hand theirs over.
+    pub release_shown: Vec<(u32, crate::conversation::ReleaseShown, Option<i32>)>,
     /// A save's destroy events (handler 0xB, `DestroyObject`'s) whose object is not in the world as the save is read (an
     /// area's object, placed later under its saved id), by object id, each with when it is due: put on the object as its
     /// `destroy_at` when one of that id is added, and dropped once due without one, as `AIMaster::ProcessEvent` (0x0064A8C0)
@@ -780,6 +791,7 @@ impl Default for World {
             property_rows: None,
             party_properties: HashMap::new(),
             dying: Vec::new(),
+            death_restarts: Vec::new(),
             decay: crate::combat::decay::Decays::default(),
             frozen: Default::default(),
             slice: Default::default(),
@@ -792,6 +804,7 @@ impl Default for World {
             root_motion_resets: Vec::new(),
             deathblow_ends: Vec::new(),
             spawn_dead_pending: Vec::new(),
+            release_shown: Vec::new(),
             restored_destroys: HashMap::new(),
             registrations: 0,
             pools: Vec::new(),
@@ -1478,15 +1491,20 @@ impl World {
         // waits there. The cut's end is the host's: its forced base request (cutscene.rs) stands for the controller's take once
         // +0xCC is set, which takes the stack first and the standing base slot only when the stack is empty, not the mode the
         // host names (`Self::leave_cutscene`).
-        if self.interface.game_mode == GameMode::Cutscene && mode != GameMode::Cutscene {
+        // A second cut's request waits as any other does (C5): it is taken at the first cut's end, not switched to now.
+        // GameModeMovie (vftable 0x00B11604: slot 10 and slot 12 the false stub 0x005C5E80, slot 11 `IsFinished` 0x006DC3A0,
+        // +0x84 clear) takes none either while its queue plays; its end is the host's (`Self::leave_movie`).
+        if matches!(self.interface.game_mode, GameMode::Cutscene | GameMode::Movie) {
             if !mode.is_base() {
                 self.request(mode, force);
                 return;
             }
-            if force {
+            if !force {
+                self.interface.base_mode = mode;
+            } else if self.interface.game_mode == GameMode::Cutscene {
                 self.leave_cutscene();
             } else {
-                self.interface.base_mode = mode;
+                self.leave_movie();
             }
             return;
         }
@@ -1603,9 +1621,13 @@ impl World {
 
     /// The cutscene mode left, the controller's take once it is finished (`Self::take_mode_request`; DAOLib
     /// dev/CUTSCENES.md "Who takes it"). So a conversation asked during the cut follows it directly (event 60: 4, 5),
-    /// with no explore between.
-    fn leave_cutscene(&mut self) {
-        self.take_mode_request();
+    /// with no explore between. The host calls it after the cut's end script has run, as `GameModeCutscene::Leave`
+    /// (0x00692450) runs that script (0x006925E9) with the world still held and the mode still 5: a cut the script loads is
+    /// on the stack by then and is the one taken (5 to 5, one event 60), with no explore between. A no-op in any other mode.
+    pub fn leave_cutscene(&mut self) {
+        if self.interface.game_mode == GameMode::Cutscene {
+            self.take_mode_request();
+        }
     }
 
     /// The conversation over (its +0x2BC set, 0x0068D810): the controller's take, as at a cut's end (0x00640C60): the stack
@@ -1685,10 +1707,22 @@ impl World {
     /// save's loading mode; a movie) holds it back while this answers true.
     pub fn mode_request_waits(&self, mode: GameMode) -> bool {
         match self.interface.game_mode {
-            GameMode::Cutscene => mode != GameMode::Cutscene,
+            // A cut takes no request at all while it plays, a second cut's included: LoadCutscene's `SetGameMode(5, 1, data)`
+            // goes on the stack (0x006414A0) and the take (0x00640C60) waits for +0xCC (`IsFinished` 0x006922D0), so the
+            // second cut plays after the first has ended by itself, its end script run in its time. A movie's mode is the same
+            // (`IsFinished` 0x006DC3A0).
+            GameMode::Cutscene | GameMode::Movie => true,
             // A conversation the cut's end took for the host is started under mode 4 (dialogue.rs): not held.
             GameMode::Dialog => mode != GameMode::Dialog,
             _ => false,
+        }
+    }
+
+    /// The movie mode finished (`GameModeMovie::Finish` 0x006DC040 with its queue empty clears +0x84, so `IsFinished` 0x006DC3A0
+    /// answers true): the controller's take, the stack first, then the base slot, as at a cut's end. A no-op in any other mode.
+    pub fn leave_movie(&mut self) {
+        if self.interface.game_mode == GameMode::Movie {
+            self.take_mode_request();
         }
     }
 
@@ -1722,7 +1756,10 @@ impl World {
         // shown, so in the same take: Enter 0x0068FE40 -> PlayStartLine -> PlayLine -> BeginOnce).
         if mode == GameMode::Dialog {
             self.deactivate_hostiles();
-            // The enter then has the area's type 2 effects' visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0).
+        }
+        // Dialogue's enter and the cutscene's (`GameModeCutscene::Enter` 0x00692980, step 9) have the area's type 2 effects'
+        // visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0).
+        if matches!(mode, GameMode::Dialog | GameMode::Cutscene) {
             self.stop_type_2_visuals_in_area(crate::party::selection::controlled_area(self));
         }
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
@@ -2089,6 +2126,7 @@ impl World {
             self.destroy(*id);
         }
         self.spawn_dead_pending.retain(|o| !gone.contains(o));
+        self.release_shown.retain(|(o, _, _)| !gone.contains(o));
         self.path_blockers.retain(|k, v| !gone.contains(k) && !gone.contains(v));
         self.additive_animations.retain(|(o, _)| !gone.contains(o));
         self.effect_poses.retain(|(o, ..)| !gone.contains(o));

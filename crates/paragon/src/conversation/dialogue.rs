@@ -253,9 +253,23 @@ impl Dialogue {
     /// replaces the world): its participants unfrozen, the game mode it came from back. Its end action is not run
     /// (inferred, #169: the engine deletes the conversation, so runs it, but where in the transition or the load is not
     /// read; a load's world is replaced, and with it what the action would have set).
-    pub fn stop(&mut self, world: &mut ScriptWorld) {
-        if let Some(mut playing) = self.0.take() {
-            finish(world, &mut playing);
+    pub fn stop(&mut self, world: &mut World) {
+        let Some(mut playing) = self.0.take() else { return };
+        let install = world.resource::<crate::world::level::Install>().0.clone();
+        let end = |world: &mut World, talks: Option<&Talks>, playing: &mut Playing| {
+            world.resource_scope(|world, mut cache: Mut<ScriptCache>| {
+                let mut scripts = Installed {
+                    install: &install,
+                    cache: &mut cache,
+                    talks,
+                };
+                finish(&mut world.resource_mut::<ScriptWorld>(), &mut scripts, playing);
+            });
+        };
+        if world.contains_resource::<Talks>() {
+            world.resource_scope(|world, talks: Mut<Talks>| end(world, Some(&talks), &mut playing));
+        } else {
+            end(world, None, &mut playing);
         }
     }
 
@@ -860,15 +874,15 @@ fn passed_over(talks: &Talks, l: &ConversationLine) -> bool {
 /// The participants let go as `~Conversation` does (0x007F0F50): every bound one released (`ReleaseAllParticipants`
 /// 0x007F0870(0): `ReleaseLookAt` 0x007F2800, its looks built again from what it has equipped, the helmet the cuts took off
 /// back on), and the list gone with the conversation, so none of them frozen.
-fn let_go(world: &mut paragon_core::World, participants: &mut Participants) {
+fn let_go(world: &mut paragon_core::World, scripts: &mut dyn rules::Scripts, participants: &mut Participants) {
     let released = participants.release_all(false);
-    release_effects(world, &released);
+    release_effects(world, scripts, &released);
     erase(world, &participants.ids());
 }
 
 /// A conversation stopped without its end (`Dialogue::stop`): its participants let go inside the controller's take, then
 /// the owner's ambient behaviour going on.
-fn finish(world: &mut ScriptWorld, playing: &mut Playing) {
+fn finish(world: &mut ScriptWorld, scripts: &mut dyn rules::Scripts, playing: &mut Playing) {
     // The conversation's +0x2BC set (0x0068D810), the controller takes what was asked during it, the stack first (a mode
     // asked from a reply: ShowStartMenu's start menu, #251), else its standing base mode, explore or combat, never the
     // stack mode the conversation was asked from (a cutscene, a screen, a movie, DAOLib CUTSCENES.md "The request"/"Who
@@ -878,7 +892,7 @@ fn finish(world: &mut ScriptWorld, playing: &mut Playing) {
     // while it plays (the Joining's, #187; the game lists none of the HUD's scenes in GM_CUTSCENE). A line's own cut is
     // not a mode request: it plays in mode 4 for its line (cutscene.rs `follow_dialogue`).
     let participants = &mut playing.participants;
-    world.0.leave_dialogue_with(|w| let_go(w, participants));
+    world.0.leave_dialogue_with(|w| let_go(w, scripts, participants));
 }
 
 /// A dialogue gone: the mode's leave (`GameModeDialog::Leave` 0x006910D0), on the controller's take after its +0x2BC
@@ -894,7 +908,7 @@ fn close(run: &mut Runner<'_>, playing: &mut Playing) {
     run.world.0.leave_dialogue_with(|w| {
         w.conversation_ending = true;
         rules::run_action(w, scripts, owner, &CheckRef(&end_action), ambient);
-        let_go(w, participants);
+        let_go(w, scripts, participants);
         w.conversation_ending = false;
     });
 }
@@ -974,15 +988,15 @@ fn setup_text(mut commands: Commands) {
 }
 
 /// The install's scripts and plots.
-struct Installed<'a> {
-    install: &'a daolib_sys::Index,
-    cache: &'a mut ScriptCache,
-    talks: &'a Talks,
+pub(crate) struct Installed<'a> {
+    pub install: &'a daolib_sys::Index,
+    pub cache: &'a mut ScriptCache,
+    pub talks: Option<&'a Talks>,
 }
 
 impl rules::Scripts for Installed<'_> {
     fn run(&mut self, world: &mut paragon_core::World, name: &str, owner: u32) -> Result<Option<i32>, String> {
-        let ran = crate::scripting::run_now_in(world, self.install, self.cache, Some(self.talks), name, owner);
+        let ran = crate::scripting::run_now_in(world, self.install, self.cache, self.talks, name, owner);
         if let Err(e) = &ran {
             warn!("conversation script {name}: {e}");
         }
@@ -990,20 +1004,17 @@ impl rules::Scripts for Installed<'_> {
     }
 
     fn plot_flag(&mut self, world: &mut paragon_core::World, plot: &str, flag: i32, owner: u32) -> bool {
-        crate::scripting::plots::plot_flag(world, self.install, self.cache, Some(self.talks), plot, flag, owner)
+        crate::scripting::plots::plot_flag(world, self.install, self.cache, self.talks, plot, flag, owner)
     }
 
     fn set_plot_flag(&mut self, world: &mut paragon_core::World, plot: &str, flag: i32, value: bool, owner: u32) {
-        crate::scripting::plots::set_plot_flag(
-            world,
-            self.install,
-            self.cache,
-            Some(self.talks),
-            plot,
-            flag,
-            value,
-            owner,
-        );
+        crate::scripting::plots::set_plot_flag(world, self.install, self.cache, self.talks, plot, flag, value, owner);
+    }
+
+    fn release_look_at(&mut self, world: &mut paragon_core::World, creature: u32) -> Option<rules::ReleaseShown> {
+        crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
+            f.release_look_at(creature, None)
+        })
     }
 }
 
@@ -1184,10 +1195,10 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: &mut 
     // `cmp byte [esi+0x35], 0; jnz` past the switch: 0x007F2021 `call RemoveParticipant(+0x30)`, 0x007F2033 +0x35 = 1.
     if l.ambient {
         let released = playing.participants.release_all(false);
-        release_effects(&mut run.world.0, &released);
+        release_effects(&mut run.world.0, run.scripts, &released);
         if !playing.ambient {
             let (released, listed) = playing.participants.remove(playing.player);
-            release_effects(&mut run.world.0, &released.into_iter().collect::<Vec<_>>());
+            release_effects(&mut run.world.0, run.scripts, &released.into_iter().collect::<Vec<_>>());
             if listed {
                 erase(&mut run.world.0, &[playing.player]);
             }
@@ -1286,7 +1297,7 @@ fn start(
         let mut scripts = Installed {
             install: &install.0,
             cache: &mut cache,
-            talks: &talks,
+            talks: Some(&talks),
         };
         let mut run = Runner {
             world: &mut world,
@@ -1832,7 +1843,7 @@ fn choose(
     let mut scripts = Installed {
         install: &install.0,
         cache: &mut cache,
-        talks: &talks,
+        talks: Some(&talks),
     };
     let mut run = Runner {
         world: &mut world,
@@ -2233,7 +2244,7 @@ fn bark_on(
         let mut scripts = Installed {
             install: &install.0,
             cache: &mut cache,
-            talks: &talks,
+            talks: Some(&talks),
         };
         let mut run = Runner {
             world: &mut world,
@@ -2343,7 +2354,7 @@ fn bark_on(
             let mut scripts = Installed {
                 install: &install.0,
                 cache: &mut cache,
-                talks: &talks,
+                talks: Some(&talks),
             };
             let mut run = Runner {
                 world: &mut world,
@@ -2447,7 +2458,7 @@ fn restore_barks(
         let mut scripts = Installed {
             install: &install.0,
             cache: &mut cache,
-            talks: &talks,
+            talks: Some(&talks),
         };
         let mut run = Runner {
             world: &mut world,
@@ -2664,6 +2675,10 @@ mod tests {
         fn set_plot_flag(&mut self, _: &mut paragon_core::World, plot: &str, flag: i32, value: bool, _: u32) {
             self.log.push(format!("set {plot} {flag} {value}"));
         }
+
+        fn release_look_at(&mut self, world: &mut paragon_core::World, creature: u32) -> Option<rules::ReleaseShown> {
+            paragon_core::Functions::new(world).release_look_at(creature, None)
+        }
     }
 
     fn check(script: &str, parameter: i32, plot: &str, flag: i32, test: u8) -> PlotCheck {
@@ -2830,7 +2845,7 @@ mod tests {
             "the journal names each speaker by its object's name strref, none for one with none"
         );
         // The conversation gone: none of them frozen.
-        let_go(&mut run.world.0, &mut playing.participants);
+        let_go(&mut run.world.0, run.scripts, &mut playing.participants);
         assert!(run.world.0.frozen.is_empty());
     }
 
