@@ -272,7 +272,9 @@ pub use world::objects::placeables::{
     placeable_turn, placeable_turn_to, set_is_body_bag, shows_interactive_effect,
 };
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, get_height};
-pub use world::placement::{Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, segment_clear_of_creatures};
+pub use world::placement::{
+    Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, SafeSearch, segment_clear_of_creatures,
+};
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
 pub use world::properties::{

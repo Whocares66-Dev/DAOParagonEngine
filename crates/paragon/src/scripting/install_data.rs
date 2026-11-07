@@ -304,8 +304,21 @@ impl paragon_core::Data for InstallData<'_> {
         max_radius: f32,
         probe: &paragon_core::SafeProbe,
     ) -> Option<Option<[f32; 3]>> {
+        match self.safe_search(at, max_radius, probe)? {
+            paragon_core::SafeSearch::Found(spot) => Some(Some(spot)),
+            paragon_core::SafeSearch::Stopped(_) | paragon_core::SafeSearch::Nothing => Some(None),
+        }
+    }
+
+    fn safe_search(
+        &self,
+        at: [f32; 3],
+        max_radius: f32,
+        probe: &paragon_core::SafeProbe,
+    ) -> Option<paragon_core::SafeSearch> {
+        // Reachable 1: the callers through here are a safe SetPosition, a jump and GETSAFELOCATION.
         crate::movement::walk::current()
-            .map(|grid| crate::movement::walk::safe_spot(&grid, at, max_radius, true, None, probe))
+            .map(|grid| crate::movement::walk::safe_search(&grid, at, max_radius, probe.half, true, probe))
     }
 
     fn snap_location(

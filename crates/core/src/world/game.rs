@@ -202,6 +202,15 @@ pub trait Data {
     fn safe_location(&self, _at: [f32; 3], _max_radius: f32, _probe: &crate::SafeProbe) -> Option<Option<[f32; 3]>> {
         None
     }
+    /// GetSafeLocation (0x0073E370) with what it wrote as well as its answer, as the script command GETSAFELOCATION
+    /// (0x0065B0D0) reads it. Callers that only want a spot use [`Data::safe_location`], which a host with a search gives
+    /// the [`crate::SafeSearch::Found`] of; the default is that call's answer, a host with no walk grid answering None.
+    fn safe_search(&self, at: [f32; 3], max_radius: f32, probe: &crate::SafeProbe) -> Option<crate::SafeSearch> {
+        Some(match self.safe_location(at, max_radius, probe)? {
+            Some(spot) => crate::SafeSearch::Found(spot),
+            None => crate::SafeSearch::Nothing,
+        })
+    }
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
     /// talk table or no such string.
     fn string(&self, _id: i32) -> Option<String> {

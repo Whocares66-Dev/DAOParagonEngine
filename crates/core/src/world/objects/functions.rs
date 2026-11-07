@@ -628,25 +628,24 @@ impl Functions<'_> {
                 m.push(Value::Int(safe.into()));
             }
             659 => {
-                // GetSafeLocation (0x0065B0D0): CCArea::GetSafeLocation (0x0073E370) in the location's area, radius 20.0
-                // (0x00AE72FC) and a second float of 0, reachable, on the ground; the position alone is replaced, and only
-                // by a find: no area, or no spot, leaves the location as it came. Where the host has no walk grid to
-                // search the location is taken as safe, on the ground (the found point is put on it, 0x0073E75B).
-                // INFERRED: the probe's half-width is the second float, 0.
+                // GetSafeLocation (0x0065B0D0): CCArea::GetSafeLocation (0x0073E370) in the location's area with the throw-away
+                // mover ISLOCATIONSAFE builds (radius 0.5, id -1), 20.0 (0x00AE72FC), reachable 1, snap 1, creatureCheck 0,
+                // minimum radius 0.0. The handler copies the search's `out` into the location only when the search answered
+                // 0 (`test eax, eax; jnz` at 0x0065B1FD), the opposite of what a script wants and vanilla's behaviour (#440,
+                // confirmed in the running game): a safe point, and a blocked one with a safe spot found (answer 1), come
+                // back as they went in; a point the search stopped at (answer 0, out the point on the ground) comes back
+                // with its z snapped; nothing found (answer 0, out the handler's zeroed vector) comes back (0, 0, 0). No area
+                // leaves the location as it came. Where the host has no walk grid to search, nothing is searched either.
                 let mut l = self.pop_location(m)?;
                 if self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) {
-                    let probe = self.safe_probe_at(l.area, 0.0, None);
+                    let probe = self.safe_probe_at(l.area, LOCATION_SAFE_RADIUS, None);
                     match self
                         .data
-                        .and_then(|d| d.safe_location(l.position, GET_SAFE_LOCATION_RADIUS, &probe))
+                        .and_then(|d| d.safe_search(l.position, GET_SAFE_LOCATION_RADIUS, &probe))
                     {
-                        Some(Some(spot)) => l.position = spot,
-                        Some(None) => {}
-                        None => {
-                            if let Some(z) = self.data.and_then(|d| d.ground_height(l.position)) {
-                                l.position[2] = z;
-                            }
-                        }
+                        Some(crate::SafeSearch::Stopped(out)) => l.position = out,
+                        Some(crate::SafeSearch::Nothing) => l.position = [0.0; 3],
+                        Some(crate::SafeSearch::Found(_)) | None => {}
                     }
                 }
                 let v = self.keep_location(l);

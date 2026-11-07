@@ -604,7 +604,7 @@ impl WalkGrid {
                 d += step;
             }
         }
-        self.get_safe_location_with(at, 0.0, reach, m, false, ray)
+        self.get_safe_location_with(at, 0.0, reach, m.stamp_radius(), false, ray)
     }
 
     /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from
@@ -794,7 +794,7 @@ impl WalkGrid {
         m: Mover,
         reachable: bool,
     ) -> Option<Vec2> {
-        self.get_safe_location_with(at, min_radius, max_radius, m, reachable, &|_| true)
+        self.get_safe_location_with(at, min_radius, max_radius, m.stamp_radius(), reachable, &|_| true)
     }
 
     /// [`WalkGrid::get_safe_location`] with IsLocationSafe's ray (0x0073DE70 step 2, DAOLib dev/PATHFINDING.md :406): a
@@ -807,11 +807,11 @@ impl WalkGrid {
         at: Vec2,
         min_radius: f32,
         max_radius: f32,
-        m: Mover,
+        stamp_radius: f32,
         reachable: bool,
         ray: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
-        if min_radius == 0.0 && self.is_free(at, m.stamp_radius()) && ray(at) {
+        if min_radius == 0.0 && self.is_free(at, stamp_radius) && ray(at) {
             return Some(at);
         }
         let step = self.cell * 0.5;
@@ -821,7 +821,7 @@ impl WalkGrid {
         let mut r = if min_radius > 0.0 { min_radius } else { step };
         while r <= max_radius {
             for p in Self::ring(at, r, step) {
-                if self.is_free(p, m.stamp_radius()) && ray(p) && (!reachable || self.sight(at, p)) {
+                if self.is_free(p, stamp_radius) && ray(p) && (!reachable || self.sight(at, p)) {
                     return Some(p);
                 }
             }
@@ -2750,6 +2750,67 @@ pub(crate) mod tests {
             g.is_free_with(Vec2::new(0.25, -3.0), 0.1, false, false),
             "far off, the wall's middle is beyond a cell"
         );
+    }
+
+    /// ISLOCATIONSAFE answers true far off the walk grid (0x0065AF40 over `IsLocationSafe` 0x0073DE70, whose first test is
+    /// `Grid::CircleClear` 0x00A46FC0), as vanilla did at (1000, 1000, 0) and (-500, 143, -14) in the running game (#440). An
+    /// off-grid cell reads kind 9, blocked (`CellKind` 0x00A49070), but its middle is the grid's base corner
+    /// (`CellPosition` 0x00A49B70), which a far point never has within its radius or a cell. The `infinityClear` shortcut
+    /// (0x00A47053) is +infinity (0x00AD48A6 stores 0x7F800000), so it is no shortcut for a finite point. The earlier reading
+    /// that an off-grid cell blocks (DAOLib dev/PATHFINDING.md, 2026-11-01) was wrong.
+    #[test]
+    fn a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base() {
+        let g = make(vec![9u8; 100], 10);
+        let probe = paragon_core::SafeProbe {
+            half: 0.5,
+            ..Default::default()
+        };
+        // The whole grid is wall: a point on it is unsafe, a point off it is not.
+        assert!(!crate::movement::walk::location_safe(
+            &g,
+            Vec3::new(2.0, 2.0, 0.0).to_array(),
+            &probe
+        ));
+        for at in [
+            [1000.0, 1000.0, 0.0],
+            [-500.0, 143.0, -14.0],
+            [3.0, 1000.0, 0.0],
+            [-500.0, 2.0, 0.0],
+        ] {
+            assert!(crate::movement::walk::location_safe(&g, at, &probe), "{at:?}");
+        }
+    }
+
+    /// `GetSafeLocation` 0x0073E370 as GETSAFELOCATION asks it: a safe point is the answer as it stands (0x0073E3E5), a blocked
+    /// one gets the first safe ring point, and when none is within reach, nothing (the rings end 0x0073E750).
+    #[test]
+    fn get_safe_location_answers_the_point_a_ring_point_or_nothing() {
+        use paragon_core::SafeSearch;
+        let probe = paragon_core::SafeProbe {
+            half: 0.5,
+            ..Default::default()
+        };
+        let mut g = make(vec![0u8; 400], 20);
+        let at = g.centre(10, 10);
+        // Not reachable: the grid's sight from the point would cross the box to any candidate.
+        let search =
+            |g: &WalkGrid, reach: f32| crate::movement::walk::safe_search(g, at.to_array(), reach, 0.5, false, &probe);
+        // The point itself; its z is the ground's, which another test's level may be giving, so the plane alone is compared.
+        let SafeSearch::Found(own) = search(&g, 20.0) else {
+            panic!("a safe point is found");
+        };
+        assert_eq!(Vec2::new(own[0], own[1]), at.truncate());
+        for r in 8..=12 {
+            for c in 8..=12 {
+                g.set_kind(r, c, 8);
+            }
+        }
+        let SafeSearch::Found(spot) = search(&g, 20.0) else {
+            panic!("free ground lies past the box");
+        };
+        assert!(g.is_free(Vec2::new(spot[0], spot[1]), 0.5));
+        assert_ne!(Vec2::new(spot[0], spot[1]), at.truncate());
+        assert_eq!(search(&g, 1.0), SafeSearch::Nothing);
     }
 
     #[test]

@@ -169,6 +169,19 @@ pub fn segment_clear_of_creatures(
     Ok(())
 }
 
+/// What `CCArea::GetSafeLocation` (0x0073E370) answered and wrote to its `out`, for the one caller that uses both (the script
+/// command GETSAFELOCATION, 0x0065B0D0): the callers that only ask for a spot take [`SafeSearch::Found`] and nothing else.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SafeSearch {
+    /// Answer 1, `out` written: the point itself if it is safe, else the first safe point of the rings about it.
+    Found([f32; 3]),
+    /// Answer 0, `out` written: the point on the ground, where the search ended before the rings (the point is blocked by
+    /// the level's geometry under the reachable flag's sphere test, returned at 0x0073E496; or the grid has no cell size, returned at 0x0073E4D1).
+    Stopped([f32; 3]),
+    /// Answer 0, `out` left as the caller had it: the rings held no safe point.
+    Nothing,
+}
+
 /// What a candidate spot's ray needs (see [`Functions::safe_probe`]).
 #[derive(Clone, Debug, Default)]
 pub struct SafeProbe {

@@ -15,6 +15,7 @@ use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use paragon_core::SafeSearch;
 use paragon_core::movement::{
     advance_along_path, aim_along_path, controller_ms, is_run_speed, move_flags, move_rate, ms_seconds, update_speed,
 };
@@ -143,21 +144,82 @@ pub fn safe_spot_of(
     probe: &paragon_core::SafeProbe,
     mover: crate::movement::walkgrid::Mover,
 ) -> Option<[f32; 3]> {
-    let centre = Vec2::new(at[0], at[1]);
-    let ground = crate::movement::ground::current();
-    let ray = |p: Vec2| {
-        let z = if p == centre { at[2] } else { grid.ground(p) };
-        ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
-    };
     // The snap's search for a moving creature is NearestFree (0x006B18A9), which has no reachable flag (it ends in
     // GetSafeLocation with 0).
-    let found = match toward {
-        Some(dir) => grid.nearest_free_with(centre, dir, max_radius, mover, &ray)?,
-        None => grid.get_safe_location_with(centre, 0.0, max_radius, mover, reachable, &ray)?,
+    match toward {
+        Some(dir) => {
+            let centre = Vec2::new(at[0], at[1]);
+            let ground = crate::movement::ground::current();
+            let [_, _, given_z] = at;
+            let ray = |p: Vec2| {
+                let z = if p == centre { given_z } else { grid.ground(p) };
+                ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
+            };
+            let found = grid.nearest_free_with(centre, dir, max_radius, mover, &ray)?;
+            let seed = if found == centre { given_z } else { grid.ground(found) };
+            let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
+            Some([found.x, found.y, z])
+        }
+        None => match safe_search(grid, at, max_radius, mover.stamp_radius(), reachable, probe) {
+            SafeSearch::Found(spot) => Some(spot),
+            SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
+        },
+    }
+}
+
+/// The mask of the sphere test GetSafeLocation makes at a blocked point under the reachable flag (0x0073E447).
+const SAFE_SPHERE_MASK: u32 = 0x0201_1124;
+/// The sphere's radius at most (the double at 0x00B1B7D0 is compared with, the float at 0x00ADEEA8 taken instead: 0.15).
+const SAFE_SPHERE_RADIUS: f32 = 0.15;
+
+/// `CCArea::GetSafeLocation` (0x0073E370) with snap 1, creatureCheck 0 and a minimum radius of 0, as every caller here asks
+/// it, and what it wrote: [`SafeSearch`]. In its order: the point put on the ground (`GroundHeight` 0x0073D520, the
+/// ground's height at the given z), and returned if it is safe (0x0073E3DE); under the reachable flag, with the level's
+/// collision, a sphere of min(the probe's half, 0.15) half a metre and a hair above the ground (0x0073E433..0x0073E481,
+/// `OverlapSphereNearest` 0x006493E0, mask 0x2011124) that touches a shape stops the search there (0x0073E496: answer 0,
+/// the point as `out`); a grid of no cell size ends it likewise (0x0073E4C1..0x0073E4D1); else the rings
+/// ([`WalkGrid::get_safe_location_with`]), a found ring point's z the ground's (0x0073E75B). `stamp_radius` is the IsFree
+/// radius times two: the path's +4 (0x00A62A90).
+pub fn safe_search(
+    grid: &WalkGrid,
+    at: [f32; 3],
+    max_radius: f32,
+    stamp_radius: f32,
+    reachable: bool,
+    probe: &paragon_core::SafeProbe,
+) -> SafeSearch {
+    let centre = Vec2::new(at[0], at[1]);
+    let ground = crate::movement::ground::current();
+    let [x, y, given_z] = at;
+    let snapped = ground.as_ref().map_or(given_z, |g| g.height(at));
+    let ray = |p: Vec2| {
+        let z = if p == centre { snapped } else { grid.ground(p) };
+        ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
     };
-    let seed = if found == centre { at[2] } else { grid.ground(found) };
-    let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
-    Some([found.x, found.y, z])
+    let point = [x, y, snapped];
+    if grid.is_free(centre, stamp_radius) && ray(centre) {
+        return SafeSearch::Found(point);
+    }
+    if reachable && let Some(g) = ground.as_ref() {
+        let radius = probe.half.min(SAFE_SPHERE_RADIUS);
+        // The centre is lifted by the radius, 0.5 (0x00AE70F8, 0x0073E451) and 1e-6 (0x00AE09B0, 0x0073E465).
+        let height = radius + 0.5 + 1e-6;
+        if !g.sphere_clear([x, y, snapped + height], radius, SAFE_SPHERE_MASK) {
+            return SafeSearch::Stopped(point);
+        }
+    }
+    // Half a cell (0x00AE70F8, 0x0073E4A8), the rings' step.
+    if grid.cell * 0.5 <= 0.0 {
+        return SafeSearch::Stopped(point);
+    }
+    match grid.get_safe_location_with(centre, 0.0, max_radius, stamp_radius, reachable, &ray) {
+        Some(found) => {
+            let seed = grid.ground(found);
+            let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
+            SafeSearch::Found([found.x, found.y, z])
+        }
+        None => SafeSearch::Nothing,
+    }
 }
 
 /// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and 0x0067CFA0, mask 0x02011134): from
