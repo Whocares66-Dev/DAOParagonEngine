@@ -33,6 +33,13 @@ SUBSYSTEM_RANK.update({s: 1 for s in ("Animation", "Camera", "Input", "Messaging
 SUBSYSTEM_RANK.update({s: 3 for s in ("Core", "Data", "Resources", "Network", "Tools", "Memory", "Multithreading")})
 
 
+# Functions a standing rule defers: a failed reading of one blocks no path, and the report lists it apart, with the rule.
+DEFERRED_BY_RULE = {
+    "0x007B8ED0": "GUI::WriteHeroStatsXml is %s" % "a serialiser of vanilla's character format: Paragon must read vanilla's files, and writing vanilla's format waits until a round trip loses nothing (the user's saves rule, 2026-11-02); its reading is a field inventory for DAOLib's save notes, reconciled by section on the field list, not a port",
+    "0x007BE490": "GUI::GUIPaperdoll::WriteCharFile is %s" % "a serialiser of vanilla's character format: Paragon must read vanilla's files, and writing vanilla's format waits until a round trip loses nothing (the user's saves rule, 2026-11-02); its reading is a field inventory for DAOLib's save notes, reconciled by section on the field list, not a port",
+}
+
+
 def rank(subsystem):
     """The queue class of a subsystem: 0 rules, 1 engine, 2 unknown, 3 plumbing."""
     return SUBSYSTEM_RANK.get(subsystem, 2)
@@ -400,13 +407,16 @@ def compare(a, b, facts, source=None):
             ok = confirmed_access(dl, k[0], k[1], facts)
             lost = sorted((sx ^ sy) - set(ok))
             if lost:
-                dis.append(("field %s 0x%X %s: not found in this function's disassembly, its trivial callees or a path sum"
-                            % ("global" if k[0] else "+", k[1] or 0, "/".join(lost)),
-                            "/".join(sorted(sx)) or "unseen", "/".join(sorted(sy)) or "unseen"))
-            else:
-                notes.append(("field", "%s 0x%X: %s found in %s" % ("global" if k[0] else "+", k[1] or 0, "/".join(sorted(sx ^ sy)),
-                                                                   "; ".join(sorted({ok[x] for x in sx ^ sy})))))
-        u = sx | sy
+                notes.append(("field", "%s 0x%X %s: one reader's, not in this function's body, its trivial callees or a path "
+                              "sum: dropped (a non-trivial callee's access is in that callee's audit)"
+                              % ("global" if k[0] else "+", k[1] or 0, "/".join(lost))))
+            found = sorted((sx ^ sy) & set(ok))
+            if found:
+                notes.append(("field", "%s 0x%X: %s found in %s" % ("global" if k[0] else "+", k[1] or 0, "/".join(found),
+                                                                   "; ".join(sorted({ok[x] for x in found})))))
+        u = (sx & sy) | ((sx ^ sy) & set(confirmed_access(dl, k[0], k[1], facts) if sx != sy else ()))
+        if not u:
+            continue
         f = dict(base)
         f["access"] = "read-write" if u == {"read", "write"} else next(iter(u))
         merged.append(f)
