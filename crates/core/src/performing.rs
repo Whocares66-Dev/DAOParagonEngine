@@ -270,16 +270,15 @@ pub fn stance_already(draw: bool, weapons_drawn: bool, overlay: Option<i32>) -> 
     }
 }
 
-/// The moving sheathe's overlay over (109 unequip): `CCCreature`'s animation-done hook (0x006AA8F0, inferred as that hook)
-/// calls 0x006A7F30(0) once it is out of combat with its weapons sheathed.
-pub fn sheathe_overlay_ends_stance(combat_state: i32, unsheathed: bool) -> bool {
-    combat_state != 1 && !unsheathed
-}
+/// The animation row whose end can take the combat trees away: 109 `unequip` (the 0x6D `FadeOutFinishedAnimation` compares).
+pub const UNEQUIP_ROW: i32 = 109;
 
-/// The override row's end is `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0): for the unequip row 109, out of combat with
-/// the weapons not drawn, the combat trees go (SetCombatTrees(0)).
-pub fn override_end_ends_stance(combat_state: i32, unsheathed: bool) -> bool {
-    !unsheathed && combat_state == 0
+/// `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0, read whole): a finished animation of row 109 (`unequip`, the `CMP` with
+/// 0x6D on `AnimationEvent::GetAnimationId`) on a creature not in combat (`IsInCombat` 0x006A2580: the combat state 1) whose
+/// weapons are not drawn (`CCCombatData::WeaponsDrawn`) turns the combat trees off (`SetCombatTrees(0)` 0x006A7F30). Any other
+/// row's end, the draw's 108 `equip` among them, leaves the trees as they are.
+pub fn finished_animation_ends_stance(row: i32, combat_state: i32, unsheathed: bool) -> bool {
+    row == UNEQUIP_ROW && combat_state != 1 && !unsheathed
 }
 
 /// An override layer (the hit's flinch, row 103) rises linearly from 0 to weight 1 over 0.20 s (blend rate 5.0, `0x00659300` to

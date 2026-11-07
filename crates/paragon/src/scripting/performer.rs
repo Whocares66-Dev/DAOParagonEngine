@@ -373,16 +373,16 @@ pub(super) fn move_weapons(mut world: ResMut<ScriptWorld>, mut creatures: Query<
             }
         }
         performer.drawing = (seen < length).then_some((began, row, fired));
-        // The moving sheathe's overlay over (109 unequip): CCCreature's animation-done hook (0x006AA8F0, inferred as that
-        // hook) calls 0x006A7F30(0) once it is out of combat with its weapons sheathed.
-        if row == 109 && performer.drawing.is_none() {
+        // The moving draw's or sheathe's overlay over: `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0) turns the combat
+        // trees off for the sheathe's 109 alone, out of combat with the weapons sheathed.
+        if performer.drawing.is_none() {
             let (state, unsheathed) = world.0.get(object).map_or((0, false), |o| {
                 (
                     o.state.get("combat_state").copied().unwrap_or(0),
                     paragon_core::weapons_drawn(o),
                 )
             });
-            if paragon_core::performing::sheathe_overlay_ends_stance(state, unsheathed) {
+            if paragon_core::performing::finished_animation_ends_stance(row, state, unsheathed) {
                 performer.stance_wanted = false;
             }
         }
@@ -463,10 +463,15 @@ pub(super) fn additive_animations(
                     performer.flinch = None;
                 } else {
                     performer.upper = None;
-                    // The override row's end is `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0): for the unequip row
-                    // 109, out of combat with the weapons not drawn, the combat trees go (SetCombatTrees(0)).
-                    if let Some(o) = world.0.get(object.0)
-                        && paragon_core::performing::override_end_ends_stance(
+                    // The override row's end is `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0): the unequip row 109
+                    // alone, out of combat with the weapons not drawn, takes the combat trees away (SetCombatTrees(0)); the
+                    // draw's 108 ending leaves them on.
+                    let unequip =
+                        performer.clips.get(&paragon_core::performing::UNEQUIP_ROW).map(|c| c.0) == Some(node);
+                    if unequip
+                        && let Some(o) = world.0.get(object.0)
+                        && paragon_core::performing::finished_animation_ends_stance(
+                            paragon_core::performing::UNEQUIP_ROW,
                             o.state.get("combat_state").copied().unwrap_or(0),
                             paragon_core::weapons_drawn(o),
                         )
