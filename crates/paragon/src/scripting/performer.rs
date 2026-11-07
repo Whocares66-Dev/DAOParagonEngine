@@ -836,6 +836,13 @@ pub(crate) fn hard_stop(
         .remove::<crate::creature::root_motion::RootMotion>();
 }
 
+/// `MovementController::SetState(0)` alone (0x00A63800): the controller idle with its target and speed zeroed, and the animation
+/// controller told, which plays its own stop; no clip is cut (`Walker::drop_walk`).
+pub(crate) fn state_zero(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
+    performer.moving = false;
+    walker.drop_walk();
+}
+
 /// [`hard_stop`] on the performer and walker alone; the caller ends the clip's root motion (`RootMotion` taken off).
 pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
     performer.moving = false;
@@ -1409,12 +1416,14 @@ pub(super) fn lod_bands(
     game_camera: Option<Res<crate::camera::GameCamera>>,
     cut: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     dialogue: Option<Res<crate::conversation::dialogue::Dialogue>>,
+    lod_origin: Option<Res<crate::conversation::line_camera::LodOrigin>>,
     cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
     figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
     mut since: Local<f32>,
     mut sizes: Local<HashMap<(i32, i32), f32>>,
     mut doors: Local<HashMap<i32, bool>>,
     mut cut_seen: Local<Option<String>>,
+    mut line_seen: Local<Option<(String, u32)>>,
 ) {
     *since += time.delta_secs();
     // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
@@ -1428,7 +1437,22 @@ pub(super) fn lod_bands(
     if cut_now != cut_seen.as_deref() {
         *cut_seen = cut_now.map(str::to_owned);
     }
-    if *since < paragon_core::BAND_PERIOD && !began {
+    // A no-cut line's origin is the dialogue camera, placed for that line (`LodOrigin`); the line's first pass runs to its end
+    // at once (ShowLine 0x0068E250), once the camera is placed for it.
+    let line_origin = lod_origin
+        .as_ref()
+        .and_then(|o| o.0.as_ref())
+        .filter(|_| world.0.interface.game_mode == GameMode::Dialog && cut_now.is_none());
+    let line_began =
+        line_origin.is_some_and(|(file, line, _)| line_seen.as_ref().is_none_or(|s| s.0 != *file || s.1 != *line));
+    if let Some((file, line, _)) = line_origin {
+        if line_began {
+            *line_seen = Some((file.clone(), *line));
+        }
+    } else {
+        *line_seen = None;
+    }
+    if *since < paragon_core::BAND_PERIOD && !began && !line_began {
         return;
     }
     *since = 0.0;
@@ -1439,6 +1463,7 @@ pub(super) fn lod_bands(
         game_camera.as_ref().and_then(|c| c.eye_and_focus()),
     ) {
         (Some(playing), _) => playing.lod_position(),
+        (None, _) if line_origin.is_some() => line_origin.map_or(Vec3::ZERO, |(.., at)| *at),
         (None, Some((_, focus))) if !cutscene => focus,
         _ => crate::audio::mixer::to_game(camera.translation),
     };

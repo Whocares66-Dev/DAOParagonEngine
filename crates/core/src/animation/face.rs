@@ -72,6 +72,12 @@ pub fn voice_start_after(anim_start: f32) -> f32 {
     (-anim_start).max(0.0)
 }
 
+/// A face animation's length as the player reports it (`FacialAnimationPlayer::GetAnimDuration` 0x0084E8B0): the animation's end,
+/// or its end less its start where that is longer (a start before 0, the lead of its first key, adds to the length).
+pub fn face_duration(start: f32, end: f32) -> f32 {
+    end.max(end - start)
+}
+
 /// The clock a face is ticked with: the voice's position when one is heard and the manager's ignore flag
 /// (`SetIgnoreVoicePosition` 0x0084D370, the byte at +0xC8 that `UpdatePlayers` 0x0084CAF0 hands each `Update`; only
 /// the `capturemovie` launch option sets it) is clear, else none and FaceFX's own clock.
@@ -246,5 +252,13 @@ mod tests {
         assert_eq!(face_weight(9.0, None), 1.0);
         assert_eq!(face_weight(6.0, Some(5.0)), 0.5);
         assert_eq!(face_weight(8.0, Some(5.0)), 0.0);
+    }
+
+    /// A face's duration is its end, plus the lead of a first key before 0.
+    #[test]
+    fn a_faces_duration_counts_a_lead_before_zero() {
+        assert_eq!(face_duration(-0.27, 4.0), 4.27);
+        assert_eq!(face_duration(0.0, 4.0), 4.0);
+        assert_eq!(face_duration(0.5, 4.0), 4.0, "a start after 0 does not shorten it");
     }
 }

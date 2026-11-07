@@ -21,6 +21,13 @@ fn eyes_from(
         .map_or(Vec3::Z * 1.75, |eyes| eyes - feet)
 }
 
+/// The level-of-detail origin a line with no cut puts the area's models at: the dialogue camera's position in the game's space, kept
+/// with the line it was placed for (`PlaceDialogueCamera` 0x0068D4B0 writes the camera's position to the area's camera object, +0x550,
+/// which `LodManager::UpdateOrigin` 0x006170B0 reads; `ShowLine` 0x0068E250 then runs the pass to the end,
+/// `do LodManager::Update(1000) while updatePending`). None while no such line is shown.
+#[derive(Resource, Default)]
+pub struct LodOrigin(pub Option<(String, u32, Vec3)>);
+
 /// The party member a line with no cut is shot past, kept undrawn: `show_active` writes every creature's visibility back from
 /// the script world, so a `Visibility` set here alone would not hold.
 #[derive(Component)]
@@ -46,6 +53,7 @@ pub(crate) fn dialogue_view(
     bones: Query<(&Name, &GlobalTransform)>,
     rig: Res<crate::camera::CameraRig>,
     mut pose: ResMut<crate::camera::CameraPose>,
+    mut origin: ResMut<LodOrigin>,
     windows: Query<&Window>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut hidden: Local<Option<Entity>>,
@@ -70,24 +78,29 @@ pub(crate) fn dialogue_view(
     );
     // No partner (none drawn): the close-up is 0.9 m along the speaker's facing (0x0068D4B0).
     let partner = partner_place(partner_id);
-    // The party goes back as a line with a cut gives it 1.0 (0x0068DE58), or as the partner changes.
+    // The partner is faded to 0 every frame of a line with no cut, before the camera is placed (`Update` 0x0068DDD0 at 0x0068E0C2),
+    // whether or not the speaker is there to be shot: a speaker missing ("Missing - tag", ShowLine) leaves the camera where it was
+    // and the partner still gone. The party goes back as a line with a cut gives it 1.0 (0x0068DE58), or as the partner changes.
+    let no_cut_line = cutscenes.playing.is_none() && dialogue.is_playing();
     if let Some(entity) = *hidden
-        && (speaking.is_none() || partner.is_none_or(|(p, _)| p != entity))
+        && (!no_cut_line || partner.is_none_or(|(p, _)| p != entity))
     {
         if let Ok(mut party) = commands.get_entity(entity) {
             party.remove::<ShotHidden>();
         }
         *hidden = None;
     }
-    let Some((speaker, (speaker_entity, at, facing))) = speaking else {
-        return;
-    };
-    if let Some((partner, _)) = partner
+    if no_cut_line
+        && let Some((partner, _)) = partner
         && *hidden != Some(partner)
     {
         commands.entity(partner).insert(ShotHidden);
         *hidden = Some(partner);
     }
+    let Some((speaker, (speaker_entity, at, facing))) = speaking else {
+        origin.0 = None;
+        return;
+    };
     let creature = world
         .0
         .get(speaker)
@@ -101,6 +114,7 @@ pub(crate) fn dialogue_view(
         partner.map(|(_, p)| p.to_array()),
     );
     let (from, look) = (Vec3::from_array(from), Vec3::from_array(look));
+    origin.0 = dialogue.current_line().map(|(file, line, ..)| (file, line, from));
     let aspect = windows
         .iter()
         .next()

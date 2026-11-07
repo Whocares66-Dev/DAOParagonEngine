@@ -77,7 +77,7 @@ impl UpdateGate {
 }
 
 #[allow(clippy::type_complexity)]
-fn gate(
+pub(crate) fn gate(
     mut commands: Commands,
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,

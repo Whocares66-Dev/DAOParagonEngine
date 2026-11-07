@@ -165,7 +165,7 @@ impl Plugin for CutscenePlugin {
                     show_subtitle,
                 )
                     .chain()
-                    .before(crate::conversation::dialogue::DialogueSystems),
+                    .before(crate::conversation::dialogue::DialogueUpdate),
             )
             .add_systems(
                 PostUpdate,
@@ -1151,7 +1151,6 @@ impl Playing {
     }
 
     /// A line's cut that does not wait on its voice (CutscenePlayUntilVoCompletes 0, the player's +0x11C).
-    #[cfg(feature = "gui")]
     pub fn runs_on_past_voice(&self) -> bool {
         self.is_line_cut() && !self.cut.play_until_vo
     }
@@ -2351,7 +2350,7 @@ fn hang(commands: &mut Commands, w: &crate::world::level::Wielded, drawn: bool) 
 /// The conversation's replies held while a line's cut holds them; a lone empty continue taken by itself once the cut is
 /// finished (`CutscenePlayer::IsFinished` 0x007CD290: ended, and for a PlayUntilVo cut with no line still speaking), when no
 /// "(Continue.)" is shown (0x0068DED1).
-fn hold_replies(
+pub(crate) fn hold_replies(
     time: Res<Time>,
     mut cutscenes: ResMut<Cutscenes>,
     mut held: ResMut<crate::conversation::dialogue::RepliesHeld>,
@@ -2565,6 +2564,8 @@ fn skip(
     mut music: MessageWriter<crate::audio::music::MusicCommand>,
     mut movies: ResMut<crate::ui::video::Movies>,
     mut hush: MessageWriter<crate::audio::Hush>,
+    mut dialogue: Option<ResMut<crate::conversation::dialogue::Dialogue>>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
 ) {
     let asked = std::mem::take(&mut cutscenes.skip);
     let (cut, dialog) = keys.read().fold((false, false), |(c, d), m| match m {
@@ -2579,6 +2580,10 @@ fn skip(
     if line && !playing.holding_replies() {
         return;
     }
+    // A line's Skip is ignored for a second after the update took a lone continue (`HandleMessage_SkipDialogMessage` 0x0068DC3A).
+    if line && dialogue.as_ref().is_some_and(|d| d.skip_locked()) {
+        return;
+    }
     let pressed = if line { dialog } else { cut };
     // While a line cut holds its replies a choice given from outside skips, as the key does.
     let given = line && input.0.take().is_some();
@@ -2588,7 +2593,12 @@ fn skip(
     if !line {
         movies.skip_cut();
     }
-    if playing.seek_marker() {
+    let sought = playing.seek_marker();
+    if line && let Some(dialogue) = dialogue.as_mut() {
+        // The conversation's cancel-fade flag is the Skip's too (0x0068DC67; kept by a seek, 0x0068DDA3 clears it otherwise).
+        dialogue.cut_skipped(talks.as_deref(), sought);
+    }
+    if sought {
         // The clock moved forward past a jump target: StopActions runs on every actor (0x007E3D30, DAOLib
         // dev/CUTSCENES.md "When Stop and Reset run"), cutting short a voice (its face with it: ActionSpeakLine::Stop
         // 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie.

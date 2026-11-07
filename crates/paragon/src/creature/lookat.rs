@@ -366,14 +366,21 @@ fn deltas(clips: &Clips, part: &Controller) -> Vec<(Entity, Quat)> {
 }
 
 /// The conversation's pair at a line with no cut: its speaker and the controlled creature, each the
-/// other's slot 1 (ShowLine 0x0068E60A-0x0068E6EB; the controlled creature is 0x0068D270's).
-fn talk_pair(dialogue: Option<&Dialogue>, world: &ScriptWorld, player: u32) -> Option<(u32, u32)> {
+/// other's slot 1 (ShowLine 0x0068E60A-0x0068E6EB). The speaker's partner is the camera's (`GetCameraPartner` 0x0068D270: the
+/// controlled creature, unless it owns the conversation, and then the hero, `paragon_core::staging::partner_is`).
+fn talk_pair(dialogue: Option<&Dialogue>, world: &ScriptWorld, controlled: u32) -> Option<(u32, u32)> {
     let dialogue = dialogue?;
     let (_, _, line, _) = dialogue.current_line()?;
     if line.cutscene {
         return None;
     }
-    Some((dialogue.speaker(world)?, player))
+    let partner = paragon_core::staging::partner_is(
+        controlled,
+        dialogue.owner().unwrap_or(paragon_core::OBJECT_INVALID),
+        world.0.hero(),
+        paragon_core::OBJECT_INVALID,
+    );
+    Some((dialogue.speaker(world)?, partner))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -394,7 +401,11 @@ pub(crate) fn look_at(
     // The creature the glances go to: the controlled one (0x005D5CA0), the hero where none is.
     let player = leader.unwrap_or_else(|| world.0.hero());
     let talking = dialogue.as_ref().is_some_and(|d| d.is_playing());
-    let pair = talk_pair(dialogue.as_deref(), &world, player);
+    let pair = talk_pair(
+        dialogue.as_deref(),
+        &world,
+        leader.unwrap_or(paragon_core::OBJECT_INVALID),
+    );
     // A cut's head tracking, by the entity that tracks: the action and where the actor it looks at has its eyes.
     let tracks: HashMap<Entity, (crate::conversation::cutscene::Headtrack, Option<Vec3>)> = cutscenes
         .as_ref()

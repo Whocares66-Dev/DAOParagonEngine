@@ -865,8 +865,6 @@ struct Movie {
     /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's whatever
     /// the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
     held: [bool; 3],
-    /// The conversation line's voice was over and the movie told.
-    line_done: bool,
     /// The book under the inventory's pages: when it was asked for, and whether it has begun.
     book: Option<f32>,
     book_begun: bool,
@@ -970,7 +968,6 @@ fn spawn_nodes(
             last_press: [None; 3],
             double: [false; 3],
             held: [false; 3],
-            line_done: false,
             book: None,
             book_begun: false,
             book_black: None,
@@ -2946,10 +2943,11 @@ fn drive(
                 .conversation
                 .as_ref()
                 .is_some_and(|c| c.voice_over);
-            if over && !movie.line_done {
+            // Each frame the voice is finished, as the exe calls it (0x0068DDD0 -> 0x0068CC60); the movie's own `m_bDoCallback`
+            // lets the first call do its work (Conversation.as's OnNPCLineFinished).
+            if over {
                 gui.invoke("Conversation", "OnNPCLineFinished", &[]);
             }
-            movie.line_done = over;
         }
         // The floaty layer's lists, given once a frame as the engine's update gives them (0x0063E5B0, floaty.rs), kept while
         // the movie cannot take them.
@@ -4882,7 +4880,6 @@ fn actions(
     ),
     mut world: ResMut<ScriptWorld>,
     mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Res<Talks>,
     tree: Res<SharedTree>,
@@ -4991,8 +4988,9 @@ fn actions(
             .strip_prefix("Conversation.SelectResponse ")
             .and_then(|n| n.trim().parse::<usize>().ok())
         {
-            // A reply by its index, or the continue (0) of a line that has none: a skip as Space is.
-            input.0 = Some(if dialogue.reply_count() == 0 { 0 } else { n + 1 });
+            // A reply by its index; the movie's continue is the first of a line that has no reply (the vector's -1), which the mode's
+            // `SelectResponseMessage` handler ignores unless the line shows "(Continue.)" (dialogue.rs `choose`).
+            input.0 = Some(n + 1);
         } else {
             // As the exe a message it has no class or receiver for comes to nothing; the log says which, once each.
             let name = crate::ui::messages::name_of(&message).to_owned();

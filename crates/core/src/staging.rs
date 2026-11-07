@@ -164,6 +164,70 @@ impl Lockout {
     }
 }
 
+/// A line's voice length (`AnimBase::GetVoiceLength` 0x00A5D4D0, which `ShowLine` 0x0068E250 reads into the line's timer): the
+/// face animation's duration (`face_duration`) while the speaker's face player is playing one, else the sound's length where
+/// its event is playing, else 0.
+pub fn voice_length(face: Option<f32>, sound: Option<f32>) -> f32 {
+    face.or(sound).unwrap_or(0.0)
+}
+
+/// Whether a voice has finished (`AnimBase::IsVoiceFinished` 0x00A5D440): its sound is not playing (or there is none) and the
+/// speaker's face player is not playing an animation (or there is no face player).
+pub fn voice_finished(sound_playing: bool, face_playing: bool) -> bool {
+    !sound_playing && !face_playing
+}
+
+/// What `GameModeDialog::Update` does each frame of a line with no cut, from the offered replies, the speaker's voice and
+/// the update's state (0x0068DDD0): a lone empty reply of a speaker that has a voice, once that has finished, is queued
+/// (`QueueReply(0)`, taken at the next update) and the skip lockout started; with other replies a finished voice has the
+/// movie told (`GUI::InvokeConversationOnNPCLineFinished` 0x0068CC60), on every such frame; a speaker with no voice does
+/// neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceEnd {
+    Nothing,
+    TakeContinue,
+    TellMovie,
+}
+
+pub fn voice_end(lone: bool, has_voice: bool, finished: bool) -> VoiceEnd {
+    match (has_voice && finished, lone) {
+        (false, _) => VoiceEnd::Nothing,
+        (true, true) => VoiceEnd::TakeContinue,
+        (true, false) => VoiceEnd::TellMovie,
+    }
+}
+
+/// The previous speaker's face reset at once when its voice is stopped, `GameModeDialog` +0x2C9 (`StopVoice`'s `cancelFade`,
+/// 0x00A5D360, which `TakeReply` 0x0068D973 and `ShowLine` 0x0068E250 pass; `CancelFadeOut` 0x0084E790 writes -1.0 to the
+/// face player's fade). Its life: zero from the constructor (0x00690E70) and at each entry (`Enter` 0x0068FE40, 0x0068FE70);
+/// set by a Skip that is not ignored (0x0068DC67); cleared again by that Skip's last path, where it sought no skip marker
+/// and took no reply (0x0068DDA3); and so left set by a Skip that sought a marker or took the empty continue, for every later
+/// stop until a Skip that does neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CancelFade(bool);
+
+impl CancelFade {
+    /// `Enter`: a new conversation.
+    pub fn enter(&mut self) {
+        self.0 = false;
+    }
+
+    /// A Skip that was not ignored (not finished, not within the lockout).
+    pub fn skip(&mut self) {
+        self.0 = true;
+    }
+
+    /// The Skip's last path: it sought no marker and took no reply.
+    pub fn skip_took_nothing(&mut self) {
+        self.0 = false;
+    }
+
+    /// Whether a voice stopped now has its face reset at once.
+    pub fn resets_face(&self) -> bool {
+        self.0
+    }
+}
+
 /// Whether a line's start sends EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86): a line with no cut whose speaker is a creature that
 /// exists (`ShowLine` 0x0068E250's no-cut branch; the cut-bound path sends it at each bind instead). Once per such line, to the
 /// module, from the speaker, delivered at once (`AIMaster::DeliverNow(speaker, module, 10, event)`).
@@ -422,5 +486,47 @@ mod tests {
             "{aim:?}"
         );
         assert!((SHOT_FOV / (16.0 / 9.0) - 22.5).abs() < 1e-4);
+    }
+
+    /// A voice's length is the face's while its face plays, else the sound's, else none; it is finished when neither plays.
+    #[test]
+    fn a_voice_is_the_faces_length_and_ends_with_the_face_and_the_sound() {
+        assert_eq!(voice_length(Some(3.2), Some(2.9)), 3.2);
+        assert_eq!(voice_length(None, Some(2.9)), 2.9);
+        assert_eq!(voice_length(None, None), 0.0);
+        assert!(voice_finished(false, false));
+        assert!(!voice_finished(true, false), "the sound still plays");
+        assert!(!voice_finished(false, true), "the face still plays");
+    }
+
+    /// The update takes a lone continue of a voiced speaker once the voice ends, tells the movie for other replies, and does
+    /// nothing for a speaker with no voice.
+    #[test]
+    fn a_voice_that_ends_takes_the_lone_continue_or_tells_the_movie() {
+        assert_eq!(voice_end(true, true, true), VoiceEnd::TakeContinue);
+        assert_eq!(voice_end(false, true, true), VoiceEnd::TellMovie);
+        assert_eq!(voice_end(true, true, false), VoiceEnd::Nothing);
+        assert_eq!(
+            voice_end(true, false, true),
+            VoiceEnd::Nothing,
+            "no voice, no auto-continue"
+        );
+        assert_eq!(voice_end(false, false, true), VoiceEnd::Nothing);
+    }
+
+    /// The skip's flag: set by a Skip, kept by one that sought a marker or took a reply, cleared by one that did neither and by
+    /// a new conversation.
+    #[test]
+    fn the_cancel_fade_flag_lives_from_a_skip_to_a_skip_that_takes_nothing() {
+        let mut flag = CancelFade::default();
+        assert!(!flag.resets_face());
+        flag.skip();
+        assert!(flag.resets_face(), "the next stop resets the face");
+        assert!(flag.resets_face(), "and the one after, until cleared");
+        flag.skip_took_nothing();
+        assert!(!flag.resets_face());
+        flag.skip();
+        flag.enter();
+        assert!(!flag.resets_face(), "a new conversation clears it");
     }
 }

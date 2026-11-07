@@ -318,6 +318,12 @@ pub struct Speak {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Hush(pub VoiceSlot);
 
+/// The face of the speaker whose voice of a slot is stopped is reset at once, not eased to rest over 2 s (`FacialAnimationPlayer::
+/// CancelFadeOut` 0x0084E790, which `AnimBase::StopVoice` 0x00A5D360 calls after `StopAnimation` when its cancelFade is set): written
+/// with the `Hush` or the `Speak` that stops the voice.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct CancelFadeOut(pub VoiceSlot);
+
 /// A voice playing, its slot's.
 #[derive(Component)]
 pub struct Speaking(pub VoiceSlot);
@@ -333,6 +339,7 @@ impl Plugin for SoundPlugin {
         app.add_device_audio::<Pcm>()
             .add_message::<Speak>()
             .add_message::<Hush>()
+            .add_message::<CancelFadeOut>()
             .add_systems(PostUpdate, (speak, hush_orphans));
     }
 }

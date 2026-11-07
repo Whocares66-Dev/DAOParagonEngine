@@ -187,6 +187,7 @@ impl Plugin for GameCameraPlugin {
                     .chain()
                     .before(TransformSystems::Propagate),
             )
+            .init_resource::<crate::conversation::line_camera::LodOrigin>()
             .add_systems(
                 Update,
                 (

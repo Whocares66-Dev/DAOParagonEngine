@@ -418,15 +418,28 @@ pub fn passed_over<L: Line>(text_empty: bool, l: &L) -> bool {
         }
 }
 
-/// The replies a line offers, from the available ones in the file's order (`OfferReplies` 0x007F1A40, `ShowResponses`
-/// 0x00690B70): those with text, the empty "continue" only where none has; the first with FastPath moved to the top, the rest
-/// in the file's order; [`MAX_REPLIES`] at most. `reply` gives each index's (has text, fast path).
-pub fn offered_replies(available: &[u32], reply: impl Fn(u32) -> (bool, bool)) -> Vec<u32> {
-    let mut offered = available.to_vec();
-    if offered.iter().any(|&i| reply(i).0) {
-        offered.retain(|&i| reply(i).0);
+/// The reply id of "no reply": what a line with nothing to offer offers instead, an empty "continue" (-1 in the exe's reply vector).
+pub const NO_REPLY: u32 = u32::MAX;
+
+/// The replies a line offers, from the available ones in the file's order (`Conversation::OfferReplies` 0x007F1A40, then
+/// `GameModeDialog::ShowResponses` 0x00690B70): every available reply with text (in an ambient conversation every one,
+/// whatever its text); where there are none, the first empty available reply alone (the "continue"), or [`NO_REPLY`] when the
+/// line has no available reply at all (the line is not passed over here: `OfferReplies` hands a passed-over line on instead,
+/// 0x007F1D71). Then the first with FastPath moved to the top, the rest in the file's order; [`MAX_REPLIES`] at most. `reply`
+/// gives each index's (has text, fast path).
+pub fn offered_replies(available: &[u32], ambient: bool, reply: impl Fn(u32) -> (bool, bool)) -> Vec<u32> {
+    let mut offered: Vec<u32> = available.iter().copied().filter(|&i| ambient || reply(i).0).collect();
+    if offered.is_empty() {
+        offered.push(
+            available
+                .iter()
+                .copied()
+                .find(|&i| !ambient && !reply(i).0)
+                .unwrap_or(NO_REPLY),
+        );
     }
-    if let Some(at) = offered.iter().position(|&i| reply(i).1) {
+    // ShowResponses' first loop stops at a -1 entry; its FastPath test is on the replies' own flag.
+    if let Some(at) = offered.iter().position(|&i| i != NO_REPLY && reply(i).1) {
         let fast = offered.remove(at);
         offered.insert(0, fast);
     }
@@ -708,7 +721,7 @@ pub fn probe_start<L: Line>(
                     .is_some_and(|r| r.is_player() && is_available(world, scripts, owner, once, *passed, i, r))
             })
             .collect();
-        let offered = offered_replies(&available, |i| {
+        let offered = offered_replies(&available, false, |i| {
             line_at(lines, i).map_or((false, false), |r| (!empty(r.text()), r.fast_path()))
         });
         if offered
@@ -725,7 +738,7 @@ pub fn probe_start<L: Line>(
             once,
             *passed,
             at,
-            offered.first().copied(),
+            offered.first().copied().filter(|&r| r != NO_REPLY),
             false,
         ) {
             Some(next) => at = next,
@@ -1206,19 +1219,44 @@ mod tests {
         assert!(!world.get(a).unwrap().active, "3: deactivated at its start");
     }
 
-    /// The replies offered: the worded ones, the empty "continue" only where none has text, the fast path first, six at most.
+    /// The replies offered: the worded ones, the first empty one alone as the "continue" where none has text (or the line's
+    /// own -1 where it has no reply), an ambient conversation's all, the fast path first, six at most.
     #[test]
     fn replies_are_offered_worded_fast_first_and_six_at_most() {
-        let info = |i: u32| (i != 0, i == 4);
+        let info = |i: u32| (i != 0 && i != 3, i == 4);
         assert_eq!(
-            offered_replies(&[0, 1, 2], info),
+            offered_replies(&[0, 1, 2], false, info),
             [1, 2],
             "empty ones go where any has text"
         );
-        assert_eq!(offered_replies(&[0], info), [0], "a lone empty reply is the continue");
-        assert_eq!(offered_replies(&[1, 2, 4], info), [4, 1, 2], "fast path to the top");
+        assert_eq!(
+            offered_replies(&[0], false, info),
+            [0],
+            "a lone empty reply is the continue"
+        );
+        assert_eq!(
+            offered_replies(&[0, 3], false, info),
+            [0],
+            "several empty replies offer the first alone (0x007F1AA0)"
+        );
+        assert_eq!(
+            offered_replies(&[], false, info),
+            [NO_REPLY],
+            "a line with no reply offers the empty continue, -1"
+        );
+        assert_eq!(
+            offered_replies(&[0, 3], true, info),
+            [0, 3],
+            "an ambient conversation keeps every reply whatever its text"
+        );
+        assert_eq!(offered_replies(&[], true, info), [NO_REPLY]);
+        assert_eq!(
+            offered_replies(&[1, 2, 4], false, info),
+            [4, 1, 2],
+            "fast path to the top"
+        );
         let many: Vec<u32> = (1..=9).collect();
-        assert_eq!(offered_replies(&many, |_| (true, false)).len(), MAX_REPLIES);
+        assert_eq!(offered_replies(&many, false, |_| (true, false)).len(), MAX_REPLIES);
     }
 
     /// A blank NPC line is passed over; a blank one with a cutscene is not; an ambient one goes on its text alone.

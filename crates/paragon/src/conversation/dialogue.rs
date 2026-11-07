@@ -141,6 +141,17 @@ impl Talks {
             .filter(|t| !t.is_empty())
     }
 
+    /// An empty response (a reply with no text, or the vector's -1): icon 0, and "(Continue.)" when `continue_text`.
+    #[cfg(feature = "gui")]
+    fn empty_reply(&self, continue_text: bool) -> (String, i32) {
+        let shown = if continue_text {
+            self.text(CONTINUE)
+        } else {
+            String::new()
+        };
+        (shown, 0)
+    }
+
     /// A reply's text and icon as `GameModeDialog::AddResponse` (0x00690810) gives them to the movie: an empty reply's
     /// icon is 0 and its text "(Continue.)" (string 181162) when `continue_text` (dialog +0x1B4), else nothing; any
     /// other's is "(<label>) " and its text when its icon is above 0 (0x00690921-0x006909E1), its own text otherwise.
@@ -148,12 +159,7 @@ impl Talks {
     fn reply(&self, line: &ConversationLine, continue_text: bool) -> (String, i32) {
         let text = self.text(line.text);
         if text.is_empty() {
-            let shown = if continue_text {
-                self.text(CONTINUE)
-            } else {
-                String::new()
-            };
-            return (shown, 0);
+            return self.empty_reply(continue_text);
         }
         match (line.icon > 0).then(|| self.icon_label(line.icon)).flatten() {
             Some(label) => (format!("({label}) {text}"), line.icon),
@@ -235,9 +241,10 @@ pub fn plain_line(tags: &[(String, String)], world: &ScriptWorld, text: &str) ->
     out
 }
 
-/// The conversation being played, if one is.
+/// The conversation being played, if one is, and the dialogue mode's cancel-fade flag (`GameModeDialog` +0x2C9, `CancelFade`), which
+/// lives with the mode, not the conversation: a stop of the voice after the conversation's last reply takes it too.
 #[derive(Resource, Default)]
-pub struct Dialogue(Option<Playing>);
+pub struct Dialogue(Option<Playing>, paragon_core::staging::CancelFade);
 
 // Read by the remote control alone (remote.rs).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
@@ -277,6 +284,31 @@ impl Dialogue {
     /// The conversation's owner (dialog +0x170, the conversation's +0x28).
     pub fn owner(&self) -> Option<u32> {
         self.0.as_ref().map(|p| p.owner)
+    }
+
+    /// Whether Skip is ignored now: within the second after the update took a lone continue (`+0x258`, 0x0068DC3A).
+    pub fn skip_locked(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| p.lockout.locked())
+    }
+
+    /// A Skip that a line's cut took (cutscene.rs, which holds the replies while the cut plays): the flag set (0x0068DC67), and
+    /// where it sought no skip marker (`sought` false) and the first reply is not the empty continue to take, cleared again
+    /// (0x0068DDA3, the Skip's last path).
+    pub fn cut_skipped(&mut self, talks: Option<&Talks>, sought: bool) {
+        self.1.skip();
+        let first_empty = self
+            .0
+            .as_ref()
+            .zip(talks)
+            .is_some_and(|(p, talks)| p.first_reply_empty(talks));
+        if !sought && !first_empty {
+            self.1.skip_took_nothing();
+        }
+    }
+
+    /// Whether a voice stopped now has its speaker's face reset at once (`StopVoice`'s cancelFade, 0x00A5D360).
+    pub fn resets_face(&self) -> bool {
+        self.1.resets_face()
     }
 
     /// Whether the line shown offers one reply alone, an empty continue (which the engine takes by
@@ -361,7 +393,7 @@ impl Dialogue {
         talks: &Talks,
         held: bool,
         cut_runs_on: bool,
-        now: f32,
+        _now: f32,
     ) -> Option<crate::ui::tree::ConversationView> {
         let playing = self.0.as_ref()?;
         let npc = line(&playing.conversation, playing.line)?;
@@ -374,12 +406,18 @@ impl Dialogue {
                 .replies
                 .iter()
                 .filter(|_| offered)
-                .filter_map(|r| line(&playing.conversation, *r))
-                .map(|l| talks.reply(l, continue_text))
+                .filter_map(|r| {
+                    if *r == rules::NO_REPLY {
+                        // The vector's -1: an empty response (`ShowResponses` 0x00690B70's second loop).
+                        Some(talks.empty_reply(continue_text))
+                    } else {
+                        line(&playing.conversation, *r).map(|l| talks.reply(l, continue_text))
+                    }
+                })
                 .collect(),
             ready: offered,
             has_voice: playing.spoken,
-            voice_over: playing.voice_until.is_some_and(|t| now >= t),
+            voice_over: playing.voice_over,
             picture: if playing.slideshow {
                 self.picture()
             } else {
@@ -392,16 +430,10 @@ impl Dialogue {
     /// Whether the line's replies are on offer, so a reply can be chosen: past the line's offer time, not held back by its
     /// cut. In the game they are not shown before, so there is nothing to choose. The post-skip lockout does not hold a reply
     /// back (`QueueReply` 0x0068D020 tests the index alone); only Skip waits it out.
-    pub fn offering(&self, held: bool, now: f32) -> bool {
+    pub fn offering(&self, held: bool, _now: f32) -> bool {
         self.0
             .as_ref()
-            .is_some_and(|p| !p.replies.is_empty() && (p.offered || now >= p.offer_at) && !held)
-    }
-
-    /// How many replies the line offers (a skip is `0` to `DialogueInput`, a reply its number from 1).
-    #[cfg(feature = "gui")]
-    pub fn reply_count(&self) -> usize {
-        self.0.as_ref().map_or(0, |p| p.replies.len())
+            .is_some_and(|p| !p.replies.is_empty() && p.offered && !held)
     }
 
     /// Who speaks, the line, and the replies offered, as shown.
@@ -451,9 +483,22 @@ pub fn let_go_requests(world: &mut World) {
     world.resource_mut::<OpenAt>().0 = None;
 }
 
-/// The conversation's systems, which the cutscenes' run before.
+/// The conversation's systems: the mode's entry and its update.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueSystems;
+
+/// The dialogue mode's entry: the request taken, `BeginConversation`'s steps (the controlled creature's `SetState(0)`, the owner's
+/// `HardStop` and standing turn) and the first line shown. `GameModeController::Update` (0x00641F90) runs `SwitchMode` (the
+/// modes' `Leave` and `Enter`) first, then `ClientAIMaster::Update` and `World_Update`, so this runs before the client pass
+/// (`UpdateGateSet`, walk, root motion) and `run_scripts`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DialogueEntry;
+
+/// The dialogue mode's update (`GameModeDialog::Update` 0x0068DDD0), the mode's slot 0x20 after `World_Update` in
+/// `GameModeController::Update` (0x00641F90): the replies taken, the voice's end, the offer timer. The cutscenes' run before it
+/// (`hold_replies` gives it the line cut's hold).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DialogueUpdate;
 
 /// A choice given from outside (the remote control): the reply's number from 1, or 0 to go on past
 /// a line with none; taken as the keys are.
@@ -477,10 +522,19 @@ struct Playing {
     voice_until: Option<f32>,
     /// The line has a voice (the movie's `Conversation.HasVO`), a line cut's before its action has started too.
     spoken: bool,
-    /// When the line's replies are offered: its timer, the voice's length less 0.3 s, run out (at
-    /// once with no voice), or the line skipped (lib-agent-2's reading of ShowLine 0x0068E250).
-    offer_at: f32,
+    /// The line's timer (`+0x2C4`), seconds left: its voice's length less 0.3 s (at once with no voice), counted down by the
+    /// update's own frame time while it is not below 0 (0x0068E1C7); the replies are offered when it falls below 0, or the line
+    /// is skipped (ShowLine 0x0068E250, `Update` 0x0068DDD0).
+    timer: f32,
     offered: bool,
+    /// A reply queued (`+0x254`, `QueueReply` 0x0068D020), taken at the start of the next update: the lone continue the update
+    /// found (0x0068DDD0); an index into the offered replies.
+    queued: Option<usize>,
+    /// Who speaks the line's voice, and whether it is finished (`AnimBase::IsVoiceFinished` 0x00A5D440: the sound and the face
+    /// both ended) with other replies than a lone continue: the movie is told each such frame (0x0068CC60). A line cut's is
+    /// the sound's.
+    voice_speaker: Option<u32>,
+    voice_over: bool,
     /// Skip is ignored for a second after the update takes a lone continue (`+0x258`, `paragon_core::staging::Lockout`).
     lockout: paragon_core::staging::Lockout,
     /// A line cut's finish asked for the lone empty reply to be taken (`Dialogue::continue_by_cut`).
@@ -533,8 +587,11 @@ impl Playing {
             voiced: None,
             voice_until: None,
             spoken: false,
-            offer_at: 0.0,
+            timer: 0.0,
             offered: false,
+            queued: None,
+            voice_speaker: None,
+            voice_over: false,
             lockout: Default::default(),
             continue_now: false,
             passed: 0,
@@ -551,9 +608,9 @@ impl Playing {
 
     /// Whether the first reply offered is the empty "continue" (`Skip` 0x0068DC10 and the update's lone-reply test, 0x0068DDD0).
     fn first_reply_empty(&self, talks: &Talks) -> bool {
-        self.replies
-            .first()
-            .is_some_and(|&r| line(&self.conversation, r).is_some_and(|r| talks.text(r.text).is_empty()))
+        self.replies.first().is_some_and(|&r| {
+            r == rules::NO_REPLY || line(&self.conversation, r).is_some_and(|r| talks.text(r.text).is_empty())
+        })
     }
 }
 
@@ -587,9 +644,9 @@ struct EntryAct {
     step: paragon_core::staging::EntryStep,
 }
 
-/// The entry's steps done, in the order they came: the controlled creature and the owner idle at once (`MovementController::
-/// HardStop` 0x00A63AF0, [`hard_stop`](crate::scripting::performer::hard_stop); the controlled creature's `SetState(0)` is taken as
-/// the same, INFERRED #169), the owner in its pause with the weight jumping (blend -1.0), then turned on its feet toward the
+/// The entry's steps done, in the order they came: the controlled creature's controller to state 0 (`MovementController::SetState(0)`
+/// 0x00A63800, whose animation controller plays its own stop, `Walker::drop_walk`), the owner idle at once (`MovementController::
+/// HardStop` 0x00A63AF0, [`hard_stop`](crate::scripting::performer::hard_stop), which also cuts the clips), the owner in its pause with the weight jumping (blend -1.0), then turned on its feet toward the
 /// partner (`SetDesiredFacing` 0x00A638B0: the standing turn, no snap, walk.rs plays it).
 fn entry_acts(
     mut commands: Commands,
@@ -618,6 +675,11 @@ fn entry_acts(
                 };
                 match act.step {
                     EntryStep::Face(way) => walker.turning = Some(f32::atan2(-way[0], way[1])),
+                    // `MovementController::SetState(0)` alone (0x006913E0, step 5): the controller idle with its target and speed
+                    // zeroed, and the animation controller told, which plays its own stop; no clip is cut (`Walker::drop_walk`).
+                    EntryStep::StopControlled => {
+                        crate::scripting::performer::state_zero(&mut performer, &mut walker);
+                    }
                     _ => crate::scripting::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker),
                 }
             }
@@ -851,21 +913,20 @@ impl Plugin for DialoguePlugin {
             .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(
                 Update,
-                (
-                    talk_key,
-                    test_talk,
-                    asked,
-                    start,
-                    restore_barks,
-                    entry_acts,
-                    choose,
-                    voice_line,
-                    show,
-                    bark_on,
-                    bark_place,
-                )
+                (talk_key, test_talk, asked, start, restore_barks, entry_acts)
                     .chain()
-                    .in_set(DialogueSystems),
+                    .in_set(DialogueSystems)
+                    .in_set(DialogueEntry)
+                    .before(crate::creature::update_gate::UpdateGateSet),
+            )
+            .add_systems(
+                Update,
+                (choose, voice_line, show, bark_on, bark_place)
+                    .chain()
+                    .in_set(DialogueSystems)
+                    .in_set(DialogueUpdate)
+                    .after(DialogueEntry)
+                    .after(crate::scripting::run_scripts),
             );
     }
 }
@@ -1073,7 +1134,7 @@ fn arrive_through(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: 
             return true;
         }
         run.passed += 1;
-        let reply = playing.replies.first().copied();
+        let reply = playing.replies.first().copied().filter(|&r| r != rules::NO_REPLY);
         let next = advance(run, &playing.conversation, &mut playing.once, npc, reply, false);
         match next {
             Some(n) => npc = n,
@@ -1173,9 +1234,9 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: &mut 
         .copied()
         .filter(|&i| line(&playing.conversation, i).is_some_and(|r| r.player && run.available(&playing.once, i, r)))
         .collect();
-    // As the engine offers them (`paragon_core::conversation::offered_replies`): those with text, the empty "continue"
-    // only where none has, FastPath's first, six at most.
-    playing.replies = rules::offered_replies(&available, |i| {
+    // As the engine offers them (`paragon_core::conversation::offered_replies`): those with text, else the first empty one alone
+    // or the -1 "continue" of a line with no reply, FastPath's first, six at most.
+    playing.replies = rules::offered_replies(&available, playing.ambient, |i| {
         line(&playing.conversation, i).map_or((false, false), |r| (!run.talks.text(r.text).is_empty(), r.fast_path))
     });
     true
@@ -1379,6 +1440,7 @@ fn start(
                 }
             } else {
                 info!("conversation {file} with {}", s.tag);
+                dialogue.1.enter();
                 dialogue.0 = Some(playing);
                 continue;
             }
@@ -1741,6 +1803,11 @@ fn choose(
     mut speak: MessageWriter<Speak>,
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     barks: Query<(Entity, &Bark)>,
+    // (one parameter: a system takes sixteen at most)
+    (faces, cutscenes): (
+        Query<(&ScriptObject, &crate::creature::face::FacePlay)>,
+        Option<Res<crate::conversation::cutscene::Cutscenes>>,
+    ),
     mut tags: Local<Vec<(String, String)>>,
 ) {
     // This frame's keys, read whatever happens below: a message left unread would be taken a frame late.
@@ -1752,9 +1819,11 @@ fn choose(
             _ => {}
         }
     }
+    let dialogue = &mut *dialogue;
     let Some(playing) = dialogue.0.as_mut() else { return };
+    let dt = time.delta_secs();
     // The post-skip lockout runs down with the frame (0x0068DE0C).
-    playing.lockout.tick(time.delta_secs());
+    playing.lockout.tick(dt);
     // A line's cut holding its replies: nothing is chosen until it lets them go (its skip is the cut's, cutscene.rs).
     if held.0 {
         return;
@@ -1774,70 +1843,103 @@ fn choose(
     };
     let now = time.elapsed_secs();
     let given = input.0.take();
-    // For a second after the update took a lone continue, Skip is ignored (0x0068DC3A); a reply chosen is not.
-    let skip = !playing.lockout.locked() && (skipped || given == Some(0));
-    // The replies come at the line's timer, or at once when it is skipped (the voice playing on
-    // until the next line starts).
-    if !playing.offered && (now >= playing.offer_at || skip) {
-        playing.offered = true;
-    }
-    // A voiced line's lone empty "continue" is taken by itself once its voice (and its face, not
-    // played yet) has ended, or at once when skipped; a line with no reply goes on as its voice
-    // ends. A line without voice waits for the player.
-    let voice_done = playing.voice_until.is_some_and(|t| now >= t);
     let first_empty = playing.first_reply_empty(&talks);
-    let lone = paragon_core::staging::lone_reply(playing.replies.len(), first_empty);
-    let by_itself = lone && voice_done;
-    // A line cut that has finished, with a lone empty reply (GameModeDialog::Update 0x0068DED1): taken by itself, whatever
-    // the lockout, which it then starts (+0x258 = 1.0, 0x0068DF4A).
-    let by_cut = std::mem::take(&mut playing.continue_now);
-    let by_itself = by_itself || by_cut;
-    // Skip takes a first reply that is empty by itself (0x0068DD20), with no lockout of its own.
-    let chosen = if playing.offered {
-        response
-            .or_else(|| given.filter(|g| *g > 0).map(|g| g - 1))
-            .or_else(|| {
-                (skip && paragon_core::staging::skip_takes_reply(playing.replies.len(), first_empty)).then_some(0)
-            })
-    } else {
-        None
+    // The update begins by taking the reply the last one queued (`Update` 0x0068DDD0, 0x0068DDF7: `TakeReply`).
+    let mut take = playing.queued.take();
+    // `SkipDialogMessage` (0x0068DC10): ignored for a second after the update took a lone continue (0x0068DC3A). Otherwise it
+    // sets the cancel-fade flag (0x0068DC67), offers the replies now (0x0068DD00), and takes a first reply that is empty
+    // (`TakeReply(0)`, 0x0068DD20); with none to take it clears the flag again (0x0068DDA3).
+    let skip = !playing.lockout.locked() && (skipped || given == Some(0));
+    if skip {
+        dialogue.1.skip();
+        playing.offered = true;
+        if !playing.replies.is_empty() && first_empty {
+            take = take.or(Some(0));
+        } else {
+            dialogue.1.skip_took_nothing();
+        }
     }
-    .or_else(|| by_itself.then_some(0));
-    if by_itself {
+    // `SelectResponseMessage` (0x0068D050): a reply chosen by key or by the movie is queued (`QueueReply` 0x0068D020) unless the
+    // lockout runs, or it is empty and the line shows no "(Continue.)" (+0x1B4); that one is taken by Skip or by itself.
+    let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
+    if let Some(index) = selected.filter(|_| playing.offered) {
+        let cut_runs_on = cutscenes
+            .as_ref()
+            .and_then(|c| c.playing.as_ref())
+            .is_some_and(|p| p.runs_on_past_voice());
+        let continue_text = line(&playing.conversation, playing.line).is_some_and(|l| l.no_vo_in_game) && !cut_runs_on;
+        let texts: Vec<Option<bool>> = playing
+            .replies
+            .iter()
+            .map(|&r| {
+                (r != rules::NO_REPLY)
+                    .then(|| line(&playing.conversation, r).is_some_and(|r| !talks.text(r.text).is_empty()))
+            })
+            .collect();
+        let lockout = if playing.lockout.locked() { 1.0 } else { 0.0 };
+        if rules::select_response(false, lockout, continue_text, &texts, index) && index < playing.replies.len() {
+            if take.is_none() {
+                take = Some(index);
+            } else {
+                playing.queued = Some(index);
+            }
+        }
+    }
+    // What the update does of a voice that has ended, a line with no cut (0x0068DDD0): the lone continue of a speaker that has a
+    // voice is queued, with the lockout started; with other replies the movie is told, each such frame. The offered replies are
+    // those of the last offer (the vector, 0x0068DE0C's test), so before the offer there is none.
+    let line_cut = line(&playing.conversation, playing.line).is_some_and(|l| l.cutscene && !l.skip);
+    if line_cut {
+        playing.voice_over = playing.voice_until.is_some_and(|t| now >= t);
+    } else {
+        let face_playing = playing
+            .voice_speaker
+            .is_some_and(|s| faces.iter().any(|(o, p)| o.0 == s && p.plays_conversation_voice()));
+        let sound_playing = playing.voice_until.is_some_and(|t| now < t);
+        let finished = paragon_core::staging::voice_finished(sound_playing, face_playing);
+        let lone = playing.offered && paragon_core::staging::lone_reply(playing.replies.len(), first_empty);
+        match paragon_core::staging::voice_end(lone, playing.spoken, finished) {
+            paragon_core::staging::VoiceEnd::TakeContinue => {
+                playing.queued.get_or_insert(0);
+                playing.lockout.start();
+                playing.voice_over = false;
+            }
+            paragon_core::staging::VoiceEnd::TellMovie => playing.voice_over = true,
+            paragon_core::staging::VoiceEnd::Nothing => playing.voice_over = false,
+        }
+    }
+    // A line cut that has finished, with a lone empty reply (GameModeDialog::Update 0x0068DED1): taken at once, whatever the
+    // lockout, which it then starts (+0x258 = 1.0, 0x0068DF4A).
+    if std::mem::take(&mut playing.continue_now) {
+        take = take.or(Some(0));
         playing.lockout.start();
     }
-    let next = if playing.replies.is_empty() {
-        if !skip && !voice_done {
-            return;
+    // The timer's tail (0x0068E1C7): while it is not below 0 it runs down by the frame; below 0 the replies are offered.
+    if !playing.offered && playing.timer >= 0.0 {
+        playing.timer -= dt;
+        if playing.timer < 0.0 {
+            playing.offered = true;
         }
-        // An NPC line with no replies goes on to its first NPC child that holds, else ends (Advance(-1), 0x007F1910).
-        advance(
-            &mut run,
-            &playing.conversation,
-            &mut playing.once,
-            playing.line,
-            None,
-            false,
-        )
-    } else {
-        let Some(reply) = chosen.and_then(|i| playing.replies.get(i).copied()) else {
-            return;
-        };
-        // TakeReply (0x0068DB86): a reply with text goes to the journal (AddPlayerConversationLine 0x006F26B0).
-        if let Some(r) = line(&playing.conversation, reply)
-            && !run.talks.text(r.text).is_empty()
-        {
-            run.world.0.journal.add_player_line(r.text);
-        }
-        advance(
-            &mut run,
-            &playing.conversation,
-            &mut playing.once,
-            playing.line,
-            Some(reply),
-            false,
-        )
+    }
+    let Some(reply) = take.and_then(|i| playing.replies.get(i).copied()) else {
+        return;
     };
+    // The reply as `TakeReply` has it (0x0068D8F0): -1 is the line's own continue, which is logged and goes on (`Advance(-1)`).
+    let reply = (reply != rules::NO_REPLY).then_some(reply);
+    // A reply with text goes to the journal (AddPlayerConversationLine 0x006F26B0).
+    if let Some(r) = reply.and_then(|r| line(&playing.conversation, r))
+        && !run.talks.text(r.text).is_empty()
+    {
+        run.world.0.journal.add_player_line(r.text);
+    }
+    let next = advance(
+        &mut run,
+        &playing.conversation,
+        &mut playing.once,
+        playing.line,
+        reply,
+        false,
+    );
     let mut ended = HashSet::new();
     let mut clearer = BarkClearer {
         commands: &mut commands,
@@ -1891,15 +1993,23 @@ fn voice_line(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     voices: Res<Voices>,
+    faces: crate::creature::face::FaceLookup,
     mut dialogue: ResMut<Dialogue>,
     mut speak: MessageWriter<Speak>,
     mut hush: MessageWriter<Hush>,
+    mut cancel: MessageWriter<crate::audio::CancelFadeOut>,
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     mut was_playing: Local<bool>,
     mut revert: Local<Option<u32>>,
 ) {
+    // The previous voice's stop (`AnimBase::StopVoice` 0x00A5D360, which `TakeReply` and `ShowLine` call) resets its face at
+    // once where the skip's flag is set (`CancelFadeOut` 0x0084E790), else the face eases to rest.
+    let reset = dialogue.resets_face();
     let Some(playing) = dialogue.0.as_mut() else {
         if std::mem::take(&mut *was_playing) {
+            if reset {
+                cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
+            }
             hush.write(Hush(VoiceSlot::Conversation));
         }
         // The conversation's last reply taken (inferred: that its end goes through the reply taken, 0x0068D8F0).
@@ -1946,24 +2056,43 @@ fn voice_line(
     // line's cut never plays (DAOLib dev/PLOTS.md, "A line's cut"). Until then the last line's stops.
     let by_cut = line(&playing.conversation, playing.line).is_some_and(|l| l.cutscene && !l.skip);
     playing.spoken = voice.is_some();
+    let speaker = line(&playing.conversation, playing.line).map(|l| speaker_of(&world, playing.owner, l));
+    playing.voice_speaker = speaker;
+    // The speaker's face player starts the voice when its face's time passes 0 (`FacialAnimationPlayer::Update` 0x00850FB0,
+    // `FxActorInstance::Tick` 0x00A0BAF0), the lead of its first key later; a head with no face, or a line with no `.fxe`,
+    // starts it at once (`PlayVoice` 0x00A5DA60's tail). The line's length is the face's duration while the face plays, else
+    // the sound's (`GetVoiceLength` 0x00A5D4D0), read by `ShowLine` into the timer.
+    let timing = voice
+        .as_ref()
+        .filter(|_| !by_cut)
+        .zip(speaker)
+        .and_then(|(v, s)| faces.timing(s, &v.name));
+    let lead = timing.map_or(0.0, |t| t.lead);
     playing.voice_until = if by_cut {
         None
     } else {
-        voice.as_ref().map(|v| now + v.seconds)
+        voice.as_ref().map(|v| now + lead + v.seconds)
     };
+    playing.voice_over = false;
     // The line's timer (ShowLine 0x0068E250): the voice's length, or 1.0 (0x00C01814) for a NoVOIngame line, less 0.3
     // (0x00C01810), none below 0: 0.7 s for a NoVOIngame line, none for a line with no voice file.
     let no_vo = line(&playing.conversation, playing.line).is_some_and(|l| l.no_vo_in_game);
-    playing.offer_at = now + paragon_core::staging::line_timer(voice.as_ref().map(|v| v.seconds), no_vo);
+    let length = voice
+        .as_ref()
+        .map(|v| paragon_core::staging::voice_length(timing.map(|t| t.duration), Some(v.seconds)));
+    playing.timer = paragon_core::staging::line_timer(length, no_vo);
     playing.offered = voice.is_none() && !no_vo;
+    if reset {
+        cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
+    }
     match voice.filter(|_| !by_cut) {
         Some(clip) => {
-            info!("voice {} ({:.1} s)", clip.name, clip.seconds);
+            info!("voice {} ({:.1} s, heard after {lead:.2} s)", clip.name, clip.seconds);
             speak.write(Speak {
-                after: 0.0,
+                after: lead,
                 slot: VoiceSlot::Conversation,
                 clip,
-                speaker: line(&playing.conversation, playing.line).map(|l| speaker_of(&world, playing.owner, l)),
+                speaker,
             });
         }
         None => {
@@ -2743,5 +2872,143 @@ mod tests {
         assert!(playing.ambient);
         assert!(!run.world.0.frozen.contains(&hero), "the player is off the list");
         assert!(mock.log.is_empty(), "the ambient line's action waits for its request");
+    }
+
+    /// #1 (`OfferReplies` 0x007F1A40, `ShowResponses` 0x00690B70): an NPC line with no reply child offers the empty "continue"
+    /// (-1), which the mode's update then takes by itself when its voice ends; a line with a worded reply offers that alone.
+    #[test]
+    fn a_line_with_no_reply_offers_the_empty_continue() {
+        let mut world = ScriptWorld(paragon_core::World::default());
+        let talks = Talks::default();
+        let mut mock = Mock::default();
+        let c = Conversation {
+            lines: vec![
+                Some(ConversationLine::default()),
+                Some(ConversationLine {
+                    children: vec![2],
+                    ..Default::default()
+                }),
+                Some(ConversationLine {
+                    player: true,
+                    text: u32::MAX,
+                    ..Default::default()
+                }),
+            ],
+            starts: vec![0],
+            ..Default::default()
+        };
+        let mut playing = playing_of(c, 9, world.0.hero());
+        let mut cleared = Cleared::default();
+        let mut run = Runner {
+            world: &mut world,
+            scripts: &mut mock,
+            talks: &talks,
+            owner: 9,
+            passed: 0,
+        };
+        assert!(show_line(&mut run, &mut playing, 0, &mut cleared));
+        assert_eq!(playing.replies, [rules::NO_REPLY], "no reply child: the -1 continue");
+        assert!(playing.first_reply_empty(&talks));
+        assert!(paragon_core::staging::lone_reply(playing.replies.len(), true));
+        // A line whose only reply has no text offers that reply, the empty "continue" the file wrote.
+        assert!(show_line(&mut run, &mut playing, 1, &mut cleared));
+        assert_eq!(playing.replies, [2]);
+        assert!(playing.first_reply_empty(&talks), "its text is empty");
+    }
+
+    /// #6 (`BeginConversation` 0x006913E0): the controlled creature's entry step is `MovementController::SetState(0)`, which leaves the
+    /// stop clip to the animation controller; the owner's is a `HardStop` (0x00A63AF0), which lets every clip go.
+    #[test]
+    fn the_controlled_creature_is_set_to_state_zero_and_the_owner_hard_stopped() {
+        use crate::movement::transition::Motion;
+        use crate::scripting::performer::{Performer, PlayRowNow};
+        use crate::world::level::Walker;
+        use paragon_core::staging::EntryStep;
+        let mut app = App::new();
+        app.add_message::<EntryAct>()
+            .add_message::<PlayRowNow>()
+            .add_systems(Update, entry_acts);
+        let running = || Walker {
+            motion: Motion::Moving,
+            speed: 1.0,
+            stop_row: 4,
+            running: true,
+            ..Default::default()
+        };
+        let creature = |app: &mut App, id: u32| {
+            app.world_mut()
+                .spawn((
+                    ScriptObject(id),
+                    Performer::new(bevy::animation::graph::AnimationNodeIndex::new(0), Default::default()),
+                    running(),
+                ))
+                .id()
+        };
+        let (controlled, owner) = (creature(&mut app, 7), creature(&mut app, 8));
+        app.world_mut().write_message(EntryAct {
+            object: 7,
+            step: EntryStep::StopControlled,
+        });
+        app.world_mut().write_message(EntryAct {
+            object: 8,
+            step: EntryStep::HardStop,
+        });
+        app.update();
+        let walker = |app: &App, e: Entity| {
+            let w = app.world().get::<Walker>(e).unwrap();
+            (w.motion, w.speed, w.stop_row)
+        };
+        assert_eq!(
+            walker(&app, controlled),
+            (Motion::Idle, 0.0, 4),
+            "state 0, its stop clip left"
+        );
+        assert_eq!(
+            walker(&app, owner),
+            (Motion::Idle, 0.0, 0),
+            "a hard stop lets the clips go"
+        );
+    }
+
+    /// `GameModeController::Update` (0x00641F90) switches modes, then runs the client pass and `World_Update`, then the mode's update:
+    /// the dialogue's entry is ordered before the client pass (`UpdateGateSet`) and `run_scripts`, its update after `run_scripts`,
+    /// the cutscenes' before its update, and the whole is a schedule with no cycle.
+    #[test]
+    fn the_dialogue_entry_precedes_the_creature_step_and_its_update_follows_it() {
+        use bevy::ecs::schedule::Schedules;
+        use bevy::ecs::system::System as _;
+        use std::any::TypeId;
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::time::TimePlugin,
+            crate::creature::update_gate::UpdateGatePlugin,
+            crate::movement::walk::WalkPlugin,
+            DialoguePlugin,
+            crate::conversation::cutscene::CutscenePlugin,
+            crate::creature::root_motion::RootMotionPlugin,
+        ))
+        // (`ScriptPlugin` holds more systems than this concerns; `run_scripts` is the one the edges name.)
+        .add_systems(Update, crate::scripting::run_scripts);
+        let mut schedules = app.world_mut().remove_resource::<Schedules>().unwrap();
+        let schedule = schedules.get_mut(Update).unwrap();
+        if let Err(e) = schedule.initialize(app.world_mut()) {
+            panic!(
+                "the Update schedule must build with no cycle: {}",
+                e.to_string(schedule.graph(), app.world())
+            );
+        }
+        let order: Vec<TypeId> = schedule
+            .systems()
+            .expect("initialized")
+            .map(|(_, system)| system.system_type())
+            .collect();
+        fn id_of<M, F: IntoSystem<(), (), M>>(f: F) -> TypeId {
+            IntoSystem::into_system(f).system_type()
+        }
+        let at = |id: TypeId| order.iter().position(|t| *t == id).expect("registered");
+        assert!(at(id_of(start)) < at(id_of(crate::creature::update_gate::gate)));
+        assert!(at(id_of(entry_acts)) < at(id_of(crate::scripting::run_scripts)));
+        assert!(at(id_of(crate::scripting::run_scripts)) < at(id_of(choose)));
+        assert!(at(id_of(crate::conversation::cutscene::hold_replies)) < at(id_of(choose)));
     }
 }
