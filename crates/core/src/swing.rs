@@ -125,11 +125,13 @@ impl CombatAnimTable {
         found.iter().map(|r| r.animation).collect()
     }
 
-    /// The animations of the rows a swing's hit or miss can play (results 1 and 3), in the table's order: the clips a
-    /// creature is given for its swings.
+    /// The animations of the rows a swing can play (a merged result of 1, 3 or 9, `crate::merge_attack_results`: a hit, a
+    /// miss, a backstab), in the table's order: the clips a creature is given for its swings. A deathblow's row (4) is never
+    /// a swing's: GetSwingResults fails on it.
     pub fn swing_animations(&self) -> Vec<i32> {
         let mut out = Vec::new();
-        for r in self.rows.iter().filter(|r| matches!(r.result, 1 | 3)) {
+        // `CCCreature::GetSwingResults` 0x006A40D0: the results it hands the pick, 1, 3 and 9 (0x006A4137-0x006A416C).
+        for r in self.rows.iter().filter(|r| matches!(r.result, 1 | 3 | 9)) {
             if !out.contains(&r.animation) {
                 out.push(r.animation);
             }
@@ -148,31 +150,57 @@ pub struct AttackState {
     /// The approach is over and the turn to face (sub-action 39) has begun: the arrival is not asked again, as the exe's
     /// sub-actions are separate (0x007A6150 queues them in a row).
     pub turning: bool,
+    /// `AttackPrepare` (`CommandStep`'s attack, 0x007A6150) has run: when the draw it put in front ends (sub-action 48, the
+    /// standing draw, `SetWeaponState(1, overlay 0)` 0x007A4F90), the turn and the swing waiting for it; `now` where nothing
+    /// was drawn.
+    pub prepared: Option<f32>,
     pub swing: Option<SwingState>,
 }
 
-/// A swing clip's events as the swing uses them: every AttackImpact (event 1) with the hand it is for, in time order, and
-/// the first AttackImpactReaction (event 2).
+/// A shot's arrow once it has left the bow: its own object (`CProjectile`, whose arrival 0x007E87C0 raises the impact), not
+/// the command's. The command ends with Fire and its Withdraw (`0x007A4DD0`'s steps) and the arrow flies on, its blow kept
+/// with it: a command cleared or ended meanwhile neither stops it nor loses its impact (DAOLib dev/COMBAT.md, "An arrow's
+/// flight").
+pub struct ArrowAway {
+    pub target: u32,
+    /// The records the arrow strikes with, taken at its launch.
+    pub swing: crate::Swing,
+    pub impact: Impact,
+    pub shot: Shot,
+}
+
+/// A swing clip's events as the swing uses them: every AttackImpact (event 1) and every AttackImpactReaction (event 2), each
+/// with the hand it is for ("Left" in its text: the off hand's, `OnAttackImpactReactionEvent` 0x006AB040 as `0x006A6230`), in
+/// time order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SwingEvents {
     /// Seconds into the clip and the hand (0 main, 1 off) of each event 1. A clip may carry several: the rage demon's
     /// atk_v3 has a "|Left" one at 0.53 s and a plain one at 1.17 s.
     pub impacts: Vec<(f32, usize)>,
-    pub react: Option<f32>,
+    pub reacts: Vec<(f32, usize)>,
 }
 
 impl SwingEvents {
     /// The events of a clip as (id, seconds, text).
     pub fn of<'a>(events: impl IntoIterator<Item = (u32, f64, &'a str)> + Clone) -> SwingEvents {
-        let mut impacts: Vec<(f32, usize)> = events
-            .clone()
-            .into_iter()
-            .filter(|e| e.0 == 1)
-            .map(|e| (e.1 as f32, crate::impact_hand(e.2)))
-            .collect();
-        impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let react = events.into_iter().find(|e| e.0 == 2).map(|e| e.1 as f32);
-        SwingEvents { impacts, react }
+        let of = |id: u32| {
+            let mut out: Vec<(f32, usize)> = events
+                .clone()
+                .into_iter()
+                .filter(|e| e.0 == id)
+                .map(|e| (e.1 as f32, crate::impact_hand(e.2)))
+                .collect();
+            out.sort_by(|a, b| a.0.total_cmp(&b.0));
+            out
+        };
+        // `CCCreature::OnAnimationEvent` 0x006C0BF0 dispatches on the event id less one (0x006C0C29 `ADD EAX, -0x1`) through the
+        // byte table at 0x006C0DB0 (00 01 02 ...): its entry 0 is the impact (0x006C0C45, `OnAnimEventAttackImpact` 0x006A6230), its
+        // entry 1 the reaction (0x006C0C52, `OnAttackImpactReactionEvent` 0x006AB040).
+        let id_of_entry = |entry: u32| entry + 1;
+        SwingEvents {
+            impacts: of(id_of_entry(0)),
+            reacts: of(id_of_entry(1)),
+        }
     }
 }
 
@@ -202,9 +230,8 @@ pub struct SwingState {
     pub swing: crate::Swing,
     /// A melee swing (the evade's gate: not a shot).
     pub melee: bool,
-    /// The clip's AttackImpactReaction (event 2): when the target reacts to a miss, and whether it has.
-    pub react_at: Option<f32>,
-    pub reacted: bool,
+    /// The clip's AttackImpactReactions (event 2), each for its hand: when the target may evade that hand's miss.
+    pub reacts: Vec<Impact>,
     /// The blows of the swing, each at its clip event (a shot's one arrow: every hand).
     pub impacts: Vec<Impact>,
     pub until: f32,
@@ -233,8 +260,8 @@ impl SwingState {
         for step in &mut self.steps {
             step.0 += lost;
         }
-        if let Some(at) = self.react_at.as_mut() {
-            *at += lost;
+        for react in self.reacts.iter_mut().filter(|r| !r.done) {
+            react.at += lost;
         }
         let arrow_away = self.shot.as_ref().is_some_and(|s| s.launched);
         if let Some(shot) = self.shot.as_mut().filter(|s| !s.launched) {
@@ -497,7 +524,11 @@ mod tests {
         assert_eq!(t.animations_for(2, 1), [139, 140, 102], "only the off hand landed");
         assert_eq!(t.animations_for(0, 9), [2006], "a backstab");
         assert!(t.animations_for(3, 16).is_empty(), "a result the key cannot hold");
-        assert_eq!(t.swing_animations(), [107, 106, 138, 139, 140, 102, 105, 182, 191, 192]);
+        // A backstab's row is among a creature's swings; a deathblow's never is.
+        assert_eq!(
+            t.swing_animations(),
+            [107, 106, 138, 139, 140, 102, 105, 182, 191, 192, 2006]
+        );
     }
 
     use super::*;
@@ -554,10 +585,10 @@ mod tests {
     }
 
     #[test]
-    fn impacts_come_in_time_order_and_react_is_the_first_event_2() {
-        let e = SwingEvents::of([(1, 1.2, ""), (2, 0.8, ""), (2, 0.87, ""), (1, 0.5, "|Left")]);
+    fn impacts_and_reactions_come_in_time_order_each_with_its_hand() {
+        let e = SwingEvents::of([(1, 1.2, ""), (2, 0.87, "|Left"), (2, 0.8, ""), (1, 0.5, "|Left")]);
         assert_eq!(e.impacts, [(0.5, 1), (1.2, 0)]);
-        assert_eq!(e.react, Some(0.8));
+        assert_eq!(e.reacts, [(0.8, 0), (0.87, 1)]);
     }
 
     /// A creature with only a main-hand record strikes at a plain impact and not at a "|Left" one.
@@ -589,8 +620,11 @@ mod tests {
         let mut s = SwingState {
             swing: crate::Swing::default(),
             melee: true,
-            react_at: Some(0.5),
-            reacted: false,
+            reacts: vec![Impact {
+                at: 0.5,
+                hand: Some(0),
+                done: false,
+            }],
             impacts: vec![Impact {
                 at: 1.0,
                 hand: Some(0),
@@ -603,7 +637,7 @@ mod tests {
             away: 3.0,
         };
         s.wait_for_scene(4.5);
-        assert_eq!((s.impacts[0].at, s.react_at, s.steps[0].0), (2.5, Some(2.0), 3.0));
+        assert_eq!((s.impacts[0].at, s.reacts[0].at, s.steps[0].0), (2.5, 2.0, 3.0));
         assert_eq!(s.until, 2.0);
         // Asked again with no more time out, nothing moves.
         s.wait_for_scene(4.5);

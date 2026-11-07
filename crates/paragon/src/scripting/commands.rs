@@ -169,6 +169,7 @@ pub(crate) fn show_active(
 /// begun when there is one and nothing under way or finished.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn carry_out(
+    mut commands: Commands,
     time: Res<Time>,
     mut grid: Option<ResMut<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
@@ -176,6 +177,7 @@ pub(crate) fn carry_out(
     mut cache: ResMut<ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut creatures: Query<(
+        Entity,
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
@@ -184,6 +186,7 @@ pub(crate) fn carry_out(
         &mut crate::world::level::Walker,
         Option<&mut crate::creature::root_motion::RootMotion>,
         Option<&crate::creature::update_gate::UpdateGate>,
+        Option<&crate::world::level::ClipTree>,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
     ground: Option<Res<crate::movement::ground::Ground>>,
@@ -197,7 +200,30 @@ pub(crate) fn carry_out(
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
-    for (object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion, gate) in &mut creatures {
+    let mut motions = Vec::new();
+    for (_, object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion, gate, _) in
+        &mut creatures
+    {
+        // A shot's arrows away fly on as their own objects (`CProjectile`, 0x007E9170), the shooter's state whatever it is:
+        // dead, held or between commands.
+        if !performer.arrows_away.is_empty() && !world.0.world_held() {
+            Attacking {
+                ground: ground.as_deref(),
+                now,
+                ms: 0.0,
+                grid: grid.as_deref_mut(),
+                world: &mut world,
+                install: &install.0,
+                cache: &mut cache,
+                talks: talks.as_deref(),
+                trace: &mut trace_lines,
+                log: trace,
+                shots: &mut shots,
+                arrows: &mut arrows,
+                motions: &mut motions,
+            }
+            .fly_arrows(object.0, &mut performer);
+        }
         // sf-creatures: the dead do nothing (their death is `die`'s).
         if world.0.creature_dead(object.0) {
             continue;
@@ -270,6 +296,7 @@ pub(crate) fn carry_out(
                 log: trace,
                 shots: &mut shots,
                 arrows: &mut arrows,
+                motions: &mut motions,
             };
             let mut body = Body {
                 performer: &mut performer,
@@ -981,17 +1008,21 @@ pub(crate) fn carry_out(
         }
         // S5: an attack, begun here and carried out each frame by `Attacking::carry_out`.
         if command.kind == ATTACK {
-            // Still sheathed when the swing starts, it draws (sub-action 50: lib-agent-2), at once. The draw
-            // (sub-action 48, row 100 out of combat state) calls 0x006A7F30(1) through CCCreature::Play: its combat trees.
-            if carry_out::draw_for_attack(&mut world.0, object.0) {
-                performer.stance_wanted = true;
-            }
+            // The draw is the attack's own: the approach's overlay on the move, else AttackPrepare's standing draw before the
+            // turn (`Attacking::carry_out`, 0x007A4F90).
             let target = command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID);
+            // `Commands::AttackStart` (0x00742FD0): a target id naming no object adds no sub-action, and the command, with
+            // none to run, ends with success at its next step; a dead one fails in its approach (-7).
+            if world.0.get(target).is_none() {
+                world.0.complete(object.0, SUCCESSFUL);
+                continue;
+            }
             performer.attack = Some(AttackState {
                 command: command.id,
                 target,
                 approach: Approach::new(now, approach_timeout(&command)),
                 turning: false,
+                prepared: None,
                 swing: None,
             });
             let mut attack = Attacking {
@@ -1007,6 +1038,7 @@ pub(crate) fn carry_out(
                 log: trace,
                 shots: &mut shots,
                 arrows: &mut arrows,
+                motions: &mut motions,
             };
             let mut body = Body {
                 performer: &mut performer,
@@ -1619,6 +1651,49 @@ pub(crate) fn carry_out(
         match carry_out::wait_end(&command, now) {
             Some(until) => performer.until = Some(until),
             None => world.0.complete(object.0, FAILED),
+        }
+    }
+    // The root motions the attacks asked for: a swing's lunge, a side turn attack's placement.
+    for ask in motions {
+        let object = ask.object();
+        let Some((entity, _, performer, _, _, at, walker, _, _, tree)) =
+            creatures.iter().find(|(_, o, ..)| o.0 == object)
+        else {
+            continue;
+        };
+        match ask {
+            super::attack::MotionAsk::Lunge { to, rate, .. } => {
+                commands
+                    .entity(entity)
+                    .insert(crate::creature::root_motion::RootMotion::lunge(
+                        at.translation,
+                        walker.facing,
+                        to,
+                        paragon_core::LUNGE_MS,
+                        rate,
+                    ));
+            }
+            super::attack::MotionAsk::Placed {
+                row,
+                seconds,
+                placement,
+                ..
+            } => {
+                if let Some(tree) = tree {
+                    super::performer::effects::start_motion(
+                        &mut commands,
+                        entity,
+                        &install.0,
+                        tree,
+                        performer,
+                        row,
+                        seconds,
+                        at.translation,
+                        walker.facing,
+                        Some(placement),
+                    );
+                }
+            }
         }
     }
     projectile_sounds.write_batch(shots);

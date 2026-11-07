@@ -404,6 +404,19 @@ pub fn melee_ring_spot(
     claim: bool,
     fits: &dyn Fn([f32; 2]) -> bool,
 ) -> Option<[f32; 2]> {
+    melee_ring_place(f, attacker, target, claim, fits).map(|p| [p[0], p[1]])
+}
+
+/// [`melee_ring_spot`] with the place's height: `MeleeRing::StandPoint` (0x007CBA90) answers the ring's centre (its +0..+0xC,
+/// the centre's z included) plus the place's direction (`PlaceDirection` 0x007CB6B0, in the ground's plane) times the radius,
+/// so the place stands at the centre's height.
+pub fn melee_ring_place(
+    f: &mut Functions<'_>,
+    attacker: u32,
+    target: u32,
+    claim: bool,
+    fits: &dyn Fn([f32; 2]) -> bool,
+) -> Option<[f32; 3]> {
     let from = f.world.get(attacker)?.position;
     let geoms = ring_geoms(f, target);
     if geoms.is_empty() {
@@ -434,7 +447,8 @@ pub fn melee_ring_spot(
             if claim {
                 f.world.melee.by_target.insert(target, rings);
             }
-            return Some(point);
+            let [_, _, z] = geoms[i].centre;
+            return Some([point[0], point[1], z]);
         }
     }
     None

@@ -154,6 +154,9 @@ pub struct Performer {
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     pub(super) evade_for: Option<u32>,
+    /// Its shots' arrows that have left the bow and fly on their own (`paragon_core::swing::ArrowAway`), whatever its commands
+    /// do meanwhile.
+    pub(super) arrows_away: Vec<paragon_core::swing::ArrowAway>,
     /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the stand-in for
     /// a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
@@ -508,7 +511,8 @@ pub(super) fn additive_animations(
 /// idle (no command) and the attacker's own queue is empty (its count includes the command under way, so an attacker mid-attack
 /// never finds it so: inferred); or its own attack command is in its Swing sub-action (1: `0x0073C7B0`), aimed at this attacker, with a
 /// melee weapon, and both its hands' results still 0 or 3 (no result yet, or a miss). Never while it walks up (sub-actions 4, 50, 39),
-/// turns or uses an ability. The attacker's melee reach (`0x006A3DC0`) is implied by a melee swing having reached its event 2.
+/// turns or uses an ability. The event's own hand's record must be a miss (the "Left" event the off hand's: a dual wielder's hit
+/// and miss can be evaded on the miss), and the attacker must have the target in striking reach (`0x006A3DC0`, measured now).
 /// The target must face the attacker within 30 degrees. Then Evade v1 (181) or v2 (176) by the parity of rand(): the engine adds a
 /// PlayAnimation command in front with override 2 (`0x0073D150`: flags 1, 0, 2 call `ClearAllCommands(1, 0)` first), so the target's
 /// whole queue is cleared (its own swing cancelled, -2) and the evade is its one command.
@@ -548,6 +552,11 @@ pub(super) fn evade(
                 continue;
             }
             if !paragon_core::performing::evade_faces([o.position[0], o.position[1]], from.to_array(), walker.facing) {
+                continue;
+            }
+            // The attacker's striking reach to its record's target (`InStrikingReach` 0x006A3DC0, tested by
+            // `PlayMissEvadeReaction` 0x006AAE20 beside the facing): a target that has stepped back does not evade.
+            if !paragon_core::in_striking_reach(&paragon_core::Functions::new(&mut world.0), attacker, target) {
                 continue;
             }
             let random = performer.random();
@@ -1249,6 +1258,7 @@ impl Performer {
             drawing: None,
             deferred: None,
             evade_for: None,
+            arrows_away: Vec::new(),
             wield: 1,
             pose: None,
             blow: None,
@@ -1320,20 +1330,21 @@ impl Performer {
     }
 
     /// The row of a swing's clip (`CombatAnimTable::PickAnimation` 0x00A3B0D0, the picker 0x00A3AFE0, lib-agent-2 anim2-hits): of the
-    /// table's rows for the swing's result (3 for a miss, else 1) and the hands that landed (`mask`: 1 the main hand's, 2 the off
-    /// hand's, 3 both, and for every creature that does not dual wield, which takes the rows of either hand: [`CombatAnimTable::animations_for`]), at random, never the one
-    /// it last swung for the same key (with more than two, nor the one before it). The pool is the table's, whatever clips the
+    /// table's rows for the swing's merged result (`paragon_core::swing_key`: 1 a hit, 3 a miss, 9 a backstab, or the forced
+    /// result) and the hands that landed (`mask`: 1 the main hand's, 2 the off hand's, 3 both, and for every creature that does
+    /// not dual wield, which takes the rows of either hand: [`CombatAnimTable::animations_for`]), at random, never the one it
+    /// last swung for the same key (with more than two, nor the one before it). The pool is the table's, whatever clips the
     /// creature has: a row it has no clip for plays Attack v1 (`0x006A41A0`'s fallback to row 107, DAOLib dev/ANIMATION.md), as an
-    /// empty pool does.
-    pub(super) fn pick_swing(&mut self, table: &CombatAnimTable, missed: bool, mask: u8) -> i32 {
-        let pool = table.animations_for(u32::from(mask), if missed { 3 } else { 1 });
+    /// empty pool does (a dual wielder's mask of 0 finds no row).
+    pub(super) fn pick_swing(&mut self, table: &CombatAnimTable, result: i32, mask: u8) -> i32 {
+        let pool = u32::try_from(result).map_or_else(|_| Vec::new(), |r| table.animations_for(u32::from(mask), r));
         if pool.len() <= 1 {
             return pool.first().copied().unwrap_or(ATTACK_SWING);
         }
         let rng = &mut self.rng;
         pool[self
             .swing_pick
-            .pick(pool.len(), missed, mask, || paragon_core::performing::xorshift(rng))]
+            .pick(pool.len(), result, mask, || paragon_core::performing::xorshift(rng))]
     }
 
     /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill

@@ -96,6 +96,10 @@ pub struct CreatureData {
     /// clears it at an attack's end: it stays through it, so an enemy between two swings still has its target (the AI's
     /// "being attacked by a melee attack" condition reads it).
     pub attack_target: Option<u32>,
+    /// Its root motion's no-clip byte (+0x6A, `IsRootMotionLunging` 0x006A3CB0): set by a swing's lunge
+    /// (`StartRootMotionLunge` 0x006A3C50, `crate::combat::attack::swing_lunge`), cleared by every command's end (`EndShared`,
+    /// the animation's +0xE8..+0xEA). The host eases the place (creature/root_motion.rs).
+    pub lunging: bool,
     /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
     /// object's queue at +0x158 (end_shared.rs).
     pub loaded: crate::end_shared::LoadedShots,

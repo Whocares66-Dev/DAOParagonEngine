@@ -88,7 +88,9 @@ pub use combat::attack::{
     ranged_range, ranged_run, ranged_spaces, reach, script_placement, sight_cut, swing_timing, turn_disabled,
 };
 pub use combat::attack::{
-    PENDING_TURN_BLEND, PENDING_TURN_LEFT, PENDING_TURN_RIGHT, PendingTurn, attack_pending_turn, turn_goal,
+    LUNGE_MS, NO_SHOOTER, PENDING_TURN_BLEND, PENDING_TURN_LEFT, PENDING_TURN_RIGHT, PLAY_REFUSED, PendingTurn,
+    attack_pending_turn, forced_result, merge_attack_results, movement_disabled, swing_key, swing_lunge, swing_results,
+    turn_attack_wanted, turn_goal,
 };
 pub use combat::decay::{CorpseDecay, Decays, decay_corpses};
 pub use combat::melee_ring::{

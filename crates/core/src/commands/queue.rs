@@ -549,6 +549,8 @@ impl World {
         }
         if let Some(o) = self.get_mut(object) {
             o.creature.attack.end_command();
+            // The root motion's ease and no-clip bytes (+0xE8..+0xEA) cleared: a swing's lunge is over.
+            o.creature.lunging = false;
         }
         crate::combat::ability::reset_cast_record(self, object);
         // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued destroyed by the host.

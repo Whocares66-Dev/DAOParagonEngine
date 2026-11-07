@@ -307,18 +307,18 @@ pub fn xorshift(state: &mut u32) -> u32 {
 
 /// The last swing a creature picked, which the next pick of the same key does not repeat.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct SwingPick(Option<(bool, u8, usize)>);
+pub struct SwingPick(Option<(i32, u8, usize)>);
 
 impl SwingPick {
     /// The index of a swing's clip among `n` rows that fit the hands that landed (the engine's picker, 0x00A3AFE0, lib-agent-2
-    /// anim2-hits): at random, never the one it last swung for the same key (`missed`, `mask`) (with more than two, nor the one
-    /// before it). With one row or none, 0 and nothing kept.
-    pub fn pick(&mut self, n: usize, missed: bool, mask: u8, mut random: impl FnMut() -> u32) -> usize {
+    /// anim2-hits): at random, never the one it last swung for the same key (the merged `result` and the `mask`, the packed
+    /// key's two fields) (with more than two, nor the one before it). With one row or none, 0 and nothing kept.
+    pub fn pick(&mut self, n: usize, result: i32, mask: u8, mut random: impl FnMut() -> u32) -> usize {
         if n <= 1 {
             return 0;
         }
         let index = match self.0 {
-            Some((m, k, last)) if m == missed && k == mask => {
+            Some((r, k, last)) if r == result && k == mask => {
                 if n == 2 {
                     (last + 1) % 2
                 } else {
@@ -327,7 +327,7 @@ impl SwingPick {
             }
             _ => random() as usize % n,
         };
-        self.0 = Some((missed, mask, index));
+        self.0 = Some((result, mask, index));
         index
     }
 }

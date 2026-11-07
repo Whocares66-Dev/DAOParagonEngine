@@ -5,16 +5,17 @@
 //! ATTACK_IMPACT per hand (`paragon_core::attack_impact`), and the command ends with
 //! COMMAND_SUCCESSFUL, after which the AI queues the next. A ranged weapon's attacker (Type 5 or 6, a
 //! bow or a staff) approaches into its band and shoots (sub-action 15); a melee one walks to its place on
-//! the target's melee ring (melee_ring.rs; the places' layout is read, DAOLib dev/TURN_BASED.md:201-247). Stand-ins, each
-//! marked below: the turn to face is at
-//! once (the engine turns to within a degree); the swing is anim_combat's Attack v1 or Miss v1 (the
-//! engine's pick by the results, 0x0069F530, is not read); and the impact comes at a fixed
-//! fraction of the swing where the clip's file cannot be read (the engine's is the clip's animation event 1).
+//! the target's melee ring (melee_ring.rs; the places' layout is read, DAOLib dev/TURN_BASED.md:201-247). The weapons are drawn
+//! as part of the attack (on the move, else standing before the turn), the turn is the movement controller's, the swing's
+//! clip is table 104's pick by the merged result (0x0069F530) and its lunge closes on the ring place; a large creature with
+//! turn attacks strikes to the side. A shot's arrow flies as its own object once loosed. A swing whose clip file cannot be
+//! opened has no event 1 to land at, so its impact comes at `IMPACT_AT` of the swing (swing.rs; the engine's is the clip's
+//! animation event 1, which every shipped swing clip has).
 
 use super::approach::{Cx, Ranged, Walk, is_creature, ranged_goal, walk};
 use super::install_data::InstallData;
 use super::move_update::reach_asked;
-use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND};
+use super::performer::{BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::ClipSet;
 use crate::movement::transition::{TURN_ANGLE, turn_between};
@@ -40,10 +41,16 @@ pub fn combat_anims(install: &daolib_sys::Index) -> &'static CombatAnimTable {
     TABLE.get_or_init(|| CombatAnimTable::load(&super::install_data::InstallData::new(install, None)))
 }
 
-/// The rows a creature is given clips for, for its swings: those the table's hit and miss rows play.
+/// The rows a creature is given clips for, for its swings: those the table's hit, miss and backstab rows play, and the side
+/// turn attacks'.
 pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
     static ROWS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
-    ROWS.get_or_init(|| combat_anims(install).swing_animations())
+    ROWS.get_or_init(|| {
+        // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their own events.
+        let mut rows = combat_anims(install).swing_animations();
+        rows.extend([paragon_core::PENDING_TURN_RIGHT, paragon_core::PENDING_TURN_LEFT]);
+        rows
+    })
 }
 
 /// A swing clip's events: when the blow lands (1 AttackImpact) and when its target reacts (2
@@ -152,6 +159,27 @@ pub(super) fn aim_wait_failure(
     })
 }
 
+/// A root motion an attack asks for, put on the creature once the frame's commands are done (commands.rs).
+pub(super) enum MotionAsk {
+    /// A swing's lunge to the attacker's ring place (`paragon_core::swing_lunge`), its root motion at the swing clip's rate.
+    Lunge { object: u32, to: Vec3, rate: f32 },
+    /// A clip played with an animation placement (`ApplyAnimationPlacement` 0x007A3370): the side turn attack's yaw.
+    Placed {
+        object: u32,
+        row: i32,
+        seconds: f32,
+        placement: paragon_core::sync::Placement,
+    },
+}
+
+impl MotionAsk {
+    pub(super) fn object(&self) -> u32 {
+        match self {
+            Self::Lunge { object, .. } | Self::Placed { object, .. } => *object,
+        }
+    }
+}
+
 /// What an attack needs of the frame besides the attacker's own components.
 pub(super) struct Attacking<'a> {
     pub(super) ground: Option<&'a crate::movement::ground::Ground>,
@@ -169,6 +197,8 @@ pub(super) struct Attacking<'a> {
     pub(super) shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
     /// The arrows of the frame, for their drawing (arrows.rs).
     pub(super) arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
+    /// The root motions asked for this frame ([`MotionAsk`]).
+    pub(super) motions: &'a mut Vec<MotionAsk>,
 }
 
 impl Attacking<'_> {
@@ -192,8 +222,8 @@ impl Attacking<'_> {
         // 0x006A2AD0: humanoid, main hand Type 5 or 6) plays row 1, the pause, through its slot 44 at speed 1.0 with the
         // blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip, before the shared end. Inferred: a melee
         // attacker's pause comes from its animation tree and is `stand`'s stand-in here; the handler's skip when its
-        // field +0x50 is 1 is not modelled (its meaning unread). ClearRootMotionFlags (0x006A3CD0) has no per-command
-        // flags in creature/root_motion.rs to clear.
+        // field +0x50 is 1 is not modelled (its meaning unread). The root motion's flags (a lunge's) are cleared by the
+        // shared end (movement/command_end.rs).
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::ranged_range(f, object)
         })
@@ -270,7 +300,7 @@ impl Attacking<'_> {
                 return;
             }
         }
-        // The swing: its impact (stand-in: at a fixed fraction of it), then its end.
+        // The swing: its impacts at the clip's events, then its end.
         if let Some(s) = state.swing.as_mut() {
             // The clip's events are the animation's: it does not advance while the creature is out of the scene (the band
             // pass's show distance), so they wait for its return, while the command's own time goes on.
@@ -286,13 +316,14 @@ impl Attacking<'_> {
                     }
                 }
             }
-            if !s.reacted
-                && let Some(at) = s.react_at
-                && now >= at
-            {
-                s.reacted = true;
-                if s.swing.missed() {
-                    body.performer.evade_for = Some(target);
+            // Each AttackImpactReaction (event 2) reaches `PlayMissEvadeReaction` (0x006AAE20) with its own hand's record
+            // (`OnAttackImpactReactionEvent` 0x006AB040: "Left" in the text, the off hand's): that record a miss, its target
+            // may evade (the target's side of the gate is `evade`'s).
+            for r in s.reacts.iter_mut().filter(|r| !r.done && now >= r.at) {
+                r.done = true;
+                let hand = s.swing.hands[r.hand.unwrap_or(0)];
+                if hand.result == paragon_core::RESULT_MISS {
+                    body.performer.evade_for = Some(hand.target);
                 }
             }
             // Made at the shot's ProjectileLoad and held at the hand until it leaves (0x007E6F70; HideLaunch, the
@@ -326,9 +357,10 @@ impl Attacking<'_> {
                     phase: crate::render::arrows::ArrowPhase::Held,
                 });
             }
-            if let Some(shot) = s.shot.as_mut()
-                && !shot.launched
-                && now >= shot.launch_at
+            if s.shot
+                .as_ref()
+                .is_some_and(|shot| !shot.launched && now >= shot.launch_at)
+                && let Some(mut shot) = s.shot.take()
             {
                 shot.launched = true;
                 shot.last = now;
@@ -343,6 +375,11 @@ impl Attacking<'_> {
                         o.position[2] + ARROW_LAUNCH_HEIGHT,
                     ]))
                 });
+                let mut impact = s.impacts.pop().unwrap_or(Impact {
+                    at: now,
+                    hand: None,
+                    done: false,
+                });
                 // A miss (result 3 alone) is retargeted at the release (0x007E822A -> 0x007E76D0): a fixed point past the target.
                 if s.swing.hands[0].result == paragon_core::RESULT_MISS
                     && let (Some(arrow), Some(aim)) = (shot.arrow, arrow_aim_of(&self.world.0, target))
@@ -351,9 +388,7 @@ impl Attacking<'_> {
                     let unit = self.world.0.random_below(32768) as f32 / 32767.0;
                     shot.miss = Some(paragon_core::miss_destination(arrow.at, aim, angle, unit));
                     // The impact comes when the arrow stops, not at the planned time.
-                    for i in s.impacts.iter_mut() {
-                        i.at = f32::INFINITY;
-                    }
+                    impact.at = f32::INFINITY;
                 }
                 // Projectile Fire spends a real arrow and makes ammunition where the slot is empty.
                 with_functions(self.world, self.install, self.cache, self.talks, |f| {
@@ -377,117 +412,17 @@ impl Attacking<'_> {
                         },
                     });
                 }
-            }
-            // The arrow's steps (0x007E9170, DAOLib dev/COMBAT.md:152): each frame it re-reads its aim, moves toward it at the
-            // flight's speed and sweeps the step (0x007E8C10, `paragon_core::Flying::update`); a stop makes the swing's hits BLOCKED
-            // and the impact comes at once, at the hit point. At the planned impact an arrow not yet there finishes its path.
-            if let Some(shot) = s.shot.as_mut()
-                && shot.launched
-                && !shot.arrived
-                && shot.stuck.is_none()
-                && let Some(mut arrow) = shot.arrow
-                && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(&self.world.0, target))
-            {
-                let due = shot.miss.is_none() && s.impacts.first().is_some_and(|i| now >= i.at);
-                let dt = (now - shot.last).max(0.0);
-                shot.last = now;
-                let ground = self.ground;
-                let mut ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
-                let world = &mut *self.world;
-                let mut roll = || world.0.random_below(100) as u32;
-                // With a miss's target id -1 the original target is not excluded from the sweep (0x007E8CF9).
-                let ignored = if shot.miss.is_some() {
-                    paragon_core::OBJECT_INVALID
-                } else {
-                    target
-                };
-                let before = Vec3::from_array(arrow.at);
-                let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
-                    Some(flight) => arrow.update(flight, dt, aim, shot.skip, object, ignored, &mut roll, &mut ray),
-                    // At the planned impact (or with no row read) the arrow finishes its path in one step.
-                    None => arrow.finish(
-                        aim,
-                        Some(shot.skip),
-                        shot.flight.map_or(0.0, |f| f.length),
-                        object,
-                        ignored,
-                        &mut roll,
-                        &mut ray,
-                    ),
-                };
-                shot.arrow = Some(arrow);
-                shot.arrived = arrived || due;
-                // Its drawing: turned along its flight (0x007E9170), the step's way, or toward its aim before it moves.
-                let at = Vec3::from_array(arrow.at);
-                let heading = (at - before)
-                    .try_normalize()
-                    .or_else(|| (Vec3::from_array(aim) - at).try_normalize())
-                    .unwrap_or(Vec3::Y);
-                let phase = if stop.is_some() || shot.arrived {
-                    // At the arrival (0x007E90B0) it sticks into the object it ends on when there is one (0x007E79D0): a
-                    // creature hit (the attack's target), or an object a stop struck, kept where it stopped (its result 5,
-                    // or a miss's 3). A wall leaves no object (the stop's id unwritten, a float's bits: no object); a
-                    // miss's flight has none (its target -1).
-                    let (target, kept) = match stop {
-                        Some(stop) => (stop.object, true),
-                        None if shot.miss.is_some() => (None, true),
-                        None => (Some(target), false),
-                    };
-                    crate::render::arrows::ArrowPhase::Arrived {
-                        at,
-                        heading,
-                        target,
-                        kept,
-                        hook: shot.hook.unwrap_or(1),
-                    }
-                } else {
-                    crate::render::arrows::ArrowPhase::Flying { at, heading }
-                };
-                self.arrows.push(crate::render::arrows::ArrowSeen {
-                    shooter: object,
-                    key: shot.key,
-                    row: shot.row,
-                    phase,
+                // From here the arrow is its own object, flown by `fly_arrows` whatever becomes of the command.
+                body.performer.arrows_away.push(paragon_core::swing::ArrowAway {
+                    target,
+                    swing: s.swing.clone(),
+                    impact,
+                    shot,
                 });
-                if shot.miss.is_some() {
-                    // The command goes on while the arrow flies; one past 1000 m is removed with no impact (0x007E9630).
-                    s.until = s.until.max(now + 0.1);
-                    if arrived && stop.is_none() {
-                        for i in s.impacts.iter_mut() {
-                            i.done = true;
-                        }
-                    }
-                }
-                if let Some(stop) = stop {
-                    shot.stuck = Some(stop);
-                    // A wall's surface sounds at the static hit, before the arrival (0x007E8CCE calls 0x007E67F0).
-                    if let Some(surface) = stop.surface {
-                        self.shots.push(crate::audio::creature_sound::ProjectileSound {
-                            shooter: object,
-                            target,
-                            row: shot.row,
-                            phase: crate::audio::creature_sound::ProjectilePhase::Wall {
-                                at: Vec3::from_array(stop.point),
-                                surface,
-                            },
-                        });
-                    }
-                    // A miss stays a miss (only a non-3 becomes 5); a wall behind it is struck all the same.
-                    if shot.miss.is_none() {
-                        paragon_core::block_arrow(&mut s.swing);
-                    }
-                    for i in s.impacts.iter_mut().filter(|i| !i.done) {
-                        i.at = i.at.min(now);
-                    }
-                    let line = format!(
-                        "{now:.2} s: object {object}'s arrow is stopped at {:?} (sits at {:?}) by {:?}, {:.1} m flown",
-                        stop.point, stop.stuck, stop.object, arrow.flown
-                    );
-                    self.say(line);
-                }
             }
+            // A melee swing's blows (a shot's is its arrow's).
             for i in 0..s.impacts.len() {
-                if s.impacts[i].done || now < s.impacts[i].at {
+                if s.shot.is_some() || s.impacts[i].done || now < s.impacts[i].at {
                     continue;
                 }
                 s.impacts[i].done = true;
@@ -495,24 +430,7 @@ impl Attacking<'_> {
                 let blow = s.impacts[i]
                     .hand
                     .map_or_else(|| s.swing.clone(), |h| s.swing.of_hand(h));
-                if let Some(shot) = s.shot.as_ref() {
-                    // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past, a block stops short).
-                    let hit = blow.hands.first().is_some_and(|h| !matches!(h.result, 0 | 3 | 5 | 8));
-                    self.shots.push(crate::audio::creature_sound::ProjectileSound {
-                        shooter: object,
-                        target,
-                        row: shot.row,
-                        phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit },
-                    });
-                }
-                paragon_core::attack_impact(&mut self.world.0, object, target, &blow);
-                // The weapons' on-hit events of the landed blows (item_props.rs).
-                let data = InstallData::new(self.install, self.talks);
-                let mut functions = paragon_core::Functions::new(&mut self.world.0);
-                functions.data = Some(&data);
-                paragon_core::landed_blow(&mut functions, object, target, &blow, s.shot.is_some());
-                let results: Vec<i32> = blow.hands.iter().map(|h| h.result).collect();
-                self.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
+                self.strike(object, target, &blow, false);
             }
             if now >= s.until {
                 self.end(object, SUCCESSFUL, body);
@@ -540,8 +458,13 @@ impl Attacking<'_> {
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::ranged_range(f, object)
         });
-        let (arrived, goal) = if state.turning {
-            (true, there.truncate())
+        // The approach's first run (flag 0 clear) that does not answer 1 at once draws on the move: `SetWeaponState(creature,
+        // int 2 = 1, overlay 1)` (0x007A4F90; ApproachMelee at 0x007AA76E after `InMeleeReach` failed at 0x007AA74D `JZ`,
+        // ApproachRanged after its band-and-sight test, before `CheckModalAbilities` and the goal), whatever the move update
+        // then finds.
+        let first_run = !state.approach.begun && !state.turning && state.prepared.is_none();
+        let (arrived, goal, draws) = if state.turning || state.prepared.is_some() {
+            (true, there.truncate(), false)
         } else if let Some(range) = ranged {
             // Within the stop distance, and with a line of sight (0x0067C750): the shot's ray, eye to eye, over the
             // level's collision. In the band without one the stop distance is cut by 1 m an update and the walk goes
@@ -584,9 +507,12 @@ impl Attacking<'_> {
                 )
                 .to_array()
             });
+            // The first run's immediate answer 1 (0x007AA47B) leaves no band chosen.
+            let draws = first_run && state.approach.band.is_some();
             (
                 arrived,
                 state.approach.band_goal().map_or(there.truncate(), Vec2::from_array),
+                draws,
             )
         } else {
             let Some(place) = melee_place(
@@ -601,14 +527,33 @@ impl Attacking<'_> {
                 self.end(object, NO_SPACE, body);
                 return;
             };
+            // A later run of `ApproachMelee` (flag 0 set: `GetFlag(0)`, 0x007AA684 `JNZ 0x007aa86d`) fails -8 for a creature
+            // whose effects forbid its movement (0x007AA870 `CALL GetEffectsFlags`, 0x007AA875 `TEST AL, 0x1`, 0x007AA877 `JZ`,
+            // 0x007AA879 `MOV EAX, 0xfffffff8`), after the ring's place is asked (0x007AA64E); `ApproachRanged` has no such test.
+            if state.approach.begun
+                && with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                    paragon_core::movement_disabled(f, object)
+                })
+            {
+                self.end(object, paragon_core::TURN_DISABLED, body);
+                return;
+            }
             // Slot 33 (InMeleeReach) is asked at the first run, and on later runs only of a target that is no creature
             // (0x007AA893); a creature's approach ends by the band of its place alone (`on_place`).
-            let arrived = paragon_core::on_place(here.truncate().to_array(), place.to_array())
-                || (reach_asked(self.world, state.approach.begun, target)
-                    && with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                        paragon_core::in_melee_reach(f, object, target, place.to_array())
-                    }));
-            (arrived, place)
+            let in_reach = reach_asked(self.world, state.approach.begun, target)
+                && with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                    paragon_core::in_melee_reach(f, object, target, place.to_array())
+                });
+            let arrived = in_reach || paragon_core::on_place(here.truncate().to_array(), place.to_array());
+            (arrived, place, first_run && !in_reach)
+        };
+        if draws {
+            // `SetWeaponState(creature, 1, overlay 1)` (0x007A4F90, `set_weapon_state`): weapons not drawn are drawn over the
+            // legs (row 108 at a 3.0 blend), or with no such clip the combat trees taken at once; drawn, its guards.
+            super::performer::set_weapon_state(&mut self.world.0, body.performer, body.player, object, 1, now);
+        }
+        let Some(state) = body.performer.attack.as_mut() else {
+            return;
         };
         if !arrived {
             // The approach's walk (approach.rs): a melee approach runs on a long path (flag 1 set), a ranged one only in combat
@@ -654,7 +599,10 @@ impl Attacking<'_> {
                 self.say(format!("{now:.2} s: object {object} approach blocked: {blocked:?}"));
             }
             match walk {
-                Walk::Ended(status) => self.end(object, status, body),
+                Walk::Ended(status) => {
+                    self.end(object, status, body);
+                    return;
+                }
                 Walk::Going(Some(started)) => {
                     if started.fresh {
                         self.say(format!(
@@ -687,8 +635,35 @@ impl Attacking<'_> {
         // In reach: stop (`StopMovement`, so the controller leaves state 1 and the turn below can begin from idle), turn to
         // face the target, and let the scripts resolve the blow.
         body.walker.stop(true);
+        // `CSSubActionHandler::AttackPrepare` (the attack's `CommandStep`, 0x007A6150, read 2026-11-06), once: the target gone or
+        // dead fails -7 (tested above), then `SetWeaponState(attacker, 1, overlay 0)` (0x007A4F90): weapons not drawn get the
+        // standing draw (sub-action 48 put in front, `DrawOrSheathe` 0x007A26E0, done at once where the overlay's draw is under
+        // way: `stance_already`), which the turn and the swing wait for.
+        if body.performer.attack.as_ref().is_some_and(|a| a.prepared.is_none()) {
+            let until = self.prepare(object, body);
+            if let Some(a) = body.performer.attack.as_mut() {
+                a.prepared = Some(until);
+            }
+        }
+        let Some(state) = body.performer.attack.as_mut() else {
+            return;
+        };
+        if state.prepared.is_some_and(|until| now < until) {
+            return;
+        }
+        // The side turn attack (`AttackPrepare` at 0x007A62C4): a melee attacker with `HasTurnAttacks` and its target 45 to 135
+        // degrees off its facing attacks with sub-action 13 alone: no turn to face, no swing.
+        if ranged.is_none()
+            && !state.turning
+            && with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_core::turn_attack_wanted(f, object, target)
+            })
+        {
+            self.turn_attack(object, target, body);
+            return;
+        }
         // The turn's goal (TurnToObject, sub-action 39, 0x007A69E0, `turn_goal`): the target's position for a ranged weapon,
-        // else its strike point as seen from the attacker.
+        // else its strike point as seen from the attacker. `AttackPrepare` adds it before the shot's step as before the swing.
         let Some(goal) = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::turn_goal(f, object, target)
         }) else {
@@ -698,47 +673,39 @@ impl Attacking<'_> {
         let way = Vec3::from_array(goal).truncate() - here.truncate();
         if way.length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
-            if ranged.is_some() {
-                // A shot's turn is its own steps' (unread): at once (stand-in, INFERRED).
-                body.walker.facing = desired;
-            } else {
-                // The turn (sub-action 39, `CSSubActionHandler::TurnToward` 0x007A51F0): from a facing within a degree of the
-                // target's way at the first run it does nothing; else each run gives the movement controller its desired
-                // facing (`SetDesiredFacing`, state 4, movement/walk.rs: over 30 degrees its turn clip, 59 or 61, at 120
-                // degrees a second, 240 with the combat flag, else the fast turn), the same turn an ability's is
-                // (abilities.rs), and the command waits while the angle is over a degree. A creature whose effects' flags have
-                // bit 2 fails -8 (0x007A5260). INFERRED: the sub-action's own step of the controller's update (the exe's copy)
-                // is the controller's turn here.
-                let wait = turn_between(body.walker.facing, desired).abs().to_degrees() > TURN_ANGLE;
-                if wait || state.turning {
-                    if wait
-                        && with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                            paragon_core::turn_disabled(f, object)
-                        })
-                    {
-                        self.end(object, paragon_core::TURN_DISABLED, body);
-                        return;
-                    }
-                    state.turning = true;
-                    if wait && body.walker.turning.is_none() {
-                        body.walker.turning = Some(desired);
-                    }
-                }
-                // The script world's facing is the drawn one's (walk.rs draws the walker's when the creature stands).
-                if let Some(o) = self.world.0.get_mut(object) {
-                    o.facing = body.walker.facing.to_degrees();
-                }
-                if wait {
+            // The turn (sub-action 39, `CSSubActionHandler::TurnToward` 0x007A51F0): from a facing within a degree of the
+            // target's way at the first run it does nothing; else each run gives the movement controller its desired
+            // facing (`SetDesiredFacing`, state 4, movement/walk.rs: over 30 degrees its turn clip, 59 or 61, at 120
+            // degrees a second, 240 with the combat flag, else the fast turn), the same turn an ability's is
+            // (abilities.rs), and the command waits while the angle is over a degree. A creature whose effects' flags have
+            // bit 2 fails -8 (0x007A5260). `TurnToward` also runs one `MovementController::Update` itself on a copy of the
+            // controller's inputs and sets the orientation from it (0x007A51F0, when the creature's byte +0xAA4 is clear);
+            // here the walker's own update of the frame is the turn's only step: an open difference on #169, kept from master.
+            let wait = turn_between(body.walker.facing, desired).abs().to_degrees() > TURN_ANGLE;
+            if wait || state.turning {
+                if wait
+                    && with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                        paragon_core::turn_disabled(f, object)
+                    })
+                {
+                    self.end(object, paragon_core::TURN_DISABLED, body);
                     return;
                 }
+                state.turning = true;
+                if wait && body.walker.turning.is_none() {
+                    body.walker.turning = Some(desired);
+                }
             }
-            if ranged.is_some()
-                && let Some(o) = self.world.0.get_mut(object)
-            {
+            // The script world's facing is the drawn one's (walk.rs draws the walker's when the creature stands).
+            if let Some(o) = self.world.0.get_mut(object) {
                 o.facing = body.walker.facing.to_degrees();
             }
+            if wait {
+                return;
+            }
         }
-        // The pending step (`CSSubActionHandler::CommandStep` 0x007A1E40): COMMAND_PENDING asked of the scripts.
+        // The pending step (`CSSubActionHandler::CommandStep` 0x007A1E40): COMMAND_PENDING asked of the scripts, or the
+        // command's forced result taken.
         let resolved = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::attack_pending(f, object, target, ranged.is_some())
         });
@@ -764,11 +731,144 @@ impl Attacking<'_> {
             self.shoot(object, target, swing, body);
             return;
         }
-        // The swing's clip (stand-in: Attack v1, or Miss v1 when every hand misses) and length:
-        // the scripts' SetAttackDuration for a humanoid (taken as armed: weapons are not equipped
-        // yet), else the clip's own less a fifth, else a default.
-        // Which hands landed, for a dual wielder (0x006A40D0): bit 0 the main hand, bit 1 the off hand's.
-        let landed = |h: usize| matches!(swing.hands[h].result, 1 | 2 | 3 | 9);
+        self.swing(object, target, swing, body);
+    }
+
+    /// `AttackPrepare`'s draw (`SetWeaponState(attacker, 1, overlay 0)` 0x007A4F90): when the standing draw it put in front ends
+    /// (`play_stance`'s step, sub-action 48), now where none was needed. Drawn already (`WeaponsDrawn` equal to the draw), the
+    /// guards are `set_weapon_state`'s: nothing where the movement controller's combat flag (`CCCreature` +0xB29, +0xF9 of the
+    /// controller at +0xA30, written by `MovementController::SetCombatSpeed` 0x00A631D0 from `SetCombatTrees` 0x006A7F30:
+    /// `stance_wanted`) already is drawn, nothing where the creature has a weapon set (`CCCombatData` +0x1C, not
+    /// `s_weaponSetNone`), else the combat trees (`SetCombatTrees(1)`). The overlay argument only chooses the not-drawn branch.
+    fn prepare(&mut self, object: u32, body: &mut Body<'_>) -> f32 {
+        let now = self.now;
+        let (drawn, fighting) = self.world.0.get(object).map_or((true, false), |o| {
+            (
+                paragon_core::weapons_drawn(o),
+                o.state.get("combat_state").copied().unwrap_or(0) == 1,
+            )
+        });
+        if drawn {
+            super::performer::set_weapon_state(&mut self.world.0, body.performer, body.player, object, 1, now);
+            return now;
+        }
+        let overlay = body.performer.upper.and(body.performer.drawing.map(|d| d.1));
+        if paragon_core::performing::stance_already(true, drawn, overlay) {
+            return now;
+        }
+        let step = super::performer::play_stance(
+            &mut self.world.0,
+            body.performer,
+            body.player,
+            body.transitions,
+            object,
+            true,
+            fighting,
+            now,
+        );
+        self.say(format!(
+            "{now:.2} s: object {object} draws before its swing ({step:?} s)"
+        ));
+        step.map_or(now, |seconds| now + seconds)
+    }
+
+    /// `CSSubActionHandler::AttackPendingTurn` (sub-action 13, 0x007A3440, `paragon_core::attack_pending_turn`): COMMAND_PENDING,
+    /// then the side clip (179 right, 180 left) played as sub-action 37 with its flag 2 and the yaw it turns to (float 2), the
+    /// placement's share 0.25 (float 1, which `PlayAnimation` hands `ApplyAnimationPlacement`): the clip's root motion eases the
+    /// facing there (`ApplyAnimationPlacement` 0x007A3370). Its blows are
+    /// the clip's AttackImpact events, as a swing's; no reach, elevation or sight is tested, and the command's forced result is
+    /// not passed to it. The sub-action's time is the row's `AnimationStepLength` (0x006957A0, `PlayAnimation` 0x007A4390 with
+    /// flags 3 and 4 clear: the clip and what it runs on into up to the first loop, `paragon_core::cast::animation_step_length_ms`).
+    fn turn_attack(&mut self, object: u32, target: u32, body: &mut Body<'_>) {
+        let now = self.now;
+        let turned = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            paragon_core::attack_pending_turn(f, object, target)
+        });
+        let turn = match turned {
+            Ok(turn) => turn,
+            Err(status) => {
+                self.end(object, status, body);
+                return;
+            }
+        };
+        let swing = self
+            .world
+            .0
+            .get(object)
+            .map_or_else(paragon_core::Swing::default, |o| paragon_core::Swing {
+                hands: o.creature.attack.hands,
+                duration: o.creature.attack.duration,
+                aim_loop: o.creature.attack.aim_loop,
+                left: false,
+            });
+        let Some((node, _)) = body.performer.clips.get(&turn.clip).copied() else {
+            // No clip for the row: `CSSubActionHandler::PlayAnimation` 0x007A4390 answers -3 (`return 0xfffffffd` at its
+            // `HasAnimName` test), the command fails.
+            self.end(object, paragon_core::PLAY_REFUSED, body);
+            return;
+        };
+        let seconds = {
+            use paragon_core::Data;
+            let data = InstallData::new(self.install, self.talks);
+            let tree = super::approach::clip_tree_of(&self.world.0, object);
+            let clips = &body.performer.clips;
+            let node = |r: i32| -> i32 {
+                let seconds = clips.get(&r).map(|c| c.1).or_else(|| {
+                    tree.as_ref()
+                        .and_then(|t| data.animation_length(t.appearance, t.gender, r))
+                });
+                // `AnimBase::GetNodeLengthById` 0x00A5F7A0: whole milliseconds.
+                paragon_core::ai_slice::ms_of(seconds.unwrap_or(0.0)) as i32
+            };
+            let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
+            let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
+            paragon_core::movement::ms_seconds(paragon_core::cast::animation_step_length_ms(
+                turn.clip, &node, &looping, &next,
+            ))
+        };
+        // Sub-action 37's play at its default rate (int 7 unset: 2.5, `PlayAnimation` 0x007A4390), the commands' `BLEND`.
+        body.transitions.play(body.player, node, BLEND);
+        self.motions.push(MotionAsk::Placed {
+            object,
+            row: turn.clip,
+            seconds,
+            placement: paragon_core::sync::Placement {
+                position: None,
+                facing: Some(turn.facing),
+                percentage: paragon_core::PENDING_TURN_BLEND,
+            },
+        });
+        let events = body.performer.swing_events.get(&turn.clip);
+        let impacts = swing_impacts(events, now, 1.0, seconds);
+        let reacts = reactions(events, now, 1.0);
+        let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
+        self.say(format!(
+            "{now:.2} s: object {object} turn-attacks {target}: {results:?}, row {}, to {:.0} degrees",
+            turn.clip, turn.facing
+        ));
+        if let Some(state) = body.performer.attack.as_mut() {
+            state.turning = true;
+            state.swing = Some(SwingState {
+                swing,
+                melee: true,
+                reacts,
+                impacts,
+                until: now + seconds,
+                steps: Vec::new(),
+                aim_wait: None,
+                shot: None,
+                away: paragon_core::scene_away(&self.world.0, object),
+            });
+        }
+    }
+
+    /// The swing (`CSSubActionHandler::Swing` 0x007A87C0, read whole 2026-11-06) once COMMAND_PENDING has answered or the command
+    /// forces a result: the clip picked by the merged result and the hands' mask (`paragon_core::swing_key`; a result of 0 plays
+    /// nothing and the swing is over at once, with no blow), played as `PlayAttackAnimationRow` (0x006A41A0) times it; then the
+    /// lunge to the attacker's ring place (`paragon_core::swing_lunge`), whose ring with no room fails the swing -5 with its
+    /// clip begun.
+    fn swing(&mut self, object: u32, target: u32, swing: paragon_core::Swing, body: &mut Body<'_>) {
+        let now = self.now;
         // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30, 2 dual weapons), not the one its
         // figure was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with nothing equipped
         // in the script world, is taken in the style it was built in.
@@ -779,25 +879,25 @@ impl Attacking<'_> {
                 paragon_core::weapon_style(o)
             }
         });
-        let mask = paragon_core::performing::swing_hand_mask(style, [landed(0), landed(1)]);
-        let row = body
-            .performer
-            .pick_swing(combat_anims(self.install), swing.missed(), mask.max(1));
+        let forced = paragon_core::forced_result(&self.world.0, object);
+        let (result, mask) = paragon_core::swing_key(&swing, forced, style);
+        if result == 0 {
+            // No animation, +0x14 = 0 and flag 0 left clear: `RemainingMs` < 1 answers 1 at once (0x007A8A7F -> 0x007A8BB0).
+            self.say(format!(
+                "{now:.2} s: object {object}'s swing at {target} merges to no result: no clip"
+            ));
+            self.end(object, SUCCESSFUL, body);
+            return;
+        }
+        let row = body.performer.pick_swing(combat_anims(self.install), result, mask);
         let clips = &body.performer.clips;
-        // The row played: the picked one, else Attack v1 (the creature has no clip for the pick).
+        // `HasAnimation(row)` else 107 (0x006A41A0).
         let row = if clips.contains_key(&row) { row } else { ATTACK_SWING };
         let clip = clips.get(&row).copied();
-        let humanoid = self
-            .world
-            .0
-            .get(object)
-            .and_then(|o| o.state.get("humanoid"))
-            .is_some_and(|h| *h != 0);
         // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0, `paragon_core::swing_timing`).
         let timing = paragon_core::swing_timing(
             swing.duration,
             clip.map(|(_, length)| length),
-            humanoid,
             SWING_SECONDS,
             BLEND.as_secs_f32(),
         );
@@ -808,21 +908,40 @@ impl Attacking<'_> {
             Some((node, _)) => _ = body.transitions.play(body.player, node, fade).set_speed(speed),
             None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
         }
+        // The lunge, after the play (0x007A8A8E): to the attacker's ring place, at the space 0.0.
+        let grid = self.grid.as_deref();
+        let lunge = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            paragon_core::swing_lunge(f, object, target, &|p| ring_fits(grid, p, 0.0))
+        });
+        match lunge {
+            Err(status) => {
+                self.end(object, status, body);
+                return;
+            }
+            Ok(Some(to)) => {
+                self.say(format!("{now:.2} s: object {object} lunges to {to:.2?}"));
+                self.motions.push(MotionAsk::Lunge {
+                    object,
+                    to: Vec3::from_array(to),
+                    rate: speed,
+                });
+            }
+            Ok(None) => {}
+        }
         // The blow lands at the clip's AttackImpact event, over the speed (the two-handed swings' too: event 1 at
         // 1.07 to 1.27 s); a clip whose events cannot be read at a fraction of the swing.
         let events = body.performer.swing_events.get(&row);
         let impacts = swing_impacts(events, now, speed, seconds);
-        let react = events.and_then(|e| e.react).map(|t| t / speed);
+        let reacts = reactions(events, now, speed);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         self.say(format!(
-            "{now:.2} s: object {object} swings at {target}: {results:?} for {seconds:.2} s, row {row}"
+            "{now:.2} s: object {object} swings at {target}: {results:?} as {result} (forced {forced}) for {seconds:.2} s, row {row}"
         ));
         if let Some(state) = body.performer.attack.as_mut() {
             state.swing = Some(SwingState {
                 swing,
                 melee: true,
-                react_at: react.map(|t| now + t),
-                reacted: false,
+                reacts,
                 impacts,
                 until: now + seconds,
                 steps: Vec::new(),
@@ -832,15 +951,176 @@ impl Attacking<'_> {
             });
         }
     }
+
+    /// A blow struck: ATTACK_IMPACT per hand (`RaiseAttackImpact` 0x006A6080) and the weapons' on-hit events.
+    fn strike(&mut self, object: u32, target: u32, blow: &paragon_core::Swing, shot: bool) {
+        let now = self.now;
+        paragon_core::attack_impact(&mut self.world.0, object, target, blow);
+        // The weapons' on-hit events of the landed blows (item_props.rs).
+        let data = InstallData::new(self.install, self.talks);
+        let mut functions = paragon_core::Functions::new(&mut self.world.0);
+        functions.data = Some(&data);
+        paragon_core::landed_blow(&mut functions, object, target, blow, shot);
+        let results: Vec<i32> = blow.hands.iter().map(|h| h.result).collect();
+        self.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
+    }
+
+    /// The shooter's arrows away, each a frame of its flight (0x007E9170, DAOLib dev/COMBAT.md:152): it re-reads its aim, moves
+    /// toward it at the flight's speed and sweeps the step (0x007E8C10, `paragon_core::Flying::update`); a stop makes the
+    /// swing's hits BLOCKED and the impact comes at once, at the hit point. At the planned impact an arrow not yet there
+    /// finishes its path. A miss flies on to its far point until something stops it (its impact) or it passes 1000 m (none,
+    /// 0x007E9630). The command that shot it has nothing to do with it any more.
+    pub(super) fn fly_arrows(&mut self, object: u32, performer: &mut Performer) {
+        let now = self.now;
+        let mut away = std::mem::take(&mut performer.arrows_away);
+        for a in away.iter_mut() {
+            let target = a.target;
+            let shot = &mut a.shot;
+            if !shot.arrived
+                && shot.stuck.is_none()
+                && let Some(mut arrow) = shot.arrow
+                && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(&self.world.0, target))
+            {
+                let due = shot.miss.is_none() && now >= a.impact.at;
+                let dt = (now - shot.last).max(0.0);
+                shot.last = now;
+                let ground = self.ground;
+                let mut ray = |p: [f32; 3], q: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(p, q, m));
+                let world = &mut *self.world;
+                // `CProjectile::ComputeStuckPosition` 0x007E6A80: `rand() % 100`.
+                let mut roll = || world.0.random_below(100) as u32;
+                // With a miss's target id -1 the original target is not excluded from the sweep (0x007E8CF9).
+                let ignored = if shot.miss.is_some() {
+                    paragon_core::OBJECT_INVALID
+                } else {
+                    target
+                };
+                let before = Vec3::from_array(arrow.at);
+                let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
+                    Some(flight) => arrow.update(flight, dt, aim, shot.skip, object, ignored, &mut roll, &mut ray),
+                    // At the planned impact (or with no row read) the arrow finishes its path in one step.
+                    None => arrow.finish(
+                        aim,
+                        Some(shot.skip),
+                        shot.flight.map_or(0.0, |f| f.length),
+                        object,
+                        ignored,
+                        &mut roll,
+                        &mut ray,
+                    ),
+                };
+                shot.arrow = Some(arrow);
+                shot.arrived = arrived || due;
+                // Its drawing: turned along its flight (0x007E9170), the step's way, or toward its aim before it moves.
+                let at = Vec3::from_array(arrow.at);
+                let heading = (at - before)
+                    .try_normalize()
+                    .or_else(|| (Vec3::from_array(aim) - at).try_normalize())
+                    .unwrap_or(Vec3::Y);
+                let phase = if stop.is_some() || shot.arrived {
+                    // At the arrival (0x007E90B0) it sticks into the object it ends on when there is one (0x007E79D0): a
+                    // creature hit (the attack's target), or an object a stop struck, kept where it stopped (its result 5,
+                    // or a miss's 3). A wall leaves no object (the stop's id unwritten, a float's bits: no object); a
+                    // miss's flight has none (its target -1).
+                    let (stuck_in, kept) = match stop {
+                        Some(stop) => (stop.object, true),
+                        None if shot.miss.is_some() => (None, true),
+                        None => (Some(target), false),
+                    };
+                    crate::render::arrows::ArrowPhase::Arrived {
+                        at,
+                        heading,
+                        target: stuck_in,
+                        kept,
+                        hook: shot.hook.unwrap_or(1),
+                    }
+                } else {
+                    crate::render::arrows::ArrowPhase::Flying { at, heading }
+                };
+                self.arrows.push(crate::render::arrows::ArrowSeen {
+                    shooter: object,
+                    key: shot.key,
+                    row: shot.row,
+                    phase,
+                });
+                // A miss that flew its whole way with nothing met (past 1000 m) is removed with no impact (0x007E9630).
+                if shot.miss.is_some() && arrived && stop.is_none() {
+                    a.impact.done = true;
+                }
+                if let Some(stop) = stop {
+                    shot.stuck = Some(stop);
+                    // A wall's surface sounds at the static hit, before the arrival (0x007E8CCE calls 0x007E67F0).
+                    if let Some(surface) = stop.surface {
+                        self.shots.push(crate::audio::creature_sound::ProjectileSound {
+                            shooter: object,
+                            target,
+                            row: shot.row,
+                            phase: crate::audio::creature_sound::ProjectilePhase::Wall {
+                                at: Vec3::from_array(stop.point),
+                                surface,
+                            },
+                        });
+                    }
+                    // A miss stays a miss (only a non-3 becomes 5); a wall behind it is struck all the same.
+                    if shot.miss.is_none() {
+                        paragon_core::block_arrow(&mut a.swing);
+                    }
+                    if !a.impact.done {
+                        a.impact.at = a.impact.at.min(now);
+                    }
+                    let line = format!(
+                        "{now:.2} s: object {object}'s arrow is stopped at {:?} (sits at {:?}) by {:?}, {:.1} m flown",
+                        stop.point, stop.stuck, stop.object, arrow.flown
+                    );
+                    self.say(line);
+                }
+            }
+            if !a.impact.done && now >= a.impact.at {
+                a.impact.done = true;
+                // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past, a block stops short).
+                let hit = a
+                    .swing
+                    .hands
+                    .first()
+                    // `CProjectile` arrival 0x007E90B0: a result of 0, 3 (miss), 5 (blocked) or 8 strikes no target.
+                    .is_some_and(|h| !matches!(h.result, 0 | 3 | 5 | 8));
+                self.shots.push(crate::audio::creature_sound::ProjectileSound {
+                    shooter: object,
+                    target,
+                    row: a.shot.row,
+                    phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit },
+                });
+                let blow = a.swing.clone();
+                self.strike(object, target, &blow, true);
+            }
+        }
+        // An arrow is done once it has struck (or been lost) and come to rest.
+        away.retain(|a| !(a.impact.done && (a.shot.arrived || a.shot.stuck.is_some())));
+        performer.arrows_away.append(&mut away);
+    }
+}
+
+/// A clip's reactions (event 2) as the swing's timeline holds them, each for its hand, over the clip's speed.
+fn reactions(events: Option<&SwingEvents>, now: f32, speed: f32) -> Vec<Impact> {
+    events.map_or_else(Vec::new, |e| {
+        e.reacts
+            .iter()
+            .map(|&(t, hand)| Impact {
+                at: now + t / speed,
+                hand: Some(hand),
+                done: false,
+            })
+            .collect()
+    })
 }
 
 impl Attacking<'_> {
     /// A ranged attacker's shot once in range and the scripts have answered (the attack's sub-action 2 then the
     /// steps `0x007A4DD0` queues, DAOLib src/dao/Animation.cpp): `Aim` (249) for the scripts' attack time where they
     /// set one (SetAttackDuration, for a humanoid), else at its own length; the aim wait, SetAimLoopDuration's
-    /// seconds; then `Fire` (243) at its own length. A creature with no clip for a step spends no time on it.
-    /// Stand-in: the impact is made at Fire's ProjectileFire event (else half of it) rather than by an arrow in
-    /// flight (the weapon's ammunition is not read for its projectile).
+    /// seconds; then `Fire` (243) at its own length and its Withdraw, with which the command ends. The arrow is made at the
+    /// load event and leaves at Fire's ProjectileFire event as its own object (`fly_arrows`), its blow landing when it
+    /// arrives, after the command if need be.
     fn shoot(&mut self, object: u32, target: u32, swing: paragon_core::Swing, body: &mut Body<'_>) {
         let now = self.now;
         let clips = &body.performer.clips;
@@ -894,17 +1174,23 @@ impl Attacking<'_> {
             "{now:.2} s: object {object} shoots at {target}: {results:?}, aim {aim_seconds:.2} s, wait {wait:.2} s, fire {fire_seconds:.2} s"
         ));
         if let Some(state) = body.performer.attack.as_mut() {
+            // A weapon with no projectile row looses nothing: its blow lands at the planned time, within the command.
+            let impact_at = fire_at + launched + flight;
+            let until = if row.is_some() {
+                fire_at + fire_seconds
+            } else {
+                (fire_at + fire_seconds).max(impact_at)
+            };
             state.swing = Some(SwingState {
                 swing,
                 melee: false,
-                react_at: None,
-                reacted: false,
+                reacts: Vec::new(),
                 impacts: vec![Impact {
-                    at: fire_at + launched + flight,
+                    at: impact_at,
                     hand: None,
                     done: false,
                 }],
-                until: (fire_at + fire_seconds).max(fire_at + launched + flight),
+                until,
                 steps,
                 away: paragon_core::scene_away(&self.world.0, object),
                 aim_wait: Some((now + aim_seconds, fire_at)),

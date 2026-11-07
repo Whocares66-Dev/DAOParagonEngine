@@ -110,18 +110,6 @@ pub fn sheathing_command(fighting: bool, random: u32) -> CommandData {
     }
 }
 
-/// An attack still sheathed when its swing starts draws (sub-action 50: lib-agent-2), at once. The draw (sub-action 48, row 100 out
-/// of combat state) calls 0x006A7F30(1) through CCCreature::Play: its combat trees. Marks the weapons drawn; true where the stance
-/// is then wanted. INFERRED (debt, #169): the draw is the attack's own sub-action 48 (0x007A6150 -> 0x007A4F90), a clip of
-/// about a second whose events 4 and 3 draw each hand in turn; here both events are raised at once.
-pub fn draw_for_attack(world: &mut World, object: u32) -> bool {
-    let Some(o) = world.get_mut(object) else { return false };
-    let wanted = !crate::world::creature::weapons_drawn(o) && o.state.get("combat_state").copied().unwrap_or(0) == 0;
-    crate::world::creature::equip_animation_event(o, 3);
-    crate::world::creature::equip_animation_event(o, 4);
-    wanted
-}
-
 /// Whether the speaker is near enough to the object it talks to to speak at once, not walk: within the reach of a
 /// [`TalkApproach::Follow`] (sub-action 15 within its float 0 answers done at once).
 pub fn within_talk_reach(here: [f32; 2], there: [f32; 2], reach: f32) -> bool {

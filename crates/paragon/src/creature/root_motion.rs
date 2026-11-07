@@ -79,7 +79,8 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32
 /// A creature moved by a clip's root motion.
 #[derive(Component)]
 pub struct RootMotion {
-    gad: Arc<Gad>,
+    /// The clip held (+0x40); none for a swing's lunge, which runs with no clip (+0x6A).
+    gad: Option<Arc<Gad>>,
     /// The root motion's place (RootMotion +0): where it started, moved toward the placement's target while that lerps.
     from: Vec3,
     /// The facing it started with, radians (the creature's, a model looking along +y at 0), the controller's turns since
@@ -110,7 +111,7 @@ impl RootMotion {
         // rotation at its length (GetGobRotation 0x00A38F70) is above 1e-6 (0x00B58C98) in absolute value.
         let turns = gad.yaw_degrees().abs() > 1e-6;
         Self {
-            gad,
+            gad: Some(gad),
             from,
             facing,
             translation_scale,
@@ -130,6 +131,35 @@ impl RootMotion {
         self.lerp = None;
     }
 
+    /// A melee swing's lunge (`CCCreature::StartRootMotionLunge` 0x006A3C50, `paragon_core::swing_lunge`): no clip held, the
+    /// no-clip byte +0x6A and the ease-position byte +0x68 set, the target the attacker's ring place, the end 500 ms. The swing's
+    /// clip was just played, so `RootMotion::Start` (0x00A65BD0, at that play) has set the clock to 0, the place (+0) to the
+    /// position the play passed (the creature's) and the rate (+0x30) to the play's (`rate`, the swing's speed); it leaves the
+    /// target and +0x68..+0x6A alone. `RootMotion::Update` (0x00A65ED0) eases the place
+    /// toward the target by the share of the time left and, with no clip, answers that place; `ApplyRootMotion` (0x006A3150)
+    /// steps the creature there through its controller (vtable +0x11C), the facing unchanged. Its flags last until the
+    /// command's end (`EndShared`), the place holding once reached.
+    pub fn lunge(from: Vec3, facing: f32, target: Vec3, end_ms: i32, rate: f32) -> Self {
+        Self {
+            gad: None,
+            from,
+            facing,
+            translation_scale: 1.0,
+            yaw_scale: 1.0,
+            time_ms: 0,
+            rate,
+            turns: false,
+            lerp: Some(Lerp {
+                target: Some(target),
+                yaw: None,
+                end_ms,
+                time_ms: 0,
+            }),
+            by_controller: true,
+            facing_delta: 0.0,
+        }
+    }
+
     /// The root motion of a victim's clip, its output stepped by the movement controller: lerped to the placement's
     /// `target` place and `yaw` (radians), where it has them, by `end_ms`.
     pub fn placed(mut self, target: Option<Vec3>, yaw: Option<f32>, end_ms: i32) -> Self {
@@ -147,14 +177,18 @@ impl RootMotion {
     /// scale adds to the clip's end turn, end_yaw x (scale - 1) (RootMotion +0x20, 0x00A65D10), so a start scaled to a
     /// wider angle sets off along the scaled way.
     fn at(&self, t: f32) -> (Vec3, f32) {
-        let gob = self.gad.position_at(t).map_or(Vec3::ZERO, Vec3::from_array);
+        let Some(gad) = self.gad.as_ref() else {
+            // No clip (a lunge): the place itself, the facing kept (0x00A65ED0's no-clip tail).
+            return (self.from, self.facing);
+        };
+        let gob = gad.position_at(t).map_or(Vec3::ZERO, Vec3::from_array);
         // A placement's target yaw is the translation's frame (RootMotion::Update builds it from +0x60 when +0x69 is set).
         let frame = match self.lerp.as_ref().and_then(|l| l.yaw) {
             Some(yaw) => yaw,
-            None => self.facing + self.gad.yaw_degrees().to_radians() * (self.yaw_scale - 1.0),
+            None => self.facing + gad.yaw_degrees().to_radians() * (self.yaw_scale - 1.0),
         };
         let place = self.from + Quat::from_rotation_z(frame) * (gob * self.translation_scale);
-        let yaw = self.gad.orientation_at(t).map_or(0.0, |q| {
+        let yaw = gad.orientation_at(t).map_or(0.0, |q| {
             Quat::from_xyzw(q[0], q[1], q[2], q[3]).to_euler(EulerRot::ZYX).0
         });
         (place, self.facing + yaw * self.yaw_scale)
@@ -265,9 +299,11 @@ fn apply(
         // Its last frame is applied before it ends (RootMotion::Update clamps the time to `GetLengthMs` 0x00A38ed0, the length
         // truncated to milliseconds), so the clip's whole travel is made.
         // `GetLengthMs` 0x00A38ED0: the length field (4009) times the double [0x00AEBC00] (1000.0, at 0x00A38F0B), `ftol`ed.
-        let length_ms = (motion.gad.length() * 1000.0) as i32;
+        // A lunge holds no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time never clamped): it ends with its flags,
+        // at its command's end ([`RootMotion::clear_flags`]).
+        let length_ms = motion.gad.as_ref().map_or(i32::MAX, |g| (g.length() * 1000.0) as i32);
         let t = paragon_core::movement::ms_seconds(motion.time_ms.min(length_ms));
-        if motion.time_ms > length_ms {
+        if motion.time_ms > length_ms || (motion.gad.is_none() && motion.lerp.is_none()) {
             commands.entity(entity).remove::<RootMotion>();
         }
         let (place, facing) = motion.at(t);

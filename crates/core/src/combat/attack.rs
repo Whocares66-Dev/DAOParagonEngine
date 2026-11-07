@@ -24,10 +24,8 @@ pub const ATTACK_IMPACT: i32 = 29;
 pub const RESULT_MISS: i32 = 3;
 pub const RESULT_DEATHBLOW: i32 = 4;
 
-/// script.ldf's `COMMAND_FAILED`, `COMMAND_FAILED_COMMAND_CLEARED`,
-/// `COMMAND_FAILED_TARGET_DESTROYED`.
+/// script.ldf's `COMMAND_FAILED` and `COMMAND_FAILED_TARGET_DESTROYED`.
 pub const FAILED: i32 = -1;
-pub const CLEARED: i32 = -2;
 pub const TARGET_DESTROYED: i32 = -7;
 
 /// A creature's personal space when its appearance's is not known (apr_base's `PerSpace` of the
@@ -389,9 +387,9 @@ pub fn block_arrow(swing: &mut Swing) {
     }
 }
 
-/// How many impact effects an attacker keeps for `GetAttackImpactDamageEffect` (the engine's
-/// store, `0x007C3840`, is not read for its size): a swing's two and some to spare.
-const KEPT_EFFECTS: usize = 8;
+/// How many impact effects an attacker keeps for `GetAttackImpactDamageEffect`: `CCCombatData::StoreImpactEffect`
+/// (0x007C3840, read 2026-11-06) drops the oldest once a push leaves more than 5.
+const KEPT_EFFECTS: usize = 5;
 
 /// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`,
 /// 0 for no attack with the hand), the target (the attack command's object 0), and the id of its
@@ -435,7 +433,6 @@ pub struct AttackRecord {
     pub duration: Option<f32>,
     pub aim_loop: Option<f32>,
     pub effects: Vec<(i32, EffectData)>,
-    next_effect: i32,
 }
 
 /// What `COMMAND_PENDING` decided: each hand's record and the swing's times.
@@ -667,11 +664,13 @@ pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<[f32; 3]>
 /// The clips of `AttackPendingTurn`'s turn: 179 for a target on the right, 180 on the left.
 pub const PENDING_TURN_RIGHT: i32 = 0xB3;
 pub const PENDING_TURN_LEFT: i32 = 0xB4;
-/// Its blend (0x3E800000).
+/// Its float 1 (the float 0.25 at 0x00AFF3E8, loaded at 0x007A36B7 for `SetFloat(1, ..)`): the share of the clip the placement's yaw eases
+/// over (`PlayAnimation` 0x007A4390 passes float 1 to `ApplyAnimationPlacement` 0x007A3370), not a blend.
 pub const PENDING_TURN_BLEND: f32 = 0.25;
 
 /// The turn `CSSubActionHandler::AttackPendingTurn` (sub-action 13, added by `AttackPrepare` 0x007A6150) asks for: a sub-action 37
-/// playing `clip` with flag 2, the angle `facing` (the turned-to direction, `Vector::ToAngle`) and blend [`PENDING_TURN_BLEND`].
+/// playing `clip` with flag 2, the angle `facing` (the turned-to direction, `Vector::ToAngle`) and the placement's share
+/// [`PENDING_TURN_BLEND`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PendingTurn {
     pub clip: i32,
@@ -735,34 +734,56 @@ const MOST_ELEVATION: f32 = 60.0;
 /// 0x007A8820), −8 for the attacker's flags (`0x00A64740` & 4, 0x007A8832), −7 for the target gone or dead (0x007A8BF8), −1
 /// out of striking reach (`InStrikingReach`, 0x007A88A9, to 0x007A8965 `or eax, -1`), more than 60 degrees of elevation
 /// (0x007A88FE) or out of line of sight (`Combat::LineOfSight` 0x0067C750, 0x007A8913); else `COMMAND_PENDING` run at once on the attacker's script and the
-/// results it left read back. The swing goes on with at least one hand's result set and neither a
-/// deathblow; with none set it fails (−1). A deathblow answers −2 (cleared): the scripts have put
-/// `CommandDeathBlow` in front, which clears the attack. A ranged attacker's shot is not the swing: its step
-/// (sub-action 2, `0x007A6490`) sends COMMAND_PENDING with no striking-reach test (`ranged`).
+/// results it left read back (`GetSwingResults` 0x006A40D0): with both hands' results 0, or either a deathblow (4), it fails
+/// (−1; a deathblow's −2 is the clear `CommandDeathBlow` put in front makes inside COMMAND_PENDING, not the swing's answer).
+///
+/// `CommandAttack`'s forced result (its int 2, `nForcedResult`, kept here as the command's int 0; [`forced_result`]) not 0
+/// skips COMMAND_PENDING (0x007A8980): the swing plays that result over every hand ([`swing_key`]) and the records are left as
+/// they are, so its impacts raise nothing.
+///
+/// A ranged attacker's shot is not the swing: its step (`CSSubActionHandler::ShotPending`, sub-action 2, `0x007A6490`, read
+/// 2026-11-06) answers −3 for an attacker gone or dead, −8 for its flags' bit 4, −7 for a target gone or dead; then with a forced
+/// result writes it as the main hand's result, else runs COMMAND_PENDING and asks only that the command's result (+0x3D4,
+/// `SetCommandResult`) is 1, else −1: the hands' results are not tested.
 pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged: bool) -> Result<Swing, i32> {
-    if !ranged {
-        if f.world.get(attacker).is_none() || f.world.creature_dead(attacker) {
-            return Err(FAILED);
-        }
-        if crate::effects::effects_flags(f.world, f.data, attacker) & FLAG_SWING_DISABLED != 0 {
-            return Err(crate::combat::ability::DISABLED);
-        }
+    // Swing: 0x007A8809 `TEST EDI, EDI` / 0x007A8820 `CMP EAX, 0x1 (IsDead); JZ 0x007a8965` (-1); ShotPending: 0x007A64ED and
+    // 0x007A6502 `JZ 0x007a6677` (`MOV EAX, 0xfffffffd`, -3).
+    if f.world.get(attacker).is_none() || f.world.creature_dead(attacker) {
+        return Err(if ranged { NO_SHOOTER } else { FAILED });
     }
+    // Swing 0x007A882E / ShotPending 0x007A6510: `TEST AL, 0x4` on `GetEffectsFlags`, then `MOV EAX, 0xfffffff8`.
+    if crate::effects::effects_flags(f.world, f.data, attacker) & FLAG_SWING_DISABLED != 0 {
+        return Err(crate::combat::ability::DISABLED);
+    }
+    // Swing 0x007A888A / 0x007A8899 `JZ|JNZ 0x007a8bf8` (-7); ShotPending 0x007A6530 / 0x007A6540 `JZ 0x007a665d` (-7).
     if f.world.get(target).is_none() || f.world.creature_dead(target) {
         return Err(TARGET_DESTROYED);
     }
     if !ranged && !swing_may_strike(f, attacker, target) {
         return Err(FAILED);
     }
-    let Some(o) = f.world.get_mut(attacker) else {
-        return Err(FAILED);
+    // Swing 0x007A8935 `PUSH 0x2; CALL GetInteger` and 0x007A893E `JNZ 0x007a8980` (forced: 0x007A8984 the mask 3); ShotPending
+    // 0x007A6554 `JNZ 0x007a663a` (0x007A6641 `MOV [main record], EDI`).
+    let forced = forced_result(f.world, attacker);
+    let swing_now = |world: &World| {
+        world.get(attacker).map(|o| Swing {
+            hands: o.creature.attack.hands,
+            duration: o.creature.attack.duration,
+            aim_loop: o.creature.attack.aim_loop,
+            left: false,
+        })
     };
-    let record = &mut o.creature.attack;
-    record.hands = [Hand::default(); 2];
-    record.duration = None;
-    record.aim_loop = None;
-    // `CCCreature::SignalAttackPending` (0x006A4000, from `Swing` 0x007A8949): the event, its ints 1 and 1 and its objects the
-    // attacker and the target.
+    if forced != 0 {
+        // The records untouched (0x007A8980); a shot writes the main hand's (0x007A6585).
+        if ranged && let Some(o) = f.world.get_mut(attacker) {
+            o.creature.attack.hands[0].result = forced;
+        }
+        return swing_now(f.world).ok_or(FAILED);
+    }
+    // The records are not reset here: every command's end did (`EndShared`, [`AttackRecord::end_command`]), and the scripts
+    // write each hand they attack with.
+    // `CCCreature::SignalAttackPending` (0x006A4000, from `Swing` 0x007A8949; the same event inline in `ShotPending`): the event,
+    // its ints 1 and 1 and its objects the attacker and the target.
     let mut e = EventData::new(COMMAND_PENDING);
     e.creator = attacker;
     e.target = attacker;
@@ -771,20 +792,198 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
     if let Err(error) = f.run_on_object(attacker, e) {
         f.log.push(format!("COMMAND_PENDING of {attacker}: {error}"));
     }
-    let record = &f.world.get(attacker).ok_or(FAILED)?.creature.attack;
-    let swing = Swing {
-        hands: record.hands,
-        duration: record.duration,
-        aim_loop: record.aim_loop,
-        left: false,
-    };
-    if swing.hands.iter().any(|h| h.result == RESULT_DEATHBLOW) {
-        return Err(CLEARED);
+    let swing = swing_now(f.world).ok_or(FAILED)?;
+    if ranged {
+        // ShotPending 0x007A65F0 `CMP dword ptr [ESI + 0x3d4], 0x1`, 0x007A65FC `JZ 0x007a6645` (`OR EAX, 0xffffffff`).
+        if f.world.get(attacker).map(|o| o.command_result) != Some(1) {
+            return Err(FAILED);
+        }
+        return Ok(swing);
     }
-    if swing.hands.iter().all(|h| h.result == 0) {
+    // Swing 0x007A8961 `TEST AL, AL; JNZ 0x007a898c`, else 0x007A8965 `OR EAX, 0xffffffff`.
+    if swing_results(swing.hands[0].result, swing.hands[1].result, 0).is_none() {
         return Err(FAILED);
     }
     Ok(swing)
+}
+
+/// `PlayAnimation`'s answer for a row with no animation name (−3): `CSSubActionHandler::PlayAnimation` 0x007A4390,
+/// `return 0xfffffffd` after `GdaTables::HasAnimName`.
+pub const PLAY_REFUSED: i32 = -3;
+
+/// `ShotPending`'s answer for an attacker gone or dead (−3): `CSSubActionHandler::ShotPending` 0x007A6490, at 0x007A6677
+/// `MOV EAX, 0xfffffffd`.
+pub const NO_SHOOTER: i32 = -3;
+
+/// `CommandAttack`'s `nForcedResult` (0x0066E710, its int 2; Paragon keeps it as the command's int 0) of the attack command the
+/// creature has under way, 0 for none.
+pub fn forced_result(world: &World, attacker: u32) -> i32 {
+    world
+        .get(attacker)
+        .and_then(|o| o.current.as_ref())
+        .filter(|c| c.kind == crate::commands::ATTACK)
+        .and_then(|c| c.ints.first().copied())
+        .unwrap_or(0)
+}
+
+/// `Combat::MergeAttackResults` (0x0069F530, read 2026-11-06): the one result a swing's two hands are animated by. A 2 (a
+/// critical) counts as 1; a hand with 0 gives the other's (so a lone backstab, 9, stays 9); a hit with a hit or a miss is a hit,
+/// two misses a miss; a deathblow (4) with any other hand a hit; anything else 0, which plays nothing.
+/// The branches (disassembly): 0x0069F536/0x0069F542 the folds of 2; 0x0069F555 `TEST EDX, EDX; JNZ` (b 0: 0x0069F559 `MOV EAX,
+/// ECX`, a); 0x0069F54C (a 0: b); 0x0069F55E a 1: 0x0069F563/0x0069F567 b 1 or 3 to 0x0069F587 (1), else 0x0069F56C (EAX 0);
+/// 0x0069F56F a 3: 0x0069F574 b 1 to 1, 0x0069F579 b 3 to 0x0069F57D (3), else 0; 0x0069F582 a 4 to 1; anything else 0.
+pub fn merge_attack_results(a: i32, b: i32) -> i32 {
+    // `Combat::MergeAttackResults` 0x0069F530: 0x0069F536 `CMP ECX, 0x2`, 0x0069F53B the 1.
+    let fold = |r: i32| if r == 2 { 1 } else { r };
+    let (a, b) = (fold(a), fold(b));
+    match (a, b) {
+        (a, 0) => a,
+        (0, b) => b,
+        // 0x0069F530: 0x0069F567 `CMP EDX, 0x3`, 0x0069F56F `CMP ECX, 0x3`, 0x0069F582 `CMP ECX, 0x4`, 0x0069F587 the 1.
+        (1, 1 | 3) | (3, 1) | (4, _) => 1,
+        // 0x0069F530: 0x0069F579 `CMP EDX, ECX` with ECX 3, 0x0069F57D `MOV EAX, ECX`.
+        (3, 3) => 3,
+        _ => 0,
+    }
+}
+
+/// `CCCreature::GetSwingResults` (0x006A40D0, its disassembly read 2026-11-06): none (the swing fails) where both hands' results
+/// are 0 or either is a deathblow (4); else the merged result ([`merge_attack_results`]) and the hands the animation must fit:
+/// 3 (either), or for a creature of weapon style 2 (dual weapons, `GetWeaponStyle` 0x006A3C30 now) bit 0 for a main hand of 1, 3
+/// or 9 and bit 1 for an off hand so (a 2 counted as 1).
+/// The branches: 0x006A40F1-0x006A40F7 both 0 to 0x006A418A (`XOR AL, AL`); 0x006A40FD/0x006A4106 `CMP ESI|EDI, 0x4; JZ
+/// 0x006a418a`; 0x006A410B/0x006A4115 the folds of 2; 0x006A4125 the mask 3, and 0x006A4130 `CMP EAX, 0x2` (the weapon style)
+/// for the per-hand bits of 9, 3, 1 (0x006A4135-0x006A4171); 0x006A4177 `CALL MergeAttackResults`.
+pub fn swing_results(main: i32, off: i32, weapon_style: i32) -> Option<(i32, u8)> {
+    if (main == 0 && off == 0) || main == RESULT_DEATHBLOW || off == RESULT_DEATHBLOW {
+        return None;
+    }
+    // `CCCreature::GetSwingResults` 0x006A40D0: the folds of 2 (0x006A410B) and the hand bits of 9, 3 and 1 (0x006A4137-0x006A416C).
+    let landed = |r: i32| matches!(r, 1 | 2 | 3 | 9);
+    let mask = crate::performing::swing_hand_mask(weapon_style, [landed(main), landed(off)]);
+    Some((merge_attack_results(main, off), mask))
+}
+
+/// The key the swing's animation is picked by (`CSSubActionHandler::Swing` 0x007A87C0, 0x007A8980-0x007A89EA): the forced result
+/// over every hand (mask 3) where the command forces one, else [`swing_results`] of its hands. A result of 0 plays no clip and
+/// the swing is over at once, with no impact.
+pub fn swing_key(swing: &Swing, forced: i32, weapon_style: i32) -> (i32, u8) {
+    if forced != 0 {
+        // `CSSubActionHandler::Swing` 0x007A87C0: 0x007A8984 `MOV dword ptr [ESP + 0x2c], 0x3`.
+        return (forced, 3);
+    }
+    // `CCCreature::GetSwingResults` 0x006A40D0: its failure plays nothing; the mask's 3 at 0x006A4125 `MOV dword ptr [EDX], 0x3`.
+    swing_results(swing.hands[0].result, swing.hands[1].result, weapon_style).unwrap_or((0, 3))
+}
+
+/// How near the attacker must be to its ring place for the swing to start no lunge (the float 0.25 at 0x00AFF3E8).
+pub const LUNGE_LEAST: f32 = 0.25;
+/// The widest angle, in degrees, between the attacker's facing and the way from its place to the strike point (0x00AF7068).
+pub const LUNGE_CONE: f32 = 30.0;
+/// The lunge's time, ms (`StartRootMotionLunge` 0x006A3C50: the root motion's +0x64 = 0x1F4).
+pub const LUNGE_MS: i32 = 500;
+
+/// The swing's lunge (`CSSubActionHandler::Swing` 0x007A87C0 after its clip is played, 0x007A8A8E-0x007A8BA7, read 2026-11-06):
+/// only at a creature target, and not where that target is itself lunging at this attacker (its attack target the attacker and
+/// its root motion's +0x6A set, `IsRootMotionLunging` 0x006A3CB0). The attacker's place on the target's ring is asked and claimed
+/// (`MeleeRingSpot`, slot 0x98, with the space 0.0: `fits` is the place's test at that space); none fails the swing −5, its clip
+/// already playing. Farther than 0.25 m from it, and with the way from it to the target's strike point (slot 0x74 from the
+/// attacker's place) within 30 degrees of the attacker's facing, the lunge starts toward the place
+/// (`CCCreature::StartRootMotionLunge` 0x006A3C50, ECX the attacker): unless the attacker's effects' flags have bit 1
+/// (DISABLE_MOVEMENT), its root motion's target is the place, its ease-position byte +0x68 and run-without-a-clip byte +0x6A set
+/// and its end 500 ms ([`LUNGE_MS`]); the creature's `lunging` flag is that +0x6A, which `EndShared` clears. The place stands at
+/// its ring's centre height (`melee_ring_place`). The distance to it is three-dimensional (`Vector3::Magnitude` at
+/// 0x007A8B1F). Answers the place lunged to.
+pub fn swing_lunge(
+    f: &mut Functions<'_>,
+    attacker: u32,
+    target: u32,
+    fits: &dyn Fn([f32; 2]) -> bool,
+) -> Result<Option<[f32; 3]>, i32> {
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return Ok(None);
+    };
+    // 0x007A8AA5 `TEST EBX, EBX; JZ 0x007a8bac` (no creature target: no lunge); 0x007A8AAD-0x007A8AD2: the target's combat data
+    // (+0xC60) with +4 the attacker (`CMP EAX, [ECX + 0x4]; JNZ`) and `IsRootMotionLunging` true (`JNZ 0x007a8bac`) skips it.
+    if t.kind != crate::world::ObjectType::Creature
+        || (t.creature.attack_target == Some(attacker) && t.creature.lunging)
+    {
+        return Ok(None);
+    }
+    let (here, facing) = (a.position, a.facing.to_radians());
+    // 0x007A8AF8-0x007A8B08 slot 0x98 (`MeleeRingSpot`) with `PUSH 0x0; PUSH 0x1; PUSH 0.0`; 0x007A8B0C `JZ 0x007a8bdb`
+    // (`MOV EAX, 0xfffffffb`, -5).
+    let Some(spot) = crate::combat::melee_ring::melee_ring_place(f, attacker, target, true, fits) else {
+        return Err(crate::swing::NO_SPACE);
+    };
+    let off: [f32; 3] = std::array::from_fn(|i| here[i] - spot[i]);
+    // 0x007A8B31 `Vector3::Magnitude`, 0x007A8B36 `FCOMP float [0x00aff3e8]`, 0x007A8B41 `TEST AH, 0x41; JNZ 0x007a8bac`: no
+    // lunge at 0.25 m or nearer.
+    if off.iter().map(|v| v * v).sum::<f32>().sqrt() <= LUNGE_LEAST {
+        return Ok(None);
+    }
+    let strike = crate::combat::melee_ring::striking_point(f, target, here);
+    let way: [f32; 3] = std::array::from_fn(|i| strike[i] - spot[i]);
+    let length = way.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if length <= 0.0 {
+        return Ok(None);
+    }
+    // The facing vector (+0x130) of the world's facing, as `attack_pending_turn` reads it: (-sin, cos, 0).
+    let forward = [-facing.sin(), facing.cos(), 0.0];
+    let cosine = (0..3)
+        .map(|i| forward[i] * way[i] / length)
+        .sum::<f32>()
+        .clamp(-1.0, 1.0);
+    // 0x007A8B89 `AngleBetween(+0x130, ..)`, 0x007A8B8E `FCOMP double [0x00af7068]`, 0x007A8B99 `TEST AH, 0x5; JP 0x007a8bac`:
+    // the lunge only below 30 degrees.
+    if cosine.acos().to_degrees() >= LUNGE_CONE {
+        return Ok(None);
+    }
+    // StartRootMotionLunge 0x006A3C5F `CALL GetEffectsFlags`, 0x006A3C64 `TEST AL, 0x1; JNZ 0x006a3ca8` (nothing set); else
+    // 0x006A3C86 `MOV byte [EAX + 0xea], 0x1`, 0x006A3C90 the target at +0xD0, 0x006A3C97 +0xE8 = 1, 0x006A3C9E +0xE4 = 0x1f4.
+    if crate::effects::effects_flags(f.world, f.data, attacker) & FLAG_MOVEMENT_DISABLED != 0 {
+        return Ok(None);
+    }
+    if let Some(o) = f.world.get_mut(attacker) {
+        o.creature.lunging = true;
+    }
+    Ok(Some(spot))
+}
+
+/// The bit of `GetEffectsFlags` that stops a creature's own movement (`EFFECT_FLAG_DISABLE_MOVEMENT`, 1): an approach's later
+/// runs fail −8 with it (`ApproachMelee` 0x007AA560 at 0x007AA7D0), and the swing's lunge does not start (0x006A3C64).
+pub const FLAG_MOVEMENT_DISABLED: i32 = 1;
+
+/// Whether the creature's effects forbid its own movement ([`FLAG_MOVEMENT_DISABLED`]).
+pub fn movement_disabled(f: &Functions<'_>, object: u32) -> bool {
+    crate::effects::effects_flags(f.world, f.data, object) & FLAG_MOVEMENT_DISABLED != 0
+}
+
+/// `CSSubActionHandler::AttackPrepare`'s turn-attack branch (0x007A6150 at 0x007A62C4, read 2026-11-06): a melee attacker whose
+/// apr_base `HasTurnAttacks` is set (`GetAppearanceHasTurnAttacks` 0x006A8AA0) and whose target's strike point (slot 0x74 from
+/// its place) lies between 45 and 135 degrees off its facing, both ends taken (|angle - 90| <= 45: the x87 compare's `<` and
+/// `==` read together, DAOLib 2920c1d), attacks with the side turn ([`attack_pending_turn`], sub-action 13) in place of the turn
+/// to face and the swing (39 and 1).
+pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
+    let (Some(a), Some(data)) = (f.world.get(attacker), f.data) else {
+        return false;
+    };
+    // 0x007A62C4 `CALL GetAppearanceHasTurnAttacks`, 0x007A62CB `JZ 0x007a6348` (the turn and the swing).
+    if f.world.get(target).is_none() || !crate::world::creature::appearance_has_turn_attacks(data, a.appearance) {
+        return false;
+    }
+    let (here, facing) = (a.position, a.facing.to_radians());
+    let aim = crate::combat::melee_ring::striking_point(f, target, here);
+    let d: [f32; 3] = std::array::from_fn(|i| aim[i] - here[i]);
+    let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if length <= 0.0 {
+        return false;
+    }
+    let forward = [-facing.sin(), facing.cos(), 0.0];
+    let cosine = (0..3).map(|i| forward[i] * d[i] / length).sum::<f32>().clamp(-1.0, 1.0);
+    // 0x007A630F `AngleBetweenUnitDegrees(+0x130, ..)`, 0x007A631F `FSUB double [0x00b02cc0]` (90), `FABS`, 0x007A6337 `FCOMP
+    // float [0x00b1d57c]` (45), 0x007A633F `TEST AH, 0x41; JNP 0x007a640c` (the side attack when below or equal).
+    (cosine.acos().to_degrees() - 90.0).abs() <= 45.0
 }
 
 /// A creature's head height where it has no model or no `head` node (0x00B0F44C).
@@ -883,34 +1082,49 @@ pub struct SwingTiming {
     pub fade: f32,
 }
 
+/// `Animation::BlendLength` (0x00694FE0) of a time in milliseconds with the blend code -2.0, the one the swing's play passes
+/// (0x006A41A0): a fifth, in integer arithmetic as the exe divides (0x00694FE4 `MOV ECX, 0x14`, 0x00695015 `IMUL ECX`,
+/// 0x0069501A `MOV EAX, 0x51eb851f` / `IMUL ECX` / `SAR EDX, 0x5` / `SHR EAX, 0x1f` / `ADD EAX, EDX`: ms x 20 / 100, truncated
+/// toward 0).
+pub fn blend_length_ms(ms: i32) -> i32 {
+    // 0x00694FE0: 0x00694FE4 `MOV ECX, 0x14`, 0x0069501A `MOV EAX, 0x51eb851f`, 0x00695021 `SAR EDX, 0x5`, 0x00695026 `SHR EAX, 0x1f`.
+    let x = ms.wrapping_mul(0x14);
+    let high = ((i64::from(x) * 0x51EB_851F) >> i32::BITS) as i32;
+    let q = high >> 0x5;
+    q + ((q as u32) >> 0x1f) as i32
+}
+
 /// [`SwingTiming`] for a clip of `length` seconds (none: the creature has none to play) and the scripts' `duration` (none
-/// or not above 0: not set), `humanoid` being the creature's own flag (the scripts only set a time for one).
-pub fn swing_timing(
-    duration: Option<f32>,
-    length: Option<f32>,
-    humanoid: bool,
-    fallback: f32,
-    fade: f32,
-) -> SwingTiming {
-    let asked = duration.filter(|d| *d > 0.0);
-    match (asked, length) {
-        (Some(d), Some(l)) if humanoid => SwingTiming {
-            seconds: d,
-            speed: ((l - 0.2 * d) / d).max(0.1),
-            fade: (0.2 * d).max(0.05),
-        },
-        (Some(d), _) if humanoid => SwingTiming {
-            seconds: d,
-            speed: 1.0,
-            fade,
-        },
-        (_, Some(l)) => SwingTiming {
-            seconds: l * 0.8,
-            speed: 1.0,
-            fade,
-        },
+/// or not above 0: not set). The times are the exe's whole milliseconds: the scripts' `SetAttackDuration` stores
+/// `trunc(seconds x 1000.0)` (0x00659D30, DAOLib dev/script_commands/objects.md) and the clip's length is its node's in
+/// milliseconds (`AnimationLength`, `ftol`), both [`crate::ai_slice::ms_of`]. `PlayAttackAnimationRow` (0x006A41A0, read
+/// 2026-11-06) gates the scripts' time by its value alone (`[+0xC60]+0x64 > 0`), whatever the creature: with it the fade is
+/// `BlendLength(D)`, the speed `(L - BlendLength(D)) / D` and the swing lasts `D`; without it the fade is `BlendLength(L)`,
+/// the speed 1 and the swing lasts `L - BlendLength(L)` ([`blend_length_ms`]). `fade` is the host's own where there is no
+/// clip at all.
+pub fn swing_timing(duration: Option<f32>, length: Option<f32>, fallback: f32, fade: f32) -> SwingTiming {
+    let whole = |seconds: f32| crate::ai_slice::ms_of(seconds) as i32;
+    let secs = crate::movement::ms_seconds;
+    let asked = duration.map(whole).filter(|d| *d > 0);
+    match (asked, length.map(whole)) {
+        (Some(d), Some(l)) => {
+            let blend = blend_length_ms(d);
+            SwingTiming {
+                seconds: secs(d),
+                speed: (l - blend) as f32 / d as f32,
+                fade: secs(blend),
+            }
+        }
+        (None, Some(l)) => {
+            let blend = blend_length_ms(l);
+            SwingTiming {
+                seconds: secs(l - blend),
+                speed: 1.0,
+                fade: secs(blend),
+            }
+        }
         (Some(d), None) => SwingTiming {
-            seconds: d,
+            seconds: secs(d),
             speed: 1.0,
             fade,
         },
@@ -1227,8 +1441,15 @@ impl Functions<'_> {
     pub(crate) fn attack_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
             691 => {
-                // SetAttackResult (0x0065DE40): per hand the result, the target (the current
-                // command's object 0) and, but for a miss, the effect kept under a new id.
+                // SetAttackResult (`ScriptCommand::SETATTACKRESULT` 0x0065DE40, read 2026-11-06): only for a creature with a
+                // current command whose object 0 is not -1 (any command, finished or not); per hand the result and that
+                // target; for a result other than a miss with an effect of a type (+0x24) not 0, the hand's effect is the
+                // effect's own id (+0x20) and a copy is kept (`CCCombatData::StoreImpactEffect` 0x007C3840); else the
+                // hand's effect is left as it was (-1 after a command's end). Disassembly: 0x0065DF14 `JZ 0x0065e00d` (no
+                // creature), 0x0065DF25 (`GetCurrentCommand` null), 0x0065DF38 `CMP ESI, -0x1; JZ` (object 0 is -1); per hand
+                // 0x0065DF48/0x0065DF4F +4 and +0 written, 0x0065DF51 `CMP result, 0x3; JZ`, 0x0065DF5C effect null, 0x0065DF60
+                // `CMP [ECX + 0x24], 0` (its type), then 0x0065DF6A `MOV [EAX + 0x8], [ECX + 0x20]` and 0x0065DFA0 the store; the
+                // off hand the same at 0x0065DFAC-0x0065E008.
                 let attacker = m.pop_object()?;
                 let result1 = m.pop_int()?;
                 let effect1 = self.pop_effect(m)?;
@@ -1237,27 +1458,25 @@ impl Functions<'_> {
                 let Some(o) = self.world.get_mut(attacker) else {
                     return Ok(());
                 };
-                let target = o
+                let Some(target) = o
                     .current
                     .as_ref()
                     .and_then(|c| c.objects.first().copied())
-                    .unwrap_or(OBJECT_INVALID);
+                    .filter(|t| *t != OBJECT_INVALID)
+                else {
+                    return Ok(());
+                };
                 let record = &mut o.creature.attack;
                 for (hand, (result, effect)) in [(result1, effect1), (result2, effect2)].into_iter().enumerate() {
-                    let mut id = 0;
-                    if result != 0 && result != RESULT_MISS {
-                        record.next_effect += 1;
-                        id = record.next_effect;
-                        record.effects.push((id, effect));
+                    record.hands[hand].result = result;
+                    record.hands[hand].target = target;
+                    if result != RESULT_MISS && effect.kind != 0 {
+                        record.hands[hand].effect = effect.id;
+                        record.effects.push((effect.id, effect));
                         if record.effects.len() > KEPT_EFFECTS {
                             record.effects.remove(0);
                         }
                     }
-                    record.hands[hand] = Hand {
-                        result,
-                        target,
-                        effect: id,
-                    };
                 }
             }
             353 | 394 => {
@@ -1712,26 +1931,28 @@ mod tests {
     fn pending_reads_back_the_results() {
         let (mut world, mut scripts, attacker, target) = fight(1, RESULT_MISS);
         let swing = pending(&mut world, &mut scripts, attacker, target).unwrap();
-        // The hit keeps its effect (id 1), the miss none; both aimed at the command's target.
+        // The hit keeps its effect under the effect's own id (0x0065DE40: +0x20), the miss none; both aimed at the command's
+        // target.
+        let kept_id = swing.hands[0].effect;
+        assert!(kept_id > 0);
+        assert_eq!((swing.hands[0].result, swing.hands[0].target), (1, target));
         assert_eq!(
-            swing.hands,
-            [
-                Hand {
-                    result: 1,
-                    target,
-                    effect: 1
-                },
-                Hand {
-                    result: RESULT_MISS,
-                    target,
-                    effect: 0
-                },
-            ]
+            swing.hands[1],
+            Hand {
+                result: RESULT_MISS,
+                target,
+                effect: 0
+            }
         );
         assert_eq!(swing.duration, Some(1.25));
         assert!(!swing.missed());
-        // GetAttackImpactDamageEffect(attacker, 1) is the main hand's impact, 5 damage.
-        let stack = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(1)]);
+        // GetAttackImpactDamageEffect(attacker, kept_id) is the main hand's impact, 5 damage.
+        let stack = crate::combat::tests::call(
+            &mut world,
+            attacker,
+            695,
+            &[Value::Object(attacker), Value::Int(kept_id)],
+        );
         let Value::Engine(Engine { kind: EFFECT, id }) = stack[0] else {
             panic!("{stack:?}")
         };
@@ -1740,13 +1961,23 @@ mod tests {
         };
         assert_eq!(e.floats, [5.0]);
         // Fetched, it is gone: a second impact for the same effect finds an empty one.
-        let again = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(1)]);
+        let again = crate::combat::tests::call(
+            &mut world,
+            attacker,
+            695,
+            &[Value::Object(attacker), Value::Int(kept_id)],
+        );
         let Value::Engine(Engine { id, .. }) = again[0] else {
             panic!()
         };
         assert!(matches!(world.engine(id), Some(EngineData::Effect(e)) if *e == EffectData::default()));
         // An id not kept is an empty effect.
-        let stack = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(2)]);
+        let stack = crate::combat::tests::call(
+            &mut world,
+            attacker,
+            695,
+            &[Value::Object(attacker), Value::Int(kept_id + 100)],
+        );
         let Value::Engine(Engine { id, .. }) = stack[0] else {
             panic!()
         };
@@ -1757,8 +1988,10 @@ mod tests {
     fn pending_fails_without_a_result_or_a_living_target() {
         let (mut world, mut scripts, attacker, target) = fight(0, 0);
         assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(FAILED));
+        // A deathblow fails the swing (GetSwingResults false, 0x006A4100): the -2 a player sees is the clear the scripts'
+        // CommandDeathBlow in front makes.
         let (mut world, mut scripts, attacker, target) = fight(RESULT_DEATHBLOW, 0);
-        assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(CLEARED));
+        assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(FAILED));
         let (mut world, mut scripts, attacker, target) = fight(1, 0);
         world.set_dead_for_test(target, true);
         assert_eq!(
@@ -1784,7 +2017,11 @@ mod tests {
             events.push(q.event);
         }
         let ints: Vec<_> = events.iter().map(|e| (e.kind, e.ints.clone())).collect();
-        assert_eq!(ints, [(ATTACK_IMPACT, vec![2, 1]), (ATTACK_IMPACT, vec![1, 2])]);
+        let ids = swing.hands.map(|h| h.effect);
+        assert_eq!(
+            ints,
+            [(ATTACK_IMPACT, vec![2, ids[0]]), (ATTACK_IMPACT, vec![1, ids[1]])]
+        );
         assert!(
             events
                 .iter()
@@ -2021,22 +2258,25 @@ mod tests {
     #[test]
     fn a_humanoids_swing_lasts_the_scripts_time_and_the_clip_is_fitted_to_it() {
         // Alistair: a clip of 2.4 s fitted to 1.9 s: the speed takes the fade's fifth off the clip.
-        let t = swing_timing(Some(1.9), Some(2.4), true, 1.5, 0.4);
-        assert!((t.seconds - 1.9).abs() < 1e-6 && (t.fade - 0.38).abs() < 1e-6);
-        assert!((t.speed - (2.4 - 0.38) / 1.9).abs() < 1e-6);
+        // The times are whole milliseconds (0x00659D30's trunc): 1.5 s and 2.5 s are exact.
+        let t = swing_timing(Some(1.5), Some(2.5), 1.5, 0.4);
+        assert!((t.seconds - 1.5).abs() < 1e-6 && (t.fade - 0.3).abs() < 1e-6);
+        assert!((t.speed - (2.5 - 0.3) / 1.5).abs() < 1e-6);
+        // BlendLength (0x00694FE0) truncates the fifth: 1999 ms gives 399, not 399.8.
+        assert_eq!(blend_length_ms(1999), 399);
     }
 
+    /// Without the scripts' time the swing is the clip less its fade of a fifth (0x006A41A0); a time set is taken whatever the
+    /// creature is (the gate is the time's value alone).
     #[test]
     fn a_swing_without_the_scripts_time_is_the_clips_less_a_fifth() {
-        let t = swing_timing(None, Some(2.0), true, 1.5, 0.4);
-        assert_eq!((t.seconds, t.speed, t.fade), (1.6, 1.0, 0.4));
-        // A creature that is no humanoid ignores a time set: the clip's.
-        let t = swing_timing(Some(1.0), Some(2.0), false, 1.5, 0.4);
-        assert_eq!((t.seconds, t.speed), (1.6, 1.0));
+        let t = swing_timing(None, Some(2.0), 1.5, 0.1);
+        assert!((t.seconds - 1.6).abs() < 1e-6 && t.speed == 1.0 && (t.fade - 0.4).abs() < 1e-6);
+        assert_eq!(swing_timing(Some(1.0), Some(2.0), 1.5, 0.1).seconds, 1.0);
         // No clip at all: the time asked for, else the fallback.
-        assert_eq!(swing_timing(Some(1.0), None, false, 1.5, 0.4).seconds, 1.0);
-        assert_eq!(swing_timing(None, None, false, 1.5, 0.4).seconds, 1.5);
-        assert_eq!(swing_timing(Some(0.0), None, true, 1.5, 0.4).seconds, 1.5);
+        assert_eq!(swing_timing(Some(1.0), None, 1.5, 0.4).seconds, 1.0);
+        assert_eq!(swing_timing(None, None, 1.5, 0.4).seconds, 1.5);
+        assert_eq!(swing_timing(Some(0.0), None, 1.5, 0.4).seconds, 1.5);
     }
 
     /// The deathblow's attacker takes the nearest of the large creature's sync spots within 1.5 m, and a spot table with no row (or
@@ -2065,5 +2305,194 @@ mod tests {
         // The search stops at the first table with no row, or no Percentage, though the fourth would fit.
         assert_eq!(at([row(0.1), None, row(2.0), row(2.0), row(2.0)], 0.3), 0);
         assert_eq!(at([row(1.0), none, row(2.0), row(2.0), row(2.0)], 0.3), 1);
+    }
+
+    /// The two hands' results are animated as one (`Combat::MergeAttackResults` 0x0069F530): a critical is a hit, a lone
+    /// backstab stays a backstab (its own row, 2006), a hit with a miss is a hit, and a mix the table has no row for is 0: no
+    /// clip at all (`Swing` 0x007A8991 `JZ 0x007a8a7f`). Branches covered: 0x0069F555 (b 0), 0x0069F54C (a 0), 0x0069F563/
+    /// 0x0069F567 (a 1), 0x0069F574/0x0069F579 (a 3), 0x0069F582 (a 4), the 0 tails; GetSwingResults 0x006A40F7, 0x006A4100/
+    /// 0x006A4109 and 0x006A4133 (the dual wielder's bits).
+    #[test]
+    fn the_hands_results_merge_into_the_one_the_clip_is_picked_by() {
+        assert_eq!(merge_attack_results(2, 0), 1);
+        assert_eq!(merge_attack_results(9, 0), 9);
+        assert_eq!(merge_attack_results(0, 3), 3);
+        assert_eq!(merge_attack_results(1, 3), 1);
+        assert_eq!(merge_attack_results(3, 2), 1);
+        assert_eq!(merge_attack_results(3, 3), 3);
+        assert_eq!(merge_attack_results(4, 3), 1);
+        assert_eq!(merge_attack_results(1, 9), 0);
+        assert_eq!(merge_attack_results(9, 1), 0);
+        assert_eq!(merge_attack_results(5, 1), 0);
+        // The swing fails with no result or a deathblow in either hand (GetSwingResults 0x006A40D0); a dual wielder's mask
+        // names the hands that attacked, any other creature's is 3.
+        assert_eq!(swing_results(0, 0, 0), None);
+        assert_eq!(swing_results(1, RESULT_DEATHBLOW, 2), None);
+        assert_eq!(swing_results(9, 0, 1), Some((9, 3)));
+        assert_eq!(swing_results(0, 2, 2), Some((1, 2)));
+        assert_eq!(swing_results(5, 0, 2), Some((5, 0)));
+    }
+
+    /// A forced result (CommandAttack's nForcedResult) plays that result and runs no COMMAND_PENDING, so no roll is made and the
+    /// records stay empty: the swing deals no damage (`Swing` 0x007A893E `JNZ 0x007a8980`, 0x007A8984 the mask 3). A shot's
+    /// forced result is its main hand's (`ShotPending` 0x007A6554 `JNZ 0x007a663a`, 0x007A6641).
+    #[test]
+    fn a_forced_attack_rolls_nothing_and_strikes_with_no_record() {
+        for ranged in [false, true] {
+            let (mut world, mut scripts, attacker, target) = fight(1, 0);
+            world.get_mut(attacker).unwrap().current.as_mut().unwrap().ints = vec![RESULT_MISS];
+            let mut f = Functions::new(&mut world);
+            f.scripts = Some(&mut scripts);
+            let swing = attack_pending(&mut f, attacker, target, ranged).unwrap();
+            assert_eq!(swing.duration, None, "the scripts did not run");
+            assert_eq!(swing_key(&swing, forced_result(&world, attacker), 0), (RESULT_MISS, 3));
+            let main = world.get(attacker).unwrap().creature.attack.hands[0].result;
+            assert_eq!(main, if ranged { RESULT_MISS } else { 0 }, "ranged {ranged}");
+        }
+    }
+
+    /// A shot's step tests the shooter as the swing does, with its own codes (ShotPending 0x007A6490): −3 for a dead shooter,
+    /// −8 where it may not fight; then only the command's result decides, not the hands'. Branches: 0x007A6502 (`JZ 0x007a6677`,
+    /// −3), 0x007A6512 (−8), 0x007A65FC (`JZ 0x007a6645`, −1).
+    #[test]
+    fn a_shot_refuses_a_dead_or_disabled_shooter_and_reads_only_the_command_result() {
+        let run = |world: &mut World, scripts: &mut Table, attacker, target| {
+            let mut f = Functions::new(world);
+            f.scripts = Some(scripts);
+            attack_pending(&mut f, attacker, target, true)
+        };
+        let (mut world, mut scripts, attacker, target) = fight(0, 0);
+        world.get_mut(attacker).unwrap().command_result = 1;
+        assert!(
+            run(&mut world, &mut scripts, attacker, target).is_ok(),
+            "no hand set, the command result 1"
+        );
+        world.get_mut(attacker).unwrap().command_result = 0;
+        assert_eq!(run(&mut world, &mut scripts, attacker, target), Err(FAILED));
+        world.get_mut(attacker).unwrap().effects.push(EffectData {
+            flags: FLAG_SWING_DISABLED,
+            ..EffectData::default()
+        });
+        assert_eq!(
+            run(&mut world, &mut scripts, attacker, target),
+            Err(crate::combat::ability::DISABLED)
+        );
+        world.set_dead_for_test(attacker, true);
+        assert_eq!(run(&mut world, &mut scripts, attacker, target), Err(NO_SHOOTER));
+    }
+
+    /// The swing's lunge closes the gap to the attacker's ring place when it stands off it and faces the target (Swing
+    /// 0x007A8A8E-0x007A8BA7): never at a place within 0.25 m, never facing away, never for a rooted attacker, and a ring with
+    /// no room fails the swing −5. The lunge is the creature's until its command ends (EndShared clears +0xEA). Branches:
+    /// 0x007A8B41 (0.25 m), 0x007A8B9C (30 degrees), 0x006A3C66 (DISABLE_MOVEMENT), 0x007A8B0C (−5).
+    #[test]
+    fn a_swing_lunges_to_its_ring_place_only_when_off_it_and_facing_the_target() {
+        let open = |_: [f32; 2]| true;
+        let (mut world, _, attacker, target) = fight(1, 0);
+        // The target at (2, 0); the attacker 1.9 m off along -x, facing +x (the engine angle -90).
+        world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
+        world.get_mut(attacker).unwrap().facing = -90.0;
+        let mut f = Functions::new(&mut world);
+        let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
+        assert!(
+            (spot[0] - 2.0).hypot(spot[1]) < 2.0,
+            "the place is on the target's ring: {spot:?}"
+        );
+        assert!(world.get(attacker).unwrap().creature.lunging);
+        // Facing away: none.
+        world.get_mut(attacker).unwrap().creature.lunging = false;
+        world.get_mut(attacker).unwrap().facing = 90.0;
+        assert_eq!(
+            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open),
+            Ok(None)
+        );
+        // Rooted: none.
+        world.get_mut(attacker).unwrap().facing = -90.0;
+        world.get_mut(attacker).unwrap().effects.push(EffectData {
+            flags: FLAG_MOVEMENT_DISABLED,
+            ..EffectData::default()
+        });
+        assert_eq!(
+            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open),
+            Ok(None)
+        );
+        assert!(!world.get(attacker).unwrap().creature.lunging);
+        // Standing on the place: none.
+        world.get_mut(attacker).unwrap().effects.clear();
+        world.get_mut(attacker).unwrap().position = spot;
+        assert_eq!(
+            swing_lunge(&mut Functions::new(&mut world), attacker, target, &open),
+            Ok(None)
+        );
+        // No room on the ring.
+        world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
+        assert_eq!(
+            swing_lunge(&mut Functions::new(&mut world), attacker, target, &|_| false),
+            Err(crate::swing::NO_SPACE)
+        );
+        // The command's end ends it.
+        world.get_mut(attacker).unwrap().creature.lunging = true;
+        let done = world.get_mut(attacker).unwrap().current.take().unwrap();
+        world.end_shared_creature(attacker, &done);
+        assert!(!world.get(attacker).unwrap().creature.lunging);
+    }
+
+    /// SetAttackResult writes nothing for a creature with no command under way, or one whose command names no object
+    /// (0x0065DE40: 0x0065DF25, 0x0065DF3B); a miss keeps no effect and leaves the hand's id as the last command's end left it
+    /// (0x0065DFBA `CMP result, 0x3; JZ`).
+    #[test]
+    fn an_attack_result_is_kept_only_for_a_command_with_a_target() {
+        let (mut world, mut scripts, attacker, target) = fight(1, RESULT_MISS);
+        let done = world.get_mut(attacker).unwrap().current.take().unwrap();
+        world.end_shared_creature(attacker, &done);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        let mut e = EventData::new(COMMAND_PENDING);
+        e.objects = vec![attacker, target];
+        let _ = f.run_on_object(attacker, e);
+        assert_eq!(world.get(attacker).unwrap().creature.attack.hands, [Hand::RESET; 2]);
+        // With the command under way the miss hand's id stays the reset's -1.
+        let (mut world, mut scripts, attacker, target) = fight(1, RESULT_MISS);
+        world.get_mut(attacker).unwrap().creature.attack.end_command();
+        let swing = pending(&mut world, &mut scripts, attacker, target).unwrap();
+        assert_eq!(swing.hands[1].effect, -1);
+        assert!(swing.hands[0].effect > 0);
+    }
+
+    /// A large creature with turn attacks (apr_base `HasTurnAttacks`, the ogre's) strikes to the side at a target 45 to 135
+    /// degrees off its facing, both ends taken, and turns to face one before or behind it (`AttackPrepare` 0x007A6150 at
+    /// 0x007A62C4); a creature without them always turns. Branches: 0x007A62CB (`JZ`, no turn attacks), 0x007A6342 (`JNP`,
+    /// |angle - 90| <= 45).
+    #[test]
+    fn only_a_creature_with_turn_attacks_strikes_to_the_side_and_only_at_a_side_target() {
+        struct Ogre;
+        impl crate::world::game::Data for Ogre {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == TABLE_APPEARANCE && column == "HasTurnAttacks").then_some(i32::from(row == 47))
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (mut world, _, attacker, target) = fight(1, 0);
+        // The target at (2, 0) from the attacker at the origin.
+        world.get_mut(attacker).unwrap().appearance = 47;
+        let wanted = |world: &mut World, facing: f32| {
+            world.get_mut(attacker).unwrap().facing = facing;
+            let mut f = Functions::new(world);
+            f.data = Some(&Ogre);
+            turn_attack_wanted(&f, attacker, target)
+        };
+        // Facing +y (0): the target is 90 degrees off; facing +x (-90): ahead; facing -x (90): behind.
+        assert!(wanted(&mut world, 0.0));
+        assert!(!wanted(&mut world, -90.0));
+        assert!(!wanted(&mut world, 90.0));
+        assert!(wanted(&mut world, -44.5), "45.5 degrees off: a side attack");
+        assert!(!wanted(&mut world, -47.0), "43 degrees off: a turn");
+        world.get_mut(attacker).unwrap().appearance = 1;
+        assert!(!wanted(&mut world, 0.0), "no turn attacks");
     }
 }
