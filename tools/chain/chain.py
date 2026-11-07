@@ -1877,6 +1877,14 @@ def cmd_porter(a):
             print("INCOMPLETE %s %s: a changed function's reading is reconciled whole (branches and fields)" % (k, v.get("name")))
             bad += 1
             continue
+        texts = {hexaddr(b["address"]): (b.get("condition"), b.get("effect")) for b in settled.get("branches") or []}
+        copied = [b for b in x["branches"] if is_addr(b.get("address", "")) and texts.get(hexaddr(b["address"])) == (
+            b.get("condition"), b.get("effect"))]
+        if x["branches"] and len(copied) * 2 > len(x["branches"]):
+            bad += 1
+            print("COPIED %s %s: %d of %d branches are the settled reading's words; the porter's reading must be its own"
+                  % (k, v.get("name"), len(copied), len(x["branches"])))
+            continue
         dis = rules.compare((settled, {"targets": {}}), (mine, {"targets": {}}), facts, src)[0]
         if dis:
             bad += 1

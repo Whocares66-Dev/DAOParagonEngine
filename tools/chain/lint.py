@@ -69,9 +69,13 @@ def test_start(tree, f):
     path = os.path.join(tree, f)
     if not os.path.isfile(path):
         return None
-    for i, l in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    for i, l in enumerate(lines):
         if l.strip().startswith("#[cfg(test)]"):
-            return i
+            # The module, not a test-only function: the next item that is not an attribute or a comment is `mod`.
+            nxt = next((x.strip() for x in lines[i + 1:] if x.strip() and not x.strip().startswith(("#[", "//"))), "")
+            if nxt.startswith(("mod ", "pub mod ", "pub(crate) mod ")):
+                return i + 1
     return None
 
 
