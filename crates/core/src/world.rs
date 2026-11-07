@@ -1522,6 +1522,21 @@ impl World {
         self.switch_game_mode(GameMode::Loading, true);
     }
 
+    /// The loading mode's LOD gate set (`GameModeLoading` +0x14B := 1): by the load's worker (0x006C65C6), by the light loading
+    /// once the party is placed (0x006C8650) and by the area load's steps while its chunks are pending (0x006C9199). Only the
+    /// loading mode's enter clears it, so a set made in another mode stays until the next load.
+    pub fn set_loading_lod(&mut self) {
+        self.interface.loading_lod = true;
+    }
+
+    /// Whether the current mode's frame tail runs `LodManager::Update` ([`GameMode::should_update_lod`]), the loading mode's
+    /// gate being [`Interface::loading_lod`].
+    pub fn should_update_lod(&self, movie_playing: bool) -> bool {
+        self.interface
+            .game_mode
+            .should_update_lod(movie_playing, self.interface.loading_lod)
+    }
+
     pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
         // -1 (GM_INVALID) asks for no mode: it goes straight to the base slot's store (0x0064165A), replacing a waiting base
         // request, and switches nothing (DAOLib dev/script_commands/game_modes.md, 5a934ff).
@@ -1807,6 +1822,10 @@ impl World {
             self.released_walkers = self.keep_out.leave();
         }
         self.interface.game_mode = mode;
+        // `GameModeLoading::Enter` clears the mode's LOD gate (0x006C5953).
+        if mode == GameMode::Loading {
+            self.interface.loading_lod = false;
+        }
         // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99).
         self.band_pass_due = true;
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's

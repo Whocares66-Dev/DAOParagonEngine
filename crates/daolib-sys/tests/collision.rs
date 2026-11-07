@@ -323,6 +323,19 @@ fn primitive_rays_keep_room_and_sound_metadata_without_faceted_proxies() {
     assert!(!scene.level_meets(4));
 }
 
+/// IAreaLayout::RoomAt 0x005D1E00: a hit whose shape's groups have bit 2 (Placeables, 4) is skipped.
+#[test]
+fn area_layout_room_at_skips_a_placeables_shape() {
+    const PLACEABLE_BOX: &str = r#"<NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc>
+    <NxGroupsMask bits0="36"/></NxShapeDesc></NxBoxShapeDesc>"#;
+    let scene = level_with_record("", PLACEABLE_BOX, IDENTITY, Some([-1, 0, 7, 9]));
+    assert_eq!(scene.room_hits([0.0, 0.0, 1.5]), Vec::<i32>::new());
+    assert_eq!(scene.room_at([0.0, 0.0, 1.5]), None);
+    let scene = level_with_record("", BOX, IDENTITY, Some([-1, 0, 7, 9]));
+    let hits = scene.room_hits([0.0, 0.0, 1.5]);
+    assert!(!hits.is_empty() && hits.iter().all(|r| *r == 7), "{hits:?}");
+}
+
 #[test]
 fn rays_inside_solids_keep_exits_but_cursor_rays_reject_them() {
     let scene = level("", BOX, IDENTITY);

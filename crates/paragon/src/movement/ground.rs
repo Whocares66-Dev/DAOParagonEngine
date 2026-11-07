@@ -639,15 +639,19 @@ impl Ground {
             paragon_core::get_height(world, Some(&data), id, has_model)
         });
         let [x, y, z] = at;
-        let room = self.0.collision.read().ok()?.room_at([x, y, z + height]);
+        let room = self.room_at([x, y, z + height]);
         kept.insert(id, (at, room));
         room
     }
 
     /// The room of a point (as [`Ground::room_of`] casts it for a creature), uncached: for a figure with no script
-    /// object.
+    /// object. `IAreaLayout::RoomAt` (0x005D1E00): the first hit of the ray (a placeable's shape skipped) whose room id the
+    /// area's room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk (`GetLayoutChunk` 0x005CA100), whose id is
+    /// [`crate::world::rooms::LAYOUT_CHUNK`]. A level with no room list here (a chunked area's terrain chunks are its
+    /// rooms) takes the first hit as it is, INFERRED: its list of chunks is not read into `sees`.
     pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
-        self.0.collision.read().ok()?.room_at(at)
+        let hits = self.0.collision.read().ok()?.room_hits(at);
+        Some(room_from_hits(&hits, &self.0.sees))
     }
 
     /// Each room's `sees` and `connects` (rooms.rs).
@@ -775,6 +779,15 @@ impl Ground {
         let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_core::EYE_HEIGHT];
         self.clear(eye(a.position), eye(b.position))
     }
+}
+
+/// `IAreaLayout::RoomAt`'s choice (0x005D1E00) among the ray's candidate hits' room ids, in order: the first the area's room
+/// list holds (`known`'s keys; an empty list holds every hit's, see [`Ground::room_at`]), else the layout chunk.
+fn room_from_hits(hits: &[i32], known: &HashMap<i32, Vec<i32>>) -> i32 {
+    hits.iter()
+        .copied()
+        .find(|room| known.is_empty() || known.contains_key(room))
+        .unwrap_or(crate::world::rooms::LAYOUT_CHUNK)
 }
 
 /// Each room's number and the rooms it sees and opens onto: the layout's room list (`<level>.arl`) gives each room's
@@ -1045,6 +1058,27 @@ fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes) {
 
 #[cfg(test)]
 mod tests {
+    /// `IAreaLayout::RoomAt` 0x005D1E00: the first hit the room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk
+    /// (`GetLayoutChunk` 0x005CA100).
+    #[test]
+    fn area_layout_room_at_takes_the_first_known_hit_else_the_layout_chunk() {
+        use crate::world::rooms::LAYOUT_CHUNK;
+        use bevy::platform::collections::HashMap;
+        let known: HashMap<i32, Vec<i32>> = [(7, vec![]), (9, vec![])].into_iter().collect();
+        assert_eq!(
+            super::room_from_hits(&[3, 9, 7], &known),
+            9,
+            "3 is not in the list: the next hit"
+        );
+        assert_eq!(super::room_from_hits(&[3], &known), LAYOUT_CHUNK);
+        assert_eq!(
+            super::room_from_hits(&[], &known),
+            LAYOUT_CHUNK,
+            "a miss answers the layout chunk, not none"
+        );
+        // A level with no room list here takes its first hit.
+        assert_eq!(super::room_from_hits(&[3, 9], &HashMap::default()), 3);
+    }
     use super::*;
     use paragon_core::{ObjectType, World};
 
@@ -1261,10 +1295,13 @@ mod tests {
     }
 
     #[test]
-    fn a_perceiver_in_no_room_sees_no_one() {
-        // An empty scene puts no creature in a room.
+    fn creatures_over_no_room_share_the_layout_chunk() {
+        // An empty scene puts no creature over a room's geometry: `IAreaLayout::RoomAt` (0x005D1E00) answers the layout chunk
+        // for both (`GetLayoutChunk` 0x005CA100), so each is in the other's room (the same chunk) and has one at all.
         let (w, a, b) = two();
-        assert!(!scene(&[(1101, &[1102])]).views(&w, a, b));
+        let ground = scene(&[(1101, &[1102])]);
+        assert_eq!(ground.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK));
+        assert!(ground.views(&w, a, b));
     }
 
     /// From `at` to `to` as a walker gets there: by the ray at `to` (`None`), or by its controller (`Some`), stepped 0.1 m

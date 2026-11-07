@@ -7798,22 +7798,32 @@ extern "C"
         });
     }
 
-    int32_t dl_collision_room_at(const dl_collision *c, const float at[3])
+    uint32_t dl_collision_room_hits(const dl_collision *c, const float at[3], int32_t *rooms, uint32_t capacity)
     {
-        // 0x005D1E00: a ray from (x, y, z + 2) down (0, 0, -1), unbounded, under the static geometry's 0x20; the first
-        // hit with a room id other than -1. The order the engine reports hits in is not read: nearest first is
-        // inferred.
+        // IAreaLayout::RoomAt 0x005D1E00: a ray from (x, y, z + 2) down (0, 0, -1), unbounded, under the static geometry's
+        // 0x20. Each hit in report order whose room id (hit +0x34) is not -1 and whose groups bits0 (hit +0x20) lack bit 2
+        // (the value 4, Placeables: `shr edx, 2; test dl, 1` at 0x005D1F13) is a candidate; the engine takes the first that
+        // the layout's GetRoomById finds, which the caller knows. The SDK's report order is not read (COLLISION.md): nearest
+        // first is inferred.
         const core::Point from{at[0], at[1], at[2] + 2.0F};
         const core::Point down{0, 0, -1};
         float least = 1e-4F;
         dl_collision_hit hit{};
-        for (int i = 0; i < 64 && NearestHit(*c, from, down, core::collision::kRoomMask, least, 1e5F, hit); ++i)
+        uint32_t n = 0;
+        for (int i = 0; i < 64 && n < capacity && NearestHit(*c, from, down, core::collision::kRoomMask, least, 1e5F, hit);
+             ++i)
         {
-            if (hit.room != -1)
-                return hit.room;
+            if (hit.room != -1 && (hit.bits0 & 4U) == 0)
+                rooms[n++] = hit.room;
             least = hit.distance + 1e-3F;
         }
-        return -1;
+        return n;
+    }
+
+    int32_t dl_collision_room_at(const dl_collision *c, const float at[3])
+    {
+        int32_t room = -1;
+        return dl_collision_room_hits(c, at, &room, 1) != 0 ? room : -1;
     }
 
     static uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,

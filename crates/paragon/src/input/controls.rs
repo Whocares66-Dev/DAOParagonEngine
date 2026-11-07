@@ -495,6 +495,16 @@ impl Pointer<'_, '_> {
         }
         window.cursor_position()
     }
+
+    /// The pointer in the window's physical pixels, the integers the cursor axes answer (`Input::AxisPair` 0x00892670).
+    pub fn physical(&self) -> Option<IVec2> {
+        let window = self.window.single().ok()?;
+        #[cfg(feature = "gui")]
+        if let Some((x, y)) = self.remote.as_ref().and_then(|r| r.cursor) {
+            return Some(IVec2::new(x as i32, y as i32));
+        }
+        window.physical_cursor_position().map(|p| p.as_ivec2())
+    }
 }
 
 /// The creatures the pick looks at: entity, script object, place, visibility.

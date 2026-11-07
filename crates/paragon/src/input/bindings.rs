@@ -12,7 +12,9 @@
 //!   Shift, Ctrl and Alt) and an action's input mappings under its keys. `IsDown` (0x00892340) is any of them down,
 //!   a chord's both keys, and only if the groups let the input through.
 //! - **A key down** (the state query, 0x0087E080, 0x0087E0E0): a keyboard key only with exactly its modifiers held (a
-//!   word of modifiers alone answers whether exactly those are held); a mouse button whatever is held.
+//!   word of modifiers alone answers whether exactly those are held); a mouse button likewise, with the first two
+//!   swapped under `SwapMouseButtons` (`QueryMouseState` 0x0087E0E0, the option at `ClientOptions` +0x350).
+//! - **`AxisPair`** (0x00892670): [`Inputs::axis_pair`], a numbered input's first binding's two keys as ints.
 
 use super::modes::InputModes;
 use super::tables::{Action, DEFAULT_KEYS, NumberedInput, REGISTRATIONS, Registration, Trigger};
@@ -257,23 +259,82 @@ impl Bindings {
     }
 }
 
+/// A mouse button's code as the engine numbers it: the first two swapped when `SwapMouseButtons` is set (0x0087E0E0
+/// compares the word's code with `0x0C + option` and `0x0D - option`; the event read swaps the same two, 0x0087FF40).
+fn engine_mouse_code(button: MouseButton, swapped: bool) -> Option<u16> {
+    mouse_code(button).map(|code| match (swapped, code) {
+        (true, mouse::LEFT) => mouse::RIGHT,
+        (true, mouse::RIGHT) => mouse::LEFT,
+        _ => code,
+    })
+}
+
+/// A device's answer to the state query: a bool (0x00897420) or an int (0x00897430).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Bool(bool),
+    Int(i32),
+}
+
 /// The devices' state this frame, as the state query reads it.
 struct Devices<'a> {
     keys: &'a ButtonInput<KeyCode>,
     buttons: &'a ButtonInput<MouseButton>,
     modifiers: Modifiers,
+    /// `SwapMouseButtons`.
+    swapped: bool,
+    /// The mouse's movement this frame, in whole pixels (+0x14, +0x18).
+    motion: IVec2,
+    /// The held cursor's point (the axes 0 and 1, +0x04, +0x08); none outside the window.
+    cursor: Option<IVec2>,
 }
 
 impl Devices<'_> {
-    /// The state query (slot 2, 0x0087E350) as a bool: a key with exactly its modifiers, a button whatever is held.
+    /// The state query (slot 2, 0x0087E350 over the devices, 0x0087DA50): none when no device answers.
+    ///
+    /// - Keyboard (0x0087E080): a bool, the key down and exactly its modifiers held; no code answers the modifiers alone.
+    /// - Mouse (0x0087E0E0): the codes 0x14 and 0x15 the movement as ints; a button code a bool, the button down and the
+    ///   word's modifiers exactly the held ones.
+    /// - Axes (0x0087DE70): the codes 0 and 1 the cursor's x and y as ints.
+    fn state(&self, word: InputWord) -> Option<Answer> {
+        match word.device()? {
+            Device::Keyboard if word.code() == 0 => Some(Answer::Bool(word.modifiers() == self.modifiers)),
+            Device::Keyboard => Some(Answer::Bool(
+                word.modifiers() == self.modifiers
+                    && self.keys.get_pressed().any(|k| scancode(*k) == Some(word.code())),
+            )),
+            Device::Mouse => match word.code() {
+                mouse::MOVE_X => Some(Answer::Int(self.motion.x)),
+                mouse::MOVE_Y => Some(Answer::Int(self.motion.y)),
+                code @ 0x0C..=0x13 => Some(Answer::Bool(
+                    word.modifiers() == self.modifiers
+                        && self
+                            .buttons
+                            .get_pressed()
+                            .any(|b| engine_mouse_code(*b, self.swapped) == Some(code)),
+                )),
+                _ => None,
+            },
+            Device::Axis => match (word.code(), self.cursor) {
+                (0, Some(at)) => Some(Answer::Int(at.x)),
+                (1, Some(at)) => Some(Answer::Int(at.y)),
+                _ => None,
+            },
+            Device::Numbered => None,
+        }
+    }
+
+    /// The answer as a bool, as `IsDown` takes it: an int or none is not down.
     fn down(&self, word: InputWord) -> bool {
-        match word.device() {
-            Some(Device::Keyboard) if word.code() == 0 => word.modifiers() == self.modifiers,
-            Some(Device::Keyboard) => {
-                word.modifiers() == self.modifiers && self.keys.get_pressed().any(|k| scancode(*k) == Some(word.code()))
-            }
-            Some(Device::Mouse) => self.buttons.get_pressed().any(|b| mouse_code(*b) == Some(word.code())),
-            _ => false,
+        self.state(word) == Some(Answer::Bool(true))
+    }
+
+    /// The answer as an int (`FUN_00897400`: none is 0, a bool its 0 or 1).
+    fn value(&self, word: InputWord) -> i32 {
+        match self.state(word) {
+            Some(Answer::Int(n)) => n,
+            Some(Answer::Bool(b)) => b as i32,
+            None => 0,
         }
     }
 
@@ -389,12 +450,20 @@ pub struct Inputs {
     pub wheel: f32,
     /// The mouse's movement this frame, in pixels.
     pub motion: Vec2,
+    /// Each pair-bound input's `AxisPair` this frame.
+    pairs: HashMap<NumberedInput, (i32, i32)>,
 }
 
 impl Inputs {
     /// `IsDown` (0x00892340).
     pub fn down(&self, input: NumberedInput) -> bool {
         self.down.contains(&input)
+    }
+
+    /// `Input::AxisPair` (0x00892670): the input's first binding's two keys' values as ints; (0, 0) when the groups on
+    /// bar the input (`AllowsInput`), or the binding has no second key or no first. The chord flag is not read.
+    pub fn axis_pair(&self, input: NumberedInput) -> (i32, i32) {
+        self.pairs.get(&input).copied().unwrap_or((0, 0))
     }
 }
 
@@ -426,7 +495,11 @@ pub fn read(
     mut registered: ResMut<Registered>,
     mut inputs: ResMut<Inputs>,
     mut messages: MessageWriter<KeyMessage>,
+    pointer: super::controls::Pointer,
+    mouse_buttons: Option<Res<super::controls::MouseButtons>>,
 ) {
+    // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
+    let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
     let modifiers = Modifiers::held(&keys);
     let mut events = Vec::new();
     let is_modifier = |k: &KeyCode| {
@@ -451,7 +524,7 @@ pub fn read(
             .chain(
                 buttons
                     .get_pressed()
-                    .filter_map(|b| mouse_code(*b).map(InputWord::mouse)),
+                    .filter_map(|b| engine_mouse_code(*b, swapped).map(InputWord::mouse)),
             )
             .collect::<Vec<_>>();
         for word in held {
@@ -486,7 +559,7 @@ pub fn read(
             buttons.get_just_released().copied().collect()
         };
         for b in changed {
-            if let Some(code) = mouse_code(b) {
+            if let Some(code) = engine_mouse_code(b, swapped) {
                 events.push(Event {
                     word: InputWord::mouse(code).with(modifiers),
                     trigger,
@@ -531,11 +604,29 @@ pub fn read(
         keys: &keys,
         buttons: &buttons,
         modifiers,
+        swapped,
+        motion: motion.delta.as_ivec2(),
+        cursor: pointer.physical(),
     };
     inputs.down.clear();
+    inputs.pairs.clear();
     for (input, list) in &registered.bindings.0 {
-        if modes.allows_input(*input) && list.iter().any(|b| devices.binding_down(b)) {
+        if !modes.allows_input(*input) {
+            continue;
+        }
+        if list.iter().any(|b| devices.binding_down(b)) {
             inputs.down.insert(*input);
+        }
+        if let Some(Binding {
+            first,
+            second: Some(second),
+        }) = list.first()
+            && !first.is_none()
+            && !second.is_none()
+        {
+            inputs
+                .pairs
+                .insert(*input, (devices.value(*first), devices.value(*second)));
         }
     }
     inputs.wheel = notches;
@@ -545,6 +636,96 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pressed_buttons(buttons: &[MouseButton]) -> ButtonInput<MouseButton> {
+        let mut input = ButtonInput::default();
+        for b in buttons {
+            input.press(*b);
+        }
+        input
+    }
+
+    /// `QueryMouseState` 0x0087E0E0 #1: a button is down only when the word's modifiers equal the held ones.
+    #[test]
+    fn query_mouse_state_counts_a_button_down_only_under_the_held_modifiers() {
+        let keys = ButtonInput::default();
+        let buttons = pressed_buttons(&[MouseButton::Left]);
+        let devices = |modifiers| Devices {
+            keys: &keys,
+            buttons: &buttons,
+            modifiers,
+            swapped: false,
+            motion: IVec2::ZERO,
+            cursor: None,
+        };
+        let left = InputWord::mouse(mouse::LEFT);
+        assert_eq!(devices(Modifiers::NONE).state(left), Some(Answer::Bool(true)));
+        assert_eq!(devices(Modifiers::SHIFT).state(left), Some(Answer::Bool(false)));
+        assert_eq!(
+            devices(Modifiers::SHIFT).state(left.with(Modifiers::SHIFT)),
+            Some(Answer::Bool(true))
+        );
+        assert_eq!(
+            devices(Modifiers::NONE).state(left.with(Modifiers::CTRL)),
+            Some(Answer::Bool(false))
+        );
+        // The movement codes answer ints, whatever is held.
+        let moving = Devices {
+            motion: IVec2::new(3, -2),
+            ..devices(Modifiers::ALT)
+        };
+        assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_X)), Some(Answer::Int(3)));
+        assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_Y)), Some(Answer::Int(-2)));
+    }
+
+    /// `QueryMouseState` 0x0087E0E0 #2: `SwapMouseButtons` swaps the codes 0x0C and 0x0D.
+    #[test]
+    fn query_mouse_state_swaps_the_first_two_buttons_under_the_option() {
+        let keys = ButtonInput::default();
+        let buttons = pressed_buttons(&[MouseButton::Left]);
+        let devices = |swapped| Devices {
+            keys: &keys,
+            buttons: &buttons,
+            modifiers: Modifiers::NONE,
+            swapped,
+            motion: IVec2::ZERO,
+            cursor: None,
+        };
+        let (left, right) = (InputWord::mouse(mouse::LEFT), InputWord::mouse(mouse::RIGHT));
+        assert_eq!(devices(false).state(left), Some(Answer::Bool(true)));
+        assert_eq!(devices(false).state(right), Some(Answer::Bool(false)));
+        assert_eq!(devices(true).state(left), Some(Answer::Bool(false)));
+        assert_eq!(devices(true).state(right), Some(Answer::Bool(true)));
+        assert_eq!(engine_mouse_code(MouseButton::Middle, true), Some(mouse::MIDDLE));
+    }
+
+    /// `Input::AxisPair` 0x00892670: (0, 0) when the groups bar the input; else the first binding's two keys as ints.
+    #[test]
+    fn input_axis_pair_answers_the_first_bindings_two_keys_unless_barred() {
+        let keys = ButtonInput::default();
+        let buttons = ButtonInput::default();
+        let devices = Devices {
+            keys: &keys,
+            buttons: &buttons,
+            modifiers: Modifiers::NONE,
+            swapped: false,
+            motion: IVec2::ZERO,
+            cursor: Some(IVec2::new(640, 360)),
+        };
+        let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
+        assert_eq!((devices.value(x), devices.value(y)), (640, 360));
+        // No device answers a numbered input's word or a cursor outside the window: 0.
+        let outside = Devices {
+            cursor: None,
+            ..devices
+        };
+        assert_eq!((outside.value(x), outside.value(y)), (0, 0));
+        // `Inputs::axis_pair` holds what `read` stored; an input it did not store (barred, or no pair) is (0, 0).
+        let mut inputs = Inputs::default();
+        inputs.pairs.insert(NumberedInput::CursorPosition, (640, 360));
+        assert_eq!(inputs.axis_pair(NumberedInput::CursorPosition), (640, 360));
+        assert_eq!(inputs.axis_pair(NumberedInput::ControlCameraYaw), (0, 0));
+    }
 
     #[test]
     fn the_texts_name_their_messages() {

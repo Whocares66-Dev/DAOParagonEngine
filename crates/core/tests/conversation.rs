@@ -153,10 +153,31 @@ fn game_mode_dialog_place_dialogue_camera_takes_unit_x_for_a_degenerate_directio
 /// (0x004137C0). The jumps at 0x006946AC and 0x006946B9 are the module update's gates, the exe's other slot (0x50).
 #[test]
 fn game_mode_update_runs_the_lod_pass_where_the_mode_says() {
-    assert!(GameMode::Explore.should_update_lod(false));
-    assert!(GameMode::Combat.should_update_lod(true));
-    assert!(GameMode::Cutscene.should_update_lod(false));
-    assert!(GameMode::Dialog.should_update_lod(false));
-    assert!(!GameMode::Dialog.should_update_lod(true));
-    assert!(!GameMode::Loading.should_update_lod(false));
+    assert!(GameMode::Explore.should_update_lod(false, false));
+    assert!(GameMode::Combat.should_update_lod(true, false));
+    assert!(GameMode::Cutscene.should_update_lod(false, false));
+    assert!(GameMode::Dialog.should_update_lod(false, false));
+    assert!(!GameMode::Dialog.should_update_lod(true, false));
+    // The loading mode's is its own byte, off until a load step sets it.
+    assert!(!GameMode::Loading.should_update_lod(false, false));
+    assert!(GameMode::Loading.should_update_lod(false, true));
+}
+
+/// GameModeLoading::ShouldUpdateLod 0x006C58E0 (+0x14B): `Enter` clears it (0x006C5953); `Worker` (0x006C65C6),
+/// `UpdateLightLoading` after `PlaceParty` (0x006C8650) and `AreaLoadSteps` (0x006C9199) set it. Only another enter clears it.
+#[test]
+fn game_mode_loading_should_update_lod_is_the_gate_a_load_step_sets() {
+    let mut w = World::default();
+    w.begin_loading(7);
+    assert_eq!(w.interface.game_mode, GameMode::Loading);
+    assert!(
+        !w.should_update_lod(false),
+        "the enter clears the gate: no LOD pass early in a load"
+    );
+    w.set_loading_lod();
+    assert!(w.should_update_lod(false), "a load step has set it");
+    w.set_game_mode(GameMode::Explore, true);
+    assert!(w.should_update_lod(false), "every other mode's slot is true");
+    w.begin_loading(2);
+    assert!(!w.should_update_lod(false), "the next enter clears it again");
 }

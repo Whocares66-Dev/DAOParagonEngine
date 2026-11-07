@@ -279,11 +279,21 @@ impl Collision {
         unsafe { ffi::dl_collision_level_meets(self.0, mask) != 0 }
     }
 
-    /// The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
-    /// static geometry's mask (0x20), the first hit whose actor has a room id. None where there is none.
+    /// The first room `IAreaLayout::RoomAt` (0x005D1E00) would consider at a point: a ray down from 2 m above `at` under the
+    /// static geometry's mask (0x20), the first hit whose actor has a room id and whose shape is not a placeable's. None
+    /// where there is none; [`Self::room_hits`] has them all, for the room list's test.
     pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
         let room = unsafe { ffi::dl_collision_room_at(self.0, at.as_ptr()) };
         (room != -1).then_some(room)
+    }
+
+    /// Every room id `IAreaLayout::RoomAt` (0x005D1E00) considers at a point, in the order of its ray's hits: those whose actor
+    /// has a room id (not -1) and whose shape's groups lack bit 2 (the value 4, Placeables). The engine takes the first its
+    /// room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk. The SDK's report order is inferred nearest first.
+    pub fn room_hits(&self, at: [f32; 3]) -> Vec<i32> {
+        let mut rooms = [0i32; 64];
+        let n = unsafe { ffi::dl_collision_room_hits(self.0, at.as_ptr(), rooms.as_mut_ptr(), rooms.len() as u32) };
+        rooms[..n as usize].to_vec()
     }
 
     /// Whether a creature's capsule stood at `feet` overlaps a shape that `mask` meets (OverlapCapsule 0x0082EC20, DAOLib

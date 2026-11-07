@@ -368,6 +368,11 @@ pub struct Interface {
     /// load, 3 saving, 7 an area transition or character creation's end, 8 a new game (`GameModeLoadingData`, DAOLib
     /// dev/LOAD_EVENTS.md "A request's kind"); 0 for none. DoAutoSave's gate reads it ([`may_autosave`]).
     pub loading_kind: i32,
+    /// The loading mode's LOD gate (`GameModeLoading` +0x14B, `ShouldUpdateLod` 0x006C58E0, DAOLib dev/LOAD_EVENTS.md): clear on
+    /// the mode's enter (0x006C5953), set by `Worker` (0x006C65C6), by `UpdateLightLoading` after `PlaceParty` (0x006C8650) and by
+    /// `AreaLoadSteps` while the area's chunks are waited for (0x006C9199). While clear, the mode's frame tail runs no
+    /// `LodManager::Update`, so no object gets a LOD band. See [`crate::World::set_loading_lod`].
+    pub loading_lod: bool,
     /// ShowStartMenu's flag on the music object (`[soundmgr+0x120]`+0x94, written at 0x0066A61D): "end-of-game credits",
     /// set to bShowCredits. The credits' start (0x005BBA20) then plays `music/_EndOfGameCredits`, and their end
     /// (0x005BBB00) puts `music/_menu` back and clears it (DAOLib dev/script_commands/game_modes.md). The host's music
@@ -477,6 +482,7 @@ impl Default for Interface {
             gui_was_paused: false,
             autosave_asked: false,
             loading_kind: 0,
+            loading_lod: false,
             end_credits_music: false,
             pregame_scene: -1,
         }

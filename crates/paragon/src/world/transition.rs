@@ -249,6 +249,8 @@ fn change_area(world: &mut World) {
             }
             Some(spot.to_array())
         });
+        // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650).
+        script.0.set_loading_lod();
     }
     // The camera behind and above where the party arrives, looking the way the waypoint faces: the free camera's, which the
     // camera rig (camera/rig.rs) leaves alone; the explore camera's pose covers it from the next frame.

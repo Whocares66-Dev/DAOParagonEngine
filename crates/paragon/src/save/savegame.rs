@@ -1719,6 +1719,8 @@ pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
         && w.interface.loading_kind != 3
         && !(38..=43).any(|kind| w.has_queued(kind))
     {
+        // `AreaLoadSteps` state 6, once the load events of states 3 to 5 have run, sets the loading mode's LOD gate (0x006C9199).
+        w.set_loading_lod();
         w.set_game_mode(GameMode::Explore, true);
         info!("load: the area's load events have run, game mode 9 left");
     }

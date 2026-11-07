@@ -1562,7 +1562,7 @@ pub(super) fn lod_bands(
     // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
     // timer takes no time while it does not (it advances inside the update).
     let movie_playing = movies.as_ref().is_some_and(|m| m.playing());
-    if !world.0.interface.game_mode.should_update_lod(movie_playing) {
+    if !world.0.should_update_lod(movie_playing) {
         return;
     }
     *since += time.delta_secs();

@@ -1641,6 +1641,12 @@ pub mod ffi {
             hit: *mut dl_sweep_hit,
         ) -> i32;
         pub fn dl_collision_room_at(collision: *const Collision, at: *const f32) -> i32;
+        pub fn dl_collision_room_hits(
+            collision: *const Collision,
+            at: *const f32,
+            rooms: *mut i32,
+            capacity: u32,
+        ) -> u32;
         pub fn dl_collision_controller_move(
             collision: *mut Collision,
             movement: *const dl_controller_move,

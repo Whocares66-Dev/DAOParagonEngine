@@ -409,10 +409,8 @@ fn choose(
         GameMode::Dialog | GameMode::Cutscene | GameMode::Movie
     ) {
         // 0x0068CD50: the idle cursor, set directly.
-        let at = windows
-            .iter()
-            .find_map(|(_, window)| window.physical_cursor_position())
-            .map_or((0, 0), |p| (p.x as i32, p.y as i32));
+        // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
+        let at = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
         idle.step(at, time.delta_secs())
             .map(|name| Request::Name(name.to_owned()))
     } else {

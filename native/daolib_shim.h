@@ -2479,8 +2479,13 @@ extern "C"
     // 1 on success, centre/flags written; 0 and last_error on failure. Flags are SDK sides=1/up=2/down=4.
     int dl_collision_controller_move(dl_collision *collision, const dl_controller_move *move, const float *others,
                                       uint32_t count, float centre[3], uint32_t *flags);
-    // The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
-    // static geometry's mask, the first hit whose actor has a room id; -1 when there is none.
+    // The rooms IAreaLayout::RoomAt (0x005D1E00) considers at a point: a ray down from 2 m above `at` under the static
+    // geometry's mask, each hit in order whose actor has a room id and whose shape's groups lack bit 2 (Placeables), the
+    // ids written up to capacity; returns how many. The engine takes the first its room list holds (GetRoomById 0x005CFAF0),
+    // else the layout chunk.
+    uint32_t dl_collision_room_hits(const dl_collision *collision, const float at[3], int32_t *rooms,
+                                    uint32_t capacity);
+    // The first of those, -1 when there is none.
     int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);
     // Every hit along the segment, nearest first, up to capacity; returns how many.
     uint32_t dl_collision_cast_all(const dl_collision *collision, const float from[3], const float to[3],

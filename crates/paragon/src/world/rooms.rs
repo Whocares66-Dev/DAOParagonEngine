@@ -164,12 +164,14 @@ impl RoomVisibility {
     /// The darkness of the room an object stands in, as the client update asks it of the object's room (`CCObject` +0x41C,
     /// `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C, [`paragon_core::refresh_shown_in_room`]); none for
     /// an object with no room. The exe's room of a place is `CCArea::RoomAt` (0x0067B3A0), the layout's `IAreaLayout::RoomAt`
-    /// (0x005D1E00): a physics-scene ray (mask 0x20) from above the place, the first hit that carries a room, else the layout's
-    /// fallback (its vtable slot 0x44, open on #169). Rooms are hidden here only while `engaged`: an area that is not (outdoors,
-    /// or no party in a room) has its objects in view, and each has a room at darkness 0 there.
+    /// (0x005D1E00): a physics-scene ray (mask 0x20) from above the place, the first hit that carries a room the area holds,
+    /// else the layout chunk (`GetLayoutChunk` 0x005CA100, [`LAYOUT_CHUNK`], `Ground::room_at`), whose darkness is the
+    /// `CExteriorChunk`'s own slot +0x6C: `Stub::ReturnZeroFloat` (0x0083A430, vtable 0x00AFFEF4), 0 always. Rooms are hidden
+    /// here only while `engaged`: an area that is not (outdoors, or no party in a room) has its objects in view, and each
+    /// has a room at darkness 0 there.
     pub fn darkness_of_room(&self, room: Option<i32>) -> Option<f32> {
         if self.engaged {
-            room.map(|r| self.dark_of(r))
+            room.map(|r| if r == LAYOUT_CHUNK { 0.0 } else { self.dark_of(r) })
         } else {
             Some(0.0)
         }
@@ -181,6 +183,10 @@ impl RoomVisibility {
 }
 
 pub(crate) use paragon_core::room_rules::{Door, pair_blocked};
+
+/// The layout chunk's room id: the `CExteriorChunk` `LoadLayoutChunk` (0x005C83C8) makes with id 0xFFFFFFFD (-3), which
+/// `IAreaLayout::RoomAt` answers for a place over no room's static geometry (0x005D1F76).
+pub const LAYOUT_CHUNK: i32 = -3;
 
 /// The door a placeable is, if registered (0x0068C190; `paragon_core::room_rules::door_of`). `kinds` keeps each
 /// (appearance, state)'s BlockVis.
@@ -541,6 +547,20 @@ fn standard_copy(
 
 #[cfg(test)]
 mod tests {
+    /// `CExteriorChunk`'s darkness slot (vtable 0x00AFFEF4 + 0x6C, `Stub::ReturnZeroFloat` 0x0083A430): the layout chunk
+    /// `IAreaLayout::RoomAt` (0x005D1E00) falls back to is never dark, where a room's is its fade's.
+    #[test]
+    fn layout_chunk_darkness_is_zero_and_a_rooms_is_its_own() {
+        let mut vis = super::RoomVisibility {
+            engaged: true,
+            ..Default::default()
+        };
+        vis.dark.insert(5, paragon_core::room_rules::SineFade::settled(0.75));
+        assert_eq!(vis.darkness_of_room(Some(super::LAYOUT_CHUNK)), Some(0.0));
+        assert_eq!(vis.darkness_of_room(Some(5)), Some(0.75));
+        assert_eq!(vis.darkness_of_room(None), None);
+    }
+
     #[test]
     fn a_cut_shows_every_room_at_once_and_leaves_the_seen_list_for_the_resume() {
         let mut vis = super::RoomVisibility::default();
