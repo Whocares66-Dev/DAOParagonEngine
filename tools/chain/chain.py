@@ -814,7 +814,22 @@ def third(run, addr, opts):
                          + "; ".join("%s: %s / %s" % tuple(d) for d in dis0)])
 
 
-def add_child(state, child, parent, when, forced=False):
+def name_prescope(name):
+    """The name-only part of rules.scope, applied when a callee is queued (its name comes with the parent's call graph),
+    so a file-format reader or a stopped name costs no facts and no agent. None, or (status, rule, note)."""
+    if not name:
+        return None
+    if any(name.startswith(p) for p in rules.DAOLIB_PREFIXES):
+        return "stopped", "daolib-prefix", "name is a file-format reader DAOLib core does (verdict daolib, no agent)"
+    for r in rules.STOP_NAMES:
+        if re.search(r, name):
+            return "stopped", "stop-name", "name matches %s" % r
+    if LIBRARY.match(name):
+        return "stopped", "library", "name is library plumbing"
+    return None
+
+
+def add_child(state, child, parent, when, forced=False, name=None):
     nodes = state["nodes"]
     via = {"parent": parent, "parent_name": nodes[parent].get("name"), "when": when}
     if child in nodes:
@@ -825,8 +840,12 @@ def add_child(state, child, parent, when, forced=False):
         return
     sub = (ledger(state["snapshot"]).get(child) or {}).get("subsystem")
     status = "stopped" if sub in state["stop"] and not forced else "queued"
-    nodes[child] = {"status": status, "depth": nodes[parent].get("depth", 0) + 1, "via": [via], "subsystem": sub,
-                    "attempts": []}
+    node = {"status": status, "depth": nodes[parent].get("depth", 0) + 1, "via": [via], "subsystem": sub,
+            "attempts": []}
+    pre = None if forced else name_prescope(name)
+    if pre:
+        node.update(status=pre[0], name=name, scope_rule=pre[1], scope_note=pre[2])
+    nodes[child] = node
 
 
 def finish(run, addr, status, facts=None, **kw):
@@ -848,13 +867,13 @@ def finish(run, addr, status, facts=None, **kw):
                 when = {hexaddr(c["address"]): c["reached_when"] for c in kw["answer"]["callees"] if is_addr(c["address"])}
                 for c in facts["callees"]:
                     if disposition(c) == "audit":
-                        add_child(state, c["address"], addr, when.get(c["address"], "?"))
+                        add_child(state, c["address"], addr, when.get(c["address"], "?"), name=c.get("name"))
                 tg = sorted({t for ts in kw["targets"].values() for t in ts})
                 fs = exe().funcs(tg) if tg else {}
                 for site, ts in kw["targets"].items():
                     for t in ts:
                         if fs[t].get("function") and disposition(fs[t]) == "audit":
-                            add_child(state, t, addr, "through the indirect call at %s" % site)
+                            add_child(state, t, addr, "through the indirect call at %s" % site, name=fs[t].get("name"))
         save(run, state)
     return addr, status
 
@@ -920,6 +939,12 @@ def cmd_run(a):
                     break_cycle(state)
                     queued = sorted(k for k, v in nodes.items() if v["status"] == "queued")
                 save(a.run, state)
+            spent = sum(v.get("cost_total", 0.0) for v in nodes.values())
+            if a.budget is not None and spent >= a.budget and queued:
+                if not running:
+                    print("budget of $%.2f reached ($%.2f spent); %d queued left for the next run" % (a.budget, spent,
+                                                                                                    len(queued)))
+                queued = []
             while queued and len(running) < a.workers and (a.limit is None or started < a.limit or nodes[queued[0]].get("reasks")):
                 k = queued.pop(0)
                 with LOCK:
@@ -1241,7 +1266,7 @@ def cmd_reconcile(a):
             when = {hexaddr(c["address"]): c["reached_when"] for c in answer["callees"] if is_addr(c["address"])}
             for c in facts["callees"]:
                 if disposition(c) == "audit":
-                    add_child(state, c["address"], k, when.get(c["address"], "?"))
+                    add_child(state, c["address"], k, when.get(c["address"], "?"), name=c.get("name"))
         else:
             st["unchanged"] += 1
     save(a.run, state)
@@ -1582,6 +1607,7 @@ def run_args(r):
     r.add_argument("--big-model", default="opus")
     r.add_argument("--opus-over", type=int, default=150, help="instructions above which a function goes to --big-model")
     r.add_argument("--limit", type=int)
+    r.add_argument("--budget", type=float, help="stop starting new functions once the run has spent this many dollars")
     r.add_argument("--retries", type=int, default=3)
     r.add_argument("--readings", choices=("1", "2", "auto"), help="override the run's (port: auto, triage: 1)")
     r.add_argument("--max-turns", type=int, default=80)
