@@ -92,10 +92,13 @@ impl Plugin for DaoMaterialPlugin {
 /// per kind and asks `Has*Parameter` of that one, 0x004FF3F0 and its kin), else what the definition's parameter holds
 /// unset (`Pass parameter::unset`: a Float its Default or 0, a Vector4f its one group or zeros, an array its groups cut
 /// to Size or zeros, a matrix its Default or the identity, a texture its default's name). A parameter of the object the
-/// pass does not have is kept as written. Internal parameters, which the engine fills, are left out.
+/// pass does not have is kept as written. Internal parameters, which the engine fills, are left out. The instance's own
+/// values, of the pass parameter's name and kind, are over the object's (`ApplyPassParameters` 0x004F3340, which asks
+/// the instance first, 0x004F339A; core's `apply_pass_parameters`).
 pub fn parameter_values(
     pass: &[daolib_sys::PassParameter],
     object: &[daolib_sys::MaoParameter],
+    instance: &[daolib_sys::MaoParameter],
 ) -> bevy::platform::collections::HashMap<String, String> {
     let mut values = bevy::platform::collections::HashMap::default();
     for p in object {
@@ -109,6 +112,20 @@ pub fn parameter_values(
         if !own && !p.unset.is_empty() {
             values.insert(name, p.unset.clone());
         }
+    }
+    let provided = paragon_core::material_instance::apply_pass_parameters(
+        true,
+        pass,
+        |p| {
+            instance
+                .iter()
+                .find(|i| i.name.eq_ignore_ascii_case(&p.name) && i.kind.eq_ignore_ascii_case(&p.kind))
+                .map(|i| i.value.clone())
+        },
+        |p| values.get(&p.name.to_ascii_lowercase()).cloned(),
+    );
+    for (p, value) in provided {
+        values.insert(p.name.to_ascii_lowercase(), value);
     }
     values
 }
@@ -2061,7 +2078,7 @@ mod parameter_tests {
     fn an_objects_value_beats_the_definitions_by_kind() {
         let pass = [pass("mml_fA", "Float", "0.5"), pass("mml_vB", "Vector4f", "0 0 0 0")];
         let given = [object("mml_fA", "Float", "2"), object("mml_vB", "Float", "7")];
-        let values = parameter_values(&pass, &given);
+        let values = parameter_values(&pass, &given, &[]);
         assert_eq!(values["mml_fa"], "2");
         assert_eq!(values["mml_vb"], "0 0 0 0");
     }
@@ -2073,7 +2090,7 @@ mod parameter_tests {
         let mut internal = pass("mml_mWorld", "Matrix4x4f", "");
         internal.internal = true;
         let pass = [pass("mml_fA", "Float", "0"), pass("mml_tX", "Texture", ""), internal];
-        let values = parameter_values(&pass, &[object("extra", "Float", "3")]);
+        let values = parameter_values(&pass, &[object("extra", "Float", "3")], &[]);
         assert_eq!(values["mml_fa"], "0");
         assert_eq!(values["extra"], "3");
         assert!(!values.contains_key("mml_tx") && !values.contains_key("mml_mworld"));

@@ -94,7 +94,7 @@ impl EffectLibrary {
                 .map_err(|e| format!("{object}.mao's pass: {e}"))?;
             let pixel = crate::render::material::family_shader(&pass.pixel_shader.to_ascii_lowercase()).to_owned();
             let vertex = pass.vertex_shader.to_ascii_lowercase();
-            let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters());
+            let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters(), &[]);
             let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
             let texture_of = |slot: &str| {
                 mao.textures()
@@ -336,7 +336,7 @@ impl EffectLibrary {
                 .pass(&mao.material(), &semantic)
                 .map_err(|e| format!("{object}.mao's pass: {e}"))?;
             let pixel = crate::render::material::family_shader(&pass.pixel_shader.to_ascii_lowercase()).to_owned();
-            let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters());
+            let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters(), &[]);
             let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
             let number = |name: &str, default: f32| {
                 parameter(name)

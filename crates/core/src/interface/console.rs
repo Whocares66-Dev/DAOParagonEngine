@@ -5,18 +5,74 @@ use crate::vm::machine::Machine;
 
 impl Functions<'_> {
     /// The console's Execute (slot 4, 0x008425C0, the console 0x008445D0; DAOLib dev/script_commands/actionsys.md,
-    /// DEBUG_ConsoleCommand, read 2026-10-29 by lib-agent-2): an empty line answers ""; otherwise the line is split at its
-    /// first whitespace (space, tab or newline, 0x00AF029C), the command word lower-cased and looked up among the registered ones,
-    /// which the shipped exe has three of (`RegisterConsoleCommand` 0x00844920's call sites): `refreshmoduleresources`,
-    /// `addrecipe` and `runscript`, each handed the text after the whitespace. Any other answers
-    /// `ERROR: Cannot execute function "<the whole line>"` (0x00B2B128 and 0x00B2B16C, joined at 0x008427D4). With the
-    /// flag 0 the console prints the answer (its slot 12): there is no console here, so it is logged.
+    /// DEBUG_ConsoleCommand, read 2026-10-29 by lib-agent-2) with the flag 0 (0x0064E990): `console_execute`.
     pub(crate) fn console_command(&mut self, line: &str) -> Result<String, String> {
+        self.console_execute(line, false)
+    }
+
+    /// `ExpandNestedCommands` (0x00841660, called at 0x0084261F): the line with each `[command]` replaced by its answer. A line
+    /// starting `trace` (0x00840FB0 against 0x00B2B110, case-sensitive) is not expanded. Else each `[` (0x008417C1) with a `]` after it (0x008417F8) gives the text before it, a space (0x00AF0CA4), and, when
+    /// the command inside, itself expanded (0x008418DC), is not empty, its answer (the console's Execute with the flag 1,
+    /// 0x0084191B) and a space; the text after the last `]` follows. One trailing carriage return or newline is cut
+    /// (0x00841727, 0x0084174D, 0x00841A62, 0x00841A89; the cut itself 0x00841A98). A `[` with no `]` after it ends the scan (0x008417FF). Not done: the exe's scan
+    /// for `]` is never moved back to the next `[` after a pair (0x008419B6 keeps EBX), so a line with a `]` before a `[`
+    /// or with a second pair makes it loop for ever; here the scan goes on past each pair.
+    fn expand_nested_commands(&mut self, text: &str) -> Result<String, String> {
+        let mut result = String::new();
+        if text.is_empty() {
+            return Ok(result);
+        }
+        if text.starts_with("trace") {
+            result.push_str(text);
+        } else {
+            let mut start = 0;
+            let mut at = 0;
+            while let Some(open) = text[at..].find('[').map(|k| at + k) {
+                let Some(close) = text[open..].find(']').map(|k| open + k) else {
+                    break;
+                };
+                result.push_str(&text[start..open]);
+                result.push(' ');
+                let inner = self.expand_nested_commands(&text[open + 1..close])?;
+                if !inner.is_empty() {
+                    result.push_str(&self.console_execute(&inner, true)?);
+                    result.push(' ');
+                }
+                start = close + 1;
+                at = start;
+            }
+            result.push_str(&text[start..]);
+        }
+        if result.ends_with(['\r', '\n']) {
+            result.pop();
+        }
+        Ok(result)
+    }
+
+    /// The console's Execute (slot 4, 0x008425C0; the flag is the second argument, set for a nested command): an empty line
+    /// answers ""; otherwise the line is expanded (`expand_nested_commands`), the command word runs from the first
+    /// character that is not a space, tab or newline (0x00AF029C; 0x0084264A) to the next one (0x0084265E), and the
+    /// text after the whitespace that follows the word (0x008426AF), to the line's end, is its argument, "" when
+    /// nothing but whitespace follows. A line of only whitespace makes the exe's `substr` throw (0x00842678): `Err`
+    /// here. The word is lower-cased and looked up among the registered ones, which the shipped exe has three of
+    /// (`RegisterConsoleCommand` 0x00844920's call sites): `refreshmoduleresources`, `addrecipe` and `runscript`.
+    /// Any other answers `ERROR: Cannot execute function "<the line as given>"` (0x00B2B128 and 0x00B2B16C, joined at
+    /// 0x008427D4), or "" with the flag set (0x00842762). With the flag 0 the console prints the answer (its slot 12,
+    /// 0x008428B5): there is no console here, so it is logged.
+    fn console_execute(&mut self, line: &str, quiet: bool) -> Result<String, String> {
         const SPACE: [char; 3] = [' ', '\t', '\n'];
         if line.is_empty() {
             return Ok(String::new());
         }
-        let (word, rest) = line.split_once(SPACE).unwrap_or((line, ""));
+        let expanded = self.expand_nested_commands(line)?;
+        let Some(first) = expanded.find(|c| !SPACE.contains(&c)) else {
+            return Err("console: the line is only whitespace (std::out_of_range at 0x00842678)".to_owned());
+        };
+        let end = expanded[first..].find(SPACE).map_or(expanded.len(), |k| first + k);
+        let word = &expanded[first..end];
+        let rest = expanded[end..]
+            .find(|c| !SPACE.contains(&c))
+            .map_or("", |k| &expanded[end + k..]);
         let answer = match word.to_ascii_lowercase().as_str() {
             // 0x00616A90: answers its line. The module's resources are not cached here (the host reads the install's on
             // each load), so there is nothing to refresh [I: the refresh itself was not read].
@@ -68,9 +124,12 @@ impl Functions<'_> {
                     }
                 }
             }
+            _ if quiet => String::new(),
             _ => format!("ERROR: Cannot execute function \"{line}\""),
         };
-        self.log.push(format!("console: {line}: {answer}"));
+        if !quiet {
+            self.log.push(format!("console: {line}: {answer}"));
+        }
         Ok(answer)
     }
 }

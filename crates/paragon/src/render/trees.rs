@@ -43,14 +43,19 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+/// The trees' squared level-of-detail factor, core's (`SpeedTree::s_lodFactorSquared`, 0x00BF73F8).
+#[derive(Resource, Default, Deref, DerefMut)]
+pub struct TreeLodFactor(pub paragon_core::tree_lod::TreeLodFactor);
+
 /// Each tree's level of detail kept as the eye moves.
 pub struct TreesPlugin;
 
 impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<TreeLodFactor>().add_systems(
             PostUpdate,
-            (tree_levels, tree_cut_fade, tree_billboard_light)
+            (apply_tree_camera, tree_levels, tree_cut_fade, tree_billboard_light)
+                .chain()
                 .after(TransformSystems::Propagate)
                 .after(crate::camera::CameraFadeSystems)
                 .before(VisibilitySystems::VisibilityPropagate),
@@ -814,24 +819,19 @@ pub struct TreeLod {
 
 /// Each instance's level of detail as the engine takes it each frame (0x00536010): 1 within near,
 /// 0 past far, between them 1 - (d² - near²)/(far² - near²), d the eye's distance from the tree's
-/// foot. The scale the engine gives near² and far² (0x00BF73F8) is [`lod_mode_scale`] on top of the graphics
-/// detail's, which [`lod_distances`] has in them (0x0052E8F0). Each part then shows the mesh of its level,
+/// foot. near² and far² are multiplied by the squared factor [`apply_tree_camera`] keeps (0x00BF73F8, 0x0052E8F0). Each part then shows the mesh of its level,
 /// or none, and gives the shader its alpha reference or fade by its MeshTag (dao_tree.wesl). A cut-away tree is not
 /// hidden here: [`tree_cut_fade`] dims it.
 fn tree_levels(
-    cameras: Query<(&GlobalTransform, &Projection), With<PathCamera>>,
-    world: Option<Res<crate::scripting::ScriptWorld>>,
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    factor: Res<TreeLodFactor>,
     mut parts: Query<(&TreeLod, &GlobalTransform, &mut Mesh3d, &mut Visibility, &mut MeshTag)>,
 ) {
-    let Some((eye, projection)) = cameras.iter().next() else {
+    let Some(eye) = cameras.iter().next() else {
         return;
     };
     let eye = eye.translation();
-    let fov = match projection {
-        Projection::Perspective(p) => Some(p.fov),
-        _ => None,
-    };
-    let scale = lod_mode_scale(world.as_ref().map(|w| w.0.interface.game_mode), fov);
+    let scale = factor.squared;
     for (lod, at, mut mesh, mut visibility, mut tag) in &mut parts {
         let d2 = at.translation().distance_squared(eye);
         let (near2, far2) = (lod.near2 * scale, lod.far2 * scale);
@@ -1080,18 +1080,27 @@ fn tree_cut_fade(
     }
 }
 
-/// What `SetCameraAndLodFactor` (0x0052E8F0) multiplies near² and far² by beyond the graphics detail's factor
-/// (0x00BF73F8): nothing in the game modes 0 and 1 (explore and combat), in any other min(3, 60° / fov)² (60° is
-/// 1.0471967 at 0x00AF70A8, the cap 3.0 at 0x00AF0C38), fov the camera's slot 33 (+0x84, radians). INFERRED (#169): that
-/// that slot is the vertical angle Bevy's projection holds; the "rendering not enabled" and capture-movie cases (1.0)
-/// are not ported. No mode or perspective camera known: 1.
-fn lod_mode_scale(mode: Option<paragon_core::GameMode>, fov: Option<f32>) -> f32 {
-    use paragon_core::GameMode;
-    match (mode, fov) {
-        (Some(GameMode::Explore | GameMode::Combat) | None, _) | (_, None) => 1.0,
-        (Some(_), Some(fov)) if fov > 0.0 => (1.047_197_1 / fov).min(3.0).powi(2),
-        _ => 1.0,
-    }
+/// `SpeedTree::SetCameraAndLodFactor` (0x0052E8F0), which the exe calls when the frame's camera is applied
+/// (`ApplyCamera` 0x004597D0, `ResolveVisibilityAndDraw` 0x00467050): the squared factor [`tree_levels`] multiplies near²
+/// and far² by is [`TreeLodFactor`], core's, refreshed here from the path camera's fov and the game mode (no mode
+/// controller is mode -1 as `GetGameMode` 0x005D5E70 answers). A camera that is not a perspective one is not chosen:
+/// the factor keeps its value.
+fn apply_tree_camera(
+    cameras: Query<&Projection, With<PathCamera>>,
+    world: Option<Res<crate::scripting::ScriptWorld>>,
+    mut factor: ResMut<TreeLodFactor>,
+) {
+    let Some(projection) = cameras.iter().next() else {
+        return;
+    };
+    let fov = match projection {
+        Projection::Perspective(p) => Some(p.fov),
+        _ => None,
+    };
+    let mode = world
+        .as_ref()
+        .map_or(paragon_core::GameMode::Invalid, |w| w.0.interface.game_mode);
+    factor.apply_camera(fov, mode);
 }
 
 /// A tree's parts, with what each is drawn from.
@@ -1119,8 +1128,8 @@ fn lod_size(half_extent: Vec3, scale: f32) -> f32 {
 /// An instance's near and far, between which its level of detail goes from 1 to 0 (0x0052E260):
 /// its size ([`lod_size`]), between 2 and 30, takes near from 15 to 20 m and far from 35 to 120 m,
 /// each times its draw distance's factor (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1,
-/// 1.5, 2, 0.004).
-fn lod_distances(size: f32, draw_distance: i32, detail: i32) -> (f32, f32) {
+/// 1.5, 2, 0.004). The graphics detail's factor is not in them: it is in [`TreeLodFactor`]'s squared factor.
+fn lod_distances(size: f32, draw_distance: i32) -> (f32, f32) {
     let (near_factor, far_factor) = match draw_distance {
         1 => (1.5, 1.5),
         2 => (2.0, 2.0),
@@ -1128,16 +1137,18 @@ fn lod_distances(size: f32, draw_distance: i32, detail: i32) -> (f32, f32) {
         _ => (1.0, 1.0),
     };
     let t = (size.clamp(2.0, 30.0) - 2.0) / 28.0;
-    let detail = lod_factor(detail);
     (
-        (15.0 + 5.0 * t) * near_factor * detail,
-        (35.0 + 85.0 * t) * far_factor * detail,
+        // Near: between the least 15 and the most 20 (0x00BF73E0, 0x00BF73E4) by the size (0x0052E260), times the draw
+        // distance's factor (0x00AF6E50).
+        (15.0 + (20.0 - 15.0) * t) * near_factor,
+        // Far: between 35 and 120 (0x00BF73E8, 0x00BF73EC), times its factor (0x00AF6E60).
+        (35.0 + (120.0 - 35.0) * t) * far_factor,
     )
 }
 
 /// The factor SetCameraAndLodFactor (0x0052E8F0) squares into near² and far² (0x00BF73F8) in the game modes 0 and 1,
-/// which SetGraphicsDetailLevel (0x00458EB0) sets by VideoOptions.GraphicsDetailLevel: 0.5, 1, 1.2, 1.5. Other
-/// modes also multiply by min(3, 60° / fov), which [`lod_mode_scale`] gives each frame.
+/// which SetGraphicsDetailLevel (0x00458EB0) sets by VideoOptions.GraphicsDetailLevel: 0.5, 1, 1.2, 1.5
+/// ([`TreeLodFactor::detail`]). Other modes also multiply by min(3, 60° / fov), in [`apply_tree_camera`].
 fn lod_factor(detail: i32) -> f32 {
     match detail.clamp(0, 3) {
         0 => 0.5,
@@ -1180,6 +1191,7 @@ pub fn spawn(
     }
     let started = std::time::Instant::now();
     let detail = crate::ui::options::load().number("VideoOptions.GraphicsDetailLevel") as i32;
+    commands.queue(move |world: &mut World| world.resource_mut::<TreeLodFactor>().detail = lod_factor(detail));
     let file = |id: i32| -> Option<String> {
         let name = layout.trees.get(usize::try_from(id).ok()?)?.to_ascii_lowercase();
         Some(if name.ends_with(".spt") {
@@ -1295,7 +1307,7 @@ pub fn spawn(
             });
         }
         let tint = Vec4::from_array(tree.tint);
-        let (near, far) = lod_distances(lod_size(tree_parts.half_extent, tree.scale), tree.draw_distance, detail);
+        let (near, far) = lod_distances(lod_size(tree_parts.half_extent, tree.scale), tree.draw_distance);
         let levels = &tree_parts.levels;
         let wind = wind_tag(WIND_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed), offset);
         for (part, slot) in &tree_parts.slots {
@@ -1448,25 +1460,14 @@ mod tests {
         let size = lod_size(Vec3::new(3.0, 4.0, 0.0), 0.5);
         assert!((size - 2.5).abs() < 1e-6);
         // Below 2 the near and far are the least (15 and 35 m), above 30 the most (20 and 120).
-        assert_eq!(lod_distances(0.1, 0, 1), (15.0, 35.0));
-        assert_eq!(lod_distances(99.0, 0, 1), (20.0, 120.0));
-        assert_eq!(lod_distances(99.0, 2, 1), (40.0, 240.0));
-        // Grass at detail 3: size 2 or less, 15 and 35 m times 1.5.
-        assert_eq!(lod_distances(0.1, 0, 3), (22.5, 52.5));
-        assert_eq!(lod_distances(0.1, 0, 0), (7.5, 17.5));
+        assert_eq!(lod_distances(0.1, 0), (15.0, 35.0));
+        assert_eq!(lod_distances(99.0, 0), (20.0, 120.0));
+        assert_eq!(lod_distances(99.0, 2), (40.0, 240.0));
     }
 
     #[test]
-    fn mode_scale_cut_alpha_and_billboard_weight() {
-        use super::{billboard_weight, cut_alpha, lod_mode_scale};
-        use paragon_core::GameMode;
-        let sixty = 60f32.to_radians();
-        assert_eq!(lod_mode_scale(Some(GameMode::Explore), Some(0.2)), 1.0);
-        assert_eq!(lod_mode_scale(Some(GameMode::Combat), Some(0.2)), 1.0);
-        assert!((lod_mode_scale(Some(GameMode::Dialog), Some(sixty)) - 1.0).abs() < 1e-4);
-        // 30 degrees: 60/30 = 2, squared 4; 20 degrees or less is capped at 3, squared 9.
-        assert!((lod_mode_scale(Some(GameMode::Cutscene), Some(30f32.to_radians())) - 4.0).abs() < 1e-3);
-        assert!((lod_mode_scale(Some(GameMode::Cutscene), Some(10f32.to_radians())) - 9.0).abs() < 1e-4);
+    fn cut_alpha_and_billboard_weight() {
+        use super::{billboard_weight, cut_alpha};
         assert_eq!(cut_alpha(0.0), 0.12);
         assert_eq!(cut_alpha(0.5), 0.5);
         // Looking along the pull toward the sun: 0, away from it: 1, across: a half.

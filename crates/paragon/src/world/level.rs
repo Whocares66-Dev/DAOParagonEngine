@@ -1246,6 +1246,16 @@ impl Loader<'_> {
                     .pass(&mao.material(), &semantic)
                     .map_err(|e| self.cache.missing.push(format!("{key}.mao's pass: {e}")))
                     .ok();
+                // A material object the engine draws nothing for is not valid (`MaterialObject::IsValid` 0x004FE920, the
+                // flag `ApplyMaterialDefaults` 0x00502BB0 leaves), and an instance given one takes the default material
+                // object instead (`SetMaterialObject` 0x004F49B0, core's `set_material_object`).
+                let wanted = format!("{key}.mao");
+                let taken = paragon_core::material_instance::set_material_object(&wanted, pass.is_some());
+                if !taken.eq_ignore_ascii_case(&wanted) {
+                    let fallback = self.object(MISSING_OBJECT);
+                    self.cache.objects.insert(key.to_owned(), fallback.clone());
+                    return fallback;
+                }
                 let pixel_shader = pass
                     .as_ref()
                     .map_or(String::new(), |p| p.pixel_shader.to_ascii_lowercase());
@@ -1263,6 +1273,7 @@ impl Loader<'_> {
                 let parameters = crate::render::material::parameter_values(
                     pass.as_ref().map_or(&[], |p| &p.parameters),
                     &mao.parameters(),
+                    &[],
                 );
                 let draw = self.pass_state(&state);
                 let later_passes = if pixel_shader == "hair0_pass1.psh" {
@@ -1283,11 +1294,9 @@ impl Loader<'_> {
                     distortion_pass,
                     draw,
                     later_passes,
-                    // A definition with no technique that is valid draws nothing: INFERRED (#169), MATERIALS.md marks
-                    // the engine's treatment of an invalid semantic [I] (the exe may give a wholly invalid material
-                    // Default_Miss01, 0x004F49B0, if the material's vtable +0x1C answers its validity: not
-                    // identified). A definition the archive lacks is Default_Missing.mat's (0x004F8370, 0x004F845A;
-                    // the shim does it); the old stand-in draws only if that is missing too.
+                    // Only the default material object itself (an invalid one is replaced by it above) can have no pass:
+                    // a definition the archive lacks is Default_Missing.mat's (0x004F8370, 0x004F845A; the shim does it),
+                    // and the default object is drawn only where that is there.
                     drawn: pass.is_some() || !self.definitions.has_definition("Default_Missing.mat"),
                     requests_lightmap: mao
                         .textures()
