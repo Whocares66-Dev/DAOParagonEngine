@@ -1681,9 +1681,20 @@ def cmd_report(a):
             out.append("| %s | %s | %s | %s | %s %s | %s | %s |" % (i, v.get("name"), d["what"], d["observable"], d["vanilla_address"],
                                                                   d["vanilla"], d["paragon"], d["fix"]))
     sect = lambda title, items: ["", "## %s (%d)" % (title, len(items)), ""] + items  # noqa: E731
-    out += sect("Missing in Paragon", ["- %s %s%s: %s" % (k, v.get("name"), " [%s]" % v["skipped_comparison"] if v.get("skipped_comparison") else "",
-                                                          v["answer"]["summary"]) for k, v in done
-                                       if v["answer"]["verdict"] == "missing"])
+    # Missing is not an end state: each one is ported, or ruled out in dev/ledger_notes.csv with the reason (the user,
+    # 2026-11-07: "If the Paragon code doesn't exist, better figure out whether it should exist, and port it if it
+    # should"). A sweep over ported rows that finds one also means the ledger row is wrong. The list is the next port
+    # batch's input, with each function's spec (chain.py spec).
+    miss = [(k, v) for k, v in done if v["answer"]["verdict"] == "missing"]
+    out += sect("Missing in Paragon: port each, or rule it out in ledger_notes.csv with the reason", [
+        "- %s %s%s%s: %s" % (k, v.get("name"), " [%s]" % v["skipped_comparison"] if v.get("skipped_comparison") else "",
+                             " [the ledger says ported: its row is wrong]" if (ledger(state["snapshot"]).get(k) or {}).get("state") == "ported" else "",
+                             v["answer"]["summary"]) for k, v in miss])
+    with open(os.path.join(a.run, "missing.csv"), "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["gog", "name", "ledger_state", "decision", "note"])
+        for k, v in miss:
+            w.writerow([k, v.get("name"), (ledger(state["snapshot"]).get(k) or {}).get("state", ""), "", ""])
     out += sect("The #351 prior contradicted (a name or behaviour correction for the address library)", [
         "- %s %s: %s (prior: %s)" % (k, v.get("name"), v["answer"]["prior"]["where"], (priors().get(k) or {}).get("behaviour", "")[:160])
         for k, v in done if (v["answer"].get("prior") or {}).get("verdict") == "disagree"])
