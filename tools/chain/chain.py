@@ -1111,6 +1111,21 @@ def name_prescope(name):
     return None
 
 
+DECIDED = ("not-needed", "replaced")
+
+
+def ledger_prescope(state, child):
+    """A callee the ledger has already decided (not-needed or replaced) is stopped without a reading when the run skips
+    decided functions (new runs do; `run --skip-decided` turns it on for an older run): the audit's two readings then
+    go to what Paragon ports. None, or (status, rule, note)."""
+    if not state.get("skip_decided"):
+        return None
+    row = ledger(state["snapshot"]).get(child) or {}
+    if row.get("state") in DECIDED:
+        return "stopped", "ledger", "the ledger has it %s (%s)" % (row["state"], (row.get("note") or "")[:80])
+    return None
+
+
 def add_child(state, child, parent, when, forced=False, name=None):
     nodes = state["nodes"]
     via = {"parent": parent, "parent_name": nodes[parent].get("name"), "when": when}
@@ -1124,7 +1139,7 @@ def add_child(state, child, parent, when, forced=False, name=None):
     status = "stopped" if sub in state["stop"] and not forced else "queued"
     node = {"status": status, "depth": nodes[parent].get("depth", 0) + 1, "via": [via], "subsystem": sub,
             "attempts": []}
-    pre = None if forced else name_prescope(name)
+    pre = None if forced else (name_prescope(name) or ledger_prescope(state, child))
     if pre:
         node.update(status=pre[0], name=name, scope_rule=pre[1], scope_note=pre[2])
     nodes[child] = node
@@ -1203,6 +1218,12 @@ def cmd_run(a):
         for v in state["nodes"].values():
             if v["status"] in ("running", "deferred") or (a.retry_failed and v["status"] == "failed"):  # asked again
                 v["status"] = "queued"
+        if a.skip_decided:
+            state["skip_decided"] = True
+        for k, v in state["nodes"].items():  # a decided callee still queued is stopped unread (roots are always read)
+            pre = ledger_prescope(state, k) if v["status"] in ("queued", "failed") and v.get("depth", 0) > 0 else None
+            if pre:
+                v.update(status=pre[0], scope_rule=pre[1], scope_note=pre[2])
         promote(state)
         save(a.run, state)
     started = 0
@@ -1297,6 +1318,7 @@ def cmd_new(a):
     readings = {"port": 2, "triage": 1}[a.purpose] if a.readings is None else (
         a.readings if a.readings == "auto" else int(a.readings))
     state = {"commit": commit, "daolib_commit": dl, "snapshot": snap, "purpose": a.purpose, "readings": readings,
+             "skip_decided": not a.audit_decided,
              "critical": [hexaddr(x) for x in a.critical.split(",") if x.strip()],
              "stop": [s for s in a.stop.split(",") if s], "roots": [hexaddr(x) for x in a.roots], "nodes": {}}
     for r in state["roots"]:
@@ -2123,6 +2145,7 @@ def run_args(r):
     r.add_argument("--readings", choices=("1", "2", "auto"), help="override the run's (port: auto, triage: 1)")
     r.add_argument("--max-turns", type=int, default=80)
     r.add_argument("--retry-failed", action="store_true", help="ask the failed nodes again")
+    r.add_argument("--skip-decided", action="store_true", help="from now on stop callees the ledger has decided (not-needed, replaced) unread, and stop the queued ones")
     r.add_argument("--third", action="store_true", help="a third blind reading (big model) of each failed node, given only the residual factual disagreements; done when it agrees completely with one of the first two, else unresolved, for a deeper read")
 
 
@@ -2138,6 +2161,7 @@ def main():
     n.add_argument("--purpose", choices=("port", "triage"), default="port", help="port: two readings (the user's rule of 2026-10-31); triage: one reading")
     n.add_argument("--readings", choices=("1", "2", "auto"), help="the run's readings (default: port 2, triage 1; auto only with the user's go-ahead)")
     n.add_argument("--critical", default="", help="play-critical root addresses, comma-separated: every function under one is read twice")
+    n.add_argument("--audit-decided", action="store_true", help="read callees the ledger has decided (not-needed, replaced) too; by default they are stopped unread")
     r = sp.add_parser("run")
     r.add_argument("run")
     run_args(r)
