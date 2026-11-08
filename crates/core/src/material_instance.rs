@@ -9,7 +9,9 @@ pub const DEFAULT_MATERIAL_OBJECT: &str = "Default_Miss01.mao";
 /// `MaterialObject::IsValid` (0x004FE920, the flag `ApplyMaterialDefaults` 0x00502BB0 leaves) says so (0x004F49EC), else
 /// the default material object (`MaterialObjectManager::GetObject` of the default name). The flag is clear when the
 /// object's material is not valid (`Material::Validate` 0x00503240: it has a valid semantic, any of them, not the
-/// object's own), or when a pass's parameter defaults could not be applied (`ApplyParamDefaults` 0x005028C0).
+/// object's own). `ApplyParamDefaults` 0x005028C0 can clear it too, but only for a Vector4f array parameter with no
+/// "has a value" byte, which `MaterialArtVector4f::SetDefault` 0x0050F540 sets for every parameter a .mat makes
+/// (0x0050F540's first statement, called by `CreateArt` with the empty text where there is no Default): never.
 pub fn set_material_object(name: &str, material_valid: bool) -> &str {
     if material_valid { name } else { DEFAULT_MATERIAL_OBJECT }
 }

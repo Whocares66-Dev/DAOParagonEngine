@@ -1125,6 +1125,12 @@ impl Loader<'_> {
                 let install = self.install;
                 let exists = |resource: &str| install.has(resource);
                 let loads: Option<&dyn Fn(&str) -> bool> = Some(&exists);
+                // `ApplyMaterialDefaults` 0x00502BB0 also clears the flag when `ApplyParamDefaults` 0x005028C0 returns false
+                // for a chosen pass, which it does for one case only: a Vector4f parameter of Size over 1 (`GetType` 3,
+                // 0x0050F0B0) the object lacks and whose `IsLoaded` (0x004ECF60, the byte at +4) is clear. That byte is
+                // set by `MaterialArtVector4f::SetDefault` 0x0050F540 as its first statement, and `CreateArt` calls it
+                // for every parameter, with the empty text where the .mat has no Default, so no parsed material has the
+                // case: an array with no Default is zeros, and nothing here can fail.
                 // The material's validity (`Material::Validate` 0x00503240: a valid semantic, any) decides whether the
                 // instance keeps this object: `SetMaterialObject` 0x004F49B0 takes the default material object when the
                 // object's `IsValid` (0x004FE920) is clear, which `ApplyMaterialDefaults` 0x00502BB0 does for a material
@@ -1193,11 +1199,11 @@ impl Loader<'_> {
                     distortion_pass,
                     draw,
                     later_passes,
-                    // Only the default material object itself (an invalid one is replaced by it above) can have no pass:
-                    // a definition the archive lacks is Default_Missing.mat's (0x004F8370, 0x004F845A; the shim does it),
-                    // and the default object is drawn only where that is there.
-                    drawn: paragon_core::material_instance::instance_draws(pass.is_some())
-                        || !self.definitions.has_definition("Default_Missing.mat"),
+                    // The default object is bound whether or not it is valid (`SetMaterialObject` 0x004F49B0 replaces once,
+                    // and `GetObject` 0x004F78E0 does not look further), so it draws by its own semantic like any other:
+                    // where the archive lacks Default_Missing.mat too its material does not load and the semantic is null,
+                    // which `MaterialObjectInstance::Render` 0x004F5840 does not draw (0x004F58FD).
+                    drawn: paragon_core::material_instance::instance_draws(pass.is_some()),
                     requests_lightmap: mao
                         .textures()
                         .iter()
