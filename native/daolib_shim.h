@@ -385,6 +385,27 @@ extern "C"
     /// such as DistortionMaskDiffuse.mat draws several in order.
     dl_pass *dl_materials_pass_at(const dl_materials *materials, const char *definition, const char *semantic,
                                   uint32_t index);
+    // Whether a resource is in the install, by its name in lower case ("static1.vsh.fxo"): what the engine's shader loads
+    // find a pass's shaders by (core's TechniqueLoads, answered by the caller). The calls below that take one judge a
+    // technique to load only where each pass's two shaders are found; without one every technique loads.
+    typedef int (*dl_resource_exists)(void *user, const char *resource);
+    // Whether the engine takes a material as valid (core's mat::Valid, Material::Validate 0x00503240): it has a semantic
+    // that is. An object of one that is not draws Default_Miss01.mao instead (SetMaterialObject 0x004F49B0); one whose own
+    // semantic is not valid but whose material is draws nothing. A definition the install lacks is Default_Missing.mat's.
+    int dl_materials_valid(const dl_materials *materials, const char *definition, dl_resource_exists exists, void *user);
+    // The same with a pass's index: dl_materials_pass_at, the technique chosen and its defaults filled by what loads.
+    dl_pass *dl_materials_pass_loaded(const dl_materials *materials, const char *definition, const char *semantic,
+                                      uint32_t index, dl_resource_exists exists, void *user);
+    // Every semantic of a definition in file order with the technique it draws with ("" for none) and whether it is valid
+    // (core's mat::Semantics). Null if the definition is not there.
+    typedef struct dl_semantics dl_semantics;
+    dl_semantics *dl_materials_semantics(const dl_materials *materials, const char *definition,
+                                         dl_resource_exists exists, void *user);
+    void dl_semantics_free(dl_semantics *semantics);
+    uint32_t dl_semantics_count(const dl_semantics *semantics);
+    const char *dl_semantics_name(const dl_semantics *semantics, uint32_t at);
+    const char *dl_semantics_technique(const dl_semantics *semantics, uint32_t at);
+    int dl_semantics_valid(const dl_semantics *semantics, uint32_t at);
     void dl_pass_free(dl_pass *pass);
     const char *dl_pass_vertex_shader(const dl_pass *pass); // "Static1.vsh"
     const char *dl_pass_pixel_shader(const dl_pass *pass);

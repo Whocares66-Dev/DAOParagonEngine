@@ -2,7 +2,9 @@
 //! behaviour it holds.
 
 use paragon_core::GameMode;
-use paragon_core::material_instance::{DEFAULT_MATERIAL_OBJECT, apply_pass_parameters, set_material_object};
+use paragon_core::material_instance::{
+    DEFAULT_MATERIAL_OBJECT, apply_pass_parameters, instance_draws, set_material_object,
+};
 use paragon_core::object_node::{ActorType, NodeWorld, update_node};
 use paragon_core::tree_lod::TreeLodFactor;
 
@@ -99,6 +101,20 @@ fn set_material_object_0x004f49b0_replaces_an_invalid_object_by_the_default() {
         DEFAULT_MATERIAL_OBJECT
     );
     assert_eq!(DEFAULT_MATERIAL_OBJECT, "Default_Miss01.mao");
+}
+
+/// SetMaterialObject 0x004F49B0 and MaterialObjectInstance::Render 0x004F5840: the object is kept whenever its material
+/// is valid, whether or not its own semantic is (the other semantics keep the material valid); an object kept with an
+/// invalid own semantic draws nothing, and one replaced by the default draws the default's own semantic.
+#[test]
+fn set_material_object_0x004f49b0_keeps_an_object_whose_own_semantic_is_invalid_in_a_valid_material() {
+    // The material is valid (another semantic is), the object's own is not: kept, and drawn as nothing.
+    assert_eq!(set_material_object("a.mao", true), "a.mao");
+    assert!(!instance_draws(false));
+    // The own semantic valid: drawn.
+    assert!(instance_draws(true));
+    // No valid semantic at all: replaced, whatever the object's own says.
+    assert_eq!(set_material_object("a.mao", false), DEFAULT_MATERIAL_OBJECT);
 }
 
 /// MaterialObjectInstance::ApplyPassParameters 0x004F3340 (the pass block's choice by index, 0x004F334F with no block vector and

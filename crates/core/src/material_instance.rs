@@ -6,11 +6,19 @@
 pub const DEFAULT_MATERIAL_OBJECT: &str = "Default_Miss01.mao";
 
 /// `SetMaterialObject` (0x004F49B0): the name of the material object an instance takes. The one given when
-/// `MaterialObject::IsValid` (0x004FE920, the flag `ApplyMaterialDefaults` 0x00502BB0 leaves: the material has a valid
-/// semantic and every pass's parameters have their defaults) says so (0x004F49EC), else the default material object
-/// (`MaterialObjectManager::GetObject` of the default name).
-pub fn set_material_object(name: &str, valid: bool) -> &str {
-    if valid { name } else { DEFAULT_MATERIAL_OBJECT }
+/// `MaterialObject::IsValid` (0x004FE920, the flag `ApplyMaterialDefaults` 0x00502BB0 leaves) says so (0x004F49EC), else
+/// the default material object (`MaterialObjectManager::GetObject` of the default name). The flag is clear when the
+/// object's material is not valid (`Material::Validate` 0x00503240: it has a valid semantic, any of them, not the
+/// object's own), or when a pass's parameter defaults could not be applied (`ApplyParamDefaults` 0x005028C0).
+pub fn set_material_object(name: &str, material_valid: bool) -> &str {
+    if material_valid { name } else { DEFAULT_MATERIAL_OBJECT }
+}
+
+/// Whether an instance that kept its material object draws anything: not when its own semantic (the object's
+/// `DefaultSemantic`, else the material's default) has no technique, valid being the other semantics' business only
+/// for the material (`MaterialObjectInstance::Render` 0x004F5840 draws what the semantic's technique gives, 0x004F58FD).
+pub fn instance_draws(own_semantic_valid: bool) -> bool {
+    own_semantic_valid
 }
 
 /// `ApplyPassParameters` (0x004F3340): the value each of a pass's `requests` is given, in the pass's order. Nothing

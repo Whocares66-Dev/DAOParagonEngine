@@ -1120,17 +1120,34 @@ impl Loader<'_> {
                 // "Diffuse" and "Volume", which it has not, draw its first semantic, Opaque; Clouds.mat, which has
                 // no "Default", draws its first, Clouds (as elgara-agent's capture of the Fade showed).
                 let semantic = mao.semantic();
+                // A technique whose shaders the install does not have is passed over for the next block
+                // (`ValidatePasses` 0x00506E40, `LoadVertexShader` 0x004FE3D0 finding the shader's ".fxo").
+                let install = self.install;
+                let exists = |resource: &str| install.has(resource);
+                let loads: Option<&dyn Fn(&str) -> bool> = Some(&exists);
+                // The material's validity (`Material::Validate` 0x00503240: a valid semantic, any) decides whether the
+                // instance keeps this object: `SetMaterialObject` 0x004F49B0 takes the default material object when the
+                // object's `IsValid` (0x004FE920) is clear, which `ApplyMaterialDefaults` 0x00502BB0 does for a material
+                // with no valid semantic. The object's own semantic is not tested there: one that is not valid beside
+                // another that is keeps the material and draws nothing (no technique: `pass` is an error).
+                let material_valid = self.definitions.valid(&mao.material(), loads);
                 let pass = self
                     .definitions
-                    .pass(&mao.material(), &semantic)
-                    .map_err(|e| self.cache.missing.push(format!("{key}.mao's pass: {e}")))
+                    .pass_loaded(&mao.material(), &semantic, 0, loads)
+                    .map_err(|e| {
+                        if material_valid {
+                            self.cache
+                                .missing
+                                .push(format!("{key}.mao's pass: {e} (drawn as nothing)"));
+                        }
+                    })
                     .ok();
-                // A material object the engine draws nothing for is not valid (`MaterialObject::IsValid` 0x004FE920, the
-                // flag `ApplyMaterialDefaults` 0x00502BB0 leaves), and an instance given one takes the default material
-                // object instead (`SetMaterialObject` 0x004F49B0, core's `set_material_object`).
                 let wanted = format!("{key}.mao");
-                let taken = paragon_core::material_instance::set_material_object(&wanted, pass.is_some());
+                let taken = paragon_core::material_instance::set_material_object(&wanted, material_valid);
                 if !taken.eq_ignore_ascii_case(&wanted) {
+                    self.cache.missing.push(format!(
+                        "{key}.mao: its material has no valid semantic ({MISSING_OBJECT}.mao drawn)"
+                    ));
                     let fallback = self.object(MISSING_OBJECT);
                     self.cache.objects.insert(key.to_owned(), fallback.clone());
                     return fallback;
@@ -1145,10 +1162,13 @@ impl Loader<'_> {
                     .map_or(String::new(), |p| p.vertex_shader.to_ascii_lowercase());
                 let state = pass.as_ref().map_or(String::new(), |p| p.state.to_ascii_lowercase());
                 let distortion_pass = pass.is_some()
-                    && self.definitions.pass_at(&mao.material(), &semantic, 1).is_ok_and(|p| {
-                        p.vertex_shader.eq_ignore_ascii_case("distortiongeom.vsh")
-                            && p.pixel_shader.eq_ignore_ascii_case("distortiongeom.psh")
-                    });
+                    && self
+                        .definitions
+                        .pass_loaded(&mao.material(), &semantic, 1, loads)
+                        .is_ok_and(|p| {
+                            p.vertex_shader.eq_ignore_ascii_case("distortiongeom.vsh")
+                                && p.pixel_shader.eq_ignore_ascii_case("distortiongeom.psh")
+                        });
                 let parameters = crate::render::material::parameter_values(
                     pass.as_ref().map_or(&[], |p| &p.parameters),
                     &mao.parameters(),
@@ -1157,7 +1177,7 @@ impl Loader<'_> {
                 let draw = self.pass_state(&state);
                 let later_passes = if pixel_shader == "hair0_pass1.psh" {
                     (1..4)
-                        .map_while(|at| self.definitions.pass_at(&mao.material(), &semantic, at).ok())
+                        .map_while(|at| self.definitions.pass_loaded(&mao.material(), &semantic, at, loads).ok())
                         .map(|p| self.pass_state(&p.state.to_ascii_lowercase()))
                         .collect()
                 } else {
@@ -1176,7 +1196,8 @@ impl Loader<'_> {
                     // Only the default material object itself (an invalid one is replaced by it above) can have no pass:
                     // a definition the archive lacks is Default_Missing.mat's (0x004F8370, 0x004F845A; the shim does it),
                     // and the default object is drawn only where that is there.
-                    drawn: pass.is_some() || !self.definitions.has_definition("Default_Missing.mat"),
+                    drawn: paragon_core::material_instance::instance_draws(pass.is_some())
+                        || !self.definitions.has_definition("Default_Missing.mat"),
                     requests_lightmap: mao
                         .textures()
                         .iter()

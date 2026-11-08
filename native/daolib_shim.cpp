@@ -2272,9 +2272,104 @@ extern "C"
         return text;
     };
 
+    // Whether a technique's passes load, as MaterialTechnique::ValidatePasses (0x00506E40) asks: each pass's slot 2 (Load,
+    // 0x00506520) needs LoadVertexShader (0x00506110) and LoadPixelShader (0x00506200) to succeed. A shader is a resource
+    // found by its name and ".fxo" (MaterialShaderManager::LoadVertexShader 0x004FE3D0 and LoadPixelShader 0x004FE240
+    // append the extension, 0x00AF410C is the exe's ".fxo"; a name over 0x20 characters or not a valid resource name
+    // finds nothing), and then compiled on the device (FrameBufferResource::IsValid 0x0045F1C0), which every shipped
+    // shader does: the caller answers the first. A pass with an Effect runs its effect's stages and has no shader.
+    static const auto LoadsOf = [](dl_resource_exists exists, void *user) -> core::mat::TechniqueLoads
+    {
+        if (!exists)
+            return {};
+        return [exists, user](const core::mat::Technique &technique) {
+            auto found = [&](const std::string &shader) {
+                if (shader.empty())
+                    return false;
+                std::string resource = shader + ".fxo";
+                if (resource.size() > 0x20 || !core::sta::ValidResourceName(resource))
+                    return false;
+                std::ranges::transform(resource, resource.begin(),
+                                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                return exists(user, resource.c_str()) != 0;
+            };
+            for (const auto &pass : technique.passes)
+                if (pass.effect.empty() && !(found(pass.vertexShader) && found(pass.pixelShader)))
+                    return false;
+            return true;
+        };
+    };
+
+    int dl_materials_valid(const dl_materials *materials, const char *definition, dl_resource_exists exists, void *user)
+    {
+        return Guard([&]() -> int {
+            const auto *def = DefinitionOrMissing(materials, definition);
+            return def && core::mat::Valid(*def, materials->detail, true, LoadsOf(exists, user)) ? 1 : 0;
+        });
+    }
+
+    struct dl_semantics
+    {
+        struct Item
+        {
+            std::string name, technique;
+            bool valid = false;
+        };
+        std::vector<Item> items;
+    };
+
+    dl_semantics *dl_materials_semantics(const dl_materials *materials, const char *definition,
+                                         dl_resource_exists exists, void *user)
+    {
+        return Guard([&]() -> dl_semantics * {
+            const auto *def = DefinitionOrMissing(materials, definition);
+            if (!def)
+            {
+                Fail(std::string("no definition ") + definition);
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_semantics>();
+            for (const auto &s : core::mat::Semantics(*def, materials->detail, true, LoadsOf(exists, user)))
+                out->items.push_back({s.semantic->name, s.technique ? s.technique->name : "", s.valid});
+            return out.release();
+        });
+    }
+
+    void dl_semantics_free(dl_semantics *semantics)
+    {
+        delete semantics;
+    }
+
+    uint32_t dl_semantics_count(const dl_semantics *semantics)
+    {
+        return static_cast<uint32_t>(semantics->items.size());
+    }
+
+    const char *dl_semantics_name(const dl_semantics *semantics, uint32_t at)
+    {
+        return at < semantics->items.size() ? semantics->items[at].name.c_str() : "";
+    }
+
+    const char *dl_semantics_technique(const dl_semantics *semantics, uint32_t at)
+    {
+        return at < semantics->items.size() ? semantics->items[at].technique.c_str() : "";
+    }
+
+    int dl_semantics_valid(const dl_semantics *semantics, uint32_t at)
+    {
+        return at < semantics->items.size() && semantics->items[at].valid ? 1 : 0;
+    }
+
     dl_pass *dl_materials_pass_at(const dl_materials *materials, const char *definition, const char *semantic,
                                   uint32_t index)
     {
+        return dl_materials_pass_loaded(materials, definition, semantic, index, nullptr, nullptr);
+    }
+
+    dl_pass *dl_materials_pass_loaded(const dl_materials *materials, const char *definition, const char *semantic,
+                                      uint32_t index, dl_resource_exists exists, void *user)
+    {
+        const auto loads = LoadsOf(exists, user);
         return Guard([&]() -> dl_pass * {
             const std::string file = std::string(definition) + ".xml";
             const auto *def = DefinitionOrMissing(materials, definition);
@@ -2297,7 +2392,7 @@ extern "C"
             }
             // The technique the engine draws (SelectTechnique, core #298): shader model 3, the graphics detail;
             // nullptr where the engine draws nothing.
-            const auto *technique = core::mat::SelectTechnique(*def, wanted, materials->detail, true);
+            const auto *technique = core::mat::SelectTechnique(*def, wanted, materials->detail, true, loads);
             if (!technique || technique->passes.size() <= index)
             {
                 Fail("no technique with pass " + std::to_string(index) + " in " + file + " " + chosen->name);
@@ -2321,25 +2416,9 @@ extern "C"
             // semantic of the definition from the last, each one's chosen technique, each pass from the last, and
             // ApplyParamDefaults (0x005028C0) fills a name and kind once. So a parameter comes from the last semantic's
             // last pass that has it, whichever pass or semantic the object is drawn with.
-            std::set<std::pair<std::string, int>> filled;
-            for (std::size_t s = def->semantics.size(); s-- > 0;)
-            {
-                const auto *each = core::mat::SelectTechnique(*def, def->semantics[s].name, materials->detail, true);
-                if (!each)
-                    continue;
-                for (std::size_t i = each->passes.size(); i-- > 0;)
-                    for (const auto &p : each->passes[i].parameters)
-                    {
-                        if (p.internal || p.KindOf() == core::mat::Kind::Unknown)
-                            continue;
-                        std::string lower = p.name;
-                        std::ranges::transform(lower, lower.begin(),
-                                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                        if (!filled.emplace(lower, static_cast<int>(p.KindOf())).second)
-                            continue;
-                        out->parameters.push_back({p.name, typeOf(p), p.defaultValue.value_or(""), UnsetValue(p), false});
-                    }
-            }
+            // (core's Defaults is that walk: one parameter of each kind and name, the last semantic's last pass's first.)
+            for (const auto *p : core::mat::Defaults(*def, materials->detail, true, loads))
+                out->parameters.push_back({p->name, typeOf(*p), p->defaultValue.value_or(""), UnsetValue(*p), false});
             return out.release();
         });
     }

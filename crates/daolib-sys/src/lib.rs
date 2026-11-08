@@ -5,7 +5,7 @@
 //! handle, freed on drop. The core's types never cross: each wrapper copies what
 //! it gives out into Rust values.
 
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
 
 mod collision;
@@ -178,6 +178,8 @@ pub mod ffi {
     }
     pub type Materials = Opaque;
     pub type Pass = Opaque;
+    pub type Semantics = Opaque;
+    pub type ResourceExists = unsafe extern "C" fn(user: *mut std::ffi::c_void, resource: *const c_char) -> i32;
     pub type Level = Opaque;
     pub type Gff4 = Opaque;
     pub type Grid = Opaque;
@@ -566,6 +568,31 @@ pub mod ffi {
             semantic: *const c_char,
             index: u32,
         ) -> *mut Pass;
+        pub fn dl_materials_valid(
+            materials: *const Materials,
+            definition: *const c_char,
+            exists: Option<ResourceExists>,
+            user: *mut std::ffi::c_void,
+        ) -> i32;
+        pub fn dl_materials_pass_loaded(
+            materials: *const Materials,
+            definition: *const c_char,
+            semantic: *const c_char,
+            index: u32,
+            exists: Option<ResourceExists>,
+            user: *mut std::ffi::c_void,
+        ) -> *mut Pass;
+        pub fn dl_materials_semantics(
+            materials: *const Materials,
+            definition: *const c_char,
+            exists: Option<ResourceExists>,
+            user: *mut std::ffi::c_void,
+        ) -> *mut Semantics;
+        pub fn dl_semantics_free(semantics: *mut Semantics);
+        pub fn dl_semantics_count(semantics: *const Semantics) -> u32;
+        pub fn dl_semantics_name(semantics: *const Semantics, at: u32) -> *const c_char;
+        pub fn dl_semantics_technique(semantics: *const Semantics, at: u32) -> *const c_char;
+        pub fn dl_semantics_valid(semantics: *const Semantics, at: u32) -> i32;
         pub fn dl_pass_free(pass: *mut Pass);
         pub fn dl_pass_vertex_shader(pass: *const Pass) -> *const c_char;
         pub fn dl_pass_pixel_shader(pass: *const Pass) -> *const c_char;
@@ -2744,11 +2771,26 @@ impl Materials {
     }
 
     /// The pass at `index` of the same technique, in the order the definition draws them (a distortion material's
-    /// second is its distortion pass).
+    /// second is its distortion pass). Every technique is taken to load its shaders ([`Self::pass_loaded`]).
     pub fn pass_at(&self, definition: &str, semantic: &str, index: u32) -> Result<Pass> {
+        self.pass_loaded(definition, semantic, index, None)
+    }
+
+    /// [`Self::pass_at`] where a technique whose shaders `exists` does not find (each pass's two, by their resource's
+    /// name in lower case, "static1.vsh.fxo") is passed over for the next block, as `ValidatePasses` 0x00506E40 does
+    /// (core's `SelectTechnique` with its `TechniqueLoads`); the defaults are those of the techniques that load.
+    pub fn pass_loaded(
+        &self,
+        definition: &str,
+        semantic: &str,
+        index: u32,
+        exists: Option<&dyn Fn(&str) -> bool>,
+    ) -> Result<Pass> {
         let d = CString::new(definition).map_err(|_| Error("a name with a NUL".into()))?;
         let s = CString::new(semantic).map_err(|_| Error("a name with a NUL".into()))?;
-        let raw = unsafe { ffi::dl_materials_pass_at(self.0, d.as_ptr(), s.as_ptr(), index) };
+        let raw = with_exists(exists, |f, user| unsafe {
+            ffi::dl_materials_pass_loaded(self.0, d.as_ptr(), s.as_ptr(), index, f, user)
+        });
         if raw.is_null() {
             return Err(last_error());
         }
@@ -2770,6 +2812,67 @@ impl Materials {
         };
         unsafe { ffi::dl_pass_free(raw) };
         Ok(pass)
+    }
+}
+
+/// A resource lookup as the shim's callback takes it: the function and its user pointer, which live for `body`.
+fn with_exists<T>(
+    exists: Option<&dyn Fn(&str) -> bool>,
+    body: impl FnOnce(Option<ffi::ResourceExists>, *mut c_void) -> T,
+) -> T {
+    unsafe extern "C" fn call(user: *mut c_void, resource: *const c_char) -> i32 {
+        let exists = unsafe { &*user.cast::<&dyn Fn(&str) -> bool>() };
+        i32::from(exists(&text(resource)))
+    }
+    match exists {
+        Some(exists) => {
+            let mut exists = exists;
+            body(Some(call), std::ptr::from_mut(&mut exists).cast())
+        }
+        None => body(None, std::ptr::null_mut()),
+    }
+}
+
+/// A semantic of a material definition as the engine builds it (core's `mat::SemanticState`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticState {
+    pub name: String,
+    /// The technique it draws with; empty where it draws nothing.
+    pub technique: String,
+    /// It has a name, a tree that is valid and a technique (`MaterialSemantic::Validate` 0x004F6CD0).
+    pub valid: bool,
+}
+
+impl Materials {
+    /// Whether the engine takes a definition as valid (`Material::Validate` 0x00503240): it has a valid semantic. A
+    /// material object of one that is not draws Default_Miss01.mao in its place (`SetMaterialObject` 0x004F49B0). A
+    /// definition the install lacks is Default_Missing.mat's. `exists` as in [`Self::pass_loaded`].
+    pub fn valid(&self, definition: &str, exists: Option<&dyn Fn(&str) -> bool>) -> bool {
+        let Ok(d) = CString::new(definition) else { return false };
+        with_exists(
+            exists,
+            |f, user| unsafe { ffi::dl_materials_valid(self.0, d.as_ptr(), f, user) } != 0,
+        )
+    }
+
+    /// Every semantic of a definition in file order, as the engine built them (core's `mat::Semantics`).
+    pub fn semantics(&self, definition: &str, exists: Option<&dyn Fn(&str) -> bool>) -> Result<Vec<SemanticState>> {
+        let d = CString::new(definition).map_err(|_| Error("a name with a NUL".into()))?;
+        let raw = with_exists(exists, |f, user| unsafe {
+            ffi::dl_materials_semantics(self.0, d.as_ptr(), f, user)
+        });
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let all = (0..unsafe { ffi::dl_semantics_count(raw) })
+            .map(|i| SemanticState {
+                name: text(unsafe { ffi::dl_semantics_name(raw, i) }),
+                technique: text(unsafe { ffi::dl_semantics_technique(raw, i) }),
+                valid: unsafe { ffi::dl_semantics_valid(raw, i) } != 0,
+            })
+            .collect();
+        unsafe { ffi::dl_semantics_free(raw) };
+        Ok(all)
     }
 }
 

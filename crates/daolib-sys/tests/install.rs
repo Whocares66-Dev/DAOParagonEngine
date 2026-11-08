@@ -1155,6 +1155,81 @@ fn a_placeables_shape_gives_its_models_sound_material() {
     );
 }
 
+/// The shaders a technique loads are the install's: `LoadVertexShader` 0x004FE3D0 finds `<name>.fxo`, so every
+/// definition of the install is valid with the install's own lookup, as it is where everything loads.
+#[test]
+fn validate_0x00503240_the_installs_own_shaders_load() {
+    let (Some(game), Some(index)) = (game(), index()) else {
+        return;
+    };
+    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let found = |resource: &str| index.has(resource);
+    for definition in ["Static.mat", "Character.mat", "Weapon.mat", "Default_Miss01.mat"] {
+        assert!(materials.valid(definition, Some(&found)), "{definition}");
+        assert!(materials.valid(definition, None), "{definition}");
+        let all = materials.semantics(definition, Some(&found)).expect("semantics");
+        assert!(all.iter().any(|s| s.valid), "{definition}: {all:?}");
+    }
+    // The technique that loads is the one chosen where every one is taken to.
+    let loaded = materials
+        .pass_loaded("Static.mat", "", 0, Some(&found))
+        .expect("loaded");
+    let all = materials.pass_at("Static.mat", "", 0).expect("all load");
+    assert_eq!(
+        (loaded.vertex_shader, loaded.pixel_shader),
+        (all.vertex_shader, all.pixel_shader)
+    );
+    // No shader found: no technique loads and no semantic is valid.
+    let nothing = |_: &str| false;
+    assert!(!materials.valid("Static.mat", Some(&nothing)));
+    assert!(materials.pass_loaded("Static.mat", "", 0, Some(&nothing)).is_err());
+}
+
+/// Material::Validate 0x00503240 is whether any semantic is valid, and SetMaterialObject 0x004F49B0 takes the default
+/// object only for a material with none: Default_Miss01.mat's vertex shader not loading leaves both semantics without a
+/// technique, so a material object of it is replaced.
+#[test]
+fn validate_0x00503240_a_material_with_no_semantic_that_loads_is_not_valid() {
+    let Some(game) = game() else { return };
+    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let without = |resource: &str| resource != "defaultvertexshader.vsh.fxo";
+    assert!(!materials.valid("Default_Miss01.mat", Some(&without)));
+    let all = materials
+        .semantics("Default_Miss01.mat", Some(&without))
+        .expect("semantics");
+    assert!(!all.is_empty() && all.iter().all(|s| !s.valid), "{all:?}");
+}
+
+/// Material::Validate 0x00503240 and MaterialSemantic::Validate 0x004F6CD0: Weapon.mat's Default semantic does not load
+/// without weapon1.psh, and its other semantics do, so the material stays valid (an object of it keeps its material) while
+/// the object's own semantic has no technique and draws nothing; `ApplyMaterialDefaults` takes the other semantics'
+/// parameters.
+#[test]
+fn validate_0x00503240_an_invalid_semantic_beside_a_valid_one_keeps_the_material() {
+    let Some(game) = game() else { return };
+    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let without = |resource: &str| resource != "weapon1.psh.fxo";
+    assert!(materials.valid("Weapon.mat", Some(&without)));
+    let all = materials.semantics("Weapon.mat", Some(&without)).expect("semantics");
+    let state = |name: &str| {
+        all.iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("{name}: {all:?}"))
+    };
+    assert!(!state("Default").valid);
+    assert!(state("Default").technique.is_empty());
+    assert!(state("Wireframe").valid && state("PSSM").valid);
+    assert!(
+        materials
+            .pass_loaded("Weapon.mat", "Default", 0, Some(&without))
+            .is_err()
+    );
+    assert!(
+        materials
+            .pass_loaded("Weapon.mat", "Wireframe", 0, Some(&without))
+            .is_ok()
+    );
+}
 /// The draw-order program (dadefaultsub): the sky dome's clouds, then the water, then the transparent geometry.
 #[test]
 fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() {
