@@ -248,7 +248,9 @@ impl Functions<'_> {
                 }
                 let creator = creator_of(self.world, creator);
                 prepare(&mut e, duration_type, duration, creator, ability);
-                e.vectors = vec![l.position, [l.facing, 0.0, 0.0]];
+                // The location's two vectors as they are: its position (+0x0, `SetVector(0)` at 0x0065C986) and its orientation
+                // (+0x10, `SetVector(1)` at 0x0065C9AF), (0, 0, 0) for a location whose orientation was never set.
+                e.vectors = vec![l.position, l.vector()];
                 self.hold_effect(l.area, e);
             }
             598 => {

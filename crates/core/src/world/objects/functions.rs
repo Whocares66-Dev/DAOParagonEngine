@@ -662,9 +662,11 @@ impl Functions<'_> {
             186 => {
                 // GetVisualEffectLocation (0x006646B0, DAOLib dev/script_commands/
                 // effect_access.md): for a visual effect (type 4) alone, by its object 0, which its
-                // start makes its holder: an area gives the effect's vectors 0 and 1 (applied at a
-                // location), any other object where it is now, in an area. Anything else, an
-                // effect never applied, or a holder gone: the default location (area none).
+                // start makes its holder: an area gives the effect's vectors 0 and 1 as position and
+                // orientation (applied at a location, 0x00664768 to 0x00664786), any other object its
+                // +0x120 and +0x130 as they are and its area (0x006647AD to 0x006647BB). Anything else, an
+                // effect never applied, or a holder gone (or in no area, 0x006647C3): the default
+                // location (`CScriptLocation` 0x007ABD00: area none, both vectors zero).
                 let e = match m.pop()? {
                     Value::Engine(Engine { kind: EFFECT, id }) => match self.world.engine(id) {
                         Some(EngineData::Effect(e)) => e.clone(),
@@ -672,25 +674,17 @@ impl Functions<'_> {
                     },
                     v => return Err(format!("an effect wanted, {v:?} found")),
                 };
-                let none = Location {
-                    area: OBJECT_INVALID,
-                    ..Location::default()
-                };
+                let none = Location::empty();
                 let holder = e.objects.first().copied().unwrap_or(OBJECT_INVALID);
                 let l = match self.world.get(holder) {
                     _ if e.kind != 4 => none,
                     Some(a) if a.kind == ObjectType::Area => Location {
                         area: holder,
                         position: e.vectors.first().copied().unwrap_or_default(),
-                        facing: e.vectors.get(1).map_or(0.0, |v| v[0]),
-                        orientation: None,
-                    },
-                    Some(o) if o.area != 0 && o.area != OBJECT_INVALID => Location {
-                        area: o.area,
-                        position: o.position,
-                        facing: o.facing(),
-                        orientation: None,
-                    },
+                        ..Location::default()
+                    }
+                    .with_vector(e.vectors.get(1).copied().unwrap_or_default()),
+                    Some(o) if o.area != 0 && o.area != OBJECT_INVALID => Location::of(o),
                     _ => none,
                 };
                 let v = self.keep_location(l);

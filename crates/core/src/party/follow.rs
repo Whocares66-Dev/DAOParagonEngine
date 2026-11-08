@@ -432,7 +432,7 @@ pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>)
 pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
-    let (area, facing) = (l.area, l.facing());
+    let (area, leader_orientation) = (l.area, l.orientation);
     if f.world.creature_dead(leader) {
         return;
     }
@@ -461,6 +461,8 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
             continue;
         }
         if perceives(f.world, leader, follower) {
+            // `SetCatchUp` first (0x00761031), before the command's tests: a finished move gets its catch-up too.
+            set_catch_up(f.world, leader, follower);
             // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a current
             // move with no sub-action left (its walk done, waiting for its step's end, `World::finished`) is left alone,
             // neither retargeted nor replaced.
@@ -472,7 +474,6 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
             if finished_move {
                 continue;
             }
-            set_catch_up(f.world, leader, follower);
             let at = Location {
                 area,
                 position: spot,
@@ -482,8 +483,9 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
             issue_move(f, follower, at, true, false, 0);
             continue;
         }
-        // Far behind: its commands cleared, turned to the leader's facing, and a jump to its slot
-        // of the arrival formation in the leader's area.
+        // Far behind: its commands cleared, turned to the leader's orientation vector normalized in 3-D (0x00761111
+        // `Vector3::Normalized`, `CCObject::SetOrientation` at 0x0076111C: a tilted leader's tilt kept), and a jump to its
+        // slot of the arrival formation in the leader's area.
         let Some(spot) = would_be(f.world, leader, slot, true, ground) else {
             continue;
         };
@@ -491,7 +493,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         // it stood after carrying out the jump. (The host shows the jump, not the turn.)
         f.world.clear_all_commands(follower);
         if let Some(o) = f.world.get_mut(follower) {
-            o.set_facing(facing);
+            o.orientation = crate::angle::normalized(leader_orientation);
         }
         // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing the
         // jump's second vector.

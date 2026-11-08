@@ -177,3 +177,70 @@ fn the_loaders_take_the_quaternions_y_axis() {
     let pitch = paragon_core::angle::y_axis([half.sin(), 0.0, 0.0, half.cos()]);
     assert!(near(pitch, [0.0, 0.0, 1.0]));
 }
+
+/// `ScriptBackend::SetFacing` (0x00655170) to `MovementController::SetDesiredFacing` (0x00A638B0): the length test is of
+/// the 3-D direction (0x00A638BF to 0x00A638EA), so a point straight above an active creature passes it, and the ground's
+/// (0, 0) is normalized to (1, 0, 0): it faces east, it is not left as it was.
+#[test]
+fn set_facing_position_straight_above_turns_an_active_creature_east() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    call_with_vector(&mut w, c, SET_FACING_POSITION, [0.0, 0.0, 5.0]);
+    assert!(
+        near(orientation(&mut w, c), [1.0, 0.0, 0.0]),
+        "{:?}",
+        orientation(&mut w, c)
+    );
+}
+
+/// A placement saved and read again, as a save writes field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to
+/// 0x00697FAD) and a load reads it (`LoadPlacementFromStruct` 0x00697B50: `GetYAxis` 0x004CBD30 into +0x130).
+fn saved_and_read(o: &paragon_core::Object) -> [f32; 3] {
+    paragon_core::angle::y_axis(o.saved_rotation())
+}
+
+/// An object with no model (a waypoint, a trigger) is saved as `FromYawPitchRoll(ToAngle(v), Elevation(v), 0)`
+/// (0x00697F5E to 0x00697F81): its vector comes back from a save, tilted or not; a never-set (0, 0, 0) is saved as the
+/// identity and so comes back as (0, 1, 0), north.
+#[test]
+fn save_to_struct_0x00697ee0_keeps_a_modelless_objects_vector_through_a_save() {
+    let (mut w, area) = world();
+    let wp = w.add(paragon_core::ObjectType::Waypoint, "wp", "wp", area, [0.0; 3]);
+    let (s, k) = 30f32.to_radians().sin_cos();
+    for v in [[-s, k, 0.0], [-s * 0.6, k * 0.6, 0.8]] {
+        w.get_mut(wp).unwrap().orientation = v;
+        let back = saved_and_read(w.get(wp).unwrap());
+        assert!(near(back, v), "{v:?} came back as {back:?}");
+    }
+    w.get_mut(wp).unwrap().orientation = [0.0; 3];
+    assert!(near(saved_and_read(w.get(wp).unwrap()), [0.0, 1.0, 0.0]));
+}
+
+/// A creature is saved by its model's turn (`AnimBase::GetOrientation` 0x00A5CD00), which takes the yaw of +0x130 alone
+/// (`AnimBase::SetFacingFromDirection` 0x00A5CBE0 with its elevation flag off): a tilted creature comes back from a save
+/// level, facing the same way.
+#[test]
+fn save_to_struct_0x00697ee0_writes_a_creatures_yaw_alone() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    w.get_mut(c).unwrap().orientation = [0.0, 0.6, 0.8];
+    assert!(near(saved_and_read(w.get(c).unwrap()), [0.0, 1.0, 0.0]));
+}
+
+/// A placeable's model is made with the quaternion it was loaded with (`CCPlaceable::OnModelReady` 0x00751FB0 at
+/// 0x00752015): saved untouched, that quaternion is written as it was read, its roll too; turned, the model keeps its pitch
+/// and roll under the new yaw (`CCObject::OnOrientationChanged` 0x006955C0).
+#[test]
+fn save_to_struct_0x00697ee0_writes_a_placeables_model_turn() {
+    use paragon_core::animation::quat::Quat;
+    let (mut w, area) = world();
+    let p = w.add(paragon_core::ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let loaded = Quat::from_yaw_pitch_roll(40.0, 10.0, 20.0).to_array();
+    w.get_mut(p).unwrap().load_rotation(loaded);
+    assert_eq!(w.get(p).unwrap().saved_rotation(), loaded, "untouched: the file's bits");
+    w.get_mut(p).unwrap().set_facing(-70.0);
+    let [x, y, z, q] = w.get(p).unwrap().saved_rotation();
+    let turned = Quat::from_xyzw(x, y, z, q);
+    assert!((turned.yaw() + 70.0).abs() < 1e-3, "the new yaw: {}", turned.yaw());
+    assert!((turned.pitch() - 10.0).abs() < 1e-3 && (turned.roll() - 20.0).abs() < 1e-3);
+}

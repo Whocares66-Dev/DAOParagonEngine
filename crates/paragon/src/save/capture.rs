@@ -152,10 +152,6 @@ fn quest_of(e: &paragon_core::JournalEntry) -> SavedQuest {
     }
 }
 
-fn quaternion(facing: f32) -> [f32; 4] {
-    Quat::from_rotation_z(facing.to_radians()).to_array()
-}
-
 /// An item as the save keeps it, at `position` (a slot and a weapon set in equipment).
 fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
     let o = world.get(id)?;
@@ -312,7 +308,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
             .map_or_else(|| o.resref.clone(), |p| p.name.clone()),
         tag: o.tag.clone(),
         position: o.position,
-        orientation: quaternion(o.facing()),
+        orientation: o.saved_rotation(),
         active: o.active,
         follower_state: state("follower_state").unwrap_or(0),
         event_script: o.script.clone(),
@@ -434,7 +430,7 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         template: o.resref.clone(),
         tag: o.tag.clone(),
         position: o.position,
-        orientation: quaternion(o.facing()),
+        orientation: o.saved_rotation(),
         state: state(paragon_core::PLACEABLE_STATE).unwrap_or(0),
         useable: state("interactive").unwrap_or(1) != 0,
         active: o.active,
@@ -578,7 +574,7 @@ pub(crate) fn area_of(
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
                     position: o.position,
-                    orientation: quaternion(o.facing()),
+                    orientation: o.saved_rotation(),
                     active: o.active,
                     event_script: o.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
@@ -597,7 +593,7 @@ pub(crate) fn area_of(
                 id,
                 tag: o.tag.clone(),
                 position: o.position,
-                orientation: quaternion(o.facing()),
+                orientation: o.saved_rotation(),
                 active: o.active,
                 map_note: crate::ui::fog::map_note_of(o),
             }),
@@ -1099,10 +1095,9 @@ fn keep_pose(position: &mut [f32; 3], orientation: &mut [f32; 4], before: ([f32;
     if near(position, &before.0) {
         *position = before.0;
     }
-    // The world holds a facing about z and the file a whole quaternion (an object laid on a slope, a tilted placeable): the
-    // facing the same, the file's quaternion stays with its tilt.
-    let turned = (savegame::facing_of(*orientation) - savegame::facing_of(before.1) + 540.0).rem_euclid(360.0) - 180.0;
-    if near(orientation, &before.1) || turned.abs() < 1e-3 {
+    // The quaternion is the exe's own rule (`Object::saved_rotation`, `CCObject::SaveToStruct` 0x00697EE0), its tilt and a
+    // placeable's roll included: only its rounding is put back.
+    if near(orientation, &before.1) {
         *orientation = before.1;
     }
 }

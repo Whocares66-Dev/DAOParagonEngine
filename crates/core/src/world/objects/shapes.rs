@@ -49,9 +49,11 @@ pub(super) fn facing_along(x: f32, y: f32) -> f32 {
 /// 0x006556B0, 0x00655790), for the direction `d` they made (posorient.md, "The facing apply"):
 /// - an object not active (0x00699FA0) stores `d` as it is (`CCObject::SetOrientation` at 0x0065518B): a 3-D direction
 ///   keeps its tilt, a vertical one stays vertical;
-/// - an active creature turns to `d` on the ground (`MovementController::SetDesiredFacing` 0x00A638B0 normalizes (x, y, 0));
-///   one straight above or below is the normalize's (1, 0, 0), east. The turn over frames (state 4) is the host's walker's,
-///   which takes the facing when the object is placed (#169);
+/// - an active creature turns to `d` on the ground (`MovementController::SetDesiredFacing` 0x00A638B0 normalizes (x, y, 0)).
+///   Its length test is of `d` in 3-D (0x00A638BF to 0x00A638EA, the float 1e-6 at 0x00B596B8): one straight above or below
+///   passes it and is the normalize's (1, 0, 0), east; only a `d` of squared length 1e-6 or less clears the desired facing
+///   (0x00A63999) and so turns nothing, which no caller here gives (theirs are unit). The turn over frames (state 4) is the
+///   host's walker's, which takes the facing when the object is placed (#169);
 /// - any other active object takes the angle along it (`Vector::ToAngle`, then slot 0x78): a placeable turns to it
 ///   (`CCPlaceable::SetFacingAngle` 0x0074BB10; its turn's step is taken here at once, which with the constructor's turn rate
 ///   0 ends where the exe's next update does, #169), anything else is set to it (`CCObject::SetFacing(float)` 0x00699EB0),
@@ -64,6 +66,9 @@ pub(crate) fn apply_facing(world: &mut crate::world::World, id: u32, d: [f32; 3]
     }
     match o.kind {
         ObjectType::Creature => {
+            if d[2] * d[2] + d[0] * d[0] + d[1] * d[1] <= 1e-6 {
+                return;
+            }
             let [x, y, _] = crate::angle::normalized([d[0], d[1], 0.0]);
             o.set_facing(facing_along(x, y));
         }

@@ -248,7 +248,7 @@ pub fn add_waypoint(
     let id = world.add_as(saved_id, ObjectType::Waypoint, tag, template, area_object, at);
     if let Some(o) = world.get_mut(id) {
         o.active = active;
-        o.orientation = crate::angle::y_axis(turn);
+        o.load_rotation(turn);
     }
     id
 }

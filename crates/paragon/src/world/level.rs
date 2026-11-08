@@ -6519,7 +6519,7 @@ pub fn spawn_area(
             // the hero's walk to the use spot. The walk grid's patch was right: `doors::placeable_patches` stamps again
             // when the facing changes (#80). INFERRED: that the engine's load sets the orientation before AddToScene
             // (the order inside CCPlaceable's load is not read).
-            o.orientation = paragon_core::angle::y_axis(placed.turn.to_array());
+            o.load_rotation(placed.turn.to_array());
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
             o.state.insert(paragon_core::PLACEABLE_STATE, placed.state.max(0));
@@ -6632,7 +6632,7 @@ pub fn spawn_area(
         );
         // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back.
         if let Some(o) = world.0.get_mut(id) {
-            o.orientation = paragon_core::angle::y_axis(t.placed.turn.to_array());
+            o.load_rotation(t.placed.turn.to_array());
         }
         if let Some(saved) = &t.placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {

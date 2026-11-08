@@ -212,6 +212,11 @@ pub struct Object {
     /// (DAOLib dev/script_commands/posorient.md, "Who can leave a creature's +0x130 tilted or not unit"). The model takes its
     /// yaw alone ([`Object::facing`]); the melee ring and `GetAngleBetweenObjects` read it in 3-D.
     pub orientation: [f32; 3],
+    /// The quaternion its placement was read with, `CCObject` +0x140 (x, y, z, w): field 5 of the struct it was loaded from
+    /// (`CCObject::LoadPlacementFromStruct` 0x00697B50, which then gives +0x130 its Y axis), the constructor's identity
+    /// (0x006997E3 to 0x006997F7) for one never loaded. A placeable's model is turned by it when it is made
+    /// (`CCPlaceable::OnModelReady` 0x00751FB0, its `AnimBase::SetOrientation` at 0x00752015), so its pitch and roll are what the save writes ([`Object::saved_rotation`]).
+    pub rotation: [f32; 4],
     pub active: bool,
     /// A deactivation pending: the exe's creature byte +0x421, set by a CommandMoveToLocation with
     /// bDeactivateAtEnd when it starts (0x00745770, lib-agent-2's reading) and cleared by
@@ -332,6 +337,42 @@ impl Object {
     pub fn set_facing(&mut self, facing: f32) {
         let (s, c) = facing.to_radians().sin_cos();
         self.orientation = [-s, c, 0.0];
+    }
+
+    /// Placed as a loader places it (`CCObject::LoadPlacementFromStruct` 0x00697B50, `ReadFields` 0x0069AC75, `LoadFromStruct`
+    /// 0x00698F84): the file's quaternion kept (+0x140) and its Y axis the orientation vector (`Quaternion::GetYAxis`
+    /// 0x004CBD30 into `SetOrientation`).
+    pub fn load_rotation(&mut self, q: [f32; 4]) {
+        self.rotation = q;
+        self.orientation = crate::angle::y_axis(q);
+    }
+
+    /// The quaternion a save writes for it, field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to 0x00697FAD): its model's
+    /// (`AnimBase::GetOrientation` 0x00A5CD00) where it has one, else `FromYawPitchRoll(ToAngle(+0x130), Elevation(+0x130), 0)`
+    /// (0x00697F5E to 0x00697F81), so a trigger's or a waypoint's tilt is kept and its roll lost.
+    ///
+    /// A model takes only the yaw of +0x130, keeping its own pitch and roll (each `SetOrientation`'s slot +0x80, a creature's
+    /// 0x006A0190 reaching `CCObject::OnOrientationChanged` 0x006955C0, `AnimBase::SetFacingFromDirection` 0x00A5CBE0 with its elevation flag
+    /// off): a creature's model is made level and given the vector so (`CCCreature::OnModelLoaded` 0x006C04C0 at 0x006C0531,
+    /// `BuildModel` 0x006BDC70 at 0x006BDD1F), so it writes the yaw alone and a tilted +0x130 loses its tilt; a placeable's model is made with +0x140
+    /// (`OnModelReady` 0x00751FB0 at 0x00752015), so it writes the file's quaternion until it is turned, then that pitch and roll under the
+    /// new yaw. The model is not kept here: a placeable whose vector is still its loaded quaternion's Y axis has not been
+    /// turned since, which is what the save can see (a turn to the very same vector gives back the same quaternion to a
+    /// rounding). INFERRED (#169): every creature and placeable the save writes has its model (those of the area shown do).
+    pub fn saved_rotation(&self) -> [f32; 4] {
+        use crate::animation::quat::Quat;
+        let v = self.orientation;
+        let yaw = crate::angle::to_angle(v);
+        match self.kind {
+            ObjectType::Creature => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0).to_array(),
+            ObjectType::Placeable if crate::angle::y_axis(self.rotation) == v => self.rotation,
+            ObjectType::Placeable => {
+                let [x, y, z, w] = self.rotation;
+                let model = Quat::from_xyzw(x, y, z, w);
+                Quat::from_yaw_pitch_roll(yaw, model.pitch(), model.roll()).to_array()
+            }
+            _ => Quat::from_yaw_pitch_roll(yaw, crate::angle::elevation(v), 0.0).to_array(),
+        }
     }
 
     /// Its activity as a load gives it: one loaded inactive is out of the scene at once (`SetActive(0)` at load is
@@ -981,6 +1022,7 @@ impl World {
                 area,
                 position,
                 orientation: [0.0, 1.0, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
                 active: true,
                 deactivating: false,
                 finished: None,

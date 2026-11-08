@@ -399,7 +399,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(c.active);
         o.position = c.position;
-        o.orientation = paragon_core::angle::y_axis(c.orientation);
+        o.load_rotation(c.orientation);
         for (key, value) in [
             ("group", c.group),
             ("team", c.team),
@@ -590,7 +590,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(p.active);
         o.position = p.position;
-        o.orientation = paragon_core::angle::y_axis(p.orientation);
+        o.load_rotation(p.orientation);
         o.state.insert(paragon_core::PLACEABLE_STATE, p.state.max(0));
         o.state.insert("plot", p.plot.into());
         o.state.insert("plot_giver", p.plot_giver.into());
@@ -1815,7 +1815,7 @@ pub fn aoe_of(o: &paragon_core::Object) -> Option<daolib_sys::save::SavedAoe> {
     Some(daolib_sys::save::SavedAoe {
         id: o.id,
         position: o.position,
-        orientation: Quat::from_rotation_z(o.facing().to_radians()).to_array(),
+        orientation: o.saved_rotation(),
         event_script: o.script.clone(),
         tag: o.tag.clone(),
         row: a.row,
@@ -1860,7 +1860,7 @@ pub fn restore_aoe(world: &mut World, area: u32, s: &daolib_sys::save::SavedAoe)
     };
     a.set_shape();
     if let Some(o) = world.get_mut(id) {
-        o.orientation = paragon_core::angle::y_axis(s.orientation);
+        o.load_rotation(s.orientation);
         // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
         a.place_corners(s.position, o.facing());
         o.script = s.event_script.clone();

@@ -76,6 +76,36 @@ impl Quat {
             * Self::from_rotation_y(degrees_to_radians(roll))
     }
 
+    /// `Quaternion::Yaw` (0x004EE310), degrees: atan2(-2(xy - wz), 1 - 2(x² + z²)) (the double -2.0 at 0x00AF2660), the
+    /// bearing of the turned +Y, as `Vector3::ToAngle` of `GetYAxis`.
+    pub fn yaw(self) -> f32 {
+        crate::angle::to_angle(crate::angle::y_axis(self.to_array()))
+    }
+
+    /// `Quaternion::Pitch` (0x004EE370), degrees: the elevation of the turned +Y (`GetYAxis` 0x004CBD30, then atan2(z,
+    /// sqrt(x² + y²)) times the double at 0x00AF0E50, as `Vector3::Elevation`).
+    pub fn pitch(self) -> f32 {
+        crate::angle::elevation(crate::angle::y_axis(self.to_array()))
+    }
+
+    /// `Quaternion::Roll` (0x004EE420), degrees: the yaw taken off (`FromAxisAngle` 0x004CBC40 about +z by -yaw, multiplied
+    /// on the left, `Multiply` 0x004CB640 at 0x004EE48B), then the pitch about +x the same way (0x004EE501), and the roll
+    /// read from what is left's +X (`GetXAxis` 0x004CBCE0): atan2(-X.z, X.x) times the double at 0x00AF0E50.
+    pub fn roll(self) -> f32 {
+        let unyawed = Self::from_axis_angle([0.0, 0.0, 1.0], degrees_to_radians(-self.yaw())) * self;
+        let level = Self::from_axis_angle([1.0, 0.0, 0.0], degrees_to_radians(-unyawed.pitch())) * unyawed;
+        let Self { x, y, z, w } = level;
+        let x_axis_x = 1.0 - (y * y + z * z) * 2.0;
+        let x_axis_z = (x * z - y * w) * 2.0;
+        let radians = f64::from(-x_axis_z).atan2(f64::from(x_axis_x)) as f32;
+        (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+    }
+
+    /// (x, y, z, w), as a save keeps it.
+    pub fn to_array(self) -> [f32; 4] {
+        [self.x, self.y, self.z, self.w]
+    }
+
     /// The same turn from a yaw and a pitch in radians (the look-at's own measure): in the exe's degrees, `Quaternion::Yaw` and
     /// `Pitch` are degrees ([`DEGREES_PER_RADIAN`]), so the turn is `FromYawPitchRoll` of them with no roll.
     pub fn from_yaw_pitch(yaw: f32, pitch: f32) -> Self {

@@ -1901,6 +1901,7 @@ fn a_visual_effects_location_and_the_traps() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
     let me = world.add(ObjectType::Creature, "me", "me", area, [1.0, 2.0, 0.0]);
+    world.get_mut(me).unwrap().orientation = [0.0, 0.6, 0.8];
     // ApplyEffectVisualEffect(me, me, 77, PERMANENT, 0.0, 0); then where it is, with the
     // effect GetEffects finds on it.
     run(
@@ -1928,6 +1929,27 @@ fn a_visual_effects_location_and_the_traps() {
     );
     let l = location_of(&world, &at[0]);
     assert_eq!((l.area, l.position), (area, [1.0, 2.0, 0.0]));
+    // Its holder's +0x130 as it is (0x006647B4), a tilt kept.
+    assert_eq!(l.orientation, Some(world.get(me).unwrap().orientation));
+    // Held by an area (applied at a location): vectors 0 and 1 as position and orientation (0x00664768 to 0x00664786).
+    let placed = Value::Engine(Engine {
+        kind: EFFECT,
+        id: world.keep(EngineData::Effect(crate::effects::EffectData {
+            objects: vec![area],
+            vectors: vec![[3.0, 4.0, 5.0], [0.0, 0.6, 0.8]],
+            ..e.clone()
+        })),
+    });
+    let at = run(
+        &mut world,
+        me,
+        vec![Op::Const(placed), Op::Action { command: 186, args: 1 }],
+    );
+    let l = location_of(&world, &at[0]);
+    assert_eq!(
+        (l.area, l.position, l.orientation),
+        (area, [3.0, 4.0, 5.0], Some([0.0, 0.6, 0.8]))
+    );
     // Not a visual effect: the default location.
     let other = Value::Engine(Engine {
         kind: EFFECT,
@@ -1938,7 +1960,11 @@ fn a_visual_effects_location_and_the_traps() {
         me,
         vec![Op::Const(other), Op::Action { command: 186, args: 1 }],
     );
-    assert_eq!(location_of(&world, &at[0]).area, OBJECT_INVALID);
+    assert_eq!(
+        location_of(&world, &at[0]),
+        Location::empty(),
+        "area none, both vectors zero (0x007ABD00)"
+    );
     // The trap fields are a placeable's alone.
     let trap = world.add(ObjectType::Placeable, "t", "t", area, [0.0; 3]);
     let trigger = world.add(ObjectType::Trigger, "g", "g", area, [0.0; 3]);

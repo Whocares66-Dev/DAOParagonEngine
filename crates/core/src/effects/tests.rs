@@ -494,7 +494,10 @@ fn at_a_location_on_its_area() {
     call(&mut w, c, 596, &[I(3), e.clone(), l, F(0.0), O(OBJECT_INVALID), I(4)]);
     let on = effect_on(&w, area);
     assert_eq!((on[0].creator, on[0].ability), (area, 4));
-    assert_eq!(on[0].vectors, [[1.0, 2.0, 3.0], [90.0, 0.0, 0.0]]);
+    // Vector 1 is the location's orientation vector (0x0065C9AF), here a facing of 90's (-1, 0, 0).
+    assert_eq!(on[0].vectors[0], [1.0, 2.0, 3.0]);
+    let v = on[0].vectors[1];
+    assert!((v[0] + 1.0).abs() < 1e-6 && v[1].abs() < 1e-6 && v[2] == 0.0, "{v:?}");
 }
 
 #[test]

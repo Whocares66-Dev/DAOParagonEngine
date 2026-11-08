@@ -333,6 +333,7 @@ pub(crate) fn start_effects(
         }
     }
     // The effects the shown area holds, applied at a location: each drawn at its place (`LocationAnchor`).
+    // Its vector 1 is the location's orientation vector (`ApplyEffectAtLocation` 0x0065C9AF); it is drawn turned by its yaw.
     let mut places: HashMap<(u32, i32), ([f32; 3], f32)> = HashMap::new();
     let area = world
         .0
@@ -342,7 +343,10 @@ pub(crate) fn start_effects(
         for e in &a.effects {
             if let (Some(row), Some(&at)) = (visual_of(e), e.vectors.first()) {
                 wanted.push((area, e.id, row));
-                places.insert((area, e.id), (at, e.vectors.get(1).map_or(0.0, |v| v[0])));
+                places.insert(
+                    (area, e.id),
+                    (at, e.vectors.get(1).map_or(0.0, |&v| paragon_core::angle::to_angle(v))),
+                );
             }
         }
     }
@@ -381,7 +385,7 @@ pub(crate) fn start_effects(
             let place = e
                 .vectors
                 .first()
-                .map(|&at| (at, e.vectors.get(1).map_or(0.0, |v| v[0])));
+                .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| paragon_core::angle::to_angle(v))));
             Some((target, i64::from(*e.ints.first()?), place))
         })
         .collect();
