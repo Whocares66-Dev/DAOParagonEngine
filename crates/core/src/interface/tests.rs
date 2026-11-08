@@ -328,6 +328,13 @@ impl crate::world::game::Data for PotionRow {
     }
 }
 
+/// SetQuickslot on a creature, as the script command makes it (no template).
+fn put_slot(world: &mut World, o: u32, slot: i32, ability: i32, tag: &str) {
+    let mut f = crate::vm::functions::Functions::new(world);
+    f.data = Some(&PotionRow);
+    set_quickslot(&mut f, o, slot, ability, tag, "");
+}
+
 /// An item slot holds its item by object id with copies of its tag and template (DAOLib dev/GUI.md, "The quickbar:
 /// ... a slot's item"): the item gone, the slot stays with its copies, greyed with CanUseAbility's 244342; another item
 /// of the same tag does not take its place (the item is resolved by id only); ability 0 empties the slot and its copies.
@@ -357,7 +364,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         item
     };
     let item = potion(&mut world);
-    set_quickslot(&mut world, Some(&PotionRow), hero, 7, 500, "GEN_IM_POTION");
+    put_slot(&mut world, hero, 7, 500, "GEN_IM_POTION");
     let bar = &world.interface.quickbars[&hero];
     assert_eq!(
         bar.slots[&(0, 7)],
@@ -392,7 +399,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
     potion(&mut world);
     assert_eq!(usable(&mut world, 7), Ok(()));
     assert_eq!(usable(&mut world, 8), Err(None), "an empty slot");
-    set_quickslot(&mut world, Some(&PotionRow), hero, 7, 0, "");
+    put_slot(&mut world, hero, 7, 0, "");
     let bar = &world.interface.quickbars[&hero];
     assert!(!bar.slots.contains_key(&(0, 7)));
 }

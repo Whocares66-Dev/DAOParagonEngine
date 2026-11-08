@@ -1241,28 +1241,28 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     };
     let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
-        let data = crate::scripting::install_data::InstallData::new(&install, Some(&talks));
         let mut cache = std::mem::take(&mut *world.resource_mut::<crate::scripting::ScriptCache>());
         let mut script = world.resource_mut::<ScriptWorld>();
         if let Some(set) = param(&params, "set") {
-            let w = &mut script.0;
             let int = |k: &str| set.get(k).and_then(Value::as_i64).map(|v| v as i32);
             let tag = set.get("tag").and_then(Value::as_str).unwrap_or("");
             // `learn`: the creature is given the ability first, as AddAbility's insert does (a test's spell, #340; no
             // passive is synced, so not for a passive ability).
             if set.get("learn").and_then(Value::as_bool) == Some(true)
-                && let (Some(ability), Some(c)) = (int("ability"), w.get_mut(o))
+                && let (Some(ability), Some(c)) = (int("ability"), script.0.get_mut(o))
             {
                 c.abilities.insert(ability);
             }
-            paragon_core::set_quickslot(
-                w,
-                Some(&data),
-                o,
-                int("slot").unwrap_or(-1),
-                int("ability").unwrap_or(0),
-                tag,
-            );
+            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                paragon_core::set_quickslot(
+                    f,
+                    o,
+                    int("slot").unwrap_or(-1),
+                    int("ability").unwrap_or(0),
+                    tag,
+                    set.get("template").and_then(Value::as_str).unwrap_or(""),
+                );
+            });
         }
         // CanUseAbility for each slot of the bar shown (it may run an item's restriction scripts).
         let shown: Vec<i32> = script.0.interface.quickbars.get(&o).map_or(Vec::new(), |bar| {

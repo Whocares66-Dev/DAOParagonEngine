@@ -291,64 +291,73 @@ pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
         && (world.interface.quickbars.contains_key(&o) || crate::party::in_pool(world, o))
 }
 
-/// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690) and the interface's
-/// (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0, reached from `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30) alike: on the creature's
-/// current bar, `slot` (-1 the first free: `CreatureAbilities::NextFreeQuickslot` 0x0062AD80, the smallest slot at or above
-/// the start that the bar does not hold) holds `ability`, used from the item of `tag` in its backpack (empty: none).
-pub fn set_quickslot(
-    world: &mut crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    o: u32,
-    slot: i32,
-    ability: i32,
-    tag: &str,
-) {
-    // A tag finds the item in the creature's backpack (0x006A6400, by ability and tag); none, nothing.
-    let item = if tag.is_empty() || ability == 0 {
+/// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690, which passes no template), the
+/// interface's (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0, reached from
+/// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30, which passes the message's template) alike. In the exe's order,
+/// for a creature with party data (0x0071F278):
+/// 1. ability 0 empties `slot` (`ClearQuickslot` 0x0062C0F0) and nothing more (0x0071F287);
+/// 2. given a tag and no template, the item of the ability and tag is found in the creature's backpack
+///    (`CCCreature::FindAbilityItem` 0x006A6400) and its template is the slot's (0x0071F2C0); none found, the slot is not set
+///    (0x0071F2E5). A given template is taken as it is, whether or not an item is held;
+/// 3. a passive ability (abi_base UseType 3) is refused (0x0071F30C);
+/// 4. `slot` -1 is the first free: nothing if the current bar holds the ability for the tag (`HasQuickslotFor` 0x0062ACA0,
+///    0x0071F334), else `NextFreeQuickslot` 0x0062AD80 from 9 for a skill (AbilityType 3) and 0 for any other;
+/// 5. a slot above 49 is refused (0x0071F363);
+/// 6. given a tag, the tutorial control hears event 0x428 (0x0071F3A6), before the slot changes;
+/// 7. the slot holds `ability` and the tag as given and the template lower-cased (0x0071F458..0x0071F46F), and the bar is to be
+///    rebuilt (0x0071F47C);
+/// 8. the ability it held before, an item ability (type 4) the creature has no source for any more, is let go of
+///    (0x0071F4A5, `RemoveAbility(ability, 4, tag, 2)`, [`drop_item_ability`]).
+pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
+    if !has_party_data(f.world, o) {
+        return;
+    }
+    if ability == 0 {
+        // 0x0062C0F0: a slot below 50 only; none above it holds anything.
+        let bar = f.world.interface.quickbars.entry(o).or_default();
+        let current = bar.current;
+        bar.slots.remove(&(current, slot));
+        return;
+    }
+    // The item the slot is used from: the pack's, found by its ability and tag (`FindAbilityItem` 0x006A6400: the first item of
+    // the ability whose tag matches without case, else the first item of the ability). The exe keeps only its template; the
+    // item's id is the slot's record here (what the interface reads of an item that may be gone), so it is found whenever a
+    // tag is given.
+    let item = if tag.is_empty() {
         OBJECT_INVALID
     } else {
-        // `CCCreature::FindAbilityItem` (0x006A6400, called by 0x0071F230): the first item of the ability whose tag matches
-        // without case, else the first item of the ability. The script command (0x0066B690) passes no template, so a tag with
-        // no such item is a slot not set (0x0071F2D7: no template, nothing).
+        let world = &*f.world;
         let of_ability = |i: &&u32| {
             world
                 .get(**i)
                 .is_some_and(|i| i.item.as_ref().is_some_and(|d| d.ability == ability))
         };
         let pack = world.backpack(o);
-        let found = pack
-            .iter()
+        pack.iter()
             .filter(of_ability)
             .find(|&&i| world.get(i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
             .or_else(|| pack.iter().find(of_ability))
-            .copied();
-        match found {
-            Some(i) => i,
-            None => return,
+            .copied()
+            .unwrap_or(OBJECT_INVALID)
+    };
+    let template = if !tag.is_empty() && template.is_empty() {
+        // 0x0071F296: no template given, so the found item's (0x0071F2C0); none, nothing (0x0071F2D7).
+        match f.world.get(item).map(|i| i.resref.clone()) {
+            Some(resref) if !resref.is_empty() => resref,
+            _ => return,
         }
+    } else {
+        template.to_owned()
     };
     // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
+    let data = f.data;
     let int = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
     let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
-    // The item's copies (none for an ability not an item's).
-    let mut record = QuickSlot::ability(ability);
-    if let Some(i) = (item != OBJECT_INVALID).then(|| world.get(item)).flatten() {
-        // The slot keeps the tag as given (the entry's string is the argument, 0x0071F458), which `has_quickslot_for` compares
-        // exactly; the template is the found item's (0x0071F2C0).
-        record.tag = tag.to_owned();
-        record.template = i.resref.clone();
-    }
-    record.item = item;
-    let Some(bar) = party_quickbar(world, o) else { return };
-    let current = bar.current;
-    if ability == 0 {
-        // Ability 0 empties the slot (0x0062C0F0).
-        bar.slots.remove(&(current, slot));
-        return;
-    }
     if passive {
         return;
     }
+    let bar = f.world.interface.quickbars.entry(o).or_default();
+    let current = bar.current;
     let slot = if slot == -1 {
         // Nothing if the bar holds the ability (for that item's tag) already, else the first free slot.
         if bar.has_quickslot_for(ability, tag) {
@@ -364,9 +373,74 @@ pub fn set_quickslot(
     } else {
         slot
     };
-    bar.slots.insert((current, slot), record);
+    if !tag.is_empty() {
+        f.send_training_event(TRAINING_QUICKSLOT, None);
+    }
+    // The slot keeps the tag as given (the entry's string is the argument, 0x0071F458), which `has_quickslot_for` compares
+    // exactly; the template is stored lower-cased (`CResRef::CopyLowered` 0x00A2A090).
+    let mut record = QuickSlot::ability(ability);
+    if !tag.is_empty() {
+        record.tag = tag.to_owned();
+        record.template = template.to_ascii_lowercase();
+        record.item = item;
+    }
+    let Some(bar) = f.world.interface.quickbars.get_mut(&o) else {
+        return;
+    };
+    let before = bar.slots.insert((current, slot), record);
     // 0x0071F47C: the bar is to be rebuilt.
     bar.dirty = true;
+    if let Some(before) = before.filter(|b| b.ability != 0) {
+        drop_item_ability(f, o, before.ability, &before.tag);
+    }
+}
+
+/// What `SetQuickslot` does with the ability a slot held (0x0071F480..0x0071F4B1): an item ability (`GetAbilityType` 0x00719990, abi_base
+/// AbilityType 4) with no source left (`HasAbilitySource` 0x0071C0A0) goes through `RemoveAbility(ability, 4, tag, 2)`
+/// (0x0071EF00). Kind 2 does nothing of the ability's removal proper (no passive, cooldown or tree: the ability stays in
+/// the creature's type-4 list, which this port derives from the instances) but, for an ability the creature has in its
+/// type-4 list (`HasAbility` 0x0071BEC0), runs `PartyData::RemoveAbility` (0x0062CF60) for the tag and then
+/// `RemoveQueuedAbilityCommands` (0x0071E0D0). The party data: the instance of the ability and tag
+/// (`AbilityInstance::FindInList`) is reset (`ResetAttributes` 0x00759FA0: no source item) when the current bar still has a
+/// slot for the ability and tag, else the bar's slots for it are emptied (`RemoveQuickslotsFor` 0x0062BFA0) and the instance
+/// is destroyed.
+fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
+    let data = f.data;
+    if data
+        .and_then(|d| d.m2da_int(1, "AbilityType", ability, ""))
+        .unwrap_or(0)
+        != crate::combat::ability::ITEM_TYPE
+        || crate::party::item_abilities::has_ability_source(f.world, o, ability, tag, None)
+    {
+        return;
+    }
+    let list = f.world.party_state.item_abilities.get(&o);
+    if !list.is_some_and(|l| l.iter().any(|i| i.ability == ability)) {
+        return;
+    }
+    let found = list.and_then(|l| {
+        l.iter()
+            .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
+    });
+    if let Some(at) = found {
+        let kept = f
+            .world
+            .interface
+            .quickbars
+            .get(&o)
+            .is_some_and(|b| b.has_quickslot_for(ability, tag));
+        if kept {
+            if let Some(l) = f.world.party_state.item_abilities.get_mut(&o) {
+                l[at].item = OBJECT_INVALID;
+            }
+        } else {
+            remove_quickslots_for(f.world, o, ability, Some(tag));
+            if let Some(l) = f.world.party_state.item_abilities.get_mut(&o) {
+                l.remove(at);
+            }
+        }
+    }
+    f.world.remove_queued_ability_commands(o, ability);
 }
 
 /// A creature's quickbars, where it has them (`has_party_data`).
@@ -391,6 +465,9 @@ pub fn remove_quickslots_for(world: &mut crate::world::World, o: u32, ability: i
 pub const QUICKBARS: i32 = 5;
 pub const QUICKSLOTS: i32 = 50;
 
+/// script.ldf's `EVENT_TYPE_TRAINING_QUICKSLOT` (0x428): the training step that waits for a quickslot set (0x0071F3A6).
+const TRAINING_QUICKSLOT: i32 = 0x428;
+
 impl Functions<'_> {
     /// An interface, sound or meta function by its number (one `arity` lists).
     /// A creature's quickbars, where it has them (`has_party_data`).
@@ -411,7 +488,7 @@ impl Functions<'_> {
                 let slot = m.pop_int()?;
                 let ability = m.pop_int()?;
                 let tag = m.pop_string()?;
-                set_quickslot(self.world, self.data, o, slot, ability, &tag);
+                set_quickslot(self, o, slot, ability, &tag, "");
             }
             330 => {
                 // GetQuickslot (0x0066B800, ForScript_GetQuickslot 0x0071C620): the current bar's ability, 0 if none.
