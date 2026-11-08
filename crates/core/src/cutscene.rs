@@ -138,6 +138,15 @@ pub fn live(start: f32, stop: f32, t: f32) -> bool {
     start - NEAR <= t && t <= stop + NEAR
 }
 
+/// Whether `ActionSpeakLine::Update` (0x007CF840) starts its line's voice at one run, `local` seconds into the action and `dt`
+/// since the actor's last run: only when `local < 0.001` (the double at 0x00B23130), `local - dt <= 0` (against the float zero at
+/// 0x00ADE210) and the cut is not seeking (the player's +0x118, tested at 0x007CF877..0x007CF8B1). A line first run later, or run
+/// while seeking, never sounds: the rest of the update only goes on with what is already begun. Once begun it is not begun again
+/// (the action's +0x48, set at 0x007CF8BA).
+pub fn speak_line_starts(local: f32, dt: f32, seeking: bool) -> bool {
+    f64::from(local) < 0.001 && local - dt <= 0.0 && !seeking
+}
+
 /// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops each clip
 /// with `time < start || end <= time` (`RemoveAnimationsNotCovering` 0x007D6080).
 pub fn covers(start: f32, stop: f32, t: f32) -> bool {

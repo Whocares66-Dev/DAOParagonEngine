@@ -292,16 +292,6 @@ pub enum VoiceSlot {
     Bark(Entity),
 }
 
-/// How long after a line cut's speak-line action starts its voice is heard when the speaker has no face to start it: a
-/// measured delay, not a read one (#169). With a face the voice starts when the face's own time passes 0 (creature/face.rs: `FacialAnimationPlayer::Update`
-/// 0x00850FB0 starts it as `FxActorInstance::Tick` 0x00A0BAF0 first says not begun; 126 lines of 36400..36700 lead by 0.255 to
-/// 0.302 s, median 0.272, plus a frame: this constant's measured 0.291 was that, not FMOD opening the stream). What a line with
-/// no face does is unread. The measurement: the start of ActionSpeakLine's update (0x007CF840) to
-/// SoundEventInstance::IsPlaying(1) (0x005B6560) going true was 288 to 322 ms, median 291, over 17 lines of Wynne's
-/// conversation in the running game (Lyna/Slot_10, the line probe on DAOLib 73729eb; #361). The voice then sounds its whole
-/// length, and LineFinished (0x0068CC60, from 0x007CFC69) comes within a frame or two of its end.
-pub const VOICE_START_UP: f32 = 0.291;
-
 /// Plays a voice in its slot, the slot's voice before it stopped.
 #[derive(Message, Clone, Debug)]
 pub struct Speak {
@@ -309,19 +299,16 @@ pub struct Speak {
     pub clip: VoiceClip,
     /// The script object that speaks it, whose face moves with it (face.rs), where it has one. A voice with a speaker waits for
     /// its speaker's face to start it ([`StartVoice`]), as `FacialAnimationPlayer::Update` 0x00850FB0 starts the voice it has
-    /// attached; one with none is heard at once or after `after`.
+    /// attached; one with none is heard at once (`PlayVoice` 0x00A5DA60 starts it in its own call, 0x00A5DCFB, as does a cut
+    /// line's first run, 0x007CF9E9, with no face).
     pub speaker: Option<u32>,
-    /// Seconds until it is heard where no face starts it: the slot's voice stops now, the sound after this. `VOICE_START_UP`
-    /// for a line cut's, 0 for the others.
-    pub after: f32,
 }
 
 /// The face player starts the voice parked for a slot (`SoundEventInstance::Start` from `Update` 0x00850FB0, on the face's first
-/// tick that is past local time 0), or, with `faceless`, no face was made for it and it goes by its own `after`.
+/// tick that is past local time 0), or, where no face was made for it, `PlayVoice`'s own `Start` (0x00A5DCFB) at once.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct StartVoice {
     pub slot: VoiceSlot,
-    pub faceless: bool,
 }
 
 /// A looping face finished and begins again: its voice is stopped (`SoundEventInstance::Stop`, 0x008511D2) and is started once more
@@ -408,8 +395,6 @@ pub(crate) fn speak(
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
     listener: Option<Res<crate::audio::mixer::Listener>>,
     speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
-    time: Res<Time>,
-    mut waiting: Local<Vec<(f32, Speak)>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");
     let dialog = volumes.map_or(1.0, |v| v.dialog);
@@ -438,23 +423,18 @@ pub(crate) fn speak(
     };
     for Hush(slot) in hushes.read() {
         stop(*slot, &mut voices, &mut commands, &mut mixer);
-        waiting.retain(|(_, w)| w.slot != *slot);
         parked.retain(|p| p.slot != *slot);
         sounding.retain(|p| p.slot != *slot);
     }
-    let now = time.elapsed_secs();
     // What has stopped sounding is not restarted.
     sounding.retain(|p| voices.iter().any(|(s, ..)| *s == p.slot));
     let mut due = Vec::new();
     for s in speaks.read() {
         stop(s.slot, &mut voices, &mut commands, &mut mixer);
-        waiting.retain(|(_, w)| w.slot != s.slot);
         parked.retain(|p| p.slot != s.slot);
         sounding.retain(|p| p.slot != s.slot);
         if s.speaker.is_some() {
             parked.push(s.clone());
-        } else if s.after > 0.0 {
-            waiting.push((now + s.after, s.clone()));
         } else {
             due.push(s.clone());
         }
@@ -467,16 +447,10 @@ pub(crate) fn speak(
     }
     for start in starts.read() {
         if let Some(i) = parked.iter().position(|p| p.slot == start.slot) {
-            let s = parked.remove(i);
-            if start.faceless && s.after > 0.0 {
-                waiting.push((now + s.after, s));
-            } else {
-                due.push(s);
-            }
+            due.push(parked.remove(i));
         }
     }
-    let heard = take_due(&mut waiting, now);
-    for s in due.iter().chain(&heard) {
+    for s in &due {
         debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
         began.write(VoiceBegan {
             slot: s.slot,
@@ -489,12 +463,13 @@ pub(crate) fn speak(
         if let (Some(mixer), Some(listener), Some(path)) =
             (mixer.as_mut(), listener.as_ref(), voice_event_path(&s.clip.name))
         {
-            let at = s
-                .speaker
-                .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))
-                .map_or(listener.at, |(_, g)| {
-                    emitter_at(crate::audio::mixer::to_game(g.translation()))
-                });
+            // `PlayVoice` 0x00A5DA60 places the emitter at `GetPosition` (0x00A5D9B0) + (0, 0, 1.8); a speaker with no model
+            // gives (0, 0, 0), so its voice is 3-D at (0, 0, 1.8). The AnimBase's `voiceAtListener` flag (+0x1A8) is never set.
+            let at = emitter_at(
+                s.speaker
+                    .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))
+                    .map_or(Vec3::ZERO, |(_, g)| crate::audio::mixer::to_game(g.translation())),
+            );
             if let Some(ids) = crate::audio::creature_sound::start_voice(mixer, listener, &path, at) {
                 let entity = commands.spawn((
                     Speaking(s.slot),
@@ -566,19 +541,6 @@ fn reap_mixer_voices(
     }
 }
 
-/// The waiting voices whose time has come, taken from the list.
-fn take_due(waiting: &mut Vec<(f32, Speak)>, now: f32) -> Vec<Speak> {
-    let mut due = Vec::new();
-    waiting.retain(|(at, s)| {
-        let ready = *at <= now;
-        if ready {
-            due.push(s.clone());
-        }
-        !ready
-    });
-    due
-}
-
 /// A bark's voice outlives no bark: stopped once its entity is gone.
 fn hush_orphans(
     mut commands: Commands,
@@ -605,26 +567,6 @@ fn hush_orphans(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A voice waiting for its start-up delay is heard when its time comes, and not before; the others go on waiting.
-    #[test]
-    fn a_waiting_voice_comes_at_its_time() {
-        let speak = |name: &str| Speak {
-            slot: VoiceSlot::Conversation,
-            clip: VoiceClip {
-                name: name.into(),
-                seconds: 1.0,
-                sound: Sound::Encoded(Arc::from(Vec::new())),
-            },
-            speaker: None,
-            after: VOICE_START_UP,
-        };
-        let mut waiting = vec![(1.0, speak("a")), (2.0, speak("b"))];
-        assert!(take_due(&mut waiting, 0.9).is_empty());
-        let due = take_due(&mut waiting, 1.0);
-        assert_eq!(due.iter().map(|s| s.clip.name.as_str()).collect::<Vec<_>>(), ["a"]);
-        assert_eq!(waiting.len(), 1);
-    }
 
     // PlayVO 0x00A5DA60 plays the event `<bank>/VO/<strref>_m` of a clip `<bank>/<strref>_m.wav`.
     #[test]

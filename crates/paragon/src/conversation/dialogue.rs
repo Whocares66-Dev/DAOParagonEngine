@@ -1752,7 +1752,6 @@ fn begin_bark(
     ));
     if let Some(clip) = voice {
         out.speak.write(Speak {
-            after: 0.0,
             slot: VoiceSlot::Bark(bark.id()),
             clip,
             speaker: Some(speaker),
@@ -2167,7 +2166,6 @@ fn voice_line(
         Some(clip) => {
             info!("voice {} ({:.1} s)", clip.name, clip.seconds);
             speak.write(Speak {
-                after: 0.0,
                 slot: VoiceSlot::Conversation,
                 clip,
                 speaker,
@@ -2399,7 +2397,6 @@ fn bark_on(
         bark.voiced = voice.is_some();
         if let Some(clip) = voice {
             speak.write(Speak {
-                after: 0.0,
                 slot: VoiceSlot::Bark(entity),
                 clip,
                 speaker: Some(bark.entry.speaker),

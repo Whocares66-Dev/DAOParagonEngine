@@ -1148,8 +1148,12 @@ impl Playing {
     /// lives with the action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30, the
     /// project pinned until it ends) unless the cut's +0x1B4 byte is set, which stops it (taken to be the skip:
     /// inferred). Its curves set the event's parameters ((value + 100) / 100, clamped to the range): not done.
-    fn start_actions(&mut self) {
+    ///
+    /// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`rules::speak_line_starts`]) at one of the step's times
+    /// (`before`, t]: a line whose start the steps passed over, as a seek (`seek_marker`) does, never sounds.
+    fn start_actions(&mut self, before: f32) {
         let t = self.clock.t;
+        let times = step_times(&self.cut, before, t);
         let line = self.line.is_some();
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, x) in actor.actions.iter().enumerate() {
@@ -1160,6 +1164,17 @@ impl Playing {
                 };
                 if !kinds.contains(&x.kind_type) || x.start - NEAR > t || x.stop < t - NEAR {
                     continue;
+                }
+                if x.kind_type == SPEAK_LINE {
+                    // Each run's `dt` is the time since the run before it (the first has none before it).
+                    let mut previous = before;
+                    let starts = times.iter().any(|&s| {
+                        let dt = s - std::mem::replace(&mut previous, s);
+                        rules::live(x.start, x.stop, s) && rules::speak_line_starts(s - x.start, dt, false)
+                    });
+                    if !starts {
+                        continue;
+                    }
                 }
                 if !self.started.insert((a, n)) {
                     continue;
@@ -1292,9 +1307,10 @@ impl Playing {
     /// The clock moved on by a frame's seconds (core's `Clock::update`: the first two updates by none; past the last frame
     /// only once ended, as a line's cut held at its end does), and the state as of the time shown found.
     fn step(&mut self, dt: f32) {
+        let before = self.stepped;
         self.clock.update(dt);
         self.run_to(self.clock.t);
-        self.start_actions();
+        self.start_actions(before);
     }
 
     /// Seeks to the next skip marker past the time shown; false where there is none.
@@ -2820,8 +2836,8 @@ fn advance(
     }
     let female = crate::conversation::dialogue::hero_female(&world);
     for (bank, text, speaker) in playing.voice_requests.drain(..) {
-        // A line cut's voice: in the conversation's slot, heard the start-up delay after its action, and ending the line's
-        // voice then (LineFinished = the action's start + the delay + the voice's length, the probe of #361).
+        // A line cut's voice: in the conversation's slot, started in the call of its action's first run (0x007CF9E9, or by the speaker's face), and ending the line's
+        // voice then (LineFinished once the voice has played out).
         if let Some(key) = playing.line.clone() {
             if playing.no_voice {
                 continue;
@@ -2835,10 +2851,9 @@ fn advance(
                 "line cut {}: voice {} ({:.2} s) at {:.2} s",
                 playing.name, clip.name, clip.seconds, playing.clock.t
             );
-            // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none after the start-up delay.
+            // Pending until it sounds: the speaker's face starts it (creature/face.rs), a speaker with none at once.
             dialogue.cut_voice_until(&key.0, key.1, f32::INFINITY);
             speak.write(crate::audio::Speak {
-                after: crate::audio::VOICE_START_UP,
                 slot: crate::audio::VoiceSlot::Conversation,
                 clip,
                 speaker,
@@ -2853,7 +2868,6 @@ fn advance(
             playing.voiced = Some(text);
             playing.voice_heard = false;
             speak.write(crate::audio::Speak {
-                after: 0.0,
                 slot: crate::audio::VoiceSlot::Cutscene,
                 clip,
                 speaker,

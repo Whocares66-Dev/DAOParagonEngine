@@ -503,8 +503,8 @@ impl Mixer {
     /// gate's effect cannot be heard here: one set of held names gives what is heard, looked up per voice instead of walking
     /// the instances. A voice sounds while its category is not in the set, whether it began before the pause or after.
     ///
-    /// This mixer's own design where FMOD's is closed: the shim gives no category tree, so a pause reaches exactly the voices
-    /// of the category's own name, not of the categories below it.
+    /// A pause reaches the category's children (`paragon_core::audio::parent_category`): a voice is held by its category's own
+    /// pause or its parent's, as a channel group is beneath its parent's.
     pub fn set_category_paused(&mut self, category: &str, paused: bool) {
         if self.off {
             return;
@@ -558,12 +558,18 @@ impl Mixer {
         Some(Duration::from_secs_f32(at).as_millis() as u32)
     }
 
+    /// Whether a category is held: paused itself or under a paused parent.
+    #[cfg(test)]
+    fn category_held(&self, category: &str) -> bool {
+        paragon_core::audio::category_is_paused(category, |c| self.paused_categories.contains(c))
+    }
+
     /// Whether the voice's category is held (tests).
     #[cfg(test)]
     fn is_held(&self, id: VoiceId) -> bool {
         self.voices
             .get(&id)
-            .is_some_and(|e| self.paused_categories.contains(&e.spec.category))
+            .is_some_and(|e| self.category_held(&e.spec.category))
     }
 
     /// `SoundManager::Update`'s restore (0x005BD970): once the mode is neither a conversation nor a cutscene, a voice left
@@ -992,7 +998,8 @@ fn drive(
         }
         let State::Live(live) = &mut entry.state else { continue };
         // A paused voice holds its time and its fade; one being stopped is not held (it ends).
-        let held = paused_categories.contains(&entry.spec.category) && !live.stopping;
+        let held = paragon_core::audio::category_is_paused(&entry.spec.category, |c| paused_categories.contains(c))
+            && !live.stopping;
         live.controls.set_paused(held);
         if !held {
             live.age += dt;

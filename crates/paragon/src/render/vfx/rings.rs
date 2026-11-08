@@ -1,6 +1,8 @@
 //! The rings under the creatures and at the aim, which the engine makes effects of: a selection ring is an effect on the
 //! creature it stands under (`selection_rings`, 0x006AAC50), the aimed ability's mark one placed at its location (`aim_ring`).
 
+use crate::creature::figure::HasFigure;
+use crate::creature::update_gate::UpdateGate;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
@@ -9,9 +11,9 @@ use crate::render::vfx::start::{LocationAnchor, spawn_effect};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::prelude::*;
-use paragon_core::GameMode;
+use paragon_core::{GameMode, selection_ring};
 
-/// On the effect that draws a creature's selection ring: the creature it stands under, and its row. The creature's
+/// On the effect that draws a creature's selection ring: the creature it stands under. The creature's
 /// [`Ring`] is the other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change
 /// takes them with the figure: the ring is drawn again for the new one).
 #[derive(Component)]
@@ -19,7 +21,6 @@ use paragon_core::GameMode;
 pub(crate) struct RingOf {
     #[relationship]
     creature: Entity,
-    row: i64,
 }
 
 /// The selection ring a creature stands in: the effect drawing it (a [`RingOf`]).
@@ -34,28 +35,6 @@ impl Ring {
     }
 }
 
-/// vfx_base's "Party Member" (`SR_PTY`, its sizes 0.35, 1.3 and 2.1 to the owner's PerSpace) and "Party Member Targeted"
-/// (`SR_PTYt`), the ring of the member controlled.
-const RING_PARTY: i64 = 30005;
-
-const RING_CONTROLLED: i64 = 30006;
-
-/// The ring of a creature that is neither in the party nor hostile, while it is in combat (0x7532).
-const RING_NEUTRAL: i64 = 30002;
-
-/// The enemy's ring (0x753B) and the one of the enemy under the cursor (0x753C); their `+0xE` rows are the same two when the
-/// controlled creature has [`RING_ABILITY`].
-const RING_ENEMY: i64 = 30011;
-
-const RING_ENEMY_TARGETED: i64 = 30012;
-
-const RING_ABILITY_ROW_OFFSET: i64 = 14;
-
-/// The ability whose holder, controlled, makes an enemy's rings the `+0xE` ones (`HasAbility(controlled, 0x15, 0)` at
-/// 0x006AAD5F; abi_base row 21, which the table lists as COMBAT_MOVEMENT: the user's reading of it as the backstab is not
-/// checked, INFERRED, #169).
-const RING_ABILITY: i32 = 0x15;
-
 /// `IsHostile` (+0x4E8) as `RestoreState` (0x006A8AC0, 0x006A8BC8) and `OnGroupChanged` (0x006B8250) keep it: the relation
 /// (0x0064B9A0) of the creature's group (+0x3C0) to the party leader's, read as 1; a stored flag the engine recomputes at
 /// those two, so read here from the groups as they are. A creature or leader that is not there is not hostile (0x006A8BF1).
@@ -69,49 +48,18 @@ fn hostile_to_leader(w: &paragon_core::World, id: u32) -> bool {
     }
 }
 
-/// What `CCCreature::UpdateSelectionRing` (0x006AAC50) reads of a creature once its mode (slot 0x40), its death (slot 0x1D0)
-/// and its deactivation (+0x421) have let it through.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RingInputs {
-    /// Active in the party (+0x4F8, `IsInParty`), and the one controlled (`ForScript_IsControlled`).
-    pub party: bool,
-    pub controlled: bool,
-    /// Seen by the party (+0xB80, (`CreatureData::seen_by_party`)) and interactive (+0x42C).
-    pub seen: bool,
-    pub interactive: bool,
-    /// Hostile (+0x4E8, `IsHostile`), in the combat state (+0x624, set by `SetCombatState` for state 1) and under the
-    /// cursor (+0xA10, `SetCursorTargeted` 0x006AAE00, from `UpdateSelectedTargetMarker` 0x00712700).
-    pub hostile: bool,
-    pub in_combat: bool,
-    pub targeted: bool,
-    /// The creature controlled has [`RING_ABILITY`].
-    pub controlled_has_ability: bool,
-}
-
-/// The ring row the engine gives a creature (0x006AAC50 to `SetSelectionVfx` 0x006A5F90), none for 0.
-pub(crate) fn ring_row(i: RingInputs) -> Option<i64> {
-    if i.party {
-        return Some(if i.controlled { RING_CONTROLLED } else { RING_PARTY });
-    }
-    if !(i.seen && i.interactive) {
-        return None;
-    }
-    let plus = if i.controlled_has_ability {
-        RING_ABILITY_ROW_OFFSET
-    } else {
-        0
-    };
-    if i.hostile {
-        Some(if i.targeted { RING_ENEMY_TARGETED } else { RING_ENEMY } + plus)
-    } else {
-        i.in_combat.then_some(RING_NEUTRAL)
-    }
+/// What a creature keeps of its selection ring (`CCCreature` +0xA0C its row, the mode-and-activity it last saw) and of the
+/// cursor (+0xA10): the engine's rings change only when a caller of the chooser runs, so these are what a run is compared with.
+#[derive(Component, Default)]
+pub(crate) struct SelectionRing {
+    held: Option<i64>,
+    active: bool,
+    targeted: bool,
 }
 
 /// The rings under the creatures: a creature's ring is the engine's own effect (`CCCreature` +0xA08 its handle, +0xA0C its
 /// row), placed by 0x006A5F90 (the old one removed through `VfxManager::Remove`, the new made by `VfxManager::Place` on
-/// the creature with no location) with the row 0x006AAC50 chooses ([`ring_row`]); none for one whose slot 0x1D0 answers 1
-/// or whose deactivation is pending (+0x421). 0x006AAC50's first test is
+/// the creature with no location) with the row 0x006AAC50 chooses (core's `selection_ring`, whose tests are the contracts). 0x006AAC50's first test is
 /// the current game mode's slot 0x40 (the client's +0x114, its +0x74), which takes every ring away where it answers
 /// no: `GameModeCombat`'s answers yes (0x004137C0); `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or
 /// with the explore camera in the tactical view (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view
@@ -119,7 +67,9 @@ pub(crate) fn ring_row(i: RingInputs) -> Option<i64> {
 /// base's no (0x005C5E80). Inferred: input state 0x3A, whose binding is not read, taken as never held; that the slot
 /// 0x1D0's 1 is death; that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that
 /// `IsHostile` is hostility to the creature controlled (the setter's test 0x0064B9A0, not read whole). The engine
-/// re-chooses when its callers ask (a cursor change, a perception change, a mode change); here every frame.
+/// re-chooses only when a caller asks (below); `SetLocation`'s re-placing after a move (0x006B6DE3, core's
+/// `selection_ring::set_location`) is not called: the world has no event for a creature's placement yet (the ring follows its
+/// creature as an effect on it either way).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn selection_rings(
     mut commands: Commands,
@@ -129,8 +79,15 @@ pub(crate) fn selection_rings(
     look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
-    objects: Query<(Entity, &ScriptObject, Option<&Ring>)>,
-    rings: Query<&RingOf>,
+    mut objects: Query<(
+        Entity,
+        &ScriptObject,
+        Option<&Ring>,
+        Option<&mut SelectionRing>,
+        Option<&UpdateGate>,
+        Option<Ref<HasFigure>>,
+    )>,
+    time: Res<Time>,
     roots: Query<Entity, With<LevelRoot>>,
     camera: Option<Res<crate::camera::GameCamera>>,
     glow: Option<Res<crate::render::glow::ObjectGlow>>,
@@ -146,31 +103,57 @@ pub(crate) fn selection_rings(
     let members = paragon_core::party_members(w);
     let controlled = paragon_core::controlled(w);
     let hover = glow.as_deref().and_then(|g| g.hover);
-    let controlled_has_ability = w.get(controlled).is_some_and(|c| c.abilities.contains(&RING_ABILITY));
-    for (entity, object, ring) in &objects {
-        let want = w
-            .get(object.0)
-            .filter(|o| shown && o.active && o.kind == paragon_core::ObjectType::Creature && !w.is_dead(object.0))
-            .and_then(|o| {
-                ring_row(RingInputs {
-                    party: members.contains(&object.0),
-                    controlled: object.0 == controlled,
-                    seen: o.creature.seen_by_party,
-                    interactive: crate::render::glow::interactive(o),
-                    hostile: hostile_to_leader(w, object.0),
-                    in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
-                    targeted: hover == Some(object.0),
-                    controlled_has_ability,
-                })
-            });
-        if ring.and_then(|r| rings.get(r.0).ok()).map(|r| r.row) == want {
+    let controlled_has_ability = w
+        .get(controlled)
+        .is_some_and(|c| c.abilities.contains(&selection_ring::ABILITY));
+    // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
+    let paused_pass = w.paused() || w.world_held();
+    for (entity, object, ring, state, gate, figure) in &mut objects {
+        let Some(o) = w.get(object.0).filter(|o| o.kind == paragon_core::ObjectType::Creature) else {
             continue;
-        }
-        if let Some(r) = ring {
+        };
+        let Some(mut state) = state else {
+            commands.entity(entity).insert(SelectionRing::default());
+            continue;
+        };
+        let inputs = selection_ring::RingInputs {
+            mode_shows: shown,
+            dead: w.is_dead(object.0),
+            active: o.is_active(),
+            party: members.contains(&object.0),
+            controlled: object.0 == controlled,
+            seen: o.creature.seen_by_party,
+            interactive: crate::render::glow::interactive(o),
+            hostile: hostile_to_leader(w, object.0),
+            in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
+            targeted: hover == Some(object.0),
+            controlled_has_ability,
+        };
+        // The callers of `UpdateSelectionRing` (EFFECTS.md): the creature's update (`AIUpdate` 0x006BD4D0, 0x006BD6C7: one
+        // the throttle let through, and not a `Combatant` +0xBD4), the paused pass, a model's build (force 1, 0x006BE1CA) and
+        // the cursor coming onto or off the creature (`SetCursorTargeted` 0x006AAE00, 0x006AAE12).
+        let updated =
+            UpdateGate::dt(gate, time.delta_secs()).is_some() && o.state.get("combatant").copied().unwrap_or(0) == 0;
+        let built = figure.is_some_and(|f| f.is_changed());
+        let cursor = state.targeted != inputs.targeted;
+        state.targeted = inputs.targeted;
+        // `SetActive` (0x006B5D90, 0x006B5E67) places the held row again or takes it away as the creature's activity turns.
+        let placement = if o.is_active() != state.active {
+            state.active = o.is_active();
+            selection_ring::set_active(state.held, state.active, shown)
+        } else if updated || paused_pass || built || cursor {
+            selection_ring::set_selection_vfx(state.held, selection_ring::update_selection_ring(inputs), built)
+        } else {
+            continue;
+        };
+        state.held = placement.held;
+        if placement.remove
+            && let Some(r) = ring
+        {
             end(&mut commands, r.0);
         }
-        let Some(row) = want else { continue };
-        let appearance = w.get(object.0).map_or(0, |o| o.appearance);
+        let Some(row) = placement.place else { continue };
+        let appearance = o.appearance;
         let size = library.space_of(&install.0, appearance);
         let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
             continue;
@@ -193,7 +176,7 @@ pub(crate) fn selection_rings(
             &mut commands,
             (
                 Name::new(format!("ring {row} on {}", object.0)),
-                RingOf { creature: entity, row },
+                RingOf { creature: entity },
             ),
             effect,
         );
@@ -279,93 +262,13 @@ pub(crate) fn aim_ring(
 mod tests {
     use super::*;
 
-    fn seen(hostile: bool) -> RingInputs {
-        RingInputs {
-            seen: true,
-            interactive: true,
-            hostile,
-            ..RingInputs::default()
-        }
-    }
-
-    /// 0x006AAC50: the party's rows need nothing else; a creature outside it needs to be seen and interactive; a hostile one
-    /// has 30011, 30012 under the cursor, and both +14 with the controlled creature's ability; a neutral one 30002 only in
-    /// the combat state.
-    #[test]
-    fn the_ring_is_chosen_as_the_engine_chooses_it() {
-        let party = RingInputs {
-            party: true,
-            ..RingInputs::default()
-        };
-        assert_eq!(ring_row(party), Some(30005));
-        assert_eq!(
-            ring_row(RingInputs {
-                controlled: true,
-                ..party
-            }),
-            Some(30006)
-        );
-        // Not seen or not interactive: none, whatever else.
-        assert_eq!(
-            ring_row(RingInputs {
-                seen: false,
-                ..seen(true)
-            }),
-            None
-        );
-        assert_eq!(
-            ring_row(RingInputs {
-                interactive: false,
-                ..seen(true)
-            }),
-            None
-        );
-        assert_eq!(ring_row(seen(true)), Some(30011));
-        assert_eq!(
-            ring_row(RingInputs {
-                targeted: true,
-                ..seen(true)
-            }),
-            Some(30012)
-        );
-        let able = RingInputs {
-            controlled_has_ability: true,
-            ..seen(true)
-        };
-        assert_eq!(ring_row(able), Some(30025));
-        assert_eq!(ring_row(RingInputs { targeted: true, ..able }), Some(30026));
-        assert_eq!(ring_row(seen(false)), None);
-        assert_eq!(
-            ring_row(RingInputs {
-                in_combat: true,
-                ..seen(false)
-            }),
-            Some(30002)
-        );
-        // A neutral one is not targeted nor changed by the ability.
-        assert_eq!(
-            ring_row(RingInputs {
-                in_combat: true,
-                targeted: true,
-                controlled_has_ability: true,
-                ..seen(false)
-            }),
-            Some(30002)
-        );
-    }
-
     /// A creature's ring is the other end of its effect's relationship: the effect gone (its root a child of the creature, so
     /// taken by a shape change), the creature has no ring left to keep, and the ring system draws it for the new figure.
     #[test]
     fn a_ring_goes_with_its_effect() {
         let mut world = World::new();
         let creature = world.spawn_empty().id();
-        let effect = world
-            .spawn(RingOf {
-                creature,
-                row: RING_PARTY,
-            })
-            .id();
+        let effect = world.spawn(RingOf { creature }).id();
         assert_eq!(world.get::<Ring>(creature).map(|r| r.0), Some(effect));
         world.entity_mut(effect).despawn();
         assert!(world.get::<Ring>(creature).is_none());

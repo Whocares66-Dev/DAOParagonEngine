@@ -58,6 +58,7 @@ pub mod cutscene;
 pub mod scene_object;
 pub mod screens;
 pub mod screenshot;
+pub mod selection_ring;
 pub mod shadow_maps;
 pub mod sound_set;
 pub mod speedtree_wind;

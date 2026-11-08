@@ -365,7 +365,7 @@ fn begin(
                 stop(&mut commands, e, p);
             }
         }
-        // A speaker with no face to play starts its voice at once (or after its own delay: `StartVoice`'s faceless).
+        // A speaker with no face to play starts its voice at once (`PlayVoice` 0x00A5DCFB, in the same call: its five face tests each fall to `Start(0, 0)` at 0x00A5DCF1, so no jaw motion and no generic talk clip; `ShowLine` still plays the line's `ConversationLineAnimation` 0x0068E96E and the look-at).
         let Some(speaker) = s.speaker else { continue };
         let line = line_of(&s.clip.name);
         let face = speakers
@@ -378,10 +378,7 @@ fn begin(
             });
         let Some((entity, set, anim)) = face else {
             debug!("face {line}: speaker {speaker} has no face or the line no animation, the voice alone");
-            starts.write(StartVoice {
-                slot: s.slot,
-                faceless: true,
-            });
+            starts.write(StartVoice { slot: s.slot });
             continue;
         };
         info!("face {line}: {:.1} s", set.anim_end(anim));
@@ -420,7 +417,7 @@ fn clock(
             // No face player to start the voice it waits for.
             if let (true, Some(slot)) = (play.voice_pending, play.slot) {
                 play.voice_pending = false;
-                starts.write(StartVoice { slot, faceless: true });
+                starts.write(StartVoice { slot });
             }
             continue;
         };
@@ -440,7 +437,7 @@ fn clock(
                 && let Some(slot) = play.slot
             {
                 play.voice_pending = false;
-                starts.write(StartVoice { slot, faceless: false });
+                starts.write(StartVoice { slot });
             }
             if acts.restart {
                 // 0x008511D2: the voice stopped and the animation played again (PlayAnim), which starts the voice anew.

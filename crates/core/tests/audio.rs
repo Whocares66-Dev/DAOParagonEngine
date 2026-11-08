@@ -94,3 +94,29 @@ fn game_mode_party_picker_enter_and_leave_hold_the_ambience() {
         None
     );
 }
+
+/// EventCategoryI::setPaused (fmod_event.dll 0x10008D10) on a channel group under its parent's (0x10008555): a pause reaches
+/// the three categories that have a parent, and no others; the child's own pause is its own.
+#[test]
+fn event_category_set_paused_reaches_the_children() {
+    use paragon_core::audio::{category_is_paused, parent_category};
+    for (child, parent) in [
+        ("vfxamb_combat", "vfxambient"),
+        ("rat_ambient", "CRambient_ss"),
+        ("dog_ambient", "dog_main"),
+    ] {
+        assert_eq!(parent_category(child), Some(&parent.to_ascii_lowercase()[..]));
+        let parent_lower = parent.to_ascii_lowercase();
+        assert!(
+            category_is_paused(child, |c| c == parent_lower),
+            "{child} under {parent}"
+        );
+        assert!(
+            !category_is_paused(parent, |c| c == child),
+            "a child's pause does not reach its parent"
+        );
+        assert!(category_is_paused(child, |c| c == child));
+    }
+    assert_eq!(parent_category("ambient"), None);
+    assert!(!category_is_paused("ambient", |c| c == "vfxambient"));
+}

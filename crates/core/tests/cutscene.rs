@@ -1,6 +1,6 @@
 //! Contracts of the cutscene player, through core's public API (the exe's address in each name).
 
-use paragon_core::cutscene::{Clock, actor_dependencies, bind_order, step_order};
+use paragon_core::cutscene::{Clock, actor_dependencies, bind_order, speak_line_starts, step_order};
 
 /// CutscenePlayer::Update 0x007E3D30, state 3 (0x007E42A8 not taken): the warm-up count's switch (0x007E42C4, 0x007E42CD,
 /// 0x007E42D2): the first update steps by none (0x007E43CC), the second by none too (0x007E42D9), then the seconds add up
@@ -71,4 +71,22 @@ fn cutscene_player_update_orders_the_actors_before_any_step() {
     assert!(at(3) < at(0), "a linked actor after its target");
     assert!(at(2) < at(1), "a camera after the actor it aims at");
     assert_eq!(step.len(), 5);
+}
+
+/// ActionSpeakLine::Update 0x007CF840 (0x007CF877..0x007CF8B1): the voice starts only at a run within 0.001 s of the action's
+/// start that follows one at or before it, and not while the cut seeks.
+#[test]
+fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
+    assert!(speak_line_starts(0.0, 0.033, false), "the run at the action's start");
+    assert!(speak_line_starts(0.0005, 0.033, false), "within 0.001 s of it");
+    assert!(!speak_line_starts(0.001, 0.033, false), "0.001 s in is too late");
+    assert!(
+        !speak_line_starts(0.2, 0.033, false),
+        "a line first run later never sounds"
+    );
+    assert!(
+        !speak_line_starts(0.0005, 0.0001, false),
+        "the run before was already inside the action"
+    );
+    assert!(!speak_line_starts(0.0, 0.033, true), "while seeking it does not sound");
 }

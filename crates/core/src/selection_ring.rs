@@ -1,0 +1,103 @@
+//! A creature's selection ring: which row of the effects table it has, and when it is placed again or taken away
+//! (DAOLib dev/EFFECTS.md, "Which ring, and when it is placed and removed"). The host places the effect; these are the rules
+//! that choose it.
+
+/// The row of a party member (`SR_PTY`) and of the one controlled (`SR_PTYt`), 0x006AAC50.
+pub const PARTY: i64 = 30005;
+pub const CONTROLLED: i64 = 30006;
+/// A creature that is neither in the party nor hostile, while it is in combat ("Neutral Creature").
+pub const NEUTRAL: i64 = 30002;
+/// A hostile creature, and the one under the cursor.
+pub const ENEMY: i64 = 30011;
+pub const ENEMY_TARGETED: i64 = 30012;
+/// Both enemy rows' step when the controlled creature has [`ABILITY`] (`-(uint)bVar1 & 0xE`): 30025 and 30026 are the
+/// BackStab rings, `SR_EMY_BS` and `SR_EMYt_BS` (DAOLib EFFECTS.md, lib-agent-3's reading).
+pub const ABILITY_STEP: i64 = 14;
+/// The ability whose holder, controlled, shows the BackStab rings: ability 21, `COMBAT_MOVEMENT` (`HasAbility(0x15, 0)` at
+/// 0x006AAD5F).
+pub const ABILITY: i32 = 0x15;
+
+/// What `CCCreature::UpdateSelectionRing` (0x006AAC50) reads.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RingInputs {
+    /// The current game mode's slot 0x40 answers yes (0x006AAC5B..0x006AAC75).
+    pub mode_shows: bool,
+    /// The creature's slot 0x1D0 answers 1 (dead).
+    pub dead: bool,
+    /// The holder's slot 0x6C answers yes and the byte +0x421 is clear: `Object::is_active`.
+    pub active: bool,
+    /// In the active party (+0x4F8), and the one controlled (`IsControlled` 0x006316D0).
+    pub party: bool,
+    pub controlled: bool,
+    /// Seen by the party (+0xB80) and interactive (+0x42C): both are needed for a creature outside the party.
+    pub seen: bool,
+    pub interactive: bool,
+    /// Hostile (+0x4E8), in combat (+0x624), and under the cursor (+0xA10).
+    pub hostile: bool,
+    pub in_combat: bool,
+    pub targeted: bool,
+    /// The controlled creature has [`ABILITY`].
+    pub controlled_has_ability: bool,
+}
+
+/// `UpdateSelectionRing`'s choice: the row, none for 0. The mode's gate comes first, then death and deactivation, then the
+/// party, whose rows need nothing else.
+pub fn update_selection_ring(i: RingInputs) -> Option<i64> {
+    if !i.mode_shows || i.dead || !i.active {
+        return None;
+    }
+    if i.party {
+        return Some(if i.controlled { CONTROLLED } else { PARTY });
+    }
+    if !(i.seen && i.interactive) {
+        return None;
+    }
+    let step = if i.controlled_has_ability { ABILITY_STEP } else { 0 };
+    if i.hostile {
+        Some(if i.targeted { ENEMY_TARGETED } else { ENEMY } + step)
+    } else {
+        i.in_combat.then_some(NEUTRAL)
+    }
+}
+
+/// What `SetSelectionVfx(row, force)` (0x006A5F90) does with the row held (+0xA0C; none is 0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    /// The ring held is removed (destroyed, not hidden).
+    pub remove: bool,
+    /// The row placed anew on the creature.
+    pub place: Option<i64>,
+    /// The row held afterwards.
+    pub held: Option<i64>,
+}
+
+/// The row held already, and not forced: nothing is done. Else the old ring is removed and a row other than 0 is placed.
+pub fn set_selection_vfx(held: Option<i64>, row: Option<i64>, force: bool) -> Placement {
+    if held == row && !force {
+        return Placement {
+            remove: false,
+            place: None,
+            held,
+        };
+    }
+    Placement {
+        remove: held.is_some(),
+        place: row,
+        held: row,
+    }
+}
+
+/// `CCCreature::SetActive` (0x006B5D90, the call at 0x006B5E67): activated with the mode's gate true it places the held row
+/// again (force 1); deactivated, or with the gate false, it sets row 0 (no force).
+pub fn set_active(held: Option<i64>, activated: bool, mode_shows: bool) -> Placement {
+    if activated && mode_shows {
+        set_selection_vfx(held, held, true)
+    } else {
+        set_selection_vfx(held, None, false)
+    }
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0, 0x006B6DE3): after a move it places the held row again (force 1).
+pub fn set_location(held: Option<i64>) -> Placement {
+    set_selection_vfx(held, held, true)
+}

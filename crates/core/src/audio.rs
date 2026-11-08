@@ -668,6 +668,25 @@ pub const PAUSE_SPEECH_CATEGORIES: [&str; 3] = ["VOambient", "VOconversation", "
 /// picker's stage (0x0076C0B8, 0x0076C0F0, 0x0076CFD5, 0x0076D00B).
 pub const PARTY_PICKER_CATEGORIES: [&str; 2] = ["ambient", "vfxamb_combat"];
 
+/// The category a category sits under, below `master`'s own (`audio_categories.fev`: of `master`'s 20 children three have one
+/// each, nothing is deeper), by lower-case name. `EventCategoryI::setPaused` (`fmod_event.dll` 0x10008D10) pauses the category's
+/// own channel group, which was added under its parent's (0x10008555), so a pause reaches the children (that FMOD Ex's
+/// `ChannelGroup::setPaused` holds the groups beneath is inferred, DAOLib dev/AUDIO.md).
+pub fn parent_category(category: &str) -> Option<&'static str> {
+    match category.to_ascii_lowercase().as_str() {
+        "vfxamb_combat" => Some("vfxambient"),
+        "rat_ambient" => Some("crambient_ss"),
+        "dog_ambient" => Some("dog_main"),
+        _ => None,
+    }
+}
+
+/// Whether a category is paused given the categories paused by name (lower case): by its own pause or its parent's.
+pub fn category_is_paused(category: &str, paused: impl Fn(&str) -> bool) -> bool {
+    let lower = category.to_ascii_lowercase();
+    paused(&lower) || parent_category(&lower).is_some_and(&paused)
+}
+
 /// What `SetPaused(paused)` does to the sound manager's categories when the game's pause flag really changes (a call that
 /// changes nothing returns first, 0x005D6757): pausing in the GUI mode holds the speech categories, and unpausing, in any
 /// mode, lets them go (the other modes play or stop the `OnGamePause` duck, which is the ducking's). The answer is the
