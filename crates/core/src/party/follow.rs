@@ -284,6 +284,12 @@ fn perceives(world: &World, leader: u32, follower: u32) -> bool {
 /// Whether a follower is to be moved (0x00760980): past its start distance, and idle, playing an
 /// animation or on a move not the player's, out of a fight; or else out of the leader's
 /// perception with neither in combat (then jumped).
+///
+/// The start distance is measured on the ground from the leader's path's end while it walks a path of more than one
+/// point, undriven, its state neither idle nor turning (0x00760A06-0x00760A2F: the host's `Motion`), else from where it
+/// stands; it is the follower's personal space, the slot's length and 2 m, and 2 m more while the leader's state is idle
+/// or turning (0x00760A8A-0x00760AA7, the host leaving such a leader out of `motion`). Exactly at the distance moves
+/// (0x00760ABD `TEST AH, 0x41`).
 pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -> bool {
     let world = &*f.world;
     let (Some(o), Some(l)) = (world.get(follower), world.get(leader)) else {
@@ -296,14 +302,24 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     if distance_2d(o.position, reference) < start {
         return false;
     }
-    if doing(world, leader).is_some_and(|c| c.kind == DEATHBLOW) {
+    // The leader's current command alone (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC, which reads no queue): a
+    // Deathblow queued behind another command does not hold the party.
+    if l.current.as_ref().is_some_and(|c| c.kind == DEATHBLOW) {
         return false;
     }
     // Another area, dead, or fighting (combat state set; an attack is "anything else" below).
     if o.area == l.area && !world.creature_dead(follower) && combat_state(world, follower) == 0 {
         match doing(world, follower) {
             None => return true,
-            Some(c) if c.kind == MOVE_TO_LOCATION && !c.flag(FLAG_PLAYER) => return true,
+            // A move's player flag (6) is read from the current command while it has sub-actions left, else from the
+            // queue's first (0x00760BC1-0x00760BF8): a finished player's move with nothing queued holds the follower
+            // no longer.
+            Some(c) if c.kind == MOVE_TO_LOCATION => {
+                let read = world.under_way(follower).or(o.commands.front());
+                if read.is_none_or(|c| !c.flag(FLAG_PLAYER)) {
+                    return true;
+                }
+            }
             Some(c) if c.kind == PLAY_ANIMATION => return true,
             _ => {}
         }
@@ -512,7 +528,9 @@ pub fn flip_sides(world: &mut World) {
     }
 }
 
-/// The next frame plans the follow (0x0062EB90, the steering's).
+/// The next frame plans the follow (`CCParty::ForceReplan` 0x0062EB90): the drive's alone (0x007A8E1F, 0x007A8F6D). A click
+/// or a script's move leaves the 0.5 s clock's phase as it is: the follow's first plan after a new move comes at the
+/// clock's next turn.
 pub fn replan(world: &mut World) {
     world.party_state.follow.timer = PERIOD;
 }
@@ -552,14 +570,14 @@ const TRAINING_MOVE: i32 = 0x431;
 /// to `point`, and each other selected creature to its walking slot about it (`slot_of` from the
 /// controlled creature; the party's sides), turned the way from the controlled creature to it;
 /// all player's orders (flag 6), run as `run` (the party's run/walk toggle, +0x4A8) says. Each
-/// other mover's start is put off min(slot + 1, movers) x 300 ms, 300 ms more where the controlled
-/// creature is farther from the point than it (inferred: the reading has "than the last mover"),
-/// a fifth of that while the controlled creature's combat state is 1. A point behind the
-/// controlled creature swaps the sides.
+/// other mover's start is put off min(slot + 1, movers) x 300 ms, each 300 ms more where the
+/// controlled creature is farther from the point than the selection's last creature, a fifth of
+/// that while the controlled creature's combat state is 1. A point behind the controlled creature
+/// swaps the sides.
 pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
-    let (area, from, facing) = (l.area, l.position, l.facing());
+    let (area, from, orientation) = (l.area, l.position, l.orientation);
     let now = f.world.now;
     // The repeat: strictly under 0.01 squared on the ground (z taken as 0, `00764061 FLDZ / FMUL ST0`), within the second
     // (`0076404a CMP EAX,0x3e8 / JNC 0x00764080`); `0076406f FCOMP [0x00af7498] / TEST AH,0x5 / JNP 0x0076413b` leaves before
@@ -591,17 +609,16 @@ pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
     if distance_3d(goal, point) < SAME_DESTINATION {
         return;
     }
-    let way = [point[0] - from[0], point[1] - from[1]];
-    let ahead = forward(facing);
-    if ahead[0] * way[0] + ahead[1] * way[1] <= 0.0 {
+    // The way from the controlled creature to the point in 3-D, its orientation vector (+0x130) where the point is exactly
+    // where it stands (0x00638A9F-0x00638AC0); the sides swap only for a way strictly behind it (0x00638B0D `TEST AH, 0x41`),
+    // so a click on its own spot swaps nothing. The slots are turned by the way's bearing alone (`SlotOffsetLocation`
+    // 0x00A38A40, `Vector3::ToAngle`).
+    let way: [f32; 3] = std::array::from_fn(|i| point[i] - from[i]);
+    let way = if way == [0.0; 3] { orientation } else { way };
+    if orientation.iter().zip(way).map(|(o, w)| o * w).sum::<f32>() < 0.0 {
         flip_sides(f.world);
     }
-    let length = way[0].hypot(way[1]);
-    let way = if length > 1e-3 {
-        [way[0] / length, way[1] / length]
-    } else {
-        ahead
-    };
+    let way = forward(crate::angle::to_angle(way));
     let at = |position| Location {
         area,
         position,
@@ -612,7 +629,14 @@ pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
     let swapped = f.world.party_state.follow.swapped;
     let movers = crate::party::selection(f.world);
     let count = movers.len() as i32;
+    // Every mover's start is put off 300 ms more when the controlled creature is farther from the point on the ground
+    // than the selection's last creature is (0x00638B4B-0x00638BDE: strictly, the squared distances), else none's.
     let leader_off = distance_2d(from, point);
+    let last_off = movers
+        .last()
+        .and_then(|&m| f.world.get(m))
+        .map_or(0.0, |o| distance_2d(o.position, point));
+    let extra = if leader_off > last_off { STAGGER_MS } else { 0 };
     let fighting = combat_state(f.world, leader) == 1;
     for member in movers {
         if member == leader {
@@ -628,11 +652,7 @@ pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
             point[2],
         ];
         let spot = ground.and_then(|g| g(spot, point)).unwrap_or(spot);
-        let off = f.world.get(member).map_or(0.0, |o| distance_2d(o.position, point));
-        let mut delay = (slot as i32 + 1).min(count) * STAGGER_MS;
-        if leader_off > off {
-            delay += STAGGER_MS;
-        }
+        let mut delay = (slot as i32 + 1).min(count) * STAGGER_MS + extra;
         if fighting {
             delay /= 5;
         }

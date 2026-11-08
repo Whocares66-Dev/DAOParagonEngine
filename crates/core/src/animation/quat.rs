@@ -83,7 +83,8 @@ impl Quat {
     }
 
     /// `Quaternion::Pitch` (0x004EE370), degrees: the elevation of the turned +Y (`GetYAxis` 0x004CBD30, then atan2(z,
-    /// sqrt(x² + y²)) times the double at 0x00AF0E50, as `Vector3::Elevation`).
+    /// sqrt(x² + y²)) times the double at 0x00AF0E50, computed inline at 0x004EE3B7-0x004EE411 with the very roundings
+    /// of `Vector3::Elevation` 0x004EE5A0, so it is that function's).
     pub fn pitch(self) -> f32 {
         crate::angle::elevation(crate::angle::y_axis(self.to_array()))
     }
