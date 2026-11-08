@@ -83,8 +83,6 @@ const NEAR_REACH: f32 = 10.0;
 const FAR_REACH: f32 = 30.0;
 /// The most a sun's way is from straight up before it is held there (0x00BF2090), in radians.
 const STEEPEST: f32 = 0.6;
-/// The light camera's least distance from the slice's centre (0x00AE7114), in metres.
-const LIGHT_CAMERA_LEAST: f32 = 80.0;
 /// The slice's depth in the sun's frame that a caster may pass it by on the light's side (0x00453DD5).
 const NEAR_MARGIN: f32 = 3.0;
 /// The least thickness of the caster box in x and y (the literal 1.0 at the end of `AddSphere`, 0x00452570, from 0x00452824), in metres.
@@ -396,19 +394,6 @@ fn add_sphere(casters: &mut Bounds, hull: &Bounds, margin: f32, c: Vec3, r: f32)
     }
 }
 
-/// Whether a sphere meets the box of the slice's light camera (`SetUpLightCamera` 0x00452F90), in the
-/// sun's frame: half-extent `len` about the slice's centre `middle` in x and y, and in z from `d`
-/// against the light to `d` along it. Stands in for Umbra's query from that camera (inferred).
-fn in_light_camera(middle: Vec3, len: f32, d: f32, c: Vec3, r: f32) -> bool {
-    let beyond = |p: f32, lo: f32, hi: f32| (lo - p).max(p - hi).max(0.0);
-    let (dx, dy, dz) = (
-        beyond(c.x, middle.x - len, middle.x + len),
-        beyond(c.y, middle.y - len, middle.y + len),
-        beyond(c.z, middle.z - d, middle.z + d),
-    );
-    dx * dx + dy * dy + dz * dz <= r * r
-}
-
 /// The cascade of a map over `fitted` in the sun's frame `axes` (the game's axes), for Bevy: its
 /// depth 1 at the sun's side (reverse Z), so the game's depth is 1 less it.
 fn cascade_of(axes: &[Vec3; 3], world_from_level: Mat4, fitted: &Fitted, texels: f32) -> Cascade {
@@ -519,14 +504,22 @@ fn fit(
                 let margin = ((hull.max.z - hull.min.z) * NEAR_MARGIN).abs();
                 let forward = level_from_world.transform_vector3(Vec3::from(eye.forward()));
                 let eye_at = level_from_world.transform_point3(eye.translation());
-                let middle = to_sun(eye_at + forward * (near + 0.5 * (far - near)));
-                let len = middle.distance(sun_corners[4]);
-                let d = len.max(LIGHT_CAMERA_LEAST);
+                // The slice's centre (`BuildFrustum` 0x004522CB: the near plus half (the double at 0x00AE70F8) of the way to the far, along the view).
+                let middle_level = eye_at + forward * (near + 0.5 * (far - near));
+                // The slice's light camera (`SetUpLightCamera` 0x00452F90, core's `light_camera`), its axes the exe's: not the
+                // sun frame's.
+                let [.., toward_sun] = axes;
+                let [_, _, _, _, far_corner, ..] = corners;
+                let camera = paragon_core::light_camera::set_up_light_camera(
+                    (-toward_sun).to_array(),
+                    middle_level.to_array(),
+                    far_corner.to_array(),
+                );
                 let mut box_ = EMPTY;
                 let mut cast = false;
                 for &(centre, radius) in &spheres {
                     let at = to_sun(centre);
-                    if !in_light_camera(middle, len, d, at, radius) {
+                    if !camera.meets_sphere(centre.to_array(), radius) {
                         continue;
                     }
                     add_sphere(&mut box_, &hull, margin, at, radius);
@@ -604,16 +597,6 @@ mod tests {
         assert!((box_.max.y - box_.min.y - 1.0).abs() < 1e-6);
         // 0x00452570's tail: max stays the sphere's far side (0.1), min goes to max - 1.
         assert!((box_.max.x - 0.1).abs() < 1e-6 && (box_.min.x + 0.9).abs() < 1e-6);
-    }
-
-    #[test]
-    fn the_light_camera_reports_what_its_box_meets() {
-        let middle = Vec3::ZERO;
-        // A slice 5 m out to its corner: the camera is 80 m off, its box 160 m deep.
-        assert!(in_light_camera(middle, 5.0, 80.0, Vec3::new(0.0, 0.0, 70.0), 1.0));
-        assert!(!in_light_camera(middle, 5.0, 80.0, Vec3::new(9.0, 0.0, 0.0), 1.0));
-        assert!(in_light_camera(middle, 5.0, 80.0, Vec3::new(6.0, 0.0, 0.0), 1.5));
-        assert!(!in_light_camera(middle, 5.0, 80.0, Vec3::new(0.0, 0.0, 90.0), 1.0));
     }
 
     #[test]

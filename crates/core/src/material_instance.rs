@@ -48,3 +48,25 @@ pub fn apply_pass_parameters<R, V>(
         })
         .collect()
 }
+
+/// `MaterialObjectManager::Load` (0x004F72D0): the resource a material object is read from, `exists` saying whether the
+/// install has a resource of that name. The name is made a ".mao" one when it is shorter than 4 characters or does not end
+/// in ".mao" (0x004F735C, 0x004F738F, case-insensitive); "X.mao.xml" is looked up first, and "X.mao" only when it is
+/// not found (0x004F7485). `None` when neither is (0x004F74FF: nothing is parsed, the object stays null and
+/// `GetObject` 0x004F78E0 takes the default material object).
+pub fn material_object_resource(name: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    let mao = if lower.ends_with(".mao") {
+        name.to_owned()
+    } else {
+        format!("{name}.mao")
+    };
+    let xml = format!("{mao}.xml");
+    if exists(&xml) {
+        Some(xml)
+    } else if exists(&mao) {
+        Some(mao)
+    } else {
+        None
+    }
+}

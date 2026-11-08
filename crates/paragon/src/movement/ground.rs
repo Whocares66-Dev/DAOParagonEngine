@@ -1054,7 +1054,10 @@ pub(crate) fn kinematic_shapes(
         let from = place.affine().inverse();
         for node in children.iter_descendants(entity) {
             let Ok((name, at)) = nodes.get(node) else { continue };
-            let Some(key) = names.iter().find(|n| n.eq_ignore_ascii_case(name.as_str())) else {
+            let Some(key) = names
+                .iter()
+                .find(|n| paragon_core::physics_actor::loose_name_match(name.as_str(), n))
+            else {
                 continue;
             };
             let (_, turn, offset) = (from * at.affine()).to_scale_rotation_translation();

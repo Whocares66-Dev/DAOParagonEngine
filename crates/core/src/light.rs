@@ -63,6 +63,36 @@ pub fn normalized_xyz(v: Vec4) -> Vec4 {
     [v[0] * f, v[1] * f, v[2] * f, v[3]]
 }
 
+/// The low-detail sun of a figure's mesh (`ChooseForMoving` 0x00464560, 0x0046471D to 0x004648BD): at graphics detail 0
+/// (`g_graphicsDetailLevel` 0x00BF22C8, 0x0046471D), where the figures' static list has more than one lamp (0x00464743)
+/// and the figure sun colour (manager +0x110) is exactly black (0x00464758, 0x00464766, 0x00464774), the mesh is lit as by a
+/// sun that is the list's second lamp: its colour (not scaled by the sun's share) and a direction from the
+/// lamp to the mesh's bounding-sphere `centre`, the normalised difference where any component differs by more than
+/// 0.001 (0x00AE7110, 0x00464809, 0x0046482C, 0x0046484D), else (0, 1, 0). `lamps` are the static list's lamps as
+/// (position, colour) in the list's order, a lamp's colour being `ObjectNodeLight::Color` (0x0053CD90). `None` when the sun
+/// is not overridden. The pair is what `LightState::SetSun` (0x0046BB80) is given.
+pub fn low_detail_sun(
+    detail_level: i32,
+    sun_colour: [f32; 3],
+    lamps: &[([f32; 3], [f32; 3])],
+    centre: [f32; 3],
+) -> Option<([f32; 3], [f32; 3])> {
+    if detail_level != 0 || lamps.len() <= 1 || sun_colour != [0.0; 3] {
+        return None;
+    }
+    let ([lx, ly, lz], colour) = lamps[1];
+    let [cx, cy, cz] = centre;
+    let (x, y, z) = (cx - lx, cy - ly, cz - lz);
+    // The epsilon at 0x00AE7110 (0x00464809, 0x0046482C, 0x0046484D).
+    let direction = if [x, y, z].iter().any(|c| c.abs() > 0.001) {
+        let n = (x * x + y * y + z * z).sqrt();
+        [x / n, y / n, z / n]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    Some((direction, colour))
+}
+
 /// The manager's shadow-casting direction (+0xC0) and what feeds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowDirection {

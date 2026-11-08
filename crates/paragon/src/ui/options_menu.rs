@@ -51,6 +51,8 @@ pub fn apply(
     mut gamma: ResMut<crate::render::display_gamma::GammaOption>,
     definitions: Res<crate::world::level::MaterialDefinitions>,
     mut shadows: ResMut<crate::render::shadow::Quality>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+    mut presented: Local<Option<(bool, (u32, u32))>>,
 ) {
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
@@ -95,6 +97,26 @@ pub fn apply(
     if daolib_sys::texture_quality() != quality {
         daolib_sys::set_texture_quality(quality);
         info!("texture quality {quality}: mips follow now, the texture folder at the next start");
+    }
+    // The device's reset (`ResetDevice` 0x00865B40) takes the vsync and the window's size from the options again each time it
+    // runs, which the options' apply does (`ApplyVideoSelections` 0x005DEE10): PresentationInterval DEFAULT or IMMEDIATE
+    // (0x00865B83, Fifo or AutoNoVsync) and, windowed, the window resized to the back buffer (at least 200 by 200,
+    // 0x00865BBA, 0x00865BC2; SetWindowPos 0x00865E28). The start-up's own are the window's creation (main.rs).
+    let wanted = (t.options.vsync(), t.options.resolution());
+    match *presented {
+        None => *presented = Some(wanted),
+        Some(was) if was != wanted => {
+            *presented = Some(wanted);
+            if let Ok(mut window) = windows.single_mut() {
+                window.present_mode = if wanted.0 {
+                    bevy::window::PresentMode::Fifo
+                } else {
+                    bevy::window::PresentMode::AutoNoVsync
+                };
+                window.resolution.set(wanted.1.0 as f32, wanted.1.1 as f32);
+            }
+        }
+        Some(_) => {}
     }
     // The sun's shadow maps' flag and level, from the changed options (`ApplyChangedOptions` 0x005E1370: `EnableShadows` ->
     // `ShadowMaps::SetEnabled` 0x00451800, then the level -> `SetGraphicsDetailLevel` 0x00458EB0).

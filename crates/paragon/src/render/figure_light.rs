@@ -37,8 +37,7 @@
 //!   irradiance as g_mLightParams and its cube as smpCubemap0; here `DaoCharacterParams`' lights, sun, irradiance
 //!   and the material's reflection cube.
 //!
-//! Not ported: CanBeOccluded lamps' visible-light test (no vanilla layout lamp is CanBeOccluded), the lighting-quality-0 path (0x00BF22C8) that lights a figure by its
-//! single best lamp as a sun, the intensity (+0x1B4, 1 for a layout lamp; the register colour is rgb times
+//! Not ported: CanBeOccluded lamps' visible-light test (no vanilla layout lamp is CanBeOccluded), the intensity (+0x1B4, 1 for a layout lamp; the register colour is rgb times
 //! flicker +0x1BC times intensity times fade, 0x0046B482-0x0046B4E2; the flicker is lamp_flicker.rs), and the clear of every slot when the
 //! layout changes (the priority mark, +0x194, is set only by a cutscene actor's model, which has no lamps here).
 //! A state with no probe takes zero matrices and default_blackcubemap.dds (0x0046B80F-0x0046B8F9).
@@ -50,11 +49,12 @@ use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::light_group::{Candidate, LightGroup};
 
 /// The figures' static lights a mesh takes (the state's +0x1F4).
 const STATIC_LIGHTS: usize = 3;
-/// A fade's rate, a second's share of it (0x00BF29AC): a fade takes 0.25 s.
-const FADE_RATE: f32 = 4.0;
+/// A fade's rate, a second's share of it (0x00BF29AC): a fade takes 0.25 s (core's `light_group::FADE_RATE`).
+const FADE_RATE: f32 = paragon_core::light_group::FADE_RATE;
 /// The share of the sun left to a figure in the sun's shade (0x00AE7BD8).
 const SHADED_SUN: f32 = 0.1;
 
@@ -114,11 +114,36 @@ fn score(lamp: &LevelLamp, at: Vec3, size: f32) -> f32 {
     }
 }
 
-/// `LightList::ChooseFor` (0x00463E40) over `lamps` for a body of that centre and radius (the game's space) in that
-/// room, best first: the lamps that score and pass the room test, sorted by the comparator `LightBefore` (0x00461EB0,
-/// std::sort 0x00463B40): marked first (a cutscene model's lamps; none here), then the lower Version, then the higher
-/// score. Exact ties keep the file's order here; the engine's std::sort leaves them in an order of its own. The level's
-/// props (`ChooseForLevel`, 0x00464310) and a figure's mesh (`ChooseForMoving`) choose through it alike.
+/// The candidates `LightList::ChooseFor` (0x00463E40) takes of `lamps` for a body of that centre and radius (the game's
+/// space) in that room: every lamp, with the score it has for the body (0 for one that fails the room test, 0x0053D210).
+pub(crate) fn candidates(
+    lamps: &[LevelLamp],
+    light_vis: &HashMap<i32, Vec<i32>>,
+    at: Vec3,
+    size: f32,
+    room: Option<i32>,
+) -> Vec<Candidate> {
+    lamps
+        .iter()
+        .enumerate()
+        .map(|(id, lamp)| Candidate {
+            id,
+            version: lamp.version,
+            score: if room_passes(light_vis, lamp.room, room) {
+                score(lamp, at, size)
+            } else {
+                0.0
+            },
+            marked: false,
+        })
+        .collect()
+}
+
+/// The lamps a fresh group of the static capacity chooses (`LightList::ChooseFor`, core's `LightGroup::choose`), best
+/// first: sorted by `LightBefore` (0x00461EB0, std::sort 0x00463B40), marked first (a cutscene model's lamps; none here),
+/// then the lower Version, then the higher score. Exact ties keep the file's order here; the engine's std::sort leaves them
+/// in an order of its own. The level's props (`ChooseForLevel`) and a figure's mesh (`ChooseForMoving`)
+/// choose through it alike.
 pub(crate) fn choose(
     lamps: &[LevelLamp],
     light_vis: &HashMap<i32, Vec<i32>>,
@@ -126,16 +151,9 @@ pub(crate) fn choose(
     size: f32,
     room: Option<i32>,
 ) -> Vec<usize> {
-    let mut scored: Vec<(u8, f32, usize)> = lamps
-        .iter()
-        .enumerate()
-        .filter_map(|(i, lamp)| {
-            let score = score(lamp, at, size);
-            (score > 0.0 && room_passes(light_vis, lamp.room, room)).then_some((lamp.version, score, i))
-        })
-        .collect();
-    scored.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
-    scored.into_iter().map(|(_, _, i)| i).collect()
+    let mut group = LightGroup::new(STATIC_LIGHTS);
+    group.choose(&candidates(lamps, light_vis, at, size, room), false, 0.0);
+    group.slots().iter().map(|slot| slot.id).collect()
 }
 
 /// The fills ChooseForMoving would choose afresh for a body there: the best three.
@@ -171,96 +189,19 @@ pub(crate) fn nearest_probe(
         .map(|(_, i)| i)
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Fade {
-    In,
-    Full,
-    Out,
-}
-
-/// A held light: the fill, its fade and the time its fade has run.
-#[derive(Clone, Copy)]
-struct Held {
-    fill: usize,
-    fade: Fade,
-    t: f32,
-}
-
-impl Held {
-    fn weight(&self) -> f32 {
-        match self.fade {
-            Fade::In => (self.t * FADE_RATE).min(1.0),
-            Fade::Full => 1.0,
-            Fade::Out => 1.0 - (self.t * FADE_RATE).min(1.0),
-        }
-    }
-
-    /// 0x0046A430: a fade turned the other way runs on from where the other had reached.
-    fn turn(&mut self, fade: Fade) {
-        self.t = if matches!((self.fade, fade), (Fade::Out, Fade::In) | (Fade::In, Fade::Out)) {
-            (1.0 / FADE_RATE - self.t).max(0.0)
-        } else {
-            0.0
-        };
-        self.fade = fade;
-    }
-}
-
-/// A figure mesh's light state: its held static lights, as the engine's LightState keeps group +0x10.
-#[derive(Component, Default)]
+/// A figure mesh's light state: its static group (+0x10), as the engine's LightState keeps it (core's `LightGroup`: the
+/// held lights, their fades and the rule that chooses them, `LightList::ChooseFor` 0x00463E40).
+#[derive(Component)]
 pub struct FigureLit {
-    held: Vec<Held>,
+    statics: LightGroup,
 }
 
-impl FigureLit {
-    /// ChooseFor over the best fills, then the fades run on by `step` seconds: `LightList::AdvanceFades` (0x0046AD90, which
-    /// `AdvanceLightGroupFades` 0x00461F20 runs for a group not re-chosen this frame) ends a fade in at 0.25 s and drops a
-    /// faded-out slot (`RemoveSlot` 0x0046AD40, `LightSlot::~LightSlot` 0x0046AC30); a newcomer takes a free slot
-    /// (`LightSlotVector::AddLight` 0x0046B150, `LightSlot` 0x0046B0E0: chosen, fading in unless it is the first choice);
-    /// the group is sorted by `LightBefore` (`LightSlotVector::Sort` 0x0046AE60); `LightState::Reset` (0x0046A4E0) gives
-    /// the capacities, three static and two dynamic.
-    fn choose(&mut self, best: &[usize], first: bool, step: f32) {
-        if first {
-            self.held = best
-                .iter()
-                .map(|&fill| Held {
-                    fill,
-                    fade: Fade::Full,
-                    t: 0.0,
-                })
-                .collect();
-            return;
+impl Default for FigureLit {
+    /// `LightState::Reset` (0x0046A4E0) gives the static group its capacity, three (+0x1F4).
+    fn default() -> Self {
+        Self {
+            statics: LightGroup::new(STATIC_LIGHTS),
         }
-        let mut kept = vec![false; self.held.len()];
-        for &fill in best {
-            if let Some(i) = self.held.iter().position(|h| h.fill == fill) {
-                kept[i] = true;
-                if self.held[i].fade == Fade::Out {
-                    self.held[i].turn(Fade::In);
-                }
-            } else if self.held.len() < STATIC_LIGHTS {
-                self.held.push(Held {
-                    fill,
-                    fade: Fade::In,
-                    t: 0.0,
-                });
-                kept.push(true);
-            }
-        }
-        for (held, kept) in self.held.iter_mut().zip(kept) {
-            if !kept && held.fade != Fade::Out {
-                held.turn(Fade::Out);
-            }
-        }
-        for held in &mut self.held {
-            if held.fade != Fade::Full {
-                held.t += step;
-            }
-            if held.fade == Fade::In && held.t * FADE_RATE >= 1.0 {
-                held.fade = Fade::Full;
-            }
-        }
-        self.held.retain(|h| !(h.fade == Fade::Out && h.t * FADE_RATE >= 1.0));
     }
 }
 
@@ -352,35 +293,66 @@ fn light_figures(
         let centre = to_level.transform_point3(world.transform_point3(Vec3::from(aabb.center)));
         // The centre is transformed, the radius is not scaled by the node's matrix (0x00A24A0C-0x00A24AB3).
         let size = Vec3::from(aabb.half_extents).length();
-        let best = best_fills(&lights, centre, size, place.room);
+        let candidates = candidates(&lights.fills, &lights.light_vis, centre, size, place.room);
         let is_new = lit.is_none();
         let mut fresh = FigureLit::default();
+        // `atOnce` (state +0x214 against the manager's +0xD4, `MarkLayoutChanged` 0x00461F60) is raised by the cutscene
+        // player alone (0x007E1759, 0x007E429C), which Paragon's cutscenes do not raise on the light manager: the groups are never forced.
         let state = match lit {
             Some(lit) => {
                 let lit = lit.into_inner();
-                lit.choose(&best, false, step);
+                lit.statics.choose(&candidates, false, step);
                 &*lit
             }
             None => {
-                fresh.choose(&best, true, step);
+                fresh.statics.choose(&candidates, false, step);
                 &fresh
             }
         };
         let given: Vec<crate::render::material::PointLight> = state
-            .held
+            .statics
+            .slots()
             .iter()
-            .filter_map(|h| {
-                let lamp = lights.fills.get(h.fill)?;
+            .filter_map(|slot| {
+                let lamp = lights.fills.get(slot.id)?;
                 Some(crate::render::material::PointLight {
                     position: root.transform_point(lamp.at),
                     reach: lamp.radius,
                     // rgb times the flicker (+0x1BC) times the intensity (1) times the fade (0x0046B482-0x0046B4E2).
-                    colour: lamp.colour * factors.get(LampSlot::Fill(h.fill)) * h.weight(),
+                    colour: lamp.colour * factors.get(LampSlot::Fill(slot.id)) * slot.weight(),
                 })
             })
             .collect();
         let probe = best_probe(&lights, centre, place.room);
-        let sun = lights.sun_char.map_or(Vec4::ZERO, |c| (c * place.share).extend(1.0));
+        let sun = lights
+            .sun_char
+            .map_or(Vec4::ZERO, |(_, c)| (c * place.share).extend(1.0));
+        // At graphics detail 0 with a black figure sun, the figures' second static lamp is the sun
+        // (`ChooseForMoving` 0x0046471D, core's `low_detail_sun`).
+        let detail = script.as_ref().map(|s| s.0.interface.graphics_detail_level);
+        let sun_colour = lights.sun_char.map_or([0.0; 3], |(_, c)| c.to_array());
+        let low_detail = (detail == Some(0))
+            .then(|| {
+                let lamps: Vec<([f32; 3], [f32; 3])> = lights
+                    .fills
+                    .iter()
+                    .map(|l| (l.at.to_array(), l.colour.to_array()))
+                    .collect();
+                paragon_core::light::low_detail_sun(0, sun_colour, &lamps, centre.to_array())
+            })
+            .flatten();
+        let (sun, sun_direction) = match low_detail {
+            Some((direction, colour)) => (
+                Vec3::from_array(colour).extend(1.0),
+                crate::coords::to_bevy(Vec3::from_array(direction)).extend(1.0),
+            ),
+            None => (
+                sun,
+                lights.sun_char.map_or(Vec4::ZERO, |(d, _)| {
+                    crate::coords::to_bevy(d).normalize_or_zero().extend(1.0)
+                }),
+            ),
+        };
         // Always: a mesh with no lamp in reach has still made its first choice, and a lamp that comes later fades in.
         if is_new {
             commands.entity(entity).insert(fresh);
@@ -400,6 +372,7 @@ fn light_figures(
             params.light_color = [Vec4::ZERO; 4];
             params.set_lights(&given);
             params.sun_color = sun;
+            params.sun_direction = sun_direction;
             // A state that has no probe takes zero matrices and the black cube (0x0046B80F-0x0046B8F9), where it
             // would otherwise keep the last probe's.
             let irradiance = probe
@@ -418,6 +391,7 @@ fn light_figures(
                 || params.light_color != material.params.light_color
                 || params.misc != material.params.misc
                 || params.sun_color != material.params.sun_color
+                || params.sun_direction != material.params.sun_direction
                 || params.irradiance != material.params.irradiance
                 || cube.as_ref().is_some_and(|c| *c != material.reflection);
             if changed && let Some(mut material) = materials.get_mut(&handle) {
@@ -461,35 +435,5 @@ mod tests {
         assert!((score(&l, Vec3::ZERO, 0.0) - 0.5 * 3.0).abs() < 1e-6);
         assert_eq!(score(&lamp(2, 10.0, 5.0), Vec3::ZERO, 0.0), 0.0);
         assert_eq!(score(&lamp(0, 10.0, 11.0), Vec3::ZERO, 0.0), 0.0);
-    }
-
-    #[test]
-    fn a_light_dropped_fades_out_and_holds_its_slot() {
-        let mut lit = FigureLit::default();
-        lit.choose(&[0, 1, 2], true, 0.0);
-        assert!(lit.held.iter().all(|h| h.fade == Fade::Full));
-        // 3 outscores 2: 2 fades out over 0.25 s, and 3 waits for its slot.
-        lit.choose(&[0, 1, 3], false, 0.1);
-        let two = lit.held.iter().find(|h| h.fill == 2).map(|h| (h.fade, h.weight()));
-        assert!(two.is_some_and(|(f, w)| f == Fade::Out && (w - 0.6).abs() < 1e-5));
-        assert!(!lit.held.iter().any(|h| h.fill == 3));
-        lit.choose(&[0, 1, 3], false, 0.2);
-        assert!(!lit.held.iter().any(|h| h.fill == 2));
-        // The slot is free: 3 fades in.
-        lit.choose(&[0, 1, 3], false, 0.1);
-        let three = lit.held.iter().find(|h| h.fill == 3).map(|h| (h.fade, h.weight()));
-        assert!(three.is_some_and(|(f, w)| f == Fade::In && (w - 0.4).abs() < 1e-5));
-    }
-
-    #[test]
-    fn a_fade_turned_back_runs_on_from_where_it_was() {
-        let mut held = Held {
-            fill: 0,
-            fade: Fade::Out,
-            t: 0.1,
-        };
-        let before = held.weight();
-        held.turn(Fade::In);
-        assert!((held.weight() - before).abs() < 1e-5);
     }
 }

@@ -63,7 +63,8 @@ pub struct LevelLights {
     pub(crate) sun_occluded_char: bool,
     pub(crate) sun_subsets: Vec<bool>,
     /// The sun's colour on figures (EnvAreaSunlightColorChar), which their share of it scales; none in a room level.
-    pub(crate) sun_char: Option<Vec3>,
+    /// and its direction (the figures' sun direction, manager +0xF0).
+    pub(crate) sun_char: Option<(Vec3, Vec3)>,
     /// Each probe's reflection cube, as the loader made it; the black cube for one with none.
     pub(crate) probe_cubes: Vec<Handle<Image>>,
     /// default_blackcubemap.dds, the cube a light state falls back to with no probe (0x0046B80F-0x0046B8F9).
@@ -1098,7 +1099,8 @@ impl Loader<'_> {
         }
         // A name the install has no .mao of is drawn as the game's Default_Miss01.mao (MISSING_OBJECT): the windmill
         // lak109d's fvi_brickwall2.
-        if key != MISSING_OBJECT && !self.install.has(&format!("{key}.mao")) {
+        let resource = paragon_core::material_instance::material_object_resource(key, |n| self.install.has(n));
+        if key != MISSING_OBJECT && resource.is_none() {
             self.cache
                 .missing
                 .push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
@@ -1106,7 +1108,9 @@ impl Loader<'_> {
             self.cache.objects.insert(key.to_owned(), fallback.clone());
             return fallback;
         }
-        let bytes = self.install.read(&format!("{key}.mao"));
+        // "X.mao.xml" before "X.mao" (`MaterialObjectManager::Load` 0x004F72D0: 0x004F7470, 0x004F7485; core's
+        // `material_object_resource`).
+        let bytes = self.install.read(resource.as_deref().unwrap_or(&format!("{key}.mao")));
         let parsed = bytes
             .as_ref()
             .map_err(ToString::to_string)
@@ -1217,8 +1221,16 @@ impl Loader<'_> {
                 }))
             }
             Err(e) => {
-                self.cache.missing.push(format!("{key}.mao: {e}"));
-                None
+                // A resource that does not parse gives a null object (0x004F7574, `TakeMaterialObject`) and `GetObject`
+                // 0x004F78E0 takes the default material object, as for a missing resource.
+                self.cache
+                    .missing
+                    .push(format!("{key}.mao: {e} ({MISSING_OBJECT}.mao drawn)"));
+                if key == MISSING_OBJECT {
+                    None
+                } else {
+                    self.object(MISSING_OBJECT)
+                }
             }
         };
         self.cache.objects.insert(key.to_owned(), object.clone());
@@ -3629,7 +3641,7 @@ pub fn spawn_level(
         sun_subsets: level_layout.as_ref().map_or_else(Vec::new, |l| {
             l.light_subsets.iter().map(|s| s.first() == Some(&u32::MAX)).collect()
         }),
-        sun_char: loader.look.sun_char.map(|(_, colour)| colour),
+        sun_char: loader.look.sun_char,
         probe_cubes,
         black_cube: loader.defaults.black_cube.clone(),
     });
