@@ -129,8 +129,6 @@ pub enum Clicked {
     /// (explore +0xD0) and the move goes to it (`MoveCharacterToLocationMessage` 0x0070C9A0 → `MoveTo` 0x0070BE80;
     /// DAOLib dev/GUI.md).
     At(Vec3),
-    /// The cursor, in a level with no collision scene: the walk grid's ground under it stands in.
-    Cursor(Vec2),
 }
 
 /// What is under the cursor this frame (`GameModeExplore::UpdateCursor` 0x0070F270, ID 16280, each frame from the mode's
@@ -147,12 +145,6 @@ pub enum UnderCursor {
     /// The ground met, in the game's axes, and whether it is walkable.
     Ground {
         at: Vec3,
-        walkable: bool,
-    },
-    /// A level with no collision scene: the cursor itself, the walk grid's ground under it standing in; whether the ray
-    /// meets the grid.
-    Cursor {
-        at: Vec2,
         walkable: bool,
     },
 }
@@ -196,12 +188,6 @@ pub fn update_cursor(
     over: Res<crate::ui::hud::PointerOverGui>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     creatures: Creatures,
-    usable: Query<(Entity, &ScriptObject), With<crate::world::interact::Usable>>,
-    // A placeable's mesh entities and their boxes (the stand-in where the level has no collision scene).
-    meshes: (
-        Query<&Children>,
-        Query<(&bevy::camera::primitives::Aabb, &GlobalTransform)>,
-    ),
     install: Res<crate::world::level::Install>,
     scene: PickScene,
     mut world: ResMut<ScriptWorld>,
@@ -242,57 +228,25 @@ pub fn update_cursor(
         let Some(cast) = crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0) else {
             break 'pick UnderCursor::Nothing;
         };
-        let Some(ray) = cast.ray() else {
+        let controlled = paragon_core::controlled(w);
+        // With no scene in reach the pick has no records: no object and no ground (0x0070EB21 -> 0x0070EDF2), so nothing
+        // is under the cursor and a click finds nowhere to walk (below, `act_button`). No walk grid, mesh or terrain stands in.
+        let Some(collision) = scene.scene() else {
             break 'pick UnderCursor::Nothing;
         };
-        let controlled = paragon_core::controlled(w);
-        if let Some(collision) = scene.ground.as_deref() {
-            break 'pick match cursor_pick(w, &install.0, cast, controlled, collision, &scene, &creatures) {
-                Picked::Object(target) => UnderCursor::Object(target),
-                Picked::Ground { walkable, at } => UnderCursor::Ground {
-                    at: Vec3::from(at),
-                    walkable: can_move_to(
-                        walkable,
-                        w.get(controlled).is_some(),
-                        at,
-                        &probe,
-                        scene.grid.as_ref().map(|g| &g.0),
-                    ),
-                },
-                Picked::Nothing => UnderCursor::Nothing,
-            };
-        }
-        // A level with no collision scene (eight of them, ground.rs): the creature's body met before the walk grid's
-        // ground, then the nearest of a placeable's meshes' boxes the ray goes into (each mesh's Aabb in its own frame),
-        // not beyond the ground. INFERRED (#169): the engine's ray meets the shapes (0x0070EAA0), which such a level has
-        // none of; the boxes stand in.
-        let ground_at = scene.ground_at(ray);
-        if let Some(target) = creature_under_ray(w, &install.0, cast, controlled, &scene, &creatures) {
-            break 'pick UnderCursor::Object(target);
-        }
-        let (children, boxes) = &meshes;
-        let placeable = usable
-            .iter()
-            // An inactive object is not picked, as an inactive creature is not: SetObjectActive's slot +0x140
-            // (0x0069A950) hides a deactivated object's model (0x00695C20(0): its shown flag +0x18C and fade).
-            .filter(|(_, o)| w.get(o.0).is_some_and(|p| p.active))
-            .filter_map(|(entity, o)| {
-                std::iter::once(entity)
-                    .chain(children.iter_descendants(entity))
-                    .filter_map(|e| boxes.get(e).ok())
-                    .filter_map(|(aabb, place)| box_hit(ray, aabb, place))
-                    .min_by(f32::total_cmp)
-                    .map(|t| (o.0, t))
-            })
-            .filter(|(_, t)| ground_at.is_none_or(|g| *t <= g + 0.5))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(o, _)| o);
-        if let Some(target) = placeable {
-            break 'pick UnderCursor::Object(target);
-        }
-        UnderCursor::Cursor {
-            at: cursor,
-            walkable: ground_at.is_some(),
+        match cursor_pick(w, &install.0, cast, controlled, collision, &scene, &creatures) {
+            Picked::Object(target) => UnderCursor::Object(target),
+            Picked::Ground { walkable, at } => UnderCursor::Ground {
+                at: Vec3::from(at),
+                walkable: can_move_to(
+                    walkable,
+                    w.get(controlled).is_some(),
+                    at,
+                    &probe,
+                    scene.grid.as_ref().map(|g| &g.0),
+                ),
+            },
+            Picked::Nothing => UnderCursor::Nothing,
         }
     };
     if *under != found {
@@ -411,7 +365,6 @@ fn act_button(
         // UpdateCursor (0x0070F270) has `GameModeExplore::CanMoveTo` (0x0070C840) judge the ground; a click on
         // unwalkable ground leaves the destination where it was (DAOLib dev/LIBRARY.md).
         UnderCursor::Ground { walkable: false, .. } => info!("the ground under the cursor is not walkable"),
-        UnderCursor::Cursor { at, .. } => ground.0 = Some(Clicked::Cursor(at)),
         UnderCursor::Nothing => {}
     }
 }
@@ -457,7 +410,7 @@ fn pick_system(
         },
     };
     let w = &world.0;
-    let collision = scene.ground.as_deref().ok_or("the level has no collision scene")?;
+    let collision = scene.scene().ok_or("the area has no physics scene")?;
     let mut trace = Vec::new();
     let picked = cursor_pick_traced(
         w,
@@ -481,7 +434,7 @@ fn pick_system(
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct PickScene<'w, 's> {
     grid: Option<Res<'w, crate::movement::walk::Grid>>,
-    ground: Option<Res<'w, crate::movement::ground::Ground>>,
+    ground: crate::movement::ground::RayScene<'w>,
     rooms: Res<'w, crate::world::rooms::RoomVisibility>,
     cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
@@ -549,12 +502,9 @@ impl PickScene<'_, '_> {
             .map_or_else(Vec::new, |s| s.capsules(&self.globals))
     }
 
-    /// How far along the ray it meets the walk grid's ground.
-    fn ground_at(&self, ray: Ray3d) -> Option<f32> {
-        self.grid
-            .as_ref()
-            .and_then(|g| crate::movement::walk::ground_along(&g.0, ray))
-            .map(|(_, t)| t)
+    /// The scene the pick is cast through (ground.rs `RayScene`).
+    fn scene(&self) -> Option<&crate::movement::ground::Ground> {
+        self.ground.get()
     }
 
     /// The pick's flag B (0x0070EAA0, DAOLib dev/GUI.md "The cursor's pick"): true when the GameModeController's +0x60,
@@ -572,7 +522,7 @@ impl PickScene<'_, '_> {
 /// The creature the cursor's ray picks: the engine's pick (`cursor_pick`) when it answers a creature, but `except` (the
 /// controlled creature) never. Shared by the right button's action and the left button's selection (hud.rs `pick`; the
 /// engine has one pick for both: UpdateCursor 0x0070F270, SelectPartyMemberUnderCursorMessage 0x0070C0B0 selecting
-/// explore+0xCC). In a level with no collision scene, a creature's body met before the walk grid's ground. #253.
+/// explore+0xCC). With no scene in reach the pick has no records and answers nobody.
 pub fn creature_under_ray(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
@@ -581,22 +531,10 @@ pub fn creature_under_ray(
     scene: &PickScene,
     creatures: &Creatures,
 ) -> Option<u32> {
-    let ray = cast.ray()?;
     let is_creature = |id: u32| w.get(id).is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
-    match scene.ground.as_deref() {
-        Some(ground) => match cursor_pick(w, install, cast, except, ground, scene, creatures) {
-            Picked::Object(id) if is_creature(id) => Some(id),
-            _ => None,
-        },
-        None => creature_hit(
-            w,
-            |c| body_size(install, c),
-            |e| scene.body_capsules(e),
-            ray,
-            except,
-            scene.ground_at(ray).filter(|t| *t <= cast.length()),
-            creatures.iter(),
-        ),
+    match cursor_pick(w, install, cast, except, scene.scene()?, scene, creatures) {
+        Picked::Object(id) if is_creature(id) => Some(id),
+        _ => None,
     }
 }
 
@@ -660,23 +598,6 @@ fn creature_bodies<'a>(
                 .map(|t| (o.0, t))
         })
         .collect()
-}
-
-/// The nearest body the ray meets before the ground (`ground_at`, the ray's distance to it).
-fn creature_hit<'a>(
-    w: &paragon_core::World,
-    size: impl Fn(&paragon_core::Object) -> (f32, f32),
-    body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
-    ray: Ray3d,
-    except: u32,
-    ground_at: Option<f32>,
-    creatures: impl Iterator<Item = (Entity, &'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
-) -> Option<u32> {
-    creature_bodies(w, size, body, ray, except, creatures)
-        .into_iter()
-        .filter(|(_, t)| ground_at.is_none_or(|g| *t <= g))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(o, _)| o)
 }
 
 /// The engine's pick of what is under the cursor (#256): `GameModeExplore::CastCursorRay` (0x0070B590) casts the ray
@@ -1172,26 +1093,6 @@ pub(crate) fn drag_box(
     }
 }
 
-/// PhysX entry into a mesh's local Aabb; the ray transformed to preserve affine scaling and world distance.
-/// This remains the existing inferred fallback for levels without collision assets (#169).
-fn box_hit(ray: Ray3d, aabb: &bevy::camera::primitives::Aabb, place: &GlobalTransform) -> Option<f32> {
-    let to_local = place.affine().inverse();
-    let origin = to_local.transform_point3(ray.origin);
-    let direction = to_local.transform_vector3(*ray.direction);
-    let length = direction.length();
-    if !length.is_finite() || length <= 0.0 {
-        return None;
-    }
-    let box_shape = daolib_sys::Geometry::Box {
-        centre: Vec3::from(aabb.center).to_array(),
-        rotation: Quat::IDENTITY.to_array(),
-        half_extents: Vec3::from(aabb.half_extents).to_array(),
-    };
-    box_shape
-        .raycast(origin.to_array(), direction.to_array(), f32::MAX)
-        .map(|local_distance| local_distance / length)
-}
-
 /// PhysX surface-entry distance into a posed capsule, including its hemispherical caps (#306, #309).
 /// Uses the same surface distances as the static scene, so merging hits preserves depth order.
 fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
@@ -1233,22 +1134,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fallback_box_picking_preserves_transformed_distance() {
-        let bounds = bevy::camera::primitives::Aabb::from_min_max(-Vec3::ONE, Vec3::ONE);
-        let at = GlobalTransform::from(
-            Transform::from_xyz(3.0, 0.0, 0.0)
-                .with_scale(Vec3::new(2.0, 1.0, 0.5))
-                .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
-        );
-        let hit = box_hit(Ray3d::new(Vec3::new(3.0, 0.0, 10.0), Dir3::NEG_Z), &bounds, &at).unwrap();
-        assert!((hit - 8.0).abs() < 1e-3, "scaled and rotated entry: {hit}");
-        assert!(box_hit(Ray3d::new(Vec3::new(4.0, 0.0, 10.0), Dir3::NEG_Z), &bounds, &at).is_none());
-        assert_eq!(
-            box_hit(Ray3d::new(Vec3::new(3.0, 0.0, 0.0), Dir3::NEG_Z), &bounds, &at),
-            Some(0.0)
-        );
-    }
     use paragon_core::{ObjectType, World};
 
     /// CanMoveTo (0x0070C840): ground with its walkable byte, a mover, and IsLocationSafe: a spot on a blocked cell (kind 9) is
@@ -1279,33 +1164,31 @@ mod tests {
         (w, hero, area)
     }
 
-    /// #253: the left button's pick is the capsule before the ground, not a 0.8 m sphere about the middle: a ray passing
-    /// 0.7 m beside a follower, or a follower beyond the ground the ray meets, picks nobody; one through it picks it.
+    /// #253: the pick's creature bodies are the capsules of the active, drawn creatures but the one excepted: a ray passing
+    /// 0.7 m beside a follower picks nobody, one through it picks it, the controlled one and a hidden one never.
     #[test]
-    fn a_click_beside_or_behind_the_ground_picks_no_follower() {
+    fn a_ray_beside_a_follower_or_through_the_excepted_or_hidden_picks_nobody() {
         let (mut w, hero, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, [2.0, 0.0, 0.0]);
         let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
         let size = |_: &paragon_core::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
-        let pick = |ray: Ray3d, except: u32, ground: Option<f32>, visible: Visibility| {
-            creature_hit(
+        let pick = |ray: Ray3d, except: u32, visible: Visibility| {
+            creature_bodies(
                 &w,
                 size,
                 |_| Vec::new(),
                 ray,
                 except,
-                ground,
                 std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
             )
+            .first()
+            .map(|(id, _)| *id)
         };
-        assert_eq!(pick(ray(0.0), hero, None, Visibility::Inherited), Some(friend));
-        assert_eq!(pick(ray(0.7), hero, None, Visibility::Inherited), None);
-        assert_eq!(pick(ray(0.0), hero, Some(5.0), Visibility::Inherited), None);
-        assert_eq!(pick(ray(0.0), hero, Some(9.8), Visibility::Inherited), Some(friend));
-        assert_eq!(pick(ray(0.0), hero, Some(10.5), Visibility::Inherited), Some(friend));
-        assert_eq!(pick(ray(0.0), friend, None, Visibility::Inherited), None);
-        assert_eq!(pick(ray(0.0), hero, None, Visibility::Hidden), None);
+        assert_eq!(pick(ray(0.0), hero, Visibility::Inherited), Some(friend));
+        assert_eq!(pick(ray(0.7), hero, Visibility::Inherited), None);
+        assert_eq!(pick(ray(0.0), friend, Visibility::Inherited), None);
+        assert_eq!(pick(ray(0.0), hero, Visibility::Hidden), None);
     }
 
     /// #253: the interface's press is the interface's release too, per button.

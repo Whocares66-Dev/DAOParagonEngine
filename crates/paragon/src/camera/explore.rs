@@ -45,7 +45,7 @@ pub(super) fn controls(
     (windows, pointer, ground): (
         Query<&Window, With<PrimaryWindow>>,
         crate::input::controls::Pointer,
-        Option<Res<crate::movement::ground::Ground>>,
+        crate::movement::ground::RayScene,
     ),
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     motion: Res<AccumulatedMouseMotion>,
@@ -113,7 +113,7 @@ pub(super) fn controls(
             sensitivity: mouse_options.zoom_sensitivity,
             dialogue: dialogue.is_playing(),
         },
-        ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
+        ground.sweeps(),
         dt,
     );
     // The orbit: the act button held past its latch (controls.rs: 30 mickeys, the motion before it dropped), the
@@ -233,7 +233,7 @@ pub(crate) fn place(
     time: Res<Time<Real>>,
     install: Res<crate::world::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
-    ground: Option<Res<crate::movement::ground::Ground>>,
+    ground: crate::movement::ground::RayScene,
     mut game: ResMut<GameCamera>,
     walkers: Query<
         (
@@ -381,13 +381,7 @@ pub(crate) fn place(
         size: size.into(),
         focus_z,
     };
-    tactical_step(
-        &mut game,
-        &view,
-        &watched,
-        ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
-        dt,
-    );
+    tactical_step(&mut game, &view, &watched, ground.sweeps(), dt);
     // While the focus's ease runs that is the focus, with no pan or party's height.
     let focus = game
         .step_ease(live.into(), dt)
@@ -397,7 +391,7 @@ pub(crate) fn place(
     game.target_was = Some([live.x, live.y]);
     let focus = Vec3::from(focus);
     // The explore update's last step before the rig's: a blocked tactical view lets go (`ReleaseBlockedTactical` 0x0076FBC0).
-    game.release_blocked_tactical(ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps));
+    game.release_blocked_tactical(ground.sweeps());
     let pivot = focus + Vec3::Z * height;
     // The rig's trail (`CameraRig::UpdateOrbit` 0x006C2C20, its tail): once on, the yaw is the azimuth of the camera's last place
     // about the creature's new centre (plus this frame's turn), so the camera stays where it was while the creature walks and
@@ -410,12 +404,7 @@ pub(crate) fn place(
     }
     let raw = pivot + radius * orbit_direction(game.yaw, pitch);
     game.orbit_place = Some(raw.into());
-    let eye = Vec3::from(game.pull_in(
-        ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
-        raw.into(),
-        pivot.into(),
-        dt,
-    ));
+    let eye = Vec3::from(game.pull_in(ground.sweeps(), raw.into(), pivot.into(), dt));
     pose.set_explore(
         Transform::from_translation(to_bevy(eye)).looking_at(to_bevy(pivot), Vec3::Y),
         fov,

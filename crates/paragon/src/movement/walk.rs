@@ -402,36 +402,9 @@ fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query<&mut Visib
     }
 }
 
-/// Where a ray from the eye first meets walkable ground, in the level's space: marched a quarter
-/// of a cell at a time until it falls below a walkable cell's height.
-fn ground_hit(grid: &WalkGrid, ray: Ray3d) -> Option<Vec2> {
-    ground_along(grid, ray).map(|(at, _)| at)
-}
-
-/// The ground a ray first meets (`ground_hit`) and how far along the ray it is.
-pub(crate) fn ground_along(grid: &WalkGrid, ray: Ray3d) -> Option<(Vec2, f32)> {
-    let step = grid.cell * 0.25;
-    let mut previous_above = true;
-    for i in 0..4000 {
-        let along = i as f32 * step;
-        let p = ray.origin + *ray.direction * along;
-        let game = crate::coords::to_game(p);
-        let (row, column) = grid.cell_of(game.truncate());
-        let above = game.z > grid.height(row, column);
-        if previous_above && !above && grid.walkable(row, column) {
-            return Some((game.truncate(), along));
-        }
-        previous_above = above;
-    }
-    None
-}
-
 pub(crate) fn click_route(
     ground_click: Res<crate::input::controls::GroundClick>,
     grid: Option<Res<Grid>>,
-    // The game's camera only: the portraits' and the paperdoll's cameras (gui_portrait.rs, gui_paperdoll.rs) render
-    // to images, and with them `single` found several and no click walked.
-    camera: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     mut route: ResMut<Route>,
     // #34: the controlled creature (follow.rs), the hero unless control was switched.
     mut walkers: Query<
@@ -446,25 +419,12 @@ pub(crate) fn click_route(
     ),
 ) {
     let Some(grid) = grid else { return };
-    // The act button's release on no object (controls.rs): the ground walked to, the pick's point where the level has
-    // a collision scene, else the walk grid's ground under the cursor.
-    let Some(clicked) = ground_click.0 else { return };
-    let (hit, height) = match clicked {
-        crate::input::controls::Clicked::At(at) => (at.truncate(), Some(at.z)),
-        crate::input::controls::Clicked::Cursor(cursor) => {
-            let Some((camera, eye)) = camera.iter().find(|(c, _)| c.is_active) else {
-                return;
-            };
-            let Ok(ray) = camera.viewport_to_world(eye, cursor) else {
-                return;
-            };
-            let Some(hit) = ground_hit(&grid.0, ray) else {
-                info!("no walkable ground under the cursor");
-                return;
-            };
-            (hit, None)
-        }
+    // The act button's release on no object (controls.rs): the ground walked to, the pick's point
+    // (`MoveCharacterToLocationMessage` 0x0070C9A0 moves only to a non-null record with the can-move flag set).
+    let Some(crate::input::controls::Clicked::At(at)) = ground_click.0 else {
+        return;
     };
+    let (hit, height) = (at.truncate(), Some(at.z));
     // With a creature in the level, a click is where it walks to: as the game's, a move order to the
     // controlled creature, carried out as the scripts' are; none for a dead one. #34: the party's
     // group move (paragon-core's group_move, 0x006389F0): the player's order (the follow leaves

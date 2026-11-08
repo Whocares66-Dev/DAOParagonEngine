@@ -267,3 +267,36 @@ fn camera_rig_update_look_at_0x006c3010_aims_at_an_object_of_the_world() {
     rig.update_in_world(0.01, &world);
     assert!(near(rig.orientation, z_turn(0.0)), "{:?}", rig.orientation);
 }
+
+/// A scene that records what the pull-in sweeps and answers no hit.
+struct Recorder(std::cell::RefCell<Vec<(f32, u32)>>);
+
+impl paragon_core::camera::Sweeps for Recorder {
+    fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
+        self.0.borrow_mut().push((radius, mask));
+        None
+    }
+    fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+        true
+    }
+    fn sphere_clear(&self, _: [f32; 3], _: f32, _: u32) -> bool {
+        true
+    }
+}
+
+/// 0x006C3710: the pull-in sweeps a capsule of radius 0.25 under mask 0x1024 (placeables, statics, trees); no hit skips the
+/// pull (0x006C377B), so the camera stays at the orbit's place, as in a level whose scene holds no placeable in the way. With
+/// no scene at all the camera is likewise left at the orbit's place: nothing else (walk grid, terrain) is swept.
+#[test]
+fn camera_rig_pull_in_0x006c3710_sweeps_0x1024_and_no_hit_leaves_the_orbit_place() {
+    use paragon_core::camera::Camera;
+    let (pivot, raw) = ([0.0, 0.0, 1.8], [0.0, 3.0, 1.8]);
+    let mut camera = Camera {
+        zoom: 1.0,
+        ..Camera::default()
+    };
+    let scene = Recorder(Default::default());
+    assert_eq!(camera.pull_in(Some(&scene), raw, pivot, 1.0 / 30.0), raw);
+    assert_eq!(scene.0.borrow().first(), Some(&(0.25, 0x1024)));
+    assert_eq!(camera.pull_in(None, raw, pivot, 1.0 / 30.0), raw);
+}

@@ -15,7 +15,7 @@
 //! already cast that frame.
 
 use crate::audio::mixer::{Listener, Mixer, Spatial};
-use crate::movement::ground::Ground;
+use crate::movement::ground::RayScene;
 use crate::scripting::ScriptWorld;
 use crate::world::level::Install;
 use bevy::platform::collections::HashMap;
@@ -272,7 +272,7 @@ fn occlude(
     world: Res<ScriptWorld>,
     install: Res<Install>,
     volumes: Res<crate::audio::mixer::Volumes>,
-    ground: Option<Res<Ground>>,
+    ground: RayScene,
     mut mixer: ResMut<Mixer>,
     mut factors: Local<HashMap<i32, f32>>,
     mut surfaces: Local<HashMap<i32, Option<f32>>>,
@@ -305,7 +305,7 @@ fn occlude(
             Verdict::Clear => 0.0,
             Verdict::Query => {
                 let (from, to) = ray_ends(spec.at, listener.at);
-                let hits = ground.as_ref().map_or_else(Vec::new, |g| g.sound_ray(from, to));
+                let hits = ground.get().map_or_else(Vec::new, |g| g.sound_ray(from, to));
                 let kinds: Vec<Occluder> = hits
                     .iter()
                     .map(|(hit, owner)| match hit.bits0 {

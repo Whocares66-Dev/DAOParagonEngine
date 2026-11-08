@@ -273,9 +273,7 @@ pub fn cursor(
     } else {
         match object {
             None => match *under {
-                UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
-                    Group::CursorOverStaticGeometry
-                }
+                UnderCursor::Ground { walkable: true, .. } => Group::CursorOverStaticGeometry,
                 _ => Group::CursorOverNull,
             },
             Some((id, o)) if o.kind == paragon_core::ObjectType::Creature => {

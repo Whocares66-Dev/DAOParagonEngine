@@ -393,7 +393,7 @@ fn choose(
                             name
                         }
                     }
-                    UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
+                    UnderCursor::Ground { walkable: true, .. } => {
                         if orbit.armed() {
                             "standard_pressed".to_owned()
                         } else {

@@ -163,6 +163,33 @@ pub fn sight() -> Option<Ground> {
 #[derive(Resource, Clone)]
 pub struct PlaceablesOnly(pub Ground);
 
+/// The scene the camera's pull-in (`CameraRig` 0x006C3710, mask 0x1024), the cursor's pick (`CastCursorRay` 0x0070B590,
+/// mask 0x2607) and a sound's occlusion ray (`SoundOcclusionCache::Query` 0x00A2C700, mask 0x1024) are cast through: the
+/// level's, else the placeables' alone, as [`sight`]'s (every area has the one physics scene, whose static actors a level
+/// with no static physics lacks, 0x00822B4E; DAOLib dev/COLLISION.md section 1). None of the three falls back to the walk
+/// grid, the terrain or a mesh: with no scene in reach there is nothing to meet.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct RayScene<'w> {
+    level: Option<Res<'w, Ground>>,
+    placeables: Option<Res<'w, PlaceablesOnly>>,
+}
+
+impl RayScene<'_> {
+    pub fn get(&self) -> Option<&Ground> {
+        ray_scene(self.level.as_deref(), self.placeables.as_deref())
+    }
+
+    /// The scene as the camera's sweeps take it.
+    pub fn sweeps(&self) -> Option<&dyn paragon_core::camera::Sweeps> {
+        self.get().map(|g| g as &dyn paragon_core::camera::Sweeps)
+    }
+}
+
+/// [`RayScene`]'s choice: the level's scene where it has one, else the placeables'.
+pub fn ray_scene<'a>(level: Option<&'a Ground>, placeables: Option<&'a PlaceablesOnly>) -> Option<&'a Ground> {
+    level.or(placeables.map(|p| &p.0))
+}
+
 /// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
 pub fn controller_geometry(placed: paragon_core::Placed) -> daolib_sys::Geometry {
     let c = placed.controller;
@@ -1128,6 +1155,38 @@ mod tests {
     }
     use super::*;
     use paragon_core::{ObjectType, World};
+
+    /// The camera's, the cursor's and the sound's rays share the sight rays' scene choice (0x00822B4E): the level's where it
+    /// has one, else the placeables' alone, else none; no walk grid stands in.
+    #[test]
+    fn the_camera_cursor_and_sound_rays_take_the_level_else_the_placeables_scene() {
+        let level = scene(&[]);
+        let only = PlaceablesOnly(scene(&[]));
+        assert!(ray_scene(None, None).is_none());
+        assert!(Arc::ptr_eq(&ray_scene(Some(&level), None).unwrap().0, &level.0));
+        assert!(Arc::ptr_eq(&ray_scene(None, Some(&only)).unwrap().0, &only.0.0));
+        assert!(Arc::ptr_eq(&ray_scene(Some(&level), Some(&only)).unwrap().0, &level.0));
+
+        let mut world = bevy::ecs::world::World::new();
+        let seen = |world: &mut bevy::ecs::world::World| {
+            use bevy::ecs::system::RunSystemOnce;
+            world.run_system_once(|rays: RayScene| rays.get().is_some()).unwrap()
+        };
+        assert!(!seen(&mut world));
+        world.insert_resource(only);
+        assert!(
+            seen(&mut world),
+            "a level with no static physics still has its placeables' scene"
+        );
+        // Empty scenes meet nothing: no hit for a pull-in sweep, a pick or an occlusion ray.
+        let rays = ray_scene(None, world.get_resource::<PlaceablesOnly>()).unwrap();
+        assert!(
+            rays.camera_sweep([0.0, 0.0, 2.0], [0.0, 3.0, 2.0], 0.25, 0x1024)
+                .is_none()
+        );
+        assert!(rays.cursor_hits([0.0, 0.0, 5.0], [0.0, 0.0, -1.0]).is_empty());
+        assert!(rays.sound_ray([0.0, 0.0, 2.0], [0.0, 5.0, 2.0]).is_empty());
+    }
 
     fn scene(sees: &[(i32, &[i32])]) -> Ground {
         scene_of(true, sees)

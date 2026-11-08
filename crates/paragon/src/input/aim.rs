@@ -603,29 +603,18 @@ fn escape(
     }
 }
 
-/// Where the pick met something this frame (the record +0xD0's point, game axes): the ground met, an object's position
-/// (INFERRED: the record's point on an object), or in a level without a collision scene the walk grid's ground under
-/// the cursor.
+/// Where the pick met something this frame (the record +0xD0's point, game axes): the ground met, or an object's position
+/// (INFERRED: the record's point on an object).
 #[derive(bevy::ecs::system::SystemParam)]
-pub struct PickPoint<'w, 's> {
+pub struct PickPoint<'w> {
     under: Res<'w, UnderCursor>,
-    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    grid: Option<Res<'w, crate::movement::walk::Grid>>,
 }
 
-impl PickPoint<'_, '_> {
+impl PickPoint<'_> {
     fn point(&self, w: &paragon_core::World) -> Option<Vec3> {
         match *self.under {
             UnderCursor::Ground { at, .. } => Some(at),
             UnderCursor::Object(id) => w.get(id).map(|o| Vec3::from(o.position)),
-            UnderCursor::Cursor { at, .. } => {
-                let (camera, eye) = self.cameras.iter().find(|(c, _)| c.is_active)?;
-                let ray = camera.viewport_to_world(eye, at).ok()?;
-                let grid = self.grid.as_ref()?;
-                let (_, along) = crate::movement::walk::ground_along(&grid.0, ray)?;
-                let p = ray.origin + *ray.direction * along;
-                Some(crate::coords::to_game(p))
-            }
             UnderCursor::Nothing => None,
         }
     }
@@ -634,9 +623,7 @@ impl PickPoint<'_, '_> {
     /// portrait's creature stands for the cursor object, not the record.
     fn record_valid(&self, w: &paragon_core::World, aim: &Aim, portrait: Option<u32>) -> bool {
         match *self.under {
-            UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
-                aim.target_type & TARGET_GROUND != 0
-            }
+            UnderCursor::Ground { walkable: true, .. } => aim.target_type & TARGET_GROUND != 0,
             UnderCursor::Object(id) if portrait != Some(id) => valid_target(w, id, aim.target_type),
             _ => false,
         }
@@ -844,9 +831,7 @@ pub fn cursor_name(
     pressed: bool,
 ) -> String {
     let record = match *under {
-        UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
-            aim.target_type & TARGET_GROUND != 0
-        }
+        UnderCursor::Ground { walkable: true, .. } => aim.target_type & TARGET_GROUND != 0,
         UnderCursor::Object(id) if portrait != Some(id) => valid_target(w, id, aim.target_type),
         _ => false,
     };
