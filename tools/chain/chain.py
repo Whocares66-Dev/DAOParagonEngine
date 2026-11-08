@@ -1986,7 +1986,7 @@ def cmd_verify(a):
     for k, v in sorted(state["nodes"].items()):
         if v["status"] != "done" or (batch is not None and k not in batch):
             continue
-        for i, d in diff_ids(k, v["answer"]):
+        for i, d in ([] if a.branches_only else diff_ids(k, v["answer"])):
             m = re.search(r"^.*%s\b\s*[:\-]\s*(\S.{9,})$" % re.escape(i), note, re.M)
             if cites(code, d["vanilla_address"]) and not cites(contracts, d["vanilla_address"]) and not a.no_tests:
                 st = "OK, NO CONTRACT TEST (crates/<crate>/tests/ citing it)"
@@ -2002,8 +2002,9 @@ def cmd_verify(a):
                 st = "MISSING"
                 bad += 1
             rows.append("%s\t%s\t%s\t%s" % (i, st, d["vanilla_address"], d["what"][:100]))
-        if not a.no_tests and cites(code, k):
-            miss = [b["address"] for b in v["answer"]["branches"] if not cites(tests, b["address"])]
+        if not a.no_tests and (cites(code, k) or a.branches_only):
+            left = lambda addr: re.search(r"^\s*0x0*%x\b\s*[:\-]\s*\S.{9,}$" % int(addr, 16), note, re.M | re.I)  # noqa: E731
+            miss = [b["address"] for b in v["answer"]["branches"] if not cites(tests, b["address"]) and not left(b["address"])]
             if miss:
                 untested.append("%s %s: %d of %d branches untested: %s" % (k, v.get("name"), len(miss), len(v["answer"]["branches"]),
                                                                           ", ".join(miss)))
@@ -2174,6 +2175,8 @@ def main():
     v.add_argument("--no-tests", action="store_true")
     v.add_argument("--functions", help="the batch: comma-separated addresses (else --porter's, else every done function)")
     v.add_argument("--porter", help="the porter's hand-back JSON: its functions are the batch")
+    v.add_argument("--branches-only", action="store_true",
+                   help="a follow-up batch of tests: check the batch's branch tests only, not the differences ported earlier")
     a = ap.parse_args()
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
      "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate}[a.cmd](a)
