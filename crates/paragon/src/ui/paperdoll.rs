@@ -242,6 +242,7 @@ fn paperdoll(
                 },
                 RenderTarget::Image(handle.clone().into()),
                 Tonemapping::None,
+                bevy::render::view::DebandDither::Disabled,
                 Projection::Perspective(PerspectiveProjection {
                     fov: FOV.to_radians(),
                     near: 0.2,

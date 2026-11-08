@@ -162,6 +162,7 @@ fn set_up_cameras(mut commands: Commands, added: Query<Entity, Added<PathCamera>
         commands.entity(camera).insert((
             CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
             Tonemapping::None,
+            bevy::render::view::DebandDither::Disabled,
             CompositingSpace::Srgb,
             game_msaa(),
             ShadowFilteringMethod::Hardware2x2,

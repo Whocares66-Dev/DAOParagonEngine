@@ -619,16 +619,19 @@ pub(crate) fn carry_out(
         // its head in state 4, flag 3 or not (0x007A9190).
         if performer.moving
             && !matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_))
-            && let Some(goal) = performer.goal
+            && performer.goal.is_some()
             && let Some(to) = world.0.get(object.0).and_then(|o| {
                 o.current
                     .as_ref()
-                    .filter(|c| c.kind == MOVE_TO_LOCATION)
+                    .filter(|c| c.kind == MOVE_TO_LOCATION && c.flag(paragon_core::FLAG_REGOAL))
                     .and_then(|c| c.location)
             })
-            && Vec3::from_array(to.position).truncate().distance(goal.truncate()) > 0.01
         {
             let to = Vec3::from_array(to.position);
+            // The request clears flag 3 (0x007A9307).
+            if let Some(c) = world.0.get_mut(object.0).and_then(|o| o.current.as_mut()) {
+                c.set_flag(paragon_core::FLAG_REGOAL, false);
+            }
             performer.goal = Some(to);
             performer.deadline = None;
             // Run or walk is decided again on the new path (`step_search`'s Move, #277).

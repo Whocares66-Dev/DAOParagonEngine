@@ -42,7 +42,9 @@
 //! 0x81) are not left out, those effect flags not being kept.
 
 use crate::combat::attack::per_space;
-use crate::commands::{CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION};
+use crate::commands::{
+    CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
+};
 use crate::party::{controlled, members_in_order, pool};
 use crate::vm::functions::Functions;
 use crate::world::{ObjectType, World};
@@ -385,6 +387,8 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         c.ints[0] = run.into();
         c.set_flag(FLAG_RUN, run);
         c.set_flag(FLAG_PLAYER, player);
+        // Both retargets set the sub-action's flag 3 (0x006ADF70, 0x00761042): the move update searches afresh.
+        c.set_flag(FLAG_REGOAL, true);
         return;
     }
     // The follow's RemoveCommand(20) first (0x007610A8, 0x0073C9E0).

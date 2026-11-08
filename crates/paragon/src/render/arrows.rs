@@ -60,6 +60,8 @@ struct Drawn {
     seen: f32,
     flying: bool,
     landed: bool,
+    /// The creature or object it is stuck in: made a child of its model at its arrival (the exe's +0x441, +0x4C0 the target).
+    stuck_in: Option<u32>,
 }
 
 pub struct ArrowsPlugin;
@@ -70,6 +72,7 @@ impl Plugin for ArrowsPlugin {
             Update,
             (
                 draw_arrows.after(crate::scripting::world_pass::update_creatures),
+                unstick_arrows.after(draw_arrows),
                 crate::world::level::draw_models.after(draw_arrows),
                 fade_arrows,
                 arrow_trails.after(crate::world::level::draw_models),
@@ -180,6 +183,7 @@ fn draw_arrows(
                                 seen: now,
                                 flying: false,
                                 landed: false,
+                                stuck_in: None,
                             },
                             Transform::IDENTITY,
                             if hidden {
@@ -226,6 +230,7 @@ fn draw_arrows(
                                         seen: now,
                                         flying: true,
                                         landed: false,
+                                        stuck_in: None,
                                     },
                                     place,
                                     Visibility::default(),
@@ -265,6 +270,9 @@ fn draw_arrows(
                         continue;
                     };
                     let (hook, hook_at) = hook;
+                    if let Ok((_, mut d, _)) = drawn.get_mut(entity) {
+                        d.stuck_in = target;
+                    }
                     let rotation = along(heading);
                     // Where the arrow's origin goes, relative to the hook, in the level's space (0x007E7B2E..0x007E7C3B):
                     // one kept where it stopped stays there (its place less the aim point, the hook); one that hit is put
@@ -311,6 +319,27 @@ fn draw_arrows(
     }
 }
 
+/// The arrows stuck in a creature whose appearance changed go at once: `CProjectileManager::RemoveProjectilesStuckInTarget`
+/// (0x00679A00, from `CCCreature::SetAppearance` 0x006C15AA) calls the manager's slot 0, `RemoveProjectile` (0x00679B90,
+/// vtable 0x00B0D928), on each projectile that is stuck (+0x441) with the creature its target (+0x4C0), which destroys it
+/// with no fade. Core files the creature in `World::unstuck` (`projectile_manager::stuck_in`); this takes the list.
+fn unstick_arrows(
+    mut commands: Commands,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    arrows: Query<(Entity, &Drawn)>,
+) {
+    if world.0.unstuck.is_empty() {
+        return;
+    }
+    for creature in std::mem::take(&mut world.0.unstuck) {
+        for (entity, d) in &arrows {
+            if d.stuck_in == Some(creature) {
+                commands.entity(entity).despawn();
+            }
+        }
+    }
+}
+
 /// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs): on from its load in the hand (0x007E6F70 calls
 /// 0x007E7FC0(1); the launch's call finds them on), off at its arrival (0x007E90B0 step 2, as the arrow has no attached
 /// effect) to fade out. Each frame, as the model's nodes are made after the arrow.
@@ -342,5 +371,43 @@ fn fade_arrows(
                 crate::scripting::death::fade_part(&mut commands, part, &mut materials, fading, alpha, &mut characters);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arrow(stuck_in: Option<u32>) -> Drawn {
+        Drawn {
+            shooter: 1,
+            key: 0,
+            row: 1,
+            seen: 0.0,
+            flying: true,
+            landed: true,
+            stuck_in,
+        }
+    }
+
+    #[test]
+    fn an_appearance_change_removes_the_arrows_stuck_in_that_creature_only() {
+        let mut app = App::new();
+        let mut world = crate::scripting::ScriptWorld(paragon_core::World::default());
+        world.0.unstuck.push(7);
+        app.insert_resource(world).add_systems(Update, unstick_arrows);
+        let in_seven = app.world_mut().spawn(arrow(Some(7))).id();
+        let in_eight = app.world_mut().spawn(arrow(Some(8))).id();
+        let in_wall = app.world_mut().spawn(arrow(None)).id();
+        app.update();
+        assert!(app.world().get_entity(in_seven).is_err());
+        assert!(app.world().get_entity(in_eight).is_ok() && app.world().get_entity(in_wall).is_ok());
+        assert!(
+            app.world()
+                .resource::<crate::scripting::ScriptWorld>()
+                .0
+                .unstuck
+                .is_empty()
+        );
     }
 }

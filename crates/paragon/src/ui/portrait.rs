@@ -719,6 +719,7 @@ fn make(
             },
             RenderTarget::Image(handle.clone().into()),
             Tonemapping::None,
+            bevy::render::view::DebandDither::Disabled,
             Projection::Perspective(PerspectiveProjection {
                 fov: 10f32.to_radians(),
                 near: 0.15,

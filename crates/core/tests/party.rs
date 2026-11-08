@@ -6,8 +6,8 @@ mod common;
 
 use common::{creature, world};
 use paragon_core::{
-    CommandData, DEATHBLOW, FLAG_PLAYER, Functions, MOVE_DELAY, MOVE_TO_LOCATION, Motion, follow_update, group_move,
-    restore_follower_state, select_all, selection, should_move, slot_of, would_be_location,
+    CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, Functions, MOVE_DELAY, MOVE_TO_LOCATION, Motion, follow_update,
+    group_move, restore_follower_state, select_all, selection, should_move, slot_of, would_be_location,
 };
 
 /// `GetFollowerSlot` 0x00631DE4 (`JL` on the index among the followers outside the party, then `OR EAX, -1`): a creature
@@ -194,4 +194,37 @@ fn move_group_to_0x006389f0_swaps_sides_only_behind() {
     assert!(!w.party_state.follow.swapped, "its own spot");
     group_move(&mut Functions::new(&mut w), [3.0, -5.0, 0.0], true, None);
     assert!(w.party_state.follow.swapped, "behind it");
+}
+
+/// `PartyFollow::Update` 0x00761042 (`SetVector(1)`, `SetFlag(3, 1)`, `SetFlag(1, 1)`, `SetFlag(6, 0)` on the front sub-action
+/// of a move under way): the retarget sets flag 3 whether or not the spot moved, and the move update (0x007A9307) is the one
+/// that clears it, so a follow of a standing leader still has its follower's path searched again at every plan.
+#[test]
+fn party_follow_update_0x00760dc0_sets_the_regoal_flag_on_a_move_under_way_even_for_the_same_spot() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().active = true;
+    restore_follower_state(&mut w, hero, 1);
+    let member = creature(&mut w, area, 0, [10.0, 0.0, 0.0]);
+    restore_follower_state(&mut w, member, 1);
+    w.get_mut(hero).unwrap().creature.perceived.push(member);
+    w.get_mut(member).unwrap().current = Some(CommandData {
+        id: 7,
+        kind: MOVE_TO_LOCATION,
+        ..CommandData::default()
+    });
+    follow_update(&mut Functions::new(&mut w), None);
+    let spot = |w: &paragon_core::World| w.get(member).unwrap().current.as_ref().and_then(|c| c.location);
+    let first = spot(&w).expect("retargeted in place");
+    assert!(w.get(member).unwrap().current.as_ref().unwrap().flag(FLAG_REGOAL));
+    // The move update takes the flag (0x007A9307); the next plan, for the same spot, sets it again.
+    w.get_mut(member)
+        .unwrap()
+        .current
+        .as_mut()
+        .unwrap()
+        .set_flag(FLAG_REGOAL, false);
+    follow_update(&mut Functions::new(&mut w), None);
+    assert_eq!(spot(&w), Some(first));
+    assert!(w.get(member).unwrap().current.as_ref().unwrap().flag(FLAG_REGOAL));
 }

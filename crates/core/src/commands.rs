@@ -244,6 +244,12 @@ pub const FLAG_RUN: usize = 1;
 /// flags 1 and 10 only); the engine's party follow (follow.rs) leaves such a move alone, where it
 /// retargets its own or a script's (lib-agent-2's party-rules reading).
 pub const FLAG_PLAYER: usize = 6;
+/// A move's flag 3, the move sub-action's "goal chosen again": `MoveToLocation` (0x006ADF70) and `PartyFollow::Update`
+/// (0x00761042) set it when they retarget a move under way in place (the new goal in vector 1), and `MoveUpdate` (0x007A9130)
+/// takes it as the order to search a path afresh (`bVar9`, 0x007A9240: stop the walker, free the path, `RequestPath`) and
+/// clears it right after the request (`SetFlag(3, 0)`, 0x007A9307). Whether the goal moved is not asked: a retarget to the
+/// spot it already has searches again.
+pub const FLAG_REGOAL: usize = 3;
 /// script.ldf's `EVENT_TYPE_PLAYER_COMMAND_ADDED` (0x5E): a player's order queued (`World::add_command`).
 pub const PLAYER_COMMAND_ADDED: i32 = 94;
 /// CommandMoveToLocation's flag 10, bDeactivateAtEnd (0x0066F080, lib-agent-2's reading): popped only
