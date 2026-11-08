@@ -189,6 +189,9 @@ def cmd_runs(C, a):
         nodes = s["nodes"]
         name = os.path.basename(d)
         roots = ", ".join("%s %s" % (r, (nodes.get(r) or {}).get("name") or "") for r in s.get("roots", [])[:4]).strip()
+        if s.get("sweep"):
+            sw = s["sweep"]
+            roots = "sweep of %d rows (state %s%s)" % (sw["size"], sw["state"], ", " + sw["subsystem"] if sw.get("subsystem") else "")
         if len(s.get("roots", [])) > 4:
             roots += " (+%d)" % (len(s["roots"]) - 4)
         scope = "stop %s; ledger gating %s" % (",".join(s["stop"]) if s.get("stop") else "none",
@@ -254,13 +257,223 @@ def plan_snapshot(C, rev):
     return C.snapshot(dest, commit, dl), commit, dl
 
 
+def sweep_set(C, snap, states, subsystems, from_file):
+    """The work set of a sweep, from the ledger (rows in the given states and subsystems) or a file's addresses, sorted."""
+    if from_file:
+        out = set()
+        with open(from_file, encoding="utf-8") as f:
+            for line in f:
+                m = ADDR.search(line)
+                if m:
+                    out.add(hexaddr(m.group(0)))
+        return sorted(out)
+    st = {s for s in states.split(",") if s}
+    sub = {s for s in subsystems.split(",") if s}
+    return sorted(k for k, r in C.ledger(snap).items() if r.get("state") in st and (not sub or r.get("subsystem") in sub))
+
+
+def scc_order(nodes, edges):
+    """The nodes callees-first by strongly connected component (Tarjan, iterative: a component is emitted after every
+    component it calls), the members of a component by address. Every walk takes nodes and successors in address order, so the
+    result is the same every time."""
+    index, low, on, stack, comps, counter = {}, {}, set(), [], [], [0]
+    for root in sorted(nodes):
+        if root in index:
+            continue
+        work = [(root, iter(sorted(edges[root])))]
+        index[root] = low[root] = counter[0]
+        counter[0] += 1
+        stack.append(root)
+        on.add(root)
+        while work:
+            node, it = work[-1]
+            advanced = False
+            for nxt in it:
+                if nxt not in index:
+                    index[nxt] = low[nxt] = counter[0]
+                    counter[0] += 1
+                    stack.append(nxt)
+                    on.add(nxt)
+                    work.append((nxt, iter(sorted(edges[nxt]))))
+                    advanced = True
+                    break
+                if nxt in on:
+                    low[node] = min(low[node], index[nxt])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+            if low[node] == index[node]:
+                comp = []
+                while True:
+                    w = stack.pop()
+                    on.discard(w)
+                    comp.append(w)
+                    if w == node:
+                        break
+                comps.append(sorted(comp))
+    order = [n for comp in comps for n in comp]
+    pos = {a: i for i, a in enumerate(order)}
+    return order, {a: [d for d in sorted(edges[a]) if pos[d] < pos[a]] for a in order}
+
+
+def topological(C, addrs, offline=False):
+    """(addresses callees first, {address: the callees in the set it waits for}, {address: caller count}), from the facts cache's
+    callee lists (Ghidra for what is not cached unless offline), ordered by scc_order: inside a cycle, by address."""
+    members = set(addrs)
+    edges, ncallers = {}, {}
+    for a in addrs:
+        f = C._cached("facts", a)
+        if f is None and not offline:
+            try:
+                f = C.exe().facts(a)
+            except Exception:
+                f = None
+        out = set()
+        for c in (f or {}).get("callees", []):
+            out.add(hexaddr(c["address"]))
+        for s in (f or {}).get("indirect", []):
+            for k in s.get("known") or []:
+                if k[0] == "function":
+                    out.add(hexaddr(k[1]))
+        edges[a] = sorted((out & members) - {a})
+        ncallers[a] = len((f or {}).get("callers", []))
+    order, deps = scc_order(members, edges)
+    return order, deps, ncallers
+
+
+def issue_named(C, rows, issues_json=None):
+    """The addresses among rows [(address, name)] that an open issue's title or body names, by address or by the full name."""
+    import subprocess
+    try:
+        if issues_json:
+            data = json.load(open(issues_json, encoding="utf-8"))
+        else:
+            p = subprocess.run(["gh", "issue", "list", "-R", "Whocares66-Dev/DAOParagonEngine", "--state", "open", "--limit", "500",
+                                "--json", "number,title,body"], capture_output=True, text=True, encoding="utf-8", timeout=120,
+                               env=dict(os.environ, GH_PROMPT_DISABLED="1"))
+            data = json.loads(p.stdout)
+    except Exception as e:
+        print("open issues not read (%s): no row is ranked by them" % e, file=sys.stderr)
+        return set()
+    text = "\n".join("%s\n%s" % (i.get("title"), i.get("body")) for i in data).lower()
+    mentioned = {hexaddr(m) for m in ADDR.findall(text)}
+    return {a for a, n in rows if a in mentioned or (n and len(n) > 12 and n.lower() in text)}
+
+
+def cited_by_address(hits, addr):
+    """Whether a snapshot line cites the function by its address (candidates()'s hits, which also hold name hits)."""
+    pat = re.compile(r"0x0*%x\b" % int(addr, 16), re.I)
+    return any(pat.search(h.split(": ", 1)[-1]) for h in hits)
+
+
+def caller_context(C, addr, facts, limit=10):
+    """For each caller with a stored exe reading: the branch it reaches this function from (its reached_when) and its note."""
+    out = []
+    for c in facts.get("callers", [])[:80]:
+        try:
+            ex = C.get_exe(hexaddr(c["address"]))
+        except ValueError:
+            continue
+        for e in ((ex or {}).get("exe") or {}).get("callees") or []:
+            if C.is_addr(e.get("address", "")) and hexaddr(e["address"]) == addr:
+                out.append({"caller": c["address"], "name": c["name"], "reached_when": e["reached_when"], "note": e["note"]})
+    return out[:limit]
+
+
+FN = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:(?:const|async|unsafe|extern \"[^\"]*\")[ \t]+)*fn[ \t]+(\w+)")
+EXE_ADDR = re.compile(r"0x00[0-9A-Fa-f]{6}\b")
+
+
+def rust_fns(text):
+    """(name, line, body+doc text) of each fn item with a body, test functions left out. The text is the function's doc comment
+    and its body, to the matching brace."""
+    lines = text.splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        m = FN.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        j = i - 1
+        doc, test = [], False
+        while j >= 0 and (lines[j].lstrip().startswith(("///", "#[", "//"))):
+            s = lines[j].lstrip()
+            doc.append(s)
+            test = test or s.startswith(("#[test]", "#[cfg(test)]", "#[tokio::test]"))
+            j -= 1
+        depth, started, k, body = 0, False, i, []
+        while k < len(lines):
+            body.append(lines[k])
+            code = re.sub(r'"(?:[^"\\]|\\.)*"|//.*', "", lines[k])
+            for ch in code:
+                if ch == "{":
+                    depth += 1
+                    started = True
+                elif ch == "}":
+                    depth -= 1
+            if (started and depth <= 0) or (not started and code.rstrip().endswith(";")):
+                break
+            k += 1
+        if started and not test:
+            out.append((m.group(1), i + 1, "\n".join(doc + body)))
+        i = k + 1 if started else i + 1
+    return out
+
+
+def cmd_uncited(C, a):
+    """Every fn item in the modules with no exe address (0x00XXXXXX) in its body, its doc comment or its file's module doc, by
+    module: the possible inventions."""
+    tree = getattr(a, "tree", None) or C.REPO
+    mods = [m.strip() for m in a.modules.split(",") if m.strip()]
+    files = []
+    for m in mods:
+        p = os.path.join(tree, m.replace("/", os.sep))
+        if os.path.isdir(p):
+            for root, dirs, fs in os.walk(p):
+                dirs[:] = sorted(d for d in dirs if d not in ("target", "tests"))
+                files += [os.path.join(root, f) for f in sorted(fs) if f.endswith(".rs")]
+        if os.path.isfile(p + ".rs"):
+            files.append(p + ".rs")
+        elif os.path.isfile(p):
+            files.append(p)
+    out, total, uncited = [], 0, 0
+    for path in sorted(set(files)):
+        text = open(path, encoding="utf-8", errors="replace").read()
+        module_doc = "\n".join(l for l in text.splitlines() if l.lstrip().startswith("//!"))
+        has_module = bool(EXE_ADDR.search(module_doc))
+        fns = rust_fns(text)
+        total += len(fns)
+        bad = [(n, ln) for n, ln, body in fns if not has_module and not EXE_ADDR.search(body)]
+        uncited += len(bad)
+        if bad:
+            out.append("- %s (%d of %d functions): %s" % (os.path.relpath(path, tree).replace(os.sep, "/"), len(bad), len(fns),
+                                                         ", ".join("%s:%d" % b for b in bad)))
+    text = ["## Possible inventions: functions citing no exe address (%d of %d in %s)" % (uncited, total, ", ".join(mods)), "",
+            "A function whose body, doc comment and file's module doc hold no 0x00XXXXXX address. A helper may be fine; a rule is "
+            "not. By module:", ""] + out
+    body = "\n".join(text) + "\n"
+    if getattr(a, "run", None):
+        with open(os.path.join(a.run, "uncited.md"), "w", encoding="utf-8") as f:
+            f.write(body)
+        print(os.path.join(a.run, "uncited.md"), uncited, "of", total)
+    else:
+        print(body)
+
+
 def cmd_plan(C, a):
+    sweep = a.sweep
+    if a.stop is None:
+        a.stop = "" if sweep else C.DEFAULT_STOP
+    if not sweep and not a.roots:
+        sys.exit("plan: give roots, or --sweep")
     snap, commit, dl = plan_snapshot(C, a.paragon)
     led = C.ledger(snap)
     priors = load_priors(os.path.join(os.path.dirname(os.path.dirname(C.ADDRLIB)), "data", "addresses.csv"))
     stop = [s for s in a.stop.split(",") if s]
     state = {"snapshot": snap, "skip_decided": not a.audit_decided, "stop": stop}
-    roots = [hexaddr(r) for r in a.roots]
+    roots = sweep_set(C, snap, a.state, a.subsystem, a.from_file) if sweep else [hexaddr(r) for r in a.roots]
     nodes, order = {}, collections.deque()
     unfetched = []
 
@@ -291,7 +504,10 @@ def cmd_plan(C, a):
             order.append(addr)
 
     for r in roots:
-        enqueue(r, None, 0, forced=True)
+        if sweep:  # the stop list and the name rules apply to a sweep's members as to a tree's callees
+            enqueue(r, (led.get(r) or {}).get("name"), 1)
+        else:
+            enqueue(r, None, 0, forced=True)
     while order:
         addr = order.popleft()
         n = nodes[addr]
@@ -306,10 +522,10 @@ def cmd_plan(C, a):
         if sc:
             n["class"] = "scoped: " + sc[1]
             continue
-        for c in f["callees"]:
+        for c in () if sweep else f["callees"]:
             if C.disposition(c) == "audit":
                 enqueue(c["address"], c.get("name"), n["depth"] + 1)
-        for s in f["indirect"]:
+        for s in () if sweep else f["indirect"]:
             known = s.get("known") or []
             if known and all(k[0] in ("function", "external") for k in known):
                 for k in known:
@@ -320,7 +536,7 @@ def cmd_plan(C, a):
         ex = C.get_exe(addr)
         n["exe"] = ex["readings"] if ex else 0
         n["cmp"] = bool(ex) and C.get_cmp(addr, snap, hits) is not None
-        if n["ledger"] == "read":
+        if n["ledger"] == "read" and not C.extras.cited_by_address(hits, addr):
             n["class"] = "free: ledger read (missing)" if ex else "read for spec (one reading)"
         elif ex and n["cmp"]:
             n["class"] = "free: stored reading and comparison"
@@ -343,8 +559,10 @@ def cmd_plan(C, a):
         elif n["class"] and n["class"].startswith("recheck"):
             est += m_re
     to_read = classes["read"] + classes["read for spec (one reading)"]
+    what = "the sweep of %d ledger rows (state %s%s)" % (len(roots), a.state, ", subsystems " + a.subsystem if a.subsystem else "") \
+        if sweep else ", ".join(roots)
     out = ["Dry run from %s at Paragon %s, DAOLib %s; stop list %s; ledger gating %s; no agent called." % (
-        ", ".join(roots), commit[:10], (dl or "none")[:10], ",".join(stop) or "none", "yes" if state["skip_decided"] else "no"), "",
+        what, commit[:10], (dl or "none")[:10], ",".join(stop) or "none", "yes" if state["skip_decided"] else "no"), "",
         "Reachable nodes: %d (%d to read, %d rechecks, %d unfetched: Ghidra or the facts cache had none)." % (
             len(nodes), to_read, sum(v for k, v in classes.items() if k and k.startswith("recheck")), len(unfetched)), "",
         "By class:"] + ["  %5d  %s" % (v, k) for k, v in sorted(classes.items(), key=lambda x: -x[1])]
@@ -373,16 +591,18 @@ def cmd_plan(C, a):
         s["dry_run"] = {"to_read": to_read, "estimate": round(est, 2), "nodes": len(nodes), "at": time.strftime("%Y-%m-%d")}
         C.save(a.record, s)
     if a.write:
-        write_plan(a.write, C, roots, nodes, classes, to_read, est, stop, state, commit)
+        write_plan(a.write, C, roots, nodes, classes, to_read, est, stop, state, commit, sweep)
 
 
 def load_run(run):
     return load_state(run)
 
 
-def write_plan(path, C, roots, nodes, classes, to_read, est, stop, state, commit):
+def write_plan(path, C, roots, nodes, classes, to_read, est, stop, state, commit, sweep=False):
     cap = max(5, int(est * 1.25 / 5 + 1) * 5)
-    names = "\n".join("- %s %s: play rank <fill in: what a player meets, 1 = most>" % (r, nodes[r].get("name") or "") for r in roots)
+    names = ("- a sweep of %d ledger rows (callees first, no descent): play rank <fill in: what a player meets, 1 = most>" % len(roots)
+             if sweep else "\n".join("- %s %s: play rank <fill in: what a player meets, 1 = most>" % (r, nodes[r].get("name") or "")
+                                      for r in roots))
     text = """# Run plan: <run name>
 
 Fill in every `<...>` before the run starts; the run is not started on an unfilled plan.

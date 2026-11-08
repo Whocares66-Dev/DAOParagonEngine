@@ -409,6 +409,7 @@ def build_prompt(addr, facts, info, retry_text):
     if info.get("context"):
         context = ("\nThe functions your earlier reading inferred about have now been audited; their audits are here. "
                    "Replace each inference with what they show:\n" + json.dumps(info["context"], indent=1)[:40000] + "\n")
+    context += info.get("sweep_context") or ""
     system = SYSTEM.format(snap=info["snap"], daolib=DAOLIB_DEV, addrlib=ADDRLIB)
     return system, PROMPT.format(
         readings=info["readings"], addr=addr, name=facts["name"], instructions=facts["instructions"],
@@ -902,6 +903,28 @@ def reading(addr, facts, info, opts, start_text=""):
             "retried_with_answer": attempt > 0}
 
 
+def sweep_context(state, addr, facts):
+    """What a sweep's reading is given beyond the function: the settled readings of its callees in the set, the branch each
+    stored caller reaches it from, and for each callee outside the set the #351 sentence (its decompile is in the prompt's
+    audited callees)."""
+    nodes, text = state["nodes"], ""
+    node = nodes[addr]
+    audits = {d: digest(nodes[d]) for d in node.get("deps", ()) if nodes[d]["status"] == "done"}
+    if audits:
+        text += ("\nThe callees in this sweep have been read already; their settled readings are here, for reference (the exe "
+                 "is still the authority):\n" + json.dumps(audits, indent=1)[:30000] + "\n")
+    callers = extras.caller_context(sys.modules[__name__], addr, facts)
+    if callers:
+        text += ("\nCallers already read, and where each calls this function from (what is above it: order and timing):\n"
+                 + json.dumps(callers, indent=1)[:10000] + "\n")
+    outside = [{"callee": c["address"], "name": c["name"], "systematic_reading": priors()[c["address"]]["behaviour"]}
+               for c in facts["callees"] if disposition(c) != "library" and c["address"] not in nodes and c["address"] in priors()]
+    if outside:
+        text += ("\nCallees outside this sweep, with the systematic reading's (#351) sentence for each (a claim; their decompiles are "
+                 "in the audited callees above):\n" + json.dumps(outside, indent=1)[:10000] + "\n")
+    return text
+
+
 def work(run, addr, opts):
     """One node, under the address's lock when a reading may be paid for: a run about to read what another live run is
     reading waits for it, then takes the stored result (extras.acquire)."""
@@ -939,6 +962,12 @@ def work_locked(run, addr, opts):
         return finish_scoped(run, addr, facts, sc)
     row = ledger(snap).get(addr)
     ledger_read = (row or {}).get("state") == "read"
+    if ledger_read and extras.cited_by_address(candidates(snap, addr, facts["name"]), addr):
+        ledger_read = False  # Paragon cites it: the row is wrong, so the function is audited and the report says so
+        with LOCK:
+            st = load(run)
+            st["nodes"][addr]["ledger_row_wrong"] = "ledger says read, not ported; Paragon cites the address"
+            save(run, st)
     if ledger_read:  # read, not ported: the ledger's verdict is missing; only the future port's spec needs a reading
         mode, n = 1, 1
     ex = None if node.get("context") else get_exe(addr)
@@ -973,8 +1002,9 @@ def work_locked(run, addr, opts):
                       unresolved=ex["unresolved"], cost=r["cost"], attempts=[r["attempts"]], facts=facts, double_read=why,
                       recheck=True, exe_stale=r["exe_stale"], error=None)
     cls = facts["name"].rsplit("::", 1)[0] if "::" in facts["name"] else None
-    info = {"snap": snap, "readings": n, "ledger": row, "prior": priors().get(addr), "via": node.get("via", []),
+    info = {"snap": snap, "readings": n, "ledger": row, "via": node.get("via", []),
             "candidates": candidates(snap, addr, facts["name"]), "context": node.get("context"),
+            "sweep_context": sweep_context(state, addr, facts) if state.get("sweep") else "", "prior": priors().get(addr),
             "vtables": exe().vtables([cls]).get(cls) if cls and needed_sites(facts) else None,
             "model": opts["big_model"] if facts["instructions"] > opts["opus_over"] else opts["model"]}
     drafts = node.get("drafts") or [None] * n
@@ -1286,9 +1316,13 @@ def cmd_run(a):
                 promote(state)
                 nodes = state["nodes"]
                 awaited = {w for v in nodes.values() if v["status"] == "pending" for w in v["waits_on"]}
-                queued = sorted((k for k, v in nodes.items() if v["status"] == "queued" and k not in running),
+                sweep = state.get("sweep")  # a sweep reads callees first: a function waits for the callees in the set
+                queued = sorted((k for k, v in nodes.items() if v["status"] == "queued" and k not in running
+                                 and (not sweep or all(nodes[d]["status"] in TERMINAL for d in v.get("deps", ())))),
                                 key=lambda k: (k not in awaited, nodes[k].get("reasks", 0) == 0,
-                               rules.rank(nodes[k].get("subsystem")), nodes[k]["depth"], k))
+                               rules.rank(nodes[k].get("subsystem")),
+                               (not nodes[k].get("issue"), -nodes[k].get("callers", 0), nodes[k].get("order", 0)) if sweep
+                               else (0, nodes[k]["depth"], 0), k))
                 if not queued and not running and any(v["status"] == "pending" for v in nodes.values()) \
                         and (a.limit is None or started < a.limit):
                     break_cycle(state)
@@ -1402,6 +1436,38 @@ def cmd_new(a):
         state["nodes"][r] = {"status": "queued", "depth": 0, "via": [], "attempts": []}
     save(a.run, state)
     print("new run", a.run, "at", commit[:10], "DAOLib", (dl or "none")[:10], "roots", state["roots"], a.purpose, readings, "readings")
+
+
+def cmd_sweep(a):
+    """A run over a list, not a root's tree: the ledger's rows (or a file's addresses), callees first, no descent."""
+    os.makedirs(a.run, exist_ok=True)
+    commit, dl = resolve_commit(a.paragon), daolib_head()
+    snap = snapshot(a.run, commit, dl)
+    me = sys.modules[__name__]
+    addrs = extras.sweep_set(me, snap, a.state, a.subsystem, a.from_file)
+    led = ledger(snap)
+    order, deps, ncallers = extras.topological(me, addrs, offline=a.offline)
+    issues = extras.issue_named(me, [(k, (led.get(k) or {}).get("name")) for k in addrs], a.issues_json)
+    stop = [s for s in a.stop.split(",") if s]
+    readings = {"port": 2, "triage": 1}[a.purpose] if a.readings is None else (a.readings if a.readings == "auto" else int(a.readings))
+    state = {"commit": commit, "daolib_commit": dl, "snapshot": snap, "purpose": a.purpose, "readings": readings,
+             "skip_decided": False, "critical": [], "stop": stop, "roots": [], "no_expand": True,
+             "sweep": {"state": a.state, "subsystem": a.subsystem, "from_file": a.from_file, "size": len(addrs)}, "nodes": {}}
+    for i, addr in enumerate(order):
+        row = led.get(addr) or {}
+        node = {"status": "queued", "depth": 0, "via": [], "attempts": [], "subsystem": row.get("subsystem"), "order": i,
+                "deps": deps[addr], "name": row.get("name"), "issue": addr in issues, "callers": ncallers.get(addr, 0)}
+        pre = ("stopped", "stop-list", "subsystem %s is on the stop list" % row.get("subsystem")) if row.get("subsystem") in stop \
+            else name_prescope(row.get("name"))
+        if pre:
+            node.update(status=pre[0], scope_rule=pre[1], scope_note=pre[2])
+        state["nodes"][addr] = node
+    save(a.run, state)
+    if a.uncited_modules:  # the complement, once per sweep: functions citing no exe address
+        extras.cmd_uncited(me, argparse.Namespace(modules=a.uncited_modules, run=a.run, tree=snap))
+    print("new sweep", a.run, "at", commit[:10], "DAOLib", (dl or "none")[:10], "%d functions (%d named in open issues)" % (
+        len(addrs), len(issues)), a.purpose, readings, "readings; size it first with `plan --sweep` (same filters), then run "
+        "with --budget")
 
 
 def cmd_rerun(a):
@@ -1621,6 +1687,8 @@ def cmd_report(a):
     out += sect("The #351 prior contradicted (a name or behaviour correction for the address library)", [
         "- %s %s: %s (prior: %s)" % (k, v.get("name"), v["answer"]["prior"]["where"], (priors().get(k) or {}).get("behaviour", "")[:160])
         for k, v in done if (v["answer"].get("prior") or {}).get("verdict") == "disagree"])
+    out += sect("Ledger rows wrong (read, not ported; Paragon cites the address)", [
+        "- %s %s: %s" % (k, v.get("name"), v["ledger_row_wrong"]) for k, v in sorted(nodes.items()) if v.get("ledger_row_wrong")])
     out += sect("Hand-offs to DAOLib (lib-agent)", ["- %s %s: %s" % (k, v.get("name"), v["answer"]["daolib_handoff"]["core"] or
                                                                     "core lacks it: " + v["answer"]["daolib_handoff"]["lacks"])
                                                     for k, v in done if v["answer"]["verdict"] == "daolib"])
@@ -1661,6 +1729,9 @@ def cmd_report(a):
                                                                 for k, v in sorted(nodes.items()) if v.get("person_only")])
     out += sect("Settled by rule (verdicts, operators, immediates, fields found in a callee or on a path, interpretations)", [
         "- %s %s [%s] %s" % (k, v.get("name"), r, t) for k, v in sorted(nodes.items()) for r, t in v.get("settled") or []])
+    unc = os.path.join(a.run, "uncited.md")
+    if os.path.isfile(unc):
+        out += ["", open(unc, encoding="utf-8").read()]
     out += ["", "Effects are prose: two readings that agree on a branch's site and operator but mean different effects pass "
             "the mechanical check. The operand interpretations of branches whose literals match are read, not compared."]
     path = os.path.join(a.run, "report.md")
@@ -2223,6 +2294,12 @@ def cmd_diffaudit(a):
     print(path, "both %d, audit only %d, run only %d" % (len(both), len(audit_only), len(run_only)))
 
 
+def sweep_args(p):
+    p.add_argument("--state", default="ported", help="the ledger states in the work set, comma-separated (default ported)")
+    p.add_argument("--subsystem", default="", help="the ledger subsystems in the work set, comma-separated (default all)")
+    p.add_argument("--from-file", help="a list of addresses (the first address of each line) instead of the ledger's rows")
+
+
 def run_args(r):
     r.add_argument("--workers", type=int, default=3)
     r.add_argument("--model", default="sonnet")
@@ -2269,9 +2346,26 @@ def main():
     da = sp.add_parser("diffaudit")
     da.add_argument("run")
     da.add_argument("audit", help="a hand audit's markdown: its difference tables cite exe addresses (0x00XXXXXX)")
+    sw = sp.add_parser("sweep")
+    sw.add_argument("run")
+    sweep_args(sw)
+    sw.add_argument("--stop", default="", help="subsystems left out (a sweep names its subsystems with --subsystem; default none)")
+    sw.add_argument("--paragon", default="origin/master")
+    sw.add_argument("--purpose", choices=("port", "triage"), default="port")
+    sw.add_argument("--readings", choices=("1", "2", "auto"))
+    sw.add_argument("--offline", action="store_true", help="the facts cache only for the callee order (a function not cached has no callees)")
+    sw.add_argument("--issues-json", help="open issues as `gh issue list --json number,title,body` gives them (else gh is called)")
+    sw.add_argument("--uncited-modules", default="crates/core/src,crates/paragon/src/scripting",
+                    help="modules whose functions citing no exe address are listed in the report (empty: not)")
+    un = sp.add_parser("uncited")
+    un.add_argument("--modules", default="crates/core/src,crates/paragon/src/scripting", help="comma-separated paths under the tree")
+    un.add_argument("--run", help="write <run>/uncited.md, which the run's report includes")
+    un.add_argument("--tree", help="the tree to scan (default: this repository)")
     pl = sp.add_parser("plan")
-    pl.add_argument("roots", nargs="+")
-    pl.add_argument("--stop", default=DEFAULT_STOP)
+    pl.add_argument("roots", nargs="*")
+    sweep_args(pl)
+    pl.add_argument("--sweep", action="store_true", help="size a sweep (the ledger's list, no descent) instead of a root's tree")
+    pl.add_argument("--stop", default=None, help="subsystems not descended into (default: the tree's list; none for a sweep)")
     pl.add_argument("--paragon", default="origin/master")
     pl.add_argument("--audit-decided", action="store_true")
     pl.add_argument("--offline", action="store_true", help="the facts cache only: a function not cached is counted unfetched")
@@ -2308,7 +2402,7 @@ def main():
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
      "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate,
      "plan": lambda a: extras.cmd_plan(sys.modules[__name__], a), "readings-stats": lambda a: extras.cmd_readings_stats(sys.modules[__name__], a),
-     "runs": lambda a: extras.cmd_runs(sys.modules[__name__], a)}[a.cmd](a)
+     "sweep": cmd_sweep, "uncited": lambda a: extras.cmd_uncited(sys.modules[__name__], a), "runs": lambda a: extras.cmd_runs(sys.modules[__name__], a)}[a.cmd](a)
 
 
 if __name__ == "__main__":
