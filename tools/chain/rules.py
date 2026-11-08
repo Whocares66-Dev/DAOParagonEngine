@@ -189,6 +189,57 @@ def difference_site(dis, addr):
     return False
 
 
+# The 32-bit registers and the narrower names that write part of them.
+REGISTER_FAMILY = {r: {r, r[1:], r[1] + "l", r[1] + "h"} if r[1] in "abcd" else {r, r[1:]}
+                   for r in ("eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp")}
+# Instructions that write a register they do not name as their first operand.
+IMPLICIT_WRITERS = {"CDQ", "CWD", "MUL", "IMUL", "DIV", "IDIV", "CPUID", "RDTSC", "XCHG", "XADD", "CMPXCHG", "LODSB",
+                    "LODSW", "LODSD", "MOVSB", "MOVSW", "MOVSD", "STOSB", "STOSW", "STOSD", "SCASB", "SCASW", "SCASD",
+                    "CMPSB", "CMPSW", "CMPSD", "POPAD", "LEAVE", "ENTER"}
+
+
+def zero_compared(dis, addr):
+    """The zero a CMP feeding the jump at addr compares with, or None: the operand that is an immediate 0, or a
+    register whose last write in the 10 instructions before the CMP zeroes it (XOR r,r / SUB r,r / MOV r,0), nothing
+    between being a call, a return, a jump, an implicit register writer or another write to any part of it. Returns
+    the register's name (lower case) or "0". Such a CMP is a test against zero: what a reader names '!=' or '==' over
+    the other operand alone is 'nonzero' or 'zero'."""
+    idx = {a: i for i, (a, _) in enumerate(dis)}
+    i = idx.get(addr)
+    if i is None or not split_ins(dis[i][1])[0].startswith("J"):
+        return None
+    for j in range(i - 1, max(-1, i - 11), -1):
+        mn, ops = split_ins(dis[j][1])
+        mn = mn.split(".")[0]
+        if mn in ("CALL", "RET", "JMP"):
+            return None
+        if mn not in DIFF_SETTERS and mn != "TEST":
+            continue
+        if mn != "CMP" or len(ops) != 2:
+            return None
+        for op in ops:
+            if imm_of(op) == 0:
+                return "0"
+        for op in ops:
+            reg = op.lower()
+            fam = REGISTER_FAMILY.get(reg)
+            if fam is None:
+                continue
+            for k in range(j - 1, max(-1, j - 11), -1):
+                m2, o2 = split_ins(dis[k][1])
+                m2 = m2.split(".")[0]
+                if m2 in ("CALL", "RET", "JMP") or m2 in IMPLICIT_WRITERS or m2.startswith("J"):
+                    break
+                if not o2 or o2[0].lower() not in fam:
+                    continue
+                if o2[0].lower() == reg and ((m2 in ("XOR", "SUB") and len(o2) == 2 and o2[1].lower() == reg)
+                                             or (m2 == "MOV" and len(o2) == 2 and imm_of(o2[1]) == 0)):
+                    return reg
+                break
+        return None
+    return None
+
+
 def branch_info(dis, addr):
     """What the instruction states about the jump at addr: the operators it can be read as when taken, those of its
     inverse, and the nonzero immediates of the CMP or TEST that sets its flags. None when the instruction cannot be
@@ -553,6 +604,20 @@ def compare(a, b, facts, source=None, values=None):
         if x is None or y is None:
             dis.append(("branch %s: cite the site" % k, canon_summary(x), canon_summary(y)))
             continue
+        zero = zero_compared(dl, int(k, 16)) if x["operator"] != "switch" else None
+        if zero:
+            # A CMP against zero (an immediate 0, or a register zeroed just before): a reader's '!=' or '==' is over the
+            # other operand and zero, whether or not it names the zero; the zeroed register is the zero, not an operand.
+            for r in (x, y):
+                if r["operator"].strip() in ("!=", "=="):
+                    kept = [o for o in r["operands"] if canon_op(o) != zero]
+                    if "const:0" not in {canon_op(o) for o in kept}:
+                        kept.append("const:0")
+                    if kept != list(r["operands"]):
+                        notes.append(("operator", "%s: '%s' over %s is a test against zero: the CMP's other side is %s"
+                                      % (k, r["operator"].strip(), "/".join(r["operands"]), "0" if zero == "0" else
+                                         "%s, zeroed just before" % zero)))
+                        r["operands"] = kept
         ca, cb = canon_branch(x), canon_branch(y)
         info = branch_info(dl, int(k, 16)) if x["operator"] != "switch" else None
         for r in (x, y):
