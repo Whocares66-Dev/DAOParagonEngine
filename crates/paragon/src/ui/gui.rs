@@ -5100,7 +5100,8 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
             let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
             paragon_core::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
-            // Then the handler's usable step (0x006A74B0 calls 0x0071D4A0).
+            // Then the handler's rebuild (0x006A74B0 calls 0x00719AB0) and usable step (0x0071D4A0).
+            paragon_core::rebuild_quickbar(&mut world.0, creature);
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::update_quickbar_usable(f, creature);
             });

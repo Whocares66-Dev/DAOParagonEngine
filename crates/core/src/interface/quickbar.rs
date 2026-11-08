@@ -5,14 +5,14 @@ use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
 use crate::world::ObjectType;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Functions of systems Paragon does not have, by number and argument count: their arguments
 /// taken, nothing done, nothing returned.
 /// A creature's quickbars as its stats' party data keeps them (DAOLib dev/script_commands/inventory.md, SetQuickslot 748 to
 /// LockQuickslotBar 329): five bars of 50 slots, each an ability and the item it is used from (OBJECT_INVALID for none),
 /// the current bar (+0x1B0) and the lock (the party data's own attribute).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Quickbar {
     /// (bar, slot) to the slot's one record.
     pub slots: HashMap<(i32, i32), QuickSlot>,
@@ -24,6 +24,28 @@ pub struct Quickbar {
     /// instance `FindInstance` gives for slot n's ability and tag (`RebuildMovieQuickSlots` 0x0062E680). An instance no
     /// publish has reached is the constructor's (0x0075A230): `IsError` 0, `Error` -1, as [`Self::error`] answers.
     pub errors: HashMap<(i32, String), i32>,
+    /// The party data's dirty byte (+0x2C): set by the constructor (0x0062E4D0), a load (`LoadQuickbars` 0x0062C554),
+    /// `SetQuickslotBar` (0x00719B07) and `SetQuickslot` (0x0071F47C); [`rebuild_quickbar`] clears it.
+    pub dirty: bool,
+    /// The item abilities' instances `RebuildMovieQuickSlots` (0x0062E680) made by `CreateAbilityInstance` (0x0062D960,
+    /// its only caller), by (ability, item tag): the only item instances there are, so the only ones
+    /// `SetInstanceError` (0x0062AFD0) finds. A creature's own abilities (an empty tag) have theirs from its ability list,
+    /// which `FindInstance` finds whatever the bars did.
+    pub instances: HashSet<(i32, String)>,
+}
+
+impl Default for Quickbar {
+    /// The party data's constructor (0x0062E4D0): dirty, so the first rebuild runs.
+    fn default() -> Self {
+        Self {
+            slots: HashMap::new(),
+            current: 0,
+            locked: false,
+            errors: HashMap::new(),
+            dirty: true,
+            instances: HashSet::new(),
+        }
+    }
 }
 
 impl Quickbar {
@@ -39,6 +61,12 @@ impl Quickbar {
     /// The `Error` the instance of `ability` used from the item of `tag` shows: the last published, else -1 (none).
     pub fn error(&self, ability: i32, tag: &str) -> i32 {
         self.errors.get(&(ability, tag.to_owned())).copied().unwrap_or(-1)
+    }
+
+    /// Whether `SetInstanceError` finds the (ability, tag) instance: a creature's own ability always (the list it keeps),
+    /// an item's only once a rebuild made it.
+    fn has_instance(&self, ability: i32, tag: &str) -> bool {
+        tag.is_empty() || self.instances.contains(&(ability, tag.to_owned()))
     }
 
     /// The current bar's slots in the bar's order (a `std::map` by slot number, walked from its first by the refresh
@@ -118,6 +146,27 @@ pub fn quickslot_usable(
         .map_err(|r| r.reason)
 }
 
+/// `AbilityChains::RebuildMovieQuickSlots` (0x0062E680, through `CCCreatureStats::RebuildQuickbar` 0x00719AB0, which
+/// `SetSelectedChar` 0x0060C830, the SetQuickslot message's handler 0x006A74B0 and the creature's per-frame
+/// `RefreshIsInParty` 0x006BD4D0 call): only while the party data is dirty (0x0062E688), which it clears (0x0062E7B0), each
+/// slot of the current bar with an ability finds its (ability, tag) instance (`FindInstance`) and, where there is none and the
+/// slot's resref (+0x20, the template of its item) is not empty (`CResRef::IsNotEmpty` 0x0062E750), makes it
+/// (`CreateAbilityInstance`). So an item slot without a template never gets an instance, and the reasons published for it
+/// (`PublishQuickslotReasons`) reach nothing.
+pub fn rebuild_quickbar(world: &mut crate::world::World, o: u32) {
+    let Some(bar) = world.interface.quickbars.get_mut(&o).filter(|b| b.dirty) else {
+        return;
+    };
+    for key in bar.current_slots() {
+        let s = &bar.slots[&key];
+        if s.ability != 0 && !s.tag.is_empty() && !s.template.is_empty() {
+            let instance = (s.ability, s.tag.clone());
+            bar.instances.insert(instance);
+        }
+    }
+    bar.dirty = false;
+}
+
 /// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0), one step of the quickbar's usable marks, called by the party's
 /// per-frame GUI pass for each member ([`update_quickbars`]) and by an equip, an unequip, a drop, a quickslot set and a
 /// weapon-set switch (`CCCreature::Equip` 0x006BC7F0, `Unequip` 0x006B7690, the messages' handlers 0x006A72E0, 0x006A74B0,
@@ -166,6 +215,8 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
     };
     for o in members {
         if f.world.get(o).is_some() {
+            // The creature's own update runs the rebuild each frame (`RefreshIsInParty` 0x006BD4D0, 0x006BD6BE).
+            rebuild_quickbar(f.world, o);
             update_quickbar_usable(f, o);
         }
     }
@@ -225,7 +276,10 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
     for key in bar.current_slots() {
         let s = &bar.slots[&key];
         let (instance, reason) = ((s.ability, s.tag.clone()), s.reason);
-        bar.errors.insert(instance, reason);
+        // `SetInstanceError` sets nothing where `FindInstance` finds no instance (0x0062AFD8).
+        if bar.has_instance(instance.0, &instance.1) {
+            bar.errors.insert(instance, reason);
+        }
     }
 }
 
@@ -311,6 +365,8 @@ pub fn set_quickslot(
         slot
     };
     bar.slots.insert((current, slot), record);
+    // 0x0071F47C: the bar is to be rebuilt.
+    bar.dirty = true;
 }
 
 /// A creature's quickbars, where it has them (`has_party_data`).
@@ -377,6 +433,8 @@ impl Functions<'_> {
                     && n < QUICKBARS
                 {
                     b.current = n;
+                    // 0x00719B07.
+                    b.dirty = true;
                 }
             }
             _ => {

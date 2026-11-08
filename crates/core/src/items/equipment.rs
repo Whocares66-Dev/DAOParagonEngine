@@ -147,7 +147,8 @@ impl Functions<'_> {
     /// table (0x006A088D), that table's `DefaultAmmoVariation` at the launcher's variation row, 1 where the cell is not
     /// there (0x006A08A3): the quiver its back shows. Last it is equipped in the set's RANGEDAMMO through `CCCreature::Equip`
     /// with the global flags as they are (0x006A08D3, no 0x100), so the equipment's `CanEquipItemInSlot` is asked and
-    /// ammunition the creature may not use is not equipped; such an item is destroyed here, where the exe leaves it unheld.
+    /// ammunition the creature may not use is not equipped. The exe ignores `Equip`'s answer (0x006A08D3 is followed by the
+    /// end, 0x006A08EC): the item made is left unheld, held by no one and in no area, neither destroyed nor put anywhere.
     fn make_ammunition(&mut self, base_item: i32, launcher: u32, creature: u32, set: i32) {
         if self.world.inventory_flags & NO_AMMO != 0 {
             return;
@@ -188,9 +189,7 @@ impl Functions<'_> {
                 i.variation = v;
             }
         }
-        if !self.equip(creature, id, SLOT_RANGEDAMMO, set) {
-            self.remove_and_destroy(id);
-        }
+        self.equip(creature, id, SLOT_RANGEDAMMO, set);
     }
 
     /// Whether an item is the engine's made ammunition.

@@ -189,8 +189,8 @@ pub use interface::explore_actions::{
 };
 pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
 pub use interface::quickbar::{
-    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, set_quickslot, update_quickbar_usable,
-    update_quickbars,
+    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, rebuild_quickbar, set_quickslot,
+    update_quickbar_usable, update_quickbars,
 };
 pub use interface::sound::SoundRequest;
 pub use interface::target_cycle::{Candidate, TARGET_RADIUS, TargetRule, step_sorted_target, targeting_start};

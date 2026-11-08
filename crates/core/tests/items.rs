@@ -450,6 +450,27 @@ fn unequip_0x006b7690_moves_an_item_not_worn_into_the_backpack() {
     assert!(r.w.backpack(c).contains(&loose));
 }
 
+/// The slot `SendEvent(0x42E, slot)` carries (0x006B788D) is the item's location key's (0x006B7710): a worn item's own, and
+/// for an item in a backpack or a chest 0xFF, which `ListItemLocation::FindItemLocation` (0x007CAA00) writes beside the
+/// item's index in the list (key +0, 0x007CAA3E) and its `StackingGroupID` (key +4, item +0x600). Neither of those is an
+/// owner, so what the item's holder or group is does not change the slot: a step waiting for slot 255 hears an item taken
+/// from a chest, whatever its group, and one waiting for the main hand does not.
+#[test]
+fn unequip_0x006b7690_sends_slot_0xff_for_an_item_in_a_list_location() {
+    for (waits, heard) in [(255u64, true), (0, false)] {
+        let mut r = Rig::new();
+        let hero = r.training(1070, Some(waits));
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+        let sword = r.item(SWORD);
+        let data = r.w.get_mut(sword).unwrap().item.as_mut().unwrap();
+        data.owner = chest;
+        data.props.stacking_group = 3.0;
+        r.w.get_mut(chest).unwrap().inventory.push(sword);
+        assert!(r.unequip(hero, sword));
+        assert_eq!(r.module_int("kind").is_some(), heard, "step waiting for slot {waits}");
+    }
+}
+
 /// After a move done, real ammunition (0x006B77A7) with a launcher in the set's main hand (0x006B77E1) whose `Ammo` is not 0
 /// (0x006B7813) has ammunition made in its place: taking real arrows off a bow leaves made arrows; with a sword in the main
 /// hand, or none, nothing is made. Made ammunition unequipped is destroyed (0x006B773D).
@@ -550,6 +571,14 @@ fn make_ammunition_0x006a0750_loads_the_default_resource_and_asks_the_slot() {
         None,
         "the creature cannot use damaged arrows: none equipped"
     );
+    // MakeAmmunition ignores Equip's answer (0x006A08D3, then the end at 0x006A08EC): the arrows made are left unheld, not
+    // destroyed, held by no one and in no slot or pack.
+    let left =
+        r.w.by_tag("gen_im_arrow", 0)
+            .expect("the arrows made are not destroyed");
+    assert!(!r.w.backpack(c).contains(&left));
+    assert!(r.w.get(c).unwrap().equipped.values().all(|&i| i != left));
+    assert_eq!(r.w.get(left).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
 }
 
 /// `DestroyMadeAmmo` (0x006A5CD0) does nothing under the global flag 0x200 (0x006A5D0E), the flag a weapon-set switch holds:
@@ -649,9 +678,12 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     for n in 0..3 {
         let mut slot = QuickSlot::ability(POTION_ABILITY);
         slot.tag = format!("potion{n}");
+        slot.template = format!("potion{n}_resref");
         bar.slots.insert((0, n), slot);
     }
     r.w.interface.quickbars.insert(hero, bar);
+    // The bar is rebuilt each frame by the creature's update (`RefreshIsInParty` 0x006BD4D0): its item instances exist.
+    paragon_core::rebuild_quickbar(&mut r.w, hero);
     let errors = |w: &World| -> Vec<i32> {
         let bar = &w.interface.quickbars[&hero];
         (0..3)
@@ -670,6 +702,7 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     let mut bar = paragon_core::Quickbar::default();
     bar.slots.insert((0, 0), QuickSlot::ability(POTION_ABILITY));
     r.w.interface.quickbars.insert(other, bar);
+    paragon_core::rebuild_quickbar(&mut r.w, other);
     r.with(|f| paragon_core::update_quickbar_usable(f, other));
     assert_eq!(r.w.interface.quickbars[&other].error(POTION_ABILITY, ""), -1);
     r.w.interface.selected_char = Some(hero);
@@ -691,6 +724,57 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     r.w.interface.selected_char = Some(bare);
     r.with(|f| paragon_core::update_quickbar_usable(f, bare));
     assert!(!r.w.interface.quickbars.contains_key(&bare));
+}
+
+/// `AbilityChains::RebuildMovieQuickSlots` (0x0062E680) makes the instance of an item slot's ability only while the party
+/// data is dirty (0x0062E688, cleared at 0x0062E7B0) and only for a slot whose resref (+0x20) is not empty
+/// (`CResRef::IsNotEmpty` 0x0062E750, the test before `CreateAbilityInstance` 0x0062E763). `PublishQuickslotReasons`
+/// (0x0071D2B0) reaches an instance through `SetInstanceError` (0x0062AFD0), which sets nothing where `FindInstance` finds
+/// none: so a slot of an item with no template shows no reason, and a slot given its template after the rebuild has none
+/// until `SetQuickslotBar` (0x00719B07) or `SetQuickslot` (0x0071F47C) marks the bar dirty again.
+#[test]
+fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_with_a_resref_while_dirty() {
+    let mut r = Rig::new();
+    let hero = r.w.hero();
+    paragon_core::set_selection(&mut r.w, hero);
+    let mut bar = paragon_core::Quickbar::default();
+    for n in 0..2 {
+        let mut slot = QuickSlot::ability(POTION_ABILITY);
+        slot.tag = format!("potion{n}");
+        bar.slots.insert((0, n), slot);
+    }
+    bar.slots.get_mut(&(0, 1)).unwrap().template = "potion1_resref".into();
+    r.w.interface.quickbars.insert(hero, bar);
+    let cycle = |r: &mut Rig| {
+        paragon_core::rebuild_quickbar(&mut r.w, hero);
+        for _ in 0..2 {
+            r.with(|f| paragon_core::update_quickbar_usable(f, hero));
+        }
+        let bar = &r.w.interface.quickbars[&hero];
+        [
+            bar.error(POTION_ABILITY, "potion0"),
+            bar.error(POTION_ABILITY, "potion1"),
+        ]
+    };
+    assert_eq!(
+        cycle(&mut r),
+        [-1, paragon_core::REASON_NO_ITEM],
+        "only the slot with a resref has an instance to show its reason"
+    );
+    // The first slot is given its resref, but the bar is not dirty: nothing is rebuilt.
+    r.w.interface
+        .quickbars
+        .get_mut(&hero)
+        .unwrap()
+        .slots
+        .get_mut(&(0, 0))
+        .unwrap()
+        .template = "potion0_resref".into();
+    assert_eq!(cycle(&mut r)[0], -1, "a clean bar is not rebuilt");
+    // SetQuickslotBar (328) marks it dirty, and the rebuild makes the instance.
+    r.call(hero, 328, &[O(hero), I(1)]);
+    r.call(hero, 328, &[O(hero), I(0)]);
+    assert_eq!(cycle(&mut r)[0], paragon_core::REASON_NO_ITEM);
 }
 
 /// `CCCreature::SetAppearance` (0x006C1400) on a changed appearance removes the projectiles stuck in the creature
