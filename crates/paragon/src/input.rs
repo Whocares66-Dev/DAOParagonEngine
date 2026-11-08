@@ -92,11 +92,17 @@ fn user_pause(
     mut messages: MessageReader<KeyMessage>,
     mut time: ResMut<Time<Virtual>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
 ) {
     for m in messages.read() {
         if *m == KeyMessage::UserTogglePause {
             let pause = !time.is_paused();
-            if world.0.set_paused(pause, true) {
+            let taken = crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                f.user_set_paused(pause)
+            });
+            if taken {
                 if pause {
                     time.pause();
                 } else {

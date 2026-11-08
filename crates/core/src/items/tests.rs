@@ -1195,7 +1195,7 @@ fn the_ammunition_slot_is_the_engines_and_gives_the_projectile() {
     {
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
-        f.unequip(ammo);
+        f.unequip(c, ammo);
     }
     assert_eq!(projectile(&mut w), None);
     w.get_mut(bow)
@@ -1301,12 +1301,12 @@ fn made_ammunition_is_made_on_adds_spent_by_real_arrows_and_never_kept() {
     // Real arrows taken off go to the pack, and ammunition is made in their place.
     let more = make(&mut w, 27, 5);
     run(&mut w, &mut |f| assert!(f.equip(c, more, SLOT_RANGEDAMMO, -1)));
-    run(&mut w, &mut |f| assert!(f.unequip(more)));
+    run(&mut w, &mut |f| assert!(f.unequip(c, more)));
     assert!(w.get(c).unwrap().inventory.contains(&more));
     let third = ammo(&w, 0).unwrap();
     assert!(w.get(third).unwrap().item.as_ref().unwrap().made);
     // Made ammunition taken off directly is destroyed, never packed; a load makes it again.
-    run(&mut w, &mut |f| assert!(f.unequip(third)));
+    run(&mut w, &mut |f| assert!(f.unequip(c, third)));
     assert!(w.get(third).is_none());
     assert_eq!(ammo(&w, 0), None);
     assert!(!w.get(c).unwrap().inventory.contains(&third));
@@ -1322,14 +1322,14 @@ fn made_ammunition_is_made_on_adds_spent_by_real_arrows_and_never_kept() {
     run(&mut w, &mut |f| f.switch_weapon_set(c, 0));
     assert_eq!(ammo(&w, 0), Some(first));
     // The launcher taken off destroys its set's made ammunition.
-    run(&mut w, &mut |f| assert!(f.unequip(bow)));
+    run(&mut w, &mut |f| assert!(f.unequip(c, bow)));
     assert!(w.get(first).is_none());
     assert_eq!(ammo(&w, 0), None);
     assert_eq!(ammo(&w, 1), Some(second));
 }
 
 /// MakeAmmunition (0x006A0750): the made item's variation is the launcher's row's DefaultAmmoVariation, 1 where the
-/// worksheet has none.
+/// worksheet has no cell for the row (the table found, 0x006A088D).
 #[test]
 fn made_ammunition_takes_its_variation_from_the_launchers_row() {
     let mut data = Tables::new();
@@ -1350,6 +1350,26 @@ fn made_ammunition_takes_its_variation_from_the_launchers_row() {
         let ammo = *w.get(c).unwrap().equipped.get(&SLOT_RANGEDAMMO).unwrap();
         assert_eq!(w.get(ammo).unwrap().item.as_ref().unwrap().variation, want);
     }
+}
+
+/// MakeAmmunition (0x006A0750) makes nothing under the global flag 0x200 (0x006A0795), the flag a weapon-set switch holds:
+/// the launcher's slot 2 stays empty.
+#[test]
+fn make_ammunition_makes_nothing_under_the_switchs_flag() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+    w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
+        base_item: 19,
+        stack: 1,
+        ..ItemTemplate::default()
+    }));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.with_flags(NO_AMMO, |f| f.equip(c, bow, SLOT_MAIN, -1)));
+    assert!(!w.get(c).unwrap().equipped.contains_key(&SLOT_RANGEDAMMO));
 }
 
 fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bool {
@@ -1800,19 +1820,19 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
     // Dead, a bag with nothing in it and nothing to loot: it recomputes.
     f.world.set_dead_for_test(c, true);
     f.world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-    assert!(f.unequip(sword));
+    assert!(f.unequip(c, sword));
     assert_eq!(f.weapon_style(c), 0);
     // With an item in the bag the style is kept until a recompute that is not skipped.
     assert!(f.equip(c, sword, SLOT_MAIN, -1));
     assert_eq!(f.weapon_style(c), 1);
     let loot = made(f.world, 2);
     f.put_in(bag, loot);
-    assert!(f.unequip(sword));
+    assert!(f.unequip(c, sword));
     assert_eq!(f.weapon_style(c), 1);
     // A living creature recomputes whatever the bag holds.
     f.world.set_dead_for_test(c, false);
     assert!(f.equip(c, sword, SLOT_MAIN, -1));
-    assert!(f.unequip(sword));
+    assert!(f.unequip(c, sword));
     assert_eq!(f.weapon_style(c), 0);
 }
 
@@ -2444,11 +2464,15 @@ fn the_equip_and_unequip_clicks_follow_the_item_type_and_the_result() {
     // An item that does not go on makes no sound.
     let refused = equip_item_gui(&mut f, c, shield, 4);
     assert_eq!(refused.sound_row, None);
-    let off = unequip_item_gui(&mut f, shield);
+    let off = unequip_item_gui(&mut f, c, shield);
     assert!(off.done && !off.flash_full);
     assert_eq!(off.sound_row, Some(unequip_sound_row(3, 0)));
-    // Not worn any more: the unequip fails, still clicks, and the inventory flashes its full overlay.
-    let again = unequip_item_gui(&mut f, shield);
+    // A backpack that is full refuses it (`CanAddChecked` 0x007611A0 in 0x00762990): the unequip fails, still clicks, and
+    // the inventory flashes its full overlay.
+    assert!(equip_item_gui(&mut f, c, shield, SLOT_OFFHAND).done);
+    let full = f.world.backpack_entries(c) as i32;
+    f.world.get_mut(c).unwrap().state.insert(crate::world::MAX_SLOTS, full);
+    let again = unequip_item_gui(&mut f, c, shield);
     assert!(!again.done && again.flash_full && again.sound_row.is_some());
 }
 

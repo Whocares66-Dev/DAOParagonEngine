@@ -711,6 +711,10 @@ pub struct World {
     /// read); the host runs them before the next dispatch, so before a placed creature's SPAWN. A creature a conversation or
     /// staged scene lets go has it read in its release (`Functions::release_look_at`).
     pub spawn_dead_pending: Vec<u32>,
+    /// Creatures whose stuck projectiles go (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00, which
+    /// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes): the projectiles are the host's, which
+    /// removes each one stuck in such a creature (`projectile_manager::stuck_in`) and takes the list, before it draws.
+    pub unstuck: Vec<u32>,
     /// What each release made (`Functions::release_look_at`, run inside the call that lets the creature go) asks the creature's
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
     /// creature's entity, as `instant_visuals` and `death_notices` hand theirs over.
@@ -888,6 +892,7 @@ impl Default for World {
             root_motion_resets: Vec::new(),
             deathblow_ends: Vec::new(),
             spawn_dead_pending: Vec::new(),
+            unstuck: Vec::new(),
             release_shown: Vec::new(),
             restored_destroys: HashMap::new(),
             restored_locations: Vec::new(),
@@ -1818,7 +1823,7 @@ impl World {
     /// `PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0 goes there directly), the start menu's own command (362) does the same
     /// with the script's flag. The module's teardown and the pending module's load are the host's.
     pub fn return_to_start_menu(&mut self, credits: bool) {
-        self.set_paused(false, false);
+        self.set_paused(false);
         self.interface.pregame_scene = if credits { 62 } else { -1 };
         self.set_game_mode(GameMode::Pregame, false);
     }
@@ -2199,49 +2204,28 @@ impl World {
     ///
     /// **A training mode refuses every unpause** (0x005D6780..0x005D67AF, DAOLib dev/PLOTS.md, "Training mode"): while the
     /// tutorial control's mode (+0x88, `interface.training_mode`) is set, an unpause is not made and the answer is false (the
-    /// popup is refreshed instead, 0x005D68F1: the host's, from `tutorials.entries`). The one exception: the step waits for
-    /// `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D) and the call is the player's (`by_player`, the argument that only
-    /// `UserTogglePauseMessage`, 0x006403C7, passes as 1; `ToggleGamePause`, the dialogue, the GUI and loading pass 0):
-    /// `SendEvent(1069, 0)` (0x005D67CF) posts the event to `genev_tutorial` with the mode as its int, and the unpause goes on.
-    /// A call that changes nothing is dropped first (0x005D6757) and answers true. The answer is whether the game is now as
-    /// asked, so a host whose clock went on first puts it back where the world stays paused.
-    pub fn set_paused(&mut self, paused: bool, by_player: bool) -> bool {
+    /// popup is refreshed instead, 0x005D68F1: the host's, from `tutorials.entries`). The one exception is the player's own
+    /// unpause for a step that waits for it, [`crate::Functions::user_set_paused`]: every other caller (`ToggleGamePause`, the
+    /// dialogue, the GUI and loading) passes byPlayer 0, the case here. A call that changes nothing is dropped first
+    /// (0x005D6757) and answers true. The answer is whether the game is now as asked, so a host whose clock went on first puts
+    /// it back where the world stays paused.
+    pub fn set_paused(&mut self, paused: bool) -> bool {
         if self.paused == paused {
             return true;
         }
-        if !paused
-            && self.interface.training_mode != 0
-            && (!by_player || !self.send_training_event(TRAINING_UNPAUSE, None))
-        {
+        if !paused && self.interface.training_mode != 0 {
             return false;
         }
+        self.apply_paused(paused);
+        true
+    }
+
+    /// The pause set (`SetWorldClocksStopped` and the mode's `OnPausedChanged`, 0x005D67D9 on), once `SetPaused` has let it.
+    pub(crate) fn apply_paused(&mut self, paused: bool) {
         self.paused = paused;
         if !paused {
             self.interface.tutorials.paused = false;
         }
-        true
-    }
-
-    /// `TutorialControl::SendEvent(kind, event)` (0x00693290) on the module's control: where the training mode's step waits for
-    /// it ([`crate::tutorials::TutorialControl::send_event`]) the type is posted to the module's `genev_tutorial` with the mode
-    /// as its int. Whether it was posted.
-    pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
-        let mode = self.interface.training_mode;
-        let Some(mode) = self.interface.tutorials.send_event(mode, kind, event) else {
-            return false;
-        };
-        let module = self.module();
-        let mut posted = crate::vm::events::EventData::new(kind);
-        posted.creator = module;
-        posted.target = module;
-        posted.ints = vec![mode];
-        let at = self.now;
-        self.queue(crate::vm::events::Queued {
-            at,
-            event: posted,
-            script: Some(crate::tutorials::TUTORIAL_EVENT_SCRIPT.to_owned()),
-        });
-        true
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
@@ -2914,9 +2898,9 @@ mod clock_tests {
     fn a_paused_game_updates_no_creature() {
         let mut w = World::default();
         assert!(!w.update_held(7));
-        w.set_paused(true, false);
+        w.set_paused(true);
         assert!(w.update_held(7));
-        w.set_paused(false, false);
+        w.set_paused(false);
         assert!(!w.update_held(7));
     }
 

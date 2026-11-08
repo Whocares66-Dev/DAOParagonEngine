@@ -968,10 +968,10 @@ mod tests {
         let ids = creatures(&mut w, 1, 2);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
-        w.set_paused(true, false);
+        w.set_paused(true);
         assert!(!begin_frame(&mut w, 16.0, false) && next_creature(&mut w).is_none());
         assert!(ids.iter().all(|i| w.update_skipped(*i)));
-        w.set_paused(false, false);
+        w.set_paused(false);
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         // The held frame took no time: the next update is given the one frame since the last.
         assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));

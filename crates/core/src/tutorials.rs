@@ -25,6 +25,57 @@
 //! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
 
 use crate::interface::GameMode;
+use crate::vm::functions::Functions;
+
+impl Functions<'_> {
+    /// `TutorialControl::SendEvent(kind, event)` (0x00693290) on the module's control. Past its gates
+    /// ([`TutorialControl::send_event`]) it asks for the controlled creature (0x005D5CC0) and sends nothing where there is
+    /// none (0x006932F8). Else the event, made with no creator and no target (`CScriptEvent::CScriptEvent` 0x0069BAC0) and
+    /// the mode as its int 0, is delivered at once on that creature to the script named `genev_tutorial`
+    /// (`CCObject::DeliverEventScript` 0x006985F0, which gives it the creature as its target): the script has run, on the
+    /// creature as its OBJECT_SELF, before the call returns. Whether it was delivered.
+    pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
+        let mode = self.world.interface.training_mode;
+        let Some(mode) = self.world.interface.tutorials.send_event(mode, kind, event) else {
+            return false;
+        };
+        let controlled = crate::party::controlled(self.world);
+        if self.world.get(controlled).is_none() {
+            return false;
+        }
+        let mut posted = crate::vm::events::EventData::new(kind);
+        posted.ints = vec![mode];
+        if let Err(error) = self.deliver(controlled, posted, TUTORIAL_EVENT_SCRIPT) {
+            self.log.push(format!("training event {kind}: {error}"));
+        }
+        true
+    }
+
+    /// `CClientExoApp::SetPaused(paused, byPlayer = 1)` (0x005D6740), the one call that passes byPlayer
+    /// (`UserTogglePauseMessage`, 0x006403C7): as [`crate::World::set_paused`], except that in a training mode whose step
+    /// waits for `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D; the test at 0x005D6780 asks only the type and the argument)
+    /// the unpause is let through after `SendEvent(1069, 0)` (0x005D67CF), whatever that sent: its script has run before
+    /// the game goes on.
+    pub fn user_set_paused(&mut self, paused: bool) -> bool {
+        if self.world.paused() == paused {
+            return true;
+        }
+        if !paused && self.world.interface.training_mode != 0 {
+            let waits = self
+                .world
+                .interface
+                .tutorials
+                .waiting
+                .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
+            if !waits {
+                return false;
+            }
+            self.send_training_event(crate::world::TRAINING_UNPAUSE, None);
+        }
+        self.world.apply_paused(paused);
+        true
+    }
+}
 
 /// A tutorial page waiting to be shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,10 +146,10 @@ impl Default for TutorialControl {
 }
 
 impl TutorialControl {
-    /// `TrainingTutorial::SendEvent` (0x00693290, called at 0x005D67CF; DAOLib dev/PLOTS.md, "Training mode"): it does something only while a training
-    /// mode is set (`mode`, the control's +0x88, not the step), the event is the type waited for (+0x9C) and the argument is 0
-    /// (None) or the one waited for (+0xA0). It then posts that type to the module's script `genev_tutorial` (0x006985F0) with
-    /// the mode as its int: the answer is that mode, and none where nothing is sent.
+    /// The gates of `TutorialControl::SendEvent` (0x00693290; DAOLib dev/PLOTS.md, "Training mode"): the argument is 0
+    /// (None) or the one event waited for (+0xA0; 0x006932BE, 0x006932C6), a training mode is set (`mode`, the control's
+    /// +0x88, not the step; 0x006932D3) and the event is the type waited for (+0x9C; 0x006932E3). The answer is the mode,
+    /// the event's int; none where nothing is to be sent. The delivery is [`Functions::send_training_event`].
     pub fn send_event(&self, mode: i32, kind: i32, event: Option<u64>) -> Option<i32> {
         let w = self.waiting.filter(|w| mode != 0 && w.kind == kind)?;
         (event.is_none() || event == w.event).then_some(mode)
@@ -281,11 +332,11 @@ mod tests {
         // does not unpause a game the player has paused again meanwhile.
         let mut world = World::default();
         set(&mut world, "tut", 0);
-        world.set_paused(true, false);
+        world.set_paused(true);
         assert!(world.interface.tutorials.paused, "pausing leaves the flag");
-        world.set_paused(false, false);
+        world.set_paused(false);
         assert!(!world.interface.tutorials.paused);
-        world.set_paused(true, false);
+        world.set_paused(true);
         let lifts = world.interface.tutorials.consume_in(Consume::All, GameMode::Explore);
         assert!(!lifts, "nothing of the control's to lift");
     }
@@ -424,46 +475,43 @@ mod send_event_tests {
             kind,
             event: None,
         });
-        w.set_paused(true, false);
+        w.set_paused(true);
         w
     }
 
-    /// SetPaused (0x005D6740): a training mode refuses every unpause, the player's too unless the step waits for 1069, which
-    /// then goes to genev_tutorial with the mode as its int (0x005D6780..0x005D67CF).
+    /// SetPaused (0x005D6740): a training mode refuses every unpause, the player's too unless the step waits for 1069
+    /// (0x005D6780..0x005D67AF); the player's for that step goes on (its delivery: tests/tutorials.rs).
     #[test]
     fn a_training_mode_refuses_each_unpause_but_the_players_for_the_step_that_asks() {
         let mut w = training(2, 5);
-        assert!(!w.set_paused(false, false));
-        assert!(!w.set_paused(false, true), "the step does not wait for 1069");
+        assert!(!w.set_paused(false));
+        assert!(
+            !Functions::new(&mut w).user_set_paused(false),
+            "the step does not wait for 1069"
+        );
         assert!(w.paused());
-        assert_eq!(w.queue_len(), 0);
 
         let mut w = training(2, 1069);
-        assert!(!w.set_paused(false, false), "no script, load or screen unpauses");
+        assert!(!w.set_paused(false), "no script, load or screen unpauses");
         assert!(w.paused());
-        assert!(w.set_paused(false, true));
+        assert!(Functions::new(&mut w).user_set_paused(false));
         assert!(!w.paused());
-        let events = w.pending_events();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1.event.kind, 1069);
-        assert_eq!(events[0].1.event.ints, [2]);
-        assert_eq!(events[0].1.script.as_deref(), Some(TUTORIAL_EVENT_SCRIPT));
     }
 
     /// Pausing, an unpause of a game not paused, and any unpause outside a training mode are not the refusal's.
     #[test]
     fn outside_a_training_mode_the_unpause_goes_on() {
         let mut w = training(0, 1069);
-        assert!(w.set_paused(false, false));
+        assert!(w.set_paused(false));
         assert!(!w.paused());
         let mut w = training(3, 5);
-        w.set_paused(true, false);
-        assert!(w.set_paused(true, false));
-        w.set_paused(false, true);
+        w.set_paused(true);
+        assert!(w.set_paused(true));
+        Functions::new(&mut w).user_set_paused(false);
         assert!(w.paused());
         let mut free = World::default();
         free.interface.training_mode = 3;
-        assert!(free.set_paused(false, false), "already unpaused: nothing to refuse");
+        assert!(free.set_paused(false), "already unpaused: nothing to refuse");
     }
 
     /// A training step hears only the event it waits for: its type, and its own event where one is named (SendEvent 0x00693290).

@@ -219,6 +219,14 @@ pub struct Interface {
     /// Each creature's quickbars (the stats' party data, `CCCreatureStats`+0x1B4, made when the creature joins the pool),
     /// by creature.
     pub quickbars: HashMap<u32, Quickbar>,
+    /// Each creature's quickbar cursor (`CCCreatureStats`+0x1BC): the position in its current bar of the slot the next
+    /// `UpdateQuickbarUsable` (0x0071D4A0) refreshes. Kept apart from the bars, as the stats keep it, so a creature with
+    /// no bars yet counts its calls as the exe's does.
+    pub quickbar_cursor: HashMap<u32, u32>,
+    /// The interface's selected character (the GUI system's +0x15C attribute, `SetSelectedChar` 0x0060C830): the
+    /// screens' creature, which the host sets; none where it has not. `UpdateQuickbarUsable` refreshes its bar besides
+    /// the controlled creature's (0x0071D50F).
+    pub selected_char: Option<u32>,
     /// The world map: its maps and pins, GUI status and travel (worldmap.rs).
     pub world_map: crate::interface::worldmap::WorldMap,
     /// Achievements unlocked, by id and by name, and the counts scripts added to.
@@ -426,6 +434,8 @@ impl Default for Interface {
             explored: HashMap::new(),
             minimap_links: Vec::new(),
             quickbars: HashMap::new(),
+            quickbar_cursor: HashMap::new(),
+            selected_char: None,
             world_map: crate::interface::worldmap::WorldMap::default(),
             achievements: HashSet::new(),
             achievement_names: HashSet::new(),

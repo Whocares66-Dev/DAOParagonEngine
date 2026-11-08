@@ -1460,7 +1460,7 @@ impl Tree {
             ["AbilityTemplate", "Cooldown"] => column("Cooldown"),
             ["IsWarning"] | ["PendingActivation"] => Some("0".into()),
             ["Status"] => Some(s.status.to_string()),
-            ["Error"] => Some(s.error.to_string()),
+            ["Error"] => Some((s.error as u32).to_string()),
             ["IsError"] => Some(u8::from(s.unusable).to_string()),
             ["CooldownPercentage"] => Some(number(s.cooling)),
             ["ItemIcon"] => Some(s.icon.clone()),

@@ -266,7 +266,14 @@ mod chargen_tests {
         let w = &world.0;
         let hero = w.hero();
         let o = w.get(hero).unwrap();
-        let resref = |i: u32| w.get(i).map(|o| o.resref.clone()).unwrap_or_default();
+        // Made ammunition (+0x5D0) is not the template's: listed with no resref, so the comparisons leave it out (it carries
+        // its DefaultResource template's own, MakeAmmunition 0x006A0750).
+        let resref = |i: u32| {
+            w.get(i)
+                .filter(|o| !o.item.as_ref().is_some_and(|d| d.made))
+                .map(|o| o.resref.clone())
+                .unwrap_or_default()
+        };
         let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
         abilities.sort_unstable();
         let mut equipped: Vec<(i32, String)> = o.equipped.iter().map(|(s, i)| (*s, resref(*i))).collect();
@@ -471,7 +478,7 @@ mod chargen_tests {
             assert_eq!(h.points, [0.0; 4], "{}", at("points left"));
             assert_eq!((h.level, h.experience), (1.0, 0.0), "{}", at("level"));
             assert_eq!(h.abilities, o.abilities, "{}", at("abilities"));
-            // Made ammunition has no template: the game's own listing leaves it out.
+            // Made ammunition is no item of the template's: the game's own listing leaves it out.
             let worn: Vec<_> = h.equipped.iter().filter(|(_, r)| !r.is_empty()).cloned().collect();
             assert_eq!(worn, o.equipped, "{}", at("worn"));
             let sets: Vec<_> = h

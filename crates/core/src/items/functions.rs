@@ -259,7 +259,8 @@ impl Functions<'_> {
             393 => {
                 let creature = m.pop_object()?;
                 let item = m.pop_object()?;
-                let done = self.item(item).is_some_and(|i| i.owner == creature) && self.unequip(item);
+                // UnequipItem 0x0065CDA0: `CCCreature::Unequip(item)` on the creature, whatever holds the item (0x006B7690).
+                let done = self.unequip(creature, item);
                 m.push(Value::Int(done.into()));
             }
             212 => {

@@ -2197,7 +2197,7 @@ mod tests {
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
-        w.set_paused(true, false);
+        w.set_paused(true);
         set_visible(&mut w, c, false, 0.0, 0.0);
         tick_scene(&mut w, 0.3, 0.0);
         tick_scene(&mut w, 0.3, 0.0);

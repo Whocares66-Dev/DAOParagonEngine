@@ -18,6 +18,12 @@ pub struct Quickbar {
     pub slots: HashMap<(i32, i32), QuickSlot>,
     pub current: i32,
     pub locked: bool,
+    /// The ability instances' `Error` (AbilityInstance +0x88, its `IsError` +0x78 being it other than -1), by the
+    /// instance's ability and item tag, as `PublishQuickslotReasons` (0x0071D2B0) last set them through
+    /// `CreatureAbilities::SetInstanceError` (0x0062AFD0): what the movie's `QuickSlots` entries read, entry n being the
+    /// instance `FindInstance` gives for slot n's ability and tag (`RebuildMovieQuickSlots` 0x0062E680). An instance no
+    /// publish has reached is the constructor's (0x0075A230): `IsError` 0, `Error` -1, as [`Self::error`] answers.
+    pub errors: HashMap<(i32, String), i32>,
 }
 
 impl Quickbar {
@@ -28,6 +34,19 @@ impl Quickbar {
         self.slots
             .iter()
             .any(|(&(bar, _), s)| bar == self.current && s.ability == ability && (tag.is_empty() || s.tag == tag))
+    }
+
+    /// The `Error` the instance of `ability` used from the item of `tag` shows: the last published, else -1 (none).
+    pub fn error(&self, ability: i32, tag: &str) -> i32 {
+        self.errors.get(&(ability, tag.to_owned())).copied().unwrap_or(-1)
+    }
+
+    /// The current bar's slots in the bar's order (a `std::map` by slot number, walked from its first by the refresh
+    /// 0x0071D1B0 and the publish 0x0071D2B0): the order is the round-robin's, so it is kept.
+    fn current_slots(&self) -> Vec<(i32, i32)> {
+        let mut keys: Vec<(i32, i32)> = self.slots.keys().filter(|(b, _)| *b == self.current).copied().collect();
+        keys.sort_unstable();
+        keys
     }
 }
 
@@ -48,6 +67,11 @@ pub struct QuickSlot {
     /// load 0x0062C3D0 keys it; DAOLib #248) is written back without one; a slot made here always has one, as the
     /// game's writer 0x0062B1E0 writes it.
     pub numbered: bool,
+    /// The reason `CanUseAbility` last gave for the slot (+0x64, a talk-table id; -1 for none), as the refresh
+    /// (0x0071D1B0) keeps it. Not saved: a loaded or new record starts at -1.
+    pub reason: i32,
+    /// The last refresh changed `reason` (+0x68): a publish with any record so marked refreshes them all first.
+    pub changed: bool,
 }
 
 impl QuickSlot {
@@ -59,6 +83,8 @@ impl QuickSlot {
             tag: String::new(),
             template: String::new(),
             numbered: true,
+            reason: -1,
+            changed: false,
         }
     }
 
@@ -90,6 +116,117 @@ pub fn quickslot_usable(
     crate::combat::ability::can_use_ability(f, o, ability, &tag, conjuring)
         .map(|_| ())
         .map_err(|r| r.reason)
+}
+
+/// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0), one step of the quickbar's usable marks, called by the party's
+/// per-frame GUI pass for each member ([`update_quickbars`]) and by an equip, an unequip, a drop, a quickslot set and a
+/// weapon-set switch (`CCCreature::Equip` 0x006BC7F0, `Unequip` 0x006B7690, the messages' handlers 0x006A72E0, 0x006A74B0,
+/// 0x006AB380):
+/// - nothing for a creature without the party's data (+0x1B4, 0x0071D4B4), nor for one that is neither the controlled
+///   creature (0x0071D4F3) nor the interface's selected character (0x0071D4F7, 0x0071D50F);
+/// - the one slot at the cursor's position in the current bar refreshed (`RefreshQuickslotUsable(0)`);
+/// - the cursor moved on while it is below the bar's slot count less one (an unsigned compare, 0x0071D53E: an empty bar's
+///   cursor only counts on); else the reasons published (`PublishQuickslotReasons`) and the cursor put back to 0.
+///
+/// So the marks the movie reads lag behind: a slot's reason is asked once a cycle, and all are shown at its end.
+pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
+    if !has_party_data(f.world, o) {
+        return;
+    }
+    let controlled = crate::party::controlled(f.world);
+    if controlled != o && f.world.interface.selected_char != Some(o) {
+        return;
+    }
+    let cursor = f.world.interface.quickbar_cursor.get(&o).copied().unwrap_or(0);
+    refresh_quickslots(f, o, Some(cursor));
+    let count = f
+        .world
+        .interface
+        .quickbars
+        .get(&o)
+        .map_or(0, |b| b.current_slots().len()) as u32;
+    let next = if cursor < count.wrapping_sub(1) {
+        cursor + 1
+    } else {
+        publish_quickslot_reasons(f, o);
+        0
+    };
+    f.world.interface.quickbar_cursor.insert(o, next);
+}
+
+/// The quickbar part of `CCParty::UpdateMemberGuiStats` (0x0062FD60, each frame of the explore, combat, GUI and creation
+/// modes' updates: `GameModeExplore::Update` 0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls, `GameModeGUI`
+/// 0x00717FA0, `GameModeCharGen` 0x007193C0): [`update_quickbar_usable`] for each member of the active party in its order,
+/// or of the pool while the party is in camp.
+pub fn update_quickbars(f: &mut Functions<'_>) {
+    let members = if crate::party::in_camp(f.world) {
+        crate::party::pool(f.world)
+    } else {
+        crate::party::members_in_order(f.world)
+    };
+    for o in members {
+        if f.world.get(o).is_some() {
+            update_quickbar_usable(f, o);
+        }
+    }
+}
+
+/// `CCCreatureStats::RefreshQuickslotUsable(all)` (0x0071D1B0): each record of the current bar (`Some(at)`: only the one
+/// at that position) asked `CanUseAbility` with its ability and tag, a reason of -1 before the ask; the reason kept
+/// (+0x64) and the record marked changed where it differs from the one kept before (+0x68). Whether it may be used is not
+/// kept: the reason is what is shown.
+fn refresh_quickslots(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
+    let Some(keys) = f.world.interface.quickbars.get(&o).map(Quickbar::current_slots) else {
+        return;
+    };
+    let conjuring = crate::combat::conjuring(f.world, o);
+    for (n, key) in keys.into_iter().enumerate() {
+        if at.is_some_and(|at| at as usize != n) {
+            continue;
+        }
+        let Some((ability, tag)) = f.world.interface.quickbars[&o]
+            .slots
+            .get(&key)
+            .map(|s| (s.ability, s.tag.clone()))
+        else {
+            continue;
+        };
+        let reason = match crate::combat::ability::can_use_ability(f, o, ability, &tag, conjuring) {
+            Ok(reason) => reason,
+            Err(refusal) => refusal.reason,
+        }
+        .unwrap_or(-1);
+        if let Some(s) = f
+            .world
+            .interface
+            .quickbars
+            .get_mut(&o)
+            .and_then(|b| b.slots.get_mut(&key))
+        {
+            s.changed = s.reason != reason;
+            s.reason = reason;
+        }
+    }
+}
+
+/// `CCCreatureStats::PublishQuickslotReasons` (0x0071D2B0): where any record of the current bar is marked changed, all are
+/// refreshed first (`RefreshQuickslotUsable(1)` at 0x0071D369); then each record's reason is set on its ability instance
+/// (`SetInstanceError` 0x0062AFD0), in the bar's order, so of two records of one instance the later's stands.
+fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
+    let Some(bar) = f.world.interface.quickbars.get(&o) else {
+        return;
+    };
+    if bar.current_slots().iter().any(|k| bar.slots[k].changed) {
+        refresh_quickslots(f, o, None);
+    }
+    let Some(bar) = f.world.interface.quickbars.get_mut(&o) else {
+        return;
+    };
+    for key in bar.current_slots() {
+        let s = &bar.slots[&key];
+        let (instance, reason) = ((s.ability, s.tag.clone()), s.reason);
+        bar.errors.insert(instance, reason);
+    }
 }
 
 /// Whether a creature has the party's per-member data (`CCCreatureStats`+0x1B4: its quickbars, and what IsAbilityAvailable

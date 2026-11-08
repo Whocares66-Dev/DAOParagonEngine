@@ -367,6 +367,8 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
             tag: "GEN_IM_POTION".into(),
             template: "gen_im_cns_pot".into(),
             numbered: true,
+            reason: -1,
+            changed: false,
         }
     );
     let usable = |w: &mut World, slot: i32| {

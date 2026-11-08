@@ -447,7 +447,9 @@ mod tests {
         );
         // What fits is used up.
         let holder = s.world.add(ObjectType::Placeable, "h", "h", s.world.module(), [0.0; 3]);
+        // A count of 1 is the template's own stack (CreateItemsFromTemplate 0x00759612): one arrow is set.
         let fits = s.give(holder, "arrows", 1);
+        s.world.get_mut(fits).unwrap().item.as_mut().unwrap().stack = 1;
         s.world.get_mut(first).unwrap().item.as_mut().unwrap().stack = most - 1;
         assert!(s.with(|f| f.merge_onto_stacks(hero, fits)).0);
         assert_eq!(stack(&s, first), most);

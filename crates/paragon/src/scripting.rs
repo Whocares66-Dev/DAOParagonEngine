@@ -44,7 +44,6 @@ use performer::{
     fetch_clips, hang_weapons, idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early, places_to_world,
     play_rows, scene_fades, start_rows, trace_clips,
 };
-use std::collections::HashSet;
 use std::sync::Arc;
 
 /// script.ldf's `COMMAND_FAILED`.
@@ -708,26 +707,25 @@ pub(crate) fn exit_area(
     }
 }
 
-/// Files on each creature whether its cast is in its conjure, for IsConjuring (0x00659CC0): the cast is the host's
-/// (`Casting`), the script world answers the command.
+/// Files on each creature the ability its cast is conjuring, for IsConjuring (0x00659CC0) and the quickbar's
+/// `CanUseAbility` (0x0071D15D): the cast is the host's (`Casting`), the script world answers the command.
 fn conjuring_to_world(
     pass: Res<world_pass::PassCreature>,
     casts: Query<&abilities::Casting>,
     mut world: ResMut<ScriptWorld>,
-    mut filed: Local<HashSet<u32>>,
+    mut filed: Local<HashMap<u32, i32>>,
 ) {
-    // The creature's own cast changes only in its own step (`use_abilities`, just before): its flag is filed then.
+    // The creature's own cast changes only in its own step (`use_abilities`, just before): its ability is filed then.
     let now = pass
         .entities
         .iter()
-        .any(|e| casts.get(*e).is_ok_and(|c| c.conjuring().is_some()));
-    if now != filed.contains(&pass.id) {
+        .find_map(|e| casts.get(*e).ok().and_then(|c| c.conjuring()));
+    if now != filed.get(&pass.id).copied() {
         paragon_core::set_conjuring(&mut world.0, pass.id, now);
-        if now {
-            filed.insert(pass.id);
-        } else {
-            filed.remove(&pass.id);
-        }
+        match now {
+            Some(ability) => filed.insert(pass.id, ability),
+            None => filed.remove(&pass.id),
+        };
     }
 }
 
@@ -755,7 +753,7 @@ pub(crate) fn run_scripts(
     }
     // Whoever paused or unpaused the clock, not the player's own toggle (input.rs's `user_pause` asks the world first, with
     // byPlayer set): a training mode refuses the unpause (`CClientExoApp::SetPaused` 0x005D6740), so the clock goes back.
-    if !world.0.set_paused(clock.is_paused(), false) {
+    if !world.0.set_paused(clock.is_paused()) {
         clock.pause();
     }
     // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).

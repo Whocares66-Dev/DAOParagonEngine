@@ -37,8 +37,8 @@ pub(super) fn gui_opened_int(scene: i32, container: bool) -> i32 {
 /// ShowChantersGUI/OpenStore/OpenInventory, a key's toggle, a mode's own screen). Does nothing for a scene already shown;
 /// otherwise raises EVENT_TYPE_GUI_OPENED (84), `scene` its int 0 (script.ldf's `GUI_*`, 22 for the Chanter's board),
 /// delivered at once (`AIMaster::DeliverNow`, 0x0064AD80) with the module as sender and receiver and the event's field +4 the
-/// module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event to the
-/// controlled creature. Scene 8 (the inventory) as a container view sends int 0 = 2, not 8 ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
+/// module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event through the tutorial control
+/// ([`Functions::send_training_event`]). Scene 8 (the inventory) as a container view sends int 0 = 2, not 8 ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
 pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     if scene < 0 || !f.world.interface.gui_shown.insert(scene) {
         return false;
@@ -51,14 +51,10 @@ pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     if let Err(error) = f.run_on_object(module, e) {
         f.log.push(format!("GUI_OPENED {scene}: {error}"));
     }
+    // The scene's training event goes through the tutorial control (`TutorialControl::SendEvent(kind, 0)` at 0x0060AEB0's
+    // tail), so only a training step waiting for it hears it, on the controlled creature.
     if let Some(kind) = training_event(scene, container) {
-        let player = crate::party::controlled(f.world);
-        let mut e = EventData::new(kind);
-        e.creator = player;
-        e.target = player;
-        if let Err(error) = f.run_on_object(player, e) {
-            f.log.push(format!("training event {kind}: {error}"));
-        }
+        f.send_training_event(kind, None);
     }
     true
 }

@@ -680,7 +680,7 @@ mod start_tests {
     #[test]
     fn no_list_goes_to_the_start_menu_unpaused() {
         let mut app = app();
-        app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true, false);
+        app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true);
         start_with(app.world_mut(), Vec::new());
         let world = &app.world().resource::<ScriptWorld>().0;
         assert_eq!(world.interface.game_mode, GameMode::Pregame);

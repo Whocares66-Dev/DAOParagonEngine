@@ -310,36 +310,24 @@ impl Functions<'_> {
         }
     }
 
-    /// `CreateItemOnObject`: the items made into the target's inventory (a creature, placeable or
-    /// store): a stackable one split by its maximum stack, an unstackable one as that many items;
-    /// each tagged if a tag is given, and droppable as asked; each added as loot is (`add_item`), INVENTORY_ADDED
-    /// queued for each placed one (copper onto the party becomes money, no item). The first item's id, or none.
+    /// `CreateItemOnObject` (0x00673630): nothing unless `count` is above 0 and the target has an inventory (a creature,
+    /// placeable or store); the items made ([`Self::items_from_template`]); each tagged if a tag is given and droppable as
+    /// asked; each added as loot is (`add_item`), INVENTORY_ADDED queued for each placed one (copper onto the party becomes
+    /// money, no item). The first item's id, or none.
     pub(crate) fn create_items(&mut self, resref: &str, target: u32, count: i32, tag: &str, droppable: bool) -> u32 {
         if count <= 0 || !self.possessor(target) {
             return OBJECT_INVALID;
         }
-        let Some(first) = self.make_item(resref) else {
+        let items = self.items_from_template(resref, count);
+        let Some(&first) = items.first() else {
             return OBJECT_INVALID;
         };
-        let most = self.base_column(first, "StackSize").unwrap_or(1).max(1);
-        let stacks: Vec<i32> = if most > 1 {
-            let mut s = vec![most; (count / most) as usize];
-            if count % most != 0 {
-                s.push(count % most);
-            }
-            s
-        } else {
-            vec![1; count as usize]
-        };
-        for (n, stack) in stacks.into_iter().enumerate() {
-            let item = if n == 0 { Some(first) } else { self.make_item(resref) };
-            let Some(item) = item else { continue };
+        for item in items {
             if let Some(o) = self.world.get_mut(item) {
                 if !tag.is_empty() {
                     o.tag = tag.to_owned();
                 }
                 if let Some(i) = &mut o.item {
-                    i.stack = stack;
                     i.droppable = droppable;
                 }
             }
@@ -355,6 +343,50 @@ impl Functions<'_> {
         }
         // The id the handler reads after the add (0x0067385E): for copper a freed item's, [I] its old id.
         first
+    }
+
+    /// `CCItem::CreateItemsFromTemplate(list, tag, count)` (0x007595A0): the first item made from the template (none, and
+    /// nothing, where there is no such template: 0x007595DF). A count of 1 or less (0x00759612) is that one item, its stack
+    /// the template's. Else an item that stacks (`IsStackable` 0x00753C60: not made ammunition, its bitm_base StackSize
+    /// above 1; 0x00759621) is split into full stacks of that size, the last holding the rest (0x0075963A); one that does
+    /// not is `count` items, each the template's (0x007596C3..0x00759719). The exe copies the first item for each further
+    /// one (`CCItem_copy` and `CopyFrom`); each is made from the template here, which gives the same fields, as nothing
+    /// changes the first but its stack before it is copied.
+    pub(crate) fn items_from_template(&mut self, resref: &str, count: i32) -> Vec<u32> {
+        let Some(first) = self.make_item(resref) else {
+            return Vec::new();
+        };
+        let mut items = vec![first];
+        if count <= 1 {
+            return items;
+        }
+        if self.stacks(first) {
+            let most = self.max_stack(first);
+            let mut left = count;
+            let mut item = first;
+            loop {
+                if left <= most {
+                    if let Some(i) = self.item_mut(item) {
+                        i.stack = left;
+                    }
+                    break;
+                }
+                if let Some(i) = self.item_mut(item) {
+                    i.stack = most;
+                }
+                left -= most;
+                let Some(next) = self.make_item(resref) else { break };
+                items.push(next);
+                item = next;
+            }
+        } else {
+            for _ in 1..count {
+                if let Some(copy) = self.make_item(resref) {
+                    items.push(copy);
+                }
+            }
+        }
+        items
     }
 
     /// The items an object holds: equipped (each weapon set's) and in its backpack, by
@@ -703,11 +735,14 @@ impl Functions<'_> {
     /// takes it, INVENTORY_ADDED to `to` after (the ADDED event at the end of the add, 0x00762558). The global flags
     /// say how: 0x2 no events, 0x400 delivered at once, 0x10 and 0x100 no limit, 0x4 no alert (`inventory_flags`).
     pub(crate) fn move_into(&mut self, item: u32, to: u32) -> bool {
-        let Some(holder) = self.item(item).map(|i| i.owner) else {
+        if self.item(item).is_none() {
             return false;
-        };
-        // Already in the inventory it goes to: the party's, for any pool member.
-        if holder == to || holder == self.world.pack_of(to) {
+        }
+        // Already in the inventory it goes to (the party's, for any pool member): a move done with nothing moved
+        // (0x00762A62). The test is the location, not the holder: an item `to` wears is in its equipment, another location
+        // than its backpack (0x00762A2C), and moves.
+        let pack = self.world.pack_of(to);
+        if self.world.get(pack).is_some_and(|o| o.inventory.contains(&item)) {
             return true;
         }
         if !self.can_add(to, item) {

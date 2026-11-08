@@ -1,10 +1,21 @@
-//! An item's contracts as the scripts see them: its area (`CCItem::GetArea` 0x00753030).
+//! An item's contracts as the scripts see them: its area (`CCItem::GetArea` 0x00753030); equipping and unequipping
+//! (`CCCreature::Equip` 0x006BC7F0, `CCCreature::Unequip` 0x006B7690), the ammunition they make and destroy
+//! (`MakeAmmunition` 0x006A0750, `DestroyMadeAmmo` 0x006A5CD0), the items a template makes
+//! (`CCItem::CreateItemsFromTemplate` 0x007595A0), the training events they send (`TutorialControl::SendEvent`
+//! 0x00693290), the quickbar's usable marks (`CCCreatureStats::UpdateQuickbarUsable` 0x0071D4A0) and the projectiles a
+//! changed appearance lets go (`CCCreature::SetAppearance` 0x006C1400).
 
 mod common;
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use common::{call, creature, world};
-use paragon_core::Value::Object as O;
-use paragon_core::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
+use paragon_core::Value::{Int as I, Object as O, String as S};
+use paragon_core::{
+    Data, Functions, ItemData, ItemTemplate, Machine, OBJECT_INVALID, ObjectType, Op, QuickSlot, Script, Scripts,
+    Value, World,
+};
 
 /// An item held by `holder` (its location's owner), its own area left at `stale`.
 fn held_item(w: &mut World, holder: u32, stale: u32) -> u32 {
@@ -35,4 +46,686 @@ fn get_area_0x00753030_asks_a_held_items_holder() {
     assert_eq!(call(&mut w, holder, 223, &[O(pooled)]), [O(OBJECT_INVALID)]);
     let loose = held_item(&mut w, OBJECT_INVALID, area);
     assert_eq!(call(&mut w, holder, 223, &[O(loose)]), [O(OBJECT_INVALID)]);
+}
+
+/// bitm_base (table 6) as the game's rows have it, cut down: a shortbow (19) shooting arrows (27), crossbow bolts (28), a
+/// longsword (2); the templates by resref; and the abilities' AbilityType (table 1).
+#[derive(Default)]
+struct Rows {
+    ints: HashMap<(i32, &'static str, i32), i32>,
+    strings: HashMap<(i32, &'static str, i32), String>,
+    templates: HashMap<String, ItemTemplate>,
+}
+
+const BOW: i32 = 19;
+const ARROWS: i32 = 27;
+const BOLTS: i32 = 28;
+const SWORD: i32 = 2;
+const SHIELD: i32 = 6;
+const STAFF: i32 = 9;
+const STAFF_BOLT: i32 = 101;
+/// An item ability (abi_base AbilityType 4).
+const POTION_ABILITY: i32 = 500;
+
+impl Rows {
+    fn new() -> Self {
+        let mut r = Rows::default();
+        // (base item, Type, EquippableSlots, StackSize, Ammo)
+        for (base, kind, slots, stack, ammo) in [
+            (BOW, 6, 1, 1, ARROWS),
+            (ARROWS, 7, 4, 99, 0),
+            (BOLTS, 7, 4, 99, 0),
+            (SWORD, 2, 3, 1, 0),
+            (SHIELD, 3, 2, 1, 0),
+            (STAFF, 5, 3, 1, STAFF_BOLT),
+            (STAFF_BOLT, 7, 4, 1, 0),
+        ] {
+            r.ints.insert((6, "Type", base), kind);
+            r.ints.insert((6, "EquippableSlots", base), slots);
+            r.ints.insert((6, "StackSize", base), stack);
+            r.ints.insert((6, "Ammo", base), ammo);
+        }
+        r.ints.insert((1, "AbilityType", POTION_ABILITY), 4);
+        r
+    }
+}
+
+impl Data for Rows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        self.ints
+            .iter()
+            .find(|((t, c, r), _)| *t == table && c.eq_ignore_ascii_case(column) && *r == row)
+            .map(|(_, v)| *v)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        self.strings
+            .iter()
+            .find(|((t, c, r), _)| *t == table && c.eq_ignore_ascii_case(column) && *r == row)
+            .map(|(_, v)| v.clone())
+    }
+    fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+        self.templates.get(resref).cloned()
+    }
+}
+
+/// Scripts by name.
+#[derive(Default)]
+struct Table(HashMap<String, Arc<Script>>);
+
+impl Table {
+    fn with(mut self, name: &str, mut ops: Vec<Op>) -> Self {
+        ops.push(Op::Retn);
+        self.0.insert(name.into(), Arc::new(Script::assemble(name, ops)));
+        self
+    }
+}
+
+impl Scripts for Table {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.get(name).cloned()
+    }
+}
+
+fn text(t: &str) -> Value {
+    S(Arc::from(t))
+}
+
+/// `SetLocalInt(on, name, GetEventType(GetCurrentEvent()))` (64, 111, 108).
+fn keep_kind(on: u32, name: &str) -> Vec<Op> {
+    vec![
+        Op::Action { command: 108, args: 0 },
+        Op::Action { command: 111, args: 1 },
+        Op::Const(text(name)),
+        Op::Const(O(on)),
+        Op::Action { command: 64, args: 3 },
+    ]
+}
+
+/// The tutorial script: on the module, the event's type, its int 0, its target and its creator (64, 73, 108, 109, 111, 113,
+/// 126), and its OBJECT_SELF's mark (a local int set on the event's target).
+fn genev_tutorial(module: u32) -> Vec<Op> {
+    let mut ops = keep_kind(module, "kind");
+    ops.extend([
+        Op::Const(I(0)),
+        Op::Action { command: 108, args: 0 },
+        Op::Action { command: 113, args: 2 },
+        Op::Const(text("int0")),
+        Op::Const(O(module)),
+        Op::Action { command: 64, args: 3 },
+        Op::Action { command: 108, args: 0 },
+        Op::Action { command: 126, args: 1 },
+        Op::Const(text("target")),
+        Op::Const(O(module)),
+        Op::Action { command: 73, args: 3 },
+        Op::Action { command: 108, args: 0 },
+        Op::Action { command: 109, args: 1 },
+        Op::Const(text("creator")),
+        Op::Const(O(module)),
+        Op::Action { command: 73, args: 3 },
+    ]);
+    ops
+}
+
+/// A world with its tables and scripts, run as a script runs a command.
+struct Rig {
+    w: World,
+    area: u32,
+    rows: Rows,
+    scripts: Table,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let (w, area) = world();
+        let module = w.module();
+        Rig {
+            w,
+            area,
+            rows: Rows::new(),
+            scripts: Table::default().with("genev_tutorial", genev_tutorial(module)),
+        }
+    }
+
+    fn with<T>(&mut self, call: impl FnOnce(&mut Functions<'_>) -> T) -> T {
+        let mut f = Functions::new(&mut self.w);
+        f.data = Some(&self.rows);
+        f.scripts = Some(&mut self.scripts);
+        call(&mut f)
+    }
+
+    /// A script command run by `caller` with `args`, the tables and scripts at hand: what it leaves on the stack.
+    fn call(&mut self, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        self.with(|f| machine.run(&script, f).unwrap());
+        machine.stack().to_vec()
+    }
+
+    /// An item of `base` with no holder.
+    fn item(&mut self, base: i32) -> u32 {
+        let item = self.w.add(ObjectType::Item, "i", "i", self.area, [0.0; 3]);
+        let data = ItemData::of(&ItemTemplate {
+            base_item: base,
+            stack: 1,
+            ability: -1,
+            ..Default::default()
+        });
+        self.w.get_mut(item).unwrap().item = Some(data);
+        item
+    }
+
+    /// EquipItem (392) into `slot` of the active set: its answer.
+    fn equip(&mut self, creature: u32, item: u32, slot: i32) -> bool {
+        self.call(creature, 392, &[O(creature), O(item), I(slot), I(-1)]) == [I(1)]
+    }
+
+    /// UnequipItem (393): its answer.
+    fn unequip(&mut self, creature: u32, item: u32) -> bool {
+        self.call(creature, 393, &[O(creature), O(item)]) == [I(1)]
+    }
+
+    fn slot(&self, creature: u32, slot: i32) -> Option<u32> {
+        self.w.get(creature).unwrap().equipped.get(&slot).copied()
+    }
+
+    fn made(&self, item: u32) -> bool {
+        self.w.get(item).and_then(|o| o.item.as_ref()).is_some_and(|i| i.made)
+    }
+
+    /// The hero, the controlled creature, in a training mode whose step waits for `kind` (and the one event `event`).
+    fn training(&mut self, kind: i32, event: Option<u64>) -> u32 {
+        let hero = self.w.hero();
+        paragon_core::set_selection(&mut self.w, hero);
+        self.w.interface.training_mode = 2;
+        self.w.interface.tutorials.waiting = Some(paragon_core::tutorials::Waiting { step: 1, kind, event });
+        hero
+    }
+
+    fn module_int(&self, name: &str) -> Option<i32> {
+        self.w.get(self.w.module()).unwrap().locals.ints.get(name).copied()
+    }
+
+    fn module_object(&self, name: &str) -> Option<u32> {
+        self.w.get(self.w.module()).unwrap().locals.objects.get(name).copied()
+    }
+}
+
+/// `TutorialControl::SendEvent` (0x00693290), from the player's unpause (`SetPaused` 0x005D67CF): past its gates it asks for
+/// the controlled creature and, there being one (0x006932F8), runs genev_tutorial on it at once, before the call returns:
+/// the script's event targets the creature (DeliverEventScript gives an untargeted event its object) and has no creator
+/// (`CScriptEvent::CScriptEvent` 0x0069BAC0), its int 0 the training mode. Nothing is left queued. With no controlled
+/// creature nothing is sent, and the unpause still goes on (0x005D67CF goes on to the unpause whatever SendEvent did). The gates: the
+/// player's unpause passes no event (0x006932BE); no training mode (0x006932D3) or another awaited type (0x006932E3) sends
+/// nothing.
+#[test]
+fn send_event_0x00693290_runs_genev_tutorial_on_the_controlled_creature_at_once() {
+    let mut r = Rig::new();
+    let hero = r.training(1069, None);
+    r.w.set_paused(true);
+    let queued = r.w.queue_len();
+    assert!(r.with(|f| f.user_set_paused(false)));
+    assert!(!r.w.paused());
+    assert_eq!(r.module_int("kind"), Some(1069));
+    assert_eq!(r.module_int("int0"), Some(2), "the mode is the event's int 0");
+    assert_eq!(r.module_object("target"), Some(hero));
+    assert_eq!(r.module_object("creator"), Some(OBJECT_INVALID));
+    assert_eq!(r.w.queue_len(), queued, "delivered inside the call, not queued");
+
+    let mut r = Rig::new();
+    r.training(1069, None);
+    r.w.party_state.selection.clear();
+    r.w.set_paused(true);
+    assert!(r.with(|f| f.user_set_paused(false)));
+    assert_eq!(
+        r.module_int("kind"),
+        None,
+        "no controlled creature: nothing sent (0x006932F8)"
+    );
+
+    // No training mode: the unpause is not the training's, and nothing is sent.
+    let mut r = Rig::new();
+    r.training(1069, None);
+    r.w.interface.training_mode = 0;
+    r.w.set_paused(true);
+    assert!(r.with(|f| f.user_set_paused(false)));
+    assert_eq!(r.module_int("kind"), None);
+    // A step awaiting another type hears nothing of an equip.
+    let mut r = Rig::new();
+    let hero = r.training(1070, None);
+    let sword = r.item(SWORD);
+    assert!(r.equip(hero, sword, 0));
+    assert_eq!(r.module_int("kind"), None);
+}
+
+/// `CCCreature::Equip` (0x006BC7F0) sends the training event 1071 with the slot the item went to (0x006BCBA4), after a move
+/// done by a member of the active party (0x006BCB60): a step waiting for an equip into that slot hears it, one waiting for
+/// another slot does not (SendEvent's identity test, 0x006932C6), nor one of a creature outside the party.
+#[test]
+fn equip_0x006bc7f0_sends_training_event_1071_with_the_slot() {
+    let mut r = Rig::new();
+    let hero = r.training(1071, Some(0));
+    let sword = r.item(SWORD);
+    assert!(r.equip(hero, sword, 0));
+    assert_eq!(r.module_int("kind"), Some(1071));
+
+    let mut r = Rig::new();
+    let hero = r.training(1071, Some(1));
+    let sword = r.item(SWORD);
+    assert!(r.equip(hero, sword, 0));
+    assert_eq!(r.module_int("kind"), None, "the step waits for the off hand");
+
+    let mut r = Rig::new();
+    r.training(1071, None);
+    let stranger = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let sword = r.item(SWORD);
+    assert!(r.equip(stranger, sword, 0));
+    assert_eq!(r.module_int("kind"), None, "not a party member");
+}
+
+/// `CCCreature::Equip`'s ammunition step runs before the move asks whether the slot takes the item (0x006BC87F, ahead of
+/// 0x006BC995): equipping crossbow bolts where they cannot go, with a bow that shoots arrows in the main hand, still takes
+/// the bow off into the backpack and destroys the bow's made arrows; the equip itself fails (0x006BCA49). The step's
+/// branches: not ammunition (0x006BC863: the bow), made ammunition (0x006BC876: the bow's own, equipped by MakeAmmunition,
+/// takes nothing off), a launcher of another base item (0x006BC939), an empty off hand (0x006BC957), and a main hand that
+/// shoots nothing (0x006BC927: a sword, taken off by real arrows); with no main hand (0x006BC8F9) nothing is taken off. The
+/// made arrows' destroy is `DestroyMadeAmmo` (0x006A5D63 for an empty slot, 0x006A5D72 for real arrows left).
+#[test]
+fn equip_0x006bc7f0_runs_the_ammunition_step_before_the_slot_is_asked() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let bow = r.item(BOW);
+    assert!(r.equip(c, bow, 0));
+    let made = r.slot(c, 2).unwrap();
+    assert!(r.made(made));
+    let bolts = r.item(BOLTS);
+    assert!(!r.equip(c, bolts, 0), "bolts do not go in the main hand");
+    assert_eq!(r.slot(c, 0), None);
+    assert!(r.w.backpack(c).contains(&bow));
+    assert!(r.w.get(made).is_none(), "the made arrows are destroyed");
+
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let sword = r.item(SWORD);
+    assert!(r.equip(c, sword, 0));
+    let arrows = r.item(ARROWS);
+    assert!(r.equip(c, arrows, 2));
+    assert_eq!(r.slot(c, 0), None, "a sword shoots nothing: off it comes");
+    assert!(r.w.backpack(c).contains(&sword));
+    // Real arrows over real arrows: the destroy leaves them, the move puts them out.
+    let more = r.item(ARROWS);
+    assert!(r.equip(c, more, 2));
+    assert!(r.w.backpack(c).contains(&arrows));
+}
+
+/// After the move, a melee weapon (0x006BCAC6) unequips the set's real ammunition (0x006BCB26) after its own EQUIP: the
+/// creature's script hears the sword's EQUIP (11) first and the arrows' UNEQUIP (12) last, and the arrows are in the
+/// backpack. A shield (0x006BCAB8) does too; a staff (0x006BCAD4) leaves its own made ammunition (0x006BCB1C); an empty
+/// slot 2 (0x006BCB0D) has nothing to take off. A slot of 255 lets the item choose (0x006BC995), and what the slot held
+/// is put out into the backpack (0x006BCA5D).
+#[test]
+fn equip_0x006bc7f0_clears_real_ammunition_after_the_new_items_equip() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    r.w.get_mut(c).unwrap().script = "listener".into();
+    r.scripts = std::mem::take(&mut r.scripts).with("listener", keep_kind(c, "last"));
+    let arrows = r.item(ARROWS);
+    assert!(r.equip(c, arrows, 2));
+    let sword = r.item(SWORD);
+    assert!(r.equip(c, sword, 0));
+    assert_eq!(r.slot(c, 2), None);
+    assert!(r.w.backpack(c).contains(&arrows));
+    assert_eq!(
+        r.w.get(c).unwrap().locals.ints.get("last"),
+        Some(&12),
+        "UNEQUIP after EQUIP"
+    );
+
+    // A shield clears real arrows; a second sword chooses the main hand and puts the first out.
+    let arrows = r.item(ARROWS);
+    assert!(r.equip(c, arrows, 2));
+    let shield = r.item(SHIELD);
+    assert!(r.equip(c, shield, 1));
+    assert_eq!(r.slot(c, 2), None);
+    let second = r.item(SWORD);
+    assert!(r.equip(c, second, 255));
+    assert_eq!(r.slot(c, 0), Some(second));
+    assert!(r.w.backpack(c).contains(&sword));
+
+    // A staff's own made bolt stays in slot 2 after the staff's equip.
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let staff = r.item(STAFF);
+    assert!(r.equip(c, staff, 0));
+    let bolt = r.slot(c, 2).expect("the staff's made bolt");
+    assert!(r.made(bolt));
+}
+
+/// `CCCreature::Unequip` (0x006B7690) sends the training event 1070 with the slot the item left (0x006B788D), after a
+/// move done by a member of the active party; a creature outside it (0x006B784B) sends nothing.
+#[test]
+fn unequip_0x006b7690_sends_training_event_1070_with_the_slot() {
+    let mut r = Rig::new();
+    let hero = r.training(1070, Some(0));
+    let sword = r.item(SWORD);
+    assert!(r.equip(hero, sword, 0));
+    assert!(r.unequip(hero, sword));
+    assert_eq!(r.module_int("kind"), Some(1070));
+
+    let mut r = Rig::new();
+    r.training(1070, None);
+    let stranger = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let sword = r.item(SWORD);
+    assert!(r.equip(stranger, sword, 0));
+    assert!(r.unequip(stranger, sword));
+    assert_eq!(r.module_int("kind"), None);
+}
+
+/// Nothing in `CCCreature::Unequip` asks that the item is worn (0x006B776B): UnequipItem of an item in a chest moves it into
+/// the creature's backpack and answers 1; one already there is a move done with nothing moved; a loose item, in no location
+/// (0x006B7708), is moved too.
+#[test]
+fn unequip_0x006b7690_moves_an_item_not_worn_into_the_backpack() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+    let sword = r.item(SWORD);
+    r.w.get_mut(sword).unwrap().item.as_mut().unwrap().owner = chest;
+    r.w.get_mut(chest).unwrap().inventory.push(sword);
+    assert!(r.unequip(c, sword));
+    assert!(r.w.backpack(c).contains(&sword));
+    assert!(!r.w.get(chest).unwrap().inventory.contains(&sword));
+    assert!(r.unequip(c, sword), "already in the backpack");
+    let loose = r.item(SHIELD);
+    assert!(r.unequip(c, loose));
+    assert!(r.w.backpack(c).contains(&loose));
+}
+
+/// After a move done, real ammunition (0x006B77A7) with a launcher in the set's main hand (0x006B77E1) whose `Ammo` is not 0
+/// (0x006B7813) has ammunition made in its place: taking real arrows off a bow leaves made arrows; with a sword in the main
+/// hand, or none, nothing is made. Made ammunition unequipped is destroyed (0x006B773D).
+#[test]
+fn unequip_0x006b7690_makes_ammunition_for_the_launcher() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let bow = r.item(BOW);
+    assert!(r.equip(c, bow, 0));
+    let arrows = r.item(ARROWS);
+    assert!(r.equip(c, arrows, 2));
+    assert!(r.unequip(c, arrows));
+    let made = r.slot(c, 2).expect("made arrows in their place");
+    assert!(r.made(made));
+    assert!(r.unequip(c, made));
+    assert!(r.w.get(made).is_none());
+
+    for main in [Some(SWORD), None] {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+        if let Some(base) = main {
+            let item = r.item(base);
+            assert!(r.equip(c, item, 0));
+        }
+        let arrows = r.item(ARROWS);
+        assert!(r.equip(c, arrows, 2));
+        assert!(r.unequip(c, arrows));
+        assert_eq!(r.slot(c, 2), None);
+    }
+}
+
+/// A backpack that refuses the item (`MoveItemTo` 0x00762990's `CanAddChecked`) leaves it worn: the move is not done
+/// (0x006B7797), UnequipItem answers 0, and no ammunition is made.
+#[test]
+fn unequip_0x006b7690_refused_by_a_full_backpack_leaves_the_item_worn() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let sword = r.item(SWORD);
+    assert!(r.equip(c, sword, 0));
+    // SetMaxInventorySize(1) (405) and one item in the pack.
+    r.call(c, 405, &[I(1), O(c)]);
+    let other = r.item(BOLTS);
+    r.w.get_mut(other).unwrap().item.as_mut().unwrap().owner = c;
+    r.w.get_mut(c).unwrap().inventory.push(other);
+    assert!(!r.unequip(c, sword));
+    assert_eq!(r.slot(c, 0), Some(sword));
+}
+
+/// `MakeAmmunition` (0x006A0750) loads its base item's bitm_base `DefaultResource` template over the item it makes
+/// (0x006A0855), so the made arrows carry the template's fields (its tag here), still made and not droppable; and it equips
+/// them through `CCCreature::Equip` with the flags as they are (0x006A08D3), so the equipment's `CanEquipItemInSlot` asks
+/// whether the creature may use them: a damaged template's arrows are not equipped. With no DefaultResource (0x006A0832)
+/// the made item is the bare base item (the other tests' bows).
+#[test]
+fn make_ammunition_0x006a0750_loads_the_default_resource_and_asks_the_slot() {
+    let mut r = Rig::new();
+    r.rows
+        .strings
+        .insert((6, "DefaultResource", ARROWS), "gen_im_arrow".into());
+    r.rows.templates.insert(
+        "gen_im_arrow".into(),
+        ItemTemplate {
+            base_item: ARROWS,
+            stack: 1,
+            tag: "gen_im_arrow_tag".into(),
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let bow = r.item(BOW);
+    assert!(r.equip(c, bow, 0));
+    let made = r.slot(c, 2).expect("arrows made for the bow");
+    let o = r.w.get(made).unwrap();
+    assert_eq!(o.tag, "gen_im_arrow_tag");
+    let data = o.item.as_ref().unwrap();
+    assert!(data.made && !data.droppable);
+
+    let mut r = Rig::new();
+    r.rows
+        .strings
+        .insert((6, "DefaultResource", ARROWS), "gen_im_arrow".into());
+    r.rows.templates.insert(
+        "gen_im_arrow".into(),
+        ItemTemplate {
+            base_item: ARROWS,
+            stack: 1,
+            damaged: true,
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let bow = r.item(BOW);
+    assert!(r.equip(c, bow, 0));
+    assert_eq!(
+        r.slot(c, 2),
+        None,
+        "the creature cannot use damaged arrows: none equipped"
+    );
+}
+
+/// `DestroyMadeAmmo` (0x006A5CD0) does nothing under the global flag 0x200 (0x006A5D0E), the flag a weapon-set switch holds:
+/// an EQUIP handler of the switch that unequips the made arrows leaves them in their slot (Unequip still answers done).
+#[test]
+fn destroy_made_ammo_0x006a5cd0_keeps_made_ammunition_under_a_switch() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let bow = r.item(BOW);
+    assert!(r.equip(c, bow, 0));
+    let made = r.slot(c, 2).unwrap();
+    // The switch to set 1 and back; on the way back the EQUIP handler unequips the made arrows (UnequipItem 393).
+    r.w.get_mut(c).unwrap().script = "on_equip".into();
+    let ops = vec![
+        Op::Const(O(made)),
+        Op::Const(O(c)),
+        Op::Action { command: 393, args: 2 },
+    ];
+    r.scripts = std::mem::take(&mut r.scripts).with("on_equip", ops);
+    r.with(|f| paragon_core::switch_weapon_set(f, c, 1));
+    r.with(|f| paragon_core::switch_weapon_set(f, c, 0));
+    assert!(
+        r.w.get(made).is_some(),
+        "made arrows survive an unequip inside the switch"
+    );
+    // Outside the switch the same unequip destroys them.
+    assert!(r.unequip(c, made));
+    assert!(r.w.get(made).is_none());
+}
+
+/// `CCItem::CreateItemsFromTemplate` (0x007595A0) through CreateItemOnObject (212): a count of 1 (0x00759612) is one item
+/// with the template's own stack; a larger count of an item that stacks (0x00759621) is split into full stacks and the
+/// rest (0x0075963A, 0x007596AD); one that does not stack (0x00759621) is that many items (0x00759719). No template
+/// (0x007595DF) makes none.
+#[test]
+fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
+    let mut r = Rig::new();
+    r.rows.templates.insert(
+        "quiver".into(),
+        ItemTemplate {
+            base_item: ARROWS,
+            stack: 20,
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
+    let one = r.call(c, 212, &[text("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    let [O(one)] = one[..] else { panic!("{one:?}") };
+    assert_eq!(stack(&r.w, one), 20);
+
+    let mut r = Rig::new();
+    r.rows.templates.insert(
+        "quiver".into(),
+        ItemTemplate {
+            base_item: ARROWS,
+            stack: 20,
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    r.call(c, 212, &[text("quiver"), O(c), I(150), text(""), I(0), I(1)]);
+    let mut stacks: Vec<i32> = r.w.backpack(c).iter().map(|&i| stack(&r.w, i)).collect();
+    stacks.sort_unstable();
+    assert_eq!(stacks, [51, 99]);
+
+    r.rows.templates.insert(
+        "blade".into(),
+        ItemTemplate {
+            base_item: SWORD,
+            stack: 1,
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let d = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    r.call(d, 212, &[text("blade"), O(d), I(3), text(""), I(0), I(1)]);
+    assert_eq!(r.w.backpack(d).len(), 3);
+    let none = r.call(d, 212, &[text("nothing"), O(d), I(3), text(""), I(0), I(1)]);
+    assert_eq!(none, [O(OBJECT_INVALID)]);
+}
+
+/// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0) is a round-robin: each call asks `CanUseAbility` of the one slot at
+/// the cursor and moves the cursor on (0x0071D53E), and only the call that ends the cycle publishes the reasons to the
+/// ability instances (`PublishQuickslotReasons` 0x0071D2B0, `SetInstanceError` 0x0062AFD0). So an item slot whose item is
+/// gone shows its reason only once every slot of the bar has been asked. A creature neither controlled (0x0071D4F3) nor
+/// selected (0x0071D4F7: none selected; 0x0071D50F: another) is not refreshed, the selected one is; a creature with no bars
+/// (0x0071D4B4) is left alone.
+#[test]
+fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
+    let mut r = Rig::new();
+    let hero = r.w.hero();
+    paragon_core::set_selection(&mut r.w, hero);
+    let mut bar = paragon_core::Quickbar::default();
+    for n in 0..3 {
+        let mut slot = QuickSlot::ability(POTION_ABILITY);
+        slot.tag = format!("potion{n}");
+        bar.slots.insert((0, n), slot);
+    }
+    r.w.interface.quickbars.insert(hero, bar);
+    let errors = |w: &World| -> Vec<i32> {
+        let bar = &w.interface.quickbars[&hero];
+        (0..3)
+            .map(|n| bar.error(POTION_ABILITY, &format!("potion{n}")))
+            .collect()
+    };
+    for _ in 0..2 {
+        r.with(|f| paragon_core::update_quickbar_usable(f, hero));
+        assert_eq!(errors(&r.w), [-1, -1, -1], "nothing shown before the cycle ends");
+    }
+    r.with(|f| paragon_core::update_quickbar_usable(f, hero));
+    assert_eq!(errors(&r.w), [paragon_core::REASON_NO_ITEM; 3]);
+
+    // Another creature's bar, neither controlled nor selected, is left as it is.
+    let other = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let mut bar = paragon_core::Quickbar::default();
+    bar.slots.insert((0, 0), QuickSlot::ability(POTION_ABILITY));
+    r.w.interface.quickbars.insert(other, bar);
+    r.with(|f| paragon_core::update_quickbar_usable(f, other));
+    assert_eq!(r.w.interface.quickbars[&other].error(POTION_ABILITY, ""), -1);
+    r.w.interface.selected_char = Some(hero);
+    r.with(|f| paragon_core::update_quickbar_usable(f, other));
+    assert_eq!(
+        r.w.interface.quickbars[&other].error(POTION_ABILITY, ""),
+        -1,
+        "another is selected"
+    );
+    // Selected, its one-slot bar is a cycle of one.
+    r.w.interface.selected_char = Some(other);
+    r.with(|f| paragon_core::update_quickbar_usable(f, other));
+    assert_eq!(
+        r.w.interface.quickbars[&other].error(POTION_ABILITY, ""),
+        paragon_core::REASON_NO_ITEM
+    );
+    // No bars: nothing to refresh, nothing made.
+    let bare = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    r.w.interface.selected_char = Some(bare);
+    r.with(|f| paragon_core::update_quickbar_usable(f, bare));
+    assert!(!r.w.interface.quickbars.contains_key(&bare));
+}
+
+/// `CCCreature::SetAppearance` (0x006C1400) on a changed appearance removes the projectiles stuck in the creature
+/// (`RemoveProjectilesStuckInTarget` at 0x006C15AA): SetAppearanceType (178) to another row (0x006C1470) lets them go; the
+/// same row changes nothing (0x006C1575).
+#[test]
+fn set_appearance_0x006c1400_lets_the_stuck_projectiles_go_on_a_change() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    r.w.get_mut(c).unwrap().appearance = 5;
+    r.call(c, 178, &[O(c), I(5), I(0)]);
+    assert!(!r.w.unstuck.contains(&c), "the same row is no change");
+    r.call(c, 178, &[O(c), I(6), I(0)]);
+    assert!(r.w.unstuck.contains(&c));
+}
+
+/// #444: an ammunition equip in the middle of a staff's draw. `CCCreature::RefreshWieldedWeapons` (0x006A6640), which
+/// `OnItemEquipped` and `OnItemUnequipped` run for the slot, keeps drawn weapons drawn for any slot but the hands
+/// (0x006A6663, 0x006A6667: it raises the events 3 and 4 again) and sheathes both only for a hand's slot or weapons not
+/// drawn (`UpdateWeaponTrees(0, 0)` 0x006A6685, `SetWeaponsDrawn(0, 0)`). So once EquipR has drawn the staff's hand,
+/// its made bolt destroyed and made again (slot 2: the shot's ammunition step, `MakeAmmunition` 0x006A0750 through
+/// `CCCreature::Equip`) leaves the main hand drawn.
+#[test]
+fn refresh_wielded_weapons_0x006a6640_an_ammunition_equip_keeps_a_drawn_hand() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let staff = r.item(STAFF);
+    assert!(r.equip(c, staff, 0));
+    let bolt = r.slot(c, 2).unwrap();
+    // EquipR (event 3) of the draw.
+    paragon_core::equip_animation_event(r.w.get_mut(c).unwrap(), 3);
+    assert!(r.unequip(c, bolt), "the made bolt destroyed, slot 2 emptied");
+    r.with(|f| paragon_core::shot_fired(f, c));
+    assert!(r.slot(c, 2).is_some_and(|b| r.made(b)), "a bolt made again");
+    let o = r.w.get(c).unwrap();
+    assert!(paragon_core::hand_drawn(o, true), "the main hand stays drawn");
+    assert!(paragon_core::weapons_drawn(o));
 }

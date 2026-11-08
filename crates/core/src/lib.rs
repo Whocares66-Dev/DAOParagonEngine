@@ -188,7 +188,10 @@ pub use interface::explore_actions::{
     perform_use_object, primary_kind, secondary_kind, select_hostile_under_cursor,
 };
 pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
-pub use interface::quickbar::{QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, set_quickslot};
+pub use interface::quickbar::{
+    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, set_quickslot, update_quickbar_usable,
+    update_quickbars,
+};
 pub use interface::sound::SoundRequest;
 pub use interface::target_cycle::{Candidate, TARGET_RADIUS, TargetRule, step_sorted_target, targeting_start};
 pub use interface::views;
@@ -210,9 +213,10 @@ pub use items::loot::{
 };
 pub use items::saved::{Holding, SavedItem, restore_item};
 pub use items::{
-    GuiItemMove, ItemData, ItemProps, ItemTemplate, PropertyVfx, TemplateItem, TemplateItems, destroy_item, equip_item,
-    equip_item_gui, equip_sound_row, give_placeable_items, give_template_items, make_ammo, move_lone_off_hands,
-    repair_item_gui, shot_fired, switch_weapon_set, unequip_item, unequip_item_gui, unequip_sound_row,
+    GuiItemMove, ItemData, ItemProps, ItemTemplate, PropertyVfx, TemplateItem, TemplateItems, destroy_item,
+    drop_item_gui, equip_item, equip_item_gui, equip_sound_row, give_placeable_items, give_template_items, make_ammo,
+    move_lone_off_hands, repair_item_gui, shot_fired, switch_weapon_set, unequip_item, unequip_item_gui,
+    unequip_sound_row,
 };
 pub use party::flee::{fan_step, flee_goal};
 pub use party::follow::{

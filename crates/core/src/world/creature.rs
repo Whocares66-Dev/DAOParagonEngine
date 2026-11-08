@@ -646,6 +646,7 @@ impl Functions<'_> {
                 // so the stats' modal check follows (0x006C1591, modal.rs); a new race keeps both and is not one.
                 if command == 264 {
                     self.check_modal_abilities(o, false, 0, true);
+                    self.remove_projectiles_stuck_in(o);
                 }
             }
             return Ok(());

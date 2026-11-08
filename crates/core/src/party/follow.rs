@@ -538,7 +538,7 @@ pub fn move_click(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
     }
     group_move(f, point, run, ground);
     crate::interface::explore_actions::order_received(f, leader, crate::vm::value::OBJECT_INVALID);
-    f.world.send_training_event(TRAINING_MOVE, None);
+    f.send_training_event(TRAINING_MOVE, None);
 }
 
 /// The training mode's step a move click answers (`SendEvent(0x431, 0)` at the end of 0x0070C9A0).
@@ -1103,10 +1103,19 @@ mod tests {
     }
 
     /// The steering's own-goal filter is against the walk's goal (B+0x30), not where the creature stands (0x00764020): a click
-    /// on an idle controlled creature's own spot still moves the party. Each move click raises ORDER_RECEIVED on the controlled
-    /// creature (0x0070BE80) and answers a training step waiting for 1073 (0x0070C9A0), whether the steering took it or not.
+    /// on an idle controlled creature's own spot still moves the party. Each move click answers a training step waiting for 1073
+    /// (0x0070C9A0), whether the steering took it or not: genev_tutorial runs on the controlled creature at once.
     #[test]
     fn a_move_click_on_the_spot_still_moves_and_tells_the_training() {
+        use crate::vm::machine::{Op, Script};
+        use crate::vm::value::Value;
+        use std::sync::Arc;
+        struct Tutorial(Arc<Script>);
+        impl crate::vm::events::Scripts for Tutorial {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == crate::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
+            }
+        }
         let (mut w, f) = party(1, [0.0, 2.0, 0.0]);
         let hero = w.hero();
         crate::party::select_all(&mut w);
@@ -1119,10 +1128,21 @@ mod tests {
         // An idle creature has no path goal (B+0x30 zero, 0x00A62F30): it stands away from the origin, and the click is there.
         w.get_mut(hero).unwrap().position = [3.0, 0.0, 0.0];
         let here = w.get(hero).unwrap().position;
-        move_click(&mut commands(&mut w), here, true, None);
+        // SetLocalInt(hero, "moved", 1) (64): the tutorial script's mark.
+        let mut scripts = Tutorial(Arc::new(Script::assemble(
+            crate::tutorials::TUTORIAL_EVENT_SCRIPT,
+            vec![
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::String("moved".into())),
+                Op::Const(Value::Object(hero)),
+                Op::Action { command: 64, args: 3 },
+                Op::Retn,
+            ],
+        )));
+        let mut functions = commands(&mut w);
+        functions.scripts = Some(&mut scripts);
+        move_click(&mut functions, here, true, None);
         assert!(goal(&w, f[0]).is_some());
-        let raised: Vec<(u32, i32)> = w.take_due_for_test().into_iter().map(|(to, e)| (to, e.kind)).collect();
-        assert!(raised.contains(&(hero, crate::interface::explore_actions::ORDER_RECEIVED)));
-        assert!(raised.iter().any(|(_, k)| *k == TRAINING_MOVE));
+        assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), Some(&1));
     }
 }

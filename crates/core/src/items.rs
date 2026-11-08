@@ -558,12 +558,12 @@ pub fn equip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32
 
 /// `GUI.SelectedChar.UnequipItem <item>` (`UnequipItemMessage`, 0x006BC050): the click plays first, whatever comes of the
 /// unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`).
-pub fn unequip_item_gui(f: &mut Functions<'_>, item: u32) -> GuiItemMove {
+pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
     if f.world.get(item).is_none() {
         return GuiItemMove::default();
     }
     let (kind, variation) = sound_cells(f, item);
-    let done = f.unequip(item);
+    let done = f.unequip(creature, item);
     GuiItemMove {
         done,
         sound_row: Some(unequip_sound_row(kind, variation)),
@@ -594,9 +594,9 @@ pub fn equip_item(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32) ->
     f.equip(creature, item, slot, -1)
 }
 
-/// `CCCreature::Unequip` (0x006B7690): the item out of its slot into the backpack.
-pub fn unequip_item(f: &mut Functions<'_>, item: u32) -> bool {
-    f.unequip(item)
+/// `CCCreature::Unequip` (0x006B7690): the item into the creature's backpack.
+pub fn unequip_item(f: &mut Functions<'_>, creature: u32, item: u32) -> bool {
+    f.unequip(creature, item)
 }
 
 /// The inventory's close (`GUIInventory::Close` 0x007315E0, 0x007317B9-0x0073189E): for each active party member whose
@@ -614,7 +614,7 @@ pub fn move_lone_off_hands(f: &mut Functions<'_>) {
         if let (None, Some(item)) = (main, off)
             && off_type != 3
         {
-            f.unequip(item);
+            f.unequip(member, item);
             f.with_flags(NO_WRAPPER_CHECK, |f| f.equip(member, item, SLOT_MAIN, -1));
         }
     }
@@ -635,8 +635,18 @@ pub fn shot_fired(f: &mut Functions<'_>, creature: u32) {
 
 /// `GUI.SelectedChar.DropItem <item>`: the item out of whoever holds it and destroyed (the panel's destroy;
 /// `CCCreature::HandleMessage_DropItemMessage` 0x006A72E0): `ForScript_RemoveItem(item, -1)` with the global flag 0x400 set, so
-/// its INVENTORY_REMOVED and UNEQUIP are delivered at once. The quickbar's usable marks refreshed after
-/// (`CCCreatureStats::UpdateQuickbarUsable`) are the host's.
+/// its INVENTORY_REMOVED and UNEQUIP are delivered at once. The store's sale and purchase destroy an item the same way.
 pub fn destroy_item(f: &mut Functions<'_>, item: u32) {
     f.with_flags(DELIVER_NOW, |f| f.remove_and_destroy(item));
+}
+
+/// `CCCreature::HandleMessage_DropItemMessage` (0x006A72E0) on the creature the screen shows: the item destroyed
+/// ([`destroy_item`]), then the creature's quickbar step (`UpdateQuickbarUsable` 0x0071D4A0).
+pub fn drop_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
+    destroy_item(f, item);
+    crate::interface::quickbar::update_quickbar_usable(f, creature);
+    GuiItemMove {
+        done: true,
+        ..Default::default()
+    }
 }

@@ -269,7 +269,6 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::audio::gamesound::InterfaceSounds>()
             .init_resource::<GuiInput>()
             .init_resource::<SharedTree>()
-            .init_resource::<QuickslotsUsable>()
             // drive's Shares and the movies' names read the portraits' registry whatever movies are played; the
             // portrait plugin, added only with the portraits movie, fills them (PARAGON_GUI=mainmenu alone panicked).
             .init_resource::<crate::ui::portrait::Registered>()
@@ -282,7 +281,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::approval::refresh,
                     crate::ui::tutorials::refresh,
                     crate::ui::tactics::sync,
-                    quickslots_usable,
+                    quickbars_update,
                     refresh_tree,
                     over_frame,
                     // `UpdateGUI` (0x0052A470, F5) is after the world pass and the mode's update (F3).
@@ -1015,46 +1014,34 @@ fn creature_name(
 }
 
 /// The party as the script world holds it, as the interface's tree.
-/// Each creature's current bar's slots, as `CanUseAbility` answers them (`paragon_core::quickslot_usable`, the refresh
-/// 0x0071D1B0), worked out before the tree is: the test runs an item's restriction scripts (`ForScript_CanUseItem`
-/// 0x006AE8B0, through `PartyData::CanUseItem` 0x0062AA80), which need the world and the scripts.
-#[derive(Resource, Default)]
-pub struct QuickslotsUsable(std::collections::HashMap<(u32, i32), Result<(), Option<i32>>>);
-
-fn quickslots_usable(
+/// The party's per-frame quickbar step (`CCParty::UpdateMemberGuiStats` 0x0062FD60, from the explore, combat, GUI and
+/// creation modes' updates): `paragon_core::update_quickbars`, one slot of each member's bar asked `CanUseAbility` and the
+/// reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The interface's selected character,
+/// which the step also refreshes, is the screens' creature (the tree's), handed to the world first.
+fn quickbars_update(
+    tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     talks: Res<Talks>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
-    casts: Query<(&crate::scripting::ScriptObject, &crate::scripting::abilities::Casting)>,
-    mut usable: ResMut<QuickslotsUsable>,
 ) {
-    usable.0.clear();
-    let bars: Vec<(u32, Vec<i32>)> = world
-        .0
-        .interface
-        .quickbars
-        .iter()
-        .map(|(&o, bar)| {
-            let slots = bar
-                .slots
-                .keys()
-                .filter(|(b, n)| *b == bar.current && (0..paragon_core::QUICKSLOTS).contains(n))
-                .map(|&(_, n)| n)
-                .collect();
-            (o, slots)
-        })
-        .collect();
-    for (o, slots) in bars {
-        let conjuring = crate::scripting::abilities::conjuring_of(&casts, o);
-        crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            for n in slots {
-                usable
-                    .0
-                    .insert((o, n), paragon_core::quickslot_usable(f, o, n, conjuring));
-            }
-        });
+    let selected = tree.0.lock().unwrap().selected_char;
+    let w = &mut world.0;
+    w.interface.selected_char = Some(selected.unwrap_or_else(|| paragon_core::controlled(w)));
+    use paragon_core::GameMode;
+    if !matches!(
+        w.interface.game_mode,
+        GameMode::Explore | GameMode::Combat | GameMode::Gui | GameMode::CharGen
+    ) {
+        return;
     }
+    crate::scripting::with_functions(
+        &mut world,
+        &install.0,
+        &mut cache,
+        Some(&talks),
+        paragon_core::update_quickbars,
+    );
 }
 
 fn refresh_tree(
@@ -1069,7 +1056,6 @@ fn refresh_tree(
     held: Res<crate::conversation::dialogue::RepliesHeld>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     mut item_names: Local<ItemCache>,
-    usable_slots: Res<QuickslotsUsable>,
     mut last_container: Local<Option<u32>>,
     time: Res<Time>,
     mut load_screen: ResMut<crate::ui::loadscreen::LoadScreen>,
@@ -1547,19 +1533,19 @@ fn refresh_tree(
         .enumerate()
         .map(|(n, mut slot)| {
             slot.cooling = cooling(slot.ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
-            // The engine's "can use now" for the slot: the one rule the commands' checks run (CanUseAbility in the exe's
-            // order, the slot's item first), with the reason it gives.
-            let usable = if slot.ability == 0 {
-                Ok(())
-            } else {
-                usable_slots
-                    .0
-                    .get(&(selected_id, n as i32))
-                    .cloned()
-                    .unwrap_or(Err(None))
-            };
-            slot.unusable = usable.is_err();
-            slot.error = usable.err().flatten().unwrap_or(0);
+            // The slot's ability instance's IsError and Error, as the quickbar's step last published them
+            // (`PublishQuickslotReasons` 0x0071D2B0 through `SetInstanceError` 0x0062AFD0: IsError is Error other than -1).
+            let error = w
+                .interface
+                .quickbars
+                .get(&selected_id)
+                .and_then(|bar| {
+                    let record = bar.slots.get(&(bar.current, n as i32))?;
+                    Some(bar.error(record.ability, &record.tag))
+                })
+                .unwrap_or(-1);
+            slot.unusable = slot.ability != 0 && error != -1;
+            slot.error = error;
             // The instance's Status, which Engine_SetModalAbilityGUI sets (the slot's ActiveHighlight).
             slot.status = w
                 .get(selected_id)
@@ -4299,14 +4285,8 @@ fn screen_message(
             // the inventory's full overlay for an unequip the backpack refused.
             let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
                 "SelectedChar.EquipItem" => paragon_core::equip_item_gui(f, who, item, slot),
-                "SelectedChar.UnequipItem" => paragon_core::unequip_item_gui(f, item),
-                _ => {
-                    paragon_core::destroy_item(f, item);
-                    paragon_core::GuiItemMove {
-                        done: true,
-                        ..Default::default()
-                    }
-                }
+                "SelectedChar.UnequipItem" => paragon_core::unequip_item_gui(f, who, item),
+                _ => paragon_core::drop_item_gui(f, who, item),
             });
             {
                 let mut t = tree.0.lock().unwrap();
@@ -4331,6 +4311,7 @@ fn screen_message(
             }
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::switch_weapon_set(f, who, -1);
+                paragon_core::update_quickbar_usable(f, who);
             });
         }
         "SelectedChar.SwitchWeaponSetNow" => {
@@ -5119,6 +5100,10 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
             let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
             paragon_core::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
+            // Then the handler's usable step (0x006A74B0 calls 0x0071D4A0).
+            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                paragon_core::update_quickbar_usable(f, creature);
+            });
         }
     } else {
         return false;

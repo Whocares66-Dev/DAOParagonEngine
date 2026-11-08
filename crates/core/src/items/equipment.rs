@@ -2,9 +2,9 @@
 //! and the hands, and the weapons' ammunition and projectiles.
 
 use super::{
-    EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_EVENTS, NO_WRAPPER_CHECK,
-    SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL,
-    WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
+    BITM_BASE, EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_CAN_ADD, NO_EVENTS,
+    NO_NEW_MARK, NO_WRAPPER_CHECK, SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE,
+    TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::combat::attack::RANGED_CAP;
 
@@ -28,6 +28,11 @@ const TYPE_MELEE: i32 = 2;
 const TYPE_SHIELD: i32 = 3;
 const TYPE_STAFF: i32 = 5;
 const TYPE_AMMO: i32 = 7;
+
+/// script.ldf's `EVENT_TYPE_TRAINING_UNEQUIP` (0x42E) and `EVENT_TYPE_TRAINING_EQUIP` (0x42F): the training events
+/// `CCCreature::Unequip` (0x006B788D) and `CCCreature::Equip` (0x006BCBA4) send with the slot.
+const TRAINING_UNEQUIP: i32 = 0x42E;
+const TRAINING_EQUIP: i32 = 0x42F;
 
 impl Functions<'_> {
     /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a humanoid (`ForScript_IsHumanoid` 0x006A25A0, its apr_base
@@ -125,32 +130,65 @@ impl Functions<'_> {
             if self.item(ammo).is_some_and(|i| i.base_item == want) {
                 return;
             }
-            self.unequip_in(ammo, false);
+            self.displace(ammo);
         }
-        // Its variation, the launcher's variation row's DefaultAmmoVariation, 1 where it has none (MakeAmmunition
-        // 0x006A0750, at 0x006A08A3): the quiver its back shows.
-        let launcher_row = self.item(main).map_or(0, |i| i.variation);
-        let variation = self
-            .base_column(main, "Variation_Worksheet")
-            .and_then(|sheet| self.data?.m2da_int(sheet, "DefaultAmmoVariation", launcher_row, ""))
-            .unwrap_or(1);
-        let id = self.world.add(ObjectType::Item, "", "", OBJECT_INVALID, [0.0; 3]);
-        let template = ItemTemplate {
-            base_item: want,
-            variation,
-            stack: 1,
-            ability: -1,
-            ..ItemTemplate::default()
+        self.make_ammunition(want, main, creature, set);
+    }
+
+    /// `CCCreature::MakeAmmunition(ammo base item, launcher, set)` (0x006A0750): nothing under the global flag 0x200
+    /// (0x006A0795). Else an item of the base item, marked made (+0x5D0) and not droppable (+0x4B0 cleared, so a corpse's
+    /// made ammunition is no loot for `HasLootableItems` 0x006A90D0 and makes no body bag, #320). Where the base item's
+    /// bitm_base `DefaultResource` names a template (0x006A0832; the arrows' `gen_im_arrow`, the bolts' `gen_im_bolt`), that
+    /// `.uti` is loaded over it (`CCItem::LoadTemplate` 0x00755820 through slot 0x1C0, no tag given): the item's fields are
+    /// those of any item made from the template (the .uti's fields through `CCItem::ReadFields` 0x007572D0 and
+    /// `CCObject::ReadFields` 0x0069AAD0: its tag, its TemplateResRef, its properties); that load writes no +0x5D0, and
+    /// its Droppable read (0x0075789D) defaults to 0, which no .uti of the install sets, so the item stays made and not
+    /// droppable. Then its variation: where the launcher's bitm_base `Variation_Worksheet` names a
+    /// table (0x006A088D), that table's `DefaultAmmoVariation` at the launcher's variation row, 1 where the cell is not
+    /// there (0x006A08A3): the quiver its back shows. Last it is equipped in the set's RANGEDAMMO through `CCCreature::Equip`
+    /// with the global flags as they are (0x006A08D3, no 0x100), so the equipment's `CanEquipItemInSlot` is asked and
+    /// ammunition the creature may not use is not equipped; such an item is destroyed here, where the exe leaves it unheld.
+    fn make_ammunition(&mut self, base_item: i32, launcher: u32, creature: u32, set: i32) {
+        if self.world.inventory_flags & NO_AMMO != 0 {
+            return;
+        }
+        let resource = self
+            .data
+            .and_then(|d| d.m2da_string(BITM_BASE, "DefaultResource", base_item, ""))
+            .unwrap_or_default();
+        // The template's load over the item (0x006A0855).
+        let loaded = if resource.is_empty() {
+            None
+        } else {
+            self.make_item(&resource)
         };
-        let mut data = ItemData::of(&template);
-        data.made = true;
-        // Not droppable: 0x006A0750 clears the new item's +0x4B0, so a corpse's made ammunition is no loot for
-        // `HasLootableItems` (0x006A90D0) and makes no body bag (#320).
-        data.droppable = false;
-        if let Some(o) = self.world.get_mut(id) {
-            o.item = Some(data);
+        let id = loaded.unwrap_or_else(|| {
+            let id = self.world.add(ObjectType::Item, "", "", OBJECT_INVALID, [0.0; 3]);
+            let data = ItemData::of(&ItemTemplate {
+                base_item,
+                stack: 1,
+                ability: -1,
+                ..ItemTemplate::default()
+            });
+            if let Some(o) = self.world.get_mut(id) {
+                o.item = Some(data);
+            }
+            id
+        });
+        let launcher_row = self.item(launcher).map_or(0, |i| i.variation);
+        let variation = self.base_column(launcher, "Variation_Worksheet").map(|sheet| {
+            self.data
+                .and_then(|d| d.m2da_int(sheet, "DefaultAmmoVariation", launcher_row, ""))
+                .unwrap_or(1)
+        });
+        if let Some(i) = self.item_mut(id) {
+            i.made = true;
+            i.droppable = false;
+            if let Some(v) = variation {
+                i.variation = v;
+            }
         }
-        if !self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, id, SLOT_RANGEDAMMO, set)) {
+        if !self.equip(creature, id, SLOT_RANGEDAMMO, set) {
             self.remove_and_destroy(id);
         }
     }
@@ -181,8 +219,13 @@ impl Functions<'_> {
         self.default_ammo(creature, set);
     }
 
-    /// The made ammunition of a creature's weapon set destroyed (`0x006A5CD0`): out of its slot, no event but UNEQUIP.
+    /// The made ammunition of a creature's weapon set destroyed (`CCCreature::DestroyMadeAmmo` 0x006A5CD0): out of its slot,
+    /// no event but UNEQUIP. Nothing under the global flag 0x200 (0x006A5D0E), the flag a weapon-set switch holds, so made
+    /// ammunition stays in its slot then.
     pub(super) fn destroy_made_ammo(&mut self, creature: u32, set: i32) {
+        if self.world.inventory_flags & NO_AMMO != 0 {
+            return;
+        }
         if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
             && self.is_made(ammo)
         {
@@ -504,6 +547,16 @@ impl Functions<'_> {
         self.recompute_weapon_style(creature);
     }
 
+    /// The changed appearance's projectiles (`CCCreature::SetAppearance` 0x006C1400, when the row or the gender differs or
+    /// the call forces it, 0x006C1575): after the stats' modal check, every projectile stuck in the creature is removed
+    /// (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00 at 0x006C15AA), so a shapechanged creature's arrows
+    /// vanish at once. The host removes them ([`crate::World::unstuck`]).
+    pub(crate) fn remove_projectiles_stuck_in(&mut self, creature: u32) {
+        if !self.world.unstuck.contains(&creature) {
+            self.world.unstuck.push(creature);
+        }
+    }
+
     /// `0x006AB100` (the corpse test of the on-unequip `0x006C19F0`, whose weapon-style recompute
     /// `0x006B8D40` it skips): the creature is dead (vtable `+0x1D0`, `IsDead` `0x006A3660`: health at
     /// or below 0, DAOLib dev/COMBAT.md), its body bag (`+0x790`) is a placeable whose vtable `+0x100(0)`
@@ -524,48 +577,76 @@ impl Functions<'_> {
     /// (`0x00797D10`) runs the creature's on-equip for the active set alone, and only stores the
     /// item's location otherwise (DAOLib dev/ITEMS.md, "Read for DAOParagonEngine #169 (items)").
     /// A set of -1 (or any not below the set count) is the active one (`0x00797AA0`).
-    /// False where the creature or the item is not, or the slot does not take the item.
+    /// False where the creature or the item is not (the callers' lookups), or the slot does not take the item.
+    ///
+    /// The order is `CCCreature::Equip`'s (0x006BC7F0), under the global flags 0x52 for the whole call (no inventory events,
+    /// no backpack limit, no new mark):
+    /// 1. the ammunition step, before anything asks whether the slot takes the item (0x006BC863..0x006BC957): ammunition
+    ///    that is not made destroys the set's made ammunition (`DestroyMadeAmmo` 0x006A5CD0), and a main hand item whose
+    ///    bitm_base `Ammo` (0xE6203B7E) is 0 or another base item is unequipped (`CCCreature::Unequip` 0x006B7690), then the
+    ///    off hand, read before it;
+    /// 2. the move (0x006BC995): its slot chosen, refused or taken; an item already there is a move done with nothing moved;
+    /// 3. after a move done (0x006BCA49), a melee weapon, shield or staff (bitm_base `Type` 2, 3, 5) unequips the set's
+    ///    RANGEDAMMO unless it is made (0x006BCAB8..0x006BCB1C), after the new item's EQUIP; then, for a member of the active
+    ///    party, the tutorial control's `SendEvent(0x42F, slot)` (0x006BCB41..0x006BCBA4);
+    /// 4. moved or not, the stats' `UpdateQuickbarUsable` (0x0071D4A0).
     pub(crate) fn equip(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> bool {
         if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) || self.item(item).is_none() {
             return false;
         }
-        let mask = self.base_column(item, "EquippableSlots");
-        let kind = self.base_column(item, "Type").unwrap_or(0);
-        let active = active_set(self.world, creature);
-        let set = resolve_set(self.world, creature, set);
-        let slot = if slot == SLOT_INVALID {
-            // The item chooses its slot (`MoveItem`'s 0x00762C40 through `Equipment::FindLocationFor` 0x00797EC0).
-            match self.find_equip_slot(creature, item, set) {
-                Some(s) => s,
-                None => return false,
-            }
-        } else {
-            // Where bitm_base is not at hand, any slot takes it.
-            if mask.is_some_and(|m| !(0..32).contains(&slot) || m & (1 << slot) == 0) {
-                return false;
-            }
-            slot
-        };
-        if in_slot(self.world, creature, slot, set) == Some(item) {
-            return true;
-        }
-        // Ammunition that is not made (`CCCreature::Equip` 0x006BC7F0, first step): the made ammunition of the set is destroyed
-        // (`DestroyMadeAmmo` 0x006A5CD0), then, only with a main hand item, that item's bitm_base `Ammo` (0xE6203B7E) is
-        // compared with the new ammunition's base item, and a main hand that shoots none, or another, is unequipped, the off hand
-        // with it. With no main hand item nothing is unequipped.
-        if self.base_column(item, "Type") == Some(TYPE_AMMO) && !self.is_made(item) {
-            self.destroy_made_ammo(creature, set);
-            if let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set) {
-                let base = self.item(item).map_or(0, |i| i.base_item);
-                let shoots = self.base_column(main, "Ammo").unwrap_or(0);
-                if shoots == 0 || shoots != base {
-                    for hand in [SLOT_MAIN, SLOT_OFFHAND] {
-                        if let Some(h) = in_slot(self.world, creature, hand, set) {
-                            self.unequip_in(h, false);
+        self.with_flags(NO_EVENTS | NO_CAN_ADD | NO_NEW_MARK, |f| {
+            let set = resolve_set(f.world, creature, set);
+            // The ammunition step, at entry (0x006BC87F), ahead of the move's slot test.
+            if f.base_column(item, "Type") == Some(TYPE_AMMO) && !f.is_made(item) {
+                f.destroy_made_ammo(creature, set);
+                if let Some(main) = in_slot(f.world, creature, SLOT_MAIN, set) {
+                    let base = f.item(item).map_or(0, |i| i.base_item);
+                    let shoots = f.base_column(main, "Ammo").unwrap_or(0);
+                    if shoots == 0 || shoots != base {
+                        let off = in_slot(f.world, creature, SLOT_OFFHAND, set);
+                        f.unequip(creature, main);
+                        if let Some(off) = off {
+                            f.unequip(creature, off);
                         }
                     }
                 }
             }
+            let moved = f.equip_move(creature, item, slot, set);
+            if let Some(slot) = moved {
+                if matches!(f.base_column(item, "Type"), Some(TYPE_MELEE | TYPE_SHIELD | TYPE_STAFF))
+                    && let Some(ammo) = in_slot(f.world, creature, SLOT_RANGEDAMMO, set)
+                    && !f.is_made(ammo)
+                {
+                    // After the move and the new item's EQUIP (0x006BCB26).
+                    f.unequip(creature, ammo);
+                }
+                if crate::party::in_party(f.world, creature) {
+                    f.send_training_event(TRAINING_EQUIP, Some(u64::from(slot as u8)));
+                }
+            }
+            crate::interface::quickbar::update_quickbar_usable(f, creature);
+            moved.is_some()
+        })
+    }
+
+    /// The move of [`Self::equip`] (`ItemLocation::MoveItemTo` 0x00762990, or `MoveItemToSlot` 0x00762C40 for slot 255): the
+    /// slot the item went to, none where the move was refused.
+    fn equip_move(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> Option<i32> {
+        let mask = self.base_column(item, "EquippableSlots");
+        let active = active_set(self.world, creature);
+        let slot = if slot == SLOT_INVALID {
+            // The item chooses its slot (`MoveItem`'s 0x00762C40 through `Equipment::FindLocationFor` 0x00797EC0).
+            self.find_equip_slot(creature, item, set)?
+        } else {
+            // Where bitm_base is not at hand, any slot takes it.
+            if mask.is_some_and(|m| !(0..32).contains(&slot) || m & (1 << slot) == 0) {
+                return None;
+            }
+            slot
+        };
+        // Already there: the move is done with nothing moved (0x00762A62).
+        if in_slot(self.world, creature, slot, set) == Some(item) {
+            return Some(slot);
         }
         // `Equipment::CanAdd` (0x007970D0) asks `CanEquipItemInSlot` (0x006AF630, with the creature's use test) of the slot
         // before the item moves, unless the global flags hold 0x100 (the wrappers' bypass); `CCCreature::Equip` 0x006BC7F0
@@ -573,14 +654,14 @@ impl Functions<'_> {
         if self.world.inventory_flags & NO_WRAPPER_CHECK == 0
             && self.can_equip_in_slot(creature, item, slot, true) != EQUIP_OK
         {
-            return false;
+            return None;
         }
         let (from, was) = self.detach(item);
         if let Some(s) = was {
             self.equip_event(EVENT_UNEQUIP, from, item, s);
         }
         if let Some(old) = in_slot(self.world, creature, slot, set) {
-            self.unequip_in(old, false);
+            self.displace(old);
         }
         let main = in_slot(self.world, creature, SLOT_MAIN, set);
         let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
@@ -588,23 +669,15 @@ impl Functions<'_> {
             && self.two_handed(item)
             && let Some(off) = off
         {
-            self.unequip_in(off, false);
+            self.displace(off);
         }
         if slot == SLOT_OFFHAND
             && let Some(main) = main.filter(|m| self.two_handed(*m))
         {
-            self.unequip_in(main, false);
-        }
-        if matches!(kind, TYPE_MELEE | TYPE_SHIELD | TYPE_STAFF)
-            && slot != SLOT_RANGEDAMMO
-            && let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
-        {
-            self.unequip_in(ammo, false);
+            self.displace(main);
         }
         let in_active = set == active || !WEAPON_SLOTS.contains(&slot);
-        let Some(o) = self.world.get_mut(creature) else {
-            return false;
-        };
+        let o = self.world.get_mut(creature)?;
         if in_active {
             o.equipped.insert(slot, item);
         } else {
@@ -637,37 +710,81 @@ impl Functions<'_> {
         if self.base_column(item, "Ammo").unwrap_or(0) != 0 {
             self.default_ammo(creature, set);
         }
-        true
+        Some(slot)
     }
 
-    /// `CCCreature::Unequip` (0x006B7690): an equipped item out of its slot into its wearer's inventory, its
-    /// stats off and UNEQUIP run at once. Made ammunition is destroyed instead (`0x006A5CD0`), and real ammunition
-    /// taken off has ammunition made in its place from the main hand's `Ammo`. False where it is not equipped.
-    pub(crate) fn unequip(&mut self, item: u32) -> bool {
-        self.unequip_in(item, true)
-    }
-
-    /// [`Self::unequip`], with whether real ammunition leaves ammunition made behind (an equip's own clearing of a slot
-    /// does not: the slot is about to be filled).
-    fn unequip_in(&mut self, item: u32, make: bool) -> bool {
-        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
-        let Some(set) = self.set_of(owner, item) else {
+    /// `CCCreature::Unequip(item)` (0x006B7690) on `creature`, under the global flags 0x42 for the call (no inventory
+    /// events, no new mark). The slot and set are the item's location's (0x006B7708): an equipped item's own, anything
+    /// else 255 and -1, the active set (a backpack's key, `ListItemLocation::FindItemLocation` 0x007CAA00, writes slot 0xFF
+    /// and set -1 at 0x007CAA3E, 0x007CAA45; no location leaves them so). Then:
+    /// - made ammunition (+0x5D0, 0x006B773D): the set's made ammunition destroyed (`DestroyMadeAmmo` 0x006A5CD0), the
+    ///   move done;
+    /// - anything else moves into the creature's backpack (`MoveItemToSlot` 0x00762C40 to `MoveItemTo` 0x00762990), from
+    ///   wherever it is: nothing asks that it is equipped, so an item in another holder, or already in the backpack (a
+    ///   move done with nothing moved), is a move too; a backpack that refuses it (`CanAddChecked` 0x007611A0) leaves it
+    ///   where it was, the move not done.
+    ///
+    /// After a move done (0x006B7797): ammunition (bitm_base `Type` 7) with a main hand in the set whose `Ammo` is not 0 has
+    /// ammunition made (`MakeAmmunition` 0x006A0750, 0x006B7813); then, for a member of the active party, the tutorial
+    /// control's `SendEvent(0x42E, slot)` (0x006B782C..0x006B788D). Done or not, the stats' `UpdateQuickbarUsable`
+    /// (0x0071D4A0). Whether the move was done.
+    pub(crate) fn unequip(&mut self, creature: u32, item: u32) -> bool {
+        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) || self.item(item).is_none() {
             return false;
-        };
+        }
+        self.with_flags(NO_EVENTS | NO_NEW_MARK, |f| {
+            let owner = f.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+            let slot = f
+                .world
+                .get(owner)
+                .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
+                .or_else(|| {
+                    f.world
+                        .get(owner)
+                        .and_then(|o| o.weapon_sets.iter().find(|(_, i)| **i == item).map(|((_, s), _)| *s))
+                })
+                .unwrap_or(SLOT_INVALID);
+            let set = f.set_of(owner, item).unwrap_or(-1);
+            if f.is_made(item) {
+                // 0x006B773D not taken: the destroy, the move marked done, and on to the quickbar alone.
+                f.destroy_made_ammo(creature, resolve_set(f.world, creature, set));
+                crate::interface::quickbar::update_quickbar_usable(f, creature);
+                return true;
+            }
+            // From wherever it is, worn or not (0x006B776B).
+            let done = f.move_into(item, creature);
+            if done {
+                if f.base_column(item, "Type") == Some(TYPE_AMMO) {
+                    let set = resolve_set(f.world, creature, set);
+                    if let Some(launcher) = in_slot(f.world, creature, SLOT_MAIN, set) {
+                        let want = f.base_column(launcher, "Ammo").unwrap_or(0);
+                        if want != 0 {
+                            f.make_ammunition(want, launcher, creature, set);
+                        }
+                    }
+                }
+                if crate::party::in_party(f.world, creature) {
+                    f.send_training_event(TRAINING_UNEQUIP, Some(u64::from(slot as u8)));
+                }
+            }
+            crate::interface::quickbar::update_quickbar_usable(f, creature);
+            done
+        })
+    }
+
+    /// An item the move into a slot puts out (`ItemLocation::MoveItemTo`'s displaced list, 0x006BCA5D, and the default
+    /// ammunition's own clear): out of its slot into its wearer's backpack, its stats off and UNEQUIP at once; made
+    /// ammunition is destroyed. Not `CCCreature::Unequip`: no ammunition made, no tutorial event.
+    fn displace(&mut self, item: u32) {
         if self.is_made(item) {
             self.remove_and_destroy(item);
-            return true;
+            return;
         }
-        let ammo = self.base_column(item, "Type") == Some(TYPE_AMMO);
         let (owner, slot) = self.detach(item);
         self.put_in(owner, item);
         if let Some(slot) = slot {
             self.equip_event(EVENT_UNEQUIP, owner, item, slot);
         }
-        if ammo && make {
-            self.default_ammo(owner, set);
-        }
-        true
     }
 
     /// Switches a creature's weapon set (`Equipment::SwitchToSet` `0x007977D0`, DAOLib dev/ITEMS.md, "Read for

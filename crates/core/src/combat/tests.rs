@@ -1255,9 +1255,9 @@ fn is_conjuring_follows_what_the_host_files() {
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(0)]);
-    set_conjuring(&mut w, c, true);
+    set_conjuring(&mut w, c, Some(9));
     assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(1)]);
-    set_conjuring(&mut w, c, false);
+    set_conjuring(&mut w, c, None);
     assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(0)]);
 }
 

@@ -236,15 +236,20 @@ pub struct CreatureData {
 /// its conjure ([`set_conjuring`]); the cast itself is the host's (`Casting`), out of the script world's reach.
 pub(crate) const CONJURING: &str = "conjuring";
 
-/// Files whether a creature is conjuring, for IsConjuring (731).
-pub fn set_conjuring(world: &mut World, o: u32, conjuring: bool) {
+/// Files the ability a creature's use is conjuring (none where it is not), for IsConjuring (731) and for the quickbar's
+/// `CanUseAbility` (its last test, 0x0071D15D: the ability being conjured is refused).
+pub fn set_conjuring(world: &mut World, o: u32, conjuring: Option<i32>) {
     if let Some(c) = world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-        if conjuring {
-            c.state.insert(CONJURING, 1);
-        } else {
-            c.state.remove(CONJURING);
-        }
+        match conjuring {
+            Some(ability) => c.state.insert(CONJURING, ability),
+            None => c.state.remove(CONJURING),
+        };
     }
+}
+
+/// The ability a creature's use is conjuring, as the host filed it ([`set_conjuring`]).
+pub(crate) fn conjuring(world: &World, o: u32) -> Option<i32> {
+    world.get(o)?.state.get(CONJURING).copied().filter(|a| *a != 0)
 }
 
 /// An object's property of a value type, as `GetCreatureProperty` answers it, without

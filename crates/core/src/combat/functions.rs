@@ -749,6 +749,8 @@ impl Functions<'_> {
                     // script world has only creatures whose model may be built, so it always runs.
                     if changed {
                         self.check_modal_abilities(o, false, 0, true);
+                        // Then the projectiles stuck in it go (0x006C15AA).
+                        self.remove_projectiles_stuck_in(o);
                     }
                 }
             }
