@@ -676,7 +676,7 @@ fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
         .and_then(|b| daolib_sys::clip_events(&b).ok())
         .unwrap_or_default()
         .into_iter()
-        .filter(|e| e.id == CRUST_EVENT && e.text.trim().parse::<i32>().unwrap_or(0) != 0)
+        .filter(|e| e.id == CRUST_EVENT && paragon_core::wcstol(&e.text) != 0)
         .map(|e| e.time as f32)
         .collect()
 }
