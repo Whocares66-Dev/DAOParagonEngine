@@ -512,20 +512,33 @@ impl Functions<'_> {
         Some(id)
     }
 
-    /// `SetItemMaterialType`: on a wearer, the old material's stats off and the new one's on.
+    /// `SetItemMaterialType` (`ForScript_SetItemMaterialType` 0x00756540): on a wearer, the old material's stats off and the new
+    /// one's on (`ApplyItemStats` -1 then +1, 0x007565A3, 0x007565D8: the itemstats modifiers alone, the item's own property
+    /// effects left as they are); then, when the wearer has an appearance and the item's slot maps to an appearance slot
+    /// (`CAppearance::SlotOfInventorySlot` 0x007480D0: inventory slots 0, 1, 2, 4, 5, 6, 7 and 8; any other maps to none), the model's
+    /// part reloaded (`0x006C1400`) and `RecheckWeaponsDrawn(1, 1)` (0x00756634).
     pub(super) fn set_material(&mut self, item: u32, material: i32) {
         let wearer = self.wearer(item);
         if let Some(owner) = wearer {
-            self.remove_stats(owner, item);
+            self.remove_stat_modifiers(owner, item);
         }
         if let Some(i) = self.item_mut(item) {
             i.material = material;
         }
         if let Some(owner) = wearer {
-            self.add_stats(owner, item);
-            // 0x00756540 step 4: the model's part reloaded (`0x006C1400`) when the slot maps to an appearance slot
-            // (`0x007480D0`, unread: any worn item is taken as one).
-            self.appearance_changed(owner);
+            self.add_stat_modifiers(owner, item);
+            let mapped = self
+                .world
+                .get(owner)
+                .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item))
+                .is_some_and(|(slot, _)| matches!(slot, 0 | 1 | 2 | 4..=8)); // 0x007480D0's mapped slots
+            if mapped {
+                self.appearance_changed(owner);
+                // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
+                if let Some(o) = self.world.get_mut(owner) {
+                    crate::world::creature::recheck_instant(o, true);
+                }
+            }
         }
         // 0x00756540 step 5: the rune slots sized to the new count (runes.rs).
         self.fit_runes(item);

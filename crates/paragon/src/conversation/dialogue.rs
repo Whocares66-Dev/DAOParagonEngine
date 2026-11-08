@@ -993,10 +993,11 @@ fn voice_began(mut began: MessageReader<crate::audio::VoiceBegan>, mut dialogue:
     }
 }
 
-/// The talk tables' order follows the hero's gender (`Talks::set_female`).
+/// The talk tables' order follows the gender last set: the hero's, or the party leader's after `SetPartyLeader` (`Talks::set_female`).
 fn talk_tables_follow_hero(world: Option<Res<ScriptWorld>>, talks: Res<Talks>) {
     if let Some(world) = world {
-        talks.set_female(hero_female(&world));
+        // The gender `SetPartyLeader` last set (0x006361D5), the hero's until then.
+        talks.set_female(world.0.party_state.talk_female.unwrap_or_else(|| hero_female(&world)));
     }
 }
 

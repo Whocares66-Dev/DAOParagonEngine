@@ -154,10 +154,11 @@ fn interface_sounds(
     }
 }
 
-/// The backend's StopSound: the voices of the event's path that sound yet.
+/// The backend's StopSound (0x005BA100): the voices of the event's path that sound yet, the name compared as `std::operator==`
+/// compares (0x005BA1B0): exactly, so a path differing in case stops nothing.
 fn stop_started(mixer: &mut Mixer, started: &Started, event: &str) {
     for (path, v) in &started.0 {
-        if path.eq_ignore_ascii_case(event) {
+        if path == event {
             mixer.stop_event(*v);
         }
     }

@@ -340,7 +340,7 @@ impl Functions<'_> {
     }
 
     /// Adds an equipped item's stats to its wearer's property modifiers, and keeps what it added.
-    pub(super) fn add_stats(&mut self, creature: u32, item: u32) {
+    pub(super) fn add_stat_modifiers(&mut self, creature: u32, item: u32) {
         let (Some(data), Some(i)) = (self.data, self.item(item)) else {
             return;
         };
@@ -351,16 +351,25 @@ impl Functions<'_> {
         if let Some(i) = self.item_mut(item) {
             i.applied = stats;
         }
-        self.apply_item_properties(creature, item);
     }
 
-    /// Takes off what [`Self::add_stats`] put on: the stats from the wearer's property modifiers, and the item's own
-    /// properties' effects (item_props.rs).
-    pub(super) fn remove_stats(&mut self, creature: u32, item: u32) {
+    /// Takes off what [`Self::add_stat_modifiers`] put on.
+    pub(super) fn remove_stat_modifiers(&mut self, creature: u32, item: u32) {
         let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
         for (p, v) in applied.unwrap_or_default() {
             self.update_property(creature, p, MODIFIER, -v);
         }
+    }
+
+    /// An equipped item's stats and its own properties' effects (item_props.rs) on its wearer.
+    pub(super) fn add_stats(&mut self, creature: u32, item: u32) {
+        self.add_stat_modifiers(creature, item);
+        self.apply_item_properties(creature, item);
+    }
+
+    /// Takes off what [`Self::add_stats`] put on.
+    pub(super) fn remove_stats(&mut self, creature: u32, item: u32) {
+        self.remove_stat_modifiers(creature, item);
         self.unapply_item_properties(creature, item);
     }
 

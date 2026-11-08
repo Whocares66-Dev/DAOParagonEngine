@@ -849,3 +849,31 @@ fn add_instances_to_stats_0x0062a8a0_a_joiner_has_and_is_told_the_heros_item_abi
     assert!(has_ability_source(&w, late, ITEM, "potion_a", None));
     assert_eq!(acquired(&mut w), [(late, vec![1, ITEM])]);
 }
+
+/// `ForScript_GetRemainingCooldown` (0x0071CE60, used by CanUseAbility at 0x0071D126): `CooldownManager::Find` matches the ability
+/// id and the tag (0x0071CE78) for every ability type, so a cooldown kept under another tag is another entry and does not
+/// refuse an ability asked under the empty tag.
+#[test]
+fn get_remaining_cooldown_0x0071ce60_finds_the_exact_ability_and_tag_for_a_non_item_ability() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area);
+    w.now = 1.0;
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .cooldowns
+        .insert((MELEE_SHIELD, "other".into()), 5.0);
+    item(&mut w, c, 3, -1, "shield", Some(1));
+    item(&mut w, c, 5, -1, "staff", Some(0));
+    let under_other_tag = reason(can_use(&mut w, c, MELEE_SHIELD, ""));
+    assert!(
+        !matches!(under_other_tag, Err(None)),
+        "no cooldown under the empty tag: the refusal, if any, is the conditions' ({under_other_tag:?})"
+    );
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .cooldowns
+        .insert((MELEE_SHIELD, String::new()), 5.0);
+    assert!(can_use(&mut w, c, MELEE_SHIELD, "").is_err(), "the exact entry refuses");
+}

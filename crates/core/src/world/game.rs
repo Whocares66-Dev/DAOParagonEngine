@@ -547,8 +547,15 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let property = m.pop_int()?;
                 let kind = m.pop_int()?;
-                // As the engine answers it, the total worked out (properties.rs).
-                let v = self.property(o, property, kind).unwrap_or(0.0);
+                // GetCreatureProperty (over 0x0066CF60): the result starts at -1.0 and only a creature (0x0066CFC3)
+                // and a kind of 1 to 4 (0x0066CFE9) write it, with the total worked out as the engine does (properties.rs).
+                let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+                let known_kind = (1..=4).contains(&kind); // 0x0066CF60
+                let v = if creature && known_kind {
+                    self.property(o, property, kind).unwrap_or(-1.0)
+                } else {
+                    -1.0
+                };
                 m.push(Value::Float(v));
             }
             739 => {

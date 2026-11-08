@@ -43,6 +43,9 @@ pub struct PartyData {
     pub leader: u32,
     /// `AddNonPartyFollower`'s, in order.
     pub non_party: Vec<u32>,
+    /// The gender the talk tables were last ordered by `SetPartyLeader` (`CTlkTable::SetGender`, 0x006361D5): whether the new
+    /// leader is female. None until it is called: the tables follow the hero's gender, as the campaign's load set them.
+    pub talk_female: Option<bool>,
     /// The active party's order (+0x234), the order its members joined in: the active list keeps it, not the creatures'
     /// ids. The hero, ACTIVE until a state is set, is first where it is not here.
     pub joined: Vec<u32>,
@@ -100,6 +103,7 @@ impl Default for PartyData {
             selection: Vec::new(),
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
+            talk_female: None,
             joined: Vec::new(),
             pooled: Vec::new(),
             item_abilities: Default::default(),
@@ -1504,11 +1508,13 @@ impl Functions<'_> {
             625 => {
                 // SetPartyLeader (0x00636180, Party.md): the leader is any creature found, in the
                 // active party or not; who the player controls does not change. Its move to the
-                // front of the active party is `members_in_order`'s (#34). Not done: the talk
-                // table's gender set from it.
+                // front of the active party is `members_in_order`'s (#34). The talk table's gender is set from it
+                // (0x006361D5: female when the creature's gender is 2), which the host's tables follow.
                 let o = m.pop_object()?;
                 if is_creature(self.world, o) {
                     self.world.party_state.leader = o;
+                    let female = self.world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(2); // 0x00636180
+                    self.world.party_state.talk_female = Some(female);
                 }
             }
             // SetControllable 0x00660FF0: handler (DAOLib dev/script_commands)
@@ -1658,8 +1664,9 @@ impl Functions<'_> {
             // AddNonPartyFollower 0x00661370: handler (DAOLib dev/script_commands)
             351 => {
                 // AddNonPartyFollower (0x006342E0, Party.md): a creature in neither the list nor
-                // the party pool is added and made active if it was not; TRUE. Else FALSE. What its
-                // +0x240, slot +0x154 and the party's slot +0x64 do is not read.
+                // the party pool is added, UpdateAILevel run on it (0x00634347), its LOD class +0x240 made 0 (the party's,
+                // read where the band pass lists its candidates: a member of the list is class 0) and it is made active
+                // if IsActive says it is not (0x0063436E); TRUE. Else FALSE. The party's slot +0x64 is a no-op.
                 let o = m.pop_object()?;
                 let creature = is_creature(self.world, o);
                 let in_pool = pool(self.world).contains(&o);
@@ -1667,7 +1674,11 @@ impl Functions<'_> {
                 let added = creature && !in_pool && !list.contains(&o);
                 if added {
                     list.push(o);
-                    self.world.set_active(o, true);
+                    update_ai_level(self.world, o); // 0x00634347
+                    let active = self.world.get(o).is_some_and(|c| c.is_active()); // IsActive, 0x00634360
+                    if !active {
+                        self.world.set_active(o, true);
+                    }
                     // `ScriptBackend::ForScript_AddNonPartyFollower` (0x006342E0) asks the band pass at once (0x00634378).
                     self.world.band_pass_due = true;
                 }

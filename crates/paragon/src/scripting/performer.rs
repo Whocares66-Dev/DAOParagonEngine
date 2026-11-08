@@ -1601,8 +1601,8 @@ pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 /// 0x00748A40 and 0x007484A0, by the columns' hashes) over 1.8848; x1.2 for a dead creature that is not the party's.
 /// In explore (game mode 0) a creature of LOD class 0, a party member (CCObject +0x240: 2 at construction, 0 when added
 /// to the party, 0x00637560, or made a non-party follower, ForScript_AddNonPartyFollower 0x006342E0; 1 when removed,
-/// 0x006377E0, or its appearance set, CCCreature::SetAppearance; the active party taken for the class 0 here, a
-/// non-party follower not yet [I]), within
+/// 0x006377E0, or its appearance set, CCCreature::SetAppearance; the active party and the non-party followers taken for the
+/// class 0 here), within
 /// band 2's outer edge is band 0 whatever its distance (0x00618A90). A placeable is in the pass too (it is scene-controlled, `CCObject::SetSceneControlled` 0x00698E50, as its
 /// model loads, `CCPlaceable::LoadModel` 0x00752600, and an inactive object leaves the list, `CCObject::SetActive`
 /// 0x00698CD0): its distance is the same 3-D one to its model, a door's x0.5 (the placeable's BaseType +0x638 is 1,
@@ -1660,7 +1660,9 @@ pub(super) fn lod_bands(
         .iter()
         .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
         .collect();
-    let party = paragon_core::party_members(&world.0);
+    // Class 0 is the active party's and the non-party followers' (`AddNonPartyFollower` 0x006342E0 makes it 0).
+    let mut party = paragon_core::party_members(&world.0);
+    party.extend(world.0.party_state.non_party.iter().copied());
     // `RebuildBands` over the list of scene-controlled objects (0x00618DC0): each creature's and placeable's `BandDistance`
     // from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240: 0 for the party, the constructor's 2 else; the
     // 1 a removed member or an appearance change leaves is not tracked, INFERRED, and it only orders the queues).

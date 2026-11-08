@@ -157,3 +157,20 @@ fn find_perception_newcomers_tracks_only_a_trackable_darkspawn() {
         assert_eq!(w.tracked.contains(&ogre), trackable == 1, "Trackable {trackable}");
     }
 }
+
+/// `ForScript_GetPerceivedCreatureList` (0x006B3330, script command 169): the filter is 0 (every perceived creature, ascending) or
+/// 1 (the hostile ones); any other value answers an empty array (0x006B33C4).
+#[test]
+fn get_perceived_creature_list_0x006b3330_answers_nothing_for_a_filter_other_than_0_or_1() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let other = creature(&mut w, area, 5, [2.0, 0.0, 0.0]);
+    w.get_mut(hero).unwrap().creature.perceived.push(other);
+    let count = |w: &mut World, filter: i32| match call(w, hero, 169, &[O(hero), I(filter)]).as_slice() {
+        [paragon_core::Value::Array(_, items)] => items.len(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(count(&mut w, 0), 1);
+    assert_eq!(count(&mut w, 2), 0);
+    assert_eq!(count(&mut w, -1), 0);
+}

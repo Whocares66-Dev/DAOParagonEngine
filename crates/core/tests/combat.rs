@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{creature, set_health, world};
+use common::{call, creature, set_health, world};
 use paragon_core::{
     APPEARANCE_RADIUS, CommandData, Data, Functions, ItemData, ItemTemplate, ObjectType, TURN_DISABLED, TurnRun, World,
     melee_ring_spot, per_space_of, ranged_range, swing_run_failure, turn_toward_run,
@@ -178,4 +178,71 @@ fn melee_ring_spot_needs_its_attacker() {
     let (mut w, area) = world();
     let target = creature(&mut w, area, 1, [0.0; 3]);
     assert!(melee_ring_spot(&mut Functions::new(&mut w), 9999, target, true, &|_| true).is_none());
+}
+
+/// `ForScript_GetCreatureProperty` (0x0066CF60 under script command 738): the answer starts at -1.0 and is written only for a
+/// creature (0x0066CFC3) and a kind of 1 to 4 (0x0066CFE9). A placeable, no object, or another kind answers -1.0.
+#[test]
+fn get_creature_property_0x0066cf60_answers_minus_one_unless_a_creature_and_a_kind_of_1_to_4() {
+    use paragon_core::Value::{Float, Int, Object};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    set_health(&mut w, c, 25.0);
+    let placeable = w.add(paragon_core::ObjectType::Placeable, "p", "p", area, [2.0, 0.0, 0.0]);
+    let ask = |w: &mut World, o: u32, kind: i32| call(w, hero, 738, &[Object(o), Int(paragon_core::HEALTH), Int(kind)]);
+    assert_eq!(ask(&mut w, c, 3), [Float(25.0)], "CURRENT of a creature");
+    assert_eq!(ask(&mut w, placeable, 3), [Float(-1.0)]);
+    assert_eq!(ask(&mut w, paragon_core::OBJECT_INVALID, 3), [Float(-1.0)]);
+    assert_eq!(ask(&mut w, c, 0), [Float(-1.0)]);
+    assert_eq!(ask(&mut w, c, 5), [Float(-1.0)]);
+}
+
+/// `ForScript_ApplyEffectOnObject` (0x0065CA20): only an object whose type byte is 6 (a creature), 10 (a placeable), 12 (an area of
+/// effect) or 4 takes the effect (0x0065CAFB to 0x0065CB07); for another, an item here, it is freed and nothing is applied.
+#[test]
+fn apply_effect_on_object_0x0065ca20_drops_the_effect_for_a_target_of_another_type() {
+    use paragon_core::Value::{Engine as E, Float, Int, Object};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let item = w.add(paragon_core::ObjectType::Item, "i", "i", area, [2.0, 0.0, 0.0]);
+    let apply = |w: &mut World, target: u32| {
+        let id = w.keep(paragon_core::EngineData::Effect(paragon_core::EffectData {
+            kind: 1000,
+            ..Default::default()
+        }));
+        let effect = E(paragon_core::Engine { kind: 0x13, id });
+        // The duration type, the effect, the target, the duration, the creator, the ability.
+        call(
+            w,
+            hero,
+            597,
+            &[Int(1), effect, Object(target), Float(0.0), Object(hero), Int(0)],
+        );
+    };
+    apply(&mut w, item);
+    assert!(w.get(item).unwrap().effects.is_empty());
+    apply(&mut w, c);
+    assert!(
+        w.get(c).unwrap().effects.iter().any(|e| e.kind == 1000),
+        "a creature takes it"
+    );
+}
+
+/// `ForScript_SetTacticPresetID` (0x007ADB40): it stores the preset index and type (0x007ADCB4) and writes no dirty flag (+0xE4): a
+/// creature whose tactics were changed since the last load stays dirty.
+#[test]
+fn set_tactic_preset_id_0x007adb40_leaves_the_dirty_flag_as_it_was() {
+    use paragon_core::Value::Int;
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    paragon_core::restore_follower_state(&mut w, c, 1);
+    call(&mut w, hero, 367, &[paragon_core::Value::Object(c), Int(7)]);
+    w.get_mut(c).unwrap().creature.tactic_dirty = true;
+    call(&mut w, hero, 366, &[paragon_core::Value::Object(c), Int(7)]);
+    let data = &w.get(c).unwrap().creature;
+    assert_eq!(data.tactic_preset_type, 2);
+    assert!(data.tactic_dirty, "no write to +0xE4");
 }

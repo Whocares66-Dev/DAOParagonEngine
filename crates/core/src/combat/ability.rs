@@ -599,17 +599,13 @@ pub fn can_use_ability(
             format!("the ability's conditions are not met (reason {written:?})"),
         ));
     }
-    // The cooldown kept under the tag asked (`Ability_SetCooldown` keeps an item ability's under its item's tag): a
-    // cooldown under another tag is another entry (`CooldownManager::Find` 0x0071C250).
-    let now = world.now;
-    let tag = tag.to_ascii_lowercase();
+    // The cooldown kept under the (ability, tag) asked, whatever the ability's type (`CooldownManager::Find` 0x0071CE78 matches
+    // both, the tag without case): a cooldown under another tag is another entry (0x0071C250).
     let left = o
         .creature
         .cooldowns
-        .iter()
-        .filter(|((a, t), end)| *a == ability && **end > now && (ability_type != ITEM_TYPE || *t == tag))
-        .map(|(_, end)| end - now)
-        .fold(0.0, f64::max);
+        .get(&(ability, tag.to_ascii_lowercase()))
+        .map_or(0.0, |&end| (end - world.now).max(0.0));
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }

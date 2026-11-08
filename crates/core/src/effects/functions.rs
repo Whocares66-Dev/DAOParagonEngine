@@ -205,11 +205,21 @@ impl Functions<'_> {
                 let ability = m.pop_int()?;
                 // A null effect: nothing applied (effect_access.md).
                 let Some(mut e) = e else { return Ok(()) };
-                // A death effect on a creature immortal or in a deathblow (IsImmortal's answer)
-                // makes it mortal before Prepare (0x0065CA20: slot +0x168, then +0x16C(0); DAOLib
-                // dev/COMBAT.md and script_commands/objects.md), so it dies. That slot's write to
-                // the stats' property table (index 7 of +0x7C4's, 0.0) is not understood and not
-                // made.
+                // Only an object whose type byte (+0x14) is 6 (a creature), 10 (a placeable), 12 (an area of effect) or 4 (an
+                // area, which GetObjectById 0x005D5BE0 never answers) takes it; for any other, or none, the effect is freed
+                // (0x0065CAFB-0x0065CB07, 0x0065CB6B).
+                if !self.world.get(target).is_some_and(|o| {
+                    matches!(
+                        o.kind,
+                        ObjectType::Creature | ObjectType::Placeable | ObjectType::AreaOfEffect
+                    )
+                }) {
+                    return Ok(());
+                }
+                // A death effect on a creature immortal or in a deathblow (IsImmortal's answer) makes it mortal before
+                // Prepare (slot +0x168, then +0x16C(0) = `set_immortal` 0, whose Health minimum write is the exe's property 7
+                // write), so it dies. The exe does it after Prepare, on a creature only (slot 0x168
+                // is CCCreature's); Prepare reads neither the immortal flag nor the health minimum, so the order shows nothing.
                 if e.kind == TYPE_DEATH
                     && self.world.get(target).is_some_and(|o| o.kind == ObjectType::Creature)
                     && crate::world::creature::is_immortal(self.world, target) != 0

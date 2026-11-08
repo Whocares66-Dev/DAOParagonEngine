@@ -259,7 +259,8 @@ impl Functions<'_> {
             169 => {
                 // GetPerceivedCreatureList (COMMAND_GETPERCEIVEDCREATURELIST 0x00670D40): pops the object, then bHostile.
                 let o = m.pop_object()?;
-                let hostile_only = m.pop_int()? != 0;
+                // The filter is 0 (all) or 1 (the hostile); any other value answers an empty array (0x006B33C4).
+                let filter = m.pop_int()?; // the handler pops it for 0x006B3330 (0x006B33C4)
                 // The exe's list is a `std::set` of ids (+0xC18, ForScript_GetPerceivedCreatureList 0x006B3330): ascending, as
                 // vanilla answers.
                 let mut list = self.creature_data(o).map_or(Vec::new(), |c| c.perceived.clone());
@@ -267,7 +268,11 @@ impl Functions<'_> {
                 let found = list
                     .into_iter()
                     .filter(|&p| self.world.get(p).is_some())
-                    .filter(|&p| !hostile_only || hostile_to(self.world, o, p))
+                    .filter(|&p| match filter {
+                        0 => true,
+                        1 => hostile_to(self.world, o, p), // IsHostileTo, 0x006B33AC
+                        _ => false,
+                    })
                     .map(Value::Object)
                     .collect();
                 m.push(Value::Array(OBJECTS, found));
@@ -542,18 +547,17 @@ impl Functions<'_> {
                     c.tactics.entry(i).or_default().reset();
                 }
                 let mut e = crate::vm::events::EventData::new(LOAD_TACTICS_PRESET);
+                // The creator alone (0x007ADC4E): the target stays OBJECT_INVALID, as the event's constructor leaves it.
                 e.creator = o;
-                e.target = o;
                 e.objects = vec![o];
                 e.ints = vec![preset];
                 if let Err(error) = self.run_on_object(o, e) {
                     self.log.push(format!("LOAD_TACTICS_PRESET of {o}: {error}"));
                 }
-                // PresetIndex, PresetType 2 (0x007ADB40); a preset just loaded is not dirty.
+                // PresetIndex, PresetType 2 (0x007ADCB4); the dirty flag (+0xE4) is not written here.
                 if let Some(c) = self.creature_only_mut(o) {
                     c.tactic_preset_index = c.tactic_presets.iter().position(|&p| p == preset).unwrap_or(0) as u8;
                     c.tactic_preset_type = 2;
-                    c.tactic_dirty = false;
                 }
             }
             // GetTacticTargetType..GetTacticCommandParam: GetTacticCommandParam 0x0066B050 (entry +0xB8).

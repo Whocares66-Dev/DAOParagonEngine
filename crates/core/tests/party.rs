@@ -4,7 +4,8 @@
 
 mod common;
 
-use common::{creature, world};
+use common::{call, creature, world};
+use paragon_core::Value::{Int as I, Object as O};
 use paragon_core::{
     CommandData, DEATHBLOW, EffectData, FLAG_DISABLE_INPUT, FLAG_PLAYER, FLAG_REGOAL, Functions, MOVE_DELAY,
     MOVE_TO_LOCATION, Motion, follow_update, group_move, restore_follower_state, select_all, selection, should_move,
@@ -340,4 +341,41 @@ fn place_in_party_formation_0x006aa440_puts_a_member_sent_onto_the_leader_in_its
     let far = [leader_at[0] + 5.0, leader_at[1], leader_at[2]];
     assert_eq!(paragon_core::place_in_party_formation(&w, members[0], far), far);
     assert_eq!(paragon_core::place_in_party_formation(&w, hero, leader_at), leader_at);
+}
+
+/// `AddNonPartyFollower` (0x006342E0, script command 351): a creature in neither the follower list nor the pool joins the list
+/// (TRUE); the creature's UpdateAILevel runs at once (0x00634347) and it is made active if IsActive is false (0x0063436E,
+/// 0x00634360). A creature already in the list gives FALSE (0x00634314).
+#[test]
+fn add_non_party_follower_0x006342e0_activates_the_creature_and_refuses_a_second_add() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+    w.get_mut(dog).unwrap().active = false;
+    assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(1)]);
+    assert!(w.get(dog).unwrap().is_active(), "SetActive(1) at 0x0063436E");
+    assert!(w.party_state.non_party.contains(&dog));
+    assert!(
+        w.get(dog).unwrap().state.contains_key("ai_level"),
+        "UpdateAILevel ran (0x00634347)"
+    );
+    assert_eq!(call(&mut w, hero, 351, &[O(dog)]), [I(0)]);
+}
+
+/// `SetPartyLeader` (0x00636180, script command 625): the talk table's gender is set from the new leader, female when its gender
+/// byte is 2 (0x006361D5, `CTlkTable::SetGender`).
+#[test]
+fn set_party_leader_0x00636180_sets_the_talk_tables_gender_from_the_leader() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let woman = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    w.get_mut(woman).unwrap().state.insert("gender", 2);
+    let man = creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+    w.get_mut(man).unwrap().state.insert("gender", 1);
+    assert_eq!(w.party_state.talk_female, None);
+    call(&mut w, hero, 625, &[O(woman)]);
+    assert_eq!(w.party_state.talk_female, Some(true));
+    assert_eq!(w.party_state.leader, woman);
+    call(&mut w, hero, 625, &[O(man)]);
+    assert_eq!(w.party_state.talk_female, Some(false));
 }
