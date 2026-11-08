@@ -2351,7 +2351,7 @@ def sweep_args(p):
 def run_args(r):
     r.add_argument("--workers", type=int, default=3)
     r.add_argument("--model", default="sonnet")
-    r.add_argument("--big-model", default="opus")
+    r.add_argument("--big-model", default="sonnet")  # the user: cheaper agents, no Opus escalation
     r.add_argument("--opus-over", type=int, default=150, help="instructions above which a function goes to --big-model")
     r.add_argument("--limit", type=int)
     r.add_argument("--budget", type=float, help="stop starting new functions once the run has spent this many dollars")
