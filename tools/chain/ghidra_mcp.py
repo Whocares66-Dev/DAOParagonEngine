@@ -279,7 +279,8 @@ for i in range(@N@):
     if not mem.contains(x):
         break
     v = mem.getInt(x) & 0xFFFFFFFF
-    g = fm.getFunctionAt(toAddr(v)) if mem.contains(toAddr(v)) else None
+    va = toAddr('0x%08X' % v)  # by string: a value at or above 2**31 overflows a Java int
+    g = fm.getFunctionAt(va) if mem.contains(va) else None
     f32 = struct.unpack('<f', struct.pack('<I', v))[0]
     rows.append({'at': hx(x), 'value': '0x%08X' % v, 'int': v - (1 << 32) if v >= 1 << 31 else v,
                  'float': f32, 'function': real(g).getName(True) if g is not None else None, 'label': label(x)})
