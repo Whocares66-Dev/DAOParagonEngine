@@ -4,10 +4,14 @@
 //! The engine's input is read whole and built here as one plugin ([`InputPlugin`]), each frame in `PreUpdate` after
 //! Bevy's own input:
 //!
-//! 1. [`InputSet::Contexts`]: which of the gate's groups are on (contexts.rs, modes.rs): the game mode's, the
-//!    cursor's, the overlays'.
-//! 2. [`InputSet::Read`]: each key event's messages through the gate, sent as [`KeyMessage`]s, and each numbered
-//!    input's state through the gate, kept in [`Inputs`] (bindings.rs, from tables.rs, the exe's registrations).
+//! 1. [`InputSet::Read`]: each key event's messages through the gate, sent as [`KeyMessage`]s, and each numbered
+//!    input's state through the gate, kept in [`Inputs`] (bindings.rs, from tables.rs, the exe's registrations). The
+//!    gate is the groups as the last frame's end left them.
+//! 2. The mode's update reads them: the cursor's pick and the drag box (`GameModeExplore::Update` 0x00712F90 calls
+//!    `UpdateCursor` and `UpdateDragSelect`, which read `AxisPair(CursorPosition)` and `IsDown`).
+//! 3. [`InputSet::Contexts`]: which of the gate's groups are on (contexts.rs, modes.rs): the game mode's, the cursor's,
+//!    the overlays', from what the pick and the drag found; the next frame's gate (`GameMode::Update`'s
+//!    `UpdateInputContext`, slot 0x74, comes after the explore update's own work).
 //!
 //! Systems read [`Inputs`] and [`KeyMessage`] in place of the keyboard and mouse.
 
@@ -29,10 +33,10 @@ use bevy::prelude::*;
 /// The input's two steps, in `PreUpdate` after Bevy's input.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum InputSet {
-    /// Which groups are on.
-    Contexts,
     /// The frame's messages and numbered inputs, through the gate.
     Read,
+    /// Which groups are on, after the mode's reads.
+    Contexts,
 }
 
 /// The actions' keys are inserted by the caller ([`ActionKeys::load`], which needs the install).
@@ -54,10 +58,11 @@ impl Plugin for InputPlugin {
             )
             .configure_sets(
                 PreUpdate,
-                (InputSet::Contexts, InputSet::Read)
+                (InputSet::Read, InputSet::Contexts)
                     .chain()
                     .after(bevy::input::InputSystems)
-                    .after(controls::update_cursor),
+                    .after(controls::update_cursor)
+                    .after(controls::drag_box),
             )
             .add_systems(
                 PreUpdate,

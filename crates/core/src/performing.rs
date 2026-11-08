@@ -467,6 +467,53 @@ pub fn size_factor(size: f32) -> f32 {
     }
 }
 
+/// The LodManager's countdown (`LodManager::Update` 0x00619060: the float it takes dt off at each call, due when it falls
+/// below 0, then reloaded from `_s_reclassifyIntervalSeconds` 0x00B03C10, a third of a second, [`crate::BAND_PERIOD`]).
+/// Not due, the exe only classifies distances in its time slice. The timer is asked for at once by writing -1
+/// ([`BandCountdown::ask`]: `CCObject::SetActive(1)` 0x00698DD5, `CCParty::Add` 0x00637786, `AddNonPartyFollower` 0x00634378,
+/// `GameMode::Enter` 0x00694B99). Its starting value was not read; it begins at 0, due on the first call that takes time.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BandCountdown(f32);
+
+impl BandCountdown {
+    /// One `LodManager::Update` call with `dt` seconds: whether the pass is due now (the timer then reloads).
+    pub fn update(&mut self, dt: f32) -> bool {
+        self.0 -= dt;
+        if self.0 < 0.0 {
+            self.0 = crate::BAND_PERIOD;
+            return true;
+        }
+        false
+    }
+
+    /// The pass runs at the next update: the timer is written -1.
+    pub fn ask(&mut self) {
+        self.0 = -1.0;
+    }
+}
+
+/// The point the band pass measures from: the area's ChunkManager's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads it
+/// when a pass is due). In explore and combat it is the explore controller's focus (ctl+0xC0), which `ChunkManager::Update`
+/// 0x005CA1B0 copies from the active viewer inside the module's update; `GameMode::Update` 0x00694640 runs the camera
+/// (slot 0x58, which sets this frame's focus), then `LodManager::Update`, then the module's update. So a pass reads the focus
+/// the previous frame's copy left: call [`ChunkOrigin::point`] for the pass, then [`ChunkOrigin::copy_focus`] with this
+/// frame's focus. A conversation's camera and a cutscene's LOD position are written to the same place by their own writers
+/// (0x0068D4B0, 0x007D3A10) and the host keeps them apart.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ChunkOrigin(Option<[f32; 3]>);
+
+impl ChunkOrigin {
+    /// The module update's copy of the controller's focus.
+    pub fn copy_focus(&mut self, focus: [f32; 3]) {
+        self.0 = Some(focus);
+    }
+
+    /// What the next pass measures from; `None` before any copy.
+    pub fn point(&self) -> Option<[f32; 3]> {
+        self.0
+    }
+}
+
 /// An object's distance for the band pass (`LodManager::BandDistance` 0x006170F0): the 3-D distance from the point `eye` to its
 /// model, a creature's scaled by its size (`size`: `Some` for a creature, 0 for none known; `None` for a placeable).
 pub fn band_distance(eye: [f32; 3], model: [f32; 3], size: Option<f32>) -> f32 {

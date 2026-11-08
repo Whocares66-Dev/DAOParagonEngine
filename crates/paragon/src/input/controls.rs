@@ -170,7 +170,13 @@ impl Plugin for ControlsPlugin {
             .add_systems(Startup, spawn_drag_outline)
             .add_systems(
                 PreUpdate,
-                (update_cursor.before(act_button), act_button, drag_box).after(bevy::input::InputSystems),
+                (
+                    update_cursor.before(act_button),
+                    act_button,
+                    // The mode's update reads the inputs `InputSet::Read` filled (GameModeExplore::Update 0x00712F90).
+                    drag_box,
+                )
+                    .after(crate::input::InputSet::Read),
             );
     }
 }
@@ -186,6 +192,7 @@ pub fn update_cursor(
     targeting: Res<crate::input::aim::AbilityTargeting>,
     mut countdown: Local<f32>,
     pointer: Pointer,
+    inputs: Res<crate::input::Inputs>,
     over: Res<crate::ui::hud::PointerOverGui>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     creatures: Creatures,
@@ -221,10 +228,17 @@ pub fn update_cursor(
         if over.over {
             break 'pick UnderCursor::Nothing;
         }
-        let (Some(cursor), Some((camera, eye))) = (pointer.position(), cameras.iter().find(|(c, _)| c.is_active))
-        else {
+        // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), the window's
+        // pixels as ints; a negative one casts nothing (0x0070B5C4). The pointer outside the window stands for the exe's
+        // position there (INFERRED: the window-relative query is negative off its top and left).
+        let (x, y) = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
+        let (true, Some((camera, eye))) = (
+            pointer.physical().is_some() && x >= 0 && y >= 0,
+            cameras.iter().find(|(c, _)| c.is_active),
+        ) else {
             break 'pick UnderCursor::Nothing;
         };
+        let cursor = pointer.logical(x, y);
         let Some(cast) = crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0) else {
             break 'pick UnderCursor::Nothing;
         };
@@ -497,6 +511,12 @@ impl Pointer<'_, '_> {
     }
 
     /// The pointer in the window's physical pixels, the integers the cursor axes answer (`Input::AxisPair` 0x00892670).
+    /// A physical pixel as the window's logical position the camera's projection takes.
+    pub fn logical(&self, x: i32, y: i32) -> Vec2 {
+        let scale = self.window.single().map_or(1.0, |w| w.scale_factor());
+        Vec2::new(x as f32, y as f32) / scale
+    }
+
     pub fn physical(&self) -> Option<IVec2> {
         let window = self.window.single().ok()?;
         #[cfg(feature = "gui")]
@@ -752,7 +772,9 @@ fn cursor_pick_traced(
         .map(|(id, t)| (t, Met::Object(id))),
     );
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // `CCArea::RoomAt` (0x0067B3A0) of the ground's point: its room's seen state (+0x100) 0, never seen.
+    // `CCArea::RoomAt` (0x0067B3A0, the area layout's slot +8 at +0x658: `IAreaLayout::RoomAt` 0x005D1E00, read
+    // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the layout chunk):
+    // its room's seen state (+0x100) 0, never seen.
     let hidden_room = |at: [f32; 3]| {
         collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(crate::world::rooms::NEVER_SEEN)
     };
@@ -1009,7 +1031,8 @@ pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, targe
 /// 0x40 of [[app+0x114]+0x60] not ported.
 #[derive(Resource, Default)]
 pub struct DragBox {
-    from: Option<Vec2>,
+    /// The drag's start, in the window's pixels as `AxisPair(CursorPosition)` gives them (`s_dragSelectStart`, 0x00C36010).
+    from: Option<IVec2>,
     on: bool,
     taken: Vec<u32>,
     /// A drag ended this frame: the select button's release is the box's, not a click.
@@ -1029,11 +1052,8 @@ impl DragBox {
     }
 }
 
-/// The pixels across the pointer moves before a press is a drag.
-const DRAG_FROM: f32 = 4.0;
-
 #[derive(Component)]
-struct DragOutline;
+pub(crate) struct DragOutline;
 
 fn spawn_drag_outline(mut commands: Commands) {
     commands.spawn((
@@ -1049,7 +1069,7 @@ fn spawn_drag_outline(mut commands: Commands) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drag_box(
+pub(crate) fn drag_box(
     buttons: Res<MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
     inputs: Res<crate::input::Inputs>,
@@ -1074,9 +1094,17 @@ fn drag_box(
         }
         return;
     }
-    let cursor = pointer.position();
-    // The targeting contexts bind no drag (0x00710120 chooses them while an ability is aimed).
-    if mouse.just_pressed(buttons.select) && !gui.0 && !aiming.aiming() {
+    // The box's points are `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), ints in the window's pixels (`UpdateDragSelect`
+    // 0x00712450 reads it for the start, the test and the corners); the pointer outside the window ends the drag, as before.
+    let (x, y) = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
+    let cursor = pointer.physical().map(|_| IVec2::new(x, y));
+    // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450, to 0x007124D9).
+    let held = inputs.down(crate::input::NumberedInput::DragSelect)
+        || inputs.down(crate::input::NumberedInput::InclusiveDragSelect);
+    // The targeting contexts bind no drag (0x00710120 chooses them while an ability is aimed). The start is taken at the
+    // press: the exe takes it on the first frame the input is down with no start, which a press the interface took (#253,
+    // reset below) must not repeat while the button stays down.
+    if held && mouse.just_pressed(buttons.select) && !gui.0 && !aiming.aiming() {
         *drag = DragBox {
             from: cursor,
             ..DragBox::default()
@@ -1092,11 +1120,17 @@ fn drag_box(
     }
     let Some(from) = drag.from else { return };
     if let Some(at) = cursor
-        && mouse.pressed(buttons.select)
+        && held
     {
-        drag.on |= (at.x - from.x).abs() >= DRAG_FROM;
+        // 0x00712450: begun when twice the horizontal distance exceeds 7 (4 pixels), the vertical not read.
+        drag.on |= (at.x - from.x).abs() * 2 > 7;
         if drag.on {
-            let (low, high) = (from.min(at), from.max(at));
+            // The box's corners are the min and the max of the two points (0x00712450), ints; the outline and
+            // the projection take the window's logical pixels.
+            let (low, high) = (
+                pointer.logical(from.x.min(at.x), from.y.min(at.y)),
+                pointer.logical(from.x.max(at.x), from.y.max(at.y)),
+            );
             let w = &world.0;
             let mut taken: Vec<u32> = Vec::new();
             if let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) {

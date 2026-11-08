@@ -1575,7 +1575,7 @@ pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 /// a camera's (0x007D3A10, `Playing::lod_position`; the player has set the layout's +0x580, 0x007E3DFE, so nothing else writes it), and in play the explore camera's focus, not its eye (seen in play,
 /// 2026-10-23, Eluvian's frame capture in the camp: in the tactical view Bodahn, 2 m from the hero and 19 m from the
 /// eye, kept his level 0 models, and Shale, 13 m from the panned focus and 6 m from the hero, had his level 2 head;
-/// the writer in explore is not read [I]), the band of it (`paragon_core::band_of`: 10 and 29 m, a cutscene 19 and 39), stored on the
+/// its copy is the module update's, after the pass, so the pass reads the previous frame's focus: `ChunkOrigin`, ChunkManager::Update 0x005CA1B0), the band of it (`paragon_core::band_of`: 10 and 29 m, a cutscene 19 and 39), stored on the
 /// creature; a change runs UpdateAILevel at once (`set_band`), and the band is the level of detail its models are drawn
 /// at (model_lod.rs). The distance (0x006170F0, read 2026-10-23) is x1.5 for a creature under 0.7 of a man's size and
 /// x0.5 over 2, the size sqrt((2 PerSpace)^2 + Height^2) of its apr_base row (Height_F for a woman: CAppearance
@@ -1601,7 +1601,10 @@ pub(super) fn lod_bands(
     lod_origin: Option<Res<crate::conversation::line_camera::LodOrigin>>,
     cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
     figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
-    mut since: Local<f32>,
+    mut timing: Local<(
+        paragon_core::performing::BandCountdown,
+        paragon_core::performing::ChunkOrigin,
+    )>,
     mut sizes: Local<HashMap<(i32, i32), f32>>,
     mut doors: Local<HashMap<i32, bool>>,
     mut cut_seen: Local<Option<String>>,
@@ -1611,14 +1614,27 @@ pub(super) fn lod_bands(
     // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
     // timer takes no time while it does not (it advances inside the update).
     let movie_playing = movies.as_ref().is_some_and(|m| m.playing());
+    let mode = world.0.interface.game_mode;
+    // The pass's point is the ChunkManager's +0x550 as the previous frame's module update left it (`ChunkOrigin`): this
+    // frame's camera has set the focus already (slot 0x58), the copy comes after the pass (CCModule::Update, last). The
+    // copy is made whatever the pass does; in a mode that runs no explore controller (a conversation, a cutscene) the
+    // controller's focus is unchanged and so is the origin. Before any copy the focus itself stands in.
+    let focus = game_camera.as_ref().and_then(|c| c.eye_and_focus()).map(|(_, f)| f);
+    let (countdown, chunk_origin) = &mut *timing;
+    let origin = chunk_origin.point().map(Vec3::from_array).or(focus);
+    if matches!(mode, GameMode::Explore | GameMode::Combat)
+        && let Some(f) = focus
+    {
+        chunk_origin.copy_focus(f.to_array());
+    }
     if !world.0.should_update_lod(movie_playing) {
         return;
     }
-    *since += time.delta_secs();
     // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
     if std::mem::take(&mut world.0.band_pass_due) {
-        *since = paragon_core::BAND_PERIOD;
+        countdown.ask();
     }
+    let mut due = countdown.update(time.delta_secs());
     // A cut's start runs the pass at once from its own LOD origin, as it binds (0x007D3A10 at 0x007E3EE4, then
     // LodManager::Update with 1000 s), so its first frame isn't drawn at the bands the explore camera left.
     let cut_now = cut.as_ref().and_then(|c| c.playing.as_ref()).map(|p| p.name.as_str());
@@ -1641,19 +1657,19 @@ pub(super) fn lod_bands(
     } else {
         *line_seen = None;
     }
-    if *since < paragon_core::BAND_PERIOD && !began && !line_began {
+    // The cut's start and a line's show call `LodManager::Update` themselves with a thousand seconds.
+    if began || line_began {
+        due |= countdown.update(1000.0);
+    }
+    if !due {
         return;
     }
-    *since = 0.0;
     let Ok(camera) = cameras.single() else { return };
     let cutscene = world.0.interface.game_mode == GameMode::Cutscene;
-    let eye = match (
-        cut.as_ref().and_then(|c| c.playing.as_ref()),
-        game_camera.as_ref().and_then(|c| c.eye_and_focus()),
-    ) {
+    let eye = match (cut.as_ref().and_then(|c| c.playing.as_ref()), origin) {
         (Some(playing), _) => playing.lod_position(),
         (None, _) if line_origin.is_some() => line_origin.map_or(Vec3::ZERO, |(.., at)| *at),
-        (None, Some((_, focus))) if !cutscene => focus,
+        (None, Some(origin)) if !cutscene => origin,
         _ => crate::audio::mixer::to_game(camera.translation),
     };
     let explore = world.0.interface.game_mode == GameMode::Explore;
