@@ -204,8 +204,14 @@ pub struct Object {
     pub area: u32,
     /// Where it is, in the game's axes (z up).
     pub position: [f32; 3],
-    /// Its facing as `GetFacing` gives it.
-    pub facing: f32,
+    /// Its orientation vector, `CCObject` +0x130, in the game's axes: the one stored truth of where it faces, written raw by
+    /// `CCObject::SetOrientation` (0x00694CE0), neither normalized nor flattened. The constructor's is (0, 1, 0) (0x006999E8).
+    /// Movement, root motion and `SetFacingAngle` write it horizontal and unit ([`Object::set_facing`]); `SetLocation`,
+    /// `CreateObject`, `JumpToLocation` and the party picker copy a location's or a marker's as it is, (0, 0, 0) for one
+    /// never set; `SetOrientation`, `SetFacing` on an inactive object and the loaders leave it unit but possibly tilted
+    /// (DAOLib dev/script_commands/posorient.md, "Who can leave a creature's +0x130 tilted or not unit"). The model takes its
+    /// yaw alone ([`Object::facing`]); the melee ring and `GetAngleBetweenObjects` read it in 3-D.
+    pub orientation: [f32; 3],
     pub active: bool,
     /// A deactivation pending: the exe's creature byte +0x421, set by a CommandMoveToLocation with
     /// bDeactivateAtEnd when it starts (0x00745770, lib-agent-2's reading) and cleared by
@@ -312,6 +318,22 @@ pub struct Object {
 }
 
 impl Object {
+    /// Its facing, the engine angle in degrees (-180 to 180, 0 along +y, counter-clockwise): the orientation's yaw alone,
+    /// `Vector::ToAngle` (0x004EE570) atan2(-x, y), which ignores z and length, as the model's turn takes it (slot +0x80,
+    /// 0x00A5CBE0) and `GetFacing` (0x00655090) reads it.
+    pub fn facing(&self) -> f32 {
+        let [x, y, _] = self.orientation;
+        (-x).atan2(y).to_degrees()
+    }
+
+    /// Faced along the engine angle `facing` (degrees) on the ground: `CCObject::SetFacing(float)` (0x00699EB0) writes
+    /// (-sin a, cos a, 0) (`Vector::FromAngle` 0x004EAE30), horizontal and unit, as the movement, the root motion and a
+    /// placeable's turn do.
+    pub fn set_facing(&mut self, facing: f32) {
+        let (s, c) = facing.to_radians().sin_cos();
+        self.orientation = [-s, c, 0.0];
+    }
+
     /// Its activity as a load gives it: one loaded inactive is out of the scene at once (`SetActive(0)` at load is
     /// `SetVisible(0)` in the loading mode, which does not fade).
     pub fn set_loaded_active(&mut self, active: bool) {
@@ -572,6 +594,10 @@ pub struct World {
     pub interface: crate::interface::Interface,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
     pub melee: crate::combat::melee_ring::Rings,
+    /// The area's script triggers and their outlines in x and y, as the host read them from its layout (the area's +0x1C0
+    /// triggers, `CCTrigger::SetLocation` 0x0079B6B0; the containment 0x00799130): what a creature's regions are sought
+    /// among (aoe.rs `regions_at`), each frame and inside `SetActive` (`RefreshTriggerMembership` 0x006B2F70).
+    pub triggers: Vec<(u32, Vec<[f32; 2]>)>,
     /// Each creature's path blocker (CCCreature::PathBlocker, 0x006A7E10): the placeable over the cell its last
     /// path search barred (answer 6), set by the host when RequestPath answers 6; COMMAND_COMPLETE with status -9
     /// (`PATH_ACTION_REQUIRED`) carries it as object 2 (0x00743DD0, DAOLib dev/COMBAT.md).
@@ -821,6 +847,7 @@ impl Default for World {
             declared_vars: HashMap::new(),
             interface: Default::default(),
             melee: Default::default(),
+            triggers: Vec::new(),
             path_blockers: HashMap::new(),
             destroyed: Vec::new(),
             area_transition: None,
@@ -943,7 +970,7 @@ impl World {
                 resref: resref.to_owned(),
                 area,
                 position,
-                facing: 0.0,
+                orientation: [0.0, 1.0, 0.0],
                 active: true,
                 deactivating: false,
                 finished: None,

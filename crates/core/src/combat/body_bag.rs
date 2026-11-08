@@ -70,7 +70,7 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
     {
         return;
     }
-    let (area, position, facing, appearance) = (o.area, o.position, o.facing, o.appearance);
+    let (area, position, facing, appearance) = (o.area, o.position, o.facing(), o.appearance);
     let bag = if bag == OBJECT_INVALID {
         world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position)
     } else {
@@ -79,7 +79,7 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
     if let Some(b) = world.get_mut(bag) {
         b.area = area;
         b.position = position;
-        b.facing = facing;
+        b.set_facing(facing);
         b.active = true;
         b.script = BODY_BAG_SCRIPT.to_owned();
         b.state.insert("interactive", 1);

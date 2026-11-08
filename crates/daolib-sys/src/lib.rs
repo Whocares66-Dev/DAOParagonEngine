@@ -239,6 +239,7 @@ pub mod ffi {
         pub inventory: u8,
         pub pose_humanoid: u8,
         pub ambient_anim: i32,
+        pub crust_parent: i32,
     }
 
     #[repr(C)]
@@ -3989,6 +3990,10 @@ pub struct CutsceneActor {
     /// CutsceneActorAmbientAnim (5225, -1 for none): the AMBIENT_ANIM_PATTERN a conversation's release of the actor restores when
     /// it is above 0 (`ReleaseParticipant` 0x007F0790; the actor's +0x4EC, read in `EC::Cutscene::Actor::Actor` 0x007DFC60).
     pub ambient_anim: i32,
+    /// CutsceneActionApplycrustTargetID (5640): the id of the actor it is a crust of, none for -1 (`EC::Cutscene::Actor::Actor`
+    /// reads it into +0x508 at 0x007E03C3, -1 for an actor without it); `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0)
+    /// binds such actors after the others.
+    pub crust_parent: Option<i32>,
     pub actions: Vec<CutsceneAction>,
 }
 
@@ -4223,6 +4228,7 @@ impl Cutscene {
                     inventory: f.inventory,
                     pose_humanoid: f.pose_humanoid != 0,
                     ambient_anim: f.ambient_anim,
+                    crust_parent: (f.crust_parent != -1).then_some(f.crust_parent),
                     actions,
                 })
             })

@@ -92,7 +92,9 @@ impl Functions<'_> {
                     crate::world::creature::load_sound_set(self.world, id, &t.sound_set);
                 }
                 let o = self.world.get_mut(id).expect("just added");
-                o.facing = l.facing;
+                // The location's orientation vector as it is (`CCObject::SetOrientation` at 0x00669734), (0, 0, 0) for a
+                // default location's.
+                o.orientation = l.vector();
                 o.set_loaded_active(active);
                 // A made object is out of the scene until something shows it: `CCObject`'s constructor (0x00699670) zeroes the
                 // shown byte (+0x18C), the visibility target (+0x18D) and the fade's alpha (+0x190). `SetActive` (0x00698CD0)
@@ -179,7 +181,7 @@ impl Functions<'_> {
         let was_active = self.world.get(id).is_some_and(|o| o.active);
         if let Some(o) = self.world.get_mut(id) {
             o.position = l.position;
-            o.facing = l.facing;
+            o.orientation = l.vector();
         }
         self.world.set_active(id, active);
         if active && !was_active && self.world.interface.game_mode != GameMode::Loading {

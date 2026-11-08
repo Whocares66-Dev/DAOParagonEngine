@@ -1786,15 +1786,15 @@ pub(super) fn places_to_world(
             // Its effects' emitters leave no streak along the move (SetPlaceTeleport 0x00547940).
             teleports.write(crate::render::vfx::PlaceTeleport(entity));
             at.translation = Vec3::from_array(o.position);
-            at.rotation = Quat::from_rotation_z(o.facing.to_radians());
+            at.rotation = Quat::from_rotation_z(o.facing().to_radians());
             if let Some(mut walker) = walker {
-                walker.facing = o.facing.to_radians();
+                walker.facing = o.facing().to_radians();
             }
             continue;
         }
         if !acting {
             o.position = at.translation.to_array();
-            o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+            o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
         }
         let ModelPlaces {
             mut crust,
@@ -1847,9 +1847,9 @@ pub(super) fn place_early(
         let Some(o) = world.0.get(object.0) else { continue };
         teleports.write(crate::render::vfx::PlaceTeleport(entity));
         at.translation = Vec3::from_array(o.position);
-        at.rotation = Quat::from_rotation_z(o.facing.to_radians());
+        at.rotation = Quat::from_rotation_z(o.facing().to_radians());
         if let Some(mut walker) = walker {
-            walker.facing = o.facing.to_radians();
+            walker.facing = o.facing().to_radians();
         }
     }
 }

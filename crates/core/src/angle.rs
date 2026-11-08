@@ -109,6 +109,19 @@ pub fn normalized(v: [f32; 3]) -> [f32; 3] {
     [k * v[0], k * v[1], k * v[2]]
 }
 
+/// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first:
+/// (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)). The loaders give an object this as its orientation vector
+/// (`CCObject::ReadFields` 0x0069AC75, `LoadFromStruct` 0x00698F84, `LoadPlacementFromStruct` 0x00697BD2): tilted where the
+/// quaternion has a pitch or a roll.
+pub fn y_axis(q: [f32; 4]) -> [f32; 3] {
+    let [x, y, z, w] = q;
+    [
+        (x * y - w * z) * 2.0,
+        1.0 - (x * x + z * z) * 2.0,
+        (z * y + x * w) * 2.0,
+    ]
+}
+
 /// `Vector3::Elevation` (0x004EE5A0): the angle of `v` above the xy plane in degrees. h is the float square root of
 /// y*y + x*x, each product and the sum rounded to a float; atan2 of (z, h) is taken in double precision and rounded to a
 /// float, then multiplied by the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`]) and rounded to a float again.

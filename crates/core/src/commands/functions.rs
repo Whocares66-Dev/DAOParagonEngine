@@ -27,10 +27,10 @@ fn resource_name(name: &str) -> bool {
 impl Functions<'_> {
     /// An object's location set (the script's SetLocation, and `CCCreature::SetLocation` 0x006B6BC0 through slot 0xF8): its
     /// area changed only to an area (a location whose area is not one still places the object, in the area it is in), its
-    /// position set, and its facing where one is given (`CCObject::SetLocation` 0x00696F90 sets the position alone; the
-    /// script's command sets the facing too). A creature changing area is added to the new one (0x006B6BC0), which carries
+    /// position set, and its orientation vector (+0x130) where one is given, stored as it is (`CCObject::SetLocation`
+    /// 0x00696F90 sets the position alone; the script's command sets the orientation too, 0x0065B4A3). A creature changing area is added to the new one (0x006B6BC0), which carries
     /// the areas of effect attached to it; one set where it stands is not (aoe.rs `carry_attached`).
-    pub fn set_location(&mut self, object: u32, area: u32, position: [f32; 3], facing: Option<f32>) {
+    pub fn set_location(&mut self, object: u32, area: u32, position: [f32; 3], orientation: Option<[f32; 3]>) {
         let to_area = self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
         let changed = to_area && self.world.get(object).is_some_and(|o| o.area != area);
         if let Some(o) = self.world.get_mut(object) {
@@ -38,8 +38,8 @@ impl Functions<'_> {
                 o.area = area;
             }
             o.position = position;
-            if let Some(facing) = facing {
-                o.facing = facing;
+            if let Some(orientation) = orientation {
+                o.orientation = orientation;
             }
         }
         self.world.place(object);
@@ -98,9 +98,9 @@ impl Functions<'_> {
                 let mirror = m.pop_int()?;
                 m.push(Value::Float(self.world.get(object).map_or(-1.0, |o| {
                     if mirror == 1 {
-                        mirror_facing(o.facing)
+                        mirror_facing(o.facing())
                     } else {
-                        facing_from(o.facing)
+                        facing_from(o.facing())
                     }
                 })));
             }
@@ -117,21 +117,14 @@ impl Functions<'_> {
                 } else {
                     facing_from(facing)
                 };
-                // The apply (ScriptBackend::SetFacing 0x00655170): a placeable is given the angle to turn to (its slot 0x78,
+                // The apply (ScriptBackend::SetFacing 0x00655170, `apply_facing`) of the direction (-sin a, cos a, 0): an
+                // object not active stores it, an active placeable is given the angle to turn to (its slot 0x78,
                 // `CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). INFERRED (#169):
                 // the update's step taken here at once with no time, which with the constructor's turn rate 0 (no writer of
                 // +0x63C found) ends on the angle, as the exe's next update does; and the model holder's slot 0x6C (without a
                 // model the orientation is set directly) taken as true.
-                let placeable = self
-                    .world
-                    .get(object)
-                    .is_some_and(|o| o.kind == crate::world::ObjectType::Placeable);
-                if placeable {
-                    crate::world::objects::placeables::placeable_turn_to(self.world, object, angle);
-                    crate::world::objects::placeables::placeable_turn(self.world, object, 0.0);
-                } else if let Some(o) = self.world.get_mut(object) {
-                    o.facing = angle;
-                }
+                let (s, c) = angle.to_radians().sin_cos();
+                crate::world::objects::shapes::apply_facing(self.world, object, [-s, c, 0.0]);
                 self.world.place(object);
             }
             // GetPosition 0x00655400: handler (DAOLib dev/script_commands)
@@ -175,18 +168,9 @@ impl Functions<'_> {
             // GetLocation 0x0065B2A0: handler (DAOLib dev/script_commands)
             457 => {
                 let object = m.pop_object()?;
-                let l = self.world.get(object).map_or(
-                    Location {
-                        area: OBJECT_INVALID,
-                        ..Location::default()
-                    },
-                    |o| Location {
-                        area: o.area,
-                        position: o.position,
-                        facing: o.facing,
-                        orientation: None,
-                    },
-                );
+                // The default location (0x007ABD00: zero vectors, area -1) for an id not found; else the object's
+                // position, orientation vector (+0x130, raw) and area.
+                let l = self.world.get(object).map_or(Location::empty(), Location::of);
                 let v = self.keep_location(l);
                 m.push(v);
             }
@@ -200,7 +184,8 @@ impl Functions<'_> {
                 // dev/LOAD_EVENTS.md "SPAWN at the first entry").
                 let object = m.pop_object()?;
                 let l = self.pop_location(m)?;
-                self.set_location(object, l.area, l.position, Some(l.facing));
+                // The location's orientation vector stored as it is (0x0065B4A3), (0, 0, 0) for a default one.
+                self.set_location(object, l.area, l.position, Some(l.vector()));
             }
             // GetPositionFromLocation 0x0065B4D0: handler (DAOLib dev/script_commands)
             459 => {

@@ -82,7 +82,7 @@ pub(super) fn begin(
     let row = (p.kind == ObjectType::Placeable)
         .then(|| interact::sync_placement(&data, id))
         .flatten()
-        .map(|r| (r, p.position, interact::direction_of(p.facing)));
+        .map(|r| (r, p.position, interact::direction_of(p.facing())));
     let per_space = paragon_core::per_space_of(Some(&data), me.appearance);
     let choice = interact::reposition(command.flag(interact::FLAG_SKIP), row, me.position, per_space);
     let (stage, turn, goal) = interact::plan_start(choice, p.position);

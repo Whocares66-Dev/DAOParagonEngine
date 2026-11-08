@@ -876,6 +876,7 @@ extern "C"
         uint8_t inventory;     // CutsceneActorInventory: the slots it keeps on (Actor::ClearUnmaskedSlots)
         uint8_t pose_humanoid; // CutsceneActorPoseHumanoid (5213): 255 or 0, as written
         int32_t ambient_anim;  // CutsceneActorAmbientAnim (5225): -1 for none
+        int32_t crust_parent;  // CutsceneActionApplycrustTargetID (5640): the actor it is a crust of; -1 for none
     } dl_cutscene_actor;
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
 

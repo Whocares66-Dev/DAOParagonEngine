@@ -49,7 +49,7 @@ mod create;
 pub(crate) mod functions;
 pub(crate) mod placeables;
 pub(super) mod plot_actions;
-pub(super) mod shapes;
+pub(crate) mod shapes;
 
 #[cfg(test)]
 mod tests;

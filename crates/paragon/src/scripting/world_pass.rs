@@ -69,6 +69,7 @@ pub(crate) struct Core<'w, 's> {
     trace: ResMut<'w, ScriptTrace>,
     talks: Option<Res<'w, crate::conversation::dialogue::Talks>>,
     ground: Option<Res<'w, crate::movement::ground::Ground>>,
+    placeables: Option<Res<'w, crate::movement::ground::PlaceablesOnly>>,
     grid: Option<Res<'w, crate::movement::walk::Grid>>,
     bodies: Query<
         'w,
@@ -86,6 +87,8 @@ pub(crate) struct Core<'w, 's> {
 /// The level's rooms, sight and walk grid, and the creature's playing row, as the core's parts ask them.
 struct Host<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
+    /// The placeables' scene where the level has no shapes (ground.rs `sight`).
+    placeables: Option<&'a crate::movement::ground::Ground>,
     doors: &'a [crate::world::rooms::Door],
     grid: Option<&'a crate::movement::walk::Grid>,
     playing: Option<i32>,
@@ -99,12 +102,16 @@ impl CreatureHost for Host<'_> {
     }
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0, at
     // 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was perceived, and
-    // the party tried and failed to reach it for ever).
+    // the party tried and failed to reach it for ever). A level with no shapes of its own has the placeables' scene, which
+    // the ray alone is cast through (ground.rs `sight`); its rooms are not walked, as before.
     fn sees(&self, world: &paragon_core::World, a: u32, b: u32) -> bool {
-        self.ground.is_none_or(|g| {
-            let blocked = |x: i32, y: i32| crate::world::rooms::pair_blocked(self.doors, x, y);
-            g.walks(world, a, b, &blocked) && g.sees(world, a, b)
-        })
+        match self.ground {
+            Some(g) => {
+                let blocked = |x: i32, y: i32| crate::world::rooms::pair_blocked(self.doors, x, y);
+                g.walks(world, a, b, &blocked) && g.sees(world, a, b)
+            }
+            None => self.placeables.is_none_or(|p| p.sees(world, a, b)),
+        }
     }
     // The walls of a melee ring as `CCCreature::RefreshMeleeRing` (0x006AC510) asks the walk grid for them: the whole ring
     // clear (0x00A46FC0 with the ring's radius and flags 0 and 0) and a place's wedge clear (0x00A471E0); neither is clear
@@ -183,6 +190,7 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         let mode = c.world.0.interface.game_mode;
         let host = Host {
             ground: c.ground.as_deref(),
+            placeables: c.placeables.as_deref().map(|p| &p.0),
             doors: &doors,
             grid: c.grid.as_deref(),
             playing: None,
@@ -247,11 +255,13 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
                 cache,
                 talks,
                 ground,
+                placeables,
                 grid,
                 ..
             } = &mut c;
             let host = Host {
                 ground: ground.as_deref(),
+                placeables: placeables.as_deref().map(|p| &p.0),
                 doors: &doors,
                 grid: grid.as_deref(),
                 playing,
@@ -296,6 +306,7 @@ mod tests {
     fn no_walk_grid_is_not_clear() {
         let host = Host {
             ground: None,
+            placeables: None,
             doors: &[],
             grid: None,
             playing: None,

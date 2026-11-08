@@ -603,7 +603,7 @@ fn event_handler_0x006a25c0_engine_event_24_places_the_named_creature() {
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
     let receiver = creature(&mut w, area);
     let mover = creature(&mut w, elsewhere);
-    w.get_mut(mover).unwrap().facing = 90.0;
+    w.get_mut(mover).unwrap().set_facing(90.0);
     let now = w.now;
     w.restore_location_event(receiver, now + 1.0, &[1.0, 2.0, 3.0], &[mover]);
     assert!(w.next_due().is_none());
@@ -611,7 +611,8 @@ fn event_handler_0x006a25c0_engine_event_24_places_the_named_creature() {
     w.now += 1.0;
     assert!(w.next_due().is_none(), "no script event");
     let m = w.get(mover).unwrap();
-    assert_eq!((m.area, m.position, m.facing), (area, [1.0, 2.0, 3.0], 90.0));
+    assert_eq!((m.area, m.position), (area, [1.0, 2.0, 3.0]));
+    assert!((m.facing() - 90.0).abs() < 1e-3, "the facing kept");
     // A mover that is not a creature, or a receiver that is not one, places nothing.
     let placeable = w.add(ObjectType::Placeable, "p", "p", elsewhere, [0.0; 3]);
     let now = w.now;

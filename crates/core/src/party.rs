@@ -1707,7 +1707,7 @@ impl Functions<'_> {
                     (Some(l), Some(spot)) => Location {
                         area: l.area,
                         position: spot,
-                        facing: l.facing,
+                        facing: l.facing(),
                         orientation: None,
                     },
                     _ => Location {

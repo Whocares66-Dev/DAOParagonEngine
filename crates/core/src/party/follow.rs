@@ -224,7 +224,7 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
     let moving = world.party_state.motion.get(&leader).map(|m| m.direction);
     let way = moving
         .filter(|d| d[0].hypot(d[1]) >= UNIT)
-        .unwrap_or_else(|| forward(l.facing));
+        .unwrap_or_else(|| forward(l.facing()));
     let (x, y) = slot_offset(slot, arrival, world.party_state.follow.swapped);
     let right = [way[1], -way[0]];
     let spot = [
@@ -432,7 +432,7 @@ pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>)
 pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
-    let (area, facing) = (l.area, l.facing);
+    let (area, facing) = (l.area, l.facing());
     if f.world.creature_dead(leader) {
         return;
     }
@@ -491,7 +491,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         // it stood after carrying out the jump. (The host shows the jump, not the turn.)
         f.world.clear_all_commands(follower);
         if let Some(o) = f.world.get_mut(follower) {
-            o.facing = facing;
+            o.set_facing(facing);
         }
         // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing the
         // jump's second vector.
@@ -557,7 +557,7 @@ const TRAINING_MOVE: i32 = 0x431;
 pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
-    let (area, from, facing) = (l.area, l.position, l.facing);
+    let (area, from, facing) = (l.area, l.position, l.facing());
     let now = f.world.now;
     // The repeat: strictly under 0.01 squared on the ground (z taken as 0, `00764061 FLDZ / FMUL ST0`), within the second
     // (`0076404a CMP EAX,0x3e8 / JNC 0x00764080`); `0076406f FCOMP [0x00af7498] / TEST AH,0x5 / JNP 0x0076413b` leaves before
@@ -811,7 +811,7 @@ mod tests {
         let at = would_be(&w, hero, 0, false, None).unwrap();
         assert!(near(at, [-1.5, -1.0, 0.0]), "{at:?}");
         // Facing 90 (toward -x): ahead is -x, its right +y.
-        w.get_mut(hero).unwrap().facing = 90.0;
+        w.get_mut(hero).unwrap().set_facing(90.0);
         let at = would_be(&w, hero, 2, false, None).unwrap();
         assert!(near(at, [2.5, 0.0, 0.0]), "{at:?}");
         // Moving along +x, whatever its facing: the way turns it.
@@ -967,7 +967,7 @@ mod tests {
         let (mut w, f) = party(1, [0.0, -80.0, 0.0]);
         let hero = w.hero();
         w.get_mut(hero).unwrap().creature.perceived.clear();
-        w.get_mut(hero).unwrap().facing = 30.0;
+        w.get_mut(hero).unwrap().set_facing(30.0);
         let wait = CommandData {
             kind: crate::commands::WAIT,
             ..CommandData::default()
@@ -977,7 +977,7 @@ mod tests {
         follow(&mut w, 0.6);
         let o = w.get(f[0]).unwrap();
         assert!(o.current.is_none());
-        assert_eq!(o.facing, 30.0);
+        assert!((o.facing() - 30.0).abs() < 1e-3);
         let c = o.commands.front().unwrap();
         assert_eq!(c.kind, JUMP_TO_LOCATION);
         assert!(

@@ -13,15 +13,11 @@ use bevy::prelude::*;
 #[derive(Component)]
 pub struct Usable;
 
-/// The area's triggers: each object and its outline on the ground, in the game's x and y.
-#[derive(Resource, Default)]
-pub struct Triggers(pub Vec<(u32, Vec<Vec2>)>);
-
 pub struct InteractPlugin;
 
 impl Plugin for InteractPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Triggers>().add_systems(
+        app.add_systems(
             Update,
             (
                 cross_triggers,
@@ -87,18 +83,10 @@ fn placeable_collisions(
 
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
 /// what a creature stands in and its diff (paragon_core's `creatures_moved`, the engine's 0x006AE100; DAOLib
-/// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline here (0x00799130, an even-odd
-/// crossing count in x and y).
-fn cross_triggers(triggers: Res<Triggers>, mut world: ResMut<ScriptWorld>) {
-    let ids: Vec<u32> = triggers.0.iter().map(|t| t.0).collect();
-    let holds = |trigger: u32, at: [f32; 3]| {
-        triggers
-            .0
-            .iter()
-            .find(|t| t.0 == trigger)
-            .is_some_and(|(_, outline)| paragon_core::use_rules::inside([at[0], at[1]], outline))
-    };
-    paragon_core::creatures_moved(&mut world.0, &ids, &holds);
+/// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline (0x00799130, an even-odd crossing
+/// count in x and y), the outlines the area's load gave the world (`World::triggers`).
+fn cross_triggers(mut world: ResMut<ScriptWorld>) {
+    paragon_core::creatures_moved(&mut world.0);
 }
 
 /// A placeable used by `user`: a use-object order, as a click gives it (what the user was doing

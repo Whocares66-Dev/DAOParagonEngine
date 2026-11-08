@@ -650,7 +650,7 @@ mod tests {
     fn nearest_frees_direction_is_minus_the_movement_direction_and_a_zero_one_is_minus_unit_x() {
         let mut world = crate::World::default();
         let hero = world.hero();
-        world.get_mut(hero).unwrap().facing = 33.0;
+        world.get_mut(hero).unwrap().set_facing(33.0);
         assert_eq!(Functions::new(&mut world).toward(hero), None);
         world.moving.insert(hero);
         // Moving with no direction known: the normalizer's (1, 0, 0) negated, not the facing.

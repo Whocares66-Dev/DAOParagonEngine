@@ -1226,7 +1226,7 @@ pub(crate) fn carry_out(
             let target = command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID);
             let file = command.strings.first().cloned().unwrap_or_default();
             let Some((there, radius, facing)) = world.0.get(target).map(|o| {
-                let way = paragon_core::doors::facing_direction(o.facing);
+                let way = paragon_core::doors::facing_direction(o.facing());
                 (
                     Vec3::from_array(o.position),
                     o.interaction_radius,
@@ -1742,10 +1742,21 @@ pub(crate) fn carry_out(
                 at.translation = target;
                 // SetPositionBase stores the place at once: the next creature's jump this frame (a party sent to one
                 // waypoint) reads it among the creatures' discs.
+                // A jump to a location then stores the location's orientation vector as it is (`CCObject::SetOrientation` at
+                // 0x007A4359 in `CSSubActionHandler::JumpToLocation` 0x007A4100), (0, 0, 0) for one never set; the model
+                // takes its yaw (0x00A5CBE0).
+                if command.kind == JUMP_TO_LOCATION
+                    && let Some(l) = command.location
+                {
+                    let v = l.vector();
+                    face = Some(f32::atan2(-v[0], v[1]));
+                }
                 if let Some(o) = world.0.get_mut(object.0) {
                     o.position = target.to_array();
-                    if let Some(facing) = face {
-                        o.facing = facing.to_degrees();
+                    match (command.kind, command.location, face) {
+                        (JUMP_TO_LOCATION, Some(l), _) => o.orientation = l.vector(),
+                        (_, _, Some(facing)) => o.set_facing(facing.to_degrees()),
+                        _ => {}
                     }
                 }
                 if let Some(facing) = face {

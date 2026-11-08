@@ -276,15 +276,28 @@ pub fn read_grid(
 ) {
     let _phase = daolib_sys::profile::phase("read_grid (self)");
     // The level's collision, for the ground under a creature (issue #72).
-    match crate::movement::ground::Ground::read(&install.0, &level.0) {
+    // The trees' actors, which vanilla makes as each tree is placed (render/trees.rs), go in whichever scene the area has.
+    use crate::movement::ground::{Ground, PlaceablesOnly};
+    match Ground::read(&install.0, &level.0) {
         Some(ground) => {
-            // The trees' actors, which vanilla makes as each tree is placed (render/trees.rs).
             if let Some(trees) = &trees {
                 ground.add_trees(&trees.0);
             }
+            commands.remove_resource::<PlaceablesOnly>();
             commands.insert_resource(ground)
         }
-        None => commands.remove_resource::<crate::movement::ground::Ground>(),
+        None => {
+            commands.remove_resource::<Ground>();
+            match Ground::placeables_only() {
+                Some(only) => {
+                    if let Some(trees) = &trees {
+                        only.0.add_trees(&trees.0);
+                    }
+                    commands.insert_resource(only)
+                }
+                None => commands.remove_resource::<PlaceablesOnly>(),
+            }
+        }
     }
     let grid = match install
         .0

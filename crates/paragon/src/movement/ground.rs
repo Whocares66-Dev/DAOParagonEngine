@@ -39,7 +39,9 @@
 //! levels) the `.arl`'s EnvStatPhysData, the same collection in NXU's binary form, which core reads
 //! into the same shapes (DAOLib #197, checked equal on the 132 levels with both). Eight levels have
 //! neither (brc201d, combat2, den510c, lak519d, orz703d and three test levels): no ground scene, and
-//! the walk grid's height stays.
+//! the walk grid's height stays. Their scene in the exe holds the placeables' shapes alone (`LoadEnvStatPhys` 0x00822B10
+//! returns early at 0x00822B4E and 0x00822B79), so the sight rays are cast through a scene of the placeables
+//! ([`sight`], [`PlaceablesOnly`]): a placeable blocks them there, nothing else does.
 
 pub mod controller;
 
@@ -143,6 +145,24 @@ pub fn current() -> Option<Ground> {
     CURRENT.read().ok().and_then(|g| g.clone())
 }
 
+/// The placeables' scene of an area whose level has no shapes of its own (the same for the script host).
+static PLACEABLES_ONLY: RwLock<Option<Ground>> = RwLock::new(None);
+
+/// The scene the eye-to-eye ray and the line of sight are cast through: the level's ([`current`]), else the placeables'
+/// alone. Every area has a physics scene (`CCArea::CCArea` 0x00688CB0 calls `EclipseGame::CreateScene` 0x0040AE60 at
+/// 0x006892AE); for a level with no static physics `PhysicsScene::LoadEnvStatPhys` (0x00822B10) returns early (0x00822B4E,
+/// 0x00822B79) and the scene holds only the placeables' shapes, so `CCArea::IsSegmentClear` (0x0067C530) and
+/// `CCArea::LineOfSight` (0x0067C3F0) under mask 0x24 are blocked there by a placeable alone (DAOLib dev/COLLISION.md).
+pub fn sight() -> Option<Ground> {
+    current().or_else(|| PLACEABLES_ONLY.read().ok().and_then(|g| g.clone()))
+}
+
+/// The placeables' scene of an area whose level has no static physics ([`sight`]): its placeables' shapes put in as in a
+/// level's scene ([`placeable_shapes`]); only the sight rays are cast through it, the walk and the ground keeping the walk
+/// grid's heights there.
+#[derive(Resource, Clone)]
+pub struct PlaceablesOnly(pub Ground);
+
 /// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
 pub fn controller_geometry(placed: paragon_core::Placed) -> daolib_sys::Geometry {
     let c = placed.controller;
@@ -164,6 +184,18 @@ impl Ground {
     /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
     /// [`current`] either way.
     pub fn read(install: &Arc<Index>, level: &str) -> Option<Self> {
+        let (ground, placeables) = Self::scenes(install, level);
+        if let Ok(mut current) = CURRENT.write() {
+            current.clone_from(&ground);
+        }
+        if let Ok(mut only) = PLACEABLES_ONLY.write() {
+            *only = placeables;
+        }
+        ground
+    }
+
+    /// The level's scene, or, where it has no shapes, the scene of its placeables alone for the sight rays ([`sight`]).
+    fn scenes(install: &Arc<Index>, level: &str) -> (Option<Self>, Option<Self>) {
         let _phase = daolib_sys::profile::phase("Ground::read");
         // PARAGON_NO_GROUND: no collision, the walk grid's heights as before (for comparing pictures).
         let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
@@ -203,8 +235,8 @@ impl Ground {
             .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
             .ok();
         let sees_connects = layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default();
-        let ground = match ground {
-            Ok(collision) => Some(Ground(Arc::new(GroundScene {
+        let scene = |collision| {
+            Ground(Arc::new(GroundScene {
                 chunked: layout.as_ref().is_some_and(|l| l.chunked),
                 collision: RwLock::new(collision),
                 sdk_controller: std::env::var("PARAGON_CONTROLLER").as_deref() != Ok("dao"),
@@ -213,16 +245,20 @@ impl Ground {
                 rooms: Mutex::default(),
                 install: Some(install.clone()),
                 owners: Mutex::default(),
-            }))),
+            }))
+        };
+        match ground {
+            Ok(collision) => (Some(scene(collision)), None),
             Err(e) => {
                 warn!("{level}: no collision: {e}");
-                None
+                (None, Some(scene(Collision::new())))
             }
-        };
-        if let Ok(mut current) = CURRENT.write() {
-            current.clone_from(&ground);
         }
-        ground
+    }
+
+    /// The placeables' scene [`Ground::read`] made last, for a level with no static physics.
+    pub fn placeables_only() -> Option<PlaceablesOnly> {
+        PLACEABLES_ONLY.read().ok().and_then(|g| g.clone()).map(PlaceablesOnly)
     }
 
     /// The ground under a point: GroundHeight, the input z where nothing is met.
@@ -826,12 +862,18 @@ pub(crate) fn placeable_shapes(
     install: Res<crate::world::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
     ground: Option<Res<Ground>>,
+    only: Option<Res<PlaceablesOnly>>,
     mut added: Local<HashMap<u32, (u32, Shapes)>>,
     mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
     mut doors: Local<HashMap<i32, bool>>,
 ) {
-    let Some(ground) = ground else { return };
-    if ground.is_added() || ground.is_changed() {
+    // The level's scene, else the placeables' alone where the level has none (`sight`).
+    let (ground, new) = match (&ground, &only) {
+        (Some(g), _) => (&**g, g.is_added() || g.is_changed()),
+        (None, Some(p)) => (&p.0, p.is_added() || p.is_changed()),
+        (None, None) => return,
+    };
+    if new {
         added.clear();
     }
     let hero_area = world.0.get(world.0.hero()).map(|h| h.area);
@@ -919,8 +961,7 @@ pub(crate) fn placeable_shapes(
             continue;
         };
         // Its facing about z, as GetFacing has it (0 along +y).
-        let half = o.facing.to_radians() * 0.5;
-        let turn = [0.0, 0.0, half.sin(), half.cos()];
+        let turn = Quat::from_rotation_z(o.facing().to_radians()).to_array();
         let blocks_sight = blocks_sight(&install.0, o.appearance);
         match ground.add_placeable(
             id,
@@ -953,6 +994,7 @@ pub(crate) fn placeable_shapes(
 #[allow(clippy::type_complexity)]
 pub(crate) fn kinematic_shapes(
     ground: Option<Res<Ground>>,
+    only: Option<Res<PlaceablesOnly>>,
     placeables: Query<
         (Entity, &crate::scripting::ScriptObject, &GlobalTransform),
         With<crate::world::doors::PlaceableRest>,
@@ -962,8 +1004,13 @@ pub(crate) fn kinematic_shapes(
     mut props: Local<HashMap<u32, Vec<String>>>,
     mut sent: Local<HashMap<(u32, String), (Quat, Vec3)>>,
 ) {
-    let Some(ground) = ground else { return };
-    if ground.is_added() || ground.is_changed() {
+    // The level's scene, else the placeables' alone where the level has none (`sight`).
+    let (ground, new) = match (&ground, &only) {
+        (Some(g), _) => (&**g, g.is_added() || g.is_changed()),
+        (None, Some(p)) => (&p.0, p.is_added() || p.is_changed()),
+        (None, None) => return,
+    };
+    if new {
         props.clear();
         sent.clear();
     }
@@ -1198,6 +1245,30 @@ mod tests {
         assert!(sweep().is_none(), "inactive props are absent from every query");
         assert!(sdk_end() > 19.9, "disabled props are absent from the SDK scene");
         assert_eq!(first(&g), None);
+    }
+
+    /// `CCArea::IsSegmentClear` (0x0067C530) and `LineOfSight` (0x0067C3F0) in a level with no static physics: the area's
+    /// scene (`CreateScene` 0x0040AE60 at 0x006892AE) holds the placeables' shapes alone (`LoadEnvStatPhys` 0x00822B10
+    /// returns at 0x00822B4E, 0x00822B79), so the 0x24 ray is blocked by a placeable there and by nothing else.
+    #[test]
+    fn a_level_with_no_static_physics_is_seen_through_but_for_its_placeables() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let (ground, sight) = Ground::scenes(&install, "brc201d");
+        assert!(ground.is_none(), "brc201d has no static physics");
+        let sight = sight.expect("the placeables' scene");
+        let (eye, beyond) = ([0.0, 0.0, 1.7], [20.0, 0.0, 1.7]);
+        assert!(
+            sight.line_of_sight(eye, beyond) && sight.clear(eye, beyond),
+            "nothing in the way"
+        );
+        let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
+        sight
+            .add_placeable(7, &phy, &mmh, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+            .expect("a prop");
+        assert!(!sight.clear(eye, beyond), "the eye-to-eye ray stops at the placeable");
+        assert!(!sight.line_of_sight(eye, beyond), "and so does the line of sight");
     }
 
     /// #281: a door's leaf shape is in the frame of its leaf node (`DoorLow`, moved by its own translation in the

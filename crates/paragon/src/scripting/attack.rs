@@ -705,7 +705,7 @@ impl Attacking<'_> {
             }
             // The script world's facing is the drawn one's (walk.rs draws the walker's when the creature stands).
             if let Some(o) = self.world.0.get_mut(object) {
-                o.facing = body.walker.facing.to_degrees();
+                o.set_facing(body.walker.facing.to_degrees());
             }
             if wait {
                 return;

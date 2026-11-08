@@ -737,7 +737,7 @@ pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Re
     let Some(o) = f.world.get(owner).filter(|o| o.kind == ObjectType::Creature) else {
         return Err(-3);
     };
-    let (here, facing) = (o.position, o.facing.to_radians());
+    let (here, facing) = (o.position, o.facing().to_radians());
     let flags = crate::effects::effects_flags(f.world, f.data, owner);
     if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
         return Err(crate::combat::ability::DISABLED);
@@ -977,7 +977,7 @@ pub fn swing_lunge(
     {
         return Ok(None);
     }
-    let (here, facing) = (a.position, a.facing.to_radians());
+    let (here, facing) = (a.position, a.facing().to_radians());
     // 0x007A8AF8-0x007A8B08 slot 0x98 (`MeleeRingSpot`) with `PUSH 0x0; PUSH 0x1; PUSH 0.0`; 0x007A8B0C `JZ 0x007a8bdb`
     // (`MOV EAX, 0xfffffffb`, -5).
     let Some(spot) = crate::combat::melee_ring::melee_ring_place(f, attacker, target, true, fits) else {
@@ -1039,7 +1039,7 @@ pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool
     if f.world.get(target).is_none() || !crate::world::creature::appearance_has_turn_attacks(data, a.appearance) {
         return false;
     }
-    let (here, facing) = (a.position, a.facing.to_radians());
+    let (here, facing) = (a.position, a.facing().to_radians());
     let aim = crate::combat::melee_ring::striking_point(f, target, here);
     let d: [f32; 3] = std::array::from_fn(|i| aim[i] - here[i]);
     let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
@@ -1592,7 +1592,7 @@ fn deathblow_position_of(f: &Functions<'_>, attacker: u32, target: u32, appearan
             angle_targ: float("AngleTarg")?,
         })
     });
-    let facing = t.facing.to_radians();
+    let facing = t.facing().to_radians();
     i32::from(deathblow_position(
         a.position,
         per_space(f, attacker),
@@ -2271,7 +2271,7 @@ mod tests {
         world.get_mut(target).unwrap().appearance = 9;
         world.get_mut(target).unwrap().position = [3.2, 0.0, 0.0];
         let mut reaches = |facing: f32| {
-            world.get_mut(target).unwrap().facing = facing;
+            world.get_mut(target).unwrap().set_facing(facing);
             let mut f = Functions::new(&mut world);
             f.data = Some(&Wolves);
             in_striking_reach(&f, attacker, target)
@@ -2295,7 +2295,7 @@ mod tests {
                 None
             }
         }
-        world.get_mut(target).unwrap().facing = 90.0;
+        world.get_mut(target).unwrap().set_facing(90.0);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Closed);
         assert!(!in_striking_reach(&f, attacker, target));
@@ -2370,7 +2370,7 @@ mod tests {
         let open = |_: [f32; 2]| true;
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
-        world.get_mut(attacker).unwrap().facing = -90.0;
+        world.get_mut(attacker).unwrap().set_facing(-90.0);
         world.get_mut(target).unwrap().creature.attack_target = Some(attacker);
         world.get_mut(target).unwrap().creature.lunging = true;
         assert_eq!(
@@ -2609,7 +2609,7 @@ mod tests {
         let (mut world, _, attacker, target) = fight(1, 0);
         // The target at (2, 0); the attacker 1.9 m off along -x, facing +x (the engine angle -90).
         world.get_mut(attacker).unwrap().position = [-1.9, 0.0, 0.0];
-        world.get_mut(attacker).unwrap().facing = -90.0;
+        world.get_mut(attacker).unwrap().set_facing(-90.0);
         let mut f = crate::world::game::human_spaces(&mut world);
         let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
         assert!(
@@ -2619,7 +2619,7 @@ mod tests {
         assert!(world.get(attacker).unwrap().creature.lunging);
         // Facing away: none.
         world.get_mut(attacker).unwrap().creature.lunging = false;
-        world.get_mut(attacker).unwrap().facing = 90.0;
+        world.get_mut(attacker).unwrap().set_facing(90.0);
         assert_eq!(
             swing_lunge(
                 &mut crate::world::game::human_spaces(&mut world),
@@ -2630,7 +2630,7 @@ mod tests {
             Ok(None)
         );
         // Rooted: none.
-        world.get_mut(attacker).unwrap().facing = -90.0;
+        world.get_mut(attacker).unwrap().set_facing(-90.0);
         world.get_mut(attacker).unwrap().effects.push(EffectData {
             flags: FLAG_MOVEMENT_DISABLED,
             ..EffectData::default()
@@ -2719,7 +2719,7 @@ mod tests {
         // The target at (2, 0) from the attacker at the origin.
         world.get_mut(attacker).unwrap().appearance = 47;
         let wanted = |world: &mut World, facing: f32| {
-            world.get_mut(attacker).unwrap().facing = facing;
+            world.get_mut(attacker).unwrap().set_facing(facing);
             let mut f = Functions::new(world);
             f.data = Some(&Ogre);
             turn_attack_wanted(&f, attacker, target)

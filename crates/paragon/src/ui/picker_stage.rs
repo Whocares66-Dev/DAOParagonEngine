@@ -230,15 +230,24 @@ fn clones(
                 .enumerate()
                 .position(|(i, m)| !used.contains(&i) && m.tag.to_ascii_lowercase().starts_with(prefix))
         });
-        let (at, yaw) = match mark {
+        // The entry's clone takes the mark's place and its orientation vector as it is (`SortAndPlaceEntries` 0x0076AE90:
+        // `SetPosition` and `CCObject::SetOrientation` at 0x0076B3A0 with the waypoint's +0x120 and +0x130, the loaded
+        // quaternion's y axis), (0, 0, 0) with no mark; the model turns by its yaw alone (0x00A5CBE0) and the camera
+        // (0x007672C0) reads the hero's vector.
+        let (at, forward) = match mark {
             Some(i) => {
                 used.push(i);
-                (marks[i].at, marks[i].turn.to_euler(EulerRot::ZYX).0)
+                let q = marks[i].turn;
+                (
+                    marks[i].at,
+                    Vec3::from_array(paragon_core::angle::y_axis([q.x, q.y, q.z, q.w])),
+                )
             }
-            None => (Vec3::ZERO, 0.0),
+            None => (Vec3::ZERO, Vec3::ZERO),
         };
+        let yaw = f32::atan2(-forward.x, forward.y);
         if id == world.0.hero() {
-            stage.hero = Some((at, (Quat::from_rotation_z(yaw) * Vec3::Y).normalize()));
+            stage.hero = Some((at, forward));
         }
         let Some((source, _, local)) = sources.iter().find(|(_, o, _)| o.0 == id) else {
             info!("party picker: stage: no figure for {tag} ({id})");

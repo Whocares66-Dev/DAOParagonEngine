@@ -278,7 +278,7 @@ fn trap_counts(
                 appearance: o.appearance,
                 state,
                 at: Vec2::new(o.position[0], o.position[1]),
-                facing: Vec2::from_array(facing_direction(o.facing)),
+                facing: Vec2::from_array(facing_direction(o.facing())),
             };
             grid.0.count_trap(object.0, stamp, &patch);
         } else if step == TrapStep::Lift {
@@ -348,7 +348,7 @@ fn placeable_patches(
         let before = grid.0.placeable_stamp(object.0);
         let at = Vec2::new(o.position[0], o.position[1]);
         // Its facing as a direction: GetFacing's degrees, 0 along +y turned as the models are.
-        let facing = Vec2::from_array(facing_direction(o.facing));
+        let facing = Vec2::from_array(facing_direction(o.facing()));
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
         // A dead placeable of a type removed when dead has its patch taken out (SetCurrentHealth 0x0074E8E0, health <= 0
@@ -423,7 +423,7 @@ pub fn use_spot(
         retry,
     };
     let at = Vec2::new(target.position[0], target.position[1]);
-    let facing = Vec2::from_array(facing_direction(target.facing));
+    let facing = Vec2::from_array(facing_direction(target.facing()));
     let state = target.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
     let mover = crate::movement::walkgrid::Mover::default();
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
@@ -614,7 +614,7 @@ mod tests {
         );
         let object = world.get_mut(id).expect("object");
         object.appearance = appearance;
-        object.facing = z.to_degrees();
+        object.set_facing(z.to_degrees());
         let object = &*object;
         let from = Vec2::new(16.0, -8.0);
         let spot = use_spot(
@@ -722,7 +722,7 @@ mod tests {
         );
         let object = world.get_mut(id).expect("object");
         object.appearance = appearance;
-        object.facing = z.to_degrees();
+        object.set_facing(z.to_degrees());
         let object = &*object;
         let spot = |retry| {
             use_spot(
@@ -1003,7 +1003,7 @@ mod tests {
             let object = world.get_mut(id).expect("object");
             object.appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             object.active = p.active;
-            object.facing = p.turn.to_euler(EulerRot::XYZ).2.to_degrees();
+            object.set_facing(p.turn.to_euler(EulerRot::XYZ).2.to_degrees());
             object.state.insert(paragon_core::PLACEABLE_STATE, p.state);
             ids.insert(p.tag.clone(), id);
             app.world_mut()
@@ -1145,7 +1145,7 @@ mod tests {
             );
             let object = world.get_mut(id).expect("object");
             object.appearance = appearance;
-            object.facing = z.to_degrees();
+            object.set_facing(z.to_degrees());
             if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
                 grid.stamp(id, &patch, p.at.truncate(), Vec2::new(-z.sin(), z.cos()));
             }
@@ -1533,7 +1533,7 @@ mod haven_walk_tests {
             let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
             let on = !crate::movement::ground::is_door(install, o.appearance)
                 || crate::scripting::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
-            let half = o.facing.to_radians() * 0.5;
+            let half = o.facing().to_radians() * 0.5;
             ground.add_placeable(
                 id,
                 &phy,

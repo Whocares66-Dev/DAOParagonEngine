@@ -625,7 +625,7 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             "id": id,
             "tag": o.tag,
             "position": o.position,
-            "facing": script_facing(o.facing),
+            "facing": script_facing(o.facing()),
             "active": o.active,
             "script": o.script,
             "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
@@ -994,7 +994,7 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "tag": o.tag,
                 "slot": (m != controlled).then(|| paragon_core::slot_of(script, m, controlled)).flatten(),
                 "position": o.position,
-                "facing": script_facing(o.facing),
+                "facing": script_facing(o.facing()),
                 "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints,
                     "to": c.location.map(|l| l.position), "player": c.flag(paragon_core::FLAG_PLAYER) })),
                 "queued": o.commands.len(),
@@ -1941,7 +1941,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "position": { "x": o.position[0], "y": o.position[1], "z": o.position[2] },
                 // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
                 // that Object::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
-                "facingDegrees": script_facing(o.facing),
+                "facingDegrees": script_facing(o.facing()),
                 // PROPERTY_DEPLETABLE_HEALTH 7 and PROPERTY_DEPLETABLE_MANA_STAMINA 8.
                 "health": depletable(o.id, 7),
                 "stamina": depletable(o.id, 8),

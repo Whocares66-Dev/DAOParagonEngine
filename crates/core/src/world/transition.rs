@@ -50,7 +50,7 @@ pub fn put_hero(world: &mut World, position: [f32; 3], facing: f32) {
     world.placed.retain(|o| *o != hero);
     if let Some(o) = world.get_mut(hero) {
         o.position = position;
-        o.facing = facing;
+        o.set_facing(facing);
     }
 }
 
@@ -113,7 +113,7 @@ pub fn place_party(
         if let Some(o) = world.get_mut(member) {
             o.area = area;
             o.position = spot;
-            o.facing = arrival.facing;
+            o.set_facing(arrival.facing);
             o.commands.clear();
             o.current = None;
             // A member's move ending clears its deactivation pending and no more (World::command_ended); this drop of its move is
@@ -167,7 +167,7 @@ mod tests {
         put_hero(&mut world, [1.0, 2.0, 3.0], 90.0);
         assert!(world.placed.is_empty());
         let o = world.get(hero).unwrap();
-        assert_eq!((o.position, o.facing), ([1.0, 2.0, 3.0], 90.0));
+        assert_eq!((o.position, o.facing()), ([1.0, 2.0, 3.0], 90.0));
     }
 
     #[test]

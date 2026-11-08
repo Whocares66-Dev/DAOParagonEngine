@@ -312,7 +312,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
             .map_or_else(|| o.resref.clone(), |p| p.name.clone()),
         tag: o.tag.clone(),
         position: o.position,
-        orientation: quaternion(o.facing),
+        orientation: quaternion(o.facing()),
         active: o.active,
         follower_state: state("follower_state").unwrap_or(0),
         event_script: o.script.clone(),
@@ -434,7 +434,7 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         template: o.resref.clone(),
         tag: o.tag.clone(),
         position: o.position,
-        orientation: quaternion(o.facing),
+        orientation: quaternion(o.facing()),
         state: state(paragon_core::PLACEABLE_STATE).unwrap_or(0),
         useable: state("interactive").unwrap_or(1) != 0,
         active: o.active,
@@ -578,7 +578,7 @@ pub(crate) fn area_of(
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
                     position: o.position,
-                    orientation: quaternion(o.facing),
+                    orientation: quaternion(o.facing()),
                     active: o.active,
                     event_script: o.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
@@ -597,7 +597,7 @@ pub(crate) fn area_of(
                 id,
                 tag: o.tag.clone(),
                 position: o.position,
-                orientation: quaternion(o.facing),
+                orientation: quaternion(o.facing()),
                 active: o.active,
                 map_note: crate::ui::fog::map_note_of(o),
             }),
@@ -879,7 +879,7 @@ pub fn capture(
         // from the hero's own record. Inferred from the saves, not read in the exe's writer.
         entry_position: lead.position,
         entry_orientation: {
-            let t = Quat::from_rotation_z(lead.facing.to_radians()) * Vec3::Y;
+            let t = Quat::from_rotation_z(lead.facing().to_radians()) * Vec3::Y;
             [t.x, t.y, t.z]
         },
         groups,
@@ -2026,7 +2026,7 @@ mod tests {
         let pad = world.add(ObjectType::Placeable, "pad", "pad", area, [4.0, 5.0, 0.5]);
         {
             let o = world.get_mut(aoe).unwrap();
-            o.facing = 90.0;
+            o.set_facing(90.0);
             o.script = "bdn200ip_floor_pad".into();
             o.tag = "AOE_PRESSURE_PLATE_SQR_DWF".into();
             o.aoe = Some(paragon_core::AoeData {
@@ -2084,7 +2084,7 @@ mod tests {
                 "AOE_PRESSURE_PLATE_SQR_DWF"
             )
         );
-        assert!((o.facing - 90.0).abs() < 1e-3);
+        assert!((o.facing() - 90.0).abs() < 1e-3);
         assert_eq!(
             (a.row, a.shape, a.width, a.length, a.creator, a.flags),
             (10, b'R', 1.5, 1.5, pad, 1)
@@ -2103,7 +2103,7 @@ mod tests {
         // A creature on it after the load: listed again by its crossing, with ENTER queued to the area of effect.
         let c = again.add(ObjectType::Creature, "c", "c", area2, [4.2, 5.1, 0.5]);
         again.get_mut(c).unwrap().properties.insert((7, 3), 50.0);
-        paragon_core::creatures_moved(&mut again, &[], &|_, _| false);
+        paragon_core::creatures_moved(&mut again);
         assert!(again.get(c).unwrap().creature.regions.contains(&id));
         assert!(
             again

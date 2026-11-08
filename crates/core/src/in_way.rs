@@ -311,7 +311,7 @@ fn push(
     if !pushable(f, b, in_combat) {
         return false;
     }
-    let Some((there, area, facing)) = f.world.get(b).map(|o| (o.position, o.area, o.facing)) else {
+    let Some((there, area, facing)) = f.world.get(b).map(|o| (o.position, o.area, o.facing())) else {
         return false;
     };
     let line = sub(probe, at);

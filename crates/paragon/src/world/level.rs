@@ -5392,7 +5392,7 @@ pub fn draw_made(
                         template: o.resref.clone(),
                         tag: o.tag.clone(),
                         at: Vec3::from_array(o.position),
-                        turn: Quat::from_rotation_z(o.facing.to_radians()),
+                        turn: Quat::from_rotation_z(o.facing().to_radians()),
                         active: o.active,
                         vars: Vec::new(),
                         floats: Vec::new(),
@@ -6406,7 +6406,7 @@ pub fn spawn_area(
             &wp.template,
             wp.at.to_array(),
             wp.active,
-            wp.turn.to_euler(EulerRot::ZYX).0.to_degrees(),
+            wp.turn.to_array(),
         );
         // Its map note, which the area map shows while it is enabled (CCWayPoint load, exe 0x007C4522).
         if let Some(o) = world.0.get_mut(id) {
@@ -6519,7 +6519,7 @@ pub fn spawn_area(
             // the hero's walk to the use spot. The walk grid's patch was right: `doors::placeable_patches` stamps again
             // when the facing changes (#80). INFERRED: that the engine's load sets the orientation before AddToScene
             // (the order inside CCPlaceable's load is not read).
-            o.facing = placed.turn.to_euler(EulerRot::ZYX).0.to_degrees();
+            o.orientation = paragon_core::angle::y_axis(placed.turn.to_array());
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
             o.state.insert(paragon_core::PLACEABLE_STATE, placed.state.max(0));
@@ -6632,7 +6632,7 @@ pub fn spawn_area(
         );
         // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back.
         if let Some(o) = world.0.get_mut(id) {
-            o.facing = t.placed.turn.to_euler(EulerRot::ZYX).0.to_degrees();
+            o.orientation = paragon_core::angle::y_axis(t.placed.turn.to_array());
         }
         if let Some(saved) = &t.placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
@@ -6645,7 +6645,11 @@ pub fn spawn_area(
         fixtures.triggers.insert(id, t.shape());
     }
     info!("area {}: {} script triggers", area.tag, outlines.len());
-    d.commands.insert_resource(crate::world::interact::Triggers(outlines));
+    // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs `regions_at`).
+    world.0.triggers = outlines
+        .into_iter()
+        .map(|(id, outline)| (id, outline.iter().map(Vec2::to_array).collect()))
+        .collect();
     d.commands.insert_resource(fixtures);
     let mut creatures = 0;
     for (placed, look) in area.creatures.iter().zip(&creature_looks) {

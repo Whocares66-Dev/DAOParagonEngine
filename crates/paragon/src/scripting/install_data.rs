@@ -276,7 +276,7 @@ impl paragon_core::Data for InstallData<'_> {
     }
 
     fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.line_of_sight(from, to))
+        crate::movement::ground::sight().map(|g| g.line_of_sight(from, to))
     }
 
     fn attack_line_of_sight(
@@ -287,7 +287,7 @@ impl paragon_core::Data for InstallData<'_> {
         end: [f32; 3],
         mask: u32,
     ) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.attack_sight(from, to, ignore, end, mask))
+        crate::movement::ground::sight().map(|g| g.attack_sight(from, to, ignore, end, mask))
     }
 
     fn room_views(&self, world: &paragon_core::World, a: u32, b: u32) -> Option<bool> {

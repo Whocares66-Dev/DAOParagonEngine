@@ -621,7 +621,7 @@ pub fn object_eye_placement(
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
     let o = world.get(object)?;
     let pose = ModelPose::of(&o.creature);
-    let (sin, cos) = o.facing.to_radians().sin_cos();
+    let (sin, cos) = o.facing().to_radians().sin_cos();
     Some(object_eye_placement(Some(&pose), o.position, [-sin, cos, 0.0], None, aim).position)
 }
 

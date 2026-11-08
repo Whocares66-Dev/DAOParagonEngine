@@ -224,7 +224,7 @@ pub fn restore_commands(
     subactions: Option<&[SavedSubaction]>,
 ) {
     let Some(o) = world.get(object) else { return };
-    let (area, facing) = (o.area, o.facing);
+    let (area, facing) = (o.area, o.facing());
     if current.is_none() && queued.is_empty() {
         return;
     }

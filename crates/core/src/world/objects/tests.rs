@@ -746,7 +746,7 @@ fn facing_orientation_and_angles() {
         a,
         vec![int(1), object(b), object(a), Op::Action { command: 24, args: 3 }],
     );
-    assert!(world.get(a).unwrap().facing.abs() < 1e-3);
+    assert!(world.get(a).unwrap().facing().abs() < 1e-3);
     // GetAngleBetweenObjects: ahead. Then b moved west, to a's left when facing north.
     let angle = |world: &mut World| {
         run(
@@ -770,7 +770,7 @@ fn facing_orientation_and_angles() {
             Op::Action { command: 23, args: 2 },
         ],
     );
-    assert!((world.get(a).unwrap().facing + 90.0).abs() < 1e-3);
+    assert!((world.get(a).unwrap().facing() + 90.0).abs() < 1e-3);
     let o = run(&mut world, a, vec![object(a), Op::Action { command: 656, args: 1 }]);
     assert!(matches!(o[..], [Value::Float(x), Value::Float(y), _] if (x - 1.0).abs() < 1e-5 && y.abs() < 1e-5));
     // SetOrientation to the south: the engine angle 180 (the script's 0).
@@ -785,7 +785,7 @@ fn facing_orientation_and_angles() {
             Op::Action { command: 657, args: 2 },
         ],
     );
-    assert!((world.get(a).unwrap().facing.abs() - 180.0).abs() < 1e-3);
+    assert!((world.get(a).unwrap().facing().abs() - 180.0).abs() < 1e-3);
     // Each kept for the host to move what shows it (a once); then SetPosition(b, ...).
     assert_eq!(world.placed, [a]);
     run(
@@ -853,7 +853,7 @@ fn shapes() {
     let thing = world.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
     world.set_dead_for_test(north, true);
     // Facing south: the engine angle 180.
-    world.get_mut(at).unwrap().facing = 180.0;
+    world.get_mut(at).unwrap().set_facing(180.0);
     let shape = |shape, a, b, dead| {
         vec![
             int(dead),
@@ -1234,7 +1234,7 @@ fn create_name_tag_and_resources() {
     };
     let o = world.get(dog).unwrap();
     assert_eq!(
-        (o.kind, o.tag.as_str(), o.position, o.facing),
+        (o.kind, o.tag.as_str(), o.position, o.facing()),
         (ObjectType::Creature, "gen00fl_dog", [1.0, 2.0, 0.0], 90.0)
     );
     run(
@@ -2166,7 +2166,7 @@ fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
-    world.get_mut(c).unwrap().facing = 40.0;
+    world.get_mut(c).unwrap().set_facing(40.0);
     let wait = crate::commands::CommandData {
         kind: crate::commands::WAIT,
         is_static: true,
@@ -2181,7 +2181,10 @@ fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
     assert_eq!(first.kind, crate::commands::JUMP_TO_LOCATION);
     assert!(first.flag(0));
     let at = first.location.unwrap();
-    assert_eq!((at.area, at.position, at.facing), (area, [3.0, 4.0, 0.0], 40.0));
+    // The second vector is the object's +0x130 as it is (0x0073D080).
+    assert_eq!((at.area, at.position), (area, [3.0, 4.0, 0.0]));
+    assert_eq!(at.vector(), world.get(c).unwrap().orientation);
+    assert!((at.facing - 40.0).abs() < 1e-3);
     assert_eq!(queue[1].kind, crate::commands::WAIT);
     assert!(world.queue_jump_to_location(gda, c, [5.0, 6.0, 0.0], area, false, false));
     let queue = &world.get(c).unwrap().commands;

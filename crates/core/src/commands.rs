@@ -96,6 +96,39 @@ impl Location {
         }
     }
 
+    /// Where an object is, as `GetLocation` (0x0065B2A0) copies it: its position, its orientation vector (+0x130) as it
+    /// is and its area. The facing is the vector's as `GetFacingFromLocation` (0x0065B630) reads it: normalized first, so a
+    /// vector of squared length 1e-6 or less is (1, 0, 0), -90.
+    pub fn of(o: &crate::world::Object) -> Self {
+        Self {
+            area: o.area,
+            position: o.position,
+            ..Self::default()
+        }
+        .with_vector(o.orientation)
+    }
+
+    /// The same place with the orientation vector `v`, kept as it is.
+    pub fn with_vector(self, v: [f32; 3]) -> Self {
+        let [x, y, _] = crate::angle::normalized(v);
+        Self {
+            facing: (-x).atan2(y).to_degrees(),
+            orientation: Some(v),
+            ..self
+        }
+    }
+
+    /// Its orientation vector as the exe's `CScriptLocation` holds it (+0x10): the vector kept, else the flat unit
+    /// direction of its facing (`Vector::FromAngle` 0x004EAE30, (-sin a, cos a, 0)). `SetLocation`, `CreateObject` and
+    /// `JumpToLocation` copy it to an object raw (`CCObject::SetOrientation` 0x00694CE0 at 0x0065B4A3, 0x00669734,
+    /// 0x007A4359), so a default location's (0, 0, 0) is stored as (0, 0, 0).
+    pub fn vector(&self) -> [f32; 3] {
+        self.orientation.unwrap_or_else(|| {
+            let (s, c) = self.facing.to_radians().sin_cos();
+            [-s, c, 0.0]
+        })
+    }
+
     /// The engine angle in radians sub-action 42 turns to (`Turn` 0x007A6BA0 toward the command's vector 1,
     /// `MoveToLocationStart` 0x00745630); none for a zero vector, which `TurnToward` 0x007A51F0 answers 1 at once.
     pub fn turn(&self) -> Option<f32> {

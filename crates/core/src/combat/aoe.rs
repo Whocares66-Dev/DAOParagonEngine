@@ -274,44 +274,38 @@ fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32
 }
 
 /// The areas of effect and triggers a creature stands in (0x0073EFE0 over the area's +0x1C0 vector): every area of
-/// effect of its area and every trigger of `triggers` (the area's script triggers the host walks;
+/// effect of its area and every trigger of `World::triggers` (the area's script triggers the host walks;
 /// `CCTrigger::SetLocation` 0x0079B6B0 leaves the reverb and volume ones off +0x1C0, DAOLib dev/AUDIO.md) whose
 /// containment (+0x180) holds for its position as a point: an area of effect's in 3D ([`AoeData::contains`]), a
 /// trigger's in x and y by its outline
-/// (0x00799130, an even-odd crossing count: `trigger_holds`). No active test on either. In id order: the vector's own is
+/// (0x00799130, an even-odd crossing count: [`crate::use_rules::inside`]). No active test on either. In id order: the vector's own is
 /// the order its members were pushed, an area of effect as it joins its area (0x007E63C6, unless already in it) and a
 /// trigger as the area is made (read), which the ids follow so long as they are given in the order of joining. Empty
 /// for a creature with no area, not active (slot 0x6C, 0x00699FA0) or dead (slot 0x1D0).
-pub fn regions_at(
-    world: &World,
-    creature: u32,
-    triggers: &[u32],
-    trigger_holds: &dyn Fn(u32, [f32; 3]) -> bool,
-) -> Vec<u32> {
-    regions_among(world, creature, &world.ids(), triggers, trigger_holds)
+pub fn regions_at(world: &World, creature: u32) -> Vec<u32> {
+    regions_among(world, creature, &region_candidates(world))
+}
+
+/// The outline of a trigger the host walks, none for any other id.
+fn trigger_outline(world: &World, id: u32) -> Option<&[[f32; 2]]> {
+    world.triggers.iter().find(|t| t.0 == id).map(|t| t.1.as_slice())
 }
 
 /// The regions that could hold a creature: every area of effect and every trigger walked, whatever their area.
-fn region_candidates(world: &World, triggers: &[u32]) -> Vec<u32> {
+fn region_candidates(world: &World) -> Vec<u32> {
     world
         .ids()
         .into_iter()
         .filter(|&id| {
-            world
-                .get(id)
-                .is_some_and(|o| o.aoe.is_some() || o.kind == ObjectType::Trigger && triggers.contains(&id))
+            world.get(id).is_some_and(|o| {
+                o.aoe.is_some() || o.kind == ObjectType::Trigger && trigger_outline(world, id).is_some()
+            })
         })
         .collect()
 }
 
 /// [`regions_at`] among `candidates` only: those of the world that may be regions.
-fn regions_among(
-    world: &World,
-    creature: u32,
-    candidates: &[u32],
-    triggers: &[u32],
-    trigger_holds: &dyn Fn(u32, [f32; 3]) -> bool,
-) -> Vec<u32> {
+fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
     let Some(c) = world.get(creature) else {
         return Vec::new();
     };
@@ -327,7 +321,11 @@ fn regions_among(
                 o.area == c.area
                     && match &o.aoe {
                         Some(a) => a.contains(o.position, at),
-                        None => o.kind == ObjectType::Trigger && triggers.contains(&id) && trigger_holds(id, at),
+                        None => {
+                            o.kind == ObjectType::Trigger
+                                && trigger_outline(world, id)
+                                    .is_some_and(|outline| crate::use_rules::inside([at[0], at[1]], outline))
+                        }
                     }
             })
         })
@@ -338,23 +336,47 @@ fn regions_among(
 
 /// A creature's regions set to `set` (0x006AE100, from 0x006B2F70 and 0x006B3070): each id of its +0xBA8 not in the
 /// set sent EXIT, then each of the set not in it sent ENTER (an area of effect's withheld in a conversation:
-/// [`enter_withheld`]), both queued; then +0xBA8 is the set. One no longer there is dropped silently (GetObjectById
-/// answers none).
+/// [`enter_withheld`]), both queued. One no longer there is dropped silently (GetObjectById answers none). +0xBA8 becomes
+/// the set only where one of them was raised (`UpdateTriggerSet` answers whether it called a region's slot +0x17C, and
+/// `RefreshTriggerMembership` 0x006B2F70 stores the set only on that answer, `cmp al, 1` at 0x006B302D): an ENTER withheld,
+/// or a region gone, with nothing else changed leaves the set as it was, so the ENTER is tried again at the next refresh.
 pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
     let Some(was) = world.get(creature).map(|c| c.creature.regions.clone()) else {
         return;
     };
+    let mut raised = false;
     for &region in was.iter().filter(|r| !set.contains(r)) {
-        queue_region_event(world, region, false, creature);
-    }
-    for &region in set.iter().filter(|r| !was.contains(r)) {
-        let aoe = world.get(region).is_some_and(|o| o.aoe.is_some());
-        if !(aoe && enter_withheld(world, creature)) {
-            queue_region_event(world, region, true, creature);
+        if world.get(region).is_some() {
+            queue_region_event(world, region, false, creature);
+            raised = true;
         }
     }
-    if let Some(c) = world.get_mut(creature) {
+    for &region in set.iter().filter(|r| !was.contains(r)) {
+        let Some(aoe) = world.get(region).map(|o| o.aoe.is_some()) else {
+            continue;
+        };
+        if !(aoe && enter_withheld(world, creature)) {
+            queue_region_event(world, region, true, creature);
+            raised = true;
+        }
+    }
+    if raised && let Some(c) = world.get_mut(creature) {
         c.creature.regions = set;
+    }
+}
+
+/// `CCCreature::RefreshTriggerMembership` (0x006B2F70) at the creature's position: nothing for a creature with no area;
+/// else the regions it stands in ([`regions_at`] over the area's script triggers the host gave, `World::triggers`; none
+/// where it is not active or is dead) diffed with its +0xBA8 ([`enter_regions`]), where either is not empty.
+pub fn refresh_regions(world: &mut World, creature: u32) {
+    let Some(c) = world.get(creature) else { return };
+    if world.get(c.area).is_none() {
+        return;
+    }
+    let had = !c.creature.regions.is_empty();
+    let set = regions_at(world, creature);
+    if had || !set.is_empty() {
+        enter_regions(world, creature, set);
     }
 }
 
@@ -363,9 +385,9 @@ pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
 /// active or inactive (0x006B5D90), revives or dies (0x006BC4B0, slot 0x78 0x006B3620), joins or leaves an area or jumps
 /// (0x006B3070), and as it is destroyed (an empty set: `World::destroy`) (DAOLib dev/script_commands/aoe.md, "A
 /// creature walking in"); between those its position and state stand, and an area of effect that moves or joins scans
-/// for itself, so the diff of every creature each frame finds what those calls find. The host passes the triggers it
-/// walks and their outlines' test.
-pub fn creatures_moved(world: &mut World, triggers: &[u32], trigger_holds: &dyn Fn(u32, [f32; 3]) -> bool) {
+/// for itself, so the diff of every creature each frame finds what those calls find. The triggers are those the host
+/// gave the world (`World::triggers`), with their outlines.
+pub fn creatures_moved(world: &mut World) {
     let mut creatures: Vec<u32> = world
         .ids()
         .into_iter()
@@ -374,9 +396,9 @@ pub fn creatures_moved(world: &mut World, triggers: &[u32], trigger_holds: &dyn 
     creatures.sort_unstable();
     // The regions sought once for all the creatures, not over every object for each (#333): `enter_regions` only
     // queues events, so none is made or lost in between.
-    let candidates = region_candidates(world, triggers);
+    let candidates = region_candidates(world);
     for creature in creatures {
-        let set = regions_among(world, creature, &candidates, triggers, trigger_holds);
+        let set = regions_among(world, creature, &candidates);
         let same = world.get(creature).is_some_and(|c| {
             c.creature.regions.len() == set.len() && set.iter().all(|r| c.creature.regions.contains(r))
         });
@@ -405,7 +427,7 @@ impl Functions<'_> {
             let v = |i: usize| e.vectors.get(i).copied().unwrap_or([0.0; 3]);
             (holder, v(0), v(1)[0])
         } else {
-            (h.area, h.position, h.facing)
+            (h.area, h.position, h.facing())
         };
         if let Some(&made) = e.objects.first()
             && self.world.get(made).is_some_and(|o| o.aoe.is_some())
@@ -425,7 +447,7 @@ impl Functions<'_> {
         let id = self.world.add(ObjectType::AreaOfEffect, &tag, "", area, centre);
         a.place_corners(centre, facing);
         if let Some(o) = self.world.get_mut(id) {
-            o.facing = facing;
+            o.set_facing(facing);
             // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
             // writes it); else none, the constructor's.
             if let Some(s) = e.strings.first().filter(|s| !s.is_empty()) {
@@ -736,7 +758,7 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(aoe) {
             o.area = area;
             o.position = at;
-            let facing = o.facing;
+            let facing = o.facing();
             if let Some(a) = o.aoe.as_mut() {
                 a.place_corners(at, facing);
             }
@@ -900,7 +922,7 @@ mod tests {
         functions.data = Some(&Persistent);
         update_areas_of_effect(&mut functions, ms);
         let mut log = std::mem::take(&mut functions.log);
-        creatures_moved(world, &[], &|_, _| false);
+        creatures_moved(world);
         log.extend(crate::vm::events::dispatch(world, &mut Table, Some(&Persistent)).log);
         log
     }
@@ -1275,7 +1297,8 @@ mod tests {
     /// A trigger crossed (0x006AE100 over the host's outline test): ENTER and EXIT to the trigger's script, the creature
     /// its creator and target, the trigger object 0, int 0 0; whether the trigger is active is not asked; a creature
     /// destroyed inside sends EXIT; an area of effect's ENTER is withheld from a creature in the running conversation,
-    /// which is listed all the same, while a trigger's is not.
+    /// and, nothing else changing, the set is not stored (0x006B302D), so the ENTER comes once the conversation is over,
+    /// while a trigger's is not withheld.
     #[test]
     fn triggers_and_the_one_record() {
         let mut w = World::default();
@@ -1285,9 +1308,9 @@ mod tests {
         w.get_mut(trigger).unwrap().active = false;
         let c = w.add(ObjectType::Creature, "c", "c", area, [5.0, 0.0, 0.0]);
         w.set_dead_for_test(c, false);
-        let holds = |t: u32, at: [f32; 3]| t == trigger && at[0].abs() < 1.0 && at[1].abs() < 1.0;
+        w.triggers = vec![(trigger, vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])];
         let step = |w: &mut World| {
-            creatures_moved(w, &[trigger], &holds);
+            creatures_moved(w);
             crate::vm::events::dispatch(w, &mut Table, None).log
         };
         assert!(step(&mut w).is_empty());
@@ -1297,7 +1320,7 @@ mod tests {
         assert_eq!(step(&mut w), printed(EXIT, c, c, 0, trigger, false));
         walk(&mut w, c, [0.0, 0.0, 0.0]);
         assert_eq!(step(&mut w), printed(ENTER, c, c, 0, trigger, true));
-        // In the running conversation, onto an area of effect as well: listed, no ENTER.
+        // In the running conversation, onto an area of effect as well: no ENTER, and not listed until it has had one.
         let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [0.0; 3]);
         w.get_mut(aoe).unwrap().script = "plate".into();
         w.get_mut(aoe).unwrap().aoe = Some(AoeData {
@@ -1305,10 +1328,15 @@ mod tests {
             radius: 1.0,
             ..AoeData::default()
         });
+        let mode = w.interface.game_mode;
         w.interface.game_mode = GameMode::Dialog;
         w.frozen.insert(c);
         assert!(step(&mut w).is_empty());
-        assert!(listed(&w, c, aoe) && listed(&w, c, trigger));
+        assert!(!listed(&w, c, aoe) && listed(&w, c, trigger));
+        w.interface.game_mode = mode;
+        w.frozen.remove(&c);
+        assert_eq!(step(&mut w), printed(ENTER, OBJECT_INVALID, c, 0, aoe, true));
+        assert!(listed(&w, c, aoe));
         // Destroyed where it stands: EXIT to both.
         w.destroy(c);
         let mut want = printed(EXIT, c, c, 0, trigger, false);

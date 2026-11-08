@@ -45,21 +45,33 @@ pub(super) fn facing_along(x: f32, y: f32) -> f32 {
     (-x).atan2(y).to_degrees()
 }
 
-/// The facing that SetFacingPosition and SetFacingObject (0x006556B0, 0x00655790) give an object for a 3D direction
-/// `d`: a direction within 1e-3 m of nothing is the normalize's (1, 0, 0), east; one straight above or below turns an
-/// active creature east (its controller normalizes (0, 0, 0) to (1, 0, 0)) and a placeable north (0, 1, 0); any
-/// other object keeps its facing here (it would store the vertical vector, which this facing cannot hold).
-pub(super) fn face_along(kind: ObjectType, d: [f32; 3]) -> Option<f32> {
-    if d.iter().map(|c| c * c).sum::<f32>() <= 1e-6 {
-        return Some(facing_along(1.0, 0.0));
+/// The facing apply (`ScriptBackend::SetFacing` 0x00655170) of SetFacing, SetFacingPosition and SetFacingObject (0x006551D0,
+/// 0x006556B0, 0x00655790), for the direction `d` they made (posorient.md, "The facing apply"):
+/// - an object not active (0x00699FA0) stores `d` as it is (`CCObject::SetOrientation` at 0x0065518B): a 3-D direction
+///   keeps its tilt, a vertical one stays vertical;
+/// - an active creature turns to `d` on the ground (`MovementController::SetDesiredFacing` 0x00A638B0 normalizes (x, y, 0));
+///   one straight above or below is the normalize's (1, 0, 0), east. The turn over frames (state 4) is the host's walker's,
+///   which takes the facing when the object is placed (#169);
+/// - any other active object takes the angle along it (`Vector::ToAngle`, then slot 0x78): a placeable turns to it
+///   (`CCPlaceable::SetFacingAngle` 0x0074BB10; its turn's step is taken here at once, which with the constructor's turn rate
+///   0 ends where the exe's next update does, #169), anything else is set to it (`CCObject::SetFacing(float)` 0x00699EB0),
+///   north for a vertical `d`.
+pub(crate) fn apply_facing(world: &mut crate::world::World, id: u32, d: [f32; 3]) {
+    let Some(o) = world.get_mut(id) else { return };
+    if !o.is_active() {
+        o.orientation = d;
+        return;
     }
-    if d[0] != 0.0 || d[1] != 0.0 {
-        return Some(facing_along(d[0], d[1]));
-    }
-    match kind {
-        ObjectType::Creature => Some(facing_along(1.0, 0.0)),
-        ObjectType::Placeable => Some(facing_along(0.0, 1.0)),
-        _ => None,
+    match o.kind {
+        ObjectType::Creature => {
+            let [x, y, _] = crate::angle::normalized([d[0], d[1], 0.0]);
+            o.set_facing(facing_along(x, y));
+        }
+        ObjectType::Placeable => {
+            super::placeables::placeable_turn_to(world, id, facing_along(d[0], d[1]));
+            super::placeables::placeable_turn(world, id, 0.0);
+        }
+        _ => o.set_facing(facing_along(d[0], d[1])),
     }
 }
 

@@ -489,7 +489,7 @@ fn locations_as_the_exe_reads_them() {
     );
     call(&mut w, c, 458, &[O(other), moved]);
     let o = w.get(other).unwrap();
-    assert_eq!((o.area, o.position, o.facing), (area, [1.0, 2.0, 0.0], 90.0));
+    assert_eq!((o.area, o.position, o.facing()), (area, [1.0, 2.0, 0.0], 90.0));
 }
 
 /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a
@@ -537,8 +537,9 @@ fn script_facing_is_180_minus_the_engine_angle() {
     let c = creature(&mut w);
     // SetFacing(c, 0.0): south, the engine angle 180 (orientation (0, -1)).
     call(&mut w, c, 18, &[O(c), F(0.0), I(1)]);
-    assert_eq!(w.get(c).unwrap().facing, 180.0);
-    assert_eq!(call(&mut w, c, 17, &[O(c), I(1)]), [F(0.0)]);
+    assert!((w.get(c).unwrap().facing().abs() - 180.0).abs() < 1e-3);
+    let back = call(&mut w, c, 17, &[O(c), I(1)]);
+    assert!(matches!(back[..], [Value::Float(b)] if b.abs() < 1e-3), "{back:?}");
     // A round trip, and GetFacing's range.
     for a in [-170.0_f32, -90.0, 30.0, 90.0, 179.0] {
         call(&mut w, c, 18, &[O(c), F(a), I(1)]);
@@ -550,14 +551,22 @@ fn script_facing_is_180_minus_the_engine_angle() {
     }
     // West (90) is the engine angle 90; east (270, read as -90) is -90.
     call(&mut w, c, 18, &[O(c), F(270.0), I(1)]);
-    assert_eq!(w.get(c).unwrap().facing, -90.0);
+    assert!((w.get(c).unwrap().facing() + 90.0).abs() < 1e-3);
     // bMirrorYAxis 0, 2 and -1 are the engine angle both ways: only exactly 1 mirrors.
     for mirror in [0, 2, -1] {
         call(&mut w, c, 18, &[O(c), F(30.0), I(mirror)]);
-        assert_eq!(w.get(c).unwrap().facing, 30.0, "mirror {mirror}");
-        assert_eq!(call(&mut w, c, 17, &[O(c), I(mirror)]), [F(30.0)]);
+        assert!((w.get(c).unwrap().facing() - 30.0).abs() < 1e-3, "mirror {mirror}");
+        let back = call(&mut w, c, 17, &[O(c), I(mirror)]);
+        assert!(
+            matches!(back[..], [Value::Float(b)] if (b - 30.0).abs() < 1e-3),
+            "{back:?}"
+        );
     }
-    assert_eq!(call(&mut w, c, 17, &[O(c), I(1)]), [F(150.0)]);
+    let back = call(&mut w, c, 17, &[O(c), I(1)]);
+    assert!(
+        matches!(back[..], [Value::Float(b)] if (b - 150.0).abs() < 1e-3),
+        "{back:?}"
+    );
     // An id not found gives -1.0.
     assert_eq!(call(&mut w, c, 17, &[O(9999), I(1)]), [F(-1.0)]);
     // GetFacingFromLocation reads the script facing back from the engine angle a location keeps.

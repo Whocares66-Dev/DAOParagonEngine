@@ -233,8 +233,8 @@ pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: 
     id
 }
 
-/// A waypoint of the area as an object the scripts find by tag (a transition's destination, a patrol's): its facing in degrees.
-/// The caller sets its map note (CCWayPoint load, exe 0x007C4522) and applies what a save kept of it.
+/// A waypoint of the area as an object the scripts find by tag (a transition's destination, a patrol's): its orientation
+/// the loaded quaternion's y axis (`CCObject::ReadFields` 0x0069AC75, [`crate::angle::y_axis`]). The caller sets its map note (CCWayPoint load, exe 0x007C4522) and applies what a save kept of it.
 pub fn add_waypoint(
     world: &mut World,
     area_object: u32,
@@ -243,12 +243,12 @@ pub fn add_waypoint(
     template: &str,
     at: [f32; 3],
     active: bool,
-    facing: f32,
+    turn: [f32; 4],
 ) -> u32 {
     let id = world.add_as(saved_id, ObjectType::Waypoint, tag, template, area_object, at);
     if let Some(o) = world.get_mut(id) {
         o.active = active;
-        o.facing = facing;
+        o.orientation = crate::angle::y_axis(turn);
     }
     id
 }

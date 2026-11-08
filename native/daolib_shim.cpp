@@ -5027,6 +5027,7 @@ extern "C"
         out->inventory = a.inventory;
         out->pose_humanoid = a.poseHumanoid;
         out->ambient_anim = a.ambientAnim;
+        out->crust_parent = a.crustParent;
         return 1;
     }
 

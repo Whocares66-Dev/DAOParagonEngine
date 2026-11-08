@@ -1,6 +1,6 @@
 //! The script functions of objects, by their numbers in script.ldf.
 
-use super::shapes::{direction, face_along, facing_along};
+use super::shapes::{apply_facing, facing_along};
 use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::effects::EFFECT;
@@ -489,22 +489,18 @@ impl Functions<'_> {
             // GetOrientation 0x00655290: handler (DAOLib dev/script_commands)
             656 => {
                 let o = m.pop_object()?;
-                let v = self.world.get(o).map_or([0.0; 3], |o| {
-                    let [x, y] = direction(o.facing);
-                    [x, y, 0.0]
-                });
+                // Its +0x130 as it is (not normalized, z kept); (0, 0, 0) for no object.
+                let v = self.world.get(o).map_or([0.0; 3], |o| o.orientation);
                 m.push_vector(v);
             }
             657 => {
                 let o = m.pop_object()?;
-                // SetOrientation 0x00655340 stores normalize(v) (0x00451A30): a vector of squared length 1e-6 or less is
-                // (1, 0, 0), east. A vertical one has no ground direction here and is left.
-                let [x, y, z] = m.pop_vector()?;
+                // SetOrientation 0x00655340 stores normalize(v) (0x00451A30) through `CCObject::SetOrientation` (0x006553EC),
+                // for any object, active or not, at once: a vector of squared length 1e-6 or less is (1, 0, 0), east; a z is
+                // kept, so a tilted or vertical one stays so.
+                let v = crate::angle::normalized(m.pop_vector()?);
                 if let Some(o) = self.world.get_mut(o) {
-                    let [x, y, _] = crate::angle::normalized([x, y, z]);
-                    if x != 0.0 || y != 0.0 {
-                        o.facing = facing_along(x, y);
-                    }
+                    o.orientation = v;
                 }
                 self.world.place(o);
             }
@@ -512,8 +508,7 @@ impl Functions<'_> {
                 // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's
                 // is (0, 0, 0), a normalized one's keeps its z.
                 let l = self.pop_location(m)?;
-                let [x, y] = direction(l.facing);
-                m.push_vector(l.orientation.unwrap_or([x, y, 0.0]));
+                m.push_vector(l.vector());
             }
             161 => {
                 // GetAngleBetweenObjects 0x00655910: b = normalize(A - B) in 3D (0x00451A30), s = SignedAngleBetween(A's
@@ -524,10 +519,11 @@ impl Functions<'_> {
                 let b = m.pop_object()?;
                 let angle = match (self.world.get(a), self.world.get(b)) {
                     (Some(a), Some(b)) => {
-                        let f = direction(a.facing);
                         let d = crate::angle::normalized(std::array::from_fn(|i| a.position[i] - b.position[i]));
-                        // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80).
-                        crate::angle::signed_angle_between([f[0], f[1], 0.0], d) + 180.0
+                        // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80), A's
+                        // +0x130 as it is: a tilted or short vector, or (0, 0, 0), gives another angle than its yaw. Then + 180.0,
+                        // the double at 0x00AF7ED8 (0x00655910).
+                        crate::angle::signed_angle_between(a.orientation, d) + 180.0
                     }
                     _ => 0.0,
                 };
@@ -537,13 +533,10 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let p = m.pop_vector()?;
                 // SetFacingPosition 0x006556B0: the 3D direction normalized (0x00451A30), so a point within 1e-3 m of the
-                // object is east; straight above or below an active creature turns east and a placeable north.
-                if let Some(o) = self.world.get_mut(o) {
-                    o.facing = face_along(
-                        o.kind,
-                        [p[0] - o.position[0], p[1] - o.position[1], p[2] - o.position[2]],
-                    )
-                    .unwrap_or(o.facing);
+                // object is east; then the facing apply.
+                if let Some(at) = self.world.get(o).map(|o| o.position) {
+                    let d = crate::angle::normalized(std::array::from_fn(|i| p[i] - at[i]));
+                    apply_facing(self.world, o, d);
                 }
                 self.world.place(o);
             }
@@ -555,16 +548,12 @@ impl Functions<'_> {
                 let toward = m.pop_int()? != 0;
                 // SetFacingObject 0x00655790, as SetFacingPosition; the same spot is east, or west when facing away.
                 let at = self.world.get(target).map(|t| t.position);
-                if let (Some(at), Some(o)) = (at, self.world.get_mut(o)) {
-                    let mut d = [at[0] - o.position[0], at[1] - o.position[1], at[2] - o.position[2]];
-                    let tiny = d.iter().map(|c| c * c).sum::<f32>() <= 1e-6;
-                    if tiny {
-                        d = [1.0, 0.0, 0.0];
-                    }
+                if let (Some(at), Some(from)) = (at, self.world.get(o).map(|o| o.position)) {
+                    let mut d = crate::angle::normalized(std::array::from_fn(|i| at[i] - from[i]));
                     if !toward {
                         d = d.map(|c| -c);
                     }
-                    o.facing = face_along(o.kind, d).unwrap_or(o.facing);
+                    apply_facing(self.world, o, d);
                 }
                 self.world.place(o);
             }
@@ -699,7 +688,7 @@ impl Functions<'_> {
                     Some(o) if o.area != 0 && o.area != OBJECT_INVALID => Location {
                         area: o.area,
                         position: o.position,
-                        facing: o.facing,
+                        facing: o.facing(),
                         orientation: None,
                     },
                     _ => none,
@@ -1116,17 +1105,19 @@ impl World {
         reachable: bool,
         front: bool,
     ) -> bool {
-        let Some(facing) = self.get(object).map(|o| o.facing) else {
+        let Some(orientation) = self.get(object).map(|o| o.orientation) else {
             return false;
         };
         let mut command = CommandData {
             kind: JUMP_TO_LOCATION,
-            location: Some(Location {
-                area,
-                position,
-                facing,
-                orientation: None,
-            }),
+            location: Some(
+                Location {
+                    area,
+                    position,
+                    ..Location::default()
+                }
+                .with_vector(orientation),
+            ),
             ..CommandData::default()
         };
         command.set_flag(0, reachable);
@@ -1167,6 +1158,13 @@ impl World {
         if !kept {
             // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
             crate::party::active_changed(self, o, active);
+            // Then the creature's triggers, inside the call (`RefreshTriggerMembership` at 0x006B5E84, when it has an area):
+            // activating finds those it stands in, deactivating none, their ENTER and EXIT queued (`AddEventNow`, run when
+            // `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so `IsInTrigger` and `IsInAOE` read it
+            // before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are refreshed in the call").
+            if self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+                crate::combat::aoe::refresh_regions(self, o);
+            }
         }
         if !active && !kept {
             // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of

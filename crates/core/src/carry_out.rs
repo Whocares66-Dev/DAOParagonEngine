@@ -398,7 +398,7 @@ pub fn use_object(
     }
     let front = match (world.get(target), world.get(user)) {
         (Some(p), Some(u)) => {
-            let facing = p.facing.to_radians();
+            let facing = p.facing().to_radians();
             let ahead = [-facing.sin(), facing.cos()];
             let to_user = [u.position[0] - p.position[0], u.position[1] - p.position[1]];
             ahead[0] * to_user[0] + ahead[1] * to_user[1] >= 0.0

@@ -1053,10 +1053,11 @@ impl Playing {
             .collect();
         markers.sort_by(f32::total_cmp);
         let actors = cut.actors.iter().map(|_| Acted::default()).collect();
-        // The player's list order (0x007E3DD8, 0x007E3F45). Core's reader does not give an actor's crust parent (field 5640,
-        // read into +0x508 at 0x007E03C3), so no actor is moved for one here (a DAOLib hand-off).
+        // The player's list order (0x007E3DD8, 0x007E3F45): the henchmen, then the actors with a crust parent (field 5640,
+        // read into +0x508 at 0x007E03C3; not -1), moved to its end.
         let tags: Vec<String> = cut.actors.iter().map(|a| a.mapping_tag.clone()).collect();
-        let bind_order = rules::bind_order(&tags, &vec![false; tags.len()]);
+        let crusts: Vec<bool> = cut.actors.iter().map(|a| a.crust_parent.is_some()).collect();
+        let bind_order = rules::bind_order(&tags, &crusts);
         let ids: Vec<i32> = cut.actors.iter().map(|a| a.id as i32).collect();
         let camera_targets: Vec<Option<i32>> = cut.actors.iter().map(|a| a.camera_target.map(|t| t as i32)).collect();
         let links: Vec<Vec<i32>> = cut
@@ -1735,9 +1736,9 @@ fn bind(
             // The bind record takes the object's facing as the creature update before it left it (BindObjectToActor 0x007E30B0,
             // +0x130): a turn the owner began at the conversation's entry is kept to the release.
             if let Some(o) = world.0.get_mut(object) {
-                o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+                o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
             }
-            acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing));
+            acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing()));
             if let Some(o) = world.0.get_mut(object) {
                 o.active = true;
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29; character::CUT_WORN).
@@ -1843,7 +1844,7 @@ fn release(
         // place, so only a SetPosition during the cut breaks the match.
         let moved = acted.object.zip(acted.bound_place).and_then(|(object, was)| {
             let o = world.0.get(object)?;
-            ((o.position, o.facing) != was).then_some((o.position, o.facing))
+            ((o.position, o.facing()) != was).then_some((o.position, o.facing()))
         });
         // Put back as bound (`Actor::Bind` 0x007E36B0's put-back flag, `paragon_core::cutscene::bind_put_back`): always for a
         // script's cut; in a line's only the party leader, and only with the cut's +0x11D (taken as StageAtCurrentLocation,
@@ -1885,7 +1886,7 @@ fn release(
                 world.0.placed.push(object);
                 if let Some(o) = world.0.get_mut(object) {
                     o.position = back.translation.to_array();
-                    o.facing = back.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+                    o.set_facing(back.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
                 }
             }
         }
@@ -3358,7 +3359,7 @@ mod tests {
                 acted.entity = Some(entity);
                 acted.object = Some(object);
                 acted.bound_at = Some(bound);
-                acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing));
+                acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing()));
                 // Its track moved its drawing.
                 acted.position = Some(Vec3::new(4.0, 4.0, 0.0));
                 entities.push((entity, object));
@@ -3632,6 +3633,24 @@ mod tests {
             playing.run_to(t);
             assert_eq!(playing.actors[0].hidden, hidden, "at {t}");
         }
+    }
+
+    /// `CutscenePlayer::Update` (0x007E3D30, state 0 at 0x007E3DDF, `MoveCrustActorsToEnd` 0x007D80A0): an actor that is a
+    /// crust of another (field 5640 read, not -1) is bound after the others, whatever its place in the file.
+    #[test]
+    fn a_crust_actor_is_bound_after_the_others() {
+        let actor = |id: u32, crust_parent: Option<i32>| CutsceneActor {
+            id,
+            crust_parent,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 1.0,
+            actors: vec![actor(1, None), actor(2, Some(3)), actor(3, None)],
+            ..Default::default()
+        };
+        let playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        assert_eq!(playing.bind_order, [0, 2, 1]);
     }
 
     /// A creature a conversation still has bound between two line cuts keeps the weapons the last cut gave it.

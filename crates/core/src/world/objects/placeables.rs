@@ -256,16 +256,16 @@ pub fn placeable_turn(world: &mut crate::world::World, o: u32, dt: f32) {
     }
     let target = f32::from_bits(p.state.get(TURN_TARGET).copied().unwrap_or(0) as u32);
     let rate = f32::from_bits(p.state.get(TURN_RATE).copied().unwrap_or(0) as u32);
-    // Angle::Wrap(x, -180, 180): into [-180, 180).
-    let left = (target - p.facing + 180.0).rem_euclid(360.0) - 180.0;
+    // Angle::Wrap(x, -180, 180) (`Angle::Wrap` 0x004EDD70 from `CCPlaceable::UpdateTurn` 0x0074CE50): into [-180, 180).
+    let left = (target - p.facing() + 180.0).rem_euclid(360.0) - 180.0;
     let at = if left.abs() <= 1e-6 || rate <= 0.0 {
         p.state.insert(TURNING, 0);
         target
     } else {
         let step = (rate * dt).min(left.abs());
-        p.facing + step.copysign(left)
+        p.facing() + step.copysign(left)
     };
-    p.facing = at;
+    p.set_facing(at);
 }
 
 /// `CCPlaceable::GetNearestPointInList` (0x0074F650): of the model's use points (`CollectNodePoints` 0x00751EA0, the host's
@@ -389,18 +389,18 @@ mod rules {
     fn a_turning_placeable_takes_the_short_way_and_stops_on_its_target() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        w.get_mut(p).unwrap().facing = 350.0;
+        w.get_mut(p).unwrap().set_facing(350.0);
         w.get_mut(p).unwrap().state.insert(TURN_RATE, 90.0f32.to_bits() as i32);
         placeable_turn_to(&mut w, p, 20.0);
         placeable_turn(&mut w, p, 0.1);
         assert!(
-            (w.get(p).unwrap().facing - 359.0).abs() < 1e-3,
+            (w.get(p).unwrap().facing() + 1.0).abs() < 1e-3,
             "9 degrees the near way, across north"
         );
         for _ in 0..10 {
             placeable_turn(&mut w, p, 0.1);
         }
-        assert_eq!(w.get(p).unwrap().facing, 20.0);
+        assert!((w.get(p).unwrap().facing() - 20.0).abs() < 1e-3);
         assert_eq!(w.get(p).unwrap().state[TURNING], 0);
     }
 
@@ -411,7 +411,7 @@ mod rules {
         let p = placeable(&mut w);
         placeable_turn_to(&mut w, p, 135.0);
         placeable_turn(&mut w, p, 0.016);
-        assert_eq!(w.get(p).unwrap().facing, 135.0);
+        assert!((w.get(p).unwrap().facing() - 135.0).abs() < 1e-3);
     }
 
     /// A creature jumped to a placeable lands at the use point nearest it, facing the placeable; with no points, at the placeable

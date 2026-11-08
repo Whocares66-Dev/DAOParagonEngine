@@ -28,7 +28,7 @@
 //! approach is -5, with no fallback.
 //!
 //! The facing vector is the creature's orientation vector (+0x130, `SignedAngleBetween` 0x004D4D10 against +Y gives the bearing
-//! the arc is marked from); Paragon derives it from `facing`, the same where the vector is horizontal and unit. The near-only places (+9, `RefreshMeleeRing`
+//! the arc is marked from, `ring_facing`), read as it is: not the yaw for a tilted, short or zero vector. The near-only places (+9, `RefreshMeleeRing`
 //! `0x006AC510`): read 2026-10-24 (DAOLib dev note `pa2-melee-ring-master.md`); the walls and the slope over
 //! 60 degrees are kept ([`RingWalls`], `mark_near`). The stand point's inward retry is read (`MeleeRing::StandPoint`
 //! `0x007CBA90`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies, the stand point's retry"): the step is
@@ -351,24 +351,20 @@ pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
     let Some(t) = f.world.get(target) else {
         return Vec::new();
     };
-    let facing = t.facing.to_radians();
-    // Inferred: the facing vector is the model's +y turned by the facing.
-    let forward = [-facing.sin(), facing.cos()];
+    // `CCCreature::UpdateMeleeRingCentre` (0x006A3060): the anchor plus the ring's offset (+0x24) times the orientation
+    // vector (+0x130) as it is, its z too (0x006A3112..0x006A3142).
+    let [fx, fy, fz] = t.orientation;
     ring_datas(f, target)
         .into_iter()
         .map(|data| {
-            let anchor = t
+            let [ax, ay, az] = t
                 .creature
                 .crust_nodes
                 .iter()
                 .find(|(id, _)| data.crust != 0 && *id == data.crust)
                 .map_or(t.position, |(_, at)| *at);
             Geom {
-                centre: [
-                    anchor[0] + forward[0] * data.offset,
-                    anchor[1] + forward[1] * data.offset,
-                    anchor[2],
-                ],
+                centre: [ax + fx * data.offset, ay + fy * data.offset, az + fz * data.offset],
                 radius: ring_radius(data.space),
                 data,
             }
@@ -433,10 +429,15 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
     Some(closed)
 }
 
-/// The bearing of a creature's facing (clockwise from +Y, like the places).
-fn facing_bearing(facing_degrees: f32) -> f32 {
-    let r = facing_degrees.to_radians();
-    bearing(-r.sin(), r.cos())
+/// The bearing of a creature's facing (clockwise from +Y, like the places), here from 0 to 360: `SignedAngleBetween`
+/// (0x004D4D10) of its orientation vector (+0x130) and `Vector3::UnitY`, as `RefreshMeleeRing` (0x006AC5BF), the place
+/// finder (0x007CAF60) and `GetCreaturesInMeleeRing` (0x006712F0) take it. Its size is `AngleBetweenUnit` (0x004D4B80),
+/// acos of the 3-D dot not normalized, so acos(y): the yaw only for a horizontal unit vector; a tilted or short one is
+/// another angle, and (0, 0, 0) is +90 (DAOLib dev/TURN_BASED.md, "The angle's sign"). The places wrap it to 0..360 as
+/// they use it (`WrapAngle` 0x007CAD20), so the range is not seen.
+pub fn ring_facing(o: &crate::world::Object) -> f32 {
+    // Wrapped as the places wrap it (`WrapAngle` 0x007CAD20).
+    crate::angle::signed_angle_between(o.orientation, [0.0, 1.0, 0.0]).rem_euclid(360.0)
 }
 
 /// The places each side of the one under a creature of width `space` and ring offset `offset` that
@@ -481,7 +482,7 @@ pub fn melee_ring_place(
     if geoms.is_empty() {
         return None;
     }
-    let face = facing_bearing(f.world.get(target)?.facing);
+    let face = ring_facing(f.world.get(target)?);
     let ar = ring_data(f, attacker);
     // Asking to claim lets go of the attacker's places first (0x007CC060); a find alone ignores
     // its own.
@@ -792,7 +793,7 @@ pub fn refresh_rings(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'_>) {
         return;
     }
     let geoms = ring_geoms(f, owner);
-    let face = f.world.get(owner).map_or(0.0, |o| facing_bearing(o.facing));
+    let face = f.world.get(owner).map_or(0.0, ring_facing);
     // The near-only marks come before the bodies, whose runs stop at them (0x007CC730).
     if let Some(rings) = f.world.melee.by_target.get_mut(&owner) {
         for (i, ring) in rings.iter_mut().enumerate() {
@@ -978,7 +979,7 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     let Some(ring) = world.melee.by_target.get(&owner).and_then(|r| r.get(ring)) else {
         return Vec::new();
     };
-    let face = facing_bearing(o.facing);
+    let face = ring_facing(o);
     let (start, end) = ((start + face).rem_euclid(360.0), (end + face).rem_euclid(360.0));
     let span = if end < start { 360.0 - start + end } else { end - start };
     let first = (start / STEP).floor() as usize;
@@ -1464,12 +1465,12 @@ mod tests {
         let front = |w: &World| creatures_in_ring(w, target, -45.0, 45.0, false, 0).len();
         let back_left = |w: &World| creatures_in_ring(w, target, 225.0 - 35.0, 225.0 + 35.0, false, 0).len();
         // Facing 0 is +Y (the ring code's own reading of the facing).
-        world.get_mut(target).unwrap().facing = 0.0;
+        world.get_mut(target).unwrap().set_facing(0.0);
         assert_eq!((front(&world), back_left(&world)), (1, 0));
         // Turned 135 degrees: the attacker is now 135 from the front the other way.
-        world.get_mut(target).unwrap().facing = 135.0;
+        world.get_mut(target).unwrap().set_facing(135.0);
         assert_eq!(front(&world), 0);
-        let turned = (world.get(target).unwrap().facing, back_left(&world));
+        let turned = (world.get(target).unwrap().facing(), back_left(&world));
         assert_eq!(
             turned.1 + creatures_in_ring(&world, target, 90.0, 180.0, false, 0).len(),
             1
@@ -1601,7 +1602,7 @@ mod tests {
             let mut world = World::default();
             let target = creature(&mut world, [0.0, 0.0, 0.0]);
             world.get_mut(target).unwrap().appearance = 2;
-            world.get_mut(target).unwrap().facing = facing;
+            world.get_mut(target).unwrap().set_facing(facing);
             let closed_from = bearing(-facing.to_radians().sin(), facing.to_radians().cos()) + 75.0;
             // Attackers from every side: none stands in the closed arc.
             for k in 0..8 {

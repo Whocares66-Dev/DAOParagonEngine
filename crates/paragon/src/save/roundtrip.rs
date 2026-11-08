@@ -123,7 +123,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
     for p in &saved.placeables {
         let id = world.add_as(Some(p.id), ObjectType::Placeable, &p.tag, &p.template, area, p.position);
         if let Some(o) = world.get_mut(id) {
-            o.facing = savegame::facing_of(p.orientation);
+            o.orientation = paragon_core::angle::y_axis(p.orientation);
         }
         savegame::apply_placeable(&mut Functions::new(world), id, p);
     }
@@ -134,7 +134,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
     for t in &saved.triggers {
         let id = world.add_as(Some(t.id), ObjectType::Trigger, &t.tag, &t.template, area, t.position);
         if let Some(o) = world.get_mut(id) {
-            o.facing = savegame::facing_of(t.orientation);
+            o.orientation = paragon_core::angle::y_axis(t.orientation);
         }
         savegame::apply_saved(
             &mut Functions::new(world),
@@ -145,7 +145,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
     for w in &saved.waypoints {
         let id = world.add_as(Some(w.id), ObjectType::Waypoint, &w.tag, &w.tag, area, w.position);
         if let Some(o) = world.get_mut(id) {
-            o.facing = savegame::facing_of(w.orientation);
+            o.orientation = paragon_core::angle::y_axis(w.orientation);
         }
         savegame::apply_saved(
             &mut Functions::new(world),

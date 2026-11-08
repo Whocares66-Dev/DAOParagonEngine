@@ -169,7 +169,7 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     let float0 = e.engine.floats.first().copied().unwrap_or(0.0);
     let int1 = e.engine.ints.get(1).copied().unwrap_or(0);
     let vector2 = e.engine.vectors.get(2).copied().unwrap_or([0.0; 3]);
-    let (mut position, mut facing, mut percentage) = (me.position, me.facing, DEFAULT_PERCENTAGE);
+    let (mut position, mut facing, mut percentage) = (me.position, me.facing(), DEFAULT_PERCENTAGE);
     let (mut turned, mut moved) = (false, false);
     let other = partner(holder, e);
     if other != holder
@@ -183,14 +183,16 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
         if let Some((pct, atk, targ, distance)) = row {
             percentage = pct;
             let (turn, then) = if e.creator == holder { (-targ, atk) } else { (atk, targ) };
-            let along = (p.facing + turn).to_radians();
+            let along = (p.facing() + turn).to_radians();
             position = [
                 p.position[0] - along.sin() * distance,
                 p.position[1] + along.cos() * distance,
                 p.position[2],
             ];
             moved = true;
-            facing = crate::commands::facing_from(p.facing + 180.0 + then);
+            // The partner's orientation reversed (`Vector::ToAngle` 0x004EE570 of its negated +0x130), turned by `then`.
+            let [x, y, _] = p.orientation;
+            facing = crate::commands::facing_from(x.atan2(-y).to_degrees() + then);
         } else {
             facing = to_angle(sub(p.position, position));
         }
@@ -276,7 +278,7 @@ mod tests {
 
     fn creature(world: &mut World, at: [f32; 3], facing: f32) -> u32 {
         let id = world.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, at);
-        world.get_mut(id).unwrap().facing = facing;
+        world.get_mut(id).unwrap().set_facing(facing);
         id
     }
 

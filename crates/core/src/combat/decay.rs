@@ -155,7 +155,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
 /// the model the bag takes the corpse model's orientation (the creature's facing) and its z is snapped to
 /// `GroundHeight` (0x00685430) at its position, where the host answers one (`Data::ground_height`).
 fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
-    let Some((appearance, facing)) = f.world.get(creature).map(|o| (o.appearance & 0xFFFF, o.facing)) else {
+    let Some((appearance, facing)) = f.world.get(creature).map(|o| (o.appearance & 0xFFFF, o.facing())) else {
         return;
     };
     let Some(b) = f
@@ -171,7 +171,7 @@ fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
     if *kept == 0 {
         *kept = appearance;
     }
-    b.facing = facing;
+    b.set_facing(facing);
     if let Some(z) = ground {
         b.position[2] = z;
     }
@@ -509,7 +509,7 @@ mod tests {
             bags.push(bag);
         }
         w.get_mut(bags[1]).unwrap().destroy_at = Some(1.0);
-        w.get_mut(c).unwrap().facing = 1.25;
+        w.get_mut(c).unwrap().set_facing(1.25);
         let data = Behaviours;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
@@ -517,7 +517,7 @@ mod tests {
             dress_body_bag(&mut f, bag, c);
         }
         let (live, dying) = (w.get(bags[0]).unwrap(), w.get(bags[1]).unwrap());
-        assert_eq!((live.position, live.facing), ([4.0, 0.0, 0.0], 1.25));
+        assert_eq!((live.position, live.facing()), ([4.0, 0.0, 0.0], 1.25));
         assert!(live.state.contains_key("corpse_appearance"));
         assert_eq!(dying.position, [4.0, 0.0, 9.0]);
         assert!(!dying.state.contains_key("corpse_appearance"));
