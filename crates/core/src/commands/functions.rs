@@ -43,6 +43,9 @@ impl Functions<'_> {
             }
         }
         self.world.place(object);
+        if self.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+            self.world.located.push(object);
+        }
         if changed {
             self.carry_attached(object);
         }

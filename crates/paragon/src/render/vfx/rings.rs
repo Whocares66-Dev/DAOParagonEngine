@@ -64,16 +64,15 @@ pub(crate) struct SelectionRing {
 /// no: `GameModeCombat`'s answers yes (0x004137C0); `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or
 /// with the explore camera in the tactical view (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view
 /// flag zc < 0.5, CAMERA.md), or with input state 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the
-/// base's no (0x005C5E80). Inferred: input state 0x3A, whose binding is not read, taken as never held; that the slot
-/// 0x1D0's 1 is death; that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that
+/// base's no (0x005C5E80). Inferred: input state 0x3A, whose binding is not read, taken as never held; that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that
 /// `IsHostile` is hostility to the creature controlled (the setter's test 0x0064B9A0, not read whole). The engine
-/// re-chooses only when a caller asks (below); `SetLocation`'s re-placing after a move (0x006B6DE3, core's
-/// `selection_ring::set_location`) is not called: the world has no event for a creature's placement yet (the ring follows its
-/// creature as an effect on it either way).
+/// re-chooses only when a caller asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
+/// `selection_ring::set_location`, asked by `World::located`). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
+/// the health at slot 0x120 below 1).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn selection_rings(
     mut commands: Commands,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
     look: Res<AreaLook>,
@@ -93,6 +92,8 @@ pub(crate) fn selection_rings(
     glow: Option<Res<crate::render::glow::ObjectGlow>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
+    // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0): each places its held row again (0x006B6DE3).
+    let located = std::mem::take(&mut world.0.located);
     let w = &world.0;
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
     let shown = match w.interface.game_mode {
@@ -138,7 +139,9 @@ pub(crate) fn selection_rings(
         let cursor = state.targeted != inputs.targeted;
         state.targeted = inputs.targeted;
         // `SetActive` (0x006B5D90, 0x006B5E67) places the held row again or takes it away as the creature's activity turns.
-        let placement = if o.is_active() != state.active {
+        let placement = if located.contains(&object.0) {
+            selection_ring::set_location(state.held)
+        } else if o.is_active() != state.active {
             state.active = o.is_active();
             selection_ring::set_active(state.held, state.active, shown)
         } else if updated || paused_pass || built || cursor {

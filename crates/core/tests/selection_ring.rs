@@ -2,6 +2,8 @@
 
 use paragon_core::selection_ring::*;
 
+mod common;
+
 fn seen(hostile: bool) -> RingInputs {
     RingInputs {
         mode_shows: true,
@@ -143,4 +145,20 @@ fn set_location_places_the_held_row_again() {
     let p = set_location(Some(30012));
     assert_eq!((p.remove, p.place), (true, Some(30012)));
     assert_eq!(set_location(None).place, None);
+}
+
+/// CCCreature::SetLocation 0x006B6BC0 (0x006B6DE3): the script's SetLocation reaches it, and the world files the creature for
+/// the host to place its ring again; a placeable is not a creature and has no ring.
+#[test]
+fn creature_set_location_files_the_creature_for_its_ring() {
+    use paragon_core::Value;
+    const GET_LOCATION: u16 = 457;
+    const SET_LOCATION: u16 = 458;
+    let (mut w, area) = common::world();
+    let a = common::creature(&mut w, area, 0, [0.0; 3]);
+    let b = common::creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    assert!(w.located.is_empty());
+    let here = common::call(&mut w, a, GET_LOCATION, &[Value::Object(a)]).remove(0);
+    common::call(&mut w, b, SET_LOCATION, &[Value::Object(b), here]);
+    assert_eq!(w.located, [b]);
 }
