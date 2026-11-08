@@ -125,6 +125,31 @@ def lock_dir(cache):
     return d
 
 
+def holder_alive(path):
+    """Whether the process that took the lock still runs: a killed run's locks are stale at once, not after an hour (on
+    2026-11-07 a stopped sweep's 45 locks held four restarted sweeps idle)."""
+    try:
+        pid = json.load(open(path, encoding="utf-8"))["pid"]
+    except Exception:
+        return True  # being written: treat as held
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(h)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def acquire(cache, addr, run, wait=True, poll=10.0):
     """The address is held by this run on return. True when it was free; False after waiting for another run's hold to end (the
     caller then looks the stored result up, as work_locked does first). A lock older than an hour is stale and taken over."""
@@ -138,7 +163,7 @@ def acquire(cache, addr, run, wait=True, poll=10.0):
             return not waited
         except FileExistsError:
             try:
-                if time.time() - os.path.getmtime(path) > LOCK_STALE:
+                if time.time() - os.path.getmtime(path) > LOCK_STALE or not holder_alive(path):
                     os.remove(path)
                     continue
             except OSError:
@@ -399,7 +424,8 @@ def topological(C, addrs, offline=False):
                 f = None
         out = set()
         for c in (f or {}).get("callees", []):
-            out.add(hexaddr(c["address"]))
+            if re.match(r"^(0x)?[0-9A-Fa-f]+$", str(c["address"]).strip()):  # an import (ADVAPI32.DLL::RegCloseKey) has no address
+                out.add(hexaddr(c["address"]))
         for s in (f or {}).get("indirect", []):
             for k in s.get("known") or []:
                 if k[0] == "function":
