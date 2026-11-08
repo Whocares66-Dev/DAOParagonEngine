@@ -1,0 +1,499 @@
+"""chain.py's cost rules, kept apart so two agents running chains use one set: the dry run (`plan`), the #351 prior
+(the systematic reading's reconciled finals, fed to a reading as a claim and checked mechanically), the per-address lock
+across runs, the second-reading statistics, and the table of runs (RUNS.md). No agent is called from here.
+
+Functions that need chain.py's own (ledger, disposition, the facts cache) take the module as `C`."""
+import collections
+import csv
+import glob
+import json
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ADDR = re.compile(r"0x([0-9A-Fa-f]{6,8})\b")
+LOCK_STALE = 3600.0
+
+
+def hexaddr(a):
+    return "0x%08X" % int(str(a).strip(), 16)
+
+
+# ---------------------------------------------------------------- the #351 prior
+
+# What the finals' `kind` column says is plumbing: stopped at enqueue unless the ledger has the function ported or read.
+# Constructors, destructors and data are not here: a constructor sets defaults a player can see, and a ctor in a plumbing
+# subsystem is already scoped by rules.scope.
+PLUMBING_KINDS = ("thunk", "adjustor thunk", "library", "stl", "stub", "not-a-function", "fragment", "chunk")
+_PRIOR = {}
+
+
+def prior_patterns():
+    base = os.environ.get("READINGS_DIR", os.environ.get("TEMP", os.environ.get("TMPDIR", "/tmp")))
+    lib3 = os.environ.get("DAOLIB_FINALS", r"C:\project\DAOLib-paragon\build\lib-agent-3-names\final")
+    return [os.path.join(base, "readings", "*", "final", "*-names.tsv"), os.path.join(base, "lib-agent-final-*.tsv"),
+            os.path.join(base, "lib-agent-2-c2", "*-final.tsv"), os.path.join(lib3, "*.tsv")]
+
+
+def address_ids(path):
+    """id -> GOG address, from the address library's gog-1.05 column."""
+    out = {}
+    if not os.path.isfile(path):
+        return out
+    with open(path, encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if r.get("gog-1.05"):
+                out[r["id"]] = hexaddr(r["gog-1.05"])
+    return out
+
+
+def load_priors(addresses_csv):
+    """gog address -> {id, name, kind, behaviour, evidence, signature}, the newest final naming each ID winning."""
+    if addresses_csv in _PRIOR:
+        return _PRIOR[addresses_csv]
+    ids = address_ids(addresses_csv)
+    files = sorted((f for p in prior_patterns() for f in glob.glob(p)), key=os.path.getmtime)
+    out = {}
+    for path in files:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                c = line.rstrip("\n").split("\t")
+                if len(c) >= 4 and c[0].isdigit() and c[0] in ids and c[1].strip():
+                    out[ids[c[0]]] = {"id": c[0], "name": c[1], "kind": c[2], "behaviour": c[3],
+                                      "evidence": c[4] if len(c) > 4 else "", "signature": c[5] if len(c) > 5 else ""}
+    _PRIOR[addresses_csv] = out
+    return out
+
+
+def prior_text(p):
+    """The prompt's section: a claim to confirm or contradict."""
+    if not p:
+        return "(none: answer prior as `none`)"
+    return ("The systematic reading (#351) named this function %s (kind %s) and said: %s\n  Its evidence: %s\n  Its signature: %s\n"
+            "This is a CLAIM to confirm or contradict from the disassembly, not a starting point: read the function "
+            "yourself. Answer `prior` as agree (the exe bears it out), disagree (say what the exe shows instead, a name or "
+            "behaviour correction), with a sentence saying where." % (p["name"], p["kind"], p["behaviour"], p["evidence"] or "-",
+                                                                    p["signature"] or "-"))
+
+
+def prior_errors(addr, facts, answer, p):
+    """The prior's evidence addresses the reading does not account for: each outside this function's body, not one of its
+    callees, and named nowhere in the answer (callees, sites, branches, fields, prose)."""
+    errors = []
+    pr = answer.get("prior") or {}
+    if pr.get("verdict") not in ("agree", "disagree", "none"):
+        errors.append("prior: answer agree, disagree or none, with a sentence saying where.")
+    elif p and pr["verdict"] == "none":
+        errors.append("prior: the #351 reading exists for this function (shown above); answer agree or disagree.")
+    elif not p and pr["verdict"] != "none":
+        errors.append("prior: no #351 reading is given for this function; answer none.")
+    elif len((pr.get("where") or "").strip()) < 8 and pr["verdict"] != "none":
+        errors.append("prior: say where in a sentence.")
+    if not p:
+        return errors
+    text = json.dumps({k: v for k, v in answer.items() if k != "name"}).lower()
+    names = {c["address"].lower() for c in facts["callees"]}
+    for m in dict.fromkeys(ADDR.findall(p["evidence"])):
+        a = hexaddr(m)
+        if C_in_body(facts, a) or a.lower() in names or a.lower() in text or ("0x" + m.lower().lstrip("0")) in text:
+            continue
+        errors.append("The prior cites %s; account for it (a callee, site, field or the exe's disagreement, by address)." % a)
+    return errors
+
+
+def C_in_body(facts, a):
+    v = int(a, 16)
+    return any(int(lo, 16) <= v <= int(hi, 16) for lo, hi in facts["ranges"])
+
+
+def kind_prescope(priors, addr, row):
+    """(status, rule, note) when the finals call the function plumbing and the ledger has it neither ported nor read."""
+    p = priors.get(addr)
+    if p and p["kind"] in PLUMBING_KINDS and (row or {}).get("state") not in ("ported", "read"):
+        return "stopped", "kind", "the systematic reading's kind is %s" % p["kind"]
+    return None
+
+
+# ---------------------------------------------------------------- the lock per address across runs
+
+def lock_dir(cache):
+    d = os.path.join(cache, "locks")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def acquire(cache, addr, run, wait=True, poll=10.0):
+    """The address is held by this run on return. True when it was free; False after waiting for another run's hold to end (the
+    caller then looks the stored result up, as work_locked does first). A lock older than an hour is stale and taken over."""
+    path = os.path.join(lock_dir(cache), addr + ".lock")
+    waited = False
+    while True:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"run": run, "pid": os.getpid(), "t": time.time()}, f)
+            return not waited
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(path) > LOCK_STALE:
+                    os.remove(path)
+                    continue
+            except OSError:
+                continue
+            if not wait:
+                return False
+            waited = True
+            time.sleep(poll)
+
+
+def release(cache, addr):
+    try:
+        os.remove(os.path.join(lock_dir(cache), addr + ".lock"))
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- runs
+
+def runs_dir():
+    return os.environ.get("CHAIN_RUNS") or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "scratch")
+
+
+def run_dirs():
+    return sorted(d for d in glob.glob(os.path.join(runs_dir(), "chain-*")) if os.path.isfile(os.path.join(d, "state.json")))
+
+
+def load_state(d):
+    with open(os.path.join(d, "state.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def cost_of(nodes):
+    return sum(v.get("cost_total", 0.0) for v in nodes.values())
+
+
+def verdict_mix(nodes):
+    return collections.Counter(v["answer"]["verdict"] for v in nodes.values() if v["status"] == "done" and v.get("answer"))
+
+
+def cmd_runs(C, a):
+    rows, tot = [], collections.Counter()
+    tot_cost = 0.0
+    for d in run_dirs():
+        try:
+            s = load_state(d)
+        except (OSError, ValueError):
+            continue
+        nodes = s["nodes"]
+        name = os.path.basename(d)
+        roots = ", ".join("%s %s" % (r, (nodes.get(r) or {}).get("name") or "") for r in s.get("roots", [])[:4]).strip()
+        if len(s.get("roots", [])) > 4:
+            roots += " (+%d)" % (len(s["roots"]) - 4)
+        scope = "stop %s; ledger gating %s" % (",".join(s["stop"]) if s.get("stop") else "none",
+                                                "yes" if s.get("skip_decided") else "no")
+        dry = s.get("dry_run")
+        dry_s = "%d (est. $%.0f)" % (dry["to_read"], dry["estimate"]) if dry else "-"
+        cost = cost_of(nodes)
+        done = sum(1 for v in nodes.values() if v["status"] == "done")
+        mix = verdict_mix(nodes)
+        diffs = sum(len(v["answer"].get("differences") or []) for v in nodes.values() if v["status"] == "done" and v.get("answer"))
+        n_diff_fn = sum(1 for v in nodes.values() if v["status"] == "done" and v.get("answer") and v["answer"].get("differences"))
+        rows.append("| %s | %s | %s | %s | $%.2f | %d | %s | %d in %d functions |" % (
+            name, roots or "-", scope, dry_s, cost, done, ", ".join("%s %d" % kv for kv in sorted(mix.items())) or "-", diffs, n_diff_fn))
+        tot.update(runs=1, done=done, diffs=diffs, diff_fns=n_diff_fn)
+        tot_cost += cost
+    out = ["# Chain runs", "",
+           "One row per run (`chain.py runs` regenerates this from the runs' state files under `%s`). Scope: the stop list and "
+           "whether the ledger's not-needed and replaced callees are stopped unread. Dry run: the `plan` count of functions to read "
+           "and its estimate, where one was recorded. Yield: differences found, by the report's count." % runs_dir().replace("\\", "/"), "",
+           "| run | roots | scope | dry run | cost | done | verdict mix | yield |", "|---|---|---|---|---|---|---|---|"] + rows
+    out += ["", "Totals: %d runs, $%.2f spent, %d functions done, %d differences in %d functions ($%.2f per difference)." % (
+        tot["runs"], tot_cost, tot["done"], tot["diffs"], tot["diff_fns"], tot_cost / tot["diffs"] if tot["diffs"] else 0), ""]
+    path = a.out or os.path.join(HERE, "RUNS.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(out))
+    print(path, out[-2].strip())
+
+
+# ---------------------------------------------------------------- measured cost
+
+def measured_costs(C):
+    """Cost per function from stored runs: nodes an agent read (cost_total > 0, not served from the cache), by verdict, by the
+    ledger state they had, and the recheck and one-reading kinds apart."""
+    by_verdict, by_state = collections.defaultdict(list), collections.defaultdict(list)
+    recheck, one, full = [], [], []
+    seen = set()
+    for d in run_dirs():
+        try:
+            s = load_state(d)
+        except (OSError, ValueError):
+            continue
+        led = C.ledger(s["snapshot"]) if os.path.isdir(s.get("snapshot", "")) else {}
+        for k, v in s["nodes"].items():
+            c = v.get("cost_total", 0.0)
+            if v["status"] != "done" or not v.get("answer") or c <= 0 or v.get("cached") or (d, k) in seen:
+                continue
+            seen.add((d, k))
+            by_verdict[v["answer"]["verdict"]].append(c)
+            by_state[(led.get(k) or {}).get("state") or "unread"].append(c)
+            (recheck if v.get("recheck") else one if len(v.get("readings") or []) == 1 else full).append(c)
+    return {"verdict": by_verdict, "state": by_state, "recheck": recheck, "one": one, "full": full}
+
+
+def mean(xs, default=0.0):
+    return sum(xs) / len(xs) if xs else default
+
+
+# ---------------------------------------------------------------- the dry run
+
+def plan_snapshot(C, rev):
+    commit, dl = C.resolve_commit(rev), C.daolib_head()
+    dest = os.path.join(C.CACHE, "plan-snap", "%s-%s" % (commit[:10], (dl or "none")[:10]))
+    return C.snapshot(dest, commit, dl), commit, dl
+
+
+def cmd_plan(C, a):
+    snap, commit, dl = plan_snapshot(C, a.paragon)
+    led = C.ledger(snap)
+    priors = load_priors(os.path.join(os.path.dirname(os.path.dirname(C.ADDRLIB)), "data", "addresses.csv"))
+    stop = [s for s in a.stop.split(",") if s]
+    state = {"snapshot": snap, "skip_decided": not a.audit_decided, "stop": stop}
+    roots = [hexaddr(r) for r in a.roots]
+    nodes, order = {}, collections.deque()
+    unfetched = []
+
+    def facts_of(addr):
+        f = C._cached("facts", addr)
+        if f is None and not a.offline:
+            try:
+                f = C.exe().facts(addr)
+            except Exception:
+                f = None
+        return f
+
+    def enqueue(addr, name, depth, forced=False):
+        if addr in nodes:
+            return
+        row = led.get(addr) or {}
+        sub = row.get("subsystem")
+        n = {"depth": depth, "subsystem": sub, "ledger": row.get("state") or "unread", "name": name, "class": None}
+        if not forced and depth > 0:
+            if sub in stop:
+                n["class"] = "stopped: stop list"
+            else:
+                pre = C.name_prescope(name) or C.ledger_prescope(state, addr) or kind_prescope(priors, addr, row)
+                if pre:
+                    n["class"] = "stopped: " + pre[1]
+        nodes[addr] = n
+        if not n["class"]:
+            order.append(addr)
+
+    for r in roots:
+        enqueue(r, None, 0, forced=True)
+    while order:
+        addr = order.popleft()
+        n = nodes[addr]
+        f = facts_of(addr)
+        if f is None:
+            n["class"] = "unfetched"
+            unfetched.append(addr)
+            continue
+        n["name"] = f["name"]
+        n["instructions"] = f["instructions"]
+        sc = C.rules.scope(f["name"], f, n["subsystem"], C.LIBRARY)
+        if sc:
+            n["class"] = "scoped: " + sc[1]
+            continue
+        for c in f["callees"]:
+            if C.disposition(c) == "audit":
+                enqueue(c["address"], c.get("name"), n["depth"] + 1)
+        for s in f["indirect"]:
+            known = s.get("known") or []
+            if known and all(k[0] in ("function", "external") for k in known):
+                for k in known:
+                    if k[0] == "function":
+                        enqueue(hexaddr(k[1]), None, n["depth"] + 1)
+        hits = C.candidates(snap, addr, f["name"])
+        n["hits"] = len(hits)
+        ex = C.get_exe(addr)
+        n["exe"] = ex["readings"] if ex else 0
+        n["cmp"] = bool(ex) and C.get_cmp(addr, snap, hits) is not None
+        if n["ledger"] == "read":
+            n["class"] = "free: ledger read (missing)" if ex else "read for spec (one reading)"
+        elif ex and n["cmp"]:
+            n["class"] = "free: stored reading and comparison"
+        elif ex and not hits:
+            n["class"] = "free: stored reading, no Paragon candidate (missing)"
+        elif ex:
+            n["class"] = "recheck: stored reading, comparison stale"
+        else:
+            n["class"] = "read"
+    cost = measured_costs(C)
+    m_full, m_one, m_re = mean(cost["full"], 1.0), mean(cost["one"], mean(cost["full"], 1.0) / 2), mean(cost["recheck"], 0.15)
+    by_state_mean = {k: mean(v, m_full) for k, v in cost["state"].items()}
+    est = 0.0
+    classes = collections.Counter(n["class"] for n in nodes.values())
+    for n in nodes.values():
+        if n["class"] == "read":
+            est += by_state_mean.get(n["ledger"], m_full)
+        elif n["class"] == "read for spec (one reading)":
+            est += m_one
+        elif n["class"] and n["class"].startswith("recheck"):
+            est += m_re
+    to_read = classes["read"] + classes["read for spec (one reading)"]
+    out = ["Dry run from %s at Paragon %s, DAOLib %s; stop list %s; ledger gating %s; no agent called." % (
+        ", ".join(roots), commit[:10], (dl or "none")[:10], ",".join(stop) or "none", "yes" if state["skip_decided"] else "no"), "",
+        "Reachable nodes: %d (%d to read, %d rechecks, %d unfetched: Ghidra or the facts cache had none)." % (
+            len(nodes), to_read, sum(v for k, v in classes.items() if k and k.startswith("recheck")), len(unfetched)), "",
+        "By class:"] + ["  %5d  %s" % (v, k) for k, v in sorted(classes.items(), key=lambda x: -x[1])]
+    subs = collections.defaultdict(collections.Counter)
+    for n in nodes.values():
+        subs[n["subsystem"] or "(no row)"][n["class"]] += 1
+    out += ["", "By subsystem (all / to read):"]
+    for s, c in sorted(subs.items(), key=lambda x: -sum(x[1].values())):
+        out.append("  %-14s %5d / %d" % (s, sum(c.values()), c["read"] + c["read for spec (one reading)"]))
+    states = collections.Counter(n["ledger"] for n in nodes.values())
+    out += ["", "By ledger state: " + ", ".join("%s %d" % kv for kv in sorted(states.items())),
+            "  of the nodes to read: " + ", ".join("%s %d" % kv for kv in sorted(collections.Counter(
+                n["ledger"] for n in nodes.values() if n["class"] == "read").items())),
+            "Already stored (cost nothing): %d with an exe reading, %d with a still-valid comparison." % (
+                sum(1 for n in nodes.values() if n.get("exe")), sum(1 for n in nodes.values() if n.get("cmp"))), "",
+            "Measured cost per function, from %d stored reads: by verdict " % sum(len(v) for v in cost["verdict"].values())
+            + ", ".join("%s $%.2f (n=%d)" % (k, mean(v), len(v)) for k, v in sorted(cost["verdict"].items())) + "; by ledger state "
+            + ", ".join("%s $%.2f (n=%d)" % (k, mean(v), len(v)) for k, v in sorted(cost["state"].items()))
+            + "; one reading $%.2f (n=%d); recheck $%.2f (n=%d)." % (m_one, len(cost["one"]), m_re, len(cost["recheck"])),
+            "Estimate: %d functions still to read x the measured cost per ledger state = $%.0f (a checkpoint at $%.0f)." % (
+                to_read, est, est / 4)]
+    text = "\n".join(out)
+    print(text)
+    if a.record:
+        s = load_run(a.record)
+        s["dry_run"] = {"to_read": to_read, "estimate": round(est, 2), "nodes": len(nodes), "at": time.strftime("%Y-%m-%d")}
+        C.save(a.record, s)
+    if a.write:
+        write_plan(a.write, C, roots, nodes, classes, to_read, est, stop, state, commit)
+
+
+def load_run(run):
+    return load_state(run)
+
+
+def write_plan(path, C, roots, nodes, classes, to_read, est, stop, state, commit):
+    cap = max(5, int(est * 1.25 / 5 + 1) * 5)
+    names = "\n".join("- %s %s: play rank <fill in: what a player meets, 1 = most>" % (r, nodes[r].get("name") or "") for r in roots)
+    text = """# Run plan: <run name>
+
+Fill in every `<...>` before the run starts; the run is not started on an unfilled plan.
+
+## Roots and their play rank
+%s
+
+## Scope rules in force
+- Stop list (subsystems not descended into): %s.
+- Name rules (rules.py): DAOLib file-format readers, stop names, library plumbing, maths, constructors and destructors in plumbing subsystems.
+- Kind rule: the systematic reading's kind (thunk, adjustor thunk, library, stl, stub, not-a-function, fragment, chunk) stops a callee unless the ledger has it ported or read.
+- Ledger gating: %s (a callee the ledger has not-needed or replaced is stopped unread).
+- Read-but-not-ported rows (ledger `read`): verdict missing from the ledger, no comparison; one reading for the spec only if none is stored.
+- No Paragon candidate (the script's grep finds no file citing the function): verdict missing, no comparison agent.
+- The #351 prior is given to each reading as a claim, its evidence addresses checked.
+- Scope changes since this plan: <none | what, and why>
+
+## Dry run (`chain.py plan`, Paragon %s)
+- Reachable nodes: %d; to read: %d; rechecks: %d; free (stored or decided by the script): %d.
+- Estimated cost: $%.0f (measured cost per function, per ledger state).
+
+## Budget cap and checkpoint
+- Budget cap (`--budget`): $%d (the estimate with a quarter over, rounded up). Checkpoint: $%.0f, a quarter of it: `run` halts there and prints the verdict mix; `--past-checkpoint` only after the mix is reviewed.
+- Scope stop: the not-needed share of the nodes read in this run above `--max-not-needed` (0.25) halts it for a scope fix.
+- Reviewed by: <who>, on <date>.
+
+## What the output is for
+- Port: <which port it feeds>
+- Issue: <which issue the report is filed on>
+- Measurement: <what is measured to say the run paid: differences found per $ against RUNS.md's totals, which verdicts are acted on>
+""" % (names, ",".join(stop) or "none", "yes" if state["skip_decided"] else "no", commit[:10], len(nodes), to_read,
+       sum(v for k, v in classes.items() if k and k.startswith("recheck")),
+       sum(v for k, v in classes.items() if k and (k.startswith("free") or k.startswith("scoped") or k.startswith("stopped"))),
+       est, cap, cap / 4)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    print("wrote", path)
+
+
+# ---------------------------------------------------------------- readings-stats
+
+def bucket(n):
+    return "<=40" if n <= 40 else "41-150" if n <= 150 else "151-400" if n <= 400 else ">400"
+
+
+PURPOSE_POINTS = ("verdict", "indirect targets")  # what the function is for: its verdict, who it calls
+BRANCH_POINTS = ("branch", "field")               # how it does it: operator, polarity, operands, field, access
+
+
+def point_level(label):
+    label = str(label)
+    if label.startswith(PURPOSE_POINTS):
+        return "purpose"
+    return "branch" if label.startswith(BRANCH_POINTS) else "other"
+
+
+def cmd_readings_stats(C, a):
+    recs = {}
+    exe_two = 0
+    exe_dir = os.path.join(C.CACHE, "exe")
+    for p in glob.glob(os.path.join(exe_dir, "*.json")):
+        try:
+            if json.load(open(p, encoding="utf-8")).get("readings", 1) >= 2:
+                exe_two += 1
+        except (OSError, ValueError):
+            pass
+    for d in run_dirs():
+        try:
+            s = load_state(d)
+        except (OSError, ValueError):
+            continue
+        for k, v in s["nodes"].items():
+            rs = [r for r in v.get("readings") or [] if r]
+            if v["status"] not in ("done", "failed") or v.get("cached") or len(rs) < 2:
+                continue
+            first = (v.get("reconcile") or {}).get("first") or []
+            old = recs.get(k)
+            if old is None or (first and not old["first"]):
+                ans = v.get("answer") or rs[0]
+                recs[k] = {"first": first, "verdict": ans.get("verdict"), "run": os.path.basename(d)}
+    for k, r in recs.items():
+        f = C._cached("facts", k) or {}
+        r["ins"] = bucket(f.get("instructions", 0)) if f else "?"
+        r["ind"] = "none" if f and not f.get("indirect") else "1+" if f else "?"
+        r["purpose"] = any(point_level(x[0]) == "purpose" for x in r["first"])
+        r["branch"] = any(point_level(x[0]) == "branch" for x in r["first"])
+        r["any"] = bool(r["first"])
+    out = ["Second-reading statistics: %d functions with two readings whose first-pair disagreement is recorded in a run (%d exe records have two readings; "
+           "the rest were read in runs that did not keep the readings)." % (len(recs), exe_two), "",
+           "A disagreement is a point where the two blind readings differed before reconciliation; purpose-level = verdict or an indirect "
+           "call's targets (what the function is and who it calls), branch-level = a branch's operator, polarity, literals or operands, or a "
+           "field's offset or access. Callee disposition and name are decided by the script, not read, so they cannot differ.", ""]
+
+    def table(title, keyf):
+        groups = collections.defaultdict(list)
+        for r in recs.values():
+            groups[keyf(r)].append(r)
+        out.append(title)
+        out.append("  %-34s %5s %9s %9s %9s" % ("class", "n", "any", "purpose", "branch"))
+        for k, g in sorted(groups.items(), key=lambda x: str(x[0])):
+            n = len(g)
+            pct = lambda f: "%d (%2.0f%%)" % (sum(1 for r in g if r[f]), 100.0 * sum(1 for r in g if r[f]) / n)  # noqa: E731
+            out.append("  %-34s %5d %9s %9s %9s" % (k, n, pct("any"), pct("purpose"), pct("branch")))
+        out.append("")
+    table("All", lambda r: "all")
+    table("By instruction count", lambda r: r["ins"])
+    table("By indirect sites", lambda r: r["ind"])
+    table("By final verdict", lambda r: r["verdict"])
+    table("By instruction count, indirect sites, verdict", lambda r: "%s / %s / %s" % (r["ins"], r["ind"], r["verdict"]))
+    text = "\n".join(out)
+    print(text)
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as f:
+            f.write(text)

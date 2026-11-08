@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["address", "name", "summary", "branches", "fields", "callees", "indirect_calls", "paragon", "verdict", "daolib_handoff", "shader_handoff", "differences", "inferred"],
+  "required": ["address", "name", "summary", "branches", "fields", "callees", "indirect_calls", "paragon", "verdict", "daolib_handoff", "shader_handoff", "differences", "inferred", "prior"],
   "properties": {
     "address": {"type": "string", "description": "the function's GOG address, 0x%08X"},
     "name": {"type": "string"},
@@ -42,13 +42,16 @@
       "description": "for verdict shader (or any draw call this function makes): the shader family and pass it binds; else both empty",
       "properties": {"family": {"type": "string", "description": "the shader family, as shaders.erf names it"}, "pass": {"type": "string", "description": "the pass or technique"}}},
     "differences": {"type": "array", "description": "observable differences only; a structural one is not a difference",
-      "items": {"type": "object", "additionalProperties": false, "required": ["what", "observable", "vanilla_address", "vanilla", "paragon", "fix"],
+      "items": {"type": "object", "additionalProperties": false, "required": ["what", "kind", "observable", "vanilla_address", "vanilla", "paragon", "fix"],
       "properties": {"what": {"type": "string"},
+        "kind": {"type": "string", "enum": ["behavioural", "structural"], "description": "behavioural: a different condition, value, order or effect that a player, a script or a save could see; structural: a different data structure, ownership or plumbing with the same results"},
         "observable": {"type": "string", "description": "what a player, or a state diff of the two games, would see differ"},
         "vanilla_address": {"type": "string", "description": "the instruction in THIS function where vanilla does it, 0x%08X"},
         "vanilla": {"type": "string"}, "paragon": {"type": "string", "description": "with file:line"}, "fix": {"type": "string"}}}},
     "inferred": {"type": "array", "description": "only what the exe truly cannot tell; naming a function or a vtable by address queues it for you",
       "items": {"type": "object", "additionalProperties": false, "required": ["what", "address", "tried"],
-      "properties": {"what": {"type": "string"}, "address": {"type": "string", "description": "the function, vtable or data it hinges on, 0x%08X, or empty"}, "tried": {"type": "string", "description": "what you read and what it showed"}}}}
+      "properties": {"what": {"type": "string"}, "address": {"type": "string", "description": "the function, vtable or data it hinges on, 0x%08X, or empty"}, "tried": {"type": "string", "description": "what you read and what it showed"}}}},
+    "prior": {"type": "object", "additionalProperties": false, "required": ["verdict", "where"], "description": "the systematic reading (#351) given in the prompt as a claim: agree, disagree (a name or behaviour correction for the address library) or none (none was given), with a sentence saying where the exe bears it out or contradicts it",
+      "properties": {"verdict": {"type": "string", "enum": ["agree", "disagree", "none"]}, "where": {"type": "string"}}}
   }
 }

@@ -48,6 +48,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from ghidra_mcp import CACHE, Exe, _cached  # noqa: E402
 import rules  # noqa: E402
+import extras  # noqa: E402
 
 # The repository is two folders up (tools/chain/); the siblings sit beside it, as CLAUDE.md lays them out.
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
@@ -208,6 +209,12 @@ def ledger(snap):
         return _LEDGERS[snap]
 
 
+def priors():
+    """gog -> the systematic reading's (#351) reconciled final for the function: the finals' rows by ID, the address library's
+    gog-1.05 column giving the address."""
+    return extras.load_priors(os.path.join(os.path.dirname(os.path.dirname(ADDRLIB)), "data", "addresses.csv"))
+
+
 def sources(snap):
     """The snapshot's code files (.rs, .cpp, .h), as (path relative to the snapshot, lines), read once."""
     with _CACHE_LOCK:
@@ -330,6 +337,8 @@ PROMPT = """Function: {addr} {name}, {instructions} instructions, {ncallers} cal
 
 The ledger's row for this function (dev/exe_ledger.csv, dev/ledger_notes.csv): {ledger}
 
+The prior reading: {prior}
+
 Called from (Ghidra's callers): {callers}
 Reached in this chain from: {via}
 
@@ -403,7 +412,7 @@ def build_prompt(addr, facts, info, retry_text):
     system = SYSTEM.format(snap=info["snap"], daolib=DAOLIB_DEV, addrlib=ADDRLIB)
     return system, PROMPT.format(
         readings=info["readings"], addr=addr, name=facts["name"], instructions=facts["instructions"],
-        ncallers=len(facts["callers"]), snap=info["snap"], ledger=json.dumps(info["ledger"]) if info["ledger"] else "(no row)",
+        ncallers=len(facts["callers"]), snap=info["snap"], prior=extras.prior_text(info.get("prior")), ledger=json.dumps(info["ledger"]) if info["ledger"] else "(no row)",
         callers=", ".join("%s %s" % (c["address"], c["name"]) for c in facts["callers"][:30]) or "(none in Ghidra)",
         via="; ".join("%s %s when %s" % (v["parent"], v.get("parent_name") or "", v.get("when") or "?") for v in info["via"]) or "(a root)",
         candidates="\n".join(info["candidates"]) or "(no line cites it)",
@@ -628,6 +637,8 @@ def merge(a, b, facts):
     out = json.loads(json.dumps(a))
     have = {block_of(facts, d["vanilla_address"]) for d in out["differences"]}
     out["differences"] += [d for d in b["differences"] if block_of(facts, d["vanilla_address"]) not in have]
+    if (b.get("prior") or {}).get("verdict") == "disagree" and (out.get("prior") or {}).get("verdict") != "disagree":
+        out["prior"] = b["prior"]
     have = {i["what"] for i in out["inferred"]}
     out["inferred"] += [i for i in b["inferred"] if i["what"] not in have]
     return out
@@ -667,7 +678,7 @@ def double_reasons(facts, first, nodes, addr, critical, opus_over):
     return why
 
 
-EXE_KEYS = ("summary", "branches", "fields", "callees", "indirect_calls", "inferred")
+EXE_KEYS = ("summary", "branches", "fields", "callees", "indirect_calls", "inferred", "prior")
 CMP_KEYS = ("paragon", "verdict", "daolib_handoff", "shader_handoff", "differences")
 
 
@@ -880,6 +891,7 @@ def reading(addr, facts, info, opts, start_text=""):
             answer, c = ask(build_prompt(addr, facts, info, retry_text), info["snap"], info["model"], opts["max_turns"], addr)
             cost += c
             errors, derived = check(addr, facts, answer, info, dumped)
+            errors += extras.prior_errors(addr, facts, answer, info.get("prior"))
         except Exception as e:  # a crash is an error to retry, not a pass
             errors = ["The run failed: %s" % e]
         if not errors:
@@ -891,6 +903,26 @@ def reading(addr, facts, info, opts, start_text=""):
 
 
 def work(run, addr, opts):
+    """One node, under the address's lock when a reading may be paid for: a run about to read what another live run is
+    reading waits for it, then takes the stored result (extras.acquire)."""
+    if get_exe(addr):
+        return work_locked(run, addr, opts)
+    name = os.path.basename(run.rstrip("\/"))
+    try:
+        extras.acquire(CACHE, addr, name)  # False: another run held it and has finished, work_locked then finds its result
+        return work_locked(run, addr, opts)
+    finally:
+        extras.release(CACHE, addr)
+
+
+def missing_by_script(run, addr, facts, ex, why, **kw):
+    """A node the script gives verdict missing itself, no comparison agent: the exe reading stands as stored."""
+    return finish(run, addr, status="done", name=facts["name"], answer=compose(ex, dict(NEUTRAL_CMP), addr), readings=[],
+                  targets=ex["targets"], unresolved=ex["unresolved"], cached=True, facts=facts, double_read=ex.get("double_read") or [],
+                  skipped_comparison=why, **kw)
+
+
+def work_locked(run, addr, opts):
     with LOCK:
         state = load(run)
         node = json.loads(json.dumps(state["nodes"][addr]))
@@ -905,7 +937,13 @@ def work(run, addr, opts):
     sc = rules.scope(facts["name"], facts, node.get("subsystem") or (ledger(state["snapshot"]).get(addr) or {}).get("subsystem"), LIBRARY)
     if sc:
         return finish_scoped(run, addr, facts, sc)
+    row = ledger(snap).get(addr)
+    ledger_read = (row or {}).get("state") == "read"
+    if ledger_read:  # read, not ported: the ledger's verdict is missing; only the future port's spec needs a reading
+        mode, n = 1, 1
     ex = None if node.get("context") else get_exe(addr)
+    if ex and ledger_read:
+        return missing_by_script(run, addr, facts, ex, "ledger: read, not ported")
     if ex:
         why = ex.get("double_read") or []
         if mode == "auto":
@@ -921,7 +959,10 @@ def work(run, addr, opts):
         if rec:
             return finish(run, addr, status="done", name=facts["name"], answer=compose(ex, rec["cmp"], addr), readings=[],
                           targets=ex["targets"], unresolved=ex["unresolved"], cached=True, facts=facts, double_read=why)
-        info = {"snap": snap, "readings": 1, "ledger": ledger(snap).get(addr), "via": node.get("via", []), "candidates": hits,
+        if not hits:  # nothing in the snapshot cites it: no comparison agent, the verdict is missing
+            put_cmp(addr, snap, dict(NEUTRAL_CMP), hits, "no candidate at " + state["commit"][:10])
+            return missing_by_script(run, addr, facts, ex, "no Paragon file cites it")
+        info = {"snap": snap, "readings": 1, "ledger": row, "via": node.get("via", []), "candidates": hits,
                 "context": None, "vtables": None, "model": opts["model"]}
         r = recheck(addr, facts, ex, info, opts)
         if r["errors"]:
@@ -932,7 +973,7 @@ def work(run, addr, opts):
                       unresolved=ex["unresolved"], cost=r["cost"], attempts=[r["attempts"]], facts=facts, double_read=why,
                       recheck=True, exe_stale=r["exe_stale"], error=None)
     cls = facts["name"].rsplit("::", 1)[0] if "::" in facts["name"] else None
-    info = {"snap": snap, "readings": n, "ledger": ledger(snap).get(addr), "via": node.get("via", []),
+    info = {"snap": snap, "readings": n, "ledger": row, "prior": priors().get(addr), "via": node.get("via", []),
             "candidates": candidates(snap, addr, facts["name"]), "context": node.get("context"),
             "vtables": exe().vtables([cls]).get(cls) if cls and needed_sites(facts) else None,
             "model": opts["big_model"] if facts["instructions"] > opts["opus_over"] else opts["model"]}
@@ -997,6 +1038,13 @@ def work(run, addr, opts):
     targets = union_targets(rs[0]["derived"]["targets"], rs[-1]["derived"]["targets"])
     resolved = {s for s, t in targets.items() if t}
     unresolved = list({u["site"]: u for r in rs for u in r["derived"]["unresolved"] if u["site"] not in resolved}.values())
+    if ledger_read:  # the future port's spec: the reading is kept, the ledger's verdict stands, no comparison is stored
+        put_exe(addr, answer, n, targets, unresolved, ["read for the future port's spec (ledger: read, not ported)"],
+                "read for spec at " + state["commit"][:10])
+        answer = compose(get_exe(addr), dict(NEUTRAL_CMP), addr)
+        return finish(run, addr, status="done", name=facts["name"], answer=answer, readings=[r["answer"] for r in rs],
+                      targets=targets, unresolved=unresolved, cost=cost, attempts=attempts, reconcile=rec, model=info["model"],
+                      retried=retried, facts=facts, settled=settled, double_read=[], skipped_comparison="ledger: read, not ported")
     put_exe(addr, answer, n, targets, unresolved, why if n == 2 else [], "read at " + state["commit"][:10])
     put_cmp(addr, snap, answer, info["candidates"], "read at " + state["commit"][:10])
     return finish(run, addr, status="done", name=facts["name"], answer=answer, readings=[r["answer"] for r in rs],
@@ -1139,7 +1187,8 @@ def add_child(state, child, parent, when, forced=False, name=None):
     status = "stopped" if sub in state["stop"] and not forced else "queued"
     node = {"status": status, "depth": nodes[parent].get("depth", 0) + 1, "via": [via], "subsystem": sub,
             "attempts": []}
-    pre = None if forced else (name_prescope(name) or ledger_prescope(state, child))
+    pre = None if forced else (name_prescope(name) or ledger_prescope(state, child)
+                               or extras.kind_prescope(priors(), child, ledger(state["snapshot"]).get(child)))
     if pre:
         node.update(status=pre[0], name=name, scope_rule=pre[1], scope_note=pre[2])
     nodes[child] = node
@@ -1221,12 +1270,14 @@ def cmd_run(a):
         if a.skip_decided:
             state["skip_decided"] = True
         for k, v in state["nodes"].items():  # a decided callee still queued is stopped unread (roots are always read)
-            pre = ledger_prescope(state, k) if v["status"] in ("queued", "failed") and v.get("depth", 0) > 0 else None
+            pre = (ledger_prescope(state, k) or extras.kind_prescope(priors(), k, ledger(state["snapshot"]).get(k)))                 if v["status"] in ("queued", "failed") and v.get("depth", 0) > 0 else None
             if pre:
                 v.update(status=pre[0], scope_rule=pre[1], scope_note=pre[2])
         promote(state)
         save(a.run, state)
     started = 0
+    halted = None
+    read_here = []  # the nodes an agent read in this invocation: the scope check's sample
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.workers) as pool:
         running = {}
         while True:
@@ -1244,6 +1295,15 @@ def cmd_run(a):
                     queued = sorted(k for k, v in nodes.items() if v["status"] == "queued")
                 save(a.run, state)
             spent = sum(v.get("cost_total", 0.0) for v in nodes.values())
+            if not a.past_checkpoint and not halted:
+                if a.budget is not None and spent >= a.budget / 4:
+                    halted = "checkpoint: $%.2f spent, a quarter of the $%.2f budget" % (spent, a.budget)
+                share = sum(1 for k in read_here if nodes[k].get("answer", {}).get("verdict") == "not-needed") / max(1, len(read_here))
+                if len(read_here) >= MIN_SCOPE_SAMPLE and share > a.max_not_needed:
+                    halted = "scope: %.0f%% of the %d functions read in this run are not-needed (limit %.0f%%)" % (
+                        100 * share, len(read_here), 100 * a.max_not_needed)
+            if halted:
+                queued = []  # nothing new starts; what runs finishes, the queue stays for the next run
             if a.budget is not None and spent >= a.budget and queued:
                 if not running:
                     with LOCK:
@@ -1276,7 +1336,24 @@ def cmd_run(a):
                         save(a.run, state)
                     status = "failed"
                 print(time.strftime("%H:%M:%S"), k, status, flush=True)
+                with LOCK:
+                    n = load(a.run)["nodes"][k]
+                if status == "done" and not n.get("cached") and n.get("cost", 0) > 0:
+                    read_here.append(k)
     cmd_status(a)
+    if halted:
+        state = load(a.run)
+        mix = verdict_mix(state["nodes"])
+        print("HALTED (%s). Verdict mix so far: %s. %d queued. Review the scope or the plan, then `run --past-checkpoint`." % (
+            halted, ", ".join("%s %d" % kv for kv in sorted(mix.items())) or "none", counts(state).get("queued", 0)))
+        sys.exit(3)
+
+
+def verdict_mix(nodes):
+    return extras.verdict_mix(nodes)
+
+
+MIN_SCOPE_SAMPLE = 10  # functions read before the not-needed share means anything
 
 
 def counts(state):
@@ -1524,14 +1601,26 @@ def cmd_report(a):
                     out.append("- %s %s %s: %s (%s)" % (kind.upper(), r["addr"], d["vanilla_address"], d["what"], d["observable"]))
         out.append("")
     diffs = [(i, k, v, d) for k, v in done for i, d in diff_ids(k, v["answer"])]
-    out += ["## Differences (%d)" % len(diffs), "", "| id | function | what | observable | vanilla | Paragon | fix |",
-            "|---|---|---|---|---|---|---|"]
-    for i, k, v, d in diffs:
-        out.append("| %s | %s | %s | %s | %s %s | %s | %s |" % (i, v.get("name"), d["what"], d["observable"], d["vanilla_address"],
-                                                              d["vanilla"], d["paragon"], d["fix"]))
+    kinds = {"behavioural": [], "structural": [], "unclassified": []}
+    for x in diffs:
+        kinds[x[3].get("kind") if x[3].get("kind") in ("behavioural", "structural") else "unclassified"].append(x)
+    out += ["## Differences (%d: %d behavioural, %d structural, %d unclassified)" % (
+        len(diffs), len(kinds["behavioural"]), len(kinds["structural"]), len(kinds["unclassified"])), "",
+        "Behavioural: a different condition, value, order or effect a player, script or save could see. Structural: data "
+        "structure, ownership or plumbing with the same results. Unclassified: answers made before the schema's `kind`."]
+    for kind in ("behavioural", "unclassified", "structural"):
+        out += ["", "### %s (%d)" % (kind.capitalize(), len(kinds[kind])), "",
+                "| id | function | what | observable | vanilla | Paragon | fix |", "|---|---|---|---|---|---|---|"]
+        for i, k, v, d in kinds[kind]:
+            out.append("| %s | %s | %s | %s | %s %s | %s | %s |" % (i, v.get("name"), d["what"], d["observable"], d["vanilla_address"],
+                                                                  d["vanilla"], d["paragon"], d["fix"]))
     sect = lambda title, items: ["", "## %s (%d)" % (title, len(items)), ""] + items  # noqa: E731
-    out += sect("Missing in Paragon", ["- %s %s: %s" % (k, v.get("name"), v["answer"]["summary"]) for k, v in done
+    out += sect("Missing in Paragon", ["- %s %s%s: %s" % (k, v.get("name"), " [%s]" % v["skipped_comparison"] if v.get("skipped_comparison") else "",
+                                                          v["answer"]["summary"]) for k, v in done
                                        if v["answer"]["verdict"] == "missing"])
+    out += sect("The #351 prior contradicted (a name or behaviour correction for the address library)", [
+        "- %s %s: %s (prior: %s)" % (k, v.get("name"), v["answer"]["prior"]["where"], (priors().get(k) or {}).get("behaviour", "")[:160])
+        for k, v in done if (v["answer"].get("prior") or {}).get("verdict") == "disagree"])
     out += sect("Hand-offs to DAOLib (lib-agent)", ["- %s %s: %s" % (k, v.get("name"), v["answer"]["daolib_handoff"]["core"] or
                                                                     "core lacks it: " + v["answer"]["daolib_handoff"]["lacks"])
                                                     for k, v in done if v["answer"]["verdict"] == "daolib"])
@@ -2142,6 +2231,8 @@ def run_args(r):
     r.add_argument("--limit", type=int)
     r.add_argument("--budget", type=float, help="stop starting new functions once the run has spent this many dollars")
     r.add_argument("--retries", type=int, default=3)
+    r.add_argument("--max-not-needed", type=float, default=0.25, help="halt for a scope fix when more than this share of the functions read in this run are not-needed")
+    r.add_argument("--past-checkpoint", action="store_true", help="a reviewed run goes on past the quarter-budget checkpoint and the scope stop")
     r.add_argument("--readings", choices=("1", "2", "auto"), help="override the run's (port: auto, triage: 1)")
     r.add_argument("--max-turns", type=int, default=80)
     r.add_argument("--retry-failed", action="store_true", help="ask the failed nodes again")
@@ -2178,6 +2269,18 @@ def main():
     da = sp.add_parser("diffaudit")
     da.add_argument("run")
     da.add_argument("audit", help="a hand audit's markdown: its difference tables cite exe addresses (0x00XXXXXX)")
+    pl = sp.add_parser("plan")
+    pl.add_argument("roots", nargs="+")
+    pl.add_argument("--stop", default=DEFAULT_STOP)
+    pl.add_argument("--paragon", default="origin/master")
+    pl.add_argument("--audit-decided", action="store_true")
+    pl.add_argument("--offline", action="store_true", help="the facts cache only: a function not cached is counted unfetched")
+    pl.add_argument("--write", help="write the one-page run plan here")
+    pl.add_argument("--record", help="store the count and estimate in this run's state (shown in RUNS.md)")
+    rs = sp.add_parser("readings-stats")
+    rs.add_argument("--out")
+    ru = sp.add_parser("runs")
+    ru.add_argument("--out", help="default tools/chain/RUNS.md")
     sp.add_parser("migrate").add_argument("--run", help="a run folder: its settled answers, else every per-commit cache")
     pf = sp.add_parser("prefetch")
     pf.add_argument("--rank", type=int, default=1, help="0: rule subsystems only; 1: and the engine's (default)")
@@ -2203,7 +2306,9 @@ def main():
                    help="a follow-up batch of tests: check the batch's branch tests only, not the differences ported earlier")
     a = ap.parse_args()
     {"new": cmd_new, "run": cmd_run, "rerun": cmd_rerun, "status": cmd_status, "report": cmd_report, "spec": cmd_spec,
-     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate}[a.cmd](a)
+     "fields": cmd_fields, "reconcile": cmd_reconcile, "ledger": cmd_ledger, "verify": cmd_verify, "diffaudit": cmd_diffaudit, "usage": cmd_usage, "porter": cmd_porter, "prefetch": cmd_prefetch, "migrate": cmd_migrate,
+     "plan": lambda a: extras.cmd_plan(sys.modules[__name__], a), "readings-stats": lambda a: extras.cmd_readings_stats(sys.modules[__name__], a),
+     "runs": lambda a: extras.cmd_runs(sys.modules[__name__], a)}[a.cmd](a)
 
 
 if __name__ == "__main__":
