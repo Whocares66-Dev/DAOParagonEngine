@@ -13,6 +13,7 @@ pub mod quat;
 pub mod rows;
 pub mod sync_align;
 pub mod tilt;
+pub mod trees;
 
 /// What `CCCreature::AnimationStepLength` (0x006957A0) asks of a creature's animation set, row by row. Lengths are
 /// milliseconds (`AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for a row with no clip).

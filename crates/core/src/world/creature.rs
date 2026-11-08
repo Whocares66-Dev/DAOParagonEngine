@@ -159,7 +159,22 @@ pub fn event_hand(id: i32) -> DrawnHand {
 /// sheathed at an Unequip, whether or not that hand holds anything (`UpdateWeaponTrees` 0x006A56B0 sets the byte before it moves
 /// the trees). The weapon's model moving to its node, and the trees' order, are the host's.
 pub fn equip_animation_event(o: &mut crate::world::Object, id: i32) {
-    set_weapons_drawn(o, matches!(id, 3 | 4), event_hand(id));
+    // Only these four reach the handler (`OnEquipAnimationEvent` 0x006AAC00): the clip's other events (the draw's BlendStart, 11,
+    // at 0.23 s of a staff's 108) are not UnequipL's or anyone's to move the hands.
+    if (3..=6).contains(&id) {
+        update_weapon_trees(o, matches!(id, 3 | 4), event_hand(id));
+    }
+}
+
+/// `CCCreature::UpdateWeaponTrees(isEquip, eventId)` (0x006A56B0): the hand's drawn byte set (`SetWeaponsDrawn` 0x007C33D0,
+/// 0x006A590D's two arms), then the animation set's trees moved ([`crate::animation::trees::TreeSet::update_weapon_trees`]),
+/// which the host that has the set does in its turn, in order with the creature's other tree orders
+/// ([`crate::world::properties::TreeOrder::WeaponTrees`]); a creature with no figure has nothing to move (0x006A591E).
+pub fn update_weapon_trees(o: &mut crate::world::Object, equip: bool, which: DrawnHand) {
+    set_weapons_drawn(o, equip, which);
+    o.creature
+        .tree_orders
+        .push(crate::world::properties::TreeOrder::WeaponTrees { equip });
 }
 
 /// `CCCreature::RefreshWieldedWeapons` (0x006A6640), run after an item is equipped or unequipped (`OnItemEquipped` 0x006C16E0,
@@ -171,7 +186,7 @@ pub fn refresh_wielded_weapons(o: &mut crate::world::Object, slot: i32) {
         equip_animation_event(o, 3);
         equip_animation_event(o, 4);
     } else {
-        set_weapons_drawn(o, false, DrawnHand::Both);
+        update_weapon_trees(o, false, DrawnHand::Both);
     }
 }
 

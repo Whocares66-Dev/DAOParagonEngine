@@ -4,7 +4,7 @@
 
 pub(super) mod effects;
 
-use super::abilities::{CASTS, MISSING_NODE_MS, cast_events, has_own_node};
+use super::abilities::{CASTS, MISSING_NODE_MS, cast_events};
 use super::attack::{ATTACK_SWING, AttackState, Body, CombatAnimTable, SwingEvents};
 use super::install_data::InstallData;
 use super::route::Searching;
@@ -37,13 +37,6 @@ pub struct Performer {
     /// played from it, not from the creature's own trees (`load_row`).
     borrowed: Option<String>,
     borrowed_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
-    /// The trees `ApplyAnimationTree` (0x006B5B30) has put on it, an ability's `BlendTree` (`AddAbility` 0x0071EAC0,
-    /// `RemoveAbility` 0x0071EF00: kind 0 applies, 2 removes) or a sustained mode's (`Engine_SetModalAbilityGUI` 0x0071DA90 and
-    /// `SwitchModalAbilityOff` 0x006B9970, as the same two kinds, inferred), in the order the animation set adds them
-    /// (`creature::tree_set`), and their clips by row, searched after the lent tree's and before the weapon set's (the order
-    /// between them inferred, #169: the exe's list puts a tree added after the creature's own last).
-    pub(super) applied: crate::creature::tree_set::TreeSet,
-    mode_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
     /// Its walk cycle and the rate it plays at (its walking speed over the cycle's).
     pub walk: Option<(AnimationNodeIndex, f32)>,
     pub(super) until: Option<f32>,
@@ -449,7 +442,7 @@ pub(super) fn hang_weapons(
     }
 }
 
-pub use paragon_core::performing::{EVADE_V1, EVADE_V2, OVERLAYS, UPPER, overlay_tree};
+pub use paragon_core::performing::{EVADE_V1, EVADE_V2, OVERLAYS, UPPER};
 
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
@@ -901,21 +894,14 @@ fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> bool {
     install.anim_clip_in_tree(&format!("{tree}.anb"), row).is_some()
 }
 
-impl Performer {
-    /// The clip file of a row in the first applied tree that has it.
-    fn applied_clip(&self, install: &daolib_sys::Index, row: i32) -> Option<String> {
-        self.applied
-            .names()
-            .find_map(|tree| install.anim_clip_in_tree(&format!("{tree}.anb"), row))
-    }
-}
-
-/// What the script world asked of a creature's animation set: the trees its abilities hold (`creature.tree_orders`, as
-/// `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility` and `RemoveAbility`) and the blend trees its sustained modes asked
-/// for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`: on is kind 0, off kind 2; inferred, #169, as the
-/// sub-action 0x88/0x89's own record is unread). The set's effect is `TreeSet::apply`, which also says when the removed tree was
-/// the playing clip's: that clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend -2.0), the
-/// same row if it loops, else the pause, by a [`PlayRow`] (the playing row taken as the last the performer began, inferred).
+/// What the script world asked of a creature's animation set, in order: the trees its abilities hold, its wielded items's and
+/// its weapon set's (`creature.tree_orders`, as `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility`, `RemoveAbility`,
+/// `OnItemEquipped` and `OnItemUnequipped`), the moves `UpdateWeaponTrees` 0x006A56B0 makes at a draw and a sheathe, and the blend
+/// trees its sustained modes asked for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`: on is kind 0, off kind 2;
+/// inferred, #169, as the sub-action 0x88/0x89's own record is unread). The set's effect is `TreeSet::apply`, which also says when
+/// the removed tree was the playing clip's: that clip is played again (kind 2's tail, `CCCreature::Play` at speed 1.0, blend
+/// -2.0), the same row if it loops, else the pause, by a [`PlayRow`] (the playing row taken as the last the performer began,
+/// inferred).
 ///
 /// The exe queues a play-animation sub-action when a mode's change is queued, which runs after the commands before it, so a queued
 /// change waits here until the creature has no command under way or queued (inferred, #169); a direct one, and an ability's, is
@@ -924,27 +910,43 @@ pub(super) fn apply_mode_trees(
     install: Option<Res<crate::world::level::Install>>,
     mut world: ResMut<ScriptWorld>,
     mut rows: MessageWriter<PlayRow>,
-    mut creatures: Query<(&ScriptObject, &mut Performer)>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, Option<&crate::world::level::ClipTree>)>,
 ) {
+    use paragon_core::TreeOrder;
     let mut drawn = std::collections::HashSet::new();
-    for (object, mut performer) in &mut creatures {
+    for (object, mut performer, tree) in &mut creatures {
         drawn.insert(object.0);
         let Some(o) = world.0.get_mut(object.0) else { continue };
-        let mut orders: Vec<(i32, String)> = paragon_core::performing::due_tree_orders(o)
-            .into_iter()
-            .map(|t| (t.kind, t.name))
-            .collect();
+        let mut orders = paragon_core::performing::due_tree_orders(o);
         orders.extend(
             paragon_core::performing::due_blend_tree_changes(o)
                 .into_iter()
-                .map(|(tree, on)| (if on { APPLY_TREE } else { REMOVE_TREE }, tree)),
+                .map(|(name, on)| TreeOrder::Apply {
+                    kind: if on { APPLY_TREE } else { REMOVE_TREE },
+                    name,
+                }),
         );
-        for (kind, name) in orders {
-            let replay = match install.as_deref() {
-                Some(install) => apply_tree(&install.0, &mut performer, kind, &name),
-                None => performer.applied.apply(kind, &name, None),
+        for order in orders {
+            let replay = match (order, install.as_deref(), tree) {
+                (TreeOrder::Apply { kind, name }, Some(install), Some(tree)) => {
+                    apply_tree(&install.0, tree, &mut performer, kind, &name)
+                }
+                (TreeOrder::Apply { kind, name }, ..) => {
+                    performer.clips.arrange(|t| _ = t.apply(kind, &name, None), |_, _| None);
+                    None
+                }
+                (TreeOrder::WeaponTrees { equip }, Some(install), Some(tree)) => {
+                    let data = InstallData::new(&install.0, None);
+                    let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
+                    let wield = paragon_core::animation::trees::wield_trees_of(&world.0, &data, object.0);
+                    performer.clips.arrange(
+                        |t| t.update_weapon_trees(equip, &appearance, &wield),
+                        |set, row| tree_file(&install.0, tree, set, row),
+                    );
+                    None
+                }
+                (TreeOrder::WeaponTrees { .. }, ..) => None,
             };
-            performer.mode_clips.clear();
             if let Some(row) = replay {
                 rows.write(PlayRow { object: object.0, row });
             }
@@ -953,19 +955,30 @@ pub(super) fn apply_mode_trees(
     paragon_core::performing::drop_undrawn_blend_trees(&mut world.0, &drawn);
 }
 
-use crate::creature::tree_set::{APPLY as APPLY_TREE, REMOVE as REMOVE_TREE};
+use paragon_core::animation::trees::{APPLY as APPLY_TREE, REMOVE as REMOVE_TREE};
 
 /// `ApplyAnimationTree`'s kind and name applied to the performer's set, the row to play again.
-fn apply_tree(install: &daolib_sys::Index, performer: &mut Performer, kind: i32, name: &str) -> Option<i32> {
+fn apply_tree(
+    install: &daolib_sys::Index,
+    tree: &crate::world::level::ClipTree,
+    performer: &mut Performer,
+    kind: i32,
+    name: &str,
+) -> Option<i32> {
     let data = InstallData::new(install, None);
     let row = performer.last_row;
     let has = |tree: &str, row: i32| tree_has(install, tree, row);
-    let playing = row.map(|row| crate::creature::tree_set::Playing {
+    let playing = row.map(|row| paragon_core::animation::trees::Playing {
         row,
         loops: row_loops(&data, row),
         has: &has,
     });
-    performer.applied.apply(kind, name, playing)
+    let mut replay = None;
+    performer.clips.arrange(
+        |t| replay = t.apply(kind, name, playing),
+        |set, row| tree_file(install, tree, set, row),
+    );
+    replay
 }
 
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
@@ -1382,8 +1395,6 @@ impl Performer {
             clips: ClipCache::new(clips),
             borrowed: None,
             borrowed_clips: HashMap::default(),
-            applied: Default::default(),
-            mode_clips: HashMap::default(),
             walk: None,
             until: None,
             animation: None,
@@ -1451,7 +1462,6 @@ impl Performer {
                 self.clips
                     .iter()
                     .chain(self.borrowed_clips.iter())
-                    .chain(self.mode_clips.iter())
                     .find(|(_, (n, _))| *n == node)
                     .map(|(row, _)| *row)
             });
@@ -1469,14 +1479,23 @@ impl Performer {
     /// `CCCreature::BuildModel` 0x006BDC70) keeps it: answers whether it differs from the last built (a shape taken), for
     /// which the caller stops the controller hard ([`stop_controller_hard`]); a figure of the same row (other weapons in hand, a
     /// cut's clothes) walks on.
-    pub fn refigure(&mut self, figure: Performer) -> bool {
+    pub fn refigure(
+        &mut self,
+        figure: Performer,
+        file_of: impl Fn(&paragon_core::animation::trees::TreeSet, i32) -> Option<String>,
+    ) -> bool {
         let changed = figure.appearance_row != self.appearance_row;
         self.appearance_row = figure.appearance_row;
         self.pause = figure.pause;
-        // The trees' order is the creature's (SetCombatTrees was asked of it), not the figure's.
-        let combat_trees = self.clips.combat_trees();
+        // The trees' list is the creature's (its animation set outlives the model: `BuildModel` 0x006BDC70 loads a changed
+        // appearance's trees in place, and the weapons' go through `RefreshWeaponStyleTrees` and `UpdateWeaponTrees`), so a figure
+        // of the same appearance takes the clips and keeps the list; one of another appearance has its own.
+        let (combat_trees, trees) = (self.clips.combat_trees(), self.clips.trees().clone());
         self.clips = figure.clips;
-        self.clips.set_combat_trees(combat_trees);
+        self.clips.set_combat_flag(combat_trees);
+        if !changed {
+            self.clips.replace_trees(trees, file_of);
+        }
         self.walk = figure.walk;
         self.run = figure.run;
         self.exploring = figure.exploring;
@@ -2062,11 +2081,7 @@ pub(super) fn fetch_clips(
     }
 }
 
-/// A creature's clip for an animation row, made from its appearance's trees (core's anb::ClipOf) and added to its graph and its
-/// `Performer` if it is not there; its node and seconds, or none for a creature with no clip for the row.
-pub(crate) use paragon_core::performing::clip_file;
-
-use paragon_core::performing::{Tree, TreeSlot};
+use paragon_core::performing::Tree;
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
 /// searched first [inferred: the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which
@@ -2096,43 +2111,29 @@ pub(crate) fn row_file(
     if let Some(file) = borrowed {
         return Some((file, Tree::Lent));
     }
-    // The trees in the order `SetCombatTrees` left them (0x006A7F30, `paragon_core::performing::tree_order`).
-    for slot in paragon_core::performing::tree_order(performer.clips.combat_trees()) {
-        let found = match slot {
-            TreeSlot::Applied => performer.applied_clip(install, row).map(|file| (file, Tree::Mode)),
-            TreeSlot::Style => tree
-                .style
-                .and_then(|style| install.anim_clip_in_tree(style, row))
-                .map(|file| (file, Tree::Own)),
-            // The own tree is the creature's whole set but the weapon style's and the entry's +0x7C, as the shim reads it.
-            TreeSlot::Own => install
-                .anim_clip(tree.appearance, tree.gender, row)
-                .map(|file| (file, Tree::Own)),
-            TreeSlot::Extra => ambient_clip(install, tree, row).map(|file| (file, Tree::Own)),
-        };
-        if found.is_some() {
-            return found;
-        }
-    }
-    None
+    tree_file(install, tree, performer.clips.trees(), row).map(|file| (file, Tree::Own))
 }
 
-/// The row's clip in the appearance's AmbientOverride tree (the entry's +0x7C, `AppearanceEntry::Load` 0x00748370), a female's
-/// `_fem` tree first as the set adds them.
-fn ambient_clip(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> Option<String> {
-    let name = install
-        .worksheet_cell(TABLE_APPEARANCE_ROWS, tree.appearance, "AmbientOverride")
-        .ok()
-        .and_then(|c| c.text().map(str::to_owned))
-        .filter(|n| !n.is_empty())?;
-    // A female's tree is the `_fem` one (`LoadAppearanceTree` 0x006A1470; core's `FemaleTree`): gender 2.
-    if tree.gender == 2 {
-        let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
-        if let Some(file) = install.anim_clip_in_tree(&format!("{stem}_fem.anb"), row) {
-            return Some(file);
-        }
-    }
-    install.anim_clip_in_tree(&name, row)
+/// The file a row's clip is read from in a list of trees: the first tree of the list that has the row (the animation set's
+/// search, 0x00A5E390 over each tree from index 0), else core's lookup, which takes the row's `Replacement` where the creature's
+/// trees lack the row (`CCObject::Play` 0x0069B3D0).
+pub(crate) fn tree_file(
+    install: &daolib_sys::Index,
+    tree: &crate::world::level::ClipTree,
+    trees: &paragon_core::animation::trees::TreeSet,
+    row: i32,
+) -> Option<String> {
+    tree_clip(install, trees, row).or_else(|| install.anim_clip(tree.appearance, tree.gender, row))
+}
+
+/// The file of a row's clip in the first tree of the list that has the row, with no Replacement (`HasAnimation` 0x00694E70, the
+/// test over each tree from index 0).
+pub(crate) fn tree_clip(
+    install: &daolib_sys::Index,
+    trees: &paragon_core::animation::trees::TreeSet,
+    row: i32,
+) -> Option<String> {
+    trees.ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2151,11 +2152,17 @@ pub(crate) fn load_row(
     };
     let have = match from {
         Tree::Lent => performer.borrowed_clips.get(&row),
-        Tree::Mode => performer.mode_clips.get(&row),
         Tree::Own => performer.clips.get(&row),
     };
     if let Some(&have) = have {
         return Some(have);
+    }
+    // A clip made for the file already (another row or another arrangement of the list found it) is the row's now.
+    if from == Tree::Own
+        && let Some(&made) = performer.clips.file_clip(&file)
+    {
+        performer.clips.insert_loaded(row, made);
+        return Some(made);
     }
     let clip = crate::creature::anim::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
@@ -2168,8 +2175,8 @@ pub(crate) fn load_row(
     }
     match from {
         Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
-        Tree::Mode => _ = performer.mode_clips.insert(row, (node, clip.length)),
         Tree::Own => {
+            performer.clips.insert_file(&file, (node, clip.length));
             performer.clips.insert_loaded(row, (node, clip.length));
             performer
                 .cast_events
@@ -2198,27 +2205,15 @@ pub(super) fn step_animation(
     };
     let data = InstallData::new(install, None);
     let clips = &body.performer.clips;
-    let (appearance, gender) = world
-        .get(object)
-        .map_or((0, 1), |o| (o.appearance, o.state.get("gender").copied().unwrap_or(1)));
     let borrowed = body.performer.borrowed.as_deref();
-    let applied = &body.performer.applied;
+    let trees = body.performer.clips.trees();
     // The clip played may be a Replacement's (core's lookup, for the picture), but the step is timed by the creature's own
     // node (0x00A5F7A0 takes no Replacement): one its trees lack has the length -1 s (`MISSING_NODE_MS`), so the step is
     // untimed and the command ends at its next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its
     // trees lack) ends in 0.05 s (#213).
     let own = |a: i32| {
         borrowed.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
-            || applied.names().any(|tree| tree_has(install, tree, a))
-            || has_own_node(
-                install,
-                &crate::world::level::ClipTree {
-                    appearance,
-                    gender,
-                    style: None,
-                },
-                a,
-            )
+            || trees.names().any(|tree| tree_has(install, tree, a))
     };
     let length = |a: i32| match clips.get(&a) {
         Some(&(_, seconds)) if own(a) => seconds,
@@ -2338,9 +2333,15 @@ mod run_tests {
             p
         };
         let mut performer = figure(1);
-        assert!(!performer.refigure(figure(1)), "the same row walks on");
-        assert!(performer.refigure(figure(9)), "a shape taken stops the walk");
-        assert!(!performer.refigure(figure(9)), "the row is kept for the next build");
+        assert!(!performer.refigure(figure(1), |_, _| None), "the same row walks on");
+        assert!(
+            performer.refigure(figure(9), |_, _| None),
+            "a shape taken stops the walk"
+        );
+        assert!(
+            !performer.refigure(figure(9), |_, _| None),
+            "the row is kept for the next build"
+        );
         let mut walker = crate::world::level::Walker {
             path: vec![Vec3::ZERO, Vec3::X],
             next: 1,
@@ -2499,7 +2500,8 @@ mod figure_tests {
         let mut app = App::new();
         app.init_resource::<ScriptWorld>()
             .add_message::<ReplayRow>()
-            .add_systems(Update, (stance, hang_weapons).chain());
+            .add_message::<PlayRow>()
+            .add_systems(Update, (stance, hang_weapons, apply_mode_trees).chain());
         let (entity, id) = creature(&mut app);
         app.insert_resource(crate::scripting::world_pass::PassCreature {
             id,
@@ -2548,12 +2550,85 @@ mod figure_tests {
         });
         app.update();
         assert_eq!(speed(&app), 4.66, "the draw switches to the combat set");
-        // EquipR raises the hand's byte 0.2 s in; the frames after, and the clip's end, take nothing back.
-        hands(&mut app, id, true);
+        // EquipR and EquipL raise the hands' bytes 0.2 s in, and `UpdateWeaponTrees` (0x006A56B0) moves the trees (the host's
+        // `apply_mode_trees`); the frames after, and the clip's end, take nothing back: it writes no combat flag.
+        {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            for event in [3, 4] {
+                paragon_core::equip_animation_event(w.get_mut(id).unwrap(), event);
+            }
+        }
         for _ in 0..5 {
             app.update();
         }
         assert_eq!(speed(&app), 4.66, "the combat set holds with the weapons drawn");
+    }
+
+    /// #444: a draw on the move (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108, whose EquipR is at 0.2 s and BlendStart at 0.23)
+    /// sets the main hand's drawn byte at that event and nothing takes it back through the clip's end and after: the byte is
+    /// written by `UpdateWeaponTrees` (0x006A56B0, at the events 3 to 6, `RefreshWieldedWeapons` and `BuildModel`) and by
+    /// `DrawOrSheathe`'s clipless change (0x007A28E8) alone (the three callers of `SetWeaponsDrawn` 0x007C33D0), and a draw
+    /// on the move is neither's again.
+    #[test]
+    fn a_draw_on_the_move_keeps_the_main_hand_drawn_through_the_clips_end() {
+        for combat in [0, 1] {
+            let mut app = App::new();
+            app.init_resource::<ScriptWorld>()
+                .add_message::<ReplayRow>()
+                .add_message::<PlayRow>()
+                .add_systems(
+                    Update,
+                    (
+                        stance,
+                        move_weapons,
+                        hang_weapons,
+                        apply_mode_trees,
+                        additive_animations,
+                    )
+                        .chain(),
+                );
+            let (entity, id) = creature(&mut app);
+            app.insert_resource(crate::scripting::world_pass::PassCreature {
+                id,
+                entities: vec![entity],
+                ambient: false,
+            });
+            set(&mut app, id, "humanoid", 1);
+            set(&mut app, id, "combat_state", combat);
+            {
+                let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
+                performer.clips.insert(108, (AnimationNodeIndex::new(2), 1.0));
+                // mh_c.stf_o_ent.evt: EquipR at 0.2 s and BlendStart (11) at 0.23 s.
+                performer.events.insert(108, vec![(0.2, 3), (0.23, 11)]);
+                performer.walk = Some((AnimationNodeIndex::new(3), 1.0));
+                performer.moving = true;
+            }
+            hands(&mut app, id, false);
+            app.update();
+            let main_hand =
+                |app: &App| paragon_core::hand_drawn(app.world().resource::<ScriptWorld>().0.get(id).unwrap(), true);
+            app.world_mut().resource_scope(|world, mut script: Mut<ScriptWorld>| {
+                let mut performer = std::mem::replace(
+                    &mut *world.get_mut::<Performer>(entity).unwrap(),
+                    Performer::new(AnimationNodeIndex::new(1), HashMap::default()),
+                );
+                let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
+                set_weapon_state(&mut script.0, &mut performer, &mut player, id, 1, 0.0);
+                *world.get_mut::<Performer>(entity).unwrap() = performer;
+                *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
+            });
+            // Frames of a tenth of a second to well past the clip's end.
+            for frame in 1..=20 {
+                app.world_mut().resource_mut::<ScriptWorld>().0.now = f64::from(frame) * 0.1;
+                app.update();
+                if frame >= 3 {
+                    assert!(
+                        main_hand(&app),
+                        "combat {combat}: the byte is set from EquipR on, lost at frame {frame}"
+                    );
+                }
+            }
+        }
     }
 
     /// A weapon's draw clip under way (its events at 0 and 0.5 s of a 1 s clip) when the shape changes: the events that come

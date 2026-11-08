@@ -126,7 +126,17 @@ pub(super) fn stance(
         };
         let before = current.and_then(|row| file_of(&performer, row));
         let old_pause = performer.pause;
-        performer.clips.set_combat_trees(fighting);
+        // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag.
+        if let Some((i, tree)) = install.as_ref().zip(clip_tree) {
+            let data = InstallData::new(&i.0, None);
+            let appearance = paragon_core::animation::trees::AppearanceTrees::of(&data, tree.appearance);
+            let modes = paragon_core::animation::trees::mode_trees(&world.0, &data, object.0);
+            performer.clips.arrange(
+                |t| t.set_combat_trees(fighting, &appearance, &modes),
+                |set, row| super::performer::tree_file(&i.0, tree, set, row),
+            );
+        }
+        performer.clips.set_combat_flag(fighting);
         let after = current.and_then(|row| file_of(&performer, row));
         let replay = current.filter(|&row| {
             if row == crate::creature::clipset::PAUSE_ROW {

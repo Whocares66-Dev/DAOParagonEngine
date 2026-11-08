@@ -830,11 +830,8 @@ impl Attacking<'_> {
             let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
             let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
             let file = |r: i32| {
-                tree.as_ref().and_then(|t| {
-                    t.style
-                        .and_then(|style| self.install.anim_clip_in_tree(style, r))
-                        .or_else(|| self.install.anim_clip(t.appearance, t.gender, r))
-                })
+                tree.as_ref()
+                    .and_then(|t| super::performer::tree_file(self.install, t, clips.trees(), r))
             };
             paragon_core::movement::ms_seconds(paragon_core::animation::animation_step_length(
                 &paragon_core::animation::StepRows {

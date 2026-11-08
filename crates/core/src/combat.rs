@@ -208,6 +208,9 @@ pub struct CreatureData {
     /// The `ApplyAnimationTree` calls that asked for, in order, which the host has not played (`AddAbility` 0x0071EAC0 kind 0,
     /// `RemoveAbility` 0x0071EF00 kind 2); the host drains it. Nothing in Paragon plays them yet.
     pub tree_orders: Vec<crate::world::properties::TreeOrder>,
+    /// `ApplyWieldModelTrees` (0x006B78D0) asked the body overlay's slot 0 (`SetBodyOverlayWeightSlot0(0.05)`, for an item whose
+    /// EquippableSlots has bit 0x10) and the host has not yet asked it; the host takes it.
+    pub wield_overlay_ask: bool,
     /// Of those, the abilities whose passive is applied only for a weapon condition (a conditional row of passive_abilities,
     /// which gives nothing for 0xFF): a save writes the modifiers without them (properties.rs, `saved_modifier`).
     pub conditional_passives: std::collections::BTreeSet<i32>,

@@ -17,5 +17,5 @@ pub(crate) mod node_events;
 pub(crate) mod pose_gate;
 pub(crate) mod root_motion;
 pub(crate) mod tilt;
-pub(crate) mod tree_set;
+pub(crate) mod trees;
 pub(crate) mod update_gate;

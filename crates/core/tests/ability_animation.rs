@@ -3,26 +3,94 @@
 
 use paragon_core::animation::body_overlay::{COMBAT_TREES_BLEND, Slot0, slot0_weight, slot1_weight};
 use paragon_core::animation::look_at::Switches;
+use paragon_core::animation::trees::{APPLY, AppearanceTrees, TreeSet};
 use paragon_core::performing::{
-    COMBAT_TREES_REPLAY_BLEND, TreeSlot, as_asked_trees, combat_trees_replay, overlay_path_trees, overlay_row,
-    tree_order, weapon_state_wanted,
+    COMBAT_TREES_REPLAY_BLEND, as_asked_trees, combat_trees_replay, overlay_path_trees, overlay_row,
+    weapon_state_wanted,
 };
 
-/// 0x006A8171 (on or off) and 0x006A8194, 0x006A81BC, 0x006A823C: the order the trees are searched in. Out of combat the
-/// own tree and the entry's +0x7C come before a still-active mode's tree, so a row both have is the own's; in combat the
-/// modes' trees are first, then the style's, the own, and +0x7C last.
+/// The trees of a humanoid with an ambient override tree, built as `BuildModel` loads them (0x006BDC70).
+fn humanoid() -> (AppearanceTrees, TreeSet) {
+    let a = AppearanceTrees {
+        model: "humanoid.anb".into(),
+        ambient: "amb.anb".into(),
+        movement: "movement.anb".into(),
+        combat_model: "combat_humanoid.anb".into(),
+        combat_move: "combat_movement.anb".into(),
+        overlay: "humanoid_overlay.anb".into(),
+        override_tree: String::new(),
+    };
+    let set = TreeSet::for_appearance(&a, false, &|_| false);
+    (a, set)
+}
+
+/// 0x006A8171 (the swap, on or off), 0x006A818B and 0x006A8194 (off: the ModelTree then the ambient tree first), 0x006A81BC
+/// (on: the ambient tree last) and 0x006A823C (on: each active mode's BlendTree first): the order the trees are searched in.
+/// On, the CombatModelTree takes the ModelTree's place at the front; off, the ModelTree and the ambient tree are in front.
 #[test]
 fn set_combat_trees_orders_the_trees_0x006a8171() {
-    use TreeSlot::*;
-    // 0x006A8171 taken (on), 0x006A81BC (+0x7C to the end), 0x006A823C (each mode's BlendTree to the front).
-    assert_eq!(tree_order(true), [Applied, Style, Own, Extra]);
-    // 0x006A8171 not taken (off), 0x006A8194 (+0x7C to 0), the own tree moved to 0.
-    assert_eq!(tree_order(false), [Extra, Own, Applied, Style]);
-    let own_before_applied = |on: bool| {
-        let o = tree_order(on);
-        o.iter().position(|s| *s == Own) < o.iter().position(|s| *s == Applied)
-    };
-    assert!(own_before_applied(false) && !own_before_applied(true));
+    let (a, mut set) = humanoid();
+    let order = |set: &TreeSet| set.names().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(
+        order(&set),
+        [
+            "humanoid",
+            "amb",
+            "movement",
+            "combat_humanoid",
+            "combat_movement",
+            "humanoid_overlay"
+        ]
+    );
+    set.set_combat_trees(true, &a, &[]);
+    assert_eq!(
+        order(&set),
+        [
+            "combat_humanoid",
+            "movement",
+            "humanoid",
+            "combat_movement",
+            "humanoid_overlay",
+            "amb"
+        ]
+    );
+    // A mode's tree is put first, over the combat trees; the last mode of the list is the very first.
+    let mut modes = set.clone();
+    modes.apply(APPLY, "mode_a.anb", None);
+    modes.apply(APPLY, "mode_b.anb", None);
+    modes.set_combat_trees(true, &a, &["mode_a.anb".into(), "mode_b.anb".into()]);
+    assert_eq!(&order(&modes)[..3], ["mode_b", "mode_a", "combat_humanoid"]);
+    // Off: the ModelTree and the ambient tree in front of everything, a mode's tree behind them (0x006A8194).
+    modes.set_combat_trees(false, &a, &[]);
+    assert_eq!(&order(&modes)[..4], ["amb", "humanoid", "mode_b", "mode_a"]);
+    set.set_combat_trees(false, &a, &[]);
+    assert_eq!(&order(&set)[..2], ["amb", "humanoid"]);
+    // A creature whose appearance has no ModelTree or no CombatModelTree has no trees to move (0x006A8113).
+    let before = order(&set);
+    set.set_combat_trees(true, &AppearanceTrees::default(), &[]);
+    assert_eq!(order(&set), before);
+}
+
+/// 0x00A5E090 (`SwapTreesIfOutOfOrder`) and 0x00A60980 (`MoveTreeBefore`), the primitives of the above: a swap only where the
+/// second is first of the two, a move only where the tree is behind the one it goes before; a tree the set lacks, nothing.
+#[test]
+fn the_tree_list_moves_0x00a60980() {
+    let mut set = TreeSet::default();
+    for t in ["a", "b", "c", "d"] {
+        set.add(t);
+    }
+    let order = |set: &TreeSet| set.names().map(str::to_owned).collect::<Vec<_>>();
+    set.swap_if_out_of_order("d", "a");
+    assert_eq!(order(&set), ["d", "b", "c", "a"]);
+    set.swap_if_out_of_order("d", "a");
+    assert_eq!(order(&set), ["d", "b", "c", "a"], "already in order");
+    set.move_before("a", "b");
+    assert_eq!(order(&set), ["d", "a", "b", "c"]);
+    set.move_before("a", "c");
+    assert_eq!(order(&set), ["d", "a", "b", "c"], "a is already before c");
+    set.move_before("zz", "b");
+    set.move_before("b", "zz");
+    assert_eq!(order(&set), ["d", "a", "b", "c"]);
 }
 
 /// 0x006A82DA: the current animation is played again where the root tree of its clip changed, compared without case; a

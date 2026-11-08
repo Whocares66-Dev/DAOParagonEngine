@@ -373,7 +373,9 @@ impl Functions<'_> {
         // slot by `CAppearance::SlotOfInventorySlot` `0x007480D0`) and `CCCreature::SetAppearance`, the model rebuild's
         // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
         if kind != EVENT_UNEQUIP || !self.keeps_style_on_unequip(creature) {
+            let stored = self.weapon_record(creature);
             self.recompute_weapon_style(creature);
+            self.apply_equip_trees(kind, creature, item, stored);
             // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the same gate.
             if let Some(o) = self.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
                 crate::world::creature::refresh_wielded_weapons(o, slot);
@@ -392,6 +394,46 @@ impl Functions<'_> {
         if let Err(error) = self.run_on_object(creature, e) {
             self.log.push(format!("event {kind} of {creature}: {error}"));
         }
+    }
+
+    /// The weapon set record the creature's combat data holds (`CCCombatData` +0x1C): -1 none.
+    fn weapon_record(&self, creature: u32) -> i32 {
+        self.world
+            .get(creature)
+            .and_then(|o| o.state.get(WEAPON_RECORD).copied())
+            .unwrap_or(-1)
+    }
+
+    /// The animation trees an item's equip or unequip asks of its wearer's animation set, as the handlers make the calls
+    /// (`OnItemEquipped` 0x006C16E0 at 0x006C1808 and 0x006C1812, `OnItemUnequipped` 0x006C19F0 at 0x006C1A8B and 0x006C1A95):
+    /// `RefreshWeaponStyleTrees` (0x006B8D40; `stored` is the record held before it) then `ApplyWieldModelTrees` (0x006B78D0)
+    /// with kind 0 at an equip and 2 at an unequip. They queue as `ApplyAnimationTree` orders for the host that has the figure
+    /// (the host of a creature drawn later builds its set from the equipment, `built_trees`); the body overlay's ask for an item
+    /// with EquippableSlots bit 0x10 is left for it too.
+    fn apply_equip_trees(&mut self, kind: i32, creature: u32, item: u32, stored: i32) {
+        use crate::animation::trees::{APPLY, AppearanceTrees, REMOVE, WieldModel, apply_wield_model_trees};
+        use crate::world::properties::TreeOrder;
+        let (Some(data), Some(base)) = (self.data, self.item(item).map(|i| i.base_item)) else {
+            return;
+        };
+        let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+            return;
+        };
+        let humanoid = AppearanceTrees::of(data, o.appearance).is_combat_humanoid();
+        let chosen = self.weapon_record(creature);
+        let applied = apply_wield_model_trees(humanoid, &WieldModel::of(data, base));
+        let tree_kind = if kind == EVENT_EQUIP { APPLY } else { REMOVE };
+        let Some(o) = self.world.get_mut(creature) else { return };
+        for (kind, name) in crate::animation::trees::refresh_weapon_style_trees(humanoid, stored, chosen) {
+            o.creature.tree_orders.push(TreeOrder::Apply {
+                kind,
+                name: name.to_owned(),
+            });
+        }
+        for name in applied.trees {
+            o.creature.tree_orders.push(TreeOrder::Apply { kind: tree_kind, name });
+        }
+        o.creature.wield_overlay_ask |= applied.ask_body_overlay;
     }
 
     /// Whether an item is two-handed: its bitm_base `EquippableSlots` is exactly 1, the main hand's
@@ -524,12 +566,14 @@ impl Functions<'_> {
             return;
         }
         // `ChooseWeaponSetRecord` (0x007C3500): the record's id, and the style `SetWeaponSetRecord` (0x007C3600) makes of it.
-        let (record, style) = match self.hands(creature) {
-            (Some((TYPE_MELEE, true)), _) => (2, 3),
-            (Some((TYPE_MELEE, false)), None) => (0, 1),
-            (Some((TYPE_MELEE, false)), Some((TYPE_SHIELD, _))) => (1, 1),
-            (Some((TYPE_MELEE, false)), Some((TYPE_MELEE, _))) => (3, 2),
-            _ => (-1, 0),
+        let (main, off) = self.hands(creature);
+        let record = crate::animation::trees::choose_weapon_set_record(main, off);
+        // `SetWeaponSetRecord` (0x007C3600): WS and OW are 1, DW 2, TW 3, any other 0.
+        let style = match record {
+            0 | 1 => 1,
+            3 => 2,
+            2 => 3,
+            _ => 0,
         };
         if let Some(o) = self.world.get_mut(creature) {
             o.state.insert(WEAPON_STYLE, style);

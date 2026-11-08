@@ -22,10 +22,7 @@ use super::attack::{aim_wait_failure, approach_timeout, melee_place, shot_sight}
 use super::install_data::InstallData;
 use super::move_update::reach_asked;
 use super::performer::effects::ability_impacts_of;
-use super::performer::{
-    BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, overlay_stance,
-    play_stance,
-};
+use super::performer::{BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND, overlay_stance, play_stance};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
@@ -59,50 +56,6 @@ pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] 
     [first(7), first(9), first(10)]
 }
 pub(super) use paragon_core::cast::MISSING_NODE_MS;
-
-/// Whether one of the creature's own trees (its weapon set's tree, then apr_base's columns, a female's `_fem` tree first
-/// as core's `FemaleTree`) has a node for the row by its own AnimName, with no Replacement taken: the exe's test before a
-/// node's length (0x00A5E390, as `HasAnimation` 0x00694E70, over each tree of the animation set, the weapon set's among
-/// them: DAOLib dev/ANIMATION.md, "Drawing", 0x006C1812 -> 0x006B78D0). #304: without the weapon set's tree every melee
-/// talent's cast row (WS's `talent_charge` 147, Shield Bash; `talent_flurry` 2001, Assault) counted as missing, so the
-/// hurlocks' talents lasted -0.8 s and struck at once, where vanilla's last 1.25 s and 2.75 s.
-pub(super) fn has_own_node(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> bool {
-    let (appearance, gender) = (tree.appearance, tree.gender);
-    // The creature's trees in the order the animation set searches them (creature/tree_set.rs): the weapon set's, then
-    // the explore trees, the combat set marked last (0x7FFFFFFF, MoveTree 0x00A60810).
-    let mut trees = crate::creature::tree_set::TreeSet::default();
-    if let Some(style) = tree.style {
-        trees.add(style);
-    }
-    const TREES: [&str; 7] = [
-        "OverrideTree",
-        "AmbientOverride",
-        "ModelTree",
-        "MovementTree",
-        "OverlayTree",
-        "CombatModelTree",
-        "CombatMoveTree",
-    ];
-    for (i, column) in TREES.iter().enumerate() {
-        let Some(name) = install
-            .worksheet_cell(TABLE_APPEARANCE_ROWS, appearance, column)
-            .ok()
-            .and_then(|c| c.text().map(str::to_owned))
-            .filter(|n| !n.is_empty())
-        else {
-            continue;
-        };
-        if gender == 2 {
-            let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
-            trees.add(&format!("{stem}_fem.anb"));
-        }
-        trees.add(&name);
-        if i >= 5 {
-            trees.move_tree(&name, crate::creature::tree_set::LAST);
-        }
-    }
-    trees.ask("", |t| install.anim_clip_in_tree(t, row)).is_some()
-}
 
 /// The projectile drawn: its radius in metres and the height above the feet it flies at (neither
 /// read).
@@ -257,22 +210,21 @@ struct OwnCast {
     impacts: Vec<f32>,
 }
 
-/// The clip of a cast row in a creature's own trees, in the order its animation set has them (`SetCombatTrees` 0x006A7F30: the weapon set's first with the combat trees on, apr_base's first off); none where core's lookup
-/// falls back to the pause (not a cast). The weapon set's tree is in the creature's animation set (0x006C1812 ->
-/// 0x006B78D0, DAOLib dev/ANIMATION.md "Drawing"; `HasAnimation` 0x00694E70 asks each of its trees), and the talents'
-/// cast rows are there (#304).
+/// The clip of a cast row in a creature's animation set's trees, in the order the list has them; none where core's lookup falls
+/// back to the pause (not a cast). The weapon set's tree is in the creature's animation set (0x006C1812 -> 0x006B78D0, DAOLib
+/// dev/ANIMATION.md "Drawing"; `HasAnimation` 0x00694E70 asks each of its trees), and the talents' cast rows are there (#304).
 fn own_cast_clip(
     install: &daolib_sys::Index,
     tree: &crate::world::level::ClipTree,
+    trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
-    combat_trees: bool,
 ) -> Option<String> {
-    let style = || tree.style.and_then(|style| install.anim_clip_in_tree(style, row));
-    let own = || {
-        let file = install.anim_clip(tree.appearance, tree.gender, row)?;
-        (install.anim_clip(tree.appearance, tree.gender, 1).as_deref() != Some(file.as_str())).then_some(file)
-    };
-    super::performer::clip_file(combat_trees, style, own)
+    trees
+        .ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
+        .or_else(|| {
+            let file = install.anim_clip(tree.appearance, tree.gender, row)?;
+            (install.anim_clip(tree.appearance, tree.gender, 1).as_deref() != Some(file.as_str())).then_some(file)
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -1270,7 +1222,7 @@ impl Abilities<'_> {
                     object,
                     state.row.cast_anim,
                     body.tree,
-                    body.performer.as_ref().is_some_and(|p| p.in_combat()),
+                    body.performer.as_ref().map(|p| p.clips.trees()),
                 )
             })
             .flatten();
@@ -1308,7 +1260,10 @@ impl Abilities<'_> {
         // played the clip; that a cast then ends at its next step, its impact not raised if not yet due, is inferred.
         let loaded = |r: i32| body.clip(r).map(|(_, length)| length);
         let timed = matches!(clip, Some(Some(_)))
-            .then(|| self.cast_command_seconds(object, state.row.cast_anim, Some(&loaded), body.tree))
+            .then(|| {
+                let trees = body.performer.as_ref().map(|p| p.clips.trees());
+                self.cast_command_seconds(object, state.row.cast_anim, Some(&loaded), body.tree, trees)
+            })
             .flatten();
         let (command, then) = match (clip, end) {
             (Some(Some((_, length))), Some((_, end_length))) => (
@@ -1349,11 +1304,19 @@ impl Abilities<'_> {
         object: u32,
         row: i32,
         tree: Option<crate::world::level::ClipTree>,
-        combat_trees: bool,
+        trees: Option<&paragon_core::animation::trees::TreeSet>,
     ) -> Option<OwnCast> {
         let tree = tree.or_else(|| self.clip_tree(object))?;
-        let file = own_cast_clip(self.install, &tree, row, combat_trees)?;
-        let command = self.cast_command_seconds(object, row, None, Some(tree))?;
+        let fallback;
+        let trees = match trees {
+            Some(trees) => trees,
+            None => {
+                fallback = crate::creature::trees::appearance_set(self.install, tree.appearance, tree.gender);
+                &fallback
+            }
+        };
+        let file = own_cast_clip(self.install, &tree, trees, row)?;
+        let command = self.cast_command_seconds(object, row, None, Some(tree), Some(trees))?;
         let impacts = ability_impacts_of(self.install, &file)
             .into_iter()
             .map(|(at, _)| at)
@@ -1382,10 +1345,20 @@ impl Abilities<'_> {
         row: i32,
         loaded: Option<&dyn Fn(i32) -> Option<f32>>,
         tree: Option<crate::world::level::ClipTree>,
+        trees: Option<&paragon_core::animation::trees::TreeSet>,
     ) -> Option<f32> {
         use paragon_core::Data;
         let tree = tree.or_else(|| self.clip_tree(object))?;
         let (appearance, gender) = (tree.appearance, tree.gender);
+        let fallback;
+        let trees = match trees {
+            Some(trees) => trees,
+            None => {
+                fallback = crate::creature::trees::appearance_set(self.install, appearance, gender);
+                &fallback
+            }
+        };
+        let in_trees = |r: i32| trees.ask("", |name| self.install.anim_clip_in_tree(&format!("{name}.anb"), r));
         let data = InstallData::new(self.install, self.talks);
         let own_length = |r: i32| -> Option<f32> {
             if r == 0 {
@@ -1393,17 +1366,12 @@ impl Abilities<'_> {
             }
             match loaded.filter(|_| CASTS.contains(&r)) {
                 Some(loaded) => loaded(r),
-                // The weapon set's node first (#304), then apr_base's trees'.
-                None => match tree.style.and_then(|style| self.install.anim_clip_in_tree(style, r)) {
-                    Some(file) => Some(
-                        crate::creature::anim::read_clip(self.install, &file)
-                            .ok()
-                            .map_or(0.0, |clip| clip.length),
-                    ),
-                    None => has_own_node(self.install, &tree, r)
-                        .then(|| data.animation_length(appearance, gender, r))
-                        .map(|length| length.unwrap_or(0.0)),
-                },
+                // The first tree of the creature's animation set that has the node (#304: the weapon set's among them).
+                None => in_trees(r).map(|file| {
+                    crate::creature::anim::read_clip(self.install, &file)
+                        .ok()
+                        .map_or(0.0, |clip| clip.length)
+                }),
             }
         };
         let node = |r: i32| -> i32 {
@@ -1424,11 +1392,7 @@ impl Abilities<'_> {
         let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
         let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
         // The row's clip, where its events are read (the weapon set's node first, then apr_base's trees').
-        let file = |r: i32| {
-            tree.style
-                .and_then(|style| self.install.anim_clip_in_tree(style, r))
-                .or_else(|| self.install.anim_clip(appearance, gender, r))
-        };
+        let file = |r: i32| in_trees(r).or_else(|| self.install.anim_clip(appearance, gender, r));
         let step = paragon_core::animation::animation_step_length(
             &paragon_core::animation::StepRows {
                 length_ms: &node,
@@ -1885,24 +1849,21 @@ pub(super) fn use_abilities(
 
 #[cfg(test)]
 mod step_length_tests {
-    use super::has_own_node;
+    use crate::scripting::performer::tree_clip;
 
-    /// The arcane horror's own nodes (apr_base row 12, `c_arcanea_*.anb`): Cast Area 247 and Cast Direct end 290, but not
-    /// Cast Area end 291 nor Talent: Threaten 149 (its taunt), which core's lookup would give the pause for.
+    /// The arcane horror's own nodes (apr_base row 12, `c_arcanea_*.anb`), as `HasAnimation` (0x00694E70) asks each tree of its
+    /// set: Cast Area 247 and Cast Direct end 290, but not Cast Area end 291 nor Talent: Threaten 149 (its taunt), which core's
+    /// lookup would give the pause for.
     #[test]
     fn the_arcane_horrors_own_nodes() {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        let horror = crate::world::level::ClipTree {
-            appearance: 12,
-            gender: 1,
-            style: None,
-        };
-        assert!(has_own_node(&install, &horror, 247));
-        assert!(has_own_node(&install, &horror, 290));
-        assert!(!has_own_node(&install, &horror, 291));
-        assert!(!has_own_node(&install, &horror, 149));
+        let horror = crate::creature::trees::appearance_set(&install, 12, 1);
+        assert!(tree_clip(&install, &horror, 247).is_some());
+        assert!(tree_clip(&install, &horror, 290).is_some());
+        assert!(!tree_clip(&install, &horror, 291).is_some());
+        assert!(!tree_clip(&install, &horror, 149).is_some());
     }
 }
 
@@ -2100,19 +2061,21 @@ mod cast_end_tests {
             trace: &mut trace,
             log: false,
         };
+        // A hurlock whose weapon set is WS: its appearance's trees and WS.anb after them (`built_trees`).
         let hurlock = crate::world::level::ClipTree {
             appearance: 16,
             gender: 1,
-            style: Some("ws.anb"),
         };
+        let mut with_ws = crate::creature::trees::appearance_set(&install, 16, 1);
+        with_ws.apply(paragon_core::animation::trees::APPLY, "WS.anb", None);
         let bash = abilities
-            .own_cast_timing(1, 147, Some(hurlock), true)
+            .own_cast_timing(1, 147, Some(hurlock), Some(&with_ws))
             .expect("WS.anb's talent_charge");
         assert!((bash.command - 1.253).abs() < 0.01, "{}", bash.command);
         assert_eq!(bash.impacts.len(), 1);
         assert!((bash.impacts[0] - 0.967).abs() < 0.01, "{:?}", bash.impacts);
         let assault = abilities
-            .own_cast_timing(1, 2001, Some(hurlock), true)
+            .own_cast_timing(1, 2001, Some(hurlock), Some(&with_ws))
             .expect("WS.anb's talent_flurry");
         assert!((assault.command - 2.746).abs() < 0.01, "{}", assault.command);
         let expected = [0.60, 1.23, 1.80, 2.43];
@@ -2121,10 +2084,10 @@ mod cast_end_tests {
             assert!((got - want).abs() < 0.02, "{:?}", assault.impacts);
         }
         // Without its weapon set (the trees apr_base gives alone) the row is missing: the -1 s node, no clip.
-        let bare = crate::world::level::ClipTree { style: None, ..hurlock };
+        let bare = crate::creature::trees::appearance_set(&install, 16, 1);
         assert!(
             abilities
-                .own_cast_timing(1, 147, Some(bare), true)
+                .own_cast_timing(1, 147, Some(hurlock), Some(&bare))
                 .is_none_or(|own| own.command < 0.0)
         );
     }

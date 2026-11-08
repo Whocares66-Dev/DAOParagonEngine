@@ -428,11 +428,13 @@ pub fn property_ids(world: &World) -> Vec<i32> {
         .unwrap_or_default()
 }
 
-/// An `ApplyAnimationTree(kind, name, 0)` a creature's abilities asked for (kind 0 apply, 2 remove).
+/// What a creature's animation set is asked, for the host that has its figure to do in order: an
+/// `ApplyAnimationTree(kind, name, 0)` (0x006B5B30; kind 0 apply, 2 remove) its abilities asked for, or the trees' move of an
+/// `UpdateWeaponTrees` (0x006A56B0: at a draw `equip`, at a sheathe not).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TreeOrder {
-    pub kind: i32,
-    pub name: String,
+pub enum TreeOrder {
+    Apply { kind: i32, name: String },
+    WeaponTrees { equip: bool },
 }
 
 impl Functions<'_> {
@@ -578,7 +580,7 @@ impl Functions<'_> {
         let count = o.creature.tree_counts.entry(name.clone()).or_insert(0);
         *count += 1;
         if *count == 1 {
-            o.creature.tree_orders.push(TreeOrder { kind: 0, name });
+            o.creature.tree_orders.push(TreeOrder::Apply { kind: 0, name });
         }
     }
 
@@ -593,7 +595,7 @@ impl Functions<'_> {
         *count -= 1;
         if *count == 0 {
             o.creature.tree_counts.remove(&name);
-            o.creature.tree_orders.push(TreeOrder { kind: 2, name });
+            o.creature.tree_orders.push(TreeOrder::Apply { kind: 2, name });
         }
     }
 
@@ -1368,8 +1370,10 @@ mod tests {
                 .creature
                 .tree_orders
                 .iter()
-                .filter(|t| t.name == "tree_a")
-                .map(|t| (t.kind, t.name.clone()))
+                .filter_map(|t| match t {
+                    TreeOrder::Apply { kind, name } if name == "tree_a" => Some((*kind, name.clone())),
+                    _ => None,
+                })
                 .collect()
         };
         run(&mut w, 253, vec![O(c), I(90103), I(0)]);

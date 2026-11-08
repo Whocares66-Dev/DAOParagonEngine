@@ -268,7 +268,7 @@ pub use world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
 pub use world::creature::{
     DEFAULT_SOUND_SET, DrawnHand, Recheck, SOUND_SET, TEMPLATE_DRAWN, WEAPON_RECORD, equip_animation_event, hand_drawn,
     load_sound_set, recheck_instant, recheck_weapons_drawn, refresh_wielded_weapons, restore_immortal, set_immortal,
-    set_sound_set, set_weapons_drawn, sound_set, state_key, weapon_style, weapons_drawn,
+    set_sound_set, set_weapons_drawn, sound_set, state_key, update_weapon_trees, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
     appearance_has_turn_attacks, can_bleed, has_paralyze_effect, has_poison_effect, minimap_flags,
@@ -289,6 +289,7 @@ pub use world::placement::{
 };
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
+pub use world::properties::TreeOrder;
 pub use world::properties::{
     health_of, load_property_rows, party_properties_saved, property, property_ids, property_kind, regenerate_one,
     regeneration_of, restore_dead, restore_party_property, restore_passives, restore_property, restore_regeneration,

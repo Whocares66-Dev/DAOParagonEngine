@@ -4432,8 +4432,12 @@ struct Creature {
     /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads (`paragon_core::staging::EYE_NODES`), by name in
     /// lower case.
     bind: bevy::platform::collections::HashMap<String, Vec3>,
-    /// The blend tree of the weapons it carries (`weapon_style`).
-    style: Option<&'static str>,
+    /// The weapon set record its weapons make (`CCCombatData` +0x1C, `weapon_record`): -1 none, 0 OW, 1 WS, 2 TW, 3 DW.
+    record: i32,
+    /// The trees of its animation set as its model is built (`paragon_core::animation::trees::built_trees`), then the
+    /// arrangements a draw, a sheathe and the combat trees put the list in (`arrangements`): the clips of the figure are made for
+    /// each.
+    arrangements: Vec<paragon_core::animation::trees::TreeSet>,
     /// The bones its look-at turns (lookat.rs), by name in lower case.
     look_bones: HashMap<String, Entity>,
     /// Its face's animation: the actor its head names and the bones that actor moves (face.rs).
@@ -4453,20 +4457,22 @@ pub struct Wielded {
     pub right: bool,
 }
 
-/// The blend tree a creature fights in, as the engine's chooser picks it (CCCreature 0x006B8D40 and
-/// 0x007C3500; lib-agent-2, wstyle.md): only a creature whose apr_base CombatModelTree is
-/// `combat_humanoid` has one, chosen by the base items of its main and off hand (bitm_base's Type
-/// and EquippableSlots): a main hand of Type 2 (a melee weapon) is TW if its EquippableSlots is 1
-/// (two-handed), else OW with an empty off hand, WS with a shield (Type 3), DW with a melee weapon,
-/// none with anything else; no weapon in the main hand, none. A staff, bow or crossbow has no set in
-/// the engine (its animations come from elsewhere, not read yet); where the item's WieldModel names
-/// one (bitm_base: Staff.anb, Bow.anb, Cbow.anb) it is taken here, which is the trees' only source
-/// found.
-pub fn weapon_style(
-    install: &Index,
-    appearance: Option<i32>,
-    equipment: &[daolib_sys::LookItem],
-) -> Option<&'static str> {
+/// The base item of the item in a slot of a creature's equipment (its `.uti`'s BaseItem).
+fn base_item_of(install: &Index, equipment: &[daolib_sys::LookItem], slot: i32) -> Option<i32> {
+    let item = equipment.iter().find(|i| i.slot == slot)?;
+    let file = install
+        .read(&format!("{}.uti", item.template.to_ascii_lowercase()))
+        .and_then(|b| daolib_sys::Item::parse(&b))
+        .ok()?;
+    file.int(daolib_sys::ItemInt::BaseItem).map(|v| v as i32)
+}
+
+/// The weapon set record a creature's equipment makes (`CCCombatData::ChooseWeaponSetRecord` 0x007C3500, from
+/// `RefreshWeaponStyleTrees` 0x006B8D40; lib-agent-2, wstyle.md): only a creature whose apr_base CombatModelTree is
+/// `combat_humanoid` has one, chosen by the base items of its main and off hand (bitm_base's Type and whether its
+/// EquippableSlots is 1, two-handed): `paragon_core::animation::trees::choose_weapon_set_record`. -1 is none: a staff, bow or
+/// crossbow has no record, its trees are the item's own WieldModel (`WieldTrees`).
+fn weapon_record(install: &Index, appearance: Option<i32>, equipment: &[daolib_sys::LookItem]) -> i32 {
     const MAIN: i32 = 0;
     const OFFHAND: i32 = 1;
     let humanoid = appearance
@@ -4476,43 +4482,56 @@ pub fn weapon_style(
                 .is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid"))
         });
     if !humanoid {
-        return None;
+        return -1;
     }
-    let base_of = |slot: i32| -> Option<i32> {
-        let item = equipment.iter().find(|i| i.slot == slot)?;
-        let file = install
-            .read(&format!("{}.uti", item.template.to_ascii_lowercase()))
-            .and_then(|b| daolib_sys::Item::parse(&b))
-            .ok()?;
-        file.int(daolib_sys::ItemInt::BaseItem).map(|v| v as i32)
-    };
     let number = |row: i32, column: &str| {
         install
             .table_number("bitm_base.gda", row, column)
             .ok()
             .map(|v| v as i32)
     };
-    let main = base_of(MAIN)?;
-    if number(main, "Type") != Some(2) {
-        let wield = install.table_cell("bitm_base.gda", main, "WieldModel").ok()?;
-        return match wield.text()?.to_ascii_lowercase().as_str() {
-            "staff.anb" => Some("staff.anb"),
-            "bow.anb" => Some("bow.anb"),
-            "cbow.anb" => Some("cbow.anb"),
-            _ => None,
-        };
+    let hand = |slot: i32| {
+        let base = base_item_of(install, equipment, slot)?;
+        Some((
+            number(base, "Type").unwrap_or(-1),
+            number(base, "EquippableSlots") == Some(1),
+        ))
+    };
+    paragon_core::animation::trees::choose_weapon_set_record(hand(MAIN), hand(OFFHAND))
+}
+
+/// The trees of a creature's animation set as `BuildModel` builds it (`paragon_core::animation::trees::built_trees`), for its
+/// appearance, gender and equipment, its weapons sheathed and the combat trees off, and the four arrangements the list takes
+/// from there: the first is the built list, then the combat trees on and off with the weapons drawn and sheathed.
+fn built_arrangements(
+    install: &Index,
+    appearance: Option<i32>,
+    gender: i32,
+    equipment: &[daolib_sys::LookItem],
+    record: i32,
+) -> Vec<paragon_core::animation::trees::TreeSet> {
+    use paragon_core::animation::trees::{AppearanceTrees, WieldModel, WieldTrees, built_trees};
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    let a = AppearanceTrees::of(&data, appearance.unwrap_or(1));
+    let main = base_item_of(install, equipment, 0).map(|base| WieldModel::of(&data, base));
+    let base = built_trees(
+        &a,
+        gender == 2,
+        &crate::creature::trees::has_resource(install),
+        false,
+        &[],
+        record,
+        main.as_ref(),
+    );
+    let wield = WieldTrees::of(record, main.as_ref());
+    let mut all = vec![base.clone()];
+    for (on, equip) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut set = base.clone();
+        set.set_combat_trees(on, &a, &[]);
+        set.update_weapon_trees(equip, &a, &wield);
+        all.push(set);
     }
-    if number(main, "EquippableSlots") == Some(1) {
-        return Some("tw.anb");
-    }
-    match base_of(OFFHAND) {
-        None => Some("ow.anb"),
-        Some(off) => match number(off, "Type") {
-            Some(3) => Some("ws.anb"),
-            Some(2) => Some("dw.anb"),
-            _ => None,
-        },
-    }
+    all
 }
 
 /// A creature template's equipment in its active weapon set (its Equip_ItemList: each entry's slot
@@ -4569,10 +4588,6 @@ pub struct DrawnAs(pub i32);
 pub struct ClipTree {
     pub appearance: i32,
     pub gender: i32,
-    /// The weapon set's tree it fights in (`weapon_style`: OW/WS/TW/DW.anb, or a WieldModel tree), which the engine adds
-    /// to the creature's animation set at the equip (0x006C1812 -> 0x006B78D0; DAOLib dev/ANIMATION.md, "Drawing"): the
-    /// talents' cast rows are found there (WS's `talent_charge` 147, Shield Bash's; `talent_flurry` 2001, Assault's).
-    pub style: Option<&'static str>,
 }
 
 /// The model-space bind places of a creature's eye nodes and head, by name in lower case (the blueprint's matrices that
@@ -4705,14 +4720,22 @@ fn keep_through_redress(
     old: crate::scripting::performer::Performer,
     old_walk: Walker,
 ) {
+    let install = world.get_resource::<Install>().cloned();
     let Ok(mut e) = world.get_entity_mut(entity) else {
         return;
     };
+    let tree = e.get::<ClipTree>().copied();
     let Some(mut performer) = e.get_mut::<crate::scripting::performer::Performer>() else {
         return;
     };
     let new = std::mem::replace(&mut *performer, old);
-    let shape_changed = performer.refigure(new);
+    // The rows the animation set's list finds in the files, for the clips the figure made to be the list's.
+    let shape_changed = performer.refigure(new, |set, row| {
+        install
+            .as_ref()
+            .zip(tree.as_ref())
+            .and_then(|(i, t)| crate::scripting::performer::tree_file(&i.0, t, set, row))
+    });
     let stance = performer.in_combat().then_some(performer.fighting).flatten();
     if let Some(to) = stance {
         performer.pause = to.pause;
@@ -4999,11 +5022,25 @@ impl Drawing<'_, '_, '_, '_> {
         // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
         // differ from exploring's.
         let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
-        // The combat animations are the weapon style's tree's first (its ready pause, swings and
-        // casts: anim_combat's rows are in ow.anb, ws.anb, staff.anb and the rest; the creature's own
-        // combat tree, apr_base's CombatModelTree, is the unarmed one).
-        let style_of = |id: i32| built.style.and_then(|style| install.anim_clip_in_tree(style, id));
-        let combat_pause = style_of(1)
+        // The clip of a row in the creature's animation set as its list holds it (`creature::trees`): the first tree of the list
+        // that has the row, else core's lookup (the row's Replacement). The weapons' trees (OW.anb, WS.anb, Staff.anb and
+        // the rest, with anim_combat's rows: the ready pause, swings and casts) come before the creature's own CombatModelTree
+        // (the unarmed one) once the weapons are drawn (`UpdateWeaponTrees` 0x006A56B0), whatever the combat trees.
+        let ctree = ClipTree {
+            appearance,
+            gender: built.gender,
+        };
+        let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
+            crate::scripting::performer::tree_file(install, &ctree, set, id)
+        };
+        let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
+            crate::scripting::performer::tree_clip(install, set, id)
+        };
+        // The stamps of the arrangements the list can be in, for the clips made for each.
+        let stamps: Vec<u64> = built.arrangements.iter().map(|s| s.stamp()).collect();
+        // The first is the built list; the second the combat trees on with the weapons drawn.
+        let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
+        let combat_pause = tree_in(fighting, 1)
             .or_else(|| combat_of(1))
             .filter(|f| Some(f) != clip_of(1).as_ref())
             .and_then(&mut make);
@@ -5020,7 +5057,7 @@ impl Drawing<'_, '_, '_, '_> {
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).
         // sf-creatures: and its death (scripting/death.rs, `die`).
         let mut swing_events = HashMap::default();
-        let mut explore_files: Vec<(i32, String)> = Vec::new();
+        let mut other_files: Vec<(i32, u64, String)> = Vec::new();
         let mut cast_events = HashMap::default();
         for id in crate::scripting::attack::swings(install)
             .iter()
@@ -5033,22 +5070,16 @@ impl Drawing<'_, '_, '_, '_> {
             // An ability's clip is the creature's own: core's lookup falls back to the pause where its trees have
             // none (the rat's and the stone golem's have no cast), and the engine plays nothing then, so no
             // impact comes (the use ends at once, cost paid: seen in Eluvian, a mage in mouse form).
-            let file = crate::scripting::performer::own_clip(
-                id,
-                crate::scripting::performer::clip_file(true, || style_of(id), || clip_of(id)),
-                pause_file_name.as_deref(),
-            );
-            // With the combat trees off the creature's own tree is asked first (`SetCombatTrees` 0x006A7F30): a row both
-            // trees have is another clip then (a dual wielder's die), kept for that order.
-            let file_off = crate::scripting::performer::own_clip(
-                id,
-                crate::scripting::performer::clip_file(false, || style_of(id), || clip_of(id)),
-                pause_file_name.as_deref(),
-            );
-            if file_off != file
-                && let Some(off) = file_off
-            {
-                explore_files.push((id, off));
+            let file = crate::scripting::performer::own_clip(id, file_in(base, id), pause_file_name.as_deref());
+            // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees`
+            // 0x006A56B0: a dual wielder's die), kept for each arrangement it differs in.
+            for set in &built.arrangements[1..] {
+                let other = crate::scripting::performer::own_clip(id, file_in(set, id), pause_file_name.as_deref());
+                if other != file
+                    && let Some(other) = other
+                {
+                    other_files.push((id, set.stamp(), other));
+                }
             }
             if crate::scripting::attack::swings(install).contains(&id)
                 && let Some(file) = &file
@@ -5066,10 +5097,10 @@ impl Drawing<'_, '_, '_, '_> {
             }
         }
         // Its draw and its sheathing (anim_combat 100, 101, and 177, 178 while fighting) in the tree of
-        // its weapon style, with the events that move its weapons (scripting/performer.rs's `move_weapons`).
+        // its weapon set, with the events that move its weapons (scripting/performer.rs's `move_weapons`).
         let mut draw_events = HashMap::default();
         for row in crate::scripting::performer::DRAWS {
-            let Some(file) = built.style.and_then(|style| install.anim_clip_in_tree(style, row)) else {
+            let Some(file) = tree_in(base, row) else {
                 continue;
             };
             if let Some(made) = make(file.clone()) {
@@ -5078,12 +5109,9 @@ impl Drawing<'_, '_, '_, '_> {
                 draw_events.insert(row, crate::scripting::performer::weapon_events(install, &file));
             }
         }
-        // The moving draw and sheathe: the upper body's equip and unequip (108, 109) in the style's overlay tree.
+        // The moving draw and sheathe: the upper body's equip and unequip (108, 109) in the weapon set's overlay tree.
         for row in crate::scripting::performer::UPPER {
-            let Some(file) = built
-                .style
-                .and_then(|style| install.anim_clip_in_tree(&crate::scripting::performer::overlay_tree(style), row))
-            else {
+            let Some(file) = tree_in(base, row) else {
                 continue;
             };
             if let Some(made) = make(file.clone()) {
@@ -5144,12 +5172,12 @@ impl Drawing<'_, '_, '_, '_> {
             }
             Some(at)
         };
-        // The rows the combat trees' order changes, after every row the figure keeps by its place.
-        let mut explore_rows: Vec<(i32, usize)> = Vec::new();
-        for (id, file) in explore_files {
+        // The rows the list's arrangement changes, after every row the figure keeps by its place.
+        let mut other_rows: Vec<(i32, u64, usize)> = Vec::new();
+        for (id, stamp, file) in other_files {
             if let Some(made) = make(file) {
                 chosen.push(made);
-                explore_rows.push((id, chosen.len() - 1));
+                other_rows.push((id, stamp, chosen.len() - 1));
             }
         }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
@@ -5184,7 +5212,16 @@ impl Drawing<'_, '_, '_, '_> {
         let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
         let run_speed = speed_of("Game_RunSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
         let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
-        let mut performer = crate::scripting::performer::Performer::new(nodes[0], clips_by_id);
+        let mut performer = crate::scripting::performer::Performer::new(nodes[0], HashMap::default());
+        performer.clips.set_trees(base.clone());
+        // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that differ come
+        // after, for theirs.
+        let clips_by_id: HashMap<i32, (AnimationNodeIndex, f32)> = clips_by_id;
+        for (&row, &clip) in &clips_by_id {
+            for &stamp in &stamps {
+                performer.clips.insert_for(stamp, row, clip);
+            }
+        }
         performer.appearance_row = built.appearance.unwrap_or(0);
         performer.layers = Some(layers);
         performer.additive = nodes
@@ -5195,17 +5232,19 @@ impl Drawing<'_, '_, '_, '_> {
         performer.events = draw_events;
         performer.swing_events = swing_events;
         performer.cast_events = cast_events;
-        performer.dual_wield = built.style == Some("dw.anb");
-        performer.wield = match built.style {
-            Some("dw.anb") => 2,
-            Some("tw.anb") => 3,
+        performer.dual_wield = built.record == 3;
+        performer.wield = match built.record {
+            3 => 2,
+            2 => 3,
             _ => 1,
         };
-        for (row, at) in explore_rows {
-            performer.clips.insert_order(row, false, (nodes[at], lengths[at]));
+        for (row, stamp, at) in other_rows {
+            performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));
         }
         for (row, at) in stop_ids {
-            performer.clips.insert(row, (nodes[at], lengths[at]));
+            for &stamp in &stamps {
+                performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));
+            }
         }
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
         performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
@@ -5243,11 +5282,7 @@ impl Drawing<'_, '_, '_, '_> {
             AnimationGraphHandle(self.graphs.add(graph)),
             ClipRest(built.rest.clone()),
             EyeBind(built.bind.clone()),
-            ClipTree {
-                appearance,
-                gender: built.gender,
-                style: built.style,
-            },
+            ctree,
             performer,
             Walker {
                 walk_speed,
@@ -6284,9 +6319,10 @@ fn spawn_creature(
         Some(look) => look.equipment.clone(),
         None => template_equipment(install, file),
     };
-    let style = weapon_style(install, appearance, &equipment);
+    let record = weapon_record(install, appearance, &equipment);
+    let arrangements = built_arrangements(install, appearance, gender, &equipment, record);
     if !wielded.is_empty() {
-        info!("{file}: fights in {style:?}");
+        info!("{file}: fights in the weapon set record {record}");
     }
     if !wielded.is_empty() {
         commands.entity(body_node).insert(Weapons(wielded));
@@ -6316,7 +6352,8 @@ fn spawn_creature(
             .filter_map(|name| Some((name.to_string(), assembly.rest.get(*name)?.w_axis.truncate())))
             .collect(),
         rest: assembly.translations.into_iter().collect(),
-        style,
+        record,
+        arrangements,
         look_bones: crate::creature::lookat::BONES
             .iter()
             .filter_map(|n| assembly.bones.get(*n).map(|e| ((*n).to_owned(), *e)))
@@ -6947,7 +6984,6 @@ fn walker_clips(
     rest: &bevy::platform::collections::HashMap<String, Vec3>,
     appearance: Option<i32>,
     gender: i32,
-    style: Option<&'static str>,
 ) -> (AnimationPlayer, AnimationGraphHandle, ClipRest, ClipTree) {
     (
         AnimationPlayer::default(),
@@ -6956,7 +6992,6 @@ fn walker_clips(
         ClipTree {
             appearance: appearance.unwrap_or(1),
             gender,
-            style,
         },
     )
 }
@@ -7176,12 +7211,24 @@ pub fn spawn_character(
         animated = true;
     }
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given
-    // and its death (scripting/death.rs), the weapon style's tree's first (animate_creature's).
+    // and its death (scripting/death.rs), in the trees of its animation set (animate_creature's).
     let mut own_clips: HashMap<i32, (AnimationNodeIndex, f32)> = HashMap::default();
-    let mut explore_clips: Vec<(i32, (AnimationNodeIndex, f32))> = Vec::new();
+    let mut other_clips: Vec<(i32, u64, (AnimationNodeIndex, f32))> = Vec::new();
+    let ctree = ClipTree {
+        appearance: built.appearance.unwrap_or(1),
+        gender: built.gender,
+    };
+    let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
+        crate::scripting::performer::tree_file(&install.0, &ctree, set, id)
+    };
+    let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
+        crate::scripting::performer::tree_clip(&install.0, set, id)
+    };
+    let stamps: Vec<u64> = built.arrangements.iter().map(|s| s.stamp()).collect();
+    let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
     let mut swing_events = HashMap::default();
     let mut cast_events = HashMap::default();
-    if let Some(appearance) = built.appearance {
+    if built.appearance.is_some() {
         for id in crate::scripting::attack::swings(&install.0)
             .iter()
             .copied()
@@ -7191,32 +7238,26 @@ pub fn spawn_character(
             .chain(crate::scripting::performer::OVERLAYS)
         {
             // An ability's clip is the creature's own, not core's fallback to the pause (see animate_creature).
-            let style_of = || built.style.and_then(|style| install.0.anim_clip_in_tree(style, id));
-            let own_of = || install.0.anim_clip(appearance, built.gender, id);
-            let file = crate::scripting::performer::own_clip(
-                id,
-                crate::scripting::performer::clip_file(true, style_of, own_of),
-                pause_file.as_deref(),
-            );
-            // With the combat trees off the creature's own tree is asked first (`SetCombatTrees` 0x006A7F30).
-            let file_off = crate::scripting::performer::own_clip(
-                id,
-                crate::scripting::performer::clip_file(false, style_of, own_of),
-                pause_file.as_deref(),
-            );
-            if file_off != file
-                && let Some(off) = &file_off
-                && let Ok(clip) = crate::creature::anim::read_clip(&install.0, off)
-            {
-                let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
-                crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
-                explore_clips.push((
-                    id,
-                    (
-                        layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
-                        clip.length,
-                    ),
-                ));
+            let file = crate::scripting::performer::own_clip(id, file_in(base, id), pause_file.as_deref());
+            // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees`
+            // 0x006A56B0), kept for each arrangement it differs in.
+            for set in &built.arrangements[1..] {
+                let other = crate::scripting::performer::own_clip(id, file_in(set, id), pause_file.as_deref());
+                if other != file
+                    && let Some(off) = &other
+                    && let Ok(clip) = crate::creature::anim::read_clip(&install.0, off)
+                {
+                    let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+                    crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
+                    other_clips.push((
+                        id,
+                        set.stamp(),
+                        (
+                            layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                            clip.length,
+                        ),
+                    ));
+                }
             }
             if crate::scripting::attack::swings(&install.0).contains(&id)
                 && let Some(file) = &file
@@ -7249,7 +7290,7 @@ pub fn spawn_character(
     // Its draw and its sheathing from the tree of its weapon style, with their events.
     let mut draw_events = HashMap::default();
     for row in crate::scripting::performer::DRAWS {
-        let Some(file) = built.style.and_then(|style| install.0.anim_clip_in_tree(style, row)) else {
+        let Some(file) = tree_in(base, row) else {
             continue;
         };
         if let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) {
@@ -7265,13 +7306,9 @@ pub fn spawn_character(
             draw_events.insert(row, crate::scripting::performer::weapon_events(&install.0, &file));
         }
     }
-    // The upper body's equip and unequip (108, 109) of its style's overlay tree, for a draw on the move.
+    // The upper body's equip and unequip (108, 109) of its weapon set's overlay tree, for a draw on the move.
     for row in crate::scripting::performer::UPPER {
-        let Some(file) = built.style.and_then(|style| {
-            install
-                .0
-                .anim_clip_in_tree(&crate::scripting::performer::overlay_tree(style), row)
-        }) else {
+        let Some(file) = tree_in(base, row) else {
             continue;
         };
         if let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) {
@@ -7310,9 +7347,10 @@ pub fn spawn_character(
     // Its combat stance from its combat trees: their pause and run (anim_base rows 1 and 70).
     let mut combat_node = |id: i32| -> Option<AnimationNodeIndex> {
         let appearance = built.appearance?;
-        let file = built
-            .style
-            .and_then(|style| install.0.anim_clip_in_tree(style, id))
+        // The pause is the weapons' drawn, the combat trees on; the run is the movement controller's own combat tree's.
+        let file = (id == 1)
+            .then(|| tree_in(fighting, id))
+            .flatten()
             .or_else(|| install.0.anim_clip_combat(appearance, built.gender, id))?;
         let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
         let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
@@ -7401,13 +7439,7 @@ pub fn spawn_character(
     };
     if animated {
         commands.entity(walker).insert((
-            walker_clips(
-                graphs.add(graph),
-                &built.rest,
-                built.appearance,
-                built.gender,
-                built.style,
-            ),
+            walker_clips(graphs.add(graph), &built.rest, built.appearance, built.gender),
             EyeBind(built.bind.clone()),
         ));
     }
@@ -7439,20 +7471,26 @@ pub fn spawn_character(
     // exploring's and combat's (scripting/commands.rs's `stance` swaps them).
     let mut shape_changed = false;
     if let Some(pause) = state.pause {
-        let mut performer = crate::scripting::performer::Performer::new(pause, own_clips.into_iter().collect());
+        let mut performer = crate::scripting::performer::Performer::new(pause, HashMap::default());
+        performer.clips.set_trees(base.clone());
+        for (&row, &clip) in &own_clips {
+            for &stamp in &stamps {
+                performer.clips.insert_for(stamp, row, clip);
+            }
+        }
         performer.appearance_row = appearance;
         performer.layers = Some(layers);
         performer.additive = additive;
-        for (row, clip) in explore_clips {
-            performer.clips.insert_order(row, false, clip);
+        for (row, stamp, clip) in other_clips {
+            performer.clips.insert_for(stamp, row, clip);
         }
         performer.events = draw_events;
         performer.swing_events = swing_events;
         performer.cast_events = cast_events;
-        performer.dual_wield = built.style == Some("dw.anb");
-        performer.wield = match built.style {
-            Some("dw.anb") => 2,
-            Some("tw.anb") => 3,
+        performer.dual_wield = built.record == 3;
+        performer.wield = match built.record {
+            3 => 2,
+            2 => 3,
             _ => 1,
         };
         // Each cycle at its rate: the speed it moves at over the speed it was authored at
@@ -7492,7 +7530,9 @@ pub fn spawn_character(
         // A figure drawn again keeps what the creature is doing; only its figure's clips are new.
         match redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, p, _)| p) {
             Some(mut kept) => {
-                shape_changed = kept.refigure(performer);
+                shape_changed = kept.refigure(performer, |set, row| {
+                    crate::scripting::performer::tree_file(&install.0, &ctree, set, row)
+                });
                 // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
                 // clip on it, and the figure stood in its rest pose until the next command's clip.
                 let mut player = AnimationPlayer::default();
@@ -7562,10 +7602,8 @@ mod walker_clips_tests {
     fn the_walked_hero_has_the_clip_tree_its_deathblow_needs() {
         let mut world = World::new();
         let rest = bevy::platform::collections::HashMap::default();
-        let hero = world
-            .spawn(walker_clips(Handle::default(), &rest, Some(15), 2, None))
-            .id();
-        let stand_in = world.spawn(walker_clips(Handle::default(), &rest, None, 1, None)).id();
+        let hero = world.spawn(walker_clips(Handle::default(), &rest, Some(15), 2)).id();
+        let stand_in = world.spawn(walker_clips(Handle::default(), &rest, None, 1)).id();
         let mut q = world.query::<(Entity, &AnimationGraphHandle, &ClipRest, &ClipTree)>();
         let trees: Vec<(Entity, i32, i32)> = q.iter(&world).map(|(e, _, _, t)| (e, t.appearance, t.gender)).collect();
         assert!(trees.contains(&(hero, 15, 2)), "{trees:?}");
