@@ -35,9 +35,8 @@ use paragon_core::cast::{
 };
 use paragon_core::swing::{AIM, AIM_LOOP, FIRE, NO_SPACE, WITHDRAW};
 use paragon_core::{
-    ATTACK, CommandData, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT,
-    SUBACTION_APPROACH_POINT, SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING, SUBACTION_TURN_OBJECT,
-    SUBACTION_TURN_POINT, SUCCESSFUL, USE_ABILITY, World,
+    ATTACK, CommandData, SUBACTION_ANIMATION, SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING, SUCCESSFUL,
+    USE_ABILITY, World,
 };
 use std::time::Duration;
 
@@ -911,13 +910,7 @@ impl Abilities<'_> {
         if !state.approach_begun {
             state.approach_begun = true;
             if state.moves.approach {
-                let kind = if state.melee {
-                    SUBACTION_APPROACH_MELEE
-                } else if state.target == paragon_core::OBJECT_INVALID {
-                    SUBACTION_APPROACH_POINT
-                } else {
-                    SUBACTION_APPROACH_OBJECT
-                };
+                let kind = paragon_core::approach_kind(state.row.range, state.target == paragon_core::OBJECT_INVALID);
                 self.progress_begin(object, kind);
             }
         }
@@ -1048,11 +1041,7 @@ impl Abilities<'_> {
         body.stand();
         if !state.turn_begun && state.moves.turn {
             state.turn_begun = true;
-            let kind = if state.target == paragon_core::OBJECT_INVALID {
-                SUBACTION_TURN_POINT
-            } else {
-                SUBACTION_TURN_OBJECT
-            };
+            let kind = paragon_core::turn_kind(state.target == paragon_core::OBJECT_INVALID);
             self.progress_begin(object, kind);
         }
         // The turn (sub-action 39 for an object target, 40 for a point: `CSSubActionHandler::TurnToward` 0x007A51F0): within a
@@ -1110,6 +1099,12 @@ impl Abilities<'_> {
         }
         if let Some(goal) = goal {
             body.face(goal);
+        }
+        // The builder queued no sub-action 50 for a row with an unreadable conjure column (`AbilityRow::conjure_unread`,
+        // 0x00744576, 0x00744596, 0x007445B6): the approach and the turn were all there was, and the command ends after them.
+        if state.row.conjure_unread {
+            self.end(object, &state, SUCCESSFUL, body);
+            return (None, None);
         }
         let mana = current_of(&self.world.0, object, 8);
         // Sub-action 50's first step begins its progress before the handler runs (`Execute` 0x007A7300), refused or not.

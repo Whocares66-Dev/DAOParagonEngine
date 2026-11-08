@@ -692,6 +692,8 @@ pub struct World {
     pub restored_destroys: HashMap<u32, f64>,
     /// A save's engine events 24 ([`World::restore_location_event`]), in the order read, each with when it is due.
     restored_locations: Vec<LocationEvent>,
+    /// A save's engine events 0x10 ([`World::restore_plain_event`]): when due and to whom, in the order read.
+    restored_stack_uses: Vec<(f64, u32)>,
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
@@ -857,6 +859,7 @@ impl Default for World {
             release_shown: Vec::new(),
             restored_destroys: HashMap::new(),
             restored_locations: Vec::new(),
+            restored_stack_uses: Vec::new(),
             registrations: 0,
             pools: Vec::new(),
             pools_due: false,
@@ -1022,17 +1025,40 @@ impl World {
     /// handler that does anything. 27 reaches the creature's (`CCCreature::EventHandler` 0x006A25C0, `CMP EAX, 0x1b` at
     /// 0x006A25CC, taken at 0x006A25D4), which calls the net layer's slot 0x40 with it (`CNetLayer::RemovePlayer`, which
     /// returns at once with no session; the call at 0x006A25D6) and runs no script, so it changes nothing a single-player
-    /// game holds. Those are put back as nothing. Answers false for an id it does not put back: 16 (an item's stack used,
-    /// `CCItem::EventHandler`), whose handling is unread here [I] (no caller of `AddEvent` or `AddEventDeltaTime` queues it
-    /// either), and any other.
+    /// game holds. 16 (0x10) is the item's: `CCItem::EventHandler` (0x00753B10, `param_1 == 0x10` at its head) uses one of
+    /// its stack up, or destroys it below 2 ([`World::stack_uses_due`]); the creature's handler passes 16 on (0x006A2633 is
+    /// taken) and `CCObject::EventHandler` ends without a case for it, so for any other target it comes to nothing. Those
+    /// are put back as nothing. Answers false for an id it does not put back.
     pub fn restore_plain_event(&mut self, id: i32, target: u32, at: f64) -> bool {
         match id {
             0xB => {
                 self.restore_destroy(target, at);
                 true
             }
+            0x10 => {
+                self.restored_stack_uses.push((at, target));
+                true
+            }
             6 | 7 | 12 | 13 | 0x1B => true,
             _ => false,
+        }
+    }
+
+    /// The engine events 0x10 due by now, in the order they were read (`CCItem::EventHandler` 0x00753B10): an item that is in
+    /// the world loses one of its stack ([`crate::vm::functions::Functions::consume_one`], the stack set through the slot
+    /// 0x1CC, 0x00752BA0), or, below 2, is taken from its holder and destroyed (slot 0x198, 0x00752C90). A target that is not
+    /// there is dropped, as `AIMaster::ProcessEvent` drops an event no object answers (0x0064A9B5), and one that is not an
+    /// item gets the base handler's nothing.
+    pub fn stack_uses_due(&mut self) {
+        let now = self.now;
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.restored_stack_uses)
+            .into_iter()
+            .partition(|(at, _)| *at <= now);
+        self.restored_stack_uses = kept;
+        for (_, target) in due {
+            if self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
+                crate::vm::functions::Functions::new(self).consume_one(target);
+            }
         }
     }
 
@@ -2509,6 +2535,7 @@ impl World {
         crate::effects::projectiles::land_projectiles(self);
         self.destroy_due();
         self.location_events_due();
+        self.stack_uses_due();
         let at = self.queue.iter().position(|(_, q, delayed)| {
             q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind)
         });

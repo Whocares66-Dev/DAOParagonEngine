@@ -1138,7 +1138,7 @@ const LOCATION_EVENT: i32 = 0x18;
 /// with no data, delivered to its target's `EventHandler` (`AIMaster::ProcessEvent` 0x0064A8C0, slot 0xC8):
 /// [`paragon_core::World::restore_plain_event`] says what each comes to (27 the creature's handler takes to the net layer at
 /// 0x006A25D6 and nothing more; the placeable's handler 0x0074D030 and the item's
-/// 0x00753B10 pass 6, 7, 12 and 13 by too; the area's 0x0067F180 and the module's 0x005FF850 run a script only for an
+/// 0x00753B10 pass 6, 7, 12 and 13 by too, the item's using one of its stack up on 16 ([`paragon_core::World::stack_uses_due`]); the area's 0x0067F180 and the module's 0x005FF850 run a script only for an
 /// event with data).
 ///
 /// A script event's record (`SCE1`) comes with id 10 or 24 (0x0079C0C0). Id 10 is the script event, queued again for its

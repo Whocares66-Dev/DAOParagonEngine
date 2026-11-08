@@ -37,6 +37,8 @@ pub const RESULT_SUCCESS: i32 = 1;
 
 /// script.ldf's `COMMAND_FAILED_DISABLED` (−8): the caster may not use abilities of the type.
 pub const DISABLED: i32 = -8;
+/// The conjure's answer where its object is not a creature (`CSSubActionHandler::Conjure` 0x007A66A0 returns -3 at 0x007A66B4).
+pub const NOT_A_CREATURE: i32 = -3;
 
 /// The farthest an ability is used from: a ranges.gda `PrimaryRange` is capped here
 /// (`0x0069F330`).
@@ -74,6 +76,9 @@ pub struct AbilityRow {
     /// 2 Right Cast, 3 Left Cast, 5 Head; 0 the node Prop01), read by the projectile's maker alone.
     pub crust: i32,
     pub flags: i32,
+    /// `ConjureAnim`, `Speed` or `ConjureVFX` could not be read: the builder (0x00743F50) then queues no sub-action 50
+    /// (0x00744576, 0x00744596, 0x007445B6), its approach and turn left to run and the command to end after them.
+    pub conjure_unread: bool,
 }
 
 impl AbilityRow {
@@ -94,6 +99,7 @@ impl AbilityRow {
             conjure_vfx: int("ConjureVFX").unwrap_or(0),
             crust: int("Crust_ID").unwrap_or(0),
             flags: int("Flags").unwrap_or(0),
+            conjure_unread: ["ConjureAnim", "Speed", "ConjureVFX"].iter().any(|c| int(c).is_none()),
         })
     }
 
@@ -196,6 +202,29 @@ pub fn use_moves(world: &World, data: Option<&dyn Data>, caster: u32, target: u3
     }
 }
 
+/// The sub-action `Commands::UseAbilityStart` (0x00743F50) queues to bring the caster to a target it is not: an ability of
+/// `Range` 0 (the test at 0x0074427B) goes to melee reach of an object (4, 0x007442E1 not taken); one of another range to
+/// within its reach of an object (15, 0x00744431 not taken); either at the ground (`ground`: the target -1) to a point (14).
+pub fn approach_kind(range: i32, ground: bool) -> u32 {
+    if ground {
+        crate::commands::SUBACTION_APPROACH_POINT
+    } else if range == 0 {
+        crate::commands::SUBACTION_APPROACH_MELEE
+    } else {
+        crate::commands::SUBACTION_APPROACH_OBJECT
+    }
+}
+
+/// The sub-action that turns the caster to its target: toward the ground point (40) or an object (39), by the target -1
+/// (0x0074449C).
+pub fn turn_kind(ground: bool) -> u32 {
+    if ground {
+        crate::commands::SUBACTION_TURN_POINT
+    } else {
+        crate::commands::SUBACTION_TURN_OBJECT
+    }
+}
+
 /// The target a use-ability command is carried out on (`Commands::UseAbilityStart` 0x00743F50 at 0x007441AC..0x007441D4): its
 /// object 0 while an object of that id exists (`GetObjectById` 0x005D5BE0, 0x007441B0); else, gone or never given,
 /// `OBJECT_INVALID`, a use on the ground at the command's vector 0, which the target test then judges by the ground bit.
@@ -214,7 +243,8 @@ pub fn conjure_disabled(world: &World, data: Option<&dyn Data>, caster: u32, abi
     crate::effects::effects_flags(world, data, caster) & disabled_mask(ability_type) != 0
 }
 
-/// The conjure's first run (`CSSubActionHandler::Conjure` 0x007A66A0, its flag 0 not yet set: 0x007A66F5): Err(−8) where
+/// The conjure's first run (`CSSubActionHandler::Conjure` 0x007A66A0, its flag 0 not yet set: 0x007A66F5): Err(−3) where the
+/// object is not a creature (its slot 0x10 answers none, 0x007A66B4, before anything); Err(−8) where
 /// [`conjure_disabled`] (0x007A66DA, before anything else); with no `ConjureAnim` (the use's int 5, 0x007A6709) done with
 /// nothing started, Ok(false); else the use's held visual effect started where it has one (its int 3, 0x007A671B:
 /// [`crate::effects::start_held_visual_effect`]) and Ok(true): the caster's walk is to be dropped
@@ -228,6 +258,12 @@ pub fn conjure_first_run(
     conjure_anim: i32,
     effect: i32,
 ) -> Result<bool, i32> {
+    if world
+        .get(caster)
+        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+    {
+        return Err(NOT_A_CREATURE);
+    }
     if conjure_disabled(world, data, caster, ability_type) {
         return Err(DISABLED);
     }
@@ -355,14 +391,13 @@ pub fn disabled_mask(ability_type: i32) -> i32 {
 
 /// The item an item ability is used from (the UseAbility step, `0x00743F50`: "object 1, or found by the string 0's tag
 /// through `0x006A6400`", which looks in the user's inventory by ability and tag; DAOLib dev/ABILITIES.md and
-/// script_commands/inventory.md). `given` is the command's object 1 (an item that exists and is the caster's: in its
-/// pack, which a party member shares, or worn); else the first item of the caster's backpack and then its worn ones that
-/// carries `ability` and, where `tag` is not empty, that tag (case-blind, as tags compare).
+/// script_commands/inventory.md). `given` is the command's object 1: the exe fetches it with `GetItemById` alone (0x0074413A,
+/// 0x005D5870), so any item that exists, whoever holds it; else the first item of the caster's backpack and then its worn
+/// ones that carries `ability` and, where `tag` is not empty, that tag (case-blind, as tags compare).
 pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: u32) -> Option<u32> {
     let of = |item: u32| world.get(item).and_then(|o| o.item.as_ref());
-    let mine = |item: u32| of(item).is_some_and(|i| i.owner == world.pack_of(caster) || i.owner == caster);
     if given != OBJECT_INVALID {
-        return mine(given).then_some(given);
+        return of(given).map(|_| given);
     }
     let worn = world.get(caster).into_iter().flat_map(|o| o.equipped.values().copied());
     world.backpack(caster).iter().copied().chain(worn).find(|&item| {
@@ -620,9 +655,6 @@ pub fn use_item(
     let ability = ability.unwrap_or(own);
     if ability <= 0 {
         return Err("the item has no ability".into());
-    }
-    if item_for_use(world, caster, ability, "", item).is_none() {
-        return Err("the item is not in the caster's inventory".into());
     }
     let (row, _) = check_use_why(f, caster, ability, &tag, item).map_err(|(_, why)| why)?;
     let world = &mut *f.world;
@@ -1915,9 +1947,11 @@ mod item_tests {
         assert_eq!(item_for_use(&world, hero, POULTICE, "other", OBJECT_INVALID), None);
         assert_eq!(item_for_use(&world, hero, POULTICE + 1, "", OBJECT_INVALID), None);
         assert_eq!(item_for_use(&world, hero, POULTICE, "", item), Some(item));
-        // Another creature's item is not the caster's.
+        // The exe fetches a given item by its id alone (GetItemById, 0x0074413A): whoever holds it. A search by ability
+        // looks in the caster's own items only.
         let other = world.add(ObjectType::Creature, "other", "other", world.module(), [0.0; 3]);
-        assert_eq!(item_for_use(&world, other, POULTICE, "", item), None);
+        assert_eq!(item_for_use(&world, other, POULTICE, "", item), Some(item));
+        assert_eq!(item_for_use(&world, other, POULTICE, "", hero), None, "not an item");
         assert_eq!(item_for_use(&world, other, POULTICE, "", OBJECT_INVALID), None);
     }
 
@@ -2011,12 +2045,12 @@ mod item_tests {
         assert_eq!(cmd.ints, [POULTICE]);
         assert_eq!(cmd.objects, [hero, item]);
         assert_eq!(cmd.strings, ["gen_im_cns_pot_hlt_01"]);
-        // Not an item; an item of nobody's here; an item with no ability.
+        // Not an item; a creature that has no source of the ability; an item with no ability.
         let why = use_with(&mut world, hero, hero, None, None).unwrap_err();
         assert!(why.contains("not an item"), "{why}");
         let other = world.add(ObjectType::Creature, "other", "other", world.module(), [0.0; 3]);
         let why = use_with(&mut world, other, item, None, None).unwrap_err();
-        assert!(why.contains("not in the caster's inventory"), "{why}");
+        assert!(why.contains("no source"), "{why}");
         world.get_mut(item).unwrap().item.as_mut().unwrap().ability = -1;
         let why = use_with(&mut world, hero, item, None, None).unwrap_err();
         assert!(why.contains("no ability"), "{why}");

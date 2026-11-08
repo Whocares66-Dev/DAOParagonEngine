@@ -684,14 +684,8 @@ impl Functions<'_> {
     /// The item's engine event 0x10 (`CCItem::EventHandler` 0x00753B10): one of its stack used up, or, where the stack is
     /// below 2, the item itself taken from its holder and destroyed (the item's slot 0x198, as `remove_and_destroy`). Setting
     /// the stack (the item's slot 0x1CC, 0x00752BA0) is the store alone: the hook the exe calls after it (CCItem slot 25,
-    /// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. What posts the event is not read.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "what posts the event 0x10 is not read; the host has no caller yet"
-        )
-    )]
+    /// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. Nothing in the exe posts the event; a save's is the only one
+    /// ([`crate::World::stack_uses_due`]).
     pub(crate) fn consume_one(&mut self, item: u32) {
         let Some(stack) = self.item(item).map(|i| i.stack) else {
             return;

@@ -10,11 +10,12 @@ use std::sync::Arc;
 
 use common::world;
 use paragon_core::{
-    Data, EffectData, Functions, ItemData, ItemInstance, ItemTemplate, OBJECT_INVALID, ObjectType, Op, REASON_CASTING,
-    REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, Refusal, Script, Scripts, UseMoves, Value, World,
-    add_conjure_effect, can_use_ability, cast_impact, cast_start, check_use_why, conjure_disabled, conjure_effect_ms,
-    conjure_first_run, conjure_seconds, conjure_speed, has_ability_source, set_follower_state,
-    start_held_visual_effect, target_valid, use_moves, use_target,
+    AbilityRow, Data, EffectData, Functions, ItemData, ItemInstance, ItemTemplate, NOT_A_CREATURE, OBJECT_INVALID,
+    ObjectType, Op, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, Refusal, SUBACTION_APPROACH_MELEE,
+    SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT, Script, Scripts,
+    UseMoves, Value, World, add_conjure_effect, approach_kind, can_use_ability, cast_impact, cast_start, check_use_why,
+    conjure_disabled, conjure_effect_ms, conjure_first_run, conjure_seconds, conjure_speed, has_ability_source,
+    set_follower_state, start_held_visual_effect, target_valid, turn_kind, use_moves, use_target,
 };
 
 /// A spell (type 2, hostile or ground, Range 1, a conjure of anim row 40 and its visual 12), an item ability (type 4), a
@@ -362,6 +363,10 @@ fn use_ability_start_0x00743f50_finds_the_item_before_can_use_ability() {
         Ok(potion)
     );
     assert_eq!(check_use_why(&mut f, c, ITEM, "", potion).map(|(_, i)| i), Ok(potion));
+    // The exe fetches a given item by its id alone (`GetItemById`, 0x0074413A): another's item is found as well.
+    let other = creature(f.world, area);
+    let theirs = item(f.world, other, 1, ITEM, "gen_im_potion", None);
+    assert_eq!(check_use_why(&mut f, c, ITEM, "", theirs).map(|(_, i)| i), Ok(theirs));
     assert!(check_use_why(&mut f, c, ITEM, "other", OBJECT_INVALID).is_err());
     // No row: no use, whatever CanUseAbility would say.
     assert!(check_use_why(&mut f, c, 999, "", OBJECT_INVALID).is_err());
@@ -634,22 +639,91 @@ fn event_handler_0x006a25c0_event_27_changes_nothing_and_the_hero_is_not_destroy
     assert!(w.next_due().is_none());
     assert!(w.get(hero).is_some(), "the hero's destroy is dropped");
     assert!(w.get(c).is_none(), "another's is carried out");
-    assert!(!w.restore_plain_event(16, c, now));
+    assert!(!w.restore_plain_event(17, c, now));
 }
 
-// Branches of the batch's functions that Paragon cannot reach, so no test runs them, each with why:
-// - allocation failures (`operator new` returning null): 0x00744299, 0x007443B1, 0x007444A8, 0x007444DE, 0x0074452B,
-//   0x007446F8 (0x00743F50); 0x007A757B, 0x007A765C, 0x007A76C9 (0x007A7440);
-// - the global rules object null (0x0071C329 in 0x0071C310, 0x007A7507 in 0x007A7440) or the stats' owner null
-//   (0x0071C32E): the exe makes both before any creature;
-// - a null argument pointer where Paragon passes a value: the reason pointer (0x0071C3D8, 0x0071C458, 0x0071C486 of
-//   0x0071C310; 0x0071CF28, 0x0071CF67, 0x0071CFCB, 0x0071D0D7, 0x0071D166 of 0x0071CE90), the tag (0x0071CF01), the
-//   creature (0x0062AA8D), the command and the object (0x00743FA4, 0x00743FAC), the event's data (0x006A26B3);
-// - the creature's Equipment null (0x0071C385), which `InitMembers` always makes;
-// - the property array's own checks (0x0071D017, 0x0071D024, 0x0071D030, 0x0071D071, 0x0071D07E, 0x0071D088): Paragon's
-//   properties answer 0 for one not there, as those branches do;
-// - the shield and dual reason writes guarded by the pointer (0x0071C43A, 0x0071C41B are run above);
-// - the host's sub-action choice in 0x00743F50, which builds Bevy state and no core value: the approach's kind
-//   (0x0074427B, 0x007442E1, 0x00744431), the turn's (0x0074449C), the string "ground" (0x00744218), the attack target
-//   (0x007441FC, `ability_target_written`), and the conjure reads that end the build (0x00744576, 0x00744596, 0x007445B6);
-// - the conjure's later runs (0x007A66F5, 0x007A673B) and the creature tests (0x007A66B4, 0x007A747A), the host's.
+/// The approach the builder queues (`Commands::UseAbilityStart` 0x00743F50): Range != 0 (0x0074427B) goes within reach of an
+/// object (15, 0x00744431 not taken), Range 0 to its melee ring (4, 0x007442E1 not taken), and either at the ground (the
+/// target -1, 0x007442E1 and 0x00744431 taken) to a point (14); the turn after it faces the ground point (40) or the object
+/// (39) by the same test (0x0074449C).
+#[test]
+fn use_ability_start_0x00743f50_the_approach_and_the_turn_follow_the_range_and_the_ground() {
+    assert_eq!(approach_kind(0, false), SUBACTION_APPROACH_MELEE);
+    assert_eq!(approach_kind(2, false), SUBACTION_APPROACH_OBJECT);
+    assert_eq!(approach_kind(0, true), SUBACTION_APPROACH_POINT);
+    assert_eq!(approach_kind(2, true), SUBACTION_APPROACH_POINT);
+    assert_eq!(turn_kind(false), SUBACTION_TURN_OBJECT);
+    assert_eq!(turn_kind(true), SUBACTION_TURN_POINT);
+}
+
+/// A row whose ConjureAnim, Speed or ConjureVFX cannot be read (0x00744576, 0x00744596, 0x007445B6) queues no sub-action 50
+/// in the builder: [`AbilityRow::conjure_unread`] says so, and the row of a fully read ability does not.
+#[test]
+fn use_ability_start_0x00743f50_a_row_with_an_unreadable_conjure_column_has_no_use() {
+    struct Columns(Vec<&'static str>);
+    impl Data for Columns {
+        fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+            (self.0.contains(&column) || ["AbilityType", "TargetType", "Range"].contains(&column)).then_some(0)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let all = ["ConjureAnim", "Speed", "ConjureVFX"];
+    assert!(!AbilityRow::read(&Columns(all.to_vec()), 1).unwrap().conjure_unread);
+    for missing in 0..3 {
+        let some = all
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != missing)
+            .map(|(_, c)| *c)
+            .collect();
+        assert!(
+            AbilityRow::read(&Columns(some), 1).unwrap().conjure_unread,
+            "column {missing}"
+        );
+    }
+}
+
+/// The conjure's object that is not a creature fails -3 before anything (`CSSubActionHandler::Conjure` 0x007A66A0 at
+/// 0x007A66B4, slot 0x10 answering none): a placeable or a gone object, not a disabled caster's -8.
+#[test]
+fn conjure_0x007a66a0_a_conjure_of_no_creature_fails_minus_3() {
+    let (mut w, area) = world();
+    let placeable = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    assert_eq!(
+        conjure_first_run(&mut w, Some(&Rows), placeable, 2, 40, 0),
+        Err(NOT_A_CREATURE)
+    );
+    let c = creature(&mut w, area);
+    w.destroy(c);
+    assert_eq!(conjure_first_run(&mut w, Some(&Rows), c, 2, 40, 0), Err(NOT_A_CREATURE));
+}
+
+/// A save's engine event 16 (`CCItem::EventHandler` 0x00753B10, `param_1 == 0x10`): one of the item's stack used up, and
+/// the last one destroys the item (slots 0x1CC and 0x198); the creature's handler passes 16 on (0x006A2633 taken, 0x006A25C0)
+/// and the base handler does nothing with it, so a creature is untouched. Not before it is due.
+#[test]
+fn event_handler_0x006a25c0_event_16_uses_up_an_items_stack_and_changes_a_creature_not_at_all() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area);
+    let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
+    w.get_mut(potion).unwrap().item.as_mut().unwrap().stack = 2;
+    let now = w.now;
+    assert!(w.restore_plain_event(16, potion, now + 1.0));
+    assert!(w.restore_plain_event(16, potion, now + 2.0));
+    assert!(w.restore_plain_event(16, c, now + 1.0));
+    assert!(w.next_due().is_none());
+    assert_eq!(w.get(potion).unwrap().item.as_ref().unwrap().stack, 2, "not due yet");
+    w.now += 1.0;
+    assert!(w.next_due().is_none());
+    assert_eq!(w.get(potion).unwrap().item.as_ref().unwrap().stack, 1);
+    assert!(w.get(c).is_some());
+    w.now += 1.0;
+    assert!(w.next_due().is_none());
+    assert!(w.get(potion).is_none(), "the last one destroys the item");
+    assert!(w.get(c).is_some());
+}

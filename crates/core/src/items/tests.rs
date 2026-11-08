@@ -1241,6 +1241,7 @@ fn the_ammunition_slot_is_the_engines_and_gives_the_projectile() {
         conjure_vfx: 0,
         crust: 0,
         flags,
+        conjure_unread: false,
     };
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
