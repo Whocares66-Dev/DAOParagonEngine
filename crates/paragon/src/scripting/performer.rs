@@ -1602,7 +1602,7 @@ pub(super) fn lod_bands(
     cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
     figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
     mut timing: Local<(
-        paragon_core::performing::BandCountdown,
+        paragon_core::performing::LodManager,
         paragon_core::performing::ChunkOrigin,
     )>,
     mut sizes: Local<HashMap<(i32, i32), f32>>,
@@ -1611,68 +1611,28 @@ pub(super) fn lod_bands(
     mut line_seen: Local<Option<(String, u32)>>,
     movies: Option<Res<crate::ui::video::Movies>>,
 ) {
+    use paragon_core::performing::{Candidate, ChunkOrigin, PassContext};
     // `GameMode::Update` (0x00694640, 0x0069465D) runs `LodManager::Update` only when the mode's slot 0x44 says so; its
     // timer takes no time while it does not (it advances inside the update).
     let movie_playing = movies.as_ref().is_some_and(|m| m.playing());
     let mode = world.0.interface.game_mode;
-    // The pass's point is the ChunkManager's +0x550 as the previous frame's module update left it (`ChunkOrigin`): this
-    // frame's camera has set the focus already (slot 0x58), the copy comes after the pass (CCModule::Update, last). The
-    // copy is made whatever the pass does; in a mode that runs no explore controller (a conversation, a cutscene) the
-    // controller's focus is unchanged and so is the origin. Before any copy the focus itself stands in.
     let focus = game_camera.as_ref().and_then(|c| c.eye_and_focus()).map(|(_, f)| f);
-    let (countdown, chunk_origin) = &mut *timing;
+    let (manager, chunk_origin) = &mut *timing;
+    // The pass's point is the ChunkManager's +0x550 as the previous frame's module update left it (`ChunkOrigin`): this
+    // frame's camera has set the focus already (slot 0x58), the copy comes after the pass (CCModule::Update, last, below).
+    // Before any copy the focus itself stands in.
     let origin = chunk_origin.point().map(Vec3::from_array).or(focus);
-    if matches!(mode, GameMode::Explore | GameMode::Combat)
-        && let Some(f) = focus
-    {
-        chunk_origin.copy_focus(f.to_array());
-    }
-    if !world.0.should_update_lod(movie_playing) {
-        return;
-    }
-    // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
-    if std::mem::take(&mut world.0.band_pass_due) {
-        countdown.ask();
-    }
-    let mut due = countdown.update(time.delta_secs());
-    // A cut's start runs the pass at once from its own LOD origin, as it binds (0x007D3A10 at 0x007E3EE4, then
-    // LodManager::Update with 1000 s), so its first frame isn't drawn at the bands the explore camera left.
-    let cut_now = cut.as_ref().and_then(|c| c.playing.as_ref()).map(|p| p.name.as_str());
-    let began = cut_now.is_some() && cut_now != cut_seen.as_deref();
-    if cut_now != cut_seen.as_deref() {
-        *cut_seen = cut_now.map(str::to_owned);
-    }
-    // A no-cut line's origin is the dialogue camera, placed for that line (`LodOrigin`); the line's first pass runs to its end
-    // at once (ShowLine 0x0068E250), once the camera is placed for it.
-    let line_origin = lod_origin
-        .as_ref()
-        .and_then(|o| o.0.as_ref())
-        .filter(|_| world.0.interface.game_mode == GameMode::Dialog && cut_now.is_none());
-    let line_began =
-        line_origin.is_some_and(|(file, line, _)| line_seen.as_ref().is_none_or(|s| s.0 != *file || s.1 != *line));
-    if let Some((file, line, _)) = line_origin {
-        if line_began {
-            *line_seen = Some((file.clone(), *line));
-        }
-    } else {
-        *line_seen = None;
-    }
-    // The cut's start and a line's show call `LodManager::Update` themselves with a thousand seconds.
-    if began || line_began {
-        due |= countdown.update(1000.0);
-    }
-    if !due {
-        return;
-    }
-    let Ok(camera) = cameras.single() else { return };
-    let cutscene = world.0.interface.game_mode == GameMode::Cutscene;
-    let eye = match (cut.as_ref().and_then(|c| c.playing.as_ref()), origin) {
-        (Some(playing), _) => playing.lod_position(),
-        (None, _) if line_origin.is_some() => line_origin.map_or(Vec3::ZERO, |(.., at)| *at),
-        (None, Some(origin)) if !cutscene => origin,
-        _ => crate::audio::mixer::to_game(camera.translation),
+    let (dt, game_dt) = (real.delta_secs(), time.delta_secs());
+    let cutscene = mode == GameMode::Cutscene;
+    let cx = PassContext {
+        explore: mode == GameMode::Explore,
+        cutscene,
+        dt,
+        game_dt,
     };
-    let explore = world.0.interface.game_mode == GameMode::Explore;
+    // The tick count `ClassifyDistancesTimed` reads (`GetTickCount` 0x00618F89): real milliseconds.
+    let began_at = std::time::Instant::now();
+    let mut clock = || began_at.elapsed().as_millis() as u64;
     let area = world.0.get(paragon_core::controlled(&world.0)).map(|c| c.area);
     // Each drawn creature's look and its model's place: where it is drawn, which a cut moves while the object's own
     // position stays where the cut found it (#345: Gorim, his object 10 m off at the conversation's start, drew his level
@@ -1682,57 +1642,124 @@ pub(super) fn lod_bands(
         .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
         .collect();
     let party = paragon_core::party_members(&world.0);
-    // The objects `IsObjectInDialogOrCutscene` (0x005D5600) answers for, which the pass leaves as they are: in dialogue mode
-    // a conversation's participants, held in `frozen`, while one is open, else the player's bound objects; in a cutscene the
-    // player's bound objects (`GameModeDialog::IsParticipant` 0x0068CC30, `GameModeCutscene::HasActor`).
-    let cut_bound = || {
-        cut.as_ref()
-            .and_then(|c| c.playing.as_ref())
-            .map(|p| p.bound_objects())
-            .unwrap_or_default()
-    };
-    world.0.scene_bound = match world.0.interface.game_mode {
-        GameMode::Dialog if dialogue.as_ref().is_some_and(|d| d.is_playing()) => world.0.frozen.clone(),
-        GameMode::Dialog | GameMode::Cutscene => cut_bound().into_iter().collect(),
-        _ => Default::default(),
-    };
-    let (dt, game_dt) = (real.delta_secs(), time.delta_secs());
-    for id in world.0.ids() {
-        let Some(o) = world.0.get(id).filter(|o| {
-            matches!(
-                o.kind,
-                paragon_core::ObjectType::Creature | paragon_core::ObjectType::Placeable
-            )
-        }) else {
-            continue;
-        };
-        let creature = o.kind == paragon_core::ObjectType::Creature;
-        // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an
-        // inactive object (`CCObject::SetActive` takes it out).
-        if !creature && !shown.contains_key(&id) {
-            continue;
-        }
-        let distance = match shown.get(&id) {
-            Some((look, model)) if Some(o.area) == area => {
-                let size = creature.then(|| {
-                    (*look).map_or(0.0, |(appearance, gender)| {
-                        *sizes
-                            .entry((appearance, gender))
-                            .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender))
-                    })
-                });
-                paragon_core::performing::band_distance(eye.to_array(), model.to_array(), size)
+    // `RebuildBands` over the list of scene-controlled objects (0x00618DC0): each creature's and placeable's `BandDistance`
+    // from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240: 0 for the party, the constructor's 2 else; the
+    // 1 a removed member or an appearance change leaves is not tracked, INFERRED, and it only orders the queues).
+    let mut gather = |w: &paragon_core::World, eye: Vec3| -> Option<Vec<Candidate>> {
+        let mut list = Vec::new();
+        for id in w.ids() {
+            let Some(o) = w.get(id).filter(|o| {
+                matches!(
+                    o.kind,
+                    paragon_core::ObjectType::Creature | paragon_core::ObjectType::Placeable
+                )
+            }) else {
+                continue;
+            };
+            let creature = o.kind == paragon_core::ObjectType::Creature;
+            // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an
+            // inactive object (`CCObject::SetActive` takes it out).
+            if !creature && !shown.contains_key(&id) {
+                continue;
             }
-            _ => 1000.0,
+            let distance = match shown.get(&id) {
+                Some((look, model)) if Some(o.area) == area => {
+                    let size = creature.then(|| {
+                        (*look).map_or(0.0, |(appearance, gender)| {
+                            *sizes
+                                .entry((appearance, gender))
+                                .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender))
+                        })
+                    });
+                    paragon_core::performing::band_distance(eye.to_array(), model.to_array(), size)
+                }
+                _ => 1000.0,
+            };
+            let door = !creature
+                && *doors
+                    .entry(o.appearance)
+                    .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
+            list.push(Candidate {
+                id,
+                distance: paragon_core::performing::adjusted_distance(w, id, distance, door),
+                class: if party.contains(&id) { 0 } else { 2 },
+            });
+        }
+        Some(list)
+    };
+    'frame: {
+        if !world.0.should_update_lod(movie_playing) {
+            break 'frame;
+        }
+        // The objects `IsObjectInDialogOrCutscene` (0x005D5600) answers for, which the pass leaves as they are: in dialogue
+        // mode a conversation's participants, held in `frozen`, while one is open, else the player's bound objects; in a
+        // cutscene the player's bound objects (`GameModeDialog::IsParticipant` 0x0068CC30, `GameModeCutscene::HasActor`).
+        let cut_bound = || {
+            cut.as_ref()
+                .and_then(|c| c.playing.as_ref())
+                .map(|p| p.bound_objects())
+                .unwrap_or_default()
         };
-        let door = !creature
-            && *doors
-                .entry(o.appearance)
-                .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
-        // The same put (LodManager::PutInBand 0x006184E0) shows the object or hides it by the band's distance, unless it is
-        // bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one fades out of the scene and
-        // raises no animation event (`paragon_core::set_visible`).
-        paragon_core::performing::put_in_band(&mut world.0, id, distance, &party, door, explore, cutscene, dt, game_dt);
+        world.0.scene_bound = match mode {
+            GameMode::Dialog if dialogue.as_ref().is_some_and(|d| d.is_playing()) => world.0.frozen.clone(),
+            GameMode::Dialog | GameMode::Cutscene => cut_bound().into_iter().collect(),
+            _ => Default::default(),
+        };
+        // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
+        if std::mem::take(&mut world.0.band_pass_due) {
+            manager.ask();
+        }
+        // A cut's start runs the pass at once from its own LOD origin, as it binds (0x007D3A10 at 0x007E3EE4, then
+        // LodManager::Update with 1000 s), so its first frame isn't drawn at the bands the explore camera left.
+        let cut_now = cut.as_ref().and_then(|c| c.playing.as_ref()).map(|p| p.name.as_str());
+        let began = cut_now.is_some() && cut_now != cut_seen.as_deref();
+        if cut_now != cut_seen.as_deref() {
+            *cut_seen = cut_now.map(str::to_owned);
+        }
+        // A no-cut line's origin is the dialogue camera, placed for that line (`LodOrigin`); the line's first pass runs to
+        // its end at once (ShowLine 0x0068E250), once the camera is placed for it.
+        let line_origin = lod_origin
+            .as_ref()
+            .and_then(|o| o.0.as_ref())
+            .filter(|_| mode == GameMode::Dialog && cut_now.is_none());
+        let line_began =
+            line_origin.is_some_and(|(file, line, _)| line_seen.as_ref().is_none_or(|s| s.0 != *file || s.1 != *line));
+        if let Some((file, line, _)) = line_origin {
+            if line_began {
+                *line_seen = Some((file.clone(), *line));
+            }
+        } else {
+            *line_seen = None;
+        }
+        let Ok(camera) = cameras.single() else { break 'frame };
+        let eye = match (cut.as_ref().and_then(|c| c.playing.as_ref()), origin) {
+            (Some(playing), _) => playing.lod_position(),
+            (None, _) if line_origin.is_some() => line_origin.map_or(Vec3::ZERO, |(.., at)| *at),
+            (None, Some(origin)) if !cutscene => origin,
+            _ => crate::audio::mixer::to_game(camera.translation),
+        };
+        // The frame's own call, then the cut's and the line's with a thousand seconds (always due).
+        manager.update(&mut world.0, game_dt, cx, |w| gather(w, eye), 0, &mut clock);
+        if began || line_began {
+            manager.update(&mut world.0, 1000.0, cx, |w| gather(w, eye), 0, &mut clock);
+        }
+    }
+    // `CCModule::Update` (0x006946D0), last: `ChunkManager::Update` 0x005CA1B0 copies the focus the camera set into the
+    // origin, in explore and combat (a conversation's camera and a cut's LOD position are written by their own, and the
+    // controller's focus is unchanged then), whatever the gate above said. A jump of the viewer in explore forces one pass
+    // from the new point, its classification under a 1 ms budget (see `ChunkOrigin::copy_focus`).
+    if matches!(mode, GameMode::Explore | GameMode::Combat)
+        && let Some(f) = focus
+        && chunk_origin.copy_focus(f.to_array(), mode == GameMode::Explore)
+    {
+        manager.update(
+            &mut world.0,
+            1000.0,
+            cx,
+            |w| gather(w, f),
+            ChunkOrigin::JUMP_BUDGET_MS,
+            &mut clock,
+        );
     }
 }
 

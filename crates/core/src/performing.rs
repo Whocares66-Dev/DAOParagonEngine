@@ -471,7 +471,7 @@ pub fn size_factor(size: f32) -> f32 {
 /// below 0, then reloaded from `_s_reclassifyIntervalSeconds` 0x00B03C10, a third of a second, [`crate::BAND_PERIOD`]).
 /// Not due, the exe only classifies distances in its time slice. The timer is asked for at once by writing -1
 /// ([`BandCountdown::ask`]: `CCObject::SetActive(1)` 0x00698DD5, `CCParty::Add` 0x00637786, `AddNonPartyFollower` 0x00634378,
-/// `GameMode::Enter` 0x00694B99). Its starting value was not read; it begins at 0, due on the first call that takes time.
+/// `GameMode::Enter` 0x00694B99; each a float store of -1.0, the double at 0x00AE2E00). It starts at 0.0 (the constructor 0x00618CC0, `FSTP [+0x24]` at 0x00618D18), due on the first call that takes time.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BandCountdown(f32);
 
@@ -499,14 +499,32 @@ impl BandCountdown {
 /// the previous frame's copy left: call [`ChunkOrigin::point`] for the pass, then [`ChunkOrigin::copy_focus`] with this
 /// frame's focus. A conversation's camera and a cutscene's LOD position are written to the same place by their own writers
 /// (0x0068D4B0, 0x007D3A10) and the host keeps them apart.
+/// `_s_viewerJumpDistanceSquared` (0x00AFFDF0), the double compared at 0x005CA329.
+const JUMP_DISTANCE_SQUARED: f64 = 900.0;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ChunkOrigin(Option<[f32; 3]>);
 
 impl ChunkOrigin {
-    /// The module update's copy of the controller's focus.
-    pub fn copy_focus(&mut self, focus: [f32; 3]) {
-        self.0 = Some(focus);
+    /// The module update's copy of the controller's focus. Returns whether the viewer jumped: in explore (`explore`, game mode
+    /// 0, 0x005D5E70), the new point more than 30 m (900 squared, the double at 0x00AFFDF0, 3-D `DistanceSquared` 0x0045B080)
+    /// from the old one, which sets the ChunkManager's jump state (0x005CA339..0x005CA351). The state pauses the game
+    /// (`SetPaused(1)`), forces one `LodManager::Update` of 1000 s with a 1 ms classify budget (`_DAT_00C33C80` = 1) and ends,
+    /// budget back to 0 and the pause let go, once no room is pending to load and the LodManager's pending byte (+0x15c) is 0
+    /// (0x005CA4C1..0x005CA51B). Paragon loads an area's rooms whole and the pending byte is never set here
+    /// ([`LodManager::update`]), so the state ends in the same call that began it: the pause lasts no frame and the one
+    /// thing left is the forced pass ([`LodManager::update`] with [`ChunkOrigin::JUMP_BUDGET_MS`]). A first copy has no old point to jump from.
+    pub fn copy_focus(&mut self, focus: [f32; 3], explore: bool) -> bool {
+        let old = self.0.replace(focus);
+        explore
+            && old.is_some_and(|o| {
+                let d: f32 = (0..3).map(|i| (o[i] - focus[i]).powi(2)).sum();
+                f64::from(d) > JUMP_DISTANCE_SQUARED
+            })
     }
+
+    /// The classify budget the jump's forced pass runs under (`_DAT_00C33C80` := 1, 0x005CA347), in milliseconds; 0 outside it.
+    pub const JUMP_BUDGET_MS: u32 = 1;
 
     /// What the next pass measures from; `None` before any copy.
     pub fn point(&self) -> Option<[f32; 3]> {
@@ -524,49 +542,163 @@ pub fn band_distance(eye: [f32; 3], model: [f32; 3], size: Option<f32>) -> f32 {
     }
 }
 
-/// One object of the LodManager's band pass (0x006184E0, `LodManager::PutInBand`), given its distance from the pass's point
-/// (1000 where it is in another area or has no model):
-/// - a placeable's is halved for a door (`door`, 0x00617240); only the pass shows or hides it;
-/// - a creature's is x1.2 when dead and not the party's (not in the pool, not the hero), and its band is stored
-///   (`crate::party::band_of`: in explore (game mode 0) a party member within band 2's outer edge, 29.5, is band 0 whatever its
-///   distance, 0x00618A90);
-/// - then the same put shows the object or hides it by the band's distance, unless it is bound to the dialogue or cutscene
-///   running (`IsObjectInDialogOrCutscene`): a hidden one fades out of the scene and raises no animation event
-///   ([`crate::party::set_visible`]).
-#[allow(clippy::too_many_arguments)]
-pub fn put_in_band(
-    world: &mut World,
-    id: u32,
-    mut distance: f32,
-    party: &[u32],
-    door: bool,
-    explore: bool,
-    cutscene: bool,
-    dt: f32,
-    game_dt: f32,
-) {
+/// An object's `BandDistance` as `LodManager::BandDistance` 0x006170F0 ends it, from the 3-D distance and size factor
+/// ([`band_distance`]): a door's is halved (0x00617240), a dead creature that is not the party's x1.2 (not in the pool, not
+/// the hero).
+pub fn adjusted_distance(world: &World, id: u32, distance: f32, door: bool) -> f32 {
     let creature = world
         .get(id)
         .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
     if !creature {
-        // A door's distance is halved (`LodManager::BandDistance` 0x006170F0 at 0x00617240).
-        if door {
-            distance *= 0.5;
-        }
+        return if door { distance * 0.5 } else { distance };
+    }
+    if world.creature_dead(id) && !crate::party::pool(world).contains(&id) && id != world.hero() {
+        distance * 1.2
     } else {
-        if world.creature_dead(id) && !crate::party::pool(world).contains(&id) && id != world.hero() {
-            distance *= 1.2;
-        }
-        let band = if explore && party.contains(&id) && distance <= 29.5 {
-            0
-        } else {
-            crate::party::band_of(distance, crate::party::band(world, id), cutscene)
-        };
+        distance
+    }
+}
+
+/// `LodManager::PutInBand` 0x006184E0 for one object, given its `BandDistance` and the band chosen: a creature has the band
+/// stored ([`crate::party::set_band`]); then the same put shows the object or hides it by the distance, unless it is bound to
+/// the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one fades out of the scene and raises no
+/// animation event ([`crate::party::set_visible`]). `dt` is the frame's real seconds, `game_dt` its game seconds.
+pub fn put_in_band(world: &mut World, id: u32, distance: f32, band: i32, dt: f32, game_dt: f32) {
+    if world
+        .get(id)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+    {
         crate::party::set_band(world, id, Some(band));
     }
     if world.get(id).is_some_and(|o| o.active) && !world.object_in_dialog_or_cutscene(id) {
         let shown = crate::party::shown_at(world, id, distance);
         crate::party::set_visible(world, id, shown, dt, game_dt);
+    }
+}
+
+/// What a band pass needs of the frame.
+#[derive(Clone, Copy, Debug)]
+pub struct PassContext {
+    /// Game mode 0 (`GetGameMode` == 0, `UpdateObjectBand` 0x00618A90).
+    pub explore: bool,
+    /// The cutscene's band edges (0x00616FF0).
+    pub cutscene: bool,
+    /// The frame's real seconds and game seconds, for the fades `PutInBand` starts.
+    pub dt: f32,
+    pub game_dt: f32,
+}
+
+/// One object of the band pass as `RebuildBands` 0x00618DC0 meets it: its `BandDistance` ([`adjusted_distance`]) and its LOD
+/// class (`CCObject` +0x240: 0 a party member, 2 as constructed, 1 once removed from the party or given an appearance:
+/// `CCObject::CCObject` 0x00699AB2, `CCParty::Add` 0x00637760, `CCParty::Remove` 0x0063791A,
+/// `CCCreature::SetAppearance` 0x006C1551).
+#[derive(Clone, Copy, Debug)]
+pub struct Candidate {
+    pub id: u32,
+    pub distance: f32,
+    pub class: usize,
+}
+
+/// The LodManager (`g_lodManager` 0x00C33B20) as the band pass uses it: the countdown, and the three queues (`+0x2C`, 16 bytes
+/// apart, one per LOD class) of (object, distance) that `UpdateObjectBand` fills and `ClassifyDistancesTimed` empties.
+/// The enable byte at +0x28 gates the rebuild; the constructor sets it (0x00618D1F) and nothing else in the exe writes it
+/// (no reference to 0x00C33B48, none in the class's code), so it is always on and is not modelled. The cost cap
+/// (`LodBand::EvictOverBudget` 0x00618370) and the bands' own per-object tallies (`RebuildBands`' first loop) are not
+/// modelled.
+#[derive(Debug, Clone, Default)]
+pub struct LodManager {
+    countdown: BandCountdown,
+    queues: [Vec<(u32, f32)>; 3],
+}
+
+impl LodManager {
+    /// The timer written -1: the next update's pass is due ([`BandCountdown::ask`]).
+    pub fn ask(&mut self) {
+        self.countdown.ask();
+    }
+
+    /// `LodManager::Update` 0x00619060 with `dt` seconds. When the countdown is due it reloads, and if `candidates` (the host's
+    /// `UpdateOrigin` 0x006170B0 and `BandDistance` over the list of scene-controlled objects; `None` when the controlled
+    /// creature has no area layout) gives them, rebuilds the queues from them; then `ClassifyDistancesTimed` runs either way.
+    /// `budget_ms` is its time cap (+0x160, 0 for none) read against `clock`, real milliseconds (`GetTickCount`). Returns
+    /// whether the pass was due. What the exe's not-due path adds (a 10 ms slice over each object's slot 0x14c, the
+    /// model's LOD loading, and the pending byte +0x15c it sets while a model's LOD slot is loading) is the model loader's
+    /// pump and has no counterpart here: Paragon's figures have every level built, so the byte stays 0.
+    pub fn update(
+        &mut self,
+        world: &mut World,
+        dt: f32,
+        cx: PassContext,
+        candidates: impl FnOnce(&World) -> Option<Vec<Candidate>>,
+        budget_ms: u32,
+        clock: &mut dyn FnMut() -> u64,
+    ) -> bool {
+        let due = self.countdown.update(dt);
+        if due && let Some(list) = candidates(world) {
+            self.rebuild(world, &list, cx);
+        }
+        self.classify(world, cx, budget_ms, clock);
+        due
+    }
+
+    /// `RebuildBands` 0x00618DC0 after its per-band tally: the queues cleared, each object through `UpdateObjectBand`
+    /// 0x00618A90, and each queue sorted by distance ascending (`LodLess`: `a.second < b.second`; ties keep the list's order
+    /// here, which the exe's introsort leaves unspecified).
+    fn rebuild(&mut self, world: &mut World, list: &[Candidate], cx: PassContext) {
+        for q in &mut self.queues {
+            q.clear();
+        }
+        let (_, mid) = crate::party::band_edges(cx.cutscene);
+        for c in list {
+            if world.get(c.id).is_none() {
+                continue;
+            }
+            if c.distance > mid + crate::party::BAND_HYSTERESIS {
+                put_in_band(world, c.id, c.distance, 3, cx.dt, cx.game_dt);
+            } else if c.class == 0 && cx.explore {
+                put_in_band(world, c.id, c.distance, 0, cx.dt, cx.game_dt);
+            } else {
+                self.queues[c.class.min(2)].push((c.id, c.distance));
+            }
+        }
+        for q in &mut self.queues {
+            q.sort_by(|a, b| a.1.total_cmp(&b.1));
+        }
+    }
+
+    /// `ClassifyDistancesTimed` 0x00618F80: each queue in turn, each entry through `BandOfDistance` 0x00618B60 (the band by its
+    /// distance and the model's band, then `PutInBand`), the processed ones removed; with a budget the tick count is read
+    /// after each entry and the work stops, there and in the queues after it, once more than `budget_ms` have passed since
+    /// the call began. What is left waits for the next update.
+    pub fn classify(&mut self, world: &mut World, cx: PassContext, budget_ms: u32, clock: &mut dyn FnMut() -> u64) {
+        let start = clock();
+        let mut stopped = false;
+        for q in 0..3 {
+            if stopped {
+                return;
+            }
+            let mut done = 0;
+            for i in 0..self.queues[q].len() {
+                if stopped {
+                    break;
+                }
+                let (id, distance) = self.queues[q][i];
+                if world.get(id).is_some() {
+                    let band = crate::party::band_of(distance, crate::party::band(world, id), cx.cutscene);
+                    put_in_band(world, id, distance, band, cx.dt, cx.game_dt);
+                }
+                done += 1;
+                if budget_ms != 0 {
+                    stopped = clock().saturating_sub(start) > u64::from(budget_ms);
+                }
+            }
+            self.queues[q].drain(..done);
+        }
+    }
+
+    /// The entries still waiting, by class.
+    pub fn waiting(&self) -> [usize; 3] {
+        [self.queues[0].len(), self.queues[1].len(), self.queues[2].len()]
     }
 }
 

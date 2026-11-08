@@ -1101,9 +1101,10 @@ pub(crate) fn drag_box(
     // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450, to 0x007124D9).
     let held = inputs.down(crate::input::NumberedInput::DragSelect)
         || inputs.down(crate::input::NumberedInput::InclusiveDragSelect);
-    // The targeting contexts bind no drag (0x00710120 chooses them while an ability is aimed). The start is taken at the
-    // press: the exe takes it on the first frame the input is down with no start, which a press the interface took (#253,
-    // reset below) must not repeat while the button stays down.
+    // The targeting contexts bind no drag (0x00710120 chooses them while an ability is aimed). DELIBERATE DEVIATION from the
+    // exe: it takes the start on the first frame the input is down with no start; here the start is taken at the press
+    // edge (`just_pressed`), because a press the interface took (#253, reset below) must not start a drag on the next frame
+    // while the button stays down.
     if held && mouse.just_pressed(buttons.select) && !gui.0 && !aiming.aiming() {
         *drag = DragBox {
             from: cursor,

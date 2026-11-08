@@ -530,12 +530,12 @@ pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
 
 /// The band's thresholds for a game mode (slot 26 of each GameMode, 0x00616FF0): explore, combat, loading and the base
 /// mode 10 and 29 m (0x00AE72F8, 0x00B0EB3C), a cutscene 19 and 39 m (0x00B0E6B4, 0x00B0E6B0).
-fn band_edges(cutscene: bool) -> (f32, f32) {
+pub(crate) fn band_edges(cutscene: bool) -> (f32, f32) {
     if cutscene { (19.0, 39.0) } else { (10.0, 29.0) }
 }
 
 /// The hysteresis of the band's outer edge (0x00618B60): 0.5 m.
-const BAND_HYSTERESIS: f32 = 0.5;
+pub(crate) const BAND_HYSTERESIS: f32 = 0.5;
 /// The band pass runs every 1/3 s (0x00B03C10).
 pub const BAND_PERIOD: f32 = 1.0 / 3.0;
 
