@@ -159,6 +159,36 @@ def flag_setter(dis, addr):
 MIRROR = {">": "<", "<": ">", ">=": "<=", "<=": ">="}
 
 
+# Instructions whose flags are those of a difference or a comparison of exactly two operands: what the jump tests is
+# "a - b is zero" (a == b) or "a - b is nonzero" (a != b). TEST is not here: it ANDs, it does not subtract.
+DIFF_SETTERS = {"CMP", "SUB", "SUBPS", "SUBSS", "SUBPD", "SUBSD", "FSUB", "FSUBP", "FSUBR", "FSUBRP", "FISUB", "FISUBR",
+                "FCOM", "FCOMP", "FCOMPP", "FUCOM", "FUCOMP", "FUCOMPP", "FCOMI", "FCOMIP", "FUCOMI", "FUCOMIP", "UCOMISS",
+                "COMISS", "UCOMISD", "COMISD", "CMPSB", "CMPSW", "CMPSD", "SCASB", "SCASW"}
+WORDED = {"zero": "==", "nonzero": "!="}  # the same fact over the same pair when a difference sets the flags
+NEGATED_OP = re.compile(r"^\s*(?:not|!)\s*\(?\s*(<=|>=|<|>|==|!=)\s*\)?\s*$", re.I)
+NOT_OP = {"<": ">=", ">": "<=", "<=": ">", ">=": "<", "==": "!=", "!=": "=="}
+
+
+def difference_site(dis, addr):
+    """True when the conditional jump at addr tests the flags of a comparison or difference: a DIFF_SETTERS instruction
+    within 10 before it, nothing between that is a call, a return or an unconditional jump (the FNSTSW / TEST AH / JP of a
+    float compare and the REPE of a string compare are part of the pattern)."""
+    idx = {a: i for i, (a, _) in enumerate(dis)}
+    i = idx.get(addr)
+    if i is None:
+        return False
+    mn = split_ins(dis[i][1])[0]
+    if not mn.startswith("J") or mn == "JMP":
+        return False
+    for j in range(i - 1, max(-1, i - 11), -1):
+        m = split_ins(dis[j][1])[0].split(".")[0]
+        if m in DIFF_SETTERS:
+            return True
+        if m in ("CALL", "RET", "JMP"):
+            return False
+    return False
+
+
 def branch_info(dis, addr):
     """What the instruction states about the jump at addr: the operators it can be read as when taken, those of its
     inverse, and the nonzero immediates of the CMP or TEST that sets its flags. None when the instruction cannot be
@@ -525,6 +555,20 @@ def compare(a, b, facts, source=None, values=None):
             continue
         ca, cb = canon_branch(x), canon_branch(y)
         info = branch_info(dl, int(k, 16)) if x["operator"] != "switch" else None
+        for r in (x, y):
+            # "not <" is ">=" over integers (a plain CMP or SUB sets the flags); over floats it also takes NaN, so no rule there
+            m = NEGATED_OP.match(r["operator"])
+            if m and info and info["flag"].split(None, 1)[0].upper() in ("CMP", "SUB"):
+                notes.append(("operator", "%s: '%s' is %s over the integer compare %s" % (k, r["operator"].strip(), NOT_OP[m.group(1)], info["flag"])))
+                r["operator"] = NOT_OP[m.group(1)]
+        ca, cb = canon_branch(x), canon_branch(y)
+        if ca[0] != cb[0] and ca[1] == cb[1] and {ca[0], cb[0]} in ({"zero", "=="}, {"nonzero", "!="}) and difference_site(dl, int(k, 16)):
+            # What the flags carry is the difference (or comparison) of the pair: 'nonzero' of it is '!=', 'zero' is '=='.
+            notes.append(("operator", "%s: %s and %s over the same pair are one fact: a difference or comparison of them sets "
+                          "the flags" % (k, ca[0], cb[0])))
+            same = WORDED.get(ca[0]) or WORDED[cb[0]]
+            x["operator"] = y["operator"] = same
+            ca, cb = canon_branch(x), canon_branch(y)
         if ca[0] != cb[0] and MIRROR.get(ca[0]) == cb[0] and set(ca[1]) == set(cb[1]):
             # The operands are a set, so 'a >= b' and 'b <= a' are one comparison written from either side.
             notes.append(("operator", "%s: %s and %s over the same operands are one comparison read from either side" % (k, ca[0], cb[0])))

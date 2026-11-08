@@ -91,5 +91,74 @@ class Cited(unittest.TestCase):
         self.assertFalse(extras.cited_by_address(hits[1:], "0x0062EA50"))
 
 
+class BudgetCap(unittest.TestCase):
+    """The cap counts every dollar and no function starts that could take the total past it (a fake cost source)."""
+
+    def run_fake(self, costs, cap, workers=3, base=0.0):
+        """The scheduler's own calls: try_start before a start, add as calls are paid, end when a function finishes."""
+        b = extras.Budget(cap=cap, base=base)
+        queue, running, done = list(costs), {}, []
+        while queue or running:
+            while queue and len(running) < workers and b.try_start("n%d" % (len(done) + len(running))):
+                k = "n%d" % (len(done) + len(running))
+                running[k] = queue.pop(0)
+            if not running:
+                break
+            k = next(iter(running))
+            c = running.pop(k)
+            b.add(k, c / 2)  # a call paid while the function is in flight
+            b.add(k, c / 2)
+            b.end(k)
+            done.append(c)
+            b.per_function, b.measured = extras.mean(done, extras.DEFAULT_PER_FUNCTION), True
+        return b, done
+
+    def test_in_flight_work_does_not_pass_the_cap(self):
+        # f2r: $12 cap, functions of about $4.3, three workers: the old check saw only finished nodes and ended at $13+
+        b, done = self.run_fake([4.3] * 10, 12.0)
+        self.assertLessEqual(b.spent, 12.0)
+        self.assertEqual(b.spent, sum(done))
+        self.assertGreaterEqual(len(done), 2)
+
+    def test_started_functions_are_projected_not_just_spent(self):
+        b = extras.Budget(cap=12.0)
+        b.per_function, b.measured = 4.0, True
+        self.assertTrue(b.try_start("a"))
+        self.assertTrue(b.try_start("b"))
+        self.assertTrue(b.try_start("c"))   # 12.0 expected: exactly the cap
+        self.assertFalse(b.try_start("d"))
+        b.add("a", 1.0)
+        self.assertEqual(b.spent, 1.0)
+        self.assertEqual(b.expected(), 3.0 + 4.0 + 4.0)
+        b.end("a")
+        self.assertEqual(b.projected(), 1.0 + 8.0)
+
+    def test_one_at_a_time_until_a_cost_is_measured(self):
+        b = extras.Budget(cap=100.0)
+        self.assertTrue(b.try_start("a"))
+        self.assertFalse(b.try_start("b"))
+        b.measure({"a": {"cost_total": 4.3}})
+        self.assertTrue(b.try_start("b"))
+
+    def test_failed_calls_count(self):
+        b = extras.Budget(cap=10.0, base=2.0)
+        b.add(None, extras.cost_from_output('{"total_cost_usd": 1.5, "is_error": true}'))
+        self.assertEqual(b.spent, 3.5)
+        self.assertEqual(extras.cost_from_output("not json"), 0.0)
+
+    def test_over_the_cap_nothing_starts_and_no_cap_always_starts(self):
+        b = extras.Budget(cap=5.0, base=5.0)
+        self.assertTrue(b.would_pass())
+        self.assertFalse(b.try_start("x"))
+        self.assertTrue(extras.Budget().try_start("x"))
+        self.assertFalse(extras.Budget().would_pass())
+
+    def test_force_and_measure(self):
+        b = extras.Budget(cap=3.0)
+        self.assertFalse(b.try_start("a", 1.0))
+        self.assertTrue(b.try_start("a", 1.0, force=True))
+        self.assertEqual(b.measure({"x": {"cost_total": 4.0}, "y": {"cost_total": 2.0}, "z": {}}), 3.0)
+
+
 if __name__ == "__main__":
     unittest.main()

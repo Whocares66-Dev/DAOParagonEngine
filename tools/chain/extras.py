@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -247,6 +248,72 @@ def measured_costs(C):
 
 def mean(xs, default=0.0):
     return sum(xs) / len(xs) if xs else default
+
+
+# ---------------------------------------------------------------- the budget
+
+DEFAULT_PER_FUNCTION = 2.0  # dollars: README's measured cost of a function with two readings, until this run has measured its own
+
+
+class Budget:
+    """Every dollar an agent call costs, counted as it is paid (`add`, from the one place calls are made), and the rule for
+    starting work: a function starts only when what is spent, plus what the functions in flight are still expected to cost,
+    plus this one, stays within the cap. The state file's `cost_total` is written when a node finishes, so a sum over it
+    misses the calls a running node has made, the calls that failed and a node's retries that crashed; this counter does not."""
+
+    def __init__(self, cap=None, base=0.0, per_function=DEFAULT_PER_FUNCTION):
+        self.cap, self.spent, self.per_function = cap, base, per_function
+        self.measured = False  # until a function's cost is known the default is a guess: one function at a time
+        self.inflight = {}  # address -> dollars spent on it since it started
+        self.lock = threading.Lock()
+
+    def add(self, addr, cost):
+        with self.lock:
+            self.spent += cost or 0.0
+            if addr in self.inflight:
+                self.inflight[addr] += cost or 0.0
+
+    def expected(self):
+        """What the functions in flight are still expected to cost (the per-function estimate less what each has cost)."""
+        return sum(max(self.per_function - v, 0.0) for v in self.inflight.values())
+
+    def projected(self):
+        return self.spent + self.expected()
+
+    def would_pass(self, limit=None):
+        """True when starting one more function could take the total past the limit (default: the cap)."""
+        limit = self.cap if limit is None else limit
+        return limit is not None and (self.spent >= limit or self.projected() + self.per_function > limit
+                                      or bool(self.inflight and not self.measured))
+
+    def try_start(self, addr, limit=None, force=False):
+        """Reserves a start for addr when the limit allows it (atomic with the check); False when it does not. `force`
+        starts it whatever the estimate says (a review point's first function)."""
+        with self.lock:
+            limit = self.cap if limit is None else limit
+            if not force and limit is not None and (self.spent >= limit or (self.inflight and not self.measured)
+                                                    or self.spent + self.expected() + self.per_function > limit):
+                return False
+            self.inflight[addr] = 0.0
+            return True
+
+    def end(self, addr):
+        with self.lock:
+            self.inflight.pop(addr, None)
+
+    def measure(self, nodes):
+        """The per-function estimate from the nodes of this run that cost something (their own `cost_total`), else the default."""
+        costs = [v["cost_total"] for v in nodes.values() if v.get("cost_total", 0.0) > 0]
+        self.per_function, self.measured = mean(costs, DEFAULT_PER_FUNCTION), bool(costs)
+        return self.per_function
+
+
+def cost_from_output(text):
+    """The dollars a claude call reports in its JSON output, 0 when there is none (a call that died before answering)."""
+    try:
+        return float(json.loads(text).get("total_cost_usd") or 0)
+    except Exception:
+        return 0.0
 
 
 # ---------------------------------------------------------------- the dry run

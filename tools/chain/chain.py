@@ -60,6 +60,7 @@ ELGARA = os.environ.get("ELGARA_DIR") or os.path.join(SIBLINGS, "DAOElgaraShader
 SCHEMA = os.path.join(HERE, "schema.json")
 MCP = os.path.join(HERE, "ghidra-only.mcp.json")
 LOCK = threading.Lock()
+BUDGET = extras.Budget()  # every dollar a call costs, as it is paid; cmd_run gives it the cap
 
 # Plumbing never worth an agent: the script marks these library by name, before the prompt.
 LIBRARY = re.compile(r"^(operator_|_|std::|ECString::|ECBase::|SmartData::|General::SafePointer|Stub::|CDataArrays::(Get|Set)|"
@@ -428,6 +429,14 @@ EXE_TOOLS = ["mcp__ghidra-dao__get_code", "mcp__ghidra-dao__get_task_status", "m
              "mcp__ghidra-dao__search_functions_by_name", "Read", "Grep", "Glob"]
 
 
+class AskError(RuntimeError):
+    """A call that failed after it may have been paid for: `cost` is what claude reported, counted already."""
+
+    def __init__(self, msg, cost=0.0):
+        super().__init__(msg)
+        self.cost = cost
+
+
 def ask(prompt, snap, model, max_turns, addr=None, schema=None, tools=None):
     system, prompt = prompt
     tools = EXE_TOOLS + ["Bash(python " + ADDRLIB.replace("\\", "/") + ":*)"] if tools is None else tools
@@ -440,12 +449,17 @@ def ask(prompt, snap, model, max_turns, addr=None, schema=None, tools=None):
     home = os.path.join(CACHE, "agent-cwd")  # empty: no project instructions, memory or git status in the prompt
     os.makedirs(home, exist_ok=True)
     p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=3600, cwd=home)
+    paid = extras.cost_from_output(p.stdout)  # a call that fails (max turns, a bad answer) is still billed
+    BUDGET.add(addr, paid)
     if p.returncode != 0:
-        raise RuntimeError("claude exit %d: %s" % (p.returncode, (p.stderr or p.stdout)[-2000:]))
-    out = json.loads(p.stdout)
-    result = out.get("structured_output") or out.get("result")
-    if isinstance(result, str):
-        result = json.loads(result)
+        raise AskError("claude exit %d: %s" % (p.returncode, (p.stderr or p.stdout)[-2000:]), paid)
+    try:
+        out = json.loads(p.stdout)
+        result = out.get("structured_output") or out.get("result")
+        if isinstance(result, str):
+            result = json.loads(result)
+    except ValueError as e:
+        raise AskError("claude's answer is not JSON: %s" % e, paid)
     with open(os.path.join(CACHE, "usage.jsonl"), "a", encoding="utf-8") as f:  # where the money goes, per call
         f.write(json.dumps({"t": time.time(), "addr": addr, "model": model, "prompt_chars": len(prompt), "system_chars": len(system), "turns": out.get("num_turns"),
                             "usage": out.get("usage"), "cost": out.get("total_cost_usd")}) + chr(10))
@@ -829,6 +843,7 @@ def recheck(addr, facts, ex, info, opts):
             answer = compose(ex, {k: got.get(k) for k in CMP_KEYS}, addr)
             errors = [e for e in check(addr, facts, answer, info, set())[0] if e not in stale]
         except Exception as e:  # a crash is an error to retry, not a pass
+            cost += getattr(e, "cost", 0.0)
             errors = ["The run failed: %s" % e]
         if not errors:
             break
@@ -894,6 +909,7 @@ def reading(addr, facts, info, opts, start_text=""):
             errors, derived = check(addr, facts, answer, info, dumped)
             errors += extras.prior_errors(addr, facts, answer, info.get("prior"))
         except Exception as e:  # a crash is an error to retry, not a pass
+            cost += getattr(e, "cost", 0.0)
             errors = ["The run failed: %s" % e]
         if not errors:
             break
@@ -1284,12 +1300,22 @@ def opts_of(a):
 
 def cmd_run(a):
     opts = opts_of(a)
+    state = load(a.run)
+    BUDGET.cap, BUDGET.spent, BUDGET.inflight = a.budget, extras.cost_of(state["nodes"]), {}
+    BUDGET.measure(state["nodes"])
     if a.third:
-        state = load(a.run)
         todo = [k for k, v in sorted(state["nodes"].items()) if v["status"] == "failed" and len(v.get("readings") or []) == 2
                 and None not in v["readings"] and not v.get("person_only")]
+
+        def gated(k):  # the same cap as a run: a third reading starts only when the budget has room for it
+            if not BUDGET.try_start(k):
+                return k, "deferred (the budget has no room for another reading)"
+            try:
+                return third(a.run, k, opts)
+            finally:
+                BUDGET.end(k)
         with concurrent.futures.ThreadPoolExecutor(max_workers=a.workers) as pool:
-            for k, status in pool.map(lambda k: third(a.run, k, opts), todo):
+            for k, status in pool.map(gated, todo):
                 print(time.strftime("%H:%M:%S"), k, "third reading:", status, flush=True)
         return cmd_status(a)
     with LOCK:
@@ -1328,28 +1354,38 @@ def cmd_run(a):
                     break_cycle(state)
                     queued = sorted(k for k, v in nodes.items() if v["status"] == "queued")
                 save(a.run, state)
-            spent = sum(v.get("cost_total", 0.0) for v in nodes.values())
+            BUDGET.measure(nodes)
+            spent = BUDGET.spent  # every call paid so far, those of the functions in flight and of failed calls included
             if not a.past_checkpoint and not halted:
-                if a.budget is not None and spent >= a.budget / 4:
-                    halted = "checkpoint: $%.2f spent, a quarter of the $%.2f budget" % (spent, a.budget)
+                quarter = None if a.budget is None else a.budget / 4
+                if quarter is not None and (spent >= quarter or (running and BUDGET.would_pass(quarter))):
+                    halted = "checkpoint: $%.2f spent and $%.2f expected of the %d in flight (about $%.2f each), a quarter of the $%.2f budget" % (
+                        spent, BUDGET.expected(), len(running), BUDGET.per_function, a.budget)
                 share = sum(1 for k in read_here if nodes[k].get("answer", {}).get("verdict") == "not-needed") / max(1, len(read_here))
                 if len(read_here) >= MIN_SCOPE_SAMPLE and share > a.max_not_needed:
                     halted = "scope: %.0f%% of the %d functions read in this run are not-needed (limit %.0f%%)" % (
                         100 * share, len(read_here), 100 * a.max_not_needed)
             if halted:
                 queued = []  # nothing new starts; what runs finishes, the queue stays for the next run
-            if a.budget is not None and spent >= a.budget and queued:
+            if a.budget is not None and BUDGET.would_pass() and queued:
                 if not running:
                     with LOCK:
                         state = load(a.run)
                         for k in queued:
                             state["nodes"][k]["status"] = "deferred"
                         save(a.run, state)
-                    print("budget of $%.2f reached ($%.2f spent); %d deferred to the next run" % (a.budget, spent,
-                                                                                                len(queued)))
+                    print("budget of $%.2f reached ($%.2f spent, about $%.2f a function); %d deferred to the next run" % (
+                        a.budget, spent, BUDGET.per_function, len(queued)))
                 queued = []
             while queued and len(running) < a.workers and (a.limit is None or started < a.limit or nodes[queued[0]].get("reasks")):
-                k = queued.pop(0)
+                k = queued[0]
+                # The checkpoint's quarter bounds starts too (a run that checks only between completions starts `workers`
+                # functions at once); with nothing in flight, one function may start under it (the checkpoint is a review point).
+                quarter = a.budget / 4 if a.budget is not None and not a.past_checkpoint else None
+                if not BUDGET.try_start(k, a.budget if quarter is None else quarter,
+                                        force=quarter is not None and not running and BUDGET.spent < quarter):
+                    break
+                queued.pop(0)
                 with LOCK:
                     state = load(a.run)
                     state["nodes"][k]["status"] = "running"
@@ -1361,6 +1397,7 @@ def cmd_run(a):
             finished, _ = concurrent.futures.wait(running.values(), return_when=concurrent.futures.FIRST_COMPLETED)
             for k in [k for k, f in running.items() if f in finished]:
                 f = running.pop(k)
+                BUDGET.end(k)
                 try:
                     _, status = f.result()
                 except Exception as e:
