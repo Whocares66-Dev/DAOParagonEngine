@@ -374,13 +374,18 @@ pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
     }
 }
 
+/// The engine integer `EffectMatcher::VfxIs` (0x00742D10) reads: `PUSH 0x2` before `CDataArrays::GetInteger` (0x00742D14).
+const VFX_IS_INT: usize = 2;
+
 /// Takes off an object's visual effects of a row and ability: a use's end takes its conjure
 /// effect with it, interrupted or not (0x00746BA0, whose matchers are the effect type, the ability and `EffectMatcher::VfxIs`
 /// 0x00742D10: `CDataArrays::GetInteger(2)` on the effect's engine arguments (+0x54, `00742d16 ADD ECX,0x54`), compared with the row at `00742d20 CMP EAX,[ESP+8]`: the engine int 2 the native visual's start wrote its row in
 /// (`start_visual`, 0x007A00A0), 0 for an array without one)).
 pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i32, ability: i32) {
     functions.remove_effects_where(target, |e| {
-        e.kind == TYPE_VISUAL_EFFECT && e.ability == ability && e.engine.ints.get(2).copied().unwrap_or(0) == row
+        e.kind == TYPE_VISUAL_EFFECT
+            && e.ability == ability
+            && e.engine.ints.get(VFX_IS_INT).copied().unwrap_or(0) == row
     });
 }
 
