@@ -1,3 +1,5 @@
 * text=auto
 *.png binary
 *.dds binary
+# Both sides of a merge keep their ledger rows; the gate's notes merge then keeps one row per address.
+dev/ledger_notes.csv merge=union
