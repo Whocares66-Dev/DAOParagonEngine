@@ -16,7 +16,7 @@
 //! - The click: the movie sends `ArmyControl.UsePlotAction <slot>`; `ArmyControl::HandleMessage_UsePlotActionMessage`
 //!   0x006FC480 takes the shown list's entry at the slot, and if it holds an action delivers event 68 (0x44) with int0 =
 //!   the action's id to the area at once (`AIMaster::DeliverNow`). The target is the area of the controlled creature
-//!   (FUN_005D5CC0's object is the area; inferred); the event's creator is the same object.
+//!   (FUN_005D5CC0's object is the area; inferred); the event's creator is the controlled creature and its target is left invalid (0x006FC535).
 //! - The movie clears `NewActionSet` (after its intro) and an action's `Updated` (a rollover) by writing them; the writes
 //!   are taken back into the script world here.
 
@@ -25,8 +25,6 @@ use crate::ui::gui::SharedTree;
 use crate::ui::tree::Tree;
 use bevy::prelude::*;
 
-/// The event the area is given for a click (0x006FC480 sets the event's id to 0x44).
-const USE_PLOT_ACTION: i32 = 68;
 /// plotactiondefines' number in the data tables (m2da_base).
 const TABLE_PLOTACTIONDEFINES: i32 = 142;
 
@@ -109,13 +107,11 @@ pub fn message(
         return true;
     }
     let w = &world.0;
-    let Some(area) = w.get(paragon_core::controlled(w)).map(|c| c.area) else {
+    let controlled = paragon_core::controlled(w);
+    let Some(area) = w.get(controlled).map(|c| c.area) else {
         return true;
     };
-    let mut e = paragon_core::EventData::new(USE_PLOT_ACTION);
-    e.creator = area;
-    e.target = area;
-    e.ints = vec![id];
+    let e = paragon_core::use_plot_action_event(controlled, id);
     info!("gui: plot action {id} (slot {slot:?}) used");
     if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), area, e) {
         warn!("gui: plot action {id}: {err}");

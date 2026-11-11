@@ -40,6 +40,13 @@ pub struct RingInputs {
     pub controlled_has_ability: bool,
 }
 
+/// `GameModeExplore` slot 0x40 (vfunction17 0x0070B540): the mode lets the rings show where it is combat (its mode id +0x5C is 1),
+/// the explore camera is in the tactical view (`CameraControllerExplore` slot 0x3C), or numbered input 0x3A
+/// (`RadialPartySelectMode`) is held (`Input::IsDown`, 0x0070B573; true at 0x0070B57A).
+pub fn explore_mode_shows_rings(combat: bool, tactical_view: bool, radial_party_select_held: bool) -> bool {
+    combat || tactical_view || radial_party_select_held
+}
+
 /// `UpdateSelectionRing`'s choice: the row, none for 0. The mode's gate comes first, then death and deactivation, then the
 /// party, whose rows need nothing else.
 pub fn update_selection_ring(i: RingInputs) -> Option<i64> {

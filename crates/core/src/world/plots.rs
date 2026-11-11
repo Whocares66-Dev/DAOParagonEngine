@@ -214,11 +214,18 @@ impl Functions<'_> {
     fn plot_destinations(&mut self, key: &str, assists: &[(String, bool)]) {
         let list = &mut self.world.interface.plot_destinations;
         for (tag, advances) in assists {
-            let at = list.iter().position(|(t, _)| t.eq_ignore_ascii_case(tag));
+            // The map is keyed by the wide string, compared exactly: `std::map::lower_bound` 0x006EE3E0 compares each wchar_t
+            // (`CMP AX,[ECX]` 0x006EE448), so tags that differ in case are two entries.
+            let at = list.iter().position(|(t, _)| t == tag);
             match (advances, at) {
                 (true, _) if tag.is_empty() => {}
                 (true, Some(at)) => list[at].1.push(key.to_owned()),
-                (true, None) => list.push((tag.clone(), vec![key.to_owned()])),
+                // `PlotDestinationMap::Insert` (0x006F61D4) puts the new key where the sorted map has it, so the list a rebuild
+                // walks (`RebuildPlotDestinations` 0x006F20E0) is in the map's key order.
+                (true, None) => {
+                    let place = list.partition_point(|(t, _)| t.encode_utf16().lt(tag.encode_utf16()));
+                    list.insert(place, (tag.clone(), vec![key.to_owned()]));
+                }
                 (false, Some(at)) => {
                     list[at].1.retain(|g| g != key);
                     if list[at].1.is_empty() {
@@ -521,7 +528,7 @@ impl Functions<'_> {
     /// (`SetActivePlot`) if none is; then the third list is swept: each bare entry whose parent (+0xE8) is this entry's resref
     /// (`006f52a5 CALL 0x004c0a50 / TEST AL,AL / JZ 0x006f5353`, ignoring case) is filed in its turn by UpdateEntry again
     /// (`006f531f CALL 0x006f5040`) and taken off that list, so a part waits there until its quest is listed.
-    pub(crate) fn file_entry(&mut self, entry: crate::world::JournalEntry) {
+    pub fn file_entry(&mut self, entry: crate::world::JournalEntry) {
         let resref = entry.resref.clone();
         let journal = &mut self.world.journal;
         journal.active.push(entry);
@@ -535,7 +542,8 @@ impl Functions<'_> {
                 // The sweep files it through UpdateEntry again with Updated 1 as the new entry's flag.
                 part.updated = true;
                 self.update_or_file(part);
-                at = 0;
+                // `SUB EBX,1` then `ADD EBX,1` (0x006F5350): the index stays after a removal, so a nested sweep that removed
+                // entries ahead of it makes the sweep skip what moved up, as the exe's does.
             } else {
                 at += 1;
             }

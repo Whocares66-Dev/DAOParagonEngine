@@ -48,7 +48,7 @@
 mod create;
 pub(crate) mod functions;
 pub(crate) mod placeables;
-pub(super) mod plot_actions;
+pub(crate) mod plot_actions;
 pub(crate) mod shapes;
 
 #[cfg(test)]

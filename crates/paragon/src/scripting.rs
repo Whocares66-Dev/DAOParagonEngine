@@ -530,8 +530,17 @@ impl Plugin for ScriptPlugin {
 /// What runs each frame beside the creatures: `CCModule::Update` as the mode's update reaches it (core's `update_module`: the
 /// army's plot-action cooldowns, `ArmyControl::UpdateCooldowns` 0x006FC7B0, gated on the mode at 0x006946B9 of
 /// `GameMode::Update` 0x00694640). The purse's money event is the party's GUI pass's (`update_quickbars`).
-fn module_update(time: Res<Time>, mut world: ResMut<ScriptWorld>) {
-    world.0.update_module(time.delta_secs());
+fn module_update(
+    time: Res<Time>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+) {
+    let dt = time.delta_secs();
+    with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+        f.update_module(dt)
+    });
 }
 
 /// The pause the area load's step 7 asks for (`World::load_step_pause`, 0x006C91A0..0x006C9247): paused while the load holds

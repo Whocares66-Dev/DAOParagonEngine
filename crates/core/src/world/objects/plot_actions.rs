@@ -184,13 +184,26 @@ impl Functions<'_> {
     }
 }
 
-impl crate::world::World {
+/// The event type a click on a plot action sends (`HandleMessage_UsePlotActionMessage` 0x006FC480 sets +0x20 to 0x44).
+pub const USE_PLOT_ACTION: i32 = 0x44;
+
+/// The event a click on plot action `id` sends (`ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480): made by the
+/// controlled creature (its object id, the attribute at creature+4, set at 0x006FC535), int 0 the action's id, the target
+/// (+0x28) left invalid from the constructor. The caller delivers it at once to the creature's area (creature+0x254).
+pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::vm::events::EventData {
+    let mut e = crate::vm::events::EventData::new(USE_PLOT_ACTION);
+    e.creator = controlled;
+    e.ints = vec![id];
+    e
+}
+
+impl Functions<'_> {
     /// `CCModule::Update` (0x005FE800) as the mode's update reaches it: `GameMode::Update` (0x00694640) calls it only where
     /// there is a module (0x006946AC) and the mode's slot 20 answers true (0x006946B9; [`crate::GameMode::updates_module`]), so
     /// not in a load, a full-screen screen or the party picker. It updates the module's current area (`CCArea::Update`
     /// 0x0068AF30, not ported here: the chain left it unread) and then the army's cooldowns.
     pub fn update_module(&mut self, dt: f32) {
-        if self.module() == crate::OBJECT_INVALID || !self.interface.game_mode.updates_module() {
+        if self.world.module() == crate::OBJECT_INVALID || !self.world.interface.game_mode.updates_module() {
             return;
         }
         self.update_army_cooldowns(dt);
@@ -202,17 +215,16 @@ impl crate::world::World {
     /// (`AIMaster::DeliverNow(caller, target, 10, event)`), made by the controlled creature, int 0 the action's id and string 0
     /// the script where it has one. The cooldown stays at 0 afterwards, so the event is sent once.
     pub fn update_army_cooldowns(&mut self, dt: f32) {
-        if self.paused() {
+        if self.world.paused() {
             return;
         }
-        let controlled = crate::party::controlled(self);
-        if self.get(controlled).is_none() {
+        let controlled = crate::party::controlled(self.world);
+        if self.world.get(controlled).is_none() {
             return;
         }
-        let order: Vec<i32> = self.plot_actions.table.iter().map(|&(id, _)| id).collect();
-        let now = self.now;
+        let order: Vec<i32> = self.world.plot_actions.table.iter().map(|&(id, _)| id).collect();
         for id in order {
-            let Some(c) = self.plot_actions.cooldowns.get_mut(&id) else {
+            let Some(c) = self.world.plot_actions.cooldowns.get_mut(&id) else {
                 continue;
             };
             if c.remaining <= 0.0 {
@@ -220,7 +232,8 @@ impl crate::world::World {
             }
             c.remaining = (c.remaining - dt).max(0.0);
             c.percent = c.remaining / c.total;
-            if c.percent != 0.0 {
+            // FLDZ; FCOMP of the new cooldown (not the fraction) at 0x006FC941: the event goes where it is exactly 0.
+            if c.remaining != 0.0 {
                 continue;
             }
             let mut e = crate::vm::events::EventData::new(c.event);
@@ -230,14 +243,8 @@ impl crate::world::World {
                 e.strings = vec![c.script.clone()];
             }
             let target = c.target;
-            self.queue_to(
-                target,
-                crate::vm::events::Queued {
-                    at: now,
-                    event: e,
-                    script: None,
-                },
-            );
+            // `AIMaster::DeliverNow(+0xC4, +0xC8, 10, event)` (0x006FCA11): processed before it returns, not queued.
+            self.run_event_script(target, e);
         }
     }
 }
@@ -276,12 +283,12 @@ mod tests {
         a.set_plot_action_cooldown(1, 1.0, 7, 0, 0, "");
         w.plot_actions = a;
         w.set_paused(true);
-        w.update_army_cooldowns(2.0);
+        Functions::new(&mut w).update_army_cooldowns(2.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
         w.set_paused(false);
-        w.update_army_cooldowns(0.4);
+        Functions::new(&mut w).update_army_cooldowns(0.4);
         assert!((w.plot_actions.cooldowns[&1].percent - 0.6).abs() < 1e-6);
-        w.update_army_cooldowns(2.0);
+        Functions::new(&mut w).update_army_cooldowns(2.0);
         assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
     }
 }

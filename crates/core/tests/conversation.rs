@@ -1,9 +1,9 @@
 //! Contracts of the dialogue mode, through core's public API (the exe's address in each name).
 
 mod common;
-use paragon_core::GameMode;
 use paragon_core::World;
 use paragon_core::staging::{LINE_LEAD, LineTimer, cut_line_length, line_length};
+use paragon_core::{Functions, GameMode};
 
 /// GameModeDialog::Update 0x0068DDD0, the tail: a timer that is not below 0 (0x0068E1DD) runs down by the frame, and the replies
 /// are offered once it is 0 or less (0x0068E1FD, `JP` not taken on equal): a line whose timer lands on exactly 0 is offered on
@@ -88,13 +88,13 @@ fn game_mode_update_runs_the_module_only_where_the_mode_allows() {
     let left = |w: &World| w.plot_actions.cooldowns[&1].remaining;
     for mode in [GameMode::Loading, GameMode::Gui, GameMode::PartyPicker] {
         w.set_game_mode(mode, true);
-        w.update_module(1.0);
+        Functions::new(&mut w).update_module(1.0);
         assert_eq!(left(&w), 10.0, "{mode:?} does not update the module");
     }
     for mode in [GameMode::Explore, GameMode::Dialog, GameMode::Cutscene] {
         w.set_game_mode(mode, true);
         let before = left(&w);
-        w.update_module(1.0);
+        Functions::new(&mut w).update_module(1.0);
         assert_eq!(left(&w), before - 1.0, "{mode:?} updates the module");
     }
 }

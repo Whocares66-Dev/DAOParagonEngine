@@ -216,3 +216,20 @@ fn script_var_table_writer_0x00705a70_a_set_local_marks_the_variable_changed() {
     assert!(!locals.is_changed(LocalKind::Int, "UNTOUCHED"));
     assert!(!locals.is_changed(LocalKind::Float, "DECLARED"), "by kind");
 }
+
+/// `SaveLoadProxy::HandleMessage_LoadGameMessage` 0x006D1E60: the quickload key's `LoadGameMessage -1 2` is the handler's own
+/// message. Behind the gate (`CanSaveOrLoad`, 0x006D1E8D) it does nothing and plays no click; with the gate open it plays the
+/// click, chooses the hero unless the mode is 2, and kind 2 with slot -1 asks the proxy's Resume (0x006D1EF6).
+#[test]
+fn load_game_message_0x006d1e60_quickload_is_gated_clicks_and_resumes() {
+    use paragon_core::screens::{LoadGameAsk, load_game_message};
+    let mut w = paragon_core::World::default();
+    let open = load_game_message(&w, 0, -1, 2);
+    assert!(open.click, "the click plays");
+    assert!(open.choose_hero);
+    assert_eq!(open.ask, LoadGameAsk::Resume);
+    w.area_transition = Some(("a".into(), "b".into()));
+    let shut = load_game_message(&w, 0, -1, 2);
+    assert!(!shut.click, "0x006D1E8D: the gate shut skips the click");
+    assert_eq!(shut.ask, LoadGameAsk::Nothing);
+}

@@ -296,6 +296,7 @@ pub use world::objects::placeables::{
     placeable_set_facing_angle, placeable_should_show_interactive_effect, placeable_update_ai_level,
     placeable_update_turn, set_is_body_bag,
 };
+pub use world::objects::plot_actions::{USE_PLOT_ACTION, use_plot_action_event};
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, get_height};
 pub use world::placement::{
     Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, SafeSearch, segment_clear_of_creatures,

@@ -68,8 +68,8 @@ fn set_game_mode_turns_saving_off_at_the_request_of_a_no_saving_base_mode() {
     assert!(!saving_enabled(&w), "saving went off with the request");
 }
 
-/// `GameModeController::RequestCameraReset` 0x006949C0: asked by the movie mode's leave and the cutscene's
-/// (its Leave), not by explore's.
+/// `GameModeController::RequestCameraReset` 0x006949C0: asked by the movie mode's leave (`GameModeMovie::Leave` 0x006DBE20, the
+/// call at 0x006DBE46) and the cutscene's (its Leave), not by explore's.
 #[test]
 fn request_camera_reset_is_asked_by_the_movie_and_cutscene_leaves() {
     assert!(leave_resets_camera(GameMode::Movie));

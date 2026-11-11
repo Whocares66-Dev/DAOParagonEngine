@@ -162,3 +162,16 @@ fn creature_set_location_files_the_creature_for_its_ring() {
     common::call(&mut w, b, SET_LOCATION, &[Value::Object(b), here]);
     assert_eq!(w.located, [b]);
 }
+
+/// GameModeExplore::vfunction17 0x0070B540: the rings show in combat, in the tactical view, or while numbered input 0x3A
+/// (`RadialPartySelectMode`) is held (`Input::IsDown` at 0x0070B573); otherwise not.
+#[test]
+fn game_mode_explore_slot_0x40_shows_the_rings_while_input_0x3a_is_held() {
+    assert!(!explore_mode_shows_rings(false, false, false));
+    assert!(explore_mode_shows_rings(true, false, false));
+    assert!(explore_mode_shows_rings(false, true, false));
+    assert!(
+        explore_mode_shows_rings(false, false, true),
+        "0x0070B573: input 0x3A held"
+    );
+}

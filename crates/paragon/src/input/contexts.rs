@@ -157,11 +157,17 @@ pub fn game_mode(
     time: Res<Time>,
     mut context: ResMut<ModeContext>,
     mut modes: ResMut<InputModes>,
+    mut camera: MessageWriter<crate::camera::CameraTarget>,
 ) {
     let w = &world.0;
     let mode = w.interface.game_mode;
     if context.mode != Some(mode) {
         let previous = context.mode;
+        // `GameModeMovie::Leave` 0x006DBE20 calls `GameModeController::RequestCameraReset` (0x006DBE46) before the mode's own
+        // leave, and the cutscene's leave does too: the explore camera is reset behind its creature as an entered one is.
+        if previous.is_some_and(paragon_core::mode_effects::leave_resets_camera) {
+            camera.write(crate::camera::CameraTarget::Entered);
+        }
         // The old mode's Leave: its group taken if still there (CharGen's takes only its own).
         if let Some(group) = previous.and_then(|m| mode_group(m, false)) {
             modes.deactivate(Slot::GameMode, group);

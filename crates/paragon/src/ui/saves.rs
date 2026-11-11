@@ -441,7 +441,8 @@ pub struct SaveJob {
 /// hooks do now (`gui::dispatch`), and
 /// saveload's `ConfirmHero` plays the Load scene straight after its send, whose `PlayerName_mc` reads
 /// `SaveLoad.CurrentHero` as it is made (SaveLoad.as); taken with the frame's messages, the name read was the last hero's
-/// (#328). The list's refresh stays with the frame's messages. An index past the list is left.
+/// (#328). The caller lists the saves again at once, for any index, a bad one included (`RefreshSaves` called unconditionally,
+/// 0x006D1838). An index past the list is left.
 pub fn hero_selected(tree: &mut crate::ui::tree::Tree, message: &str) {
     if let Some(h) = message
         .strip_prefix("SaveLoad.SelectHero ")
@@ -490,7 +491,10 @@ pub fn message(
         // `<slot> <kind>`: the save the entry stands for, as `HandleMessage_LoadGameMessage` (0x006D1E60) takes it: nothing
         // while the controller's gate is shut or outside the kind's slots, the click otherwise, the hero chosen again unless
         // the mode is the load screen's, and kind 2 with slot -1 the proxy's Resume.
-        "SaveLoad.LoadGame" => {
+        // The quickload key (keymap.rs's QuickLoad, F9) sends `LoadGameMessage -1 2` to the same handler (0x006D1E60): behind the
+        // gate and with the click like any load, and kind 2 with slot -1 is the proxy's Resume (0x006D1EF6 not taken, the call
+        // to `HandleMessage_ResumeGameMessage` 0x006D15E0), the latest save, not the quicksave slot.
+        "SaveLoad.LoadGame" | "LoadGameMessage" => {
             let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
             let mode = tree.0.lock().unwrap().saves.mode;
             let ask = paragon_core::screens::load_game_message(&world.0, mode, slot, kind);
@@ -520,25 +524,6 @@ pub fn message(
                     job.load_as = Some((hero, slot, kind));
                 }
                 None => warn!("save screen: no save at slot {slot} kind {kind}"),
-            }
-        }
-        // The quickload key (keymap.rs's QuickLoad, F9): `LoadGameMessage -1 2`, the quicksave's one slot (the handler takes
-        // slot 1 for kind 2, the proxy's +0x8C; DAOLib dev/SAVES.md: "A quickload sent slot 1, kind 2") of the character
-        // played. Paragon's own quicksave (capture.rs `quicksave_name`), else the original game's `QuickSave_1` of that
-        // character, which Paragon lists beside its own (kind 12).
-        "LoadGameMessage" if n == [-1, 2] => {
-            let hero = hero_name(world);
-            let load = saves_of(install, &hero, true, talks)
-                .into_iter()
-                .filter(|e| e.slot == 1 && matches!(e.kind, 2 | 12))
-                .min_by_key(|e| e.kind)
-                .map(|e| (e.load, e.hero, e.slot, e.kind));
-            match load {
-                Some((l, character, slot, kind)) => {
-                    job.load = Some(l);
-                    job.load_as = Some((character, slot, kind));
-                }
-                None => info!("quickload: {hero} has no quicksave"),
             }
         }
         // `<slot>`: -1 a new one; the name is what the movie wrote to `SaveLoad.SaveName`.

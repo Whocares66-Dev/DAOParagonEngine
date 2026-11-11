@@ -64,7 +64,7 @@ pub(crate) struct SelectionRing {
 /// no: `GameModeCombat`'s answers yes (0x004137C0); `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or
 /// with the explore camera in the tactical view (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view
 /// flag zc < 0.5, CAMERA.md), or with input state 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the
-/// base's no (0x005C5E80). Inferred: input state 0x3A, whose binding is not read, taken as never held; that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that
+/// base's no (0x005C5E80). Input state 0x3A is `RadialPartySelectMode`, read from [`crate::input::Inputs`]. Inferred: that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that
 /// `IsHostile` is hostility to the creature controlled (the setter's test 0x0064B9A0, not read whole). The engine
 /// re-chooses only when a caller asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
 /// `selection_ring::set_location`, asked by `World::located`). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
@@ -90,17 +90,21 @@ pub(crate) fn selection_rings(
     roots: Query<Entity, With<LevelRoot>>,
     camera: Option<Res<crate::camera::GameCamera>>,
     glow: Option<Res<crate::render::glow::ObjectGlow>>,
+    inputs: Res<crate::input::Inputs>,
 ) {
     let Ok(level_root) = roots.single() else { return };
     // The creatures `CCCreature::SetLocation` was called on (0x006B6BC0): each places its held row again (0x006B6DE3).
     let located = std::mem::take(&mut world.0.located);
     let w = &world.0;
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
-    let shown = match w.interface.game_mode {
-        GameMode::Combat => true,
-        GameMode::Explore => camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
-        _ => false,
-    };
+    let mode = w.interface.game_mode;
+    let shown = matches!(mode, GameMode::Combat | GameMode::Explore)
+        && paragon_core::selection_ring::explore_mode_shows_rings(
+            mode == GameMode::Combat,
+            camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
+            // `Input::IsDown(0x3A)` (0x0070B573), input 58.
+            inputs.is_down(crate::input::NumberedInput::RadialPartySelectMode),
+        );
     let members = paragon_core::party_members(w);
     let controlled = paragon_core::controlled(w);
     let hover = glow.as_deref().and_then(|g| g.hover);
