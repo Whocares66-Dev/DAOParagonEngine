@@ -7,8 +7,9 @@ Flags, on added lines of .rs files:
   hack, workaround, temporary, not read). A comment describing the exe says what the exe does ("the exe requires the
   slot set", not "assumes it"); what is not read keeps the mark `INFERRED: <statement>`, registered.
 - INFERRED: a line with the word INFERRED passes only when dev/inferences.csv has its row (inferences.py: file and
-  statement); a row a patch adds must name an exe function with a reconciled reading (INFERENCE-UNREAD; `seed` rows
-  are exempt). INFERRED-REMOVED: a removed INFERRED line is flagged unless its hunk adds an exe address or the patch
+  statement); a row a patch adds must have `runtime-state: <observation>` or `external: <dll>!<function>` in its read
+  column (INFERENCE-READ: new_row_problem) and name an exe function with a reconciled reading (INFERENCE-UNREAD); `seed`
+  rows are exempt. INFERRED-REMOVED: a removed INFERRED line is flagged unless its hunk adds an exe address or the patch
   removes its register row.
 - NUMBER: a literal number other than 0, 1, -1 (0.0, 1.0, -1.0) in code, with no exe address (0x00XXXXXX) on the
   line or in the comment lines just above it (for a multi-line const or static, above its first line; it counts once).
@@ -303,21 +304,88 @@ def removed_marks(patch, removed_rows):
     return out
 
 
-def unread(addr, starts_cache={}):
-    """The exe function holding `addr` when it has no reconciled reading in the chain cache, else None (an address that
-    isn't one gives itself)."""
+def function_of(addr, starts_cache={}):
+    """The exe function holding `addr` ("0x%08X"), or None when `addr` is not an exe address (an address that is in no
+    function's range gives itself)."""
     import check_readings as cr
     a = addr.strip()
     if not re.fullmatch(r"0x[0-9A-Fa-f]{8}", a):
-        return a or "unknown"
+        return None
     try:
         if "starts" not in starts_cache:
             starts_cache["starts"] = cr.function_starts()
         fn = sorted(cr.containing([a], starts_cache["starts"])) or [a]
     except (OSError, KeyError, ValueError):
         fn = [a]
-    fn = "0x%08X" % int(fn[0], 16)
+    return "0x%08X" % int(fn[0], 16)
+
+
+def unread(addr):
+    """The exe function holding `addr` when it has no reconciled reading in the chain cache, else None (an address that
+    isn't one gives itself)."""
+    import check_readings as cr
+    fn = function_of(addr)
+    if fn is None:
+        return addr.strip() or "unknown"
     return None if cr.extras.reconciled(cr.extras.reading_at(cr.cache_dir(), fn)) else fn
+
+
+# A new register row is accepted for one of two kinds only (read column). "runtime-state: <observation>": the value is
+# not in the exe's code or the game's files but in the running game; the statement cites the instruction where it enters
+# (0x00[4-9A-F]xxxxx: the exe's code) and the observation names an Eluvian tool and a field that would settle it
+# ("eluvian creature.field", "creature field": a word, then a field after a dot or a space). "external: <dll>!<function>":
+# the value comes from a library outside the exe; the row's exe function must CALL that import (its facts' callees).
+CODE_ADDR = re.compile(r"0x00[4-9A-Fa-f][0-9A-Fa-f]{5}\b")
+OBSERVATION = re.compile(r"[A-Za-z_]\w*(?:\.|\s+)[A-Za-z_]\w*")
+EXTERNAL = re.compile(r"(?P<dll>[\w\-]+?)(?:\.dll)?\s*!\s*(?P<fn>\w+)$", re.I)
+READ_HINT = ("read the decompile in facts\\%s.json and settle it before READY; a game-file value is read from the install, a "
+             "script's behaviour from the script, a wrong decompile is a database fix for addr-lib-agent")
+RUNTIME_HINT = ("a runtime-state row cites the exe instruction where the value enters (0x00[4-9A-F]xxxxx) in its statement "
+                "and names, after `runtime-state:`, an Eluvian tool and field that would settle it (e.g. `eluvian creature.field`)")
+
+
+def import_called(fn, dll, name):
+    """None when the facts of exe function `fn` show a CALL to import dll!name, else why not. The facts' callees list an
+    import as an external callee named `KERNEL32.DLL::GetTickCount` (matched case-insensitively, with or without .dll)."""
+    import json
+    import check_readings as cr
+    p = os.path.join(cr.cache_dir(), "facts", fn + ".json")
+    if not os.path.isfile(p):
+        return "no facts for %s: read it first" % fn
+    try:
+        callees = json.load(open(p, encoding="utf-8"))["value"].get("callees") or []
+    except (OSError, ValueError, KeyError):
+        return "facts for %s unreadable: read it first" % fn
+    want = ("%s.dll::%s" % (dll, name)).lower()
+    for c in callees:
+        n = str(c.get("name", "")).lower() if isinstance(c, dict) else ""
+        if n in (want, "%s::%s" % (dll.lower(), name.lower())):
+            return None
+    return "%s does not call %s!%s" % (fn, dll, name)
+
+
+def new_row_problem(r):
+    """Why a row a patch adds (not `seed`) is refused, else None."""
+    read = r["read"].strip()
+    kind, _, rest = read.partition(":")
+    kind, rest = kind.strip().lower(), rest.strip()
+    fn = function_of(r["gog"])
+    hint = READ_HINT % (fn or r["gog"].strip() or "unknown")
+    if kind == "runtime-state":
+        if not CODE_ADDR.search(r["statement"]):
+            return "%s: the statement cites no exe instruction address; %s" % (RUNTIME_HINT, hint)
+        if not OBSERVATION.search(rest):
+            return "%s: no observation named; %s" % (RUNTIME_HINT, hint)
+        return None
+    if kind == "external":
+        m = EXTERNAL.fullmatch(rest)
+        if not m:
+            return "external names <dll>!<function>; " + hint
+        if fn is None:
+            return "external: the row's gog is no exe address; " + hint
+        why = import_called(fn, m.group("dll"), m.group("fn"))
+        return None if why is None else "%s; %s" % (why, hint)
+    return hint
 
 
 def lint(patch, all_lines=False, tree=None, ghidra=True):
@@ -329,6 +397,10 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
     registered = inferences.keys(inferences.load(path)) | inferences.keys([r for _, r in added_rows])
     for n, r in added_rows:
         if r["read"].lower() == "seed":
+            continue
+        why = new_row_problem(r)
+        if why:
+            flags.append((inferences.PATH, n, "INFERENCE-READ", "%s   <- %s" % (r["statement"][:100], why)))
             continue
         bad = unread(r["gog"])
         if bad:

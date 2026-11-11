@@ -147,6 +147,11 @@ def cmd_open(a):
                                                  ", ".join("%s %d" % kv for kv in sorted(counts.items()))))
     print("  missing in Paragon (port, or a not-needed row): %d; failed readings (run --retry-failed, then a third): %d"
           % (len(missing), len(failed)))
+    wait = needs_reading(os.path.basename(a.run.rstrip("\\/")))
+    if wait:
+        print("  needs reading (handed back by a porter; `take` skips them until a reading is stored): %d" % len(wait))
+        for f, t in sorted(wait.items()):
+            print("    %s: %s" % (f, t["needs_reading"]))
 
 
 def cmd_calls(a):
@@ -322,6 +327,17 @@ def queue_save(q):
     os.replace(tmp, QUEUE)
 
 
+def needs_reading(run=None):
+    """The queue's needs-reading entries (a function a porter handed back with `release --fn`: no tag, a reason), of one
+    run by its folder name or all."""
+    return {f: t for f, t in queue_load().items() if t.get("needs_reading") and (run is None or t.get("run") == run)}
+
+
+def has_reading(fn):
+    """Whether the function has a reconciled reading in the chain cache (the lint's test of an unread function)."""
+    return cr.extras.reconciled(cr.extras.reading_at(cr.cache_dir(), "0x%08X" % int(fn, 16)))
+
+
 def call_graph(addr):
     """The function's direct callers and callees, from the facts store (empty when it isn't there)."""
     p = os.path.join(FACTS, "0x%08X.json" % int(addr, 16))
@@ -355,7 +371,10 @@ def cmd_take(a):
             return waiting[tag]
 
         for f, t in list(q.items()):
-            if now - t["at"] > STALE_HOURS * 3600 and t["tag"] != a.tag and not has_work(t["tag"]):
+            if t.get("needs_reading"):
+                if has_reading(f):  # a reading is stored: the function is free again
+                    del q[f]
+            elif now - t["at"] > STALE_HOURS * 3600 and t["tag"] != a.tag and not has_work(t["tag"]):
                 del q[f]
         held = {f for f, t in q.items() if t["tag"] == a.tag}
         by_fn = {}
@@ -373,7 +392,7 @@ def cmd_take(a):
         # A caller and its callee are often one behaviour (a script command and the manager method it calls), so a
         # function whose direct caller or callee another tag holds is not handed out: two porters did one bark clear
         # and one party-leader reorder that way (2026-11-10).
-        others = {int(f, 16) for f, t in q.items() if t["tag"] != a.tag}
+        others = {int(f, 16) for f, t in q.items() if t["tag"] != a.tag and not t.get("needs_reading")}
         near = set(others)
         # A batch shares source files: the located Rust file groups the functions, whole groups first (portfiles.py).
         cites = portfiles.citation_index(REPO)
@@ -430,6 +449,8 @@ def cmd_release(a):
     """A porter's takings given back after its batch is on master: the functions leave the queue. Refused while the tag's
     branch has commits not on master, since its ported functions would be handed out again before their citations land
     (2026-11-10: releasing a READY batch's tag gave its ports to the next porter, which redid them)."""
+    if a.fn:
+        return release_fn(a)
     n = unmerged(a.tag)
     if not a.force and n:
         sys.exit("%s: port-%s has %d commits not on master; release after its batch is pushed (or --force for work "
@@ -443,6 +464,23 @@ def cmd_release(a):
     print("%s: released %d functions" % (a.tag, len(gone)))
 
 
+def release_fn(a):
+    """One function of the tag's takings handed back without failing the batch: it stays in the queue, taken by no one,
+    marked needs-reading with the reason, until a reading is stored for it (`take` frees it then; `open` lists it)."""
+    import time
+    if not a.reason or not a.reason.strip():
+        sys.exit("release --fn needs --reason \"<why>\"")
+    fn = hexa(int(a.fn, 16))
+    with Lock():
+        q = queue_load()
+        t = q.get(fn)
+        if not t or t.get("needs_reading") or t["tag"] != a.tag:
+            sys.exit("%s: %s is not among its takings" % (a.tag, fn))
+        q[fn] = {"tag": None, "run": t.get("run"), "at": time.time(), "needs_reading": a.reason.strip(), "from": a.tag}
+        queue_save(q)
+    print("%s: %s handed back, needs reading: %s" % (a.tag, fn, a.reason.strip()))
+
+
 def add_commands(sp):
     t = sp.add_parser("take", help="the next open functions of a run, taken for one porter")
     t.add_argument("run")
@@ -452,6 +490,8 @@ def add_commands(sp):
     r = sp.add_parser("release", help="a porter's takings given back, once its batch is on master")
     r.add_argument("tag")
     r.add_argument("--force", action="store_true", help="release even with commits not on master (abandoned work)")
+    r.add_argument("--fn", help="hand back only this function (address), marked needs-reading with --reason; the batch goes on")
+    r.add_argument("--reason", help="with --fn: why it cannot be ported without a reading")
     o = sp.add_parser("open", help="the sweep's differences by state; open ids to open_diffs.txt")
     o.add_argument("run")
     c = sp.add_parser("calls", help="the exe CALL instructions to each callee")

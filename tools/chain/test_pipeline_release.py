@@ -1,0 +1,101 @@
+"""Tests of `chain.py release <tag> --fn <addr> --reason <why>`, `open`'s needs-reading list and `take` skipping those until
+a reading is stored (no Ghidra, no git, no network): python -m unittest discover tools/chain"""
+import argparse
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import pipeline  # noqa: E402
+
+FN, OTHER = "0x00500000", "0x00600000"
+
+
+class Release(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = os.path.join(self.tmp.name, "cache")
+        os.makedirs(os.path.join(self.cache, "exe"))
+        self.queue = os.path.join(self.tmp.name, "queue.json")
+        self.run = os.path.join(self.tmp.name, "run-1")
+        os.makedirs(self.run)
+        for p in (mock.patch.object(pipeline, "QUEUE", self.queue),
+                  mock.patch.dict(os.environ, {"CHAIN_CACHE": self.cache}),
+                  mock.patch.object(pipeline, "unmerged", lambda tag: 0)):
+            p.start()
+            self.addCleanup(p.stop)
+        pipeline.queue_save({FN: {"tag": "a", "run": "run-1", "at": 1}, OTHER: {"tag": "a", "run": "run-1", "at": 1}})
+
+    def release(self, tag="a", fn=FN, reason="why not", force=False):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            pipeline.cmd_release(argparse.Namespace(tag=tag, force=force, fn=fn, reason=reason))
+        return out.getvalue()
+
+    def test_release_fn_hands_back_one_function_with_its_reason(self):
+        self.release()
+        q = pipeline.queue_load()
+        self.assertEqual(q[OTHER]["tag"], "a")  # the rest of the takings stay
+        self.assertIsNone(q[FN]["tag"])
+        self.assertEqual(q[FN]["needs_reading"], "why not")
+        self.assertEqual(list(pipeline.needs_reading("run-1")), [FN])
+        self.assertEqual(pipeline.needs_reading("run-2"), {})
+
+    def test_release_fn_needs_a_reason_and_the_tags_own_taking(self):
+        with self.assertRaises(SystemExit):
+            self.release(reason="")
+        with self.assertRaises(SystemExit):
+            self.release(tag="b")
+        with self.assertRaises(SystemExit):
+            self.release(fn="0x00700000")
+
+    def test_plain_release_still_gives_back_all_of_the_tags_takings(self):
+        out = self.release(fn=None, reason=None)
+        self.assertIn("released 2 functions", out)
+        self.assertEqual(pipeline.queue_load(), {})
+
+    def test_open_lists_needs_reading_apart(self):
+        self.release()
+        with mock.patch.object(pipeline, "states", lambda run: ({"nodes": {}}, {})):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                pipeline.cmd_open(argparse.Namespace(run=self.run))
+        self.assertIn("needs reading", out.getvalue())
+        self.assertIn("%s: why not" % FN, out.getvalue())
+
+    def take(self, count=5):
+        a = argparse.Namespace(run=self.run, count=count, tag="b", subsystem=None)
+        st = {FN + "#1": ("open", ""), "0x00700000#1": ("open", "")}
+        nodes = {FN: {}, "0x00700000": {}}
+        with mock.patch.object(pipeline, "states", lambda run: ({}, st)), \
+                mock.patch.object(pipeline, "load_state", lambda run: {"nodes": nodes}), \
+                mock.patch.object(pipeline.portfiles, "citation_index", lambda repo: {}), \
+                mock.patch.object(pipeline.portfiles, "locate", lambda *a: None), \
+                mock.patch.object(pipeline.portfiles, "from_reading", lambda a: None), \
+                mock.patch.object(pipeline, "write_port_files", lambda *a: None), \
+                mock.patch.object(pipeline, "call_graph", lambda f: set()), \
+                mock.patch.object(pipeline.subprocess, "run", lambda *a, **k: None), \
+                contextlib.redirect_stdout(io.StringIO()):
+            pipeline.cmd_take(a)
+        with open(os.path.join(self.run, "take-b.txt"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_take_skips_a_needs_reading_function_until_a_reading_is_stored(self):
+        self.release()
+        self.assertNotIn(FN, self.take())
+        self.assertIn(FN, pipeline.queue_load())  # still waiting
+        with open(os.path.join(self.cache, "exe", FN + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"readings": 2}, f)
+        self.assertIn(FN, self.take())
+        self.assertEqual(pipeline.queue_load()[FN]["tag"], "b")
+
+
+if __name__ == "__main__":
+    unittest.main()

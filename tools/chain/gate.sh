@@ -23,6 +23,7 @@ say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 inferences_added() {  # <base>: the register's rows the work tree adds against base, listed beside the ledger's left rows
     local n; n=$(python "$CHAIN/inferences.py" added "$1" | wc -l)
     echo "inferences added: $n"
+    echo "inference register: $(python "$CHAIN/inferences.py" count dev/inferences.csv) rows"
     [ "$n" = 0 ] || python "$CHAIN/inferences.py" added "$1" | head -20
 }
 

@@ -3,6 +3,7 @@
     python inferences.py normalise <file>     # conflict markers dropped, one row per (file, statement), sorted, proper CSV
     python inferences.py markdown [<file>]    # the register as Markdown, for posting to #169 (prints; posts nothing)
     python inferences.py added <base> [<head>]   # the rows a commit range adds, one per line
+    python inferences.py count <file>         # the register's row count
 
 A row: gog (the exe function's address, 0x00XXXXXX, or `unknown`), file, statement (the text after the word INFERRED on
 the line), read (the reading or facts that bound it; `seed` for the rows made from master's marks, which the lint does
@@ -126,6 +127,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "normalise" and len(sys.argv) > 2:
         normalise(sys.argv[2])
+    elif cmd == "count" and len(sys.argv) > 2:
+        print(len(load(sys.argv[2])))
     elif cmd == "markdown":
         print(markdown(load(sys.argv[2] if len(sys.argv) > 2 else os.path.join(REPO, PATH))))
     elif cmd == "added" and len(sys.argv) > 2:
