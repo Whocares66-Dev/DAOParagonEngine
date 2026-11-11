@@ -1919,6 +1919,19 @@ CONTAINER = re.compile(r"(?i)list|vector|array|\bmap\b|\bset\b|queue|table|pool|
                        r"entries|items|slots")
 
 
+def refuse_unsettled(k, v, spec_path, what):
+    """The one gate for the porter's inputs (spec files and porter hand-backs): a node is portable only when its status is
+    done and its stored exe reading is reconciled. Otherwise one line is printed, a spec left by an earlier run is removed so
+    nobody ports from it, and True is returned. Nodes the run stopped or never reached are quiet: nothing was meant to be read."""
+    if v["status"] == "done" and extras.reconciled(get_exe(k)):
+        return False
+    if spec_path and os.path.exists(spec_path):
+        os.remove(spec_path)
+    if v["status"] not in ("stopped", "queued"):
+        print("%s %s: not reconciled (%s): %s" % (k, v.get("name"), v["status"], what))
+    return True
+
+
 def cmd_spec(a):
     """One markdown per audited function: the porter's brief, from the reading itself."""
     state = load(a.run)
@@ -1939,15 +1952,7 @@ def cmd_spec(a):
     n = 0
     blocked = blocked_by(nodes)
     for k, v in sorted(nodes.items()):
-        if v["status"] == "failed":
-            with open(os.path.join(d, k + ".md"), "w", encoding="utf-8") as f:
-                f.write("# BLOCKER %s %s\n\nThe readings disagree%s; this function and every path above it (%s) wait for a "
-                        "decision.\n\n%s\n" % (k, v.get("name"), " (unresolved: a deeper read is next)" if v.get("person_only") else "",
-                                                 ", ".join(x for x, b in sorted(blocked.items()) if k in b) or "none",
-                                                 "\n".join("- %s: %s / %s" % tuple(x) for x in v.get("reconcile_now") or [])
-                                                 or str(v.get("error"))))
-            continue
-        if v["status"] != "done":
+        if refuse_unsettled(k, v, os.path.join(d, k + ".md"), "no spec"):
             continue
         ans = v["answer"]
         facts = exe().facts(k)
@@ -2098,8 +2103,11 @@ def cmd_porter(a):
             bad += 1
     for k, x in sorted(given.items()):
         v = nodes.get(k)
-        if not v or v["status"] != "done":
+        if not v:
             print("NOT-SETTLED %s: the run has no settled reading of it (%s)" % (k, v and v["status"]))
+            bad += 1
+            continue
+        if refuse_unsettled(k, v, None, "no spec"):
             bad += 1
             continue
         facts = _cached("facts", k)

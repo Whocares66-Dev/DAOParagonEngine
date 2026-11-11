@@ -810,3 +810,28 @@ def cmd_readings_stats(C, a):
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
             f.write(text)
+
+
+# ---------------------------------------------------------------- a reading settled enough to port from
+
+def reconciled(r):
+    """A stored exe reading (exe/<addr>.json) is reconciled when two readers agreed on it (readings >= 2), or it is the
+    driver's own single-reading class (readings == 1, no double_read: a small straight-line function). A function read once
+    for a future port's spec carries a double_read note and is not."""
+    if not r:
+        return False
+    if r.get("readings", 0) >= 2:
+        return True
+    return r.get("readings") == 1 and not r.get("double_read")
+
+
+def reading_at(cache, addr):
+    """The stored exe reading of a function under `cache`, or None."""
+    p = os.path.join(cache, "exe", addr + ".json")
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
