@@ -91,13 +91,13 @@ impl crate::combat::CreatureData {
 }
 
 impl crate::world::Object {
-    /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities` (`partyData`, made by
-    /// `EnsurePartyData` 0x0071CCD0 when the creature enters the party's pool and deleted by `UnregisterAttributes` 0x00719B70:
-    /// `has_party_data`) and `FindInstance` (0x00629F90) finds an instance of the ability (one the creature has), the instance's Status
-    /// (`Attribute<int>::Set`) is the value, which the interface reads ([`CreatureData::ability_gui`](crate::combat::CreatureData));
-    /// else nothing is written. Whether it wrote. Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A).
-    pub fn set_ability_gui_attribute(&mut self, has_party_data: bool, ability: i32, value: i32) -> bool {
-        if !has_party_data || !self.abilities.contains(&ability) {
+    /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities` (`partyData`,
+    /// `has_party_data`, [`crate::interface::quickbar::has_party_data`]) and `FindInstance` found an instance of the ability
+    /// (`found`, [`crate::combat::ability::find_instance`]), the instance's Status (`Attribute<int>::Set`) is the value, which the
+    /// interface reads ([`CreatureData::ability_gui`](crate::combat::CreatureData)); else nothing is written. Whether it wrote.
+    /// Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A).
+    pub fn set_ability_gui_attribute(&mut self, has_party_data: bool, found: bool, ability: i32, value: i32) -> bool {
+        if !has_party_data || !found {
             return false;
         }
         let gui = &mut self.creature.ability_gui;

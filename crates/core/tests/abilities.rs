@@ -1102,22 +1102,49 @@ fn effect_matcher_vfx_is_0x00742d10_compares_the_engine_int_2_not_the_script_int
     assert!(!listed(&w), "the engine int 2 is");
 }
 
-/// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): the ability's Status is written only where the stats have their
-/// `CreatureAbilities` (the creature in the party's pool) and `FindInstance` (0x00629F90) finds the ability among the creature's.
+/// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40) over `CreatureAbilities::FindInstance` (0x0062AF90): the ability's Status
+/// is written only where the stats have their `CreatureAbilities` and an instance is found in the list of the ability's type: the
+/// creature's own abilities for a spell or mode, its item-ability instances (`GetInstanceList(4)`, 0x00629F90) for an item's.
 #[test]
 fn set_ability_gui_attribute_writes_only_for_an_instance_of_a_creature_with_party_data() {
+    use paragon_core::{ItemInstance, find_instance};
     let (mut w, area) = world();
-    let c = common::creature(&mut w, area, 0, [0.0; 3]);
+    let c = creature(&mut w, area);
     let o = w.get_mut(c).unwrap();
-    o.abilities.add_ability(7);
-    o.creature.modal.push(7);
-    assert!(!o.set_ability_gui_attribute(false, 7, 0), "no CreatureAbilities");
-    assert!(!o.set_ability_gui_attribute(true, 8, 0), "no instance of the ability");
+    o.abilities.add_ability(MODE);
+    o.creature.modal.push(MODE);
+    let data: Option<&dyn Data> = Some(&Rows);
+    assert!(find_instance(&w, data, c, MODE));
+    assert!(!find_instance(&w, data, c, SPELL), "a spell the creature does not have");
+    assert!(!find_instance(&w, data, c, 99), "no AbilityType");
+    let o = w.get_mut(c).unwrap();
+    assert!(
+        !o.set_ability_gui_attribute(false, true, MODE, 0),
+        "no CreatureAbilities"
+    );
+    assert!(
+        !o.set_ability_gui_attribute(true, false, SPELL, 0),
+        "no instance of the ability"
+    );
     assert_eq!(
-        o.creature.ability_status(7),
+        o.creature.ability_status(MODE),
         1,
         "nothing written: the mode's own Status"
     );
-    assert!(o.set_ability_gui_attribute(true, 7, 0));
-    assert_eq!(o.creature.ability_status(7), 0);
+    assert!(o.set_ability_gui_attribute(true, true, MODE, 0));
+    assert_eq!(o.creature.ability_status(MODE), 0);
+    // An item's ability is found in the item instances, not in the creature's abilities.
+    assert!(!find_instance(&w, data, c, ITEM));
+    w.party_state.item_abilities.insert(
+        c,
+        vec![ItemInstance {
+            ability: ITEM,
+            tag: "ring".into(),
+            item: 5,
+        }],
+    );
+    assert!(find_instance(&w, data, c, ITEM));
+    let o = w.get_mut(c).unwrap();
+    assert!(o.set_ability_gui_attribute(true, true, ITEM, 1));
+    assert_eq!(o.creature.ability_status(ITEM), 1);
 }

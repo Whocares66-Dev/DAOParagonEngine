@@ -817,9 +817,10 @@ pub fn ability_pending(
     }
     // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the quickbar's toggle of
     // the ability is reset whatever the answer.
-    let has_party_data = crate::party::in_pool(f.world, caster);
+    let has_party_data = crate::interface::quickbar::has_party_data(f.world, caster);
+    let found = find_instance(f.world, f.data, caster, ability);
     if let Some(o) = f.world.get_mut(caster) {
-        o.set_ability_gui_attribute(has_party_data, ability, 0); // 0x007A8585 (the call at 0x007A858A)
+        o.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
     // An item ability holds its item's place for the caster (0x007A8715..0x007A8790) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
@@ -834,6 +835,23 @@ pub fn ability_pending(
         Some(RESULT_SUCCESS) => Ok(()),
         _ => Err(FAILED),
     }
+}
+
+/// `CreatureAbilities::FindInstance(ability, no tag)` (0x0062AF90): none for an ability with no `AbilityType` (0x0062AF9C); else the
+/// instance list of its type (`GetInstanceList`, 0x00629F90: types 2, 3 and 4 have their own, any other the default list), walked
+/// by the ability alone (`AbilityInstance::FindInList`). Type 4, an item's ability, is the creature's item-ability instances (the
+/// party's `item_abilities`); the others are the abilities the creature has. Whether one was found.
+pub fn find_instance(world: &World, data: Option<&dyn Data>, who: u32, ability: i32) -> bool {
+    let kind = data
+        .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
+        .unwrap_or(0);
+    if kind == 0 {
+        return false;
+    }
+    if kind == ITEM_TYPE {
+        return crate::party::item_abilities::instance_of(world, who, ability, "").is_some();
+    }
+    world.get(who).is_some_and(|o| o.abilities.contains(&ability))
 }
 
 /// `CSSubActionHandler::QueueAimFireIfSeen`'s test (0x007A4DD0): whether the caster sees what the use is aimed at, which decides that
