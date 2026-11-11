@@ -51,7 +51,6 @@ unknown,crates/core/src/combat/aoe.rs,""" marks what is inferred (#169); the eig
 0x007A12E0,crates/core/src/effects/death.rs,its own death step is not read). What else the native side removes is not,seed
 0x007AB313,crates/core/src/effects/death.rs,that the update is,seed
 0x0064A850,crates/core/src/effects/functions.rs,none queued here.,seed
-0x00759880,crates/core/src/effects/hand_items.rs,not read: the exe applies the stealth refresh on the creature's next update; here it is applied where the flag is set,seed
 0x00A5A250,crates/core/src/effects/manager.rs,the getter's default for an index past the end is unread).,seed
 0x007E8C10,crates/core/src/effects/projectiles.rs,"and its flight ended on a stop or an arrival, the projectile left where it is to",seed
 0x007E8C10,crates/core/src/effects/projectiles.rs,the,seed

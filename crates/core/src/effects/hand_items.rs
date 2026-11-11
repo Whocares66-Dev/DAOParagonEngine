@@ -130,6 +130,7 @@ pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
     }
     let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
     if crate::party::in_party(f.world, creature) {
+        // the in-party byte: CALL 0x006BC432 (0x00838210)
         for item in f.hand_items(creature) {
             if stealth {
                 f.apply_hand_item_stealth(item); // the callback pushed at 0x006BC446 (0x006BC360)
