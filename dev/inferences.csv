@@ -99,6 +99,7 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x00819420,crates/core/src/traps.rs,the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule,external: PhysXLoader.dll!NxCreatePhysicsSDK
 0x006BAFE0,crates/core/src/world.rs,`CCCreature::~CCCreature` 0x006BAFE0 touches no other creature's rings and,seed
 0x00751FB0,crates/core/src/world.rs,every creature and placeable the save writes has its model (those of the area shown do).,seed
+0x0079F300,crates/core/src/world.rs,is never given 1 (the exe's pool begins at 1; what Dragon Age's own constants are is not read: INFERRED).,seed
 0x006BD4D0,crates/core/src/world/creature.rs,"its writer is not read, the app takes it as hostility to the controlled",seed
 0x0074DBA0,crates/core/src/world/doors.rs,`Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).,seed
 0x007500D0,crates/core/src/world/doors.rs,its caller,seed

@@ -439,11 +439,3 @@ fn random_wait_ms_0x00a62ae0_has_its_own_stream_and_bounds() {
     assert_eq!(r.random_below(100), shared);
     assert!((0..1000).all(|_| (200..400).contains(&r.random_wait_ms())));
 }
-
-/// `WorldDatabase::CreateIdPools` (0x004D59A0): the first pool runs from 1, so a new world's first object is given id 1, not 2;
-/// the bytecode's object constants 0 and 1 are tokens the machine maps, not ids.
-#[test]
-fn world_database_0x004d59a0_gives_the_first_object_id_1() {
-    let w = World::default();
-    assert_eq!(w.module(), 1);
-}

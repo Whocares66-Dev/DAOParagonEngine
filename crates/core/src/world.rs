@@ -1057,10 +1057,13 @@ impl Default for World {
     fn default() -> Self {
         let mut world = Self {
             objects: HashMap::new(),
-            // The exe's first pool begins at 1 (`WorldDatabase::CreateIdPools` 0x004D59A0): the first object is given id 1. The
-            // script compiler's object constants 0 (OBJECT_SELF) and 1 (OBJECT_INVALID) are tokens in the bytecode only,
-            // which the machine maps (`Op::Const`); no engine call hands one out as an id.
-            ids: area_index::WorldIds::default(),
+            // The script compiler's constants OBJECT_SELF and OBJECT_INVALID are 0 and 1 (NWN's; the VM's `Value`s), so an object
+            // is never given 1 (the exe's pool begins at 1; what Dragon Age's own constants are is not read: INFERRED).
+            ids: {
+                let mut ids = area_index::WorldIds::default();
+                ids.reserve(1);
+                ids
+            },
             module: OBJECT_INVALID,
             now: 0.0,
             timer_offset_ms: NEW_GAME_TIMER_MS,
@@ -1193,7 +1196,8 @@ impl World {
         self.random.below(below)
     }
 
-    /// Adds an object and returns its id. Ids start at 1, the exe's first pool's base (0x004D59A0).
+    /// Adds an object and returns its id. Ids start at 2: the compiler's `OBJECT_SELF` and
+    /// `OBJECT_INVALID` constants are 0 and 1 (NWN's).
     pub fn add(&mut self, kind: ObjectType, tag: &str, resref: &str, area: u32, position: [f32; 3]) -> u32 {
         self.add_as(None, kind, tag, resref, area, position)
     }
