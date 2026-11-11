@@ -2033,7 +2033,7 @@ fn every_appearance_change_works_the_style_out_again() {
     call(&mut w, &data, c, 137, &[O(sword), I(2)]);
     assert_eq!(style(&mut w), 1);
     // `CAppearance::SetSlotMaterialType` (0x00747DD0): the main hand's appearance slot (3) holds the new material.
-    assert_eq!(w.get(c).unwrap().creature.slot_looks.material[3], Some(2));
+    assert_eq!(w.get(c).unwrap().creature.slot_looks.material[3], 2);
     // An unworn item's does not.
     let spare = made(&mut w, 2);
     w.get_mut(c).unwrap().state.insert("weapon_style", 0);

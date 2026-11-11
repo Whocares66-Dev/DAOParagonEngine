@@ -97,11 +97,31 @@ pub fn mask_to_slot(mask: u32) -> u8 {
 
 /// The per-slot values of a creature's appearance (the appearance's tint block) that its items write: the heraldry bytes
 /// (+0xD3 + slot, `SetSlotHeraldry`; the list a save keeps, GFF4 0x3FC6) and the material types (+0xDC + 4 slot,
-/// `SetSlotMaterialType`). `None` where nothing has written the slot since the creature was made (what the creature template's load writes is the loader's).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `SetSlotMaterialType`). A creature's template load writes a slot only through its items' equips (`SetSlotFromItem`
+/// 0x00748DA0 at 0x006C1801: `LoadEquipItemList` 0x006BCC30 equips each Equip_ItemList entry); `ReadFromGff3` 0x00748AE0 reads
+/// no slot value, and `LoadFromCreatureTemplate` 0x006A4F00 is the chargen preload's and the cutscene bind's. `None` in
+/// `heraldry` where nothing has written the slot since the creature was made; a slot nothing has written holds
+/// [`UNSET_MATERIAL`] in `material`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotLooks {
     pub heraldry: [Option<u8>; APPEARANCE_SLOTS],
-    pub material: [Option<i32>; APPEARANCE_SLOTS],
+    pub material: [i32; APPEARANCE_SLOTS],
+}
+
+/// The material every slot holds when `CAppearance::CAppearance` (0x0074A440) has made it: -1, written to +0x148 to +0x160
+/// at 0x0074A52B to 0x0074A54F (the `OR EAX,0xFFFFFFFF` at 0x0074A4E2 and 0x0074A513 are all that sets EAX before them).
+pub const UNSET_MATERIAL: i32 = -1;
+
+/// `GetSlotMaterialType`'s answer for a slot of 7 or more (0x00747DC5: `MOV EAX,0xFF`).
+pub const NO_SLOT_MATERIAL: i32 = 0xFF;
+
+impl Default for SlotLooks {
+    fn default() -> Self {
+        Self {
+            heraldry: [None; APPEARANCE_SLOTS],
+            material: [UNSET_MATERIAL; APPEARANCE_SLOTS],
+        }
+    }
 }
 
 impl SlotLooks {
@@ -120,8 +140,16 @@ impl SlotLooks {
     /// `CAppearance::SetSlotMaterialType` (0x00747DD0): the material kept for a slot below 7.
     pub fn set_slot_material_type(&mut self, slot: u8, value: i32) {
         if let Some(m) = self.material.get_mut(usize::from(slot)) {
-            *m = Some(value);
+            *m = value;
         }
+    }
+
+    /// `CAppearance::GetSlotMaterialType` (0x00747DB0): the material kept for a slot below 7, else [`NO_SLOT_MATERIAL`].
+    pub fn slot_material_type(&self, slot: u8) -> i32 {
+        self.material
+            .get(usize::from(slot))
+            .copied()
+            .unwrap_or(NO_SLOT_MATERIAL)
     }
 
     /// `CAppearance::SetSlotFromItem` (0x00748DA0) for the two values kept here: the item's heraldry byte (item +0x46C) and

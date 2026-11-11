@@ -239,9 +239,9 @@ pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Optio
 /// The material is read at 0x006A0270, the label's test at 0x006A02E6 and 0x006A0343: an empty label or "INVALID" is "Unknown"
 /// (0x006A0341 to 0x006A035E).
 fn impact_armour_label(install: &Index, target: &paragon_core::Object) -> String {
-    // A slot nothing has written since the creature was made keeps what its template load wrote (not modelled here):
-    // taken as the 0xFF the slot getter answers for a slot out of range.
-    let mut material = target.creature.slot_looks.material[CHEST_APPEARANCE_SLOT].unwrap_or(NO_SLOT_MATERIAL);
+    // A slot nothing has written holds the appearance constructor's -1 (0x0074A52B); the template's equips write it
+    // through `SetSlotFromItem` as they are made (0x006C1801).
+    let mut material = target.creature.slot_looks.slot_material_type(CHEST_APPEARANCE_SLOT);
     if let Some(m) = cell_int(install, "materialtypes.gda", material, "Sound_MatType") {
         material = m;
     }
@@ -252,10 +252,7 @@ fn impact_armour_label(install: &Index, target: &paragon_core::Object) -> String
 }
 
 /// The appearance slot of the chest (`SlotOfInventorySlot` 0x007480D0: inventory slot 4 to 0).
-const CHEST_APPEARANCE_SLOT: usize = 0;
-
-/// `GetSlotMaterialType`'s answer for a slot out of range (0x00747DC5: `MOV EAX,0xff`).
-const NO_SLOT_MATERIAL: i32 = 0xFF;
+const CHEST_APPEARANCE_SLOT: u8 = 0;
 
 /// The label `PlayImpactSound` uses for an empty or "INVALID" one (the string at 0x006A0341).
 const UNKNOWN_LABEL: &str = "Unknown";
