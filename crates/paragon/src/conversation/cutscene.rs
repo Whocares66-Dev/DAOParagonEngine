@@ -1610,7 +1610,7 @@ fn camera_lift(
 /// ConversationStageName (exact name) nearest the hero, its heading's yaw alone (0x007D2AA0); else none.
 /// An empty ConversationStageName is none either way.
 ///
-/// A stage the area does not have is none as well: 0x007D2AA0 (ID 20798) returns 0 before it sets the stage, which
+/// A stage the area does not have is none as well, and `None` is the exe's false: 0x007D2AA0 (ID 20798) returns 0 before it sets the stage, which
 /// keeps the player's constructor's identity (0x007E27A7), and its caller in ID 13898 (0x0068E584) does not test
 /// the result and plays the cut all the same, so its actors and camera are put in the world's own frame (DAOLib
 /// dev/CUTSCENES.md, "The stage"). The exterior's `pre210_flemeth` opened inside Flemeth's hut is such a cut: its
@@ -1619,21 +1619,23 @@ fn camera_lift(
 /// to 265, forced in the Brecilian forest with the party-at-camp flag set, play in the black frame and end with the party
 /// at the origin (room -3) there too; the stage is the party camp's (`cam100ar_camp_plains`' StageList), and the line is
 /// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_core::controlled_exits_area`).
-fn line_stage(
+///
+/// `CutscenePlayer::SetStageByTag` (0x007D2AA0): `None` is its false, after which the cut's stage resource (.stg) is not bound
+/// (the find of the type 3 resource and the store to +0xC0 are on the success path alone, 0x007D2BBC) and the cut's places and
+/// cameras have no file to resolve against.
+fn set_stage_by_tag(
     line: &ConversationLine,
     area: Option<&crate::world::area::Area>,
     hero: Vec3,
     speaker: Option<Vec3>,
-) -> (Vec3, Quat) {
+) -> Option<(Vec3, Quat)> {
     // The empty tag fails first, StageAtCurrentLocation or not (0x007D2AED), and a missing speaker fails that branch
     // without falling back to the tag (0x007D2B43).
     if line.stage.is_empty() {
-        return (Vec3::ZERO, Quat::IDENTITY);
+        return None;
     }
     if line.stage_at_speaker {
-        let Some(speaker) = speaker else {
-            return (Vec3::ZERO, Quat::IDENTITY);
-        };
+        let speaker = speaker?;
         // The leader less the speaker, normalised in 3D, (1,0,0) below a squared length of 1e-6 (0x007D2B6E), then
         // ToAngle's atan2(-x, y) (0x007D2BD6).
         let way = hero - speaker;
@@ -1642,7 +1644,7 @@ fn line_stage(
         } else {
             way.normalize()
         };
-        return (speaker, Quat::from_rotation_z((-way.x).atan2(way.y)));
+        return Some((speaker, Quat::from_rotation_z((-way.x).atan2(way.y))));
     }
     let nearest = area.and_then(|a| {
         let named: Vec<_> = a.stages.iter().filter(|s| s.tag == line.stage).collect();
@@ -1652,11 +1654,11 @@ fn line_stage(
     match nearest {
         Some(s) => {
             let f = s.turn * Vec3::Y;
-            (s.at, Quat::from_rotation_z((-f.x).atan2(f.y)))
+            Some((s.at, Quat::from_rotation_z((-f.x).atan2(f.y))))
         }
         None => {
             warn!("line cut: no stage {} in the area", line.stage);
-            (Vec3::ZERO, Quat::IDENTITY)
+            None
         }
     }
 }
@@ -2225,7 +2227,10 @@ fn follow_dialogue(
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::leader(&world.0)).unwrap_or(Vec3::ZERO);
                 let speaker = place(crate::conversation::dialogue::speaker_of(&world, owner, line));
-                let stage = line_stage(line, shown.0.as_ref(), hero, speaker);
+                // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
+                let set_stage = set_stage_by_tag(line, shown.0.as_ref(), hero, speaker);
+                // The player's constructor leaves the identity where the stage was not set (0x007E27A7).
+                let stage = set_stage.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
                 let name = if line.cutscene_name.is_empty() {
                     format!("{file} line {at}")
                 } else {
@@ -2246,7 +2251,9 @@ fn follow_dialogue(
                 if !playing.has_voice_action() {
                     dialogue.cut_is_silent(file, at, time.elapsed_secs());
                 }
-                if !playing.cut.stage.is_empty() {
+                // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to +0xC0 after
+                // the success path's SetStage); each of its false returns leaves +0xC0 null.
+                if set_stage.is_some() && !playing.cut.stage.is_empty() {
                     let file = playing.cut.stage.to_ascii_lowercase();
                     let file = file.strip_suffix(".stg").unwrap_or(&file);
                     playing.stage_file = install
@@ -3509,6 +3516,24 @@ mod tests {
             camera_tag(&camera(false, false, "cam1_2_1"), &file, &cut, None),
             "cam1_2_1"
         );
+    }
+
+    /// `CutscenePlayer::SetStageByTag` (0x007D2AA0) answers false, and so binds no stage resource (0x007D2BBC), for an empty tag
+    /// (0x007D2AED), a missing speaker with StageAtCurrentLocation (0x007D2B43) and an area with no entry of the name (0x007D2B90).
+    #[test]
+    fn set_stage_by_tag_fails_for_an_empty_tag_a_missing_speaker_and_an_unknown_stage() {
+        let mut line = ConversationLine::default();
+        assert!(set_stage_by_tag(&line, None, Vec3::ZERO, Some(Vec3::X)).is_none());
+        line.stage = "st".into();
+        assert!(
+            set_stage_by_tag(&line, None, Vec3::ZERO, Some(Vec3::X)).is_none(),
+            "no area"
+        );
+        line.stage_at_speaker = true;
+        assert!(set_stage_by_tag(&line, None, Vec3::ZERO, None).is_none());
+        let (at, _) =
+            set_stage_by_tag(&line, None, Vec3::new(0.0, 5.0, 0.0), Some(Vec3::X)).expect("the speaker's place");
+        assert_eq!(at, Vec3::X);
     }
 
     #[test]

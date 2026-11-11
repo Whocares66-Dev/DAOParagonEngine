@@ -87,7 +87,15 @@ pub fn place_party(
         .into_iter()
         .filter(|m| world.get(*m).is_some())
         .collect();
-    let members: Vec<u32> = plays.iter().copied().filter(|m| *m != hero).collect();
+    let controlled = crate::party::controlled(world);
+    // The loop walks the whole pool, the hero too: when the hero is the controlled creature it is put at the arrival point and
+    // then run through GetSafeLocation as any active member is (0x006C762F, the CALL at 0x006C7636's fall-through). The app has
+    // put it on the point already (`put_hero`), so it is moved only where the search finds another spot.
+    let members: Vec<u32> = plays
+        .iter()
+        .copied()
+        .filter(|m| *m != hero || controlled == hero)
+        .collect();
     let rest: Vec<u32> = crate::party::pool(world)
         .into_iter()
         .filter(|m| *m != hero && !members.contains(m))
@@ -98,7 +106,6 @@ pub fn place_party(
             o.active = false;
         }
     }
-    let controlled = crate::party::controlled(world);
     let swapped = world.party_state.follow.swapped;
     for member in members {
         // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last slot takes as a
@@ -115,10 +122,12 @@ pub fn place_party(
             *s = arrival.at[i] + arrival.right[i] * x + arrival.ahead[i] * y;
         }
         // `GetSafeLocation` is run for a creature that `IsActive` (slot 0x6C, 0x006C762F).
+        let mut moved = member != hero;
         if world.get(member).is_some_and(|o| o.is_active())
             && let Some(found) = safe(world, member, spot)
         {
             spot = found;
+            moved = true;
         }
         if let Some(o) = world.get_mut(member) {
             o.area = area;
@@ -133,7 +142,7 @@ pub fn place_party(
         // sf-creatures (#18): placed, so that a member already drawn (one the area itself places, entered again: the camp's
         // Alistair, Daveth and Jory back from the Wilds, drawn by spawn_area where the script world had them, in the area left)
         // is moved to its slot rather than its old place copied back from its entity (places_to_world).
-        if !world.placed.contains(&member) {
+        if moved && !world.placed.contains(&member) {
             world.placed.push(member);
         }
     }
@@ -198,8 +207,10 @@ mod tests {
             asked.push((member, spot));
             None
         });
-        // No member beyond the hero: nothing asked, and the hero is left where the transition put it.
-        assert!(asked.is_empty());
+        // No member beyond the hero, which is run through the safe search at the arrival point (0x006C762F) and, finding none,
+        // is left where the transition put it.
+        assert_eq!(asked, [(hero, [10.0, 20.0, 0.5])]);
+        assert!(world.placed.is_empty());
     }
 
     /// A pool member crosses an area transition as the same object (the arrival, 0x006C73C0, adds the creature itself to the new
