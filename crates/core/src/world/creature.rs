@@ -13,6 +13,7 @@
 //! item-ability instances, are party/item_abilities.rs (called from 0x0062FB25, 0x0062FC4F, 0x0062FCAC);
 //! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
 
+use crate::interface::GameMode;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::Value;
@@ -611,9 +612,13 @@ impl Functions<'_> {
             }
             // SetStealthEnabled (0x006A2400) and SetGhost (0x006BBFC0) act on a change of the stored int alone, and their
             // hand items' effects follow (effects/hand_items.rs).
+            // SetStealthEnabled also takes an unchanged value through while the game mode is 9, loading (0x006A244C).
+            let loading = command == 758 && self.world.interface.game_mode == GameMode::Loading;
             let changed = matches!(command, 758 | 643)
                 && self.world.get(o).is_some_and(|x| {
-                    x.kind == ObjectType::Creature && fits(x) && x.state.get(key).copied().unwrap_or(0) != v
+                    x.kind == ObjectType::Creature
+                        && fits(x)
+                        && (loading || x.state.get(key).copied().unwrap_or(0) != v)
                 });
             // SetTeamId (0x0065BC30) takes the object out of its area's team and puts it back at the end of the new
             // team's list (`CCArea::RemoveObjectFromTeam` 0x00687A50, `AddObjectToTeam` 0x00687980), which GetTeam lists

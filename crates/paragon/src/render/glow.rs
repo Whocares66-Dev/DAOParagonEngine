@@ -150,7 +150,9 @@ pub(crate) fn creature_can_glow(w: &paragon_core::World, install: &daolib_sys::I
         && if w.creature_dead(id) {
             crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
         } else {
-            paragon_core::hostile_to(w, paragon_core::controlled(w), id)
+            // `CCCreature::IsControlled` (0x006A7D30): the creature is the controlled one (-1 when none, never a creature's).
+            id == paragon_core::controlled(w)
+                || paragon_core::hostile_to(w, paragon_core::controlled(w), id)
                 // Combat is 0x005D5E70's 1.
                 || w.interface.game_mode != GameMode::Combat
                 || o.state.get("combat_state").copied().unwrap_or(0) != 0

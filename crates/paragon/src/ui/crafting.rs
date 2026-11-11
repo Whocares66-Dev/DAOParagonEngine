@@ -50,7 +50,7 @@ fn template(
     let icon = g
         .text(ItemText::Icon)
         .filter(|i| !i.is_empty())
-        .map(|i| i.rsplit_once('.').map_or(i, |(name, _)| name).to_owned())
+        .map(|i| i.rsplit_once('.').map_or(i.as_str(), |(name, _)| name).to_owned())
         .or_else(|| {
             install
                 .worksheet_cell(6, base, "DefaultIcon")

@@ -442,9 +442,9 @@ impl Functions<'_> {
             // within 5 m (reachable, on the ground), and stays where it is if there is none. Any other
             // move of a creature ends with its body on the ground (the snap 0x006B1790: z =
             // GroundHeight, and at the nearest safe place where its capsule overlaps a shape or a creature
-            // there: placement.rs), but in game mode 9 (loading) or for a move of 0.05 m or less. Not ported:
-            // a party member sent onto the controlled creature's own spot takes its formation spot
-            // (0x006AA440).
+            // there: placement.rs), but in game mode 9 (loading) or for a move of 0.05 m or less. A party member
+            // asked for a safe position onto the controlled creature's own spot takes its formation spot first
+            // (0x006555F9, `place_in_party_formation`, 0x006AA440).
             22 => {
                 let o = m.pop_object()?;
                 let mut p = m.pop_vector()?;
@@ -453,6 +453,9 @@ impl Functions<'_> {
                     return Ok(());
                 };
                 if kind == ObjectType::Creature {
+                    if safe {
+                        p = crate::party::follow::place_in_party_formation(self.world, o, p);
+                    }
                     let found = safe
                         .then(|| {
                             self.data

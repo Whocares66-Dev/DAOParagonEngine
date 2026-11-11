@@ -20,6 +20,12 @@ impl paragon_core::Data for NoTables {
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
     }
+    // globals.gda's rows 12 to 15, the idle waits, in its Value column (0x3FC13DE1): the shipped 12000, 6000, 10000, 5000.
+    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+        (table == paragon_core::TABLE_GLOBAL && column_hash == 0x3FC1_3DE1)
+            .then(|| [12_000.0, 6_000.0, 10_000.0, 5_000.0].get((row - 12) as usize).copied())
+            .flatten()
+    }
 }
 
 /// What one expired countdown did: the rows it queued, the countdown after, the stream as it was before, and the row the
@@ -55,7 +61,7 @@ fn expire(mode: GameMode) -> Expired {
         command_ended: false,
         ambient: true,
     };
-    let base = base_ms(mode, false, paragon_core::hostile_to(&w, c, hero));
+    let base = base_ms(&NoTables, mode, false, paragon_core::hostile_to(&w, c, hero));
     let before = w.random;
     let mut countdown = Some(0);
     update(&mut w, c, &party, &frame, &mut countdown, &NoTables);

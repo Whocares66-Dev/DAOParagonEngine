@@ -235,10 +235,11 @@ fn party_follow_should_move_0x00760980_lets_a_finished_players_move_follow() {
     );
 }
 
-/// `PartyFollow::ShouldMove` 0x00760AFC: the leader's Deathblow holds the party only while it is the leader's current
-/// command (`GetCurrentCommandType` 0x0073C600 reads no queue); one queued behind something else does not.
+/// `PartyFollow::ShouldMove` 0x00760AFC: the leader's Deathblow holds the party while it is the head of the leader's
+/// command list (`GetCurrentCommandType` 0x0073C600: under way, or the next queued with none begun); one queued behind
+/// the command under way does not.
 #[test]
-fn party_follow_should_move_0x00760980_holds_for_the_leaders_current_deathblow_alone() {
+fn party_follow_should_move_0x00760980_holds_for_the_leaders_head_deathblow() {
     let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
     let hero = w.hero();
     let deathblow = CommandData {
@@ -246,9 +247,20 @@ fn party_follow_should_move_0x00760980_holds_for_the_leaders_current_deathblow_a
         ..CommandData::default()
     };
     w.get_mut(hero).unwrap().commands.push_back(deathblow.clone());
-    assert!(should_move(&Functions::new(&mut w), members[0], hero, 0));
+    assert!(
+        !should_move(&Functions::new(&mut w), members[0], hero, 0),
+        "queued at the head, none begun"
+    );
+    w.get_mut(hero).unwrap().current = Some(CommandData {
+        kind: MOVE_TO_LOCATION,
+        ..CommandData::default()
+    });
+    assert!(
+        should_move(&Functions::new(&mut w), members[0], hero, 0),
+        "behind the command under way"
+    );
     w.get_mut(hero).unwrap().current = Some(deathblow);
-    assert!(!should_move(&Functions::new(&mut w), members[0], hero, 0));
+    assert!(!should_move(&Functions::new(&mut w), members[0], hero, 0), "under way");
 }
 
 /// `CCParty::MoveGroupTo` 0x00638B4B-0x00638BDE: the extra 300 ms is the whole group's or nobody's, by whether the
@@ -313,4 +325,19 @@ fn party_follow_update_0x00760dc0_sets_the_regoal_flag_on_a_move_under_way_even_
     follow_update(&mut Functions::new(&mut w), None);
     assert_eq!(spot(&w), Some(first));
     assert!(w.get(member).unwrap().current.as_ref().unwrap().flag(FLAG_REGOAL));
+}
+
+/// `CCCreature::PlaceInPartyFormation` 0x006AA440, as `SetPosition` (0x006555F9) and `JumpToLocation` (0x007A426A) ask it: a
+/// party member put onto the controlled creature's own spot takes its slot of the arrival formation about it; a spot
+/// farther off, or the controlled creature itself, is left where it is asked.
+#[test]
+fn place_in_party_formation_0x006aa440_puts_a_member_sent_onto_the_leader_in_its_slot() {
+    let (w, members) = party_of(1, [0.0, -20.0, 0.0]);
+    let hero = w.hero();
+    let leader_at = w.get(hero).unwrap().position;
+    let slot = paragon_core::place_in_party_formation(&w, members[0], leader_at);
+    assert_ne!(slot, leader_at, "the member does not stand on the leader");
+    let far = [leader_at[0] + 5.0, leader_at[1], leader_at[2]];
+    assert_eq!(paragon_core::place_in_party_formation(&w, members[0], far), far);
+    assert_eq!(paragon_core::place_in_party_formation(&w, hero, leader_at), leader_at);
 }

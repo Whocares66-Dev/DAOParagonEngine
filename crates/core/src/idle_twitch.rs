@@ -11,25 +11,34 @@ use crate::interface::GameMode;
 use crate::world::World;
 use crate::world::game::Data;
 
-/// `IDLE_TIME_PARTY_MEMBERS_MS`, `IDLE_TIME_HOSTILES_MS`, `IDLE_TIME_FRIENDLIES_MS` and `IDLE_TIME_GUI_MS`, globals.gda
-/// rows 12 to 15 (12000, 6000, 10000, 5000 in the shipped table).
-pub const PARTY_MS: i32 = 12_000;
-pub const HOSTILE_MS: i32 = 6_000;
-pub const FRIENDLY_MS: i32 = 10_000;
-pub const GUI_MS: i32 = 5_000;
+/// The `Value` column of `globals.gda` (the hash `CRules::GetGlobalFloat` is given at 0x006A5A42) and the rows of
+/// `IDLE_TIME_PARTY_MEMBERS_MS`, `IDLE_TIME_HOSTILES_MS`, `IDLE_TIME_FRIENDLIES_MS` and `IDLE_TIME_GUI_MS`.
+const VALUE_COLUMN: i32 = 0x3FC1_3DE1;
+const PARTY_ROW: i32 = 12;
+const HOSTILE_ROW: i32 = 13;
+const FRIENDLY_ROW: i32 = 14;
+const GUI_ROW: i32 = 15;
+
+/// A row's value as the exe reads it: `GetGlobalFloat(row, Value, 0.0)` truncated to an int.
+fn row_ms(data: &dyn Data, row: i32) -> i32 {
+    crate::global_float(Some(data), row, VALUE_COLUMN, 0.0) as i32
+}
 
 /// The row's value the countdown starts from: mode 3 (GUI) first, then party membership, then hostility to the
 /// controlled creature (0x006A5A02 to 0x006A5A77).
-pub fn base_ms(mode: GameMode, in_party: bool, hostile_to_controlled: bool) -> i32 {
-    if mode == GameMode::Gui {
-        GUI_MS
-    } else if in_party {
-        PARTY_MS
-    } else if hostile_to_controlled {
-        HOSTILE_MS
-    } else {
-        FRIENDLY_MS
-    }
+pub fn base_ms(data: &dyn Data, mode: GameMode, in_party: bool, hostile_to_controlled: bool) -> i32 {
+    row_ms(
+        data,
+        if mode == GameMode::Gui {
+            GUI_ROW
+        } else if in_party {
+            PARTY_ROW
+        } else if hostile_to_controlled {
+            HOSTILE_ROW
+        } else {
+            FRIENDLY_ROW
+        },
+    )
 }
 
 /// `v + rand() % ftol(v * 0.5) + initial`; a row that is not above 0 gives `initial` alone. `rand` is the draw.
@@ -46,9 +55,9 @@ pub fn countdown_ms(base: i32, rand: u32, initial: i32) -> i32 {
 /// local's controller count, the mover's appearance type and the tag registry, are the host's): `rand() % 5000` for one not hostile to the controlled creature, so
 /// the friendlies of an area do not twitch together; the hostile row's value, negated (-6000), for a hostile, so a
 /// spawned hostile twitches within 0 to 3 s.
-pub fn load_offset_ms(hostile_to_controlled: bool, rand: u32) -> i32 {
+pub fn load_offset_ms(data: &dyn Data, hostile_to_controlled: bool, rand: u32) -> i32 {
     if hostile_to_controlled {
-        -HOSTILE_MS
+        -row_ms(data, HOSTILE_ROW)
     } else {
         (rand % 5000) as i32
     }
@@ -176,7 +185,7 @@ pub fn update(
 ) {
     let Some(o) = world.get(object) else { return };
     let hostile = crate::combat::hostile_to(world, object, party.controlled);
-    let base = base_ms(party.mode, party.members.contains(&object), hostile);
+    let base = base_ms(data, party.mode, party.members.contains(&object), hostile);
     // Its two callers in `CCCreature::Update` (0x006BE4B0): the ambient branch (0x006BE6D2, whatever the Combatant and
     // statue bytes) and, for a creature not in it, the statue block (0x006BE87B `CMP byte [ESP+0x17], 0; JNZ`, the ambient
     // flag, then 0x006BE884 `CALL UpdateIdleTwitch`).
@@ -201,7 +210,7 @@ pub fn update(
     });
     // Set at the creature's load (OnCreated: the load's offset) and at a command's end (initial 0).
     if countdown.is_none() {
-        let offset = load_offset_ms(hostile, world.random.crt_rand());
+        let offset = load_offset_ms(data, hostile, world.random.crt_rand());
         *countdown = Some(countdown_ms(base, world.random.crt_rand(), offset));
     }
     if frame.command_ended {
@@ -240,6 +249,26 @@ pub fn update(
 mod tests {
     use super::*;
 
+    /// A globals.gda holding the shipped rows 12 to 15 (12000, 6000, 10000, 5000 ms) in its Value column.
+    struct Globals;
+
+    impl Data for Globals {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+            (table == crate::TABLE_GLOBAL && column_hash == VALUE_COLUMN)
+                .then(|| [12_000.0, 6_000.0, 10_000.0, 5_000.0].get((row - 12) as usize).copied())
+                .flatten()
+        }
+    }
+
     /// The wait is never shorter than its row and never longer than half again (0x006A59D0), for every kind of creature.
     #[test]
     fn a_countdown_is_its_row_plus_up_to_half_again() {
@@ -250,7 +279,7 @@ mod tests {
                 (GameMode::Combat, false, false),
                 (GameMode::Gui, false, false),
             ] {
-                let base = base_ms(mode, party, hostile);
+                let base = base_ms(&Globals, mode, party, hostile);
                 let t = countdown_ms(base, rand, 0);
                 assert!(t >= base && t < base + base / 2, "{mode:?} {party} {hostile}: {t}");
             }
@@ -261,20 +290,20 @@ mod tests {
     /// hostile shortest.
     #[test]
     fn the_gui_mode_overrides_who_the_creature_is() {
-        assert_eq!(base_ms(GameMode::Gui, true, false), GUI_MS);
-        assert_eq!(base_ms(GameMode::Gui, false, true), GUI_MS);
-        assert!(base_ms(GameMode::Explore, true, true) > base_ms(GameMode::Explore, false, false));
-        assert!(base_ms(GameMode::Explore, false, false) > base_ms(GameMode::Explore, false, true));
+        assert_eq!(base_ms(&Globals, GameMode::Gui, true, false), 5_000);
+        assert_eq!(base_ms(&Globals, GameMode::Gui, false, true), 5_000);
+        assert!(base_ms(&Globals, GameMode::Explore, true, true) > base_ms(&Globals, GameMode::Explore, false, false));
+        assert!(base_ms(&Globals, GameMode::Explore, false, false) > base_ms(&Globals, GameMode::Explore, false, true));
     }
 
     /// A hostile that has just loaded is due within 0 to 3 s (its first wait less its own row), a friendly later than a
     /// plain wait by up to 5 s, so the area's friendlies are staggered (0x006C2118).
     #[test]
     fn a_load_staggers_the_friendlies_and_hurries_the_hostiles() {
-        let hostile = countdown_ms(HOSTILE_MS, 2_999, load_offset_ms(true, 123));
+        let hostile = countdown_ms(6_000, 2_999, load_offset_ms(&Globals, true, 123));
         assert!((0..3_000).contains(&hostile), "{hostile}");
-        let a = countdown_ms(FRIENDLY_MS, 0, load_offset_ms(false, 0));
-        let b = countdown_ms(FRIENDLY_MS, 0, load_offset_ms(false, 4_999));
+        let a = countdown_ms(10_000, 0, load_offset_ms(&Globals, false, 0));
+        let b = countdown_ms(10_000, 0, load_offset_ms(&Globals, false, 4_999));
         assert_eq!(b - a, 4_999);
     }
 

@@ -224,8 +224,8 @@ pub use items::{
 pub use party::flee::{fan_step, flee_goal};
 pub use party::follow::{
     ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move,
-    issue_move, jump_spot, move_click, party_after_conversation, party_follow, replan, should_move, slot_of,
-    slot_offset, would_be, would_be_location,
+    issue_move, jump_spot, move_click, party_after_conversation, party_follow, place_in_party_formation, replan,
+    should_move, slot_of, slot_offset, would_be, would_be_location,
 };
 pub use party::item_abilities::{ItemInstance, has_ability_source, rebuild_after_load as rebuild_item_abilities};
 pub use party::names::{

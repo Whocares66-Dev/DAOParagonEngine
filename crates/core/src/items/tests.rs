@@ -1647,7 +1647,10 @@ fn made(w: &mut World, base: i32) -> u32 {
         ability: -1,
         ..ItemTemplate::default()
     };
-    w.get_mut(id).unwrap().item = Some(ItemData::of(&t));
+    let mut data = ItemData::of(&t);
+    // No ability (200000, the shipped items' none): an item ability would queue its own ABILITY_ACQUIRED events.
+    data.ability = 200_000;
+    w.get_mut(id).unwrap().item = Some(data);
     id
 }
 

@@ -258,6 +258,25 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<[f32;
     Some([at[0] + x * away, at[1] + y * away, at[2]])
 }
 
+/// `CCCreature::PlaceInPartyFormation` (0x006AA440) as its two script callers ask it (`SetPosition` 0x006555F9 for a safe
+/// position, `JumpToLocation` 0x007A426A): a party member that is not the controlled creature, asked for a spot whose
+/// squared distance in x and y from the controlled creature is under 0.01 (0x00655591, 0x007A423A), takes its slot of the
+/// arrival formation about the controlled creature instead; any other creature or spot, the spot given. The exe then asks
+/// GetSafeLocation about the answer, as the callers here do.
+pub fn place_in_party_formation(world: &World, creature: u32, at: [f32; 3]) -> [f32; 3] {
+    let leader = controlled(world);
+    let Some(l) = world.get(leader) else { return at };
+    let near = (at[0] - l.position[0]).powi(2) + (at[1] - l.position[1]).powi(2) < 0.01;
+    if near
+        && creature != leader
+        && crate::party::in_party(world, creature)
+        && let Some(slot) = slot_of(world, creature, leader).filter(|s| *s < SLOTS)
+    {
+        return would_be(world, leader, slot, true, None).unwrap_or(at);
+    }
+    at
+}
+
 /// What a creature is doing as the follow reads it: its current command, else its queue's first
 /// (0x0073C600); none for idle.
 fn doing(world: &World, o: u32) -> Option<&CommandData> {
@@ -300,9 +319,9 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     if distance_2d(o.position, reference) < start {
         return false;
     }
-    // The leader's current command alone (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC, which reads no queue): a
-    // Deathblow queued behind another command does not hold the party.
-    if l.current.as_ref().is_some_and(|c| c.kind == DEATHBLOW) {
+    // The head of the leader's command list (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC): the command under way or,
+    // with none begun, the next queued. A Deathblow behind another command does not hold the party.
+    if crate::commands::current_command_type(world, leader) == DEATHBLOW {
         return false;
     }
     // Another area, dead, or fighting: its combat data's state (`[+0xC60]`) set, or its attack target (`[+0xC60]+4`) not

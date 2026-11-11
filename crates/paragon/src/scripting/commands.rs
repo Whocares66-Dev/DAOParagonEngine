@@ -1752,6 +1752,13 @@ pub(crate) fn carry_out(
                         })
                         .map_or(target, Vec3::from_array)
                     }
+                    // JumpToLocation (0x007A4100): a party member sent onto the controlled creature's own spot takes its slot
+                    // of the arrival formation (0x007A426A, `PlaceInPartyFormation` 0x006AA440).
+                    (JUMP_TO_LOCATION, _) => Vec3::from_array(paragon_core::place_in_party_formation(
+                        &world.0,
+                        object.0,
+                        target.to_array(),
+                    )),
                     _ => target,
                 };
                 let reach = carry_out::jump_reach(command.kind);
