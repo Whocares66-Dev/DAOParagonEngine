@@ -164,7 +164,7 @@ impl Functions<'_> {
                     i.props.property_effects[at] = effect_id;
                 }
                 if let Some(e) = effect {
-                    self.apply_effect(wearer, e);
+                    self.apply_effect_on_object(wearer, e);
                 }
                 self.apply_passive_property_vfx(item, outer, at, id);
             }

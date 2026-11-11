@@ -114,7 +114,7 @@ impl Functions<'_> {
         e.duration_type = crate::effects::DURATION_INSTANT;
         e.duration = 0.0;
         e.ints = vec![row];
-        self.apply_effect(object, e);
+        self.apply_effect_on_object(object, e);
     }
 
     /// An object array's ids.
@@ -431,7 +431,7 @@ impl Functions<'_> {
                 let script = m.pop_string()?;
                 let active = m.pop_int()? != 0;
                 let no_perm_death = m.pop_int()?; // kept as +0xBD8 by a pooled creature only (0x00669550)
-                let made = self.create_object_flagged(kind, &template, l, &script, active, no_perm_death);
+                let made = self.create_object(kind, &template, l, &script, active, no_perm_death); // CALL 0x00687830 at 0x00669705
                 m.push(Value::Object(made));
             }
             707 => {

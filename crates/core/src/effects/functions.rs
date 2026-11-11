@@ -235,7 +235,7 @@ impl Functions<'_> {
                 }
                 let creator = creator_of(self.world, creator);
                 prepare(&mut e, duration_type, duration, creator, ability);
-                self.apply_effect(target, e);
+                self.apply_effect_on_object(target, e); // CALL 0x007A1A20 at 0x0065CB5C
             }
             596 => {
                 // Engine_ApplyEffectAtLocation (0x0065C830, effect_access.md): on the location's
@@ -632,7 +632,7 @@ impl Functions<'_> {
                 prepare(&mut e, duration_type, duration, creator, ability);
                 for member in crate::party::members(self.world) {
                     if self.world.get(member).is_some() && !(exclude_creator && member == creator) {
-                        self.apply_effect(member, e.clone());
+                        self.apply_effect_on_object(member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
                     }
                 }
             }

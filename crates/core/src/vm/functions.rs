@@ -15,6 +15,9 @@ use crate::world::{EngineData, ObjectType, World};
 /// The type byte of an event's handle: ENGINE_STRUCTURE_0 (script.ldf), 0x10 and up as NWN's.
 const EVENT: u8 = 0x10;
 
+/// `bNoPermDeath` of the script's `CreateObject` when none is wanted: its handler (0x00669550) keeps only a non-zero one.
+pub const NO_PERM_DEATH_CLEAR: i32 = 0;
+
 /// The script functions over a world, for one script run on behalf of the machine's caller
 /// (`OBJECT_SELF`).
 pub struct Functions<'a> {

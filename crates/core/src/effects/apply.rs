@@ -101,11 +101,15 @@ impl Functions<'_> {
         }
     }
 
-    /// Puts an effect on an object, as ApplyEffectOnObject does: on a creature, placeable, item or area of effect
+    /// The tail of the script command ApplyEffectOnObject (handler 0x0065CA20, 0x0065CAFB..0x0065CB07): the object's type
+    /// gate, then the effect given to its holder ([`Self::hold_effect`], `EffectsManager::AddEffect` 0x007A1920). Not the
+    /// exe's `EffectsManager::ApplyEffect` (0x007A0E30, [`Self::apply_effect`]), which hold_effect calls: that one runs the
+    /// effect's handler, this one chooses whether the holder takes it. Callers that apply an effect without the command (an
+    /// item's property, a party member) use it too. Puts an effect on an object: on a creature, placeable, item or area of effect
     /// alone, the rest dropped. Given its id; a
     /// scripted type's APPLY_EFFECT run on the target's script, and dropped if that marked it
     /// invalid; a native type handled here. An instant effect is then gone, the rest kept.
-    pub(crate) fn apply_effect(&mut self, target: u32, e: EffectData) {
+    pub(crate) fn apply_effect_on_object(&mut self, target: u32, e: EffectData) {
         let Some(o) = self.world.get(target) else { return };
         if !matches!(
             o.kind,
@@ -119,7 +123,7 @@ impl Functions<'_> {
     /// Puts an effect on whatever holds it (an object, or an area for one applied at a location), as
     /// `EffectsManager::AddEffect` (0x007A1920) does: its result `r` starts as the effect's invalid word (+0x48); a second
     /// valid effect of duration type 6 makes it 1 (`EffectList::CollectMatchingEffects` 0x00A64950 over duration type 6, the
-    /// invalid ones left out: includeInvalid 0); with `r` still 0 the effect is applied ([`Self::apply_listed`],
+    /// invalid ones left out: includeInvalid 0); with `r` still 0 the effect is applied ([`Self::apply_effect`],
     /// `EffectsManager::ApplyEffect` 0x007A0E30); a 1 marks it invalid (`SetInvalidWord(1)`); and then, whatever the result,
     /// it is put in the holder's list (`EffectList::AddEffect` 0x00A64900). So a refused or instant effect is listed too,
     /// invalid or not, until the holder's next age drops it ([`crate::effects::expire_effects`], `AgeEffect` 0x007A0B10).
@@ -138,7 +142,7 @@ impl Functions<'_> {
             e.invalid = true;
             false
         } else {
-            self.apply_listed(target, &mut e)
+            self.apply_effect(target, &mut e)
         };
         let (id, kind) = (e.id, e.kind);
         let Some(o) = self.world.get_mut(target) else { return };
@@ -156,7 +160,7 @@ impl Functions<'_> {
     /// applied in no part. Then a type whose row has effects.gda's `CameraFollow` (the column hash 0xB996F185, read with
     /// `CRules::GetBool(0x88, …)` at 0x007A0EA4) has the effect's flag 3 set (`CDataArrays::SetFlag(3, 1)`, 0x007A0ED7); the
     /// explore camera's follow of the holder (`SetObjectFollowed`) is the host's (camera/explore.rs).
-    fn apply_listed(&mut self, target: u32, e: &mut EffectData) -> bool {
+    fn apply_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
         let now = self.world.now;
         if e.kind == 0 {
             e.invalid = true;

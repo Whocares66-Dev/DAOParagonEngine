@@ -9,16 +9,11 @@ use crate::world::ObjectType;
 use crate::world::pool::PARKING;
 
 impl Functions<'_> {
-    /// `CreateObject`'s work (and the remote's spawn): the object made from its template, with no `bNoPermDeath`.
-    pub fn create_object(&mut self, kind: i32, template: &str, l: Location, script: &str, active: bool) -> u32 {
-        self.create_object_flagged(kind, template, l, script, active, 0)
-    }
-
-    /// `CCArea::CreateObject` (0x00687830) as the script's `CreateObject` handler (0x00669550) uses it. The area asked is the
+    /// `CCArea::CreateObject` (0x00687830) as the script's `CreateObject` handler (0x00669550) uses it; the remote's spawn is the same function with `no_perm_death` 0. The area asked is the
     /// controlled creature's, not the location's: where it has a pool of the template (+0x1D0, [`crate::world::pool`]) the
     /// creature is one taken from it ([`Self::take_pooled`]), else a new one is made. The handler then, for a creature that
     /// has a pool reference, runs `ResetPooledCreature` again and keeps a non-zero `bNoPermDeath` as its +0xBD8.
-    pub fn create_object_flagged(
+    pub fn create_object(
         &mut self,
         kind: i32,
         template: &str,

@@ -9,7 +9,7 @@ use crate::combat::perception::rebuild_creature_trees;
 use crate::commands::Location;
 use crate::effects::EFFECT;
 use crate::interface::GameMode;
-use crate::vm::functions::Functions;
+use crate::vm::functions::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::vm::machine::Machine;
 use crate::vm::machine::{Op, Script};
 use crate::vm::value::{Engine, OBJECT_INVALID, Value};
@@ -484,7 +484,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     let make = |w: &mut World, x: f32| {
         let mut f = Functions::new(w);
         f.data = Some(&Made);
-        f.create_object(32, "hurlock", at(x), "", true)
+        f.create_object(32, "hurlock", at(x), "", true, NO_PERM_DEATH_CLEAR)
     };
     let inside = make(&mut w, 5.0);
     assert_eq!(w.get(inside).unwrap().position, [6.5, 0.0, 7.0]);
@@ -535,17 +535,38 @@ fn a_pooled_template_is_taken_from_its_pool() {
     let (area, first, second) = pooled(&mut w);
     let before = w.ids().len();
     let mut f = Functions::new(&mut w);
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    assert_eq!(
+        f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        first
+    );
     assert!(f.world.get(first).unwrap().active);
     assert_eq!(f.world.get(first).unwrap().position, [3.0, 4.0, 0.0]);
     assert!(!f.world.get_pool_available(first));
     // Asked by its resource's name too ("hurlock.utc").
-    assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", false), second);
+    assert_eq!(
+        f.create_object(32, "hurlock.utc", here(area), "", false, NO_PERM_DEATH_CLEAR),
+        second
+    );
     assert!(
         !f.world.get(second).unwrap().active,
         "bSpawnActive 0 leaves it inactive"
     );
     assert_eq!(f.world.ids().len(), before, "nothing was made");
+}
+
+/// `CreateObject` (0x00669550) keeps a non-zero `bNoPermDeath` as the pooled creature's +0xBD8, and a zero leaves it unset.
+#[test]
+fn a_pooled_creature_keeps_a_nonzero_no_perm_death() {
+    let mut w = World::default();
+    let (area, first, second) = pooled(&mut w);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.create_object(32, "hurlock", here(area), "", true, 1), first);
+    assert_eq!(f.world.get(first).unwrap().state.get("no_perm_death"), Some(&1));
+    assert_eq!(
+        f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        second
+    );
+    assert_eq!(f.world.get(second).unwrap().state.get("no_perm_death"), None);
 }
 
 /// A pool with nothing available gives nothing; a member made available again (`SetActive(false)`, 0x006B5D90 ->
@@ -555,15 +576,27 @@ fn an_exhausted_pool_gives_nothing_and_a_freed_member_is_reused() {
     let mut w = World::default();
     let (area, first, second) = pooled(&mut w);
     let mut f = Functions::new(&mut w);
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), second);
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), OBJECT_INVALID);
+    assert_eq!(
+        f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        first
+    );
+    assert_eq!(
+        f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        second
+    );
+    assert_eq!(
+        f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        OBJECT_INVALID
+    );
     f.world.set_active(first, false);
     assert!(
         f.world.get_pool_available(first),
         "SetActive(false) frees a pooled creature"
     );
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    assert_eq!(
+        f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        first
+    );
     // Being active is not being available: the second, active and taken, stays taken.
     assert!(!f.world.get_pool_available(second));
 }
@@ -598,7 +631,10 @@ fn a_taken_corpse_is_reset() {
     w.set_dead_for_test(first, true);
     assert!(w.creature_dead(first));
     let mut f = Functions::new(&mut w);
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    assert_eq!(
+        f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        first
+    );
     assert!(!f.world.creature_dead(first));
     assert_eq!(f.world.get(first).unwrap().state.get("team"), Some(&2));
 }
@@ -673,7 +709,10 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
     let mut w = World::default();
     let (area, first, _) = pooled(&mut w);
     let mut f = Functions::new(&mut w);
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    assert_eq!(
+        f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        first
+    );
     f.world.set_dead_for_test(first, true);
     f.world.get_mut(first).unwrap().creature.decay.dead_ms = 59_000.0;
     // Its death effect, DEATH raised: UpdateCorpseDecay decays nothing else (0x006BC691).
@@ -1683,7 +1722,7 @@ fn create_object_without_a_controlled_creature_makes_nothing() {
         facing: 0.0,
         orientation: None,
     };
-    let made = Functions::new(&mut world).create_object(32, "hurlock", l, "", true);
+    let made = Functions::new(&mut world).create_object(32, "hurlock", l, "", true, NO_PERM_DEATH_CLEAR);
     assert_eq!(made, crate::vm::value::OBJECT_INVALID);
     assert_eq!(world.ids().len(), before);
 }
@@ -2174,7 +2213,7 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
     let mut w = World::default();
     let area = area_with(&mut w);
     w.interface.game_mode = GameMode::Explore;
-    let id = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true);
+    let id = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
     assert_eq!(crate::party::scene_alpha(&w, id), 0.0);
     assert!(w.band_pass_due, "the activation asks for the pass at once");
     crate::party::set_visible(&mut w, id, true, 0.1, 0.1);

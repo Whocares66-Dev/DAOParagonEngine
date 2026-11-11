@@ -262,7 +262,7 @@ pub use vm::events::{
     Dispatched, EventData, Queued, Scripts, controlled_exits_area, dispatch, dispatch_budgeted, end_finished_command,
     run_event,
 };
-pub use vm::functions::{Functions, arity_of};
+pub use vm::functions::{Functions, NO_PERM_DEATH_CLEAR, arity_of};
 pub use vm::list_scripts::list_scripts_of;
 pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use vm::strings::wcstol;

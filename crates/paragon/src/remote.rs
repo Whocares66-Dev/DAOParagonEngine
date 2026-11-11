@@ -13,8 +13,8 @@ use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, http::RemoteHttpPlugin};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use paragon_core::GameMode;
 use paragon_core::{CommandData, Location};
+use paragon_core::{GameMode, NO_PERM_DEATH_CLEAR};
 use serde_json::{Value, json};
 
 pub struct ParagonRemotePlugin;
@@ -424,7 +424,8 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     facing,
                     orientation: None,
                 };
-                f.create_object(kind, &template, l, "", true)
+                // As the script's CreateObject does (no bNoPermDeath):
+                f.create_object(kind, &template, l, "", true, NO_PERM_DEATH_CLEAR) // CALL 0x00687830 at 0x00669705
             })
         })
     });

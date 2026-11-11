@@ -280,7 +280,7 @@ pub fn apply_visual_effect(
         ints: vec![row],
         ..EffectData::default()
     };
-    functions.apply_effect(target, e);
+    functions.apply_effect_on_object(target, e);
 }
 
 /// A use's conjure effect as its builder adds it (`Commands::UseAbilityStart` 0x00743F50, 0x007446DA..0x0074479A): for
@@ -302,7 +302,7 @@ pub fn add_conjure_effect(f: &mut Functions<'_>, caster: u32, row: i32, ability:
     put(&mut e.marks, HELD, 0, 1);
     put(&mut e.engine.ints, HELD, 0, 1);
     let id = e.id;
-    f.apply_effect(caster, e);
+    f.apply_effect_on_object(caster, e);
     id
 }
 

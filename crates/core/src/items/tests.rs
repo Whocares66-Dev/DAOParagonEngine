@@ -8,7 +8,7 @@ use super::saved::{Holding, SavedItem, restore_item};
 use super::*;
 use crate::interface::GameMode;
 use crate::items::item_props::{EVENT_ITEM_ONHIT, landed_blow};
-use crate::vm::functions::Functions;
+use crate::vm::functions::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::vm::machine::Machine;
 use crate::vm::machine::{Op, Script};
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -1014,7 +1014,7 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
         facing: 0.0,
         orientation: None,
     };
-    let c = f.create_object(32, "mage.utc", l, "", true);
+    let c = f.create_object(32, "mage.utc", l, "", true, NO_PERM_DEATH_CLEAR);
     let o = w.get(c).unwrap();
     assert_eq!(o.appearance, 12);
     assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [4, 6]);
