@@ -1408,14 +1408,10 @@ fn refresh_tree(
     let shown = |command: Option<&paragon_core::CommandData>, items: &mut ItemCache| -> (String, String) {
         let Some(c) = command else { return Default::default() };
         let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
-        command_strings(
-            // 0x006AE58A, 0x006AE5C0 (the name and icon), 0x00743BC8 (the item's icon)
-            c,
-            &|table, row, column| cell(table, row, column).and_then(|c| c.number()),
-            &|table, row, column| cell(table, row, column).and_then(|c| c.text().map(str::to_owned)),
-            &|string| talks.string(string),
-            &mut |item| item_view(w, &install.0, &talks, items, item).map(|item| item.icon),
-        )
+        let number = |table, row, column: &str| cell(table, row, column).and_then(|c| c.number());
+        let text = |table, row, column: &str| cell(table, row, column).and_then(|c| c.text().map(str::to_owned));
+        let mut icon = |item| item_view(w, &install.0, &talks, items, item).map(|item| item.icon);
+        command_strings(c, &number, &text, &|string| talks.string(string), &mut icon) // 0x006AE58A, 0x006AE5C0, 0x00743BC8
     };
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
     let bar = paragon_core::party_bar(w); // 0x0063623B, 0x006373B5
@@ -2130,12 +2126,8 @@ impl Host for Hook {
             "AbilityExists" => Some(
                 ExternalValue::Bool(args.trim().parse::<i32>().is_ok_and(|id| {
                     let cell = |table: i32, row: i32, column: &str| self.install.worksheet_cell(table, row, column);
-                    find(
-                        // 0x0051D186
-                        &|table, row, column| cell(table, row, column).is_ok(),
-                        &|table, row, column| cell(table, row, column).ok().and_then(|c| c.number()),
-                        id,
-                    )
+                    let number = |table, row, column: &str| cell(table, row, column).ok().and_then(|c| c.number());
+                    find(&|table, row, column| cell(table, row, column).is_ok(), &number, id) // 0x0051D186
                 }))
                 .into(),
             ),

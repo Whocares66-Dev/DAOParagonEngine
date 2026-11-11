@@ -10240,7 +10240,7 @@ gog,decision,note
 0x00752b80,not-needed,`CCObject::ReleaseAnimation`: releases the animation set: the host's.
 0x00752bd0,replaced,"CCItem::SetUnique: Setter of the Unique attribute (+0x610), called by the template load; ItemData.unique (items.rs, ItemData::of)."
 0x00752c70,replaced,"CCItem::GetBaseItemType: The cached bitm_base Type (+0x6E0); Paragon reads the Type column where it needs it (items.rs hands_of, items/equipment.rs)."
-0x00752cd0,left,"CCItem::HandleMessage_RepairItemMessage: ported as repair_item_gui although GUI::RepairItemMessage::Create 0x00607BD0 has no caller (only the by-name registration at 0x006130EF): the shipped game never posts it, so the handler runs only if a movie or plugin names the message"
+0x00752cd0,left,"CCItem::HandleMessage_RepairItemMessage: the click and the item's slot 0x54 call; no function of the exe sends RepairItemMessage, and no shipped movie is known to send its text, so the handler (ui/gui.rs RepairItem) handles what never comes."
 0x00752dc0,not-needed,"CCItem::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x00752e20,replaced,"CCItem::SetDescription: Sets the item's description text from the template; the description is read from the .uti by the host's item view (ui/gui.rs, interface/views.rs ItemView)."
 0x00753030,replaced,CCItem::GetArea: The item's area is its holder's (the holder looked up by +0x4E8); items/inventory.rs put_in gives a held item its holder's area.
@@ -15387,4 +15387,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00752cd0,left,"CCItem::HandleMessage_RepairItemMessage: the click and the item's slot 0x54 call; no function of the exe sends RepairItemMessage, and no shipped movie is known to send its text, so the handler (ui/gui.rs RepairItem) handles what never comes."
