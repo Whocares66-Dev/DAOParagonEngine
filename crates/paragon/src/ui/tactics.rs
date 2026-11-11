@@ -420,7 +420,8 @@ mod tests {
                 1 => assert!(d.dirty),
                 2 => {
                     assert!(!d.enabled && !d.dirty && d.preset_type == 0);
-                    assert!(d.entries.iter().all(|e| e.enabled && e.command == 0));
+                    // Off: each row reset (0x007ABEC0, the call at 0x007AE71F) and then its Enabled set to 0 (0x007AE750).
+                    assert!(d.entries.iter().all(|e| !e.enabled && e.command == 0));
                 }
                 _ => {
                     assert!(d.enabled);
@@ -498,7 +499,8 @@ mod tests {
         assert!(
             t.entries
                 .iter()
-                .all(|e| e.enabled && e.command == 0 && e.command_item == OBJECT_INVALID)
+                // Off resets each row (0x007ABEC0, the call at 0x007AE71F) and then writes its Enabled 0 (0x007AE750).
+                .all(|e| !e.enabled && e.command == 0 && e.command_item == OBJECT_INVALID)
         );
     }
 
