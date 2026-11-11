@@ -119,44 +119,6 @@ def module_of(path):
     return (m.group(1), m.group(2)) if m else (None, None)
 
 
-def tests_home(found):
-    """The file a test for this function goes in: the test file most of its existing tests (`tests_naming`'s
-    `path:line: text` lines) are in; None when it has none (check_test_files: a function's tests stay in one file)."""
-    paths = [t.split(":", 1)[0] for t in found]
-    return max(sorted(set(paths)), key=paths.count) if paths else None
-
-
-def module_tests_home(path, repo, rev="origin/master"):
-    """For a function with no tests yet: the test file holding the tests of its code's file, else of its module (the
-    crates/*/tests file citing most of the addresses that module's files cite); None when the module has none."""
-    crate, mod = module_of(path)
-    if not crate or not mod:
-        return None
-    src = "crates/%s/src/%s" % (crate, mod)
-    for spec in ([path], [src, src + ".rs"]):  # the code's own file first, then its whole module
-        home = _tests_citing(spec, crate, repo, rev)
-        if home:
-            return home
-    return None
-
-
-def _tests_citing(spec, crate, repo, rev):
-    """The crates/<crate>/tests file citing most of the exe addresses the files of `spec` cite; None when none does."""
-    g = subprocess.run(["git", "-C", repo, "grep", "-h", "-o", "-I", "-E", "0x00[0-9A-Fa-f]{6}", rev, "--", *spec],
-                       capture_output=True)
-    addrs = {a.lower() for a in g.stdout.decode("utf-8", "replace").split()}
-    if not addrs:
-        return None
-    t = subprocess.run(["git", "-C", repo, "grep", "-o", "-I", "-E", "0x00[0-9A-Fa-f]{6}", rev, "--",
-                        "crates/%s/tests" % crate], capture_output=True)
-    hits = []
-    for line in t.stdout.decode("utf-8", "replace").splitlines():
-        parts = line.split(":")
-        if len(parts) >= 3 and parts[-1].lower() in addrs:
-            hits.append(parts[1])
-    return max(sorted(set(hits)), key=hits.count) if hits else None
-
-
 def group_key(addr, loc):
     """What a batch shares: the located file, then its module (crate, module)."""
     path = loc["path"] if loc else ""
@@ -325,8 +287,9 @@ def render(addr, name, answer, loc, facts_val, repo, facts_dir, citations, read,
     o += ["", "## 4. Done looks like", ""]
     for n, d in behavioural:
         o += ["- %s#%d: cite %s on the line you change." % (addr, n, d.get("vanilla_address"))]
-    tf = tests_home(found) or (module_tests_home(loc["path"], repo) if loc else None)
-    mod = module_of(loc["path"])[1] if loc else None
-    o += ["- Test: one per rule, named for the exe function, through the public API, in %s." %
-          (tf or "a new file crates/core/tests/%s.rs: no test file tests this module yet" % (mod or "<module>")), ""]
+    o += ["- Test: one per rule, named for the exe function, in the `#[cfg(test)] mod tests` of %s (the Rust "
+          "convention: unit tests in the file with the code they test; add the block if it has none), through its public "
+          "interface; a rule crossing subsystems also gets an integration test in the existing crates/core/tests/ "
+          "file for that feature." %
+          (loc["path"] if loc else "the source file you change"), ""]
     return "\n".join(o)

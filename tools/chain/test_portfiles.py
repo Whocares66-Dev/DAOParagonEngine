@@ -63,30 +63,6 @@ class Locate(unittest.TestCase):
         self.assertNotIn(pf.CITED, text)
 
 
-class Home(unittest.TestCase):
-    def test_test_files(self):
-        found = ["crates/core/tests/world.rs:3: a", "crates/core/tests/combat.rs:9: b", "crates/core/tests/combat.rs:20: c"]
-        self.assertEqual(pf.tests_home(found), "crates/core/tests/combat.rs")
-        self.assertIsNone(pf.tests_home([]))
-
-    def test_a_function_with_no_tests_goes_to_its_code_files_tests(self):
-        import os
-        import subprocess
-        import tempfile
-        with tempfile.TemporaryDirectory() as repo:
-            files = {"crates/core/src/world/pool.rs": "// 0x006AB900\n", "crates/core/src/world/area.rs": "// 0x006B1C80\n",
-                     "crates/core/tests/world.rs": "// 0x006ab900\n", "crates/core/tests/areas.rs": "// 0x006B1C80\n"}
-            for p, text in files.items():
-                os.makedirs(os.path.dirname(os.path.join(repo, p)), exist_ok=True)
-                with open(os.path.join(repo, p), "w", encoding="utf-8", newline="\n") as f:
-                    f.write(text)
-            for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
-                subprocess.run(["git", "-C", repo, *args], check=True)
-            self.assertEqual(pf.module_tests_home("crates/core/src/world/pool.rs", repo, "HEAD"), "crates/core/tests/world.rs")
-            self.assertEqual(pf.module_tests_home("crates/core/src/world/area.rs", repo, "HEAD"), "crates/core/tests/areas.rs")
-            self.assertIsNone(pf.module_tests_home("crates/core/src/combat.rs", repo, "HEAD"))
-
-
 class Grouping(unittest.TestCase):
     def locs(self, m):
         return {f: ({"path": p} if p else None) for f, p in m.items()}

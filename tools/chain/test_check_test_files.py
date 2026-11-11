@@ -41,27 +41,20 @@ class CheckTestFiles(unittest.TestCase):
             write(os.path.join(self.repo, p))
         return check_test_files.check(self.repo, self.base, self.tree())
 
-    def test_a_batch_named_file_is_refused(self):
-        m = self.misses("crates/core/tests/script_sweep_s2c.rs")
-        self.assertEqual(len(m), 1)
-        self.assertIn("crates/core/tests/script_sweep_s2c.rs: named for a batch or run", m[0])
-        self.assertEqual(len(self.misses("crates/core/tests/game_5.rs")), 2, "the earlier file is still new too")
+    def test_a_new_file_under_tests_is_refused(self):
+        m = self.misses("crates/core/tests/crafting.rs")
+        self.assertEqual(m, ["TESTFILE crates/core/tests/crafting.rs: a port's tests go in the `#[cfg(test)] mod tests` "
+                             "of the source file it changes, not a new file under crates/core/tests/"])
 
-    def test_a_file_for_a_new_subject_passes(self):
-        self.assertEqual(self.misses("crates/core/tests/crafting.rs"), [])
+    def test_a_new_file_in_a_subfolder_is_refused(self):
+        self.assertEqual(len(self.misses("crates/core/tests/world/pool.rs")), 1)
 
-    def test_a_function_with_a_test_file_keeps_its_tests_there(self):
-        write(os.path.join(self.repo, "crates/core/tests/world.rs"), "// CCArea::CreateObject 0x006B1C80\n")
-        m = self.misses()
-        self.assertEqual(m, ["TESTFILE crates/core/tests/world.rs: 0x006b1c80 already has its tests in "
-                             "crates/core/tests/items.rs; add these there"])
-
-    def test_edits_to_existing_files_are_not_judged(self):
-        write(os.path.join(self.repo, "crates/core/tests/script_sweep2.rs"), "// a new test 0x006B1C80\n")
+    def test_edits_to_existing_files_pass(self):
+        write(os.path.join(self.repo, "crates/core/tests/script_sweep2.rs"), "// a new test\n")
         self.assertEqual(self.misses(), [])
 
-    def test_a_subfolder_file_is_not_judged(self):
-        self.assertEqual(self.misses("crates/core/tests/common/helpers.rs"), [])
+    def test_unit_tests_in_a_source_file_pass(self):
+        self.assertEqual(self.misses("crates/core/src/items.rs"), [])
 
 
 if __name__ == "__main__":
