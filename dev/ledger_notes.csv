@@ -15460,3 +15460,14 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x0066658d,left,"IsMoving: left: the movement controller's state (+0xB20) lives in the app's walk, not in the script world, which only knows the command under way; a host query for it is a separate port."
+0x006666d5,left,"GetFollowerWouldBeLocation: left: the free-cell cleanup needs the host's walk grid, which the script machine lacks; the location holds a facing and a 3-vector orientation, not the creature's 16-byte quaternion (+0x130)."
+0x00666725,left,"GetFollowerWouldBeLocation: left: the free-cell cleanup needs the host's walk grid, which the script machine lacks; the location holds a facing and a 3-vector orientation, not the creature's 16-byte quaternion (+0x130)."
+0x00666b57,left,"GetPlayTime: left: the per-call truncation differs by at most one second and only the clock's first reading decides it; the -1 for no client app never happens in Paragon."
+0x006689c7,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
+0x00668910,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
+0x00668b85,left,"GetObjectProperty: left: HasDeathEffect's top-effect and flag-3 test is not ported here; the effect list's top is not modelled for it."
+0x0066902c,left,"ToString: left: Paragon's world holds no object that is not CCObject-derived with a tag, so the OBJECT_INVALID branch cannot be reached."
+0x00669228,left,"FloatToString: left: NaN, infinity and above 1e17 are not printed by the scripts' data, and the CRT's large-value digits are unverified."
+0x0066a141,left,"CharGen_ClearAbilityList: ported the argument count (0x0066A106). Left: RemoveAbility's side effects (0x0066A141) need per-type ability vectors Paragon does not keep."
+0x006667be,left,"SetZoomLevel: ported NaN (0x006667CC). Left: the null explore controller (0x006667BE): the value is kept pending and taken only when the controller exists, which no script can tell apart from the exe dropping it before a controller is made."

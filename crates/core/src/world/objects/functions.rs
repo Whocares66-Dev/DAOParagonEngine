@@ -795,7 +795,8 @@ impl Functions<'_> {
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
                 let seen = match (self.world.get(a), self.world.get(b)) {
-                    (Some(a), Some(b)) if a.area == b.area => {
+                    // 0x00668ECB: a source in no area (the area lookup null) skips the area test and the ray: FALSE.
+                    (Some(a), Some(b)) if a.area == b.area && a.area != OBJECT_INVALID => {
                         let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::combat::perception::EYE_HEIGHT];
                         self.data
                             .and_then(|d| d.line_of_sight(eye(a.position), eye(b.position)))

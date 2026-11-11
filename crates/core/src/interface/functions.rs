@@ -472,7 +472,9 @@ impl Functions<'_> {
             // SetZoomLevel (0x00666790; DAOLib dev/CAMERA.md): the explore controller's pending zoom (+0x50), clamp(z, 0, 1)
             // x 2 - 1, which the camera's update takes (camera.rs).
             let z = m.pop_float()?;
-            self.world.interface.camera_zoom = Some(z.clamp(0.0, 1.0) * 2.0 - 1.0);
+            // 0x006667CC: `TEST AH,0x41` is also true for an unordered compare, so a NaN takes the <= 0 path and stores -1.
+            let z = if z.is_nan() { 0.0 } else { z.clamp(0.0, 1.0) };
+            self.world.interface.camera_zoom = Some(z * 2.0 - 1.0);
             return Ok(());
         }
         if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
