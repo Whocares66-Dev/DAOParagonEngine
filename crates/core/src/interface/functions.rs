@@ -889,10 +889,7 @@ impl Functions<'_> {
                 let text = m.pop_string()?;
                 let colour = m.pop_int()? as u32;
                 self.log.push(format!("status: {text}"));
-                ui.floaties.push(FloatyRequest::Status {
-                    text: text.to_string(),
-                    colour,
-                });
+                ui.display_status_message(&text, colour); // slot 0x5C of the GUI system, called at 0x00662482
             }
             323 => {
                 // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,

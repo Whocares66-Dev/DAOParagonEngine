@@ -50,6 +50,19 @@ pub const KIND_USE: i32 = 8;
 /// Nothing, as 0, but the cursor shows it as invalid (0x0070CDA0): a party member where the click does not talk.
 pub const KIND_INVALID: i32 = -1;
 
+/// The cursor names `GameModeExplore::GetObjectCursorName` (0x0070CDA0) gives a creature: "standard" from the start.
+pub const CURSOR_STANDARD: &str = "standard";
+/// Kind 4, an attack the party may carry out (0x0070CE4F).
+pub const CURSOR_ATTACK: &str = "attack";
+/// Kind 3 on a creature whose +0xC94 byte is set (a statue).
+pub const CURSOR_EXAMINE: &str = "examine";
+/// Kind 3 on any other.
+pub const CURSOR_CONVERSE: &str = "converse";
+/// Kind 8.
+pub const CURSOR_CHEST: &str = "chest";
+/// Kind -1 on a creature whose in-party byte (+0x4F8) is clear.
+pub const CURSOR_INVALID: &str = "invalid";
+
 /// The effects flag that bars the player's orders (`GetSelectionFiltered(0x80, ..)`).
 const BARS_ORDERS: i32 = 0x80;
 
@@ -94,6 +107,42 @@ pub fn get_primary_action_kind(world: &World, host: &dyn ActionHost, object: u32
 /// A placeable: active and with an Action1 not 0 gives 8, or 4 (an attack) when that action is 4, Destroy.
 pub fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
     kind(world, host, object, Which::Secondary)
+}
+
+/// The creature half of `GameModeExplore::GetObjectCursorName` (0x0070CDA0): the cursor's name for a creature by the `kind`
+/// its click carries out (the primary's, or the secondary's with input 0x32 down: the caller's).
+///
+/// 4 is "attack", or "standard" where bit 4 ([`crate::FLAG_DISABLE_COMBAT`], `test bl, 4` 0x0070CE4A) is set in the party's
+/// common effect flags (0x0070CE34: with no party object the flags are 0, so "attack"); 3 is "examine" for a creature whose
+/// byte +0xC94 is set (the state "statue"), else "converse"; 8 is "chest"; -1 is "invalid" where the creature's byte +0x4F8
+/// (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`, [`crate::party::in_party`]) is clear; anything else
+/// "standard".
+pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u32, kind: i32) -> &'static str {
+    match kind {
+        KIND_ATTACK => {
+            let flags = if world.party() == OBJECT_INVALID {
+                0
+            } else {
+                crate::effects::common_effect_flags(world, data)
+            };
+            if flags & crate::effects::FLAG_DISABLE_COMBAT != 0 {
+                CURSOR_STANDARD
+            } else {
+                CURSOR_ATTACK
+            }
+        }
+        KIND_TALK
+            if world
+                .get(creature)
+                .is_some_and(|o| o.state.get("statue").copied().unwrap_or(0) != 0) =>
+        {
+            CURSOR_EXAMINE
+        }
+        KIND_TALK => CURSOR_CONVERSE,
+        KIND_USE => CURSOR_CHEST,
+        KIND_INVALID if !crate::party::in_party(world, creature) => CURSOR_INVALID,
+        _ => CURSOR_STANDARD,
+    }
 }
 
 fn kind(world: &World, host: &dyn ActionHost, object: u32, which: Which) -> i32 {

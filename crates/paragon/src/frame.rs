@@ -216,6 +216,9 @@ mod tests {
             crate::creature::root_motion::RootMotionPlugin,
             crate::creature::node_events::NodeEventsPlugin,
             crate::camera::GameCameraPlugin,
+            // The aim and effect systems run in the full schedule, which must have no ordering cycle.
+            crate::input::aim::AimPlugin,
+            crate::render::vfx::VfxPlugin,
         ));
         app.world_mut().schedule_scope(Update, |world, schedule| {
             if let Err(e) = schedule.initialize(world) {

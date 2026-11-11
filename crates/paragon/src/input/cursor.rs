@@ -45,14 +45,13 @@
 //! movies drawn that the pointer is over (`over`, ui/gui.rs), the capture as one holding a button; the interface's
 //! `GUI.Dragging` (hand2) set from the interface's external drag (StartDraggingMessage 0x0060F3D0, ui/gui.rs).
 
-use crate::input::controls::{KIND_ATTACK, KIND_TALK, KIND_USE, UnderCursor};
+use crate::input::controls::UnderCursor;
 use crate::scripting::ScriptWorld;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
 use paragon_core::GameMode;
-use paragon_core::KIND_INVALID;
 use std::collections::HashMap;
 
 /// The names `LoadCursors` (0x004158C0) loads, in its order (the strings at 0x00AE0218..0x00AE0540).
@@ -495,27 +494,9 @@ fn object_cursor(
             } else {
                 paragon_core::get_primary_action_kind(w, &host, id)
             };
-            // 0x0070CDA0's switch: 3 "examine" for a statue (+0xC94), else "converse"; "invalid" only for a kind of -1 on a
-            // creature outside the party (+0x4F8), which no kind answers today; any other kind, 0 included, "standard". A
-            // member of the party is 3 out of combat (converse) and -1 in it (standard).
-            let statue = o.state.get("statue").copied().unwrap_or(0) != 0;
-            let in_party = paragon_core::members_in_order(w).contains(&id);
-            // The attack is shown as standard while every selected creature has combat disabled, or none is selected:
-            // bit 4 (EFFECT_FLAG_DISABLE_COMBAT) of `CCParty::GetCommonEffectFlags` (0x0070CE4A `test bl, 4`).
+            // 0x0070CDA0's creature half, core's `creature_cursor_name`.
             let data = crate::scripting::install_data::InstallData::new(install, None);
-            let combat_off = paragon_core::common_effect_flags(w, Some(&data as &dyn paragon_core::Data))
-                & paragon_core::FLAG_DISABLE_COMBAT
-                != 0;
-            match kind {
-                KIND_ATTACK if combat_off => STANDARD,
-                KIND_ATTACK => "attack",
-                KIND_TALK if statue => "examine",
-                KIND_TALK => "converse",
-                KIND_USE => "chest",
-                KIND_INVALID if !in_party => "invalid",
-                _ => STANDARD,
-            }
-            .to_owned()
+            paragon_core::creature_cursor_name(w, Some(&data as &dyn paragon_core::Data), id, kind).to_owned()
         }
         paragon_core::ObjectType::Placeable => {
             if o.state.get("interactive").copied().unwrap_or(1) == 0 {

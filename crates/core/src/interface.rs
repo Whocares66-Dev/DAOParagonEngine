@@ -275,6 +275,10 @@ pub struct Interface {
     /// The client options the getters read (`ClientOptions` 0x00C32938; the host sets them from DragonAge.ini): AutoPauseCombat
     /// (+0xB8), ShowSpecialMoveFloaties (+0xF8) and the plot assist level (+0xA8, GAME_PLOT_ASSIST_*).
     pub auto_pause_combat: bool,
+    /// The option byte `GameModeExplore::BeginTargeting` (0x0070BA30, 0x0070BA69) reads through `Stub::GetByte_0xC` at
+    /// `ClientOptions` +0x614: set, an ability's order shows "Target Required" and begins no aim. The host keeps it off
+    /// (the default) until a reading finds the ini key that sets it (#169).
+    pub target_required: bool,
     pub show_special_move_floaties: bool,
     pub plot_assist: i32,
     pub paused: bool,
@@ -424,7 +428,29 @@ pub struct Interface {
     pub loaded_slot: load_slot::LoadedSlot,
 }
 
+/// The colour (deep pink) `GameModeExplore::BeginTargeting` gives its "Target Required" status message (0x0070BA30).
+pub const TARGET_REQUIRED_COLOUR: u32 = 0x00ff_1493;
+
 impl Interface {
+    /// `GUISystem::DisplayStatusMessage` (slot 0x5C of the GUI system at `ClientExoApp`+0x158, which the script command 747
+    /// calls too, at 0x00662482): the floaty layer's status line.
+    pub fn display_status_message(&mut self, text: &str, colour: u32) {
+        self.floaties.push(FloatyRequest::Status {
+            text: text.to_owned(),
+            colour,
+        });
+    }
+
+    /// The head of `GameModeExplore::BeginTargeting` (0x0070BA30): with the option at `ClientOptions` +0x614 set
+    /// ([`Interface::target_required`], 0x0070BA69) it shows "Target Required" and returns without beginning the aim;
+    /// whether it did.
+    pub fn refuses_targeting(&mut self) -> bool {
+        if self.target_required {
+            self.display_status_message("Target Required", TARGET_REQUIRED_COLOUR);
+        }
+        self.target_required
+    }
+
     /// One achievement record unlocked by its row and its name (`UnlockAchievementByIndex` 0x0047DAC0 sets the record's
     /// +0x10C, which `GetHasAchievementByID` and `GetHasAchievement` both read); whether it was not yet unlocked.
     pub fn unlock_achievement(&mut self, id: i32, name: String) -> bool {
@@ -530,6 +556,7 @@ impl Default for Interface {
             fb_effect_resources: Vec::new(),
             fb_effect_enabled: Vec::new(),
             auto_pause_combat: false,
+            target_required: false,
             show_special_move_floaties: false,
             plot_assist: 0,
             paused: false,

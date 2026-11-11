@@ -299,7 +299,15 @@ pub fn perform_ability(
             world, install, cache, talks, targeting, ability, caster, item, target, None,
         );
     } else {
-        begin_targeting(install, targeting, ability, caster, item, target_type);
+        begin_targeting(
+            &mut world.0.interface,
+            install,
+            targeting,
+            ability,
+            caster,
+            item,
+            target_type,
+        );
     }
 }
 
@@ -309,8 +317,11 @@ fn on_caster(target_type: i32, force_self: bool, mode_on: bool) -> bool {
     target_type == TARGET_SELF || (force_self && target_type & TARGET_SELF != 0) || mode_on
 }
 
-/// `BeginTargeting` (0x0070BA30) and the shape and area the order then sets (0x00711E0D, `UpdateAim`'s numbers).
+/// `BeginTargeting` (0x0070BA30) and the shape and area the order then sets (0x00711E0D, `UpdateAim`'s numbers). With the
+/// option at `ClientOptions` +0x614 set it shows "Target Required" and begins nothing (0x0070BA69,
+/// `Interface::refuses_targeting`).
 fn begin_targeting(
+    interface: &mut paragon_core::Interface,
     install: &daolib_sys::Index,
     targeting: &mut AbilityTargeting,
     ability: i32,
@@ -318,6 +329,9 @@ fn begin_targeting(
     item: u32,
     target_type: i32,
 ) {
+    if interface.refuses_targeting() {
+        return;
+    }
     let int = |column: &str| number(install, ABILITIES, ability, column).map_or(0, |n| n as i32);
     let float = |column: &str| number(install, ABILITIES, ability, column).unwrap_or(0.0);
     let idx = int("AOE_Idx");
@@ -779,6 +793,8 @@ fn update_aim(
                         continue;
                     }
                 }
+                // Slot 0x9C (0x00710D06, 0x00710D36, 0x00710EDD, 0x00710F0D) reaches only the creature's personal space
+                // (0x006A21A0) and `Stub::ReturnZeroFloat` (0x0083A430): every other kind's radius is 0.
                 let radius = if creature { size_of(o, &mut spaces) } else { 0.0 };
                 let hit = match (aim.shape, mark.direction) {
                     (Shape::Cone, Some(back)) => {

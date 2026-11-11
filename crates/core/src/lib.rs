@@ -190,10 +190,11 @@ pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
 // calls them.
 pub use interface::explore_actions::{
-    ActionHost, KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE, KIND_SELECT, KIND_TALK, KIND_USE,
-    ability_order_head, get_primary_action_kind, get_secondary_action_kind, hostile_target_of_creature,
-    perform_action_on_target, perform_primary_action, perform_secondary_action, perform_use_object,
-    select_hostile_under_cursor,
+    ActionHost, CURSOR_ATTACK, CURSOR_CHEST, CURSOR_CONVERSE, CURSOR_EXAMINE, CURSOR_INVALID, CURSOR_STANDARD,
+    KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE, KIND_SELECT, KIND_TALK, KIND_USE,
+    ability_order_head, creature_cursor_name, get_primary_action_kind, get_secondary_action_kind,
+    hostile_target_of_creature, perform_action_on_target, perform_primary_action, perform_secondary_action,
+    perform_use_object, select_hostile_under_cursor,
 };
 pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
 pub use interface::quickbar::{
