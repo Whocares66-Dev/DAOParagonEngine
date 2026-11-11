@@ -135,9 +135,10 @@ gate_one() {  # <commit>...: one gate over these commits
     if [ -z "$(builds_needed "$B")" ]; then
         echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"
     else
-    # The app's two other feature sets compile too (a check, no second test run): master broke in both unseen on
-    # 2026-11-11, since only the default set was built here.
-    pwsh -NoProfile -Command '. ./tools/env.ps1; cargo clippy -p daolib-sys --all-targets -- -D warnings 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test --workspace --features paragon/remote 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo check -p paragon --no-default-features --all-targets 2>&1' > scratch/gate/tests.log 2>&1
+    # One build of the whole workspace with the interface (Ruffle) and the remote control, its tests run: the full check
+    # is the full game (the user: "We always want the fucking UI for the full!"). The build without Ruffle is the porters'
+    # (their check's app step), so it is not built a second time here.
+    pwsh -NoProfile -Command '. ./tools/env.ps1; cargo clippy -p daolib-sys --all-targets -- -D warnings 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test --workspace --features paragon/remote 2>&1' > scratch/gate/tests.log 2>&1
     say "workspace clippy and tests" $?
     [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
     fi
