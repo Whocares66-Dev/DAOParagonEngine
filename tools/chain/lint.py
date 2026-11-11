@@ -3,9 +3,13 @@
     python lint.py <patch> [--all] [--tree <worktree>] [--no-ghidra]   # exit 1 if anything is flagged
 
 Flags, on added lines of .rs files:
-- GUESS: a guess word (INFERRED, TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned,
-  guess, fudge, hack, workaround, temporary, not read). There is no exemption: a comment describing the exe says what
-  the exe does ("the exe requires the slot set", not "assumes it"), and an inference is read, not reworded away.
+- GUESS: a guess word (TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned, guess, fudge,
+  hack, workaround, temporary, not read). A comment describing the exe says what the exe does ("the exe requires the
+  slot set", not "assumes it"); what is not read keeps the mark `INFERRED: <statement>`, registered.
+- INFERRED: a line with the word INFERRED passes only when dev/inferences.csv has its row (inferences.py: file and
+  statement); a row a patch adds must name an exe function with a reconciled reading (INFERENCE-UNREAD; `seed` rows
+  are exempt). INFERRED-REMOVED: a removed INFERRED line is flagged unless its hunk adds an exe address or the patch
+  removes its register row.
 - NUMBER: a literal number other than 0, 1, -1 (0.0, 1.0, -1.0) in code, with no exe address (0x00XXXXXX) on the
   line or in the comment lines just above it (for a multi-line const or static, above its first line; it counts once).
 - NUMBER-NOT-IN-FUNCTION: a number with an address above it that the exe does not hold there: none of the cited
@@ -26,7 +30,14 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUESS = re.compile(r"\b(INFERRED|TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\w*|for now|placeholder|stand-in|fitted|tuned|"
                    r"guess\w*|fudge|hack|workaround|temporar\w*|not read)\b", re.I)
-GUESS_HINT = "rephrase as what the exe does ('the exe requires X', not 'assumes'), or read it; never strip the reading"
+GUESS_HINT = ("if this describes what the exe does, reword it; if it marks something not read, keep the mark as "
+              "INFERRED: and register it in dev/inferences.csv")
+INFER_HINT = ("an inference is allowed when registered: add the row to dev/inferences.csv; "
+              "if a reading can settle it, read it instead")
+UNREAD_HINT = ("%s has no reconciled reading: that is an unread function, not an inference; read it: python "
+               "tools/chain/chain.py sweep <runs>/read-<tag>-<n> --from-file <file>, then chain.py run")
+REMOVED_HINT = ("an INFERRED mark removed with no exe address added beside it and no register row removed: cite the "
+                "address that settles it, or remove its row from dev/inferences.csv")
 ADDR = re.compile(r"0x00[0-9A-Fa-f]{6}\b")
 NUM = re.compile(r"(?<![\w.])(-?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE]-?\d+)?)(_?[fiu](8|16|32|64|size))?(?![\w.])")
 OK_NUMS = {"0", "1", "-1", "0.0", "1.0", "-1.0"}
@@ -233,16 +244,108 @@ def items(patch, all_lines, tree):
         yield item
 
 
+def register_rows(patch):
+    """(added, removed) rows of dev/inferences.csv in a patch: [(line number, row)], [row]."""
+    import inferences
+    added, removed, cur, n = [], [], None, 0
+    for raw in open(patch, encoding="utf-8", errors="replace"):
+        raw = raw.rstrip("\r\n")
+        if raw.startswith("+++ "):
+            cur = raw[6:] if raw.startswith("+++ b/") else raw[4:]
+        elif raw.startswith("@@"):
+            m = re.search(r"\+(\d+)", raw)
+            n = int(m.group(1)) if m else 1
+        elif cur == inferences.PATH and raw[:1] in "+-" and not raw.startswith(("+++", "---")):
+            for r in inferences.parse(raw[1:]):
+                (added.append((n, r)) if raw[0] == "+" else removed.append(r))
+            n += raw[0] == "+"
+        elif cur == inferences.PATH and raw[:1] == " ":
+            n += 1
+    return added, removed
+
+
+def removed_marks(patch, removed_rows):
+    """(file, text) of each removed INFERRED line of a .rs file whose hunk adds no exe address, whose statement no added
+    line of the hunk keeps, and whose register row the patch does not remove."""
+    import inferences
+    gone = inferences.keys(removed_rows)
+    out, cur, hunk = [], None, None
+
+    def close():
+        if hunk and not any(ADDR.search(t) for _, t in hunk["add"]):
+            kept = {inferences.line_key(cur, t) for _, t in hunk["add"]}
+            for n, t in hunk["rem"]:
+                k = inferences.line_key(cur, t)
+                if k not in kept and k not in gone:
+                    out.append((cur, n, t))
+
+    for raw in open(patch, encoding="utf-8", errors="replace"):
+        raw = raw.rstrip("\r\n")
+        if raw.startswith(("+++ ", "diff ")):
+            close()
+            hunk = None
+            if raw.startswith("+++ "):
+                cur = raw[6:] if raw.startswith("+++ b/") else raw[4:]
+        elif raw.startswith("@@"):
+            close()
+            m = re.search(r"\+(\d+)", raw)
+            hunk = {"add": [], "rem": [], "n": int(m.group(1)) if m else 1}
+        elif hunk is not None and cur and cur.endswith(".rs") and not raw.startswith(("--- ", "index ")):
+            if raw.startswith("+"):
+                hunk["add"].append((hunk["n"], raw[1:]))
+                hunk["n"] += 1
+            elif raw.startswith("-"):
+                if inferences.MARK.search(raw):
+                    hunk["rem"].append((hunk["n"], raw[1:]))
+            else:
+                hunk["n"] += 1
+    close()
+    return out
+
+
+def unread(addr, starts_cache={}):
+    """The exe function holding `addr` when it has no reconciled reading in the chain cache, else None (an address that
+    isn't one gives itself)."""
+    import check_readings as cr
+    a = addr.strip()
+    if not re.fullmatch(r"0x[0-9A-Fa-f]{8}", a):
+        return a or "unknown"
+    try:
+        if "starts" not in starts_cache:
+            starts_cache["starts"] = cr.function_starts()
+        fn = sorted(cr.containing([a], starts_cache["starts"])) or [a]
+    except (OSError, KeyError, ValueError):
+        fn = [a]
+    fn = "0x%08X" % int(fn[0], 16)
+    return None if cr.extras.reconciled(cr.extras.reading_at(cr.cache_dir(), fn)) else fn
+
+
 def lint(patch, all_lines=False, tree=None, ghidra=True):
+    import inferences
     flags = []
     consts = Consts(ghidra)
+    added_rows, removed_rows = register_rows(patch)
+    path = os.path.join(tree, inferences.PATH) if tree else os.path.join(inferences.REPO, inferences.PATH)
+    registered = inferences.keys(inferences.load(path)) | inferences.keys([r for _, r in added_rows])
+    for n, r in added_rows:
+        if r["read"].lower() == "seed":
+            continue
+        bad = unread(r["gog"])
+        if bad:
+            flags.append((inferences.PATH, n, "INFERENCE-UNREAD", "%s   <- %s" % (r["statement"][:100], UNREAD_HINT % bad)))
+    if not all_lines:
+        for f, n, t in removed_marks(patch, removed_rows):
+            flags.append((f, n, "INFERRED-REMOVED", t.strip() + "   <- " + REMOVED_HINT))
     for it in items(patch, all_lines, tree):
         f = it["file"]
         added = [(n, t) for n, a, t in it["lines"] if a or all_lines]
         if not added:
             continue
         for n, t in added:
-            if GUESS.search(t):
+            marks = [m.group(1).lower() for m in GUESS.finditer(t)]
+            if "inferred" in marks and inferences.line_key(f, t) not in registered:
+                flags.append((f, n, "INFERRED", t.strip() + "   <- " + INFER_HINT))
+            if any(m != "inferred" for m in marks):
                 flags.append((f, n, "GUESS", t.strip() + "   <- " + GUESS_HINT))
         if it["test"]:
             continue

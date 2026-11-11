@@ -1,0 +1,435 @@
+gog,file,statement,read
+0x008151F0,crates/core/src/animation/clip_set.rs,"the exe's own search (stopping tolerance and step, with",seed
+0x0070D147,crates/core/src/animation/look_at.rs,"and at 0 gives the look, once; another object is remembered with a fresh delay, `RandomBelow(max - min)",seed
+0x006BA385,crates/core/src/animation/look_at.rs,that the creature's constructor (0x006BA385 writes the byte) starts it on.,seed
+0x00AFE6B8,crates/core/src/animation/look_at.rs,that the rig quaternion's yaw and pitch are those of the way it looks (Yaw's last multiply was not read).,seed
+0x006CAB00,crates/core/src/animation/look_at.rs,the mode 1 and a dirty aim).,seed
+0x00C021D4,crates/core/src/animation/sync_align.rs,"`atof`'s, so a bad string is 0), the record attached",seed
+0x007C17C0,crates/core/src/animation/sync_align.rs,that the float `SetDwarfOffsetFromTable` reads is the value it hands `SetDwarfOffset` (the decompiler lost it,seed
+0x006A7AE0,crates/core/src/animation/tilt.rs,"not in the engine's reading: the idle rate 0.1 while a root-motion clip plays (`IsRootMotionClipHeld`, 0x006A7AE0)",seed
+0x00A61B7F,crates/core/src/animation/trees.rs,"the name compared without case, as `index_of` does; the exe's `StringList::Contains` was not read for it.",seed
+0x006A5200,crates/core/src/approach.rs,"`fighting` also answers the run speed's and the steering's tests, which do not read the byte).",seed
+0x0074D0A0,crates/core/src/approach.rs,host gives one (INFERRED).,seed
+0x0076C0B8,crates/core/src/audio.rs,DAOLib dev/AUDIO.md).,seed
+0x00AFEDB0,crates/core/src/audio.rs,this keeps the group's order).,seed
+0x0076EBE0,crates/core/src/camera.rs,"a member's radius (its vslot 0x9C) taken as half a metre, as objects.rs takes apr_base's PERSPACE.",seed
+0x0076F0B0,crates/core/src/camera.rs,"the first touch along the sweep is the hit nearest its start, a capsule that overlaps at the",seed
+0x006C2350,crates/core/src/camera.rs,the reset's,seed
+0x0073CB60,crates/core/src/carry_out.rs,every animation sub-action of the late-game save has it).,seed
+0x007A2110,crates/core/src/carry_out.rs,"its answer (the code leaves no value in the result register), taken as done, 1.",seed
+0x007A4390,crates/core/src/carry_out.rs,the animation's Length and TimeIndex are the step's own (the,seed
+0x007A3700,crates/core/src/carry_out.rs,the event queued for this tick where the exe runs the script at once (`RunEventScript`).,seed
+0x00A5EEA0,crates/core/src/cast.rs,"that the Object's +0x180 holds those ModelAnimationTrees). The arcane horror's Cast Area (247,",seed
+0x004D9F90,crates/core/src/chargen.rs,"the engine tests each field alone, and a save made by the game has all seven or",seed
+0x006A3700,crates/core/src/combat.rs,the constructor is unread).,seed
+0x0073C930,crates/core/src/combat.rs,"the flag of `SetMaxHealth`'s write (taken as 1); the rest of 0x0073C930, 0x006B2F70 and 0x0069B830, unread.",seed
+0x006AFA50,crates/core/src/combat/ability.rs,the engine's vector 0 is the record's dwords from +0x10). `ability_core` sets a projectile ability's,seed
+unknown,crates/core/src/combat/aoe.rs,""" marks what is inferred (#169); the eight #322",seed
+0x006A37E1,crates/core/src/combat/attack.rs,the sign of the turn,seed
+0x0074CB30,crates/core/src/combat/body_bag.rs,taken as made here) for its use radius ([`crate::doors::body_bag_radius`]).,seed
+0x0069555E,crates/core/src/combat/deathblow.rs,"that `SetPosition`'s own handler (vtable +0x7C) adds nothing to the found place but its ground height,",seed
+0x0071D6D0,crates/core/src/combat/functions.rs,"abilities' (INFERRED, #169).",seed
+0x007AF31F,crates/core/src/combat/functions.rs,not ported.,seed
+0x007CC000,crates/core/src/combat/melee_ring.rs,goes free.,seed
+0x007CBDD0,crates/core/src/combat/melee_ring.rs,only claimed targets' rings are kept).,seed
+0x00680C00,crates/core/src/combat/perception.rs,after,seed
+0x006B89B0,crates/core/src/combat/perception.rs,"read in the exe by lib-agent-2 (DAOLib's `dev/COMBAT.md`, ""Perception""); what is inferred is",seed
+0x006B87A9,crates/core/src/combat/perception.rs,the Attributes vector is the interface's mirror and its refresh was not read.,seed
+0x007AF6C0,crates/core/src/combat/tactics.rs,that it walks the backpack without the,seed
+0x00746E80,crates/core/src/commands/animation.rs,else with bPlayNext the loop's `TransitionTo` (its,seed
+0x0074BB10,crates/core/src/commands/functions.rs,"`CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). INFERRED (#169):",seed
+unknown,crates/core/src/commands/interact.rs,its facing as a use takes it).,seed
+0x00746900,crates/core/src/commands/queue.rs,"debt: that the shared end is what calls it, its vtable caller not traced).",seed
+0x006FE8A0,crates/core/src/conversation.rs,the first such update sets every entry's timer to 0 (`ResetEntryTimers` 0x006FE8A0) and the flag; a running update,seed
+0x006AAAA0,crates/core/src/creature_update.rs,2 is running).,seed
+0x0068CCF0,crates/core/src/cutscene.rs,"0x0068CCF0; a label of the database says it is the no-cut participants' box or the cutscene's stage bounds, INFERRED, #169,",seed
+0x007E2ECB,crates/core/src/cutscene.rs,as the list's; a cycle takes the first remaining actor (0x007E2ECB).,seed
+0x007D8EB0,crates/core/src/cutscene.rs,"left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then 100000.0, from the snap, INFERRED",seed
+0x007D8469,crates/core/src/cutscene.rs,ties by action order). `placed` is none for an actor,seed
+0x007DA0F0,crates/core/src/cutscene.rs,"which), the whole sorted",seed
+0x007CD3C0,crates/core/src/cutscene.rs,"which, +0x78 the position delta added, +0x88 the orientation multiplied in).",seed
+0x00C2A8D4,crates/core/src/effects.rs,and here changes nothing.,seed
+0x0079FC10,crates/core/src/effects.rs,as EffectDeath() and a deathblow's death set only script,seed
+0x00A64640,crates/core/src/effects/animation.rs,keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read inferred.,seed
+0x004621C0,crates/core/src/effects/animation.rs,QueueExecuteEffect fills the,seed
+0x007AAC10,crates/core/src/effects/animation.rs,the flags that other,seed
+0x0079F4A0,crates/core/src/effects/apply.rs,"""applied again"" is `start_visual` and a new `applied_visuals` entry for the host.",seed
+0x006748E0,crates/core/src/effects/apply.rs,"effect_access.md, the filter walk not stepped",seed
+0x007A12E0,crates/core/src/effects/death.rs,its own death step is not read). What else the native side removes is not,seed
+0x007AB313,crates/core/src/effects/death.rs,that the update is,seed
+0x0064A850,crates/core/src/effects/functions.rs,none queued here.,seed
+0x00759880,crates/core/src/effects/hand_items.rs,not read: the exe applies the stealth refresh on the creature's next update; here it is applied where the flag is set,seed
+0x00A5A250,crates/core/src/effects/manager.rs,the getter's default for an index past the end is unread).,seed
+0x007E8C10,crates/core/src/effects/projectiles.rs,"and its flight ended on a stop or an arrival, the projectile left where it is to",seed
+0x007E8C10,crates/core/src/effects/projectiles.rs,the,seed
+0x00759190,crates/core/src/effects/property_vfx.rs,"to need nothing here, where the host reads the effect list afresh.",seed
+0x007A13EC,crates/core/src/effects/tests.rs,A placeable queues none (only a creature is taken to have the list at +0xE8) inferred.,seed
+0x0073F0E0,crates/core/src/in_way.rs,"the query's object kinds and flag bits taken as the area's active creatures, the dead left out, and",seed
+0x00A62AE0,crates/core/src/in_way.rs,the roll and the wait are drawn,seed
+0x006AC1F0,crates/core/src/in_way.rs,what it does is not read (no reader,seed
+0x007FCF60,crates/core/src/interface/explore_targeting.rs,the string goes in string 0 of the event where it is not empty (the decompile hides the call's arguments); the,seed
+0x007183A0,crates/core/src/interface/functions.rs,"combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end inferred.",seed
+0x00666B40,crates/core/src/interface/functions.rs,"debt: the exe truncates the clock and adds the whole-second change, Paragon truncates the difference, which can be a second off.",seed
+0x00651E20,crates/core/src/interface/functions.rs,"debt: the records and their targets come from the online layer's own load, not read.",seed
+0x0066BE50,crates/core/src/interface/functions.rs,"SetLookAtEnabled(oCreature, bEnabled) (0x0066BE50): the look-at's side applies it (inferred, #169).",seed
+0x00693140,crates/core/src/interface/functions.rs,"that the mode pushed for the tutorial (INPUT.md, TrainingTutorialMode) is the host's input, not here.",seed
+0x00669370,crates/core/src/interface/functions.rs,there).,seed
+unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
+0x006C9186,crates/core/src/interface/mode_effects.rs,no routine runs for it) are none.,seed
+0x006C58E0,crates/core/src/interface/mode_effects.rs,"no writer was read, so the host takes it as off).",seed
+0x00713238,crates/core/src/interface/mode_effects.rs,the explore mode's update runs for combat too; what raises the value (`SetColorFade`'s one caller is this,seed
+0x00629DC0,crates/core/src/interface/panels/approval.rs,"the record's +0x68,",seed
+0x0060CA10,crates/core/src/interface/panels/map.rs,that size,seed
+0x00718740,crates/core/src/interface/panels/party.rs,as DAOLib,seed
+0x006D0A50,crates/core/src/interface/panels/saves.rs,what 0x006D0A50 passes was not followed).,seed
+0x007AE4B0,crates/core/src/interface/panels/tactics.rs,any object's name in the engine).,seed
+0x007B00FE,crates/core/src/interface/panels/tactics.rs,the engine's list attribute's value was not,seed
+0x007AE4B0,crates/core/src/interface/panels/tactics.rs,the reading doesn't say).,seed
+0x00717100,crates/core/src/interface/views.rs,that the book's going hides it with the back.,seed
+0x00700A90,crates/core/src/interface/worldmap.rs,"(the exe's module's current area; its tag compared, inferred).",seed
+0x007006F0,crates/core/src/interface/worldmap.rs,the loader was not read). The host gives their definitions (`MapDef`; a reader of the,seed
+0x00A66570,crates/core/src/items.rs,`CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1,seed
+0x00752CD0,crates/core/src/items.rs,a movie or a plugin).,seed
+0x00672410,crates/core/src/items/functions.rs,its iterator's reach over the plot and money locations is not,seed
+0x00665510,crates/core/src/items/functions.rs,not read),seed
+0x0069EB60,crates/core/src/movement.rs,"`+0x1AC` (CCObject's vfunction 80,",seed
+0x00B270E8,crates/core/src/movement.rs,and,seed
+0x00673280,crates/core/src/multi_move.rs,with `most` and `least` the floats 0 and 1.,seed
+0x0069AA21,crates/core/src/party.rs,"its writers were not found), so it is not modelled. An object shown",seed
+0x00634378,crates/core/src/party.rs,the saved order of the list at +0x244 is taken for the joins').,seed
+0x0071B010,crates/core/src/party/names.rs,"that the background's value is the base one (the class's is, 0x0071B010; the",seed
+0x00637460,crates/core/src/party/selection.rs,what slot 0x24's object is (not read); [`Data::object_rooms`] answers the object's own room first and,seed
+0x00A5E8A0,crates/core/src/performing.rs,"from the rise), to [`BLEND_START_WEIGHT`]. Only an override",seed
+0x007AB368,crates/core/src/performing.rs,inferred (#169).,seed
+0x006AAF4E,crates/core/src/performing.rs,or its own attack command is in its Swing,seed
+0x00A62E00,crates/core/src/performing.rs,"the engine's path holds its start as Paragon's does, `walker.next` being 1): 5 points or",seed
+0x00694E90,crates/core/src/performing.rs,the flinch's 5.0 is the,seed
+0x006B5B30,crates/core/src/performing.rs,the sub-action's,seed
+0x005BFC70,crates/core/src/reverb.rs,from the count and the order the file keeps). The same fifteen are [`ReverbProps`]: the file's,seed
+0x005BFC70,crates/core/src/reverb.rs,here and in [`ReverbDesign`]: how the fifteen,seed
+0x005C09A0,crates/core/src/reverb.rs,"throughout: FMOD's reverb is closed, the exe only hands it the values).",seed
+0x005C23E0,crates/core/src/reverb.rs,where it is not read).,seed
+0x00768AE0,crates/core/src/screens.rs,"disassembly with DAOLib's `tools/daoexe.py` (addresses below), ""(checked)"" where the code was read and ""(INFERRED)""",seed
+0x006CB6F0,crates/core/src/screens.rs,from the same offset in,seed
+0x005D5CA0,crates/core/src/screens.rs,"the hero),",seed
+0x005D6C40,crates/core/src/screens.rs,the script's name for type 62.,seed
+0x005B80B0,crates/core/src/sound_set.rs,"the manager registers a set when a creature takes it (`LoadSoundSet` 0x005B80B0, from `SetSoundSet`) and",seed
+0x0067C700,crates/core/src/swing.rs,"(an attack's: nothing is then tested, inferred).",seed
+0x0074D8C0,crates/core/src/traps.rs,the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule,seed
+0x006939E0,crates/core/src/tutorials.rs,"(+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0); who sets them is unread (INFERRED:",seed
+0x00698960,crates/core/src/vm/events.rs,else the object's. Empty for none.,seed
+0x00650550,crates/core/src/vm/strings.rs,(MSVC's `find`; strings.md marks it inferred).,seed
+0x006BAFE0,crates/core/src/world.rs,`CCCreature::~CCCreature` 0x006BAFE0 touches no other creature's rings and,seed
+0x0066BE50,crates/core/src/world.rs,and a paralysis,seed
+0x00751FB0,crates/core/src/world.rs,every creature and placeable the save writes has its model (those of the area shown do).,seed
+0x0079F300,crates/core/src/world.rs,is never given 1 (the exe's pool begins at 1; what Dragon Age's own constants are is not read: INFERRED).,seed
+0x00699F60,crates/core/src/world.rs,"The alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94): 1.0 until one applies (inferred:",seed
+0x00684DD0,crates/core/src/world/area_index.rs,the exe's alternating walk is read only as far as its stop,seed
+0x006BD4D0,crates/core/src/world/creature.rs,"its writer is not read, the app takes it as hostility to the controlled",seed
+0x0062C730,crates/core/src/world/creature.rs,the record is an abi_base row (its column,seed
+0x0074DBA0,crates/core/src/world/doors.rs,`Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).,seed
+0x007500D0,crates/core/src/world/doors.rs,its caller,seed
+0x0074D350,crates/core/src/world/doors.rs,"that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.",seed
+0x006403F0,crates/core/src/world/doors.rs,to be the model's opacity: the game's own draw of Redcliffe's open gate,seed
+0x00665B20,crates/core/src/world/objects/functions.rs,"always five arguments, the compiler filling the default; the exe pops the string only",seed
+0x006AAC20,crates/core/src/world/objects/functions.rs,"Decapitate event 0x006AAC20; the host's ""decapitated"" state, which nothing sets yet: INFERRED, #169).",seed
+0x0074C760,crates/core/src/world/objects/placeables.rs,`CCPlaceable::RefreshActionLabels` 0x0074C760 fills the placeable's two action label texts,seed
+0x0074DC40,crates/core/src/world/objects/placeables.rs,"that function is unread) grown by half a cell outward, turned by the facing (`Quaternion::FromTo`",seed
+0x0074D840,crates/core/src/world/objects/placeables.rs,"to be that the model is loaded) is at level 0, or 1 if it is alive and in the area the controlled creature is in; any",seed
+0x006FC7B0,crates/core/src/world/objects/plot_actions.rs,"to be the pause) and a controlled creature, each action in the list with time left",seed
+0x00A630E0,crates/core/src/world/placement.rs,"here: NearestFree's direction (the way from where it was to where it is put, else its facing); the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the other",seed
+0x0073D780,crates/core/src/world/placement.rs,not read at its call).,seed
+0x0073D570,crates/core/src/world/placement.rs,"the argument's value is the radii's sum, as the circle test uses it).",seed
+0x006B1ED0,crates/core/src/world/placement.rs,"The script local the gate reads is local int 11, taken as CREATURE_SPAWN_DEAD (INFERRED, #169).",seed
+0x006EB9B0,crates/core/src/world/plots.rs,`LocString::operator==` is taken as the string ids being equal.,seed
+0x00687830,crates/core/src/world/pool.rs,with its empty slots' indices.,seed
+0x0081C4F0,crates/daolib-sys/src/collision.rs,0 with none).,seed
+unknown,crates/daolib-sys/src/collision.rs,"hit from outside only, so a ray starting inside a volume meets none of its faces (the cursor's ray; inferred,",seed
+0x005CFAF0,crates/daolib-sys/src/collision.rs,nearest first.,seed
+unknown,crates/daolib-sys/src/collision.rs,the normal,seed
+0x0084BFA0,crates/daolib-sys/src/lib.rs,"that loader, 0x0084B0xx's variants, is unread).",seed
+0x00683820,crates/daolib-sys/src/lib.rs,"the constructor's value of +0x658 is unread, taken as 0).",seed
+0x00455DA0,crates/paragon-gui/src/layers.rs,"is up (the scene's flag 1, DAOLib dev/GUI.md), and the back buffer is then its clear (inferred).",seed
+0x00BF6154,crates/paragon-gui/src/player.rs,for a full,seed
+0x0051A109,crates/paragon-gui/src/player.rs,"that the re-resolve delivers). Else a new observer, its id counting down from",seed
+unknown,crates/paragon/src/audio.rs,every installed add-in's,seed
+unknown,crates/paragon/src/audio/ambience.rs,"The area's teardown stops an object and deletes its instance at once, which cuts the fade (INFERRED, #169).",seed
+0x0079B3D0,crates/paragon/src/audio/ambience.rs,the exe's caller of those slots for a,seed
+0x00AE076C,crates/paragon/src/audio/audio_device.rs,"from DirectSound's focus rule, #169). So a sink is muted, not paused: it goes on and is heard again at",seed
+0x006A2400,crates/paragon/src/audio/creature_sound.rs,(ids 14 and 17); that a sound started after the change keeps the volume is inferred.,seed
+0x0074C360,crates/paragon/src/audio/creature_sound.rs,"`glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated (inferred:",seed
+0x00A60260,crates/paragon/src/audio/creature_sound.rs,"the exe keys by the clip's name, and the event does not",seed
+0x005BCCD0,crates/paragon/src/audio/ducking.rs,"`OnGameloading` while loading (the exe asks for `OnGameLoading`; FMOD's lookup taken to ignore case, inferred),",seed
+0x005BAC80,crates/paragon/src/audio/gamesound.rs,An actor with no place yet is heard at the listener (inferred).,seed
+0x005BE6A0,crates/paragon/src/audio/mixer.rs,"An event with `audio_cat` in its path keeps its authored sends, which are not read through the shim: none here (INFERRED).",seed
+unknown,crates/paragon/src/audio/mixer.rs,occlusion.rs); the reverb occlusion is always 0.,seed
+0x005BC2F0,crates/paragon/src/audio/mixer.rs,"of those aren't read through the shim, so anything else is taken as one: inferred).",seed
+0x005BA66C,crates/paragon/src/audio/mixer.rs,"the count is of those categories alone, as the recount is said to be.",seed
+0x005C54B0,crates/paragon/src/audio/occlusion.rs,so it is louder and brighter behind a wall than the game's.,seed
+0x00A2CA2E,crates/paragon/src/audio/occlusion.rs,to be what the exe means by a,seed
+0x005B6EB0,crates/paragon/src/audio/reverb.rs,core's [`ReverbDesign`] (INFERRED).,seed
+0x005C23E0,crates/paragon/src/audio/reverb.rs,FMOD's own lookup is not read).,seed
+0x006C2390,crates/paragon/src/camera.rs,the script's); the rig refuses one while another runs. The frame's step is the render clock's,seed
+0x0053D790,crates/paragon/src/camera/cutoff.rs,"another, 0x16 the emitter group, which gives it to each of its emitters, 0x0053D790) of an object",seed
+0x0052CC60,crates/paragon/src/camera/cutoff.rs,"from the class's name, into the shadow map, which Paragon's trees",seed
+0x006C4C60,crates/paragon/src/camera/near_fade.rs,"only creatures are met (a placeable's .phy shapes carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting/death.rs's `fade_part`):",seed
+0x00414700,crates/paragon/src/camera/orbit.rs,"that the manager's clock is the frame's, not read).",seed
+0x006B1790,crates/paragon/src/conversation/cutscene.rs,A cutscene's end place with a z under,seed
+0x004EE570,crates/paragon/src/conversation/cutscene.rs,in the,seed
+0x00691EE0,crates/paragon/src/conversation/cutscene.rs,in the reading).,seed
+0x007E36B0,crates/paragon/src/conversation/cutscene.rs,"inferred, #169).",seed
+0x007D91A0,crates/paragon/src/conversation/cutscene.rs,"Its curves set the event's parameters ((value + 100) / 100, clamped to the range): not done.",seed
+0x007D3C80,crates/paragon/src/conversation/cutscene.rs,only that the actor the player holds at +0x22C is the one the cut's,seed
+0x007DA0F0,crates/paragon/src/conversation/cutscene.rs,step has no time before it. The look-at blends' ends the exe adds are not here (no actor of Paragon's has the blend: INFERRED,seed
+0x007E3618,crates/paragon/src/conversation/cutscene.rs,that an empty one means those).,seed
+0x007D0ED0,crates/paragon/src/conversation/cutscene.rs,the reading says,seed
+0x007DA4F0,crates/paragon/src/conversation/cutscene.rs,"the same), facing S.q ⊗ place.ori,",seed
+0x007D8481,crates/paragon/src/conversation/cutscene.rs,ties by action order).,seed
+0x007F2800,crates/paragon/src/conversation/cutscene.rs,what,seed
+0x0068DC10,crates/paragon/src/conversation/dialogue.rs,a request's owner is an object of,seed
+0x007F1100,crates/paragon/src/conversation/dialogue.rs,"by conv-4: here about its action, the after ones run even where the action fails (inferred, #169).",seed
+0x007F0C80,crates/paragon/src/conversation/dialogue.rs,"from play, not yet read in the exe); one without a voice waits for Space as before.",seed
+0x0068D8F0,crates/paragon/src/conversation/dialogue.rs,"that its end goes through the reply taken, 0x0068D8F0).",seed
+0x0051D620,crates/paragon/src/conversation/dialogue.rs,"the drawn text without the bold and italics). Key tokens, which only the",seed
+0x0062ECC0,crates/paragon/src/conversation/dialogue.rs,"the engine deletes the conversation, so runs it, but where in the transition or the load is not",seed
+0x006FF570,crates/paragon/src/conversation/dialogue.rs,the line is the conversation's first NPC,seed
+0x006FE900,crates/paragon/src/conversation/dialogue.rs,the manager's own order is its entry,seed
+unknown,crates/paragon/src/conversation/dialogue.rs,"the repeated settings, which matter only where two tables",seed
+0x00A32058,crates/paragon/src/conversation/dialogue.rs,"told apart: Paragon's machine answers such a run as run (inferred, #169).",seed
+0x007AB368,crates/paragon/src/creature/clipset.rs,1/3 s is inferred (#169).,seed
+0x00B2B56C,crates/paragon/src/creature/face.rs,"a skipped line's StopVO resets the face at once (its resetFace, the skip's +0x2C9) where Paragon",seed
+0x006B19B0,crates/paragon/src/creature/gore.rs,the map's sampler (the shader's `smpGore` is named by no pass state read yet; D3D9's unnamed sampler is wrap and,seed
+0x005696E0,crates/paragon/src/creature/model_lod.rs,"a creature in the world is taken to have none, inferred).",seed
+0x006A05C0,crates/paragon/src/creature/node_events.rs,"not read: the node tree's lookup (vtable slot 0x70) is taken to be case-insensitive, as the clips' own node",seed
+0x00546850,crates/paragon/src/creature/pose_gate.rs,and the new-or-swapped flag is the two frames' grace.,seed
+0x00546850,crates/paragon/src/creature/pose_gate.rs,"the flag is set by the draw, after the update). Umbra's",seed
+0x006B6880,crates/paragon/src/creature/root_motion.rs,that a corpse killed in a fight is a plain placement,seed
+0x006BBB70,crates/paragon/src/creature/root_motion.rs,"that it is not, for a corpse), so its die clip's translation does not move it. The",seed
+0x006A7AE0,crates/paragon/src/creature/root_motion.rs,the engine's anim,seed
+0x0069EE60,crates/paragon/src/creature/tilt.rs,not in the engine's reading: the idle rate 0.1 while a root-motion clip plays is not,seed
+0x006E683D,crates/paragon/src/input/aim.rs,the record's point on an object).,seed
+0x004EB240,crates/paragon/src/input/aim.rs,the segment `a`-`b` comes within `r` of `p`.,seed
+0x0070BB70,crates/paragon/src/input/aim.rs,there is no ability row to give one).,seed
+0x00710120,crates/paragon/src/input/contexts.rs,"a creature's slot 0x1D0 (through its +0x10), which makes it `CursorOverUsableObject`, taken as",seed
+0x00710120,crates/paragon/src/input/controls.rs,a release after the orbit latched does not act (the move is disarmed: 0x00710120 clears the,seed
+0x0076EF50,crates/paragon/src/input/controls.rs,here the controlled creature is always left out,seed
+0x0074F9D0,crates/paragon/src/input/controls.rs,so a placeable that,seed
+0x0074EC9A,crates/paragon/src/input/controls.rs,"taken as clear for a placeable with RoomIDs and set for one with none, and a room Paragon",seed
+0x00648B70,crates/paragon/src/input/controls.rs,"taken as kind 0, neither.",seed
+0x006A6FF0,crates/paragon/src/input/controls.rs,that 0x006A6FF0 runs every frame (the pose is taken as current) and that the,seed
+0x00B16148,crates/paragon/src/input/controls.rs,that `UpdateCursorShape`,seed
+0x007121E0,crates/paragon/src/input/controls.rs,the colour's channel order; the gate at slot,seed
+0x0070B5C4,crates/paragon/src/input/controls.rs,the window-relative query is negative off its top and left).,seed
+0x006E6B6C,crates/paragon/src/input/cursor.rs,the,seed
+unknown,crates/paragon/src/input/tables.rs,which argument lands in which byte (AddAction's stores not read for this).,seed
+0x0070CAD0,crates/paragon/src/input/target_cycle.rs,"a placeable's primary action kind (0x0070CAD0) taken as use (8) when it is active and interactive,",seed
+0x006B3620,crates/paragon/src/movement/creature_stamps.rs,"that a later move of it places none, as a dead creature's.",seed
+0x00639E50,crates/paragon/src/movement/follow.rs,adding it to the selection instead;,seed
+0x00760A06,crates/paragon/src/movement/follow.rs,"cleared) is not kept here, so its formation turns by its facing (INFERRED, #169).",seed
+0x007C4D20,crates/paragon/src/movement/follow.rs,the creature's chest point inside the game camera's,seed
+0x005405E0,crates/paragon/src/movement/ground.rs,` for the,seed
+0x005429C0,crates/paragon/src/movement/ground.rs,"A placeable's shape takes its owner object's +0x2F0 (0x005429C0), the model's sound material, which the scene's hit now carries (`Hit::sound`); that the first top node is the model's is `inferred`.",seed
+0x005CFAF0,crates/paragon/src/movement/ground.rs,its list of chunks is not read into `sees`.,seed
+0x0074E850,crates/paragon/src/movement/ground.rs,"Out of the scene: an inactive placeable (seen in vanilla, #242; how is inferred).",seed
+0x006498A0,crates/paragon/src/movement/ground.rs,"PhysX reports its hits in its own order, and the one kept of an object's several is taken here",seed
+0x00551908,crates/paragon/src/movement/ground.rs,"render-42's reading of 0x00551908),",seed
+0x00A2C700,crates/paragon/src/movement/ground.rs,"single-sided faces, as [`Ground::cursor_hits`]'s ray (the same scene query).",seed
+0x0074F200,crates/paragon/src/movement/ground.rs,the 0.5 s fade is not kept.,seed
+0x006954C0,crates/paragon/src/movement/ground.rs,the cache's normal with no hit is not,seed
+0x0074F7A0,crates/paragon/src/movement/ground.rs,"the controller is the vertical capsule `overlaps_capsule` takes, not PhysX's own",seed
+0x007515B0,crates/paragon/src/movement/ground.rs,the deleting destructor,seed
+0x00554080,crates/paragon/src/movement/ground.rs,what PhysX 2.8 reports for a body starting in contact is unread). This scene answers queries and,seed
+0x006A9430,crates/paragon/src/movement/steer.rs,a standing creature's turn to the heading before it sets off is not the controller's.,seed
+0x0070BE60,crates/paragon/src/movement/steer.rs,stopped as the keys let go (`StopMoving`); what the exe's,seed
+0x00764186,crates/paragon/src/movement/steer.rs,"the test of `g_clientExoApp` +0x100 beside it (0x00764186, the stop only where it is 0) is not read: that",seed
+0x00B59A84,crates/paragon/src/movement/transition.rs,"the raising clip's row is not known here, so a clip",seed
+0x0073DEA1,crates/paragon/src/movement/walk.rs,a creature shape's flags byte is 0x10 and its id is the creature's) with the mover's left out.,seed
+0x00A6A9A0,crates/paragon/src/movement/walk.rs,"not turning, the controller reset. The walk is",seed
+0x00A63E80,crates/paragon/src/movement/walk.rs,Paragon's path points,seed
+0x00A6A300,crates/paragon/src/movement/walk.rs,such a clip would play without root motion in the game; none of the human tree's ten does.,seed
+0x006BB9CA,crates/paragon/src/movement/walk.rs,"Update's head and so its scale 1 (the controller's remaining distance is not read to reach the anim: INFERRED, #169).",seed
+0x0073EF10,crates/paragon/src/movement/walkgrid.rs,RequestPath's ends carry the creature's z and the,seed
+0x00A4BB00,crates/paragon/src/movement/walksmooth.rs,"the reading marks them): 0x00A4BB00 is the obtuse test, and the point written",seed
+0x007E9170,crates/paragon/src/render/arrows.rs,the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is taken.,seed
+0x007E79D0,crates/paragon/src/render/arrows.rs,what the engine does with a held projectile whose attack is cleared,seed
+0x00586770,crates/paragon/src/render/cloth.rs,"0x00586770), never seeded in the game; the seed is inferred.",seed
+0x0058E4B5,crates/paragon/src/render/cloth.rs,see the module).,seed
+0x008304F0,crates/paragon/src/render/cloth.rs,"which vertices the attachments hold (the game attaches to the physics shapes of the object,",seed
+0x00868490,crates/paragon/src/render/distortion_mask.rs,"the order of the draws in the mask (the farthest first by the centre of each draw's bounds, as the",seed
+0x005D3C73,crates/paragon/src/render/figure_light.rs,a layout lamp's or probe's room is the,seed
+0x0046B260,crates/paragon/src/render/figure_light.rs,t in seconds of the frame's time.,seed
+0x0045FAE0,crates/paragon/src/render/frame.rs,"an effect required stays on once loaded (nothing Paragon runs disables its dependents, 0x0045FAE0);",seed
+0x0052AE80,crates/paragon/src/render/frame.rs,"mode 2 (GUIBookback::Close, its movie's outro over): once the fade-out has drawn itself away.",seed
+unknown,crates/paragon/src/render/frame_draw.rs,"sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again is unread.",seed
+0x006A7D30,crates/paragon/src/render/glow.rs,+0x238/+0x428 and the slot 28 taken as the object active and,seed
+0x0055FC3E,crates/paragon/src/render/lamp_flicker.rs,the controller is updated every frame by the frame's seconds whatever the lamp's visibility (the owner's,seed
+0x004F8A10,crates/paragon/src/render/material.rs,`StaticInstance`). That the engine's provider reads these three from the drawn node is inferred (#169).,seed
+unknown,crates/paragon/src/render/material.rs,for the water pair's specular,seed
+0x00453240,crates/paragon/src/render/shadow.rs,A sphere wholly outside the hull in x or y leaves the box inverted: no caster (inferred).,seed
+0x005CC7D0,crates/paragon/src/render/state.rs,DEPTHBIAS is a fraction of the 24-bit range of Direct3D 9's buffer) likewise.,seed
+0x0046F590,crates/paragon/src/render/trees.rs,"blend (SPT_Branch.sta), so they stay opaque; the billboards do not read it and are not in the list. INFERRED (#169):",seed
+0x00530FE1,crates/paragon/src/render/trees.rs,that D is the camera's forward direction (the library's,seed
+0x00533F18,crates/paragon/src/render/trees.rs,that the name (+0x1C8) is the .spt's file name.,seed
+0x00531E90,crates/paragon/src/render/trees.rs,the,seed
+0x0055D770,crates/paragon/src/render/vfx/asset.rs,"name, by which 0x0055D770 knows it: inferred.",seed
+0x0054B760,crates/paragon/src/render/vfx/emitter.rs,"`bones`, start.rs); a bone with no spawn shape binds nothing and the emitter emits at its node (hooks",seed
+0x00550030,crates/paragon/src/render/vfx/emitter.rs,"over a sphere about each emitter's node reaching its particles and a metre more (the node's bounds,",seed
+unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (+0x260; that clip tag 37 drives it is inferred).,seed
+0x00547940,crates/paragon/src/render/vfx/emitter.rs,their first step; that a script's SetPosition places by this and not by `SetPlace` is inferred.,seed
+0x0055E9D0,crates/paragon/src/render/vfx/emitter/birth.rs,0x0055E9D0 makes,seed
+0x00561E30,crates/paragon/src/render/vfx/emitter/birth.rs,"Vanilla's mesh volumes all leave NormalsAsDirection off, so only a mod's take this.",seed
+0x005AC9A0,crates/paragon/src/render/vfx/emitter/mesh_particles.rs,"DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:",seed
+0x00554220,crates/paragon/src/render/vfx/emitter/step.rs,"and its place taken from the pose; radius max(scale A, B)",seed
+0x00561EA4,crates/paragon/src/render/vfx/emitter/step.rs,"flag with no inheritance, 0x00561EA4). That the divisor, the graphics singleton's +0x3C, is the step is inferred.",seed
+0x00554280,crates/paragon/src/render/vfx/emitter/step.rs,this scene does not simulate. One that can splat,seed
+0x0053C880,crates/paragon/src/render/vfx/lights.rs,1.0 until then (the colour already holds the blueprint's).,seed
+0x0053CE10,crates/paragon/src/render/vfx/lights.rs,"a radius channel bound by a clip keeps the clip's value, as its next key overwrites the cutscene's.",seed
+0x0046B482,crates/paragon/src/render/vfx/lights.rs,as for the layout's lamps).,seed
+0x0079D810,crates/paragon/src/render/vfx/playing.rs,cast phase until [`start_held`] (`StartHeldEffect` 0x0079D810). That the update holds the cast phase for it is inferred:,seed
+0x007E99DF,crates/paragon/src/render/vfx/playing.rs,from DAOLib ANIMATION.md's rate-to-time reading).,seed
+0x0054B760,crates/paragon/src/render/vfx/playing.rs,see `simulate_emitters`).,seed
+0x00544410,crates/paragon/src/render/vfx/playing.rs,where no active clip keys it (0x00544410). That the binding outlives the clip is inferred.,seed
+0x00546350,crates/paragon/src/render/vfx/remote.rs,that an empty name is looked up like,seed
+0x005C5E80,crates/paragon/src/render/vfx/rings.rs,"input state 0x3A, whose binding is not read, taken as never held; that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that",seed
+0x00C35E74,crates/paragon/src/render/vfx/rings.rs,the,seed
+0x007A0520,crates/paragon/src/render/vfx/start.rs,inferred.,seed
+0x006978F0,crates/paragon/src/render/vfx/start.rs,the activation's 0x006978F0 is not read through).,seed
+0x005FEF26,crates/paragon/src/save/capture.rs,"from the saves, not read in the exe's writer.",seed
+0x006980E8,crates/paragon/src/save/capture.rs,the byte's values are not read).,seed
+0x006C6520,crates/paragon/src/save/profile.rs,the New flag and the date are not kept (nothing reads,seed
+0x005DA500,crates/paragon/src/save/savegame.rs,"its actors are the world's objects, all replaced). Its movie ends",seed
+0x005D7FC0,crates/paragon/src/save/saving.rs,"the picture is the world without the interface, taken here in the frame the save begins, before the scene is",seed
+0x0051B97D,crates/paragon/src/scripting.rs,[I]: character creation's,seed
+0x007A7440,crates/paragon/src/scripting/abilities.rs,an aimed ability (`Flags` & 1) whose caster has no Aim,seed
+0x007A1AE0,crates/paragon/src/scripting/abilities.rs,"played the clip; that a cast then ends at its next step, its impact not raised if not yet due, is inferred.",seed
+0x00745240,crates/paragon/src/scripting/abilities.rs,that the finished sub-action is taken off the list by 0x00745240 and 0x0073C810 (called where,seed
+0x006AF430,crates/paragon/src/scripting/abilities.rs,the cast's event 7 string is not,seed
+0x007A4F90,crates/paragon/src/scripting/abilities.rs,the check of the,seed
+0x00745240,crates/paragon/src/scripting/abilities.rs,the creature's next step is taken as the next frame. The AIMaster's time slice (DAOLib,seed
+0x007E9170,crates/paragon/src/scripting/abilities.rs,the impact's point; a stop's other object is not,seed
+0x006C0BF0,crates/paragon/src/scripting/abilities.rs,With the clip's ability,seed
+0x00A630E0,crates/paragon/src/scripting/approach.rs,"0x00A630E0's flags +0x75/+0x76 read as ""moving"").",seed
+0x00AFF63C,crates/paragon/src/scripting/attack.rs,a melee,seed
+0x007A9BD0,crates/paragon/src/scripting/commands.rs,a move to an object's update (sub-action 52's 0x007A9BD0 also calls 0x007A9130; the,seed
+0x006BE6FF,crates/paragon/src/scripting/commands.rs,"its 32 stands queued, as the",seed
+0x007A4390,crates/paragon/src/scripting/commands.rs,left standing (inferred).,seed
+0x007AB368,crates/paragon/src/scripting/death.rs,inferred (#169).,seed
+0x00A63AF0,crates/paragon/src/scripting/death.rs,the controller's,seed
+0x007AB368,crates/paragon/src/scripting/death.rs,"the death effect's placement,",seed
+0x007AB1D4,crates/paragon/src/scripting/death.rs,"With no clip, the death is left to paragon-core's DEATH_DELAY. A creature",seed
+0x0057E640,crates/paragon/src/scripting/install_data.rs,that the cache is filled when,seed
+0x006A25A0,crates/paragon/src/scripting/install_data.rs,the exe's source for that,seed
+0x006957A0,crates/paragon/src/scripting/interact.rs,"here: the clips are timed by their own length (`AnimationStepLength`, 0x006957A0, is the clip and what",seed
+0x007A9BD0,crates/paragon/src/scripting/multi_move.rs,queued for this tick where the exe runs the script,seed
+0x007A935F,crates/paragon/src/scripting/multi_move.rs,the path's next waypoint after a fresh,seed
+0x006A56B0,crates/paragon/src/scripting/performer.rs,"a direct one, and an ability's, is",seed
+0x006170B0,crates/paragon/src/scripting/performer.rs,and it only orders the queues).,seed
+unknown,crates/paragon/src/scripting/performer.rs,any other end goes back to the pause. Whether it ended.,seed
+0x00694E70,crates/paragon/src/scripting/performer.rs,as `own_cast_clip`'s).,seed
+0x006A56B0,crates/paragon/src/scripting/performer.rs,"as the sub-action 0x88/0x89's own record is unread). The set's effect is `TreeSet::apply`, which also says when",seed
+0x00A6BE10,crates/paragon/src/scripting/performer.rs,"dropped, the motion idle, the start or stop clip let go (`held`, `stop_row`) and the clip's root motion ended. Inferred",seed
+0x00A6B750,crates/paragon/src/scripting/performer.rs,from the reconciled reading); a play,seed
+0x006A56B0,crates/paragon/src/scripting/performer.rs,inferred).,seed
+0x0073C7B0,crates/paragon/src/scripting/performer.rs,"or its own attack command is in its Swing sub-action (1: `0x0073C7B0`), aimed at this attacker, with a",seed
+0x00745EAF,crates/paragon/src/scripting/performer.rs,that the command then ends FAILED (what the answer 0 does to a command is unread).,seed
+0x00745F3D,crates/paragon/src/scripting/performer.rs,the,seed
+0x006ABA40,crates/paragon/src/scripting/performer.rs,the engine sets +0x13C where its animation set,seed
+0x00694E70,crates/paragon/src/scripting/performer.rs,"the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which",seed
+0x006B9330,crates/paragon/src/scripting/performer/effects.rs,"that moment, the end clip needs the tree to the end].",seed
+0x006957A0,crates/paragon/src/scripting/performer/effects.rs,"the root motion's place starts at the holder's (its Reset is unread), the clip's translation scale",seed
+0x006F5750,crates/paragon/src/scripting/plots.rs,"the plot map's order, here [`all`]'s; the sort makes the codex's own order whatever it is.",seed
+0x007A92F8,crates/paragon/src/scripting/route.rs,as there).,seed
+0x006A9430,crates/paragon/src/scripting/route.rs,the flag-3 stop 0x006A9430 leaves the,seed
+0x00805F20,crates/paragon/src/ui/appearance.rs,not read: that a pair slider's value read back is its positive target's weight less its negative one's (the,seed
+0x00805F20,crates/paragon/src/ui/appearance.rs,the engine's test of,seed
+0x0080ADA0,crates/paragon/src/ui/appearance.rs,the first values the code below gives where it does not read them (marked inferred).,seed
+0x0073A43C,crates/paragon/src/ui/appearance.rs,the portrait expression clip's length;,seed
+0x006FDCF0,crates/paragon/src/ui/army.rs,movie shows no counter. `CooldownPercent` is 0 (SetPlotActionCooldown is not modelled; inferred).,seed
+0x006FC480,crates/paragon/src/ui/army.rs,the event's creator is the same object.,seed
+0x00701B3B,crates/paragon/src/ui/fademap.rs,"(`fade_map`, the scripts' `WM_FAD_TAG`; inferred).",seed
+0x007F7DBF,crates/paragon/src/ui/fademap.rs,so a first opening shows each pin as it,seed
+0x006960C0,crates/paragon/src/ui/floaty.rs,"any point of that ray gives the same crossing, and it gives the",seed
+0x00748AAA,crates/paragon/src/ui/floaty.rs,as glow.rs).,seed
+0x00748A40,crates/paragon/src/ui/floaty.rs,"clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (that +0x64 is that row's is inferred",seed
+0x00B0F44C,crates/paragon/src/ui/floaty.rs,"node `head`, else 1.75 (0x00B0F44C). A placeable's (+0x6C8, 0x00750F80) is inferred.",seed
+0x00B0F44C,crates/paragon/src/ui/floaty.rs,"The creature's height where its model has no `head` (0x00B0F44C), and a placeable's (inferred, #169).",seed
+0x006FE4A0,crates/paragon/src/ui/floaty.rs,"the hover (+0x42D, `SetHighlighted`) taken as the glow's object under the cursor (+0x42F, glow.rs); the",seed
+0x00B0F44C,crates/paragon/src/ui/floaty.rs,"The object in the world: active, in the controlled creature's area (+0x1AC, inferred).",seed
+0x00730440,crates/paragon/src/ui/gui.rs,(inferred).,seed
+0x0060B260,crates/paragon/src/ui/gui.rs,"each request would be taken in turn, GameModeGUI::SetScreen keeping the last).",seed
+0x00752CD0,crates/paragon/src/ui/gui.rs,that a movie,seed
+0x0062C730,crates/paragon/src/ui/gui.rs,that its records are abi_base's rows (a bool,seed
+0x0071D4A0,crates/paragon/src/ui/gui.rs,that the GUI's SelectedChar message reaches that handler (the data path's routing not read).,seed
+0x006B4DB4,crates/paragon/src/ui/gui.rs,that the token `InCombat` (CCCreature::InitMembers 0x006B4DB4) is that state.,seed
+0x00711B50,crates/paragon/src/ui/gui.rs,the handler is not read).,seed
+0x00610860,crates/paragon/src/ui/gui.rs,the notifications',seed
+0x0060BA20,crates/paragon/src/ui/gui.rs,the paper creature is,seed
+0x0062F250,crates/paragon/src/ui/gui.rs,"the party's +0x100 list of ids skipped, taken as empty: its writer is not read.",seed
+0x00718110,crates/paragon/src/ui/gui.rs,the screen's selected character is selected,seed
+0x006E30D0,crates/paragon/src/ui/gui.rs,"until the interface pushes its own contexts (the gate's slot 1): a popup, a pushed screen, the",seed
+0x00739D20,crates/paragon/src/ui/gui.rs,whether 0x00739D20 tests its first argument before the,seed
+0x006A3EB0,crates/paragon/src/ui/gui.rs,while the creature was knocked down; that it is the queue's first is inferred).,seed
+0x0070F270,crates/paragon/src/ui/hud.rs,0x0070F270 gives for a hostile) is not read: inferred (#169).,seed
+0x006435C0,crates/paragon/src/ui/hud.rs,a target over a load is not read (inferred).,seed
+0x0076FCE0,crates/paragon/src/ui/hud.rs,"slot 0x20 is `SnapToTarget`, as hud.rs's double-click takes it.",seed
+0x0073D060,crates/paragon/src/ui/hud.rs,"that 1 is death, as glow.rs takes it).",seed
+0x0076FCE0,crates/paragon/src/ui/hud.rs,the member is the one the first click selected (the second press's pick passes over the controlled,seed
+0x007083F0,crates/paragon/src/ui/journal.rs,"not read in the exe): a quest's objective being the first line of its text, and which quests a finished plot",seed
+0x006C6060,crates/paragon/src/ui/map.rs,what hides it in the engine was not read).,seed
+0x005270F0,crates/paragon/src/ui/messages.rs,a value of the wrong kind for a string or bool field is read as empty or false (the readers take the,seed
+0x004597B0,crates/paragon/src/ui/paperdoll.rs,"not read: the framing (mode 0's camera constants were not read: the figure's whole height with a margin, from a",seed
+unknown,crates/paragon/src/ui/paperdoll.rs,the,seed
+0x00630460,crates/paragon/src/ui/party.rs,a space and the class's,seed
+0x007183A0,crates/paragon/src/ui/party.rs,as for SubmitPartyChanges]. The handler tests no status.,seed
+0x007281B0,crates/paragon/src/ui/party.rs,DAOLib,seed
+0x005C5E80,crates/paragon/src/ui/party.rs,the world pass's effect taken for the clock's hold).,seed
+0x0076BEC0,crates/paragon/src/ui/picker_stage.rs,"the pan's sign (left is minus the camera's right) and its curve (linear; the engine's ""curve 3"" was not read).",seed
+0x00765470,crates/paragon/src/ui/picker_stage.rs,to be the material's,seed
+0x004D1E90,crates/paragon/src/ui/popup.rs,that a string id with no text is what fails the text's test (0x004D1E90 answers its +0x25 byte); that the input's filter is the name filter (the dog's name is the one input box the scripts ask for);,seed
+0x00846460,crates/paragon/src/ui/portrait.rs,"not read (#169): the clear (transparent), the target's format (the 3 given 0x00846460 is not decoded) and",seed
+unknown,crates/paragon/src/ui/portrait.rs,Setup gives the scene none that was found).,seed
+0x00662050,crates/paragon/src/ui/portrait.rs,"the columns are not read in the exe; the default row is a light from the camera's side, mostly behind it).",seed
+0x00729820,crates/paragon/src/ui/scenes.rs,"that the credits, the party picker, the tactics, the fade map, the item upgrade and the other scenes have no",seed
+0x005489A0,crates/paragon/src/ui/stage.rs,always set for a drawn figure).,seed
+0x007B22A0,crates/paragon/src/ui/stage.rs,"its sign, and that the movie sends one).",seed
+0x007BB890,crates/paragon/src/ui/stage.rs,"not read: the sign of the camera's pitch (checked against the picture), the turn buttons' and drag's directions;",seed
+0x007ECF00,crates/paragon/src/ui/store.rs,"(a sound and a fade), so none is sent: inferred.",seed
+0x007EC8B0,crates/paragon/src/ui/store.rs,that the screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is,seed
+0x00702175,crates/paragon/src/ui/tree.rs,`: the pointer attribute's getter is not read.,seed
+0x0073B50B,crates/paragon/src/ui/tree.rs,"it is the stand-alone character creator's, which the debug option",seed
+unknown,crates/paragon/src/ui/tree.rs,"made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains). INFERRED:",seed
+0x00808040,crates/paragon/src/ui/tree.rs,that the,seed
+unknown,crates/paragon/src/ui/tree.rs,that the engine's list notifies on a change of its,seed
+0x00620680,crates/paragon/src/ui/tree.rs,that the minus of a result rounded to zero stays).,seed
+0x0060C830,crates/paragon/src/ui/tree.rs,"the blank reaches the movie as the empty string, player.rs, #162).",seed
+unknown,crates/paragon/src/ui/upgrade.rs,any length that covers every slot held lists the same).,seed
+unknown,crates/paragon/src/ui/upgrade.rs,as the store's).,seed
+0x00730490,crates/paragon/src/ui/upgrade.rs,"fills them was not read: here each member's items of the weapon set it is not using, with it as the owner (inferred).",seed
+0x006C0A41,crates/paragon/src/world/area.rs,the .utp's field names are the loader's).,seed
+0x007500D0,crates/paragon/src/world/doors.rs,its caller is unread). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.,seed
+0x00A3BA80,crates/paragon/src/world/doors.rs,only the change sounds; inferred).,seed
+0x0074D350,crates/paragon/src/world/doors.rs,"that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.",seed
+0x0074D200,crates/paragon/src/world/doors.rs,the exe reaches the done handler through the state's,seed
+0x0074DAA0,crates/paragon/src/world/interact.rs,and the rule on the overlaps is `paragon_core::traps::PlaceableCollisions`'.,seed
+0x0074DAA0,crates/paragon/src/world/interact.rs,for the cutscene: no creature is,seed
+0x0057D430,crates/paragon/src/world/level.rs,"(inferred, #169).",seed
+unknown,crates/paragon/src/world/level.rs,A mesh with none is not spawned.,seed
+0x00464310,crates/paragon/src/world/level.rs,a room's mesh is of the,seed
+0x005459E0,crates/paragon/src/world/level.rs,"as the identity the unlit default has, [0, 0, 1, 1]. An empty id is the empty variant, whose",seed
+0x0086F550,crates/paragon/src/world/level.rs,black).,seed
+0x00A66B70,crates/paragon/src/world/level.rs,"fallback, its callers going on (DAOLib dev/CHARACTERS.md, ""A node the body lacks"", 44788f4). Inferred",seed
+unknown,crates/paragon/src/world/level.rs,g_vLightParams[4] is 0 as on every Static1 and Terrain1 draw (the ambient group is chosen only,seed
+unknown,crates/paragon/src/world/level.rs,inferred.,seed
+0x00B2B3E0,crates/paragon/src/world/level.rs,"install's other volumes is read. Linear, repeating (the unnamed sampler of Direct3D 9; INFERRED, #169).",seed
+0x00462210,crates/paragon/src/world/level.rs,of equal scores the first in the list's order stays (the sort's stability).,seed
+0x007B4BB0,crates/paragon/src/world/level.rs,on the parent the studio puts it under.,seed
+unknown,crates/paragon/src/world/level.rs,"slot, which only hair reads besides. Weapon.mat's default being Default_Black, as Cloth.mat's is, is inferred (#169).",seed
+0x0074F7A0,crates/paragon/src/world/level.rs,that the engine's load sets the orientation before AddToScene,seed
+unknown,crates/paragon/src/world/level.rs,the game draws such a chunk at its rest too; how it draws a level model's skinned,seed
+0x00464CF8,crates/paragon/src/world/level.rs,the maps are not otherwise gated,seed
+0x00A5DEC0,crates/paragon/src/world/level.rs,the nodes' names in a part's file are unchecked for every item).,seed
+0x0046B80F,crates/paragon/src/world/level.rs,"the object's room (its slot +0x6C) is the room under its middle, as a",seed
+0x0053A649,crates/paragon/src/world/room_anim.rs,listed on #169): that the,seed
+unknown,crates/paragon/src/world/rooms.rs,Castle,seed
+0x0067CAD0,crates/paragon/src/world/rooms.rs,"SetSeen's second argument is its ""at once"".",seed
+0x006C73C0,crates/paragon/src/world/transition.rs,bhm500cs_harrowing asks for the Fade at once; in the game the cutscene plays first. Inferred:,seed

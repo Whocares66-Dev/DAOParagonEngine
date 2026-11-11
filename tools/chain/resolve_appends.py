@@ -6,17 +6,19 @@ Then both sides are kept, ours first (a Rust side that opens more braces than it
 other side). A base with any text is an edit on one side or both, and exits 1 for a person: keeping both would quietly
 restore the old line beside the new one (paragon-agent-2; the user: "Are we actually resolving conflicts properly").
 
-Only test files (crates/*/tests/*.rs, a tests.rs) and dev/ledger_notes.csv are resolved at all; any other file exits 2
-and nothing is touched. The ledger is re-sorted, and an address with two different rows exits 1."""
+Only test files (crates/*/tests/*.rs, a tests.rs) and dev/ledger_notes.csv and dev/inferences.csv are resolved at all; any other file exits 2
+and nothing is touched. The ledger is re-sorted, and an address with two different rows exits 1; the inference register
+(dev/inferences.csv) is merged by inferences.normalise: one row per file and statement, sorted."""
 import os
 import re
 import subprocess
 import sys
 
 files = sys.argv[1:]
+CSVS = ("dev/ledger_notes.csv", "dev/inferences.csv")
 TEST = re.compile(r"^crates/[^/]+/tests/.*\.rs$|(^|/)tests\.rs$")
-if not files or not all(TEST.search(f) or f == "dev/ledger_notes.csv" for f in files):
-    print("not resolvable here: %s" % " ".join(f for f in files if not (TEST.search(f) or f == "dev/ledger_notes.csv")))
+if not files or not all(TEST.search(f) or f in CSVS for f in files):
+    print("not resolvable here: %s" % " ".join(f for f in files if not (TEST.search(f) or f in CSVS)))
     sys.exit(2)
 PAT = re.compile(r"^<<<<<<< [^\n]*\r?\n(.*?)^\|\|\|\|\|\|\| [^\n]*\r?\n(.*?)^=======\r?\n(.*?)^>>>>>>> [^\n]*\r?\n",
                  re.S | re.M)
@@ -51,6 +53,13 @@ for rel in files:
             print("ledger: two different rows for %s; a person merges them" % ", ".join(dups))
             sys.exit(1)
         s = nl.join([head] + body) + nl
+    if rel == "dev/inferences.csv":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import inferences
+        by_key = {}
+        for r in inferences.parse(s):
+            by_key[inferences.key(r["file"], r["statement"])] = r
+        s = inferences.render(list(by_key.values()))
     texts[rel] = s
 for rel, s in texts.items():  # nothing is written unless every file resolves
     with open(rel + ".tmp", "w", encoding="utf-8", newline="") as f:

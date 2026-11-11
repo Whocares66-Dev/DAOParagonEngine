@@ -20,6 +20,12 @@ fetch() { git -c credential.helper= -c 'credential.helper=!gh auth git-credentia
 fail=0
 say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 
+inferences_added() {  # <base>: the register's rows the work tree adds against base, listed beside the ledger's left rows
+    local n; n=$(python "$CHAIN/inferences.py" added "$1" | wc -l)
+    echo "inferences added: $n"
+    [ "$n" = 0 ] || python "$CHAIN/inferences.py" added "$1" | head -20
+}
+
 checks() {  # <base> <log dir>: the checks over the working tree against base
     local base=$1 log=$2
     mkdir -p "$log"
@@ -32,6 +38,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     git add -A
     git diff --cached "$base" > "$log/patch.diff"
     echo "patch: $(grep -c '^diff --git' "$log/patch.diff") files, against $base"
+    inferences_added "$base"
     cargo fmt --all -- --check > "$log/fmt.log" 2>&1; say "fmt" $?
     python "$CHAIN/removed_citations.py" "$log/patch.diff" > "$log/removed.log" 2>&1
     rc=$?; say "no citation removed" $rc
@@ -122,6 +129,7 @@ gate_one() {  # <commit>...: one gate over these commits
     done
     [ "$(git rev-list --count "$B"..HEAD)" = "0" ] && { echo "NOTHING TO GATE"; return; }
     python "$CHAIN/chain.py" notes dev/ledger_notes.csv
+    [ -f dev/inferences.csv ] && python "$CHAIN/inferences.py" normalise dev/inferences.csv
     echo "ledger rows added: $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,left,') left, $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,not-needed,') not-needed"
     fail=0
     export PARAGON_NO_SCCACHE=1

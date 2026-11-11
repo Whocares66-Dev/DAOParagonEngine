@@ -1,4 +1,4 @@
-"""The port pipeline's chain.py commands: open, calls, notes, confirm (.claude/skills/port-pipeline/SKILL.md).
+"""The port pipeline's chain.py commands: open, calls, notes, inferences, confirm (.claude/skills/port-pipeline/SKILL.md).
 
 A sweep's difference is in one of four states:
 - open: to port, or to leave with a reason;
@@ -190,6 +190,13 @@ def cmd_notes(a):
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(out.getvalue())
     os.replace(tmp, path)
+
+
+def cmd_inferences(a):
+    """The inference register (dev/inferences.csv) as Markdown on stdout, for a person or agent to post to #169. Posts
+    nothing: the gate's source of truth is the file."""
+    import inferences
+    print(inferences.markdown(inferences.load(a.file or os.path.join(REPO, inferences.PATH))))
 
 
 def cmd_confirm(a):
@@ -425,10 +432,12 @@ def add_commands(sp):
     c.add_argument("callee", nargs="+")
     n = sp.add_parser("notes", help="dev/ledger_notes.csv merged and normalised")
     n.add_argument("file")
+    i = sp.add_parser("inferences", help="dev/inferences.csv as Markdown for #169 (prints; posts nothing)")
+    i.add_argument("file", nargs="?")
     f = sp.add_parser("confirm", help="the ported differences' functions compared again at master")
     f.add_argument("run")
     f.add_argument("--workers", type=int, default=1)
     f.add_argument("--open", action="store_true", help="also re-compare the open differences' functions: those gone at "
                    "master are confirmed (fixed by a later batch without a citation)")
-    return {"open": cmd_open, "calls": cmd_calls, "notes": cmd_notes, "confirm": cmd_confirm, "take": cmd_take,
+    return {"open": cmd_open, "calls": cmd_calls, "notes": cmd_notes, "inferences": cmd_inferences, "confirm": cmd_confirm, "take": cmd_take,
             "release": cmd_release}
