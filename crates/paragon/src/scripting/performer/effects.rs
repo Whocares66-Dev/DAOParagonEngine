@@ -187,6 +187,9 @@ use paragon_core::performing::PAUSE_ROW;
 /// (and once more if that is a loop), the pause where there is none: a knockdown 151 to the getup 152 (2.13 s), a stun or a slip to
 /// the pause, crossfaded over a fifth of its length. While the pose lasts the creature's commands wait (their host state is dropped, so a
 /// move or an attack begins again after it); the effects' rules are not touched. A creature whose trees lack the row shows nothing.
+/// The exe's calls it follows: the release of the lent tree by `ApplyAnimationTree` kind 2 (0x006B93B1), whose replay plays at
+/// blend -2.0 (0x006B5C70); a one-shot's timing by `AnimationStepLength` (0x007A4D5F) in `PlayClipTimed`, which the effect's
+/// sub-action reaches from `PlayEffectOneShotPlaced` (0x007A72E8).
 #[allow(clippy::type_complexity)]
 pub(in crate::scripting) fn effect_poses(
     mut commands: Commands,
