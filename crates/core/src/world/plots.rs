@@ -128,7 +128,7 @@ impl Functions<'_> {
     /// (which always calls the script): a defined flag is the plot script's answer, run whatever
     /// `call_script` says, false with no script; a stored flag is kept here, the script run first
     /// only with `call_script`, its answer ignored. `owner` is the conversation's owner, given the
-    /// script as the event's object 0. A plot script that fails is logged and answers false.
+    /// script as the event's object 0. A plot script that fails is logged and answers true, as one that returns nothing does (0x0075BFD9).
     pub fn plot_flag(&mut self, plot: &str, flag: i32, owner: u32, call_script: bool) -> bool {
         let (data, _, words) = self.words(plot);
         let current = stored(&words, flag);
@@ -657,12 +657,15 @@ impl Functions<'_> {
     /// string 0 the GUID and 1 the resref; int 1 the flag, 2 the new value, 3 the old, 4 whether
     /// it is defined, 5 the plot's entry type; object 0 the owner. Its answer: what it returns,
     /// not 0, nothing returned counting as true. With no hero nothing runs and the answer is
-    /// true; its callers ask only a plot that has a script. Plot scripts asking one another are stopped at a depth the engine doesn't have.
+    /// true; its callers ask only a plot that has a script. Plot scripts asking one another are stopped at a depth the engine doesn't have (answering true, as not run).
     fn ask_plot(&mut self, plot: &PlotData, kind: i32, flag: i32, value: i32, old: bool, owner: u32) -> bool {
         if self.world.plot_depth >= DEPTH {
             self.log
                 .push(format!("plot {}: flag {flag} asked {DEPTH} deep, not run", plot.resref));
-            return false;
+            // Not run, so no integer returned: the result stays -1, true (0x0075BEA0's `EBP = -1`, kept when
+            // `CVirtualMachine::GetReturnInteger` answers 0 at 0x0075BFD9). The exe has no such depth bound; this one only
+            // keeps a plot file whose scripts ask one another from overflowing the stack.
+            return true;
         }
         let hero = self.world.hero();
         if self.world.get(hero).is_none() {
@@ -689,7 +692,8 @@ impl Functions<'_> {
             Err(error) => {
                 self.log
                     .push(format!("plot {} script {}: {error}", plot.resref, plot.script));
-                false
+                // A script that did not run or returned nothing leaves the result -1, true (0x0075BFD9, `JZ` past `EBP = value`).
+                true
             }
         }
     }
@@ -1342,6 +1346,19 @@ mod tests {
         f.set_plot_flag(GUID, 5, true, hero, true);
         assert_eq!(f.log, ["27", "5", "1", GUID]);
         assert!(f.plot_flag(GUID, 5, hero, false));
+    }
+
+    /// `Plots::RunPlotScript` (0x0075BEA0): a script that did not run, or returned nothing, leaves the result -1, which is true
+    /// (0x0075BFD9). The plot's script here is not in the table, so nothing runs.
+    #[test]
+    fn run_plot_script_answers_true_when_the_script_returns_nothing() {
+        let (mut world, _) = setup();
+        let mut scripts = Table(HashMap::new());
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&OnePlot);
+        f.scripts = Some(&mut scripts);
+        let hero = f.world.hero();
+        assert!(f.plot_flag(GUID, 256, hero, true));
     }
 
     #[test]

@@ -183,6 +183,9 @@ impl Functions<'_> {
         if e.kind == super::TYPE_UPKEEP {
             self.upkeep_sum_without(holder, id);
         }
+        // The follow list and the revive (0x007A0928, 0x007A09B0), as an ended effect has them. The kept effect is still held,
+        // so a simulated death of this very effect counts in `HasSimulateDeath` as the exe's list still has it (0x007A09B0).
+        super::apply::remove_effect_tail(self.world, holder, &e);
         if e.kind == super::TYPE_DEATH {
             self.restart_innate_visuals(holder);
         }

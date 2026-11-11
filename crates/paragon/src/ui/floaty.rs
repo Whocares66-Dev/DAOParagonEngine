@@ -26,7 +26,7 @@
 //!
 //! INFERRED (#169): the hover (+0x42D, `SetHighlighted`) taken as the glow's object under the cursor (+0x42F, glow.rs); the
 //! object's "in the world" byte (+0x1AC) as its being active in the controlled creature's area, its going out as its floaties'
-//! removal (`~CCObject` 0x0069A1C3); creature +0xB80, slot 0x190's +0x7F0 and placeable +0x638 as passing; a
+//! removal (`~CCObject` 0x0069A1C3); placeable +0x638 as passing; a
 //! placeable's height (+0x6C8, 0x00750F80, not read where it is set) as 1 m; the area's floaty point (layout +0x550) as
 //! the camera's eye; `IsInCombat` (`[[+0xC60]] == 1`) as the creature's `combat_state` 1; the arrow's start (the camera's
 //! slots 0x34 and 0x30 summed) as a metre ahead of the eye. Not
@@ -1124,7 +1124,7 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
 /// The markers, as the explore mode's update gives every object of the area its slot 106 each frame (0x0070D340, with
 /// `HighlightObjects` held), the party's arrows as members join and leave, and the plot icons.
 ///
-/// - A creature's stats floaty (0x006A52C0) while Tab is held, the pointer is over it or the whole selection attacks it (the
+/// - A creature's stats floaty (0x006A52C0, [`paragon_core::floaty_stats`]) while Tab is held, the pointer is over it or the whole selection attacks it (the
 ///   party's target, +0xA10, 0x00712700), and it is active, alive, interactive or in the party, able to glow
 ///   (0x006AD200), in the world, within 60 m of the camera and in floaty range.
 /// - A placeable's (0x0074CA80) while Tab is held or the pointer is over it, and it can glow, is interactive and active, in
@@ -1165,18 +1165,26 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
         if explore {
             let stats = match o.kind {
                 ObjectType::Creature => {
+                    // `CCCreature::UpdateInteractionMarker` (0x006A52C0): its tests, which core holds.
                     let party = f.members.contains(&id);
-                    // The range test refuses a creature whose byte +0xCFC is 0 (`IsObjectNearCameraFocus` 0x007C4B14).
-                    let near = w.slice.is_flagged(id)
-                        && Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE;
-                    (lit || target == Some(id))
-                        && o.is_active()
-                        && !w.creature_dead(id)
-                        && (interactive || party)
-                        && crate::render::glow::creature_can_glow(w, f.install, id)
-                        && in_world
-                        && to_camera <= CAMERA_RANGE
-                        && near
+                    paragon_core::floaty_stats::creature_stats_floaty(paragon_core::floaty_stats::StatsInputs {
+                        target: target == Some(id),    // +0xA10, 0x006A52CA
+                        hover: glow.hover == Some(id), // +0x42D, 0x006A52D3
+                        force: glow.key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
+                        active: o.is_active(), // slot 0x6C and +0x421, 0x006A52EE
+                        alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
+                        interactive,
+                        stealthed: o.state.get("stealth").copied().unwrap_or(0) != 0, // +0x7F0 of 0x006BA810
+                        in_party: party,
+                        can_glow: crate::render::glow::creature_can_glow(w, f.install, id), // slot 0x19C, 0x006A532D
+                        in_world,
+                        camera_range: to_camera <= CAMERA_RANGE, // `CCObject::IsWithinCameraRange` 0x00694DF0, in slot 0x1A0
+                        party_present: !f.members.is_empty(),    // `CCCreature::GetParty` 0x006A2CC0
+                        seen_by_party: o.creature.seen_by_party, // +0xB80, 0x006A3E9B
+                        // `IsObjectNearCameraFocus` (0x007C4AE0): refuses a creature whose byte +0xCFC is 0 (0x007C4B14).
+                        near_focus: w.slice.is_flagged(id)
+                            && Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE,
+                    })
                 }
                 _ => {
                     lit && interactive

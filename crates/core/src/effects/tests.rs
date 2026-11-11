@@ -2269,6 +2269,20 @@ fn the_walk_matches_all_its_matchers_and_a_quiet_drop_empties_the_holder() {
     assert!(!world.get(c).unwrap().effects[0].invalid);
 }
 
+/// `RemoveEffectKeep` (0x007A0C50) runs `EffectsManager::RemoveEffect` (0x007A08E0) too: an effect with its flag 3 set that is
+/// kept still takes its holder off the camera's follow list (0x007A0928), the effect staying held.
+#[test]
+fn a_kept_effect_with_its_flag_3_takes_its_holder_off_the_camera_follow() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+    world.get_mut(keeper).unwrap().effects[0].marks = vec![0, 0, 0, 1];
+    world.interface.camera_followed.push(keeper);
+    Functions::new(&mut world).remove_all_effects_keep(keeper);
+    assert!(world.interface.camera_followed.is_empty());
+    assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+}
+
 /// Sub-action 51's start row (`CSSubActionHandler::ExecuteEffect` 0x007AAC10 at 0x007AACFD, `SkipToStateLoop` 0x00696060): a
 /// creature already in the effect's animation state goes straight to its loop, unless the effect's flag 0 asks for the clip
 /// itself; one in another state plays the clip from its start.

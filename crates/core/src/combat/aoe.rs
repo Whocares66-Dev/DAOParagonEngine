@@ -546,7 +546,7 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
 /// than the radius past the greatest. Only an active (slot 0x6C, 0x00699FA0) creature (type byte 6) not dead
 /// (ForScript_IsDead, asked of every object: `World::is_dead`) counts: [`area_of_effect_membership`]. Its two arguments are `from`
 /// (param_2: for a move the sphere's current centre, the move's slot pushing its own +0x120) and `centre`, the override
-/// (param_3: the centre it left; null for the others, and then the object's own +0x120, `MOVAPS XMM0,[ESI+0x120]` at 0x007E5986,
+/// (param_3, tested against null at 0x007E597F: the centre it left; null for the others, and then the object's own +0x120, `MOVAPS XMM0,[ESI+0x120]` at 0x007E5986,
 /// else `MOVAPS XMM0,[EDI]` at 0x007E5981).
 pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<[f32; 3]>, centre: Option<[f32; 3]>) {
     let Some((area, own, radius)) = world

@@ -59,6 +59,7 @@ pub use items::clear_newly_acquired;
 pub use items::runes;
 pub mod conversation;
 pub mod cutscene;
+pub mod floaty_stats;
 pub mod scene_object;
 pub mod screens;
 pub mod screenshot;

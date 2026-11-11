@@ -1069,6 +1069,7 @@ pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) ->
         world.party_state.selection_changed = true;
         return true;
     }
+    // SetSelection answering nonzero (0x00639F09 not taken) sends ON_SELECT.
     if set_selection(world, o, true) {
         let mut event = crate::vm::events::EventData::new(ON_SELECT);
         event.creator = o;
