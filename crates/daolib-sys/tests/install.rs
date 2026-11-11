@@ -520,6 +520,30 @@ fn a_conversations_voice_bank() {
     assert_eq!(c.lines[0].as_ref().map(|l| l.text), Some(36667));
 }
 
+/// LineCondPlotFlag (0x007EF740) and GetLineActionPlotFlag (0x007EFA00) answer the flag as the line stores it, 0 only where
+/// the field or the condition or action is missing (0x007EF790, 0x007EFA50, 0x007EF7B9): a file's own -1 (no plot, an empty
+/// GUID) reads -1. LineHasCut (0x007EFC30) is true when the cut field is present, so a line naming a cutscene has one.
+#[test]
+fn a_lines_plot_flag_reads_as_stored() {
+    let Some(index) = index() else { return };
+    let c = Conversation::parse(&index.read("bhm100_jowan.dlg").expect("conversation")).expect("parse");
+    // Jowan's line 0 stores its condition's flag 14 and, with no plot, its action's -1 (ConversationPlotFlag).
+    let first = c.lines[0].as_ref().expect("line 0");
+    assert_eq!(
+        (first.condition.flag, first.action.flag),
+        (14, -1),
+        "flags as stored (0x007EF7AE, 0x007EFA6E)"
+    );
+    let lines = c.lines.iter().flatten().collect::<Vec<_>>();
+    assert!(!lines.is_empty());
+    for l in &lines {
+        assert!(
+            l.cutscene_name.is_empty() || l.cutscene,
+            "a named cutscene is a cut (0x007EFC55)"
+        );
+    }
+}
+
 /// The single player campaign's tree: each area under its area list, the top-level group (the day
 /// and night camps in two lists, the night's with the betrayal's charge).
 #[test]
