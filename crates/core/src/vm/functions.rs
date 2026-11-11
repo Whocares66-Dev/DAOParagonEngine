@@ -293,6 +293,11 @@ pub fn arity_of(command: u16) -> Option<u8> {
         .or_else(|| crate::party::arity(command))
 }
 
+/// script command 843, BeginTrainingStep (0x00663760).
+const BEGIN_TRAINING_STEP: u16 = 843;
+/// script command 848, HighlightGuiElement (0x00663D30).
+const HIGHLIGHT_GUI_ELEMENT: u16 = 848;
+
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         // The commands whose handlers pop their last argument only where the instruction carries it, else take it as the
@@ -300,7 +305,8 @@ impl Host for Functions<'_> {
         // (0x0065FB90), SetCanLevelUp's unused int with more than 1 (0x00662EA0), the 2DA file name of GetM2DAString
         // (0x00653EF0), GetM2DAResource (0x00654150), GetM2DAFloat (0x006547C0) and GetM2DAInt (0x006544F0) with more than 3
         // (the empty name), of GetM2DARows (0x006549D0) with more than 1, and SpawnBodyBag's bForce with more than 1
-        // (0x0065E3D6). A shorter call has the default put under its arguments here, so the handlers pop as for a full one.
+        // (0x0065E3D6), BeginTrainingStep's event argument with more than 2 (0x006637A2) and HighlightGuiElement's with more than 1
+        // (0x00663D5E). A shorter call has the default put under its arguments here, so the handlers pop as for a full one.
         let default = match command {
             // GETPARTYPLOTFLAG 0x00660200: `006602c4 CMP dword ptr [ESP+0x50],0x3 / JLE 0x006602df` skips the pop.
             0x294 if args <= 3 => Some(Value::Int(0)),
@@ -331,6 +337,12 @@ impl Host for Functions<'_> {
             COMMAND_SET_ABILITY_RESULT if args <= 2 => Some(Value::Int(0)),
             // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
             672 if args < 2 => Some(Value::Int(0)),
+            // BeginTrainingStep (0x00663760): the event argument is popped only for more than 2 arguments, else it is 0
+            // (`006637a2 JLE 0x006637b7` after `CMP argc,2` at 0x00663796, the local zeroed at 0x0066379b).
+            BEGIN_TRAINING_STEP if args <= 2 => Some(Value::Int(0)),
+            // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
+            // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
+            HIGHLIGHT_GUI_ELEMENT if args <= 1 => Some(Value::Int(0)),
             _ => None,
         };
         let args = if let Some(default) = default {

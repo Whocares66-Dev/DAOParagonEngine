@@ -259,7 +259,7 @@ impl Functions<'_> {
             169 => {
                 // GetPerceivedCreatureList (COMMAND_GETPERCEIVEDCREATURELIST 0x00670D40): pops the object, then bHostile.
                 let o = m.pop_object()?;
-                // The filter is 0 (all) or 1 (the hostile); any other value answers an empty array (0x006B33C4).
+                // The filter is 0 (all) or 1 (the hostile); any other value answers an empty array (the test at 0x006B33C4).
                 let filter = m.pop_int()?; // the handler pops it for 0x006B3330 (0x006B33C4)
                 // The exe's list is a `std::set` of ids (+0xC18, ForScript_GetPerceivedCreatureList 0x006B3330): ascending, as
                 // vanilla answers.
@@ -267,7 +267,8 @@ impl Functions<'_> {
                 list.sort_unstable();
                 let found = list
                     .into_iter()
-                    .filter(|&p| self.world.get(p).is_some())
+                    // Every id of the set is pushed, a destroyed object's too until the perception update drops it (0x006B33CD:
+                    // push_back with no lookup of the object).
                     .filter(|&p| match filter {
                         0 => true,
                         1 => hostile_to(self.world, o, p), // IsHostileTo, 0x006B33AC

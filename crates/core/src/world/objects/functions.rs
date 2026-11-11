@@ -85,14 +85,21 @@ const NOT_PLACEABLE: i32 = -1;
 const TEXTS: &[(u16, &str)] = &[(356, "popup_text"), (156, "key_tag")];
 
 /// The text between `<summary>` and `</summary>` (GetPlotSummary 0x006640B0): empty where the text has no such pair.
-pub(super) fn plot_summary(text: &str) -> &str {
+pub(super) fn get_plot_summary(text: &str) -> &str {
     const OPEN: &str = "<summary>";
     let Some(start) = text.find(OPEN).map(|i| i + OPEN.len()) else {
         return "";
     };
-    text.find("</summary>")
-        .filter(|&end| end >= start)
-        .map_or("", |end| &text[start..end])
+    // 0x00664256: both tags are found from position 0, and substr's count is the unsigned close - (open + length): a close
+    // tag before the open tag's end wraps it to a huge count, which substr clamps to the text's end, so the rest of the text
+    // after the open tag comes back.
+    text.find("</summary>").map_or("", |end| {
+        if end >= start {
+            &text[start..end]
+        } else {
+            &text[start..]
+        }
+    })
 }
 
 /// `SetLocalItemProperty`, script command 94, handled with SetLocalPlayer (79): another function, which keeps its write.
@@ -980,7 +987,7 @@ impl Functions<'_> {
                     .filter(|&j| j != u32::MAX)
                     .and_then(|j| self.data.and_then(|d| d.string(j as i32)))
                     .unwrap_or_default();
-                m.push(Value::String(Arc::from(plot_summary(&text))));
+                m.push(Value::String(Arc::from(get_plot_summary(&text)))); // 0x006640B0: the handler, which inlines the cut (the substr at 0x00664256)
             }
             // GetPlotGUID 0x0065FE60 (ForScript_GetPlotGUID 0x0075CB30: the plot found by its resref, answering the manager's key, its GUID)
             853 => {

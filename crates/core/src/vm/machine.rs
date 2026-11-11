@@ -288,6 +288,9 @@ pub struct Machine {
     pub caller: u32,
     /// The script running (`GetCurrentScriptName`).
     pub script: String,
+    /// The run's delay flag, the byte at VM +0x1758 that `RunLoadedScript` sets to 1 (0x00A31D59) and a DELAY the
+    /// implementer took clears (0x00A31AF4): a script that has handed its frame on leaves nothing of its stack.
+    delayed: bool,
 }
 
 impl Default for Machine {
@@ -300,6 +303,7 @@ impl Default for Machine {
             budget: BUDGET,
             caller: OBJECT_INVALID,
             script: String::new(),
+            delayed: false,
         }
     }
 }
@@ -323,7 +327,28 @@ impl Machine {
         self.stack.clear();
         self.bp = 0;
         self.calls.clear();
-        nested(&script.name, || self.execute(script, 0, host))
+        self.delayed = false;
+        let result = nested(&script.name, || self.execute(script, 0, host));
+        self.run_loaded_script(0, 0, &result); // 0x00A31FAE, RunScript's call
+        result
+    }
+
+    /// What `RunLoadedScript` (0x00A31D00) does once the chunk has run, with the stack's size and the base pointer as the run
+    /// began (`entry_len`, `entry_bp`: 0x00A31D34, 0x00A31D49): where the run failed (a negative result, 0x00A31DA8) or its
+    /// delay flag was cleared (0x00A31E25), the stack goes back to its size at the start and the base pointer to its own
+    /// (0x00A31DFA..0x00A31E12, 0x00A31E2C..0x00A31E42); the failure itself is the `Error` the run returns, which the caller
+    /// logs, where the exe tells the implementer (slot 0x10, 0x00A31DF8). The other test there, the depth at +0x1750 against
+    /// the one `RunScript` set at +0x1754 (0x00A31DB9, 0x00A31DBF), is the call depth: JSR pushes its return address on that
+    /// stack with `PushBasePointer` (0x00A2D180, from 0x00A30A6E) and RETN pops it with `PopBasePointer` (0x00A2D140, from
+    /// 0x00A30A26), `RunLoadedScript` having pushed the -1 that ends the run (0x00A31D64). SAVEBP and RESTOREBP keep the
+    /// value stack's base (+0x173c), not that depth. A run here ends when RETN finds `calls` empty, which is that -1, so the
+    /// depth is the one it began at and the test never fires. The pair at +0x58/+0x5C that `RunLoadedScript` zeroes (0x00A31D53,
+    /// 0x00A31D56) is `RunScript`'s to fill (0x00A3202F), and [`Machine::return_integer`] reads it off the stack.
+    fn run_loaded_script(&mut self, entry_len: usize, entry_bp: usize, result: &Result<(), Error>) {
+        if result.is_err() || self.delayed {
+            self.stack.truncate(entry_len);
+            self.bp = entry_bp;
+        }
     }
 
     /// Runs a delayed action in the frame its `STORE_STATE` saved.
@@ -332,8 +357,12 @@ impl Machine {
         self.stack = saved.globals;
         self.stack.extend(saved.locals);
         self.calls.clear();
+        self.delayed = false;
         let script = saved.script;
-        nested(&script.name, || self.execute(&script, saved.resume, host))
+        let (entry_len, entry_bp) = (self.stack.len(), self.bp);
+        let result = nested(&script.name, || self.execute(&script, saved.resume, host));
+        self.run_loaded_script(entry_len, entry_bp, &result); // 0x00A321ED, RunScriptSituation's call
+        result
     }
 
     /// The frame the last `STORE_STATE` saved, for the command that takes it.
@@ -660,6 +689,8 @@ impl Machine {
                 let seconds = self.pop_float()?;
                 let state = self.state.take().ok_or("WAITFOR with no state stored before it")?;
                 host.wait_for(seconds, state)?;
+                // The implementer took the frame (0x00A31AF4 clears the byte at +0x1758): the run keeps nothing on the stack.
+                self.delayed = true;
             }
             // The array's cell is counted before the index is popped, the index still on the stack
             // (lib-agent-2, from the exe: 0x00A30638, 0x00A308A5).

@@ -412,9 +412,9 @@ impl Functions<'_> {
     ///   creature dereferences null in the exe; here it perceives nothing.
     ///
     /// The source itself only with `include_self`. Equal distances keep the exe's scan order, the
-    /// area's list sorted by x walked outward from the source; here the ids' order stands in.
+    /// area's list sorted by x walked outward from the source (0x006849C0, as `area_by_x` holds it).
     #[allow(clippy::too_many_arguments)]
-    fn nearest(
+    fn get_nearest_objects(
         &self,
         area: u32,
         at: [f32; 3],
@@ -432,31 +432,94 @@ impl Functions<'_> {
             .filter(|o| o.kind == ObjectType::Creature)
             .map(|o| o.creature.perceived.clone())
             .unwrap_or_default();
-        let mut found: Vec<(f32, u32)> = self
+        let passes = |o: &crate::world::Object| {
+            (o.is_active() || !what.tag.is_empty())
+                && (kind == -1 || o.kind.bit() & kind != 0)
+                && (what.tag.is_empty() || o.tag == what.tag)
+                && (what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
+                && (!what.hostile || crate::combat::hostile_to(self.world, o.id, from))
+                && (!living || crate::world::properties::health_of(self.world, o.id) > 0)
+                && (!perceived || seen.contains(&o.id))
+        };
+        // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE: none, no result),
+        // the source first at distance 0 with include_self when it passes the filter, then the list walked outward in the
+        // order +1, -1, +2, -2 ... from the source's index. An id already held is skipped, an id the world no longer has is
+        // skipped, and an object that fails the filter is skipped without a stop test.
+        let sorted = self.area_by_x(area);
+        let Some(start) = sorted.iter().position(|&id| id == from) else {
+            return Vec::new();
+        };
+        let wanted = count.max(1) as usize; // 0x00671510 clamps the count to at least 1 before the call
+        let mut found: Vec<(f32, u32)> = Vec::new();
+        if include_self && self.world.get(from).is_some_and(passes) {
+            found.insert(0, (0.0, from));
+        }
+        let (mut upper_done, mut lower_done) = (false, false);
+        let mut offset = 1usize;
+        while !upper_done || !lower_done {
+            for upper in [true, false] {
+                if if upper { upper_done } else { lower_done } {
+                    continue;
+                }
+                let index = if upper {
+                    Some(start + offset).filter(|&i| i < sorted.len()) // the end of the list ends this side
+                } else {
+                    start.checked_sub(offset) // a negative index ends this side
+                };
+                let Some(index) = index else {
+                    if upper {
+                        upper_done = true;
+                    } else {
+                        lower_done = true;
+                    }
+                    continue;
+                };
+                let id = sorted[index];
+                let Some(o) = self
+                    .world
+                    .get(id)
+                    .filter(|o| !found.iter().any(|&(_, f)| f == id) && passes(o))
+                else {
+                    continue;
+                };
+                let dx = o.position[0] - at[0];
+                let d = o.position.iter().zip(at).map(|(p, q)| (p - q) * (p - q)).sum::<f32>();
+                // 0x00684CAD: once `count` are held and this object's x offset alone is farther than the count-th held, the
+                // side ends after this object, which is still inserted: more than `count` can be held.
+                if found.len() >= wanted && found[wanted - 1].0 < dx * dx {
+                    if upper {
+                        upper_done = true;
+                    } else {
+                        lower_done = true;
+                    }
+                }
+                // 0x00684D2F: inserted before the first held distance greater than its own, so after any equal.
+                let place = found.iter().position(|&(e, _)| e > d).unwrap_or(found.len());
+                found.insert(place, (d, id));
+            }
+            offset += 1;
+        }
+        // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
+        found
+            .into_iter()
+            .take(wanted)
+            .map(|(_, id)| Value::Object(id))
+            .collect()
+    }
+
+    /// The ids of an area's objects in the order of its list sorted by x (CCArea +0x690, which the nearest-object queries
+    /// walk): equal x keep the world's id order.
+    fn area_by_x(&self, area: u32) -> Vec<u32> {
+        let mut sorted: Vec<(f32, u32)> = self
             .world
             .ids()
             .into_iter()
             .filter_map(|id| self.world.get(id))
             .filter(|o| o.area == area)
-            .filter(|o| o.is_active() || !what.tag.is_empty())
-            .filter(|o| kind == -1 || o.kind.bit() & kind != 0)
-            .filter(|o| what.tag.is_empty() || o.tag == what.tag)
-            .filter(|o| what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
-            .filter(|o| !what.hostile || crate::combat::hostile_to(self.world, o.id, from))
-            .filter(|o| !living || crate::world::properties::health_of(self.world, o.id) > 0)
-            .filter(|o| !perceived || seen.contains(&o.id))
-            .filter(|o| include_self || o.id != from)
-            .map(|o| {
-                let d = (0..3).map(|i| (o.position[i] - at[i]).powi(2)).sum::<f32>();
-                (d, o.id)
-            })
+            .map(|o| (o.position[0], o.id))
             .collect();
-        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        found
-            .into_iter()
-            .take(count.max(1) as usize)
-            .map(|(_, id)| Value::Object(id))
-            .collect()
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        sorted.into_iter().map(|(_, id)| id).collect()
     }
 
     /// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record
@@ -840,7 +903,8 @@ impl Functions<'_> {
                 let perceived = m.pop_int()? != 0;
                 let include_self = m.pop_int()? != 0;
                 let (area, at) = self.world.get(from).map_or((0, [0.0; 3]), |o| (o.area, o.position));
-                let found = self.nearest(area, at, from, kind, count, living, perceived, include_self, &what);
+                let found =
+                    self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what); // 0x00671800
                 m.push(Value::Array(0x43, found));
             }
             434 => {
@@ -849,16 +913,7 @@ impl Functions<'_> {
                 let l = self.pop_location(m)?;
                 let kind = m.pop_int()?;
                 let count = m.pop_int()?;
-                let mut sorted: Vec<(f32, u32)> = self
-                    .world
-                    .ids()
-                    .into_iter()
-                    .filter_map(|id| self.world.get(id))
-                    .filter(|o| o.area == l.area)
-                    .map(|o| (o.position[0], o.id))
-                    .collect();
-                sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let sorted: Vec<u32> = sorted.into_iter().map(|(_, id)| id).collect();
+                let sorted = self.area_by_x(l.area);
                 let world = &*self.world;
                 let found = crate::area_index::nearest_objects(
                     &sorted,

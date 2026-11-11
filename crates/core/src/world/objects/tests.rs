@@ -1,6 +1,6 @@
 //! Tests of objects: their script functions, place and shapes, creating them, placeables and plot actions.
 
-use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, plot_summary};
+use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, get_plot_summary};
 use super::plot_actions::PlotActions;
 use super::shapes::in_shape;
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE};
@@ -2333,9 +2333,16 @@ fn an_object_without_a_group_has_the_constructors_minus_one() {
 /// marker is missing.
 #[test]
 fn a_plot_summary_is_the_text_between_its_markers() {
-    assert_eq!(plot_summary("Intro <summary>The gist.</summary> more"), "The gist.");
-    assert_eq!(plot_summary("no markers"), "");
-    assert_eq!(plot_summary("<summary>unclosed"), "");
+    assert_eq!(get_plot_summary("Intro <summary>The gist.</summary> more"), "The gist.");
+    assert_eq!(get_plot_summary("no markers"), "");
+    assert_eq!(get_plot_summary("<summary>unclosed"), "");
+}
+
+/// GetPlotSummary (0x006640B0, 0x00664256): a close marker before the open marker's end wraps substr's unsigned count, so the
+/// rest of the text after the open marker comes back.
+#[test]
+fn a_plot_summary_with_the_close_marker_first_is_the_rest_after_the_open_one() {
+    assert_eq!(get_plot_summary("</summary> x <summary>abc"), "abc");
 }
 
 /// A dead placeable that is removed when dead fades out while its 3 s run (`OnAnimEventAnimationDone` 0x0074D200:

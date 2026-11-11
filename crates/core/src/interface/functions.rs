@@ -362,7 +362,8 @@ impl Functions<'_> {
         }
         // SetGameCompletionPercentage 0x00663CD0.
         if command == 844 {
-            // SetGameCompletionPercentage (0x0073BF80, inventory.md): clamped to 0..100, NaN 0 (the compare is unordered, 0x0073BF8D).
+            // SetGameCompletionPercentage (the call at 0x00663D18 into 0x0073BF80, inventory.md): clamped to 0..100, NaN 0 (the compare
+            // is unordered, 0x0073BF8D).
             let p = m.pop_float()?;
             self.world.interface.completion = if p.is_nan() { 0.0 } else { p.clamp(0.0, 100.0) };
             return Ok(());

@@ -143,7 +143,8 @@ impl Functions<'_> {
         } else if changed {
             o.creature.modal.retain(|&a| a != ability);
         }
-        // A call that changed nothing still tells the interface, with INT_MIN (0x0071DAD2): SetAbilityGuiAttribute
+        // A call that changed nothing still tells the interface, with INT_MIN (the jumps at 0x0071DBBD and 0x0071DC2C past the
+        // tree to the call, 0x0071DAD2): SetAbilityGuiAttribute
         // (0x00719A40) stores what it is given in the instance's Status (Attribute<int>::Set), so a repeat of
         // the state it is in leaves INT_MIN there.
         let value = if changed { i32::from(on) } else { i32::MIN };
