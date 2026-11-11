@@ -42,9 +42,10 @@ fn find<'a>(list: &'a [ItemInstance], ability: i32, tag: &str) -> Option<&'a Ite
 
 /// `AddOrUpdateInstance`: one instance for the ability and tag, its item the latest.
 fn upsert(list: &mut Vec<ItemInstance>, ability: i32, tag: &str, item: u32) {
+    // The search is `FindInList` (0x0062D81D): an empty tag takes the ability's first instance, whatever its tag.
     match list
         .iter_mut()
-        .find(|i| i.ability == ability && i.tag.eq_ignore_ascii_case(tag))
+        .find(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
     {
         Some(i) => i.item = item,
         None => list.push(ItemInstance {
@@ -256,6 +257,9 @@ pub(crate) fn on_item_removed(world: &mut World, item: u32, ability: i32, tag: &
             None => remove_ability(world, m, ability, tag, Removal::Whole),
         }
     }
+    for m in dropped {
+        announce(world, m, ability, crate::vm::value::OBJECT_INVALID, -1);
+    }
 }
 
 /// A creature joining the pool is given the hero's instances (`GuiAbilitiesAddIfNotOwner` 0x00719B30 ->
@@ -299,6 +303,22 @@ mod tests {
     use crate::world::ObjectType;
 
     const POULTICE: i32 = 200_011;
+
+    /// `AddOrUpdateInstance` 0x0062D760 searches with `FindInList` (0x0062D81D): an empty tag takes the ability's first
+    /// instance, whatever its tag, so no second instance is made for the ability.
+    #[test]
+    fn add_or_update_instance_0x0062d760_refreshes_the_first_instance_for_an_empty_tag() {
+        let mut list = vec![ItemInstance {
+            ability: POULTICE,
+            tag: "tag_a".into(),
+            item: 1,
+        }];
+        upsert(&mut list, POULTICE, "", 2);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].item, 2);
+        upsert(&mut list, POULTICE, "TAG_B", 3);
+        assert_eq!(list.len(), 2, "a tag that is asked for must match");
+    }
 
     fn item(world: &mut World, tag: &str, ability: i32) -> u32 {
         let id = world.add(ObjectType::Item, tag, tag, crate::vm::value::OBJECT_INVALID, [0.0; 3]);

@@ -122,11 +122,11 @@ fn backpack(world: &World) -> Vec<u32> {
 }
 
 impl Functions<'_> {
-    /// How many of a tag the party's backpack holds (0x007615F0): a stack's size where it stacks, else 1 each.
+    /// How many of a tag the party's backpack holds (0x007615F0; the tag compared exactly, as 0x007613A0's find does): a stack's size where it stacks, else 1 each.
     pub fn backpack_count(&self, tag: &str) -> i32 {
         backpack(self.world)
             .into_iter()
-            .filter(|&i| self.world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag)))
+            .filter(|&i| self.world.get(i).is_some_and(|o| o.tag == tag))
             .map(|i| {
                 if self.stacks(i) {
                     self.item(i).map_or(0, |d| d.stack)
@@ -161,7 +161,7 @@ impl Functions<'_> {
             while left > 0 {
                 let Some(item) = backpack(self.world)
                     .into_iter()
-                    .find(|&i| self.world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag)))
+                    .find(|&i| self.world.get(i).is_some_and(|o| o.tag == *tag))
                 else {
                     break;
                 };
@@ -287,7 +287,9 @@ mod tests {
         let listed = listed(&Tables, f.world);
         assert_eq!(listed.len(), 1, "recipe 2 has no product");
         assert_eq!(recipe_name(&Tables, &listed[0]), "?Poultice");
-        assert_eq!(f.backpack_count("FLASK"), 2);
+        // 0x007615F0 compares the tag exactly: another case counts none.
+        assert_eq!(f.backpack_count("FLASK"), 0);
+        assert_eq!(f.backpack_count("flask"), 2);
         assert!(craft_item(&mut f, 1, hero));
         assert!(!craft_item(&mut f, 1, hero), "the flasks and the trigger are used up");
         assert!(!craft_item(&mut f, 7, hero), "not known");

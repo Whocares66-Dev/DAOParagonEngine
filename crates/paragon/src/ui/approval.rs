@@ -170,6 +170,6 @@ pub fn refresh(
 pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::World) {
     let journal = &world.journal;
     alerts.hide_uber(world.interface.game_mode, |resref| {
-        journal.completed.iter().any(|e| e.resref.eq_ignore_ascii_case(resref))
+        journal.completed.iter().any(|e| e.resref == resref)
     });
 }

@@ -45,10 +45,12 @@ fn template(
     };
     let text = |field: ItemLoc| talks.text_of(|strings| g.loc_text(field, strings)).unwrap_or_default();
     let base = g.int(ItemInt::BaseItem).unwrap_or(0) as i32;
+    // An Icon that is not empty is cut at its last '.' (0x00753411), whatever follows it; only an absent or empty one gives
+    // bitm_base's DefaultIcon.
     let icon = g
         .text(ItemText::Icon)
-        .map(|i| i.trim_end_matches(".dds").to_owned())
         .filter(|i| !i.is_empty())
+        .map(|i| i.rsplit_once('.').map_or(i, |(name, _)| name).to_owned())
         .or_else(|| {
             install
                 .worksheet_cell(6, base, "DefaultIcon")
@@ -60,7 +62,8 @@ fn template(
         text(ItemLoc::LocalizedName),
         icon,
         text(ItemLoc::Description),
-        g.int(ItemInt::AbilityID).map_or(-1, |a| a as i32),
+        // A template without an AbilityID leaves the recipe's own 0 (0x007535F5).
+        g.int(ItemInt::AbilityID).map_or(0, |a| a as i32),
     )
 }
 

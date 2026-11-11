@@ -232,10 +232,10 @@ impl AppearanceTrees {
 
     /// `ScriptBackend::ForScript_IsHumanoid` (0x006A25A0), the gate of `RefreshWeaponStyleTrees` (0x006B8D40) and
     /// `ApplyWieldModelTrees` (0x006B78D0): the appearance is a combat humanoid. Read here as the data says it, the
-    /// CombatModelTree naming `combat_humanoid` (`CAppearance::IsCombatHumanoid`'s own test is not read: the same reading
-    /// as core's `recompute_weapon_style`).
+    /// CombatModelTree naming `combat_humanoid` (`CAppearance::IsCombatHumanoid` 0x0069F030: the name
+    /// searched with its case, as `combat_humanoid_look` does).
     pub fn is_combat_humanoid(&self) -> bool {
-        self.combat_model.to_ascii_lowercase().contains("combat_humanoid")
+        self.combat_model.contains("combat_humanoid")
     }
 }
 
@@ -532,6 +532,17 @@ pub fn mode_trees(world: &crate::World, data: &dyn Data, creature: u32) -> Vec<S
 
 #[cfg(test)]
 mod tests {
+    /// `CAppearance::IsCombatHumanoid` 0x0069F030 searches the combat model's name with its case.
+    #[test]
+    fn is_combat_humanoid_0x0069f030_is_case_sensitive() {
+        let tree = |name: &str| AppearanceTrees {
+            combat_model: name.into(),
+            ..AppearanceTrees::default()
+        };
+        assert!(tree("x_combat_humanoid_y").is_combat_humanoid());
+        assert!(!tree("COMBAT_HUMANOID").is_combat_humanoid());
+    }
+
     use super::*;
 
     fn set(names: &[&str]) -> TreeSet {

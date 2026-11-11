@@ -15110,3 +15110,6 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x007468c0,left,"CommandPool::New: left: the sequence word wraps 65535 to 0 and issues 1 twice, only after 65 535 commands in one session; ids are compared among live commands, so nothing a player, script or save sees."
+0x006f1fe0,left,"Journal::RebuildPlotGivers: left: Paragon marks the same givers (the flag SetPlotGiver sets, in the player's area, active); only the list order, a kind other than creature or placeable and the no-controlled-creature area -1 differ, none reached by shipped plot givers."
+0x007a5a30,left,"CSSubActionHandler::ComputeClipPlacement: left: the fallback (1,0,0) for a vector under a millimetre long; two partners within a millimetre of each other do not occur in play."
