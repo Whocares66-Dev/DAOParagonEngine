@@ -238,8 +238,9 @@ impl Functions<'_> {
                     object.deactivating,
                 );
                 // GetTopEffectAnimationPriority, called at 0x00661977.
-                let priority = crate::effects::animation::top_animation_effect(self.data, object)
-                    .map_or(0, |e| crate::effects::animation::animation_priority(self.data, e));
+                let priority =
+                    crate::effects::animation::top_animation_effect(self.data, object) // 0x00661977
+                        .map_or(0, |e| crate::effects::animation::animation_priority(self.data, e)); // 0x00661977
                 let animated = animation != 0 && priority <= 0; // 0x006619C3/0x006619CB, 0x00661AA0/0x00661AA8
                 let length = self
                     .data
@@ -251,7 +252,7 @@ impl Functions<'_> {
                     }
                     // The pending animated deactivation (+0x421) is ended by clearing every command first (0x006619A2).
                     if pending {
-                        self.world.clear_all_commands_with(o, true, true);
+                        self.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
                     }
                     self.world.set_active(o, true); // slot 0x140(1)
                     // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of 80 %
@@ -266,7 +267,7 @@ impl Functions<'_> {
                                 is_static: true,
                                 ..crate::commands::CommandData::default()
                             };
-                            crate::commands::queue::queue_new_command(self, o, wait, -1, true);
+                            crate::commands::queue::queue_new_command(self, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
                         }
                     }
                 } else {
@@ -285,7 +286,7 @@ impl Functions<'_> {
                             is_static: true,
                             ..crate::commands::CommandData::default()
                         };
-                        crate::commands::queue::queue_new_command(self, o, play, -1, true);
+                        crate::commands::queue::queue_new_command(self, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
                         if let Some(x) = self.world.get_mut(o) {
                             x.deactivating = true;
                             x.state.insert("interactive", 0); // SetObjectInteractive(0), 0x0069BA70
@@ -296,7 +297,7 @@ impl Functions<'_> {
                         // dev/PARTY.md), so it stays active with its commands.
                         if !crate::party::in_party(self.world, o) {
                             // `CCObject::SetActive` (0x00698E3A): RemoveSyncEffects.
-                            self.remove_sync_effects(o);
+                            self.remove_sync_effects(o); // slot 0x140 called at 0x006619BB
                         }
                         self.world.set_active(o, false); // slot 0x140(0)
                     }
@@ -308,8 +309,8 @@ impl Functions<'_> {
                     && animated
                     && let Some(length) = length
                 {
-                    // Duration type 2 (0x00661B99), the effect type 4's constructor called at 0x00661B7A.
-                    crate::effects::apply_visual_effect(self, o, vfx, 2, length, 0);
+                    // Duration type 2, 0x00661B99 in 0x006618B0, the effect type 4 made at 0x00661B7A.
+                    crate::effects::apply_visual_effect(self, o, vfx, 2, length, 0); // 0x006618B0: 0x00661B7A
                 }
             }
             808 => {
@@ -858,7 +859,7 @@ impl Functions<'_> {
                 // (DAOLib dev/LOAD_EVENTS.md:207, lib-agent-2). The bhm200 stair's "none" ends here.
                 // The wrapper asks the module first (`CCModule::GetModule` null at 0x0065F6F9: the call skipped, the
                 // answer 0); a world always has one, so only a module object gone answers so.
-                let known = self.world.get(self.world.module()).is_some() && self.world.module_has_area(&area);
+                let known = self.world.get(self.world.module()).is_some() && self.world.module_has_area(&area); // ForScript_DoAreaTransition called at 0x0065F70D
                 let ok = !area.is_empty() && known;
                 if ok {
                     self.world.area_transition = Some((area.to_string(), waypoint.to_string()));

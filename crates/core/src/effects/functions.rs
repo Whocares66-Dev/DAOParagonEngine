@@ -43,10 +43,9 @@ fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
 
 impl Functions<'_> {
     /// OBJECT_SELF as an engine constructor's creator (EffectDamage, EffectImpact, EffectModifyProperty,
-    /// EffectAreaOfEffect): `SetCreatorFromObjectId` (0x0079F410, called at 0x00662999, 0x00662B4E, 0x00662D4C,
-    /// 0x006627B9) when the caller is an object, which puts an area of effect's own creator in its place
-    /// ([`creator_of`]); else the constructor's default, which the scripts see as OBJECT_INVALID (effect_access.md,
-    /// 0x00662A00).
+    /// EffectAreaOfEffect): `SetCreatorFromObjectId` (0x0079F410) when the caller is an object, which puts an area of
+    /// effect's own creator in its place ([`creator_of`]); else the constructor's default, which the scripts see as
+    /// OBJECT_INVALID (effect_access.md).
     fn self_creator(&self, m: &Machine) -> u32 {
         if self.world.get(m.caller).is_some() {
             creator_of(self.world, m.caller)
@@ -541,7 +540,7 @@ impl Functions<'_> {
                 let e = EffectData {
                     ints,
                     floats: vec![amount],
-                    ..self.new_effect(TYPE_DAMAGE, self.self_creator(m)) // constructor called at 0x0066292D, creator set at 0x006629A6
+                    ..self.new_effect(TYPE_DAMAGE, self.self_creator(m)) // EffectDamage 0x00662870: creator set at 0x006629A6
                 };
                 let v = self.keep_effect(e);
                 m.push(v);
@@ -602,7 +601,7 @@ impl Functions<'_> {
                     ints: vec![id],
                     // String::ToLowerAscii first (0x0066271C), so a ".NCS" is cut too and the name is kept in lower case.
                     strings: vec![script.to_ascii_lowercase().replacen(".ncs", "", 1)],
-                    ..self.new_effect(TYPE_AOE, self.self_creator(m)) // constructor called at 0x00662700, creator set at 0x006627B9
+                    ..self.new_effect(TYPE_AOE, self.self_creator(m)) // EffectAreaOfEffect 0x00662610: creator set at 0x006627B9
                 };
                 if vfx > 0 {
                     put(&mut e.engine.ints, 2, 0, vfx);

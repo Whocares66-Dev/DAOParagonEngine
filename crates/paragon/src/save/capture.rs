@@ -1475,7 +1475,8 @@ pub fn post_campaign_name(character: &str) -> String {
     format!("postcampaign_{character}_1")
 }
 
-/// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does: the save at slot 1, no name
+/// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does (`HandleMessage_SaveGameMessage`
+/// 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
 /// ([`autosave`] is the kind 1's). The save itself is the loading mode's, under the Saving scene (saving.rs).
 pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
     let asked = world
