@@ -1409,6 +1409,7 @@ fn refresh_tree(
         let Some(c) = command else { return Default::default() };
         let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
         command_strings(
+            // 0x006AE58A, 0x006AE5C0 (the name and icon), 0x00743BC8 (the item's icon)
             c,
             &|table, row, column| cell(table, row, column).and_then(|c| c.number()),
             &|table, row, column| cell(table, row, column).and_then(|c| c.text().map(str::to_owned)),
@@ -2130,6 +2131,7 @@ impl Host for Hook {
                 ExternalValue::Bool(args.trim().parse::<i32>().is_ok_and(|id| {
                     let cell = |table: i32, row: i32, column: &str| self.install.worksheet_cell(table, row, column);
                     find(
+                        // 0x0051D186
                         &|table, row, column| cell(table, row, column).is_ok(),
                         &|table, row, column| cell(table, row, column).ok().and_then(|c| c.number()),
                         id,
@@ -5748,7 +5750,7 @@ mod tests {
         assert!(!exists(12), "no abi_base row");
     }
 
-    /// `HideHud` 0x00606D50 (the GUI mode with neither a panel nor a box) hides the HUD's scenes, their movies kept; `CloseHud`
+    /// `HideHud` (the GUI mode with neither a panel nor a box) hides the HUD's scenes, their movies kept; `CloseHud`
     /// 0x00606CF0 (any other mode, `OnGameModeChanged` 0x0060BC60) closes them, their movies dropped.
     #[test]
     fn close_hud_closes_the_movies_where_hide_hud_hides_them_0x00610860() {
