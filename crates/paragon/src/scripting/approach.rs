@@ -165,9 +165,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
         let mut path: Vec<[f32; 3]> = cx.walker.path.iter().map(|p| p.to_array()).collect();
         let z = path.last().map_or(cx.z, |p| p[2]);
         // `Pathfinding::World::CanWalkStraightInArea` 0x00A46760 with flags 1, 1 (`Pathfinder::CanWalkStraight` 0x00A4BB80:
-        // the creature stamps, kinds 5 and 6, and the placeable counter not minded). INFERRED (#169): Paragon's straight walk
-        // (`WalkGrid::direct`) has only the flags 0, 0, so here the stamps and counters still block (proposed to the grid's
-        // owner: the two flags on `direct`). The budget's timer is a stand-in that never runs out: the grid's searches count
+        // the creature stamps, kinds 5 and 6, and the placeable counter not minded). The budget's timer is a stand-in that never runs out: the grid's searches count
         // expansions, not time (`EXPANSIONS_IN_3_MS`), and these few straight walks are well within 3 ms.
         let cut = paragon_core::approach::look_ahead_approach(
             &mut path,
@@ -175,7 +173,10 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
             [cx.here.x, cx.here.y, cx.z],
             [goal.x, goal.y, z],
             paragon_core::approach::LOOK_AHEAD_BUDGET,
-            |a, b| grid.0.direct(Vec2::new(a[0], a[1]), Vec2::new(b[0], b[1]), mover),
+            |a, b| {
+                grid.0
+                    .direct_flagged(Vec2::new(a[0], a[1]), Vec2::new(b[0], b[1]), mover, true, true)
+            },
             || 0.0,
         );
         if cut {

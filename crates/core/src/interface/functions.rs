@@ -117,7 +117,8 @@ impl Functions<'_> {
     ///   kept, and raises EVENT_TYPE_TRAINING_BEGIN (0x423, 1059) with the session as int 0, delivered at once to the
     ///   controlled creature (0x00692FD6..0x0069304D: GetControlledCreature then DeliverEventScript; none, nothing), the
     ///   script engineevents.gda names (genev_tutorial);
-    /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0) and the tutorial's input mode popped, the host's.
+    /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the game unpaused in explore or combat
+    ///   (0x00693140) and the tutorial's input mode popped, the host's.
     ///
     /// Inferred: that the mode pushed for the tutorial (INPUT.md, TrainingTutorialMode) is the host's input, not here.
     pub(crate) fn set_training_mode(&mut self, requested: i32) -> Result<(), String> {
@@ -138,15 +139,21 @@ impl Functions<'_> {
         if mode == ui.training_mode {
             return Ok(());
         }
-        // A change resets the step and the event waited for, and clears every GUI highlight (0x0069307B, 0x0060EAE0).
+        // A change resets the step and the event waited for (0x00692F18).
         ui.tutorials.waiting = None;
-        ui.gui_highlights = [None; GUI_HIGHLIGHTS];
         let old = ui.training_mode;
         if old != 0 {
-            ui.completed_training |= 1u32 << (old - 1);
+            // SHL by CL = old - 1 (0x00692F3E): the CPU masks the count to five bits.
+            ui.completed_training |= 1u32 << ((old - 1) & 31);
         }
         if mode == 0 {
+            // The ending clears every GUI highlight (0x0069307B, 0x0060EAE0), and in explore or combat unpauses
+            // (`SetPaused(0, 0)`, 0x00693140).
+            ui.gui_highlights = [None; GUI_HIGHLIGHTS];
             ui.training_mode = 0;
+            if ui.game_mode.is_explore_or_combat() {
+                ui.paused = false;
+            }
             return Ok(());
         }
         if ui.game_mode.is_explore_or_combat() {
@@ -157,7 +164,10 @@ impl Functions<'_> {
         if self.world.get(controlled).is_some() {
             let mut event = crate::vm::events::EventData::new(TRAINING_BEGIN);
             event.ints = vec![mode];
-            self.run_on_object(controlled, event)?;
+            // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
+            if let Err(error) = self.deliver(controlled, event, crate::tutorials::TUTORIAL_EVENT_SCRIPT) {
+                self.log.push(format!("training begin {mode}: {error}"));
+            }
         }
         Ok(())
     }

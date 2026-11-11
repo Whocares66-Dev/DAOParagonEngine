@@ -2416,15 +2416,26 @@ pub fn slot_folder(characters: &Path, character: &str, slot: &str) -> std::path:
 }
 
 /// The `.das` of a slot's folder (its name is the save's, `savegame` for an autosave), as `SaveGame::FindSave` (0x00645E00)
-/// takes it: the first `*.das` the folder lists, and none where that one is a folder or empty (the listing's front alone
-/// is tested, not the next).
+/// takes it: `FindFiles` (0x00645EEC) lists the `*.das` entries sorted by `DirectoryEntry::operator<` (name without regard
+/// to case, then size, then time), and the front alone is tested: none where it is a folder or empty.
 pub fn slot_file(folder: &Path) -> Option<std::path::PathBuf> {
-    std::fs::read_dir(folder)
+    let mut entries: Vec<_> = std::fs::read_dir(folder)
         .ok()?
         .filter_map(|e| e.ok())
-        .find(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("das")))
-        .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
-        .map(|e| e.path())
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("das")))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let key = (
+                e.file_name().to_string_lossy().to_lowercase(),
+                m.len(),
+                m.modified().ok(),
+            );
+            Some((key, m, e.path()))
+        })
+        .collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let (_, m, path) = entries.into_iter().next()?;
+    (m.is_file() && m.len() > 0).then_some(path)
 }
 
 /// The folders a profile keeps its characters in, `Documents\BioWare\Dragon Age\Characters`, found as

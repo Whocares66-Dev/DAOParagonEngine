@@ -22,8 +22,10 @@ pub struct Parts {
 }
 
 impl Dates {
-    /// `FormatElapsedTime` (0x0061FDB0): `[hh]` with %d, `[mm]` and `[ss]` with %02d.
+    /// `FormatElapsedTime` (0x0061FDB0): `[hh]` with %d, `[mm]` and `[ss]` with %02d; a count of zero or less gives
+    /// 0:00:00 (the branch at 0x0061FDED leaves the three parts 0 unless seconds > 0).
     pub fn elapsed(&self, seconds: i64) -> String {
+        let seconds = seconds.max(0);
         self.elapsed
             .replace("[hh]", &(seconds / 3600).to_string())
             .replace("[mm]", &format!("{:02}", seconds / 60 % 60))

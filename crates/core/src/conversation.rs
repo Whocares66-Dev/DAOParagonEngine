@@ -262,7 +262,8 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
 ///   hero it stands in for, #297);
 /// - ten units or more beginning `HENCH`: through the active party in its order (+0x234, [`crate::party::members_in_order`]):
 ///   `HENCH:<tag>` is the first member from index 1 (the leader at 0 passed over) whose tag is `<tag>`; any other (the toolset's
-///   `HENCHMAN_<n>`) the member at index `<n>`, the number read from the tenth unit on (`ForScript_StringToInt`, 0 for none);
+///   `HENCHMAN_<n>`) the member at index `<n>` unless it is the owner (none then), the number read from the tenth unit on
+///   (`ForScript_StringToInt`, 0 for none);
 /// - anything else: the nearest object of the tag to the owner, a creature (`GetCreatureById`), else to the leader
 ///   ([`find_nearest_by_tag`]), none where neither is one.
 ///
@@ -289,7 +290,11 @@ pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive
         }
         // ResolveObjectTag 0x007F2D80: 0x007F2F1B `push 9` (substr from the tenth unit).
         let index = string_to_int(&String::from_utf16_lossy(&units[9..]));
-        return usize::try_from(index).ok().and_then(|i| party.get(i).copied());
+        // 0x007F2F66 compares the member with the owner and answers -1 for it.
+        return usize::try_from(index)
+            .ok()
+            .and_then(|i| party.get(i).copied())
+            .filter(|&member| member != owner);
     }
     let creature = |id: u32| {
         world

@@ -1208,7 +1208,7 @@ impl World {
     /// caller's: [`crate::party::selection::current_area`]).
     pub(crate) fn stop_type_2_visuals_in_area(&mut self, area: u32) {
         for o in self.objects.values_mut().filter(|o| o.area == area) {
-            for e in o.effects.iter_mut().filter(|e| e.kind == 2) {
+            for e in o.effects.iter_mut().filter(|e| e.kind == 2 && !e.invalid) {
                 e.visual_stopped = true;
             }
         }

@@ -1550,6 +1550,27 @@ fn a_training_session_begins_pauses_and_is_completed_on_leaving() {
     assert_eq!(world.interface.training_mode, 0);
 }
 
+/// `ForScript_SetTrainingMode` 0x00692E90: a change from one session to another leaves the GUI highlights as they are (they are
+/// cleared only on the ending, 0x0069307B), the ending unpauses in explore or combat (0x00693140), and a session left from a
+/// number above 32 marks its bit as the CPU's shift does, masked to five bits (0x00692F3E).
+#[test]
+fn set_training_mode_0x00692e90_clears_highlights_and_unpauses_only_on_the_ending() {
+    let set = |world: &mut World, mode| {
+        run(world, vec![int(mode), Op::Action { command: 842, args: 1 }, Op::Retn]);
+    };
+    let mut world = World::default();
+    world.interface.tutorials.show = true;
+    world.interface.game_mode = GameMode::Explore;
+    set(&mut world, 3);
+    world.interface.gui_highlights[3] = Some(7);
+    set(&mut world, 1);
+    assert_eq!(world.interface.gui_highlights[3], Some(7));
+    assert!(world.interface.paused);
+    set(&mut world, 0);
+    assert!(world.interface.gui_highlights.iter().all(Option::is_none));
+    assert!(!world.interface.paused);
+}
+
 /// The scoreboards, the training step and the highlights are the exe's: a bracket id past its slots is dropped (unsigned),
 /// a training step waits for its event until a step or mode change, and a highlight is never turned off by itself
 /// (0x00663380, 0x006634B0, 0x00663760, 0x00663D30). Arguments are pushed last first, as the compiler does.

@@ -875,13 +875,17 @@ fn camera(
     let pans: Vec<f32> = std::mem::take(&mut tree.0.lock().unwrap().picker.as_mut().unwrap().pans);
     for by in pans {
         stage.pan_from = stage.pan;
-        stage.pan_to += by * PAN;
+        // The new target is the rig's position now (+0x70, which the blend writes each frame) one pan along, replacing
+        // the blend under way (0x007659B2, 0x00765A02).
+        stage.pan_to = stage.pan + by * PAN;
         stage.pan_t = 0.0;
     }
-    // The pan, linear over a second.
+    // The pan, over a second, eased.
     if stage.pan_t < PAN_SECONDS {
         stage.pan_t = (stage.pan_t + time.delta_secs()).min(PAN_SECONDS);
-        let k = stage.pan_t / PAN_SECONDS;
+        // SetPosition's curve 3 (0x007659B9, 0x00765A09): UpdatePositionBlend gives 2 * (SineEase(0.5 + t / 2) - 0.5) over the
+        // table at 0x00AF16A8, (1 - cos(pi x)) / 2, which is sin(pi t / 2): fast first, stopping at the end.
+        let k = (std::f32::consts::FRAC_PI_2 * stage.pan_t / PAN_SECONDS).sin();
         stage.pan = stage.pan_from + (stage.pan_to - stage.pan_from) * k;
     }
     let aspect = window.single().map_or(1.6, |w| w.width() / w.height().max(1.0));

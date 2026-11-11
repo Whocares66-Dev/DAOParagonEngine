@@ -486,11 +486,19 @@ impl WalkGrid {
     /// four directions in a row with a count of 0 fail (0x00A4BE5E to 0x00A4BEF3): walls on one side refuse
     /// the line, walls on both sides let it through.
     pub fn direct(&self, from: Vec2, to: Vec2, m: Mover) -> bool {
+        self.direct_flagged(from, to, m, false, false)
+    }
+
+    /// [`WalkGrid::direct`] with the flags `Pathfinder::CanWalkStraight` (0x00A4BB80) takes after the points: `flag_a` lets a
+    /// creature's stamp pass (kind 6 for class 0 and kind 5 for any other, 0x00A4BD78 and 0x00A4BD91) and `ignore_counter`
+    /// leaves the placeable counter unasked (0x00A4BD2C). `CanWalkStraightInArea` (0x00A46760) from the look-ahead approach
+    /// passes both.
+    pub fn direct_flagged(&self, from: Vec2, to: Vec2, m: Mover, flag_a: bool, ignore_counter: bool) -> bool {
         const RING: [usize; 8] = [0, 1, 2, 5, 8, 7, 6, 3];
         let wide = m.size > self.cell;
         let blocked = |r: i32, c: i32| {
             let kind = self.kind(r, c);
-            kind >= 8 || kind == 7 || (kind == 6 && m.class == 0) || (kind == 5 && m.class != 0)
+            kind >= 8 || kind == 7 || (!flag_a && ((kind == 6 && m.class == 0) || (kind == 5 && m.class != 0)))
         };
         let length = (to - from).length();
         let step = if length > 0.0 { self.cell * 0.5 / length } else { 2.0 };
@@ -502,7 +510,7 @@ impl WalkGrid {
             t += step;
             // A negative cell is taken as 0 (0x00A49410, 0x00A49440: DAOLib LY08, two readings).
             let (r, c) = self.point_cell(p);
-            if self.placeable_counter(r, c) != 0 {
+            if !ignore_counter && self.placeable_counter(r, c) != 0 {
                 return false;
             }
             let height = self.height(r, c);

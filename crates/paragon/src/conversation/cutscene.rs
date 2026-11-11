@@ -1579,9 +1579,9 @@ fn camera_lift(
 }
 
 /// The stage of a line's cut: with StageAtCurrentLocation the speaker's place, heading from the
-/// speaker to the hero (0x007CD030, 0x007CD040); else, where the cut names a stage, the area's
-/// StageList entry of the line's ConversationStageName nearest the hero, its heading's yaw alone
-/// (0x007D2AA0); else none.
+/// speaker to the hero (0x007CD030, 0x007CD040); else the area's StageList entry of the line's
+/// ConversationStageName (exact name) nearest the hero, its heading's yaw alone (0x007D2AA0); else none.
+/// An empty ConversationStageName is none either way.
 ///
 /// A stage the area does not have is none as well: 0x007D2AA0 (ID 20798) returns 0 before it sets the stage, which
 /// keeps the player's constructor's identity (0x007E27A7), and its caller in ID 13898 (0x0068E584) does not test
@@ -1593,27 +1593,32 @@ fn camera_lift(
 /// at the origin (room -3) there too; the stage is the party camp's (`cam100ar_camp_plains`' StageList), and the line is
 /// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_core::controlled_exits_area`).
 fn line_stage(
-    cut: &Cutscene,
     line: &ConversationLine,
     area: Option<&crate::world::area::Area>,
     hero: Vec3,
     speaker: Option<Vec3>,
 ) -> (Vec3, Quat) {
-    if line.stage_at_speaker
-        && let Some(speaker) = speaker
-    {
-        let way = (hero - speaker).truncate();
-        return (speaker, Quat::from_rotation_z((-way.x).atan2(way.y)));
-    }
-    if cut.stage.is_empty() || line.stage.is_empty() {
+    // The empty tag fails first, StageAtCurrentLocation or not (0x007D2AED), and a missing speaker fails that branch
+    // without falling back to the tag (0x007D2B43).
+    if line.stage.is_empty() {
         return (Vec3::ZERO, Quat::IDENTITY);
     }
+    if line.stage_at_speaker {
+        let Some(speaker) = speaker else {
+            return (Vec3::ZERO, Quat::IDENTITY);
+        };
+        // The leader less the speaker, normalised in 3D, (1,0,0) below a squared length of 1e-6 (0x007D2B6E), then
+        // ToAngle's atan2(-x, y) (0x007D2BD6).
+        let way = hero - speaker;
+        let way = if way.length_squared() < 1e-6 {
+            Vec3::X
+        } else {
+            way.normalize()
+        };
+        return (speaker, Quat::from_rotation_z((-way.x).atan2(way.y)));
+    }
     let nearest = area.and_then(|a| {
-        let named: Vec<_> = a
-            .stages
-            .iter()
-            .filter(|s| s.tag.eq_ignore_ascii_case(&line.stage))
-            .collect();
+        let named: Vec<_> = a.stages.iter().filter(|s| s.tag == line.stage).collect();
         let at: Vec<[f32; 3]> = named.iter().map(|s| s.at.to_array()).collect();
         paragon_core::staging::nearest_entry_xy(&at, hero.to_array()).map(|i| named[i])
     });
@@ -2102,7 +2107,8 @@ pub fn let_go_line(mut commands: Commands, mut cutscenes: ResMut<Cutscenes>, mut
 }
 
 /// A conversation line's cut: started as its line is shown, let go as the conversation goes on to
-/// another line or ends; the replies held until its timer.
+/// another line or ends; the replies held until its timer (`GameModeDialog::Update` 0x0068DDD0 offers them once the cut is
+/// finished).
 #[allow(clippy::too_many_arguments)]
 fn follow_dialogue(
     mut commands: Commands,
@@ -2177,7 +2183,7 @@ fn follow_dialogue(
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::leader(&world.0)).unwrap_or(Vec3::ZERO);
                 let speaker = place(crate::conversation::dialogue::speaker_of(&world, owner, line));
-                let stage = line_stage(&cut, line, shown.0.as_ref(), hero, speaker);
+                let stage = line_stage(line, shown.0.as_ref(), hero, speaker);
                 let name = if line.cutscene_name.is_empty() {
                     format!("{file} line {at}")
                 } else {

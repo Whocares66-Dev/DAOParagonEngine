@@ -61,3 +61,16 @@ fn refresh_heroes_for_import_0x006d08a0_turns_import_off_for_an_empty_list() {
     assert!(import_enabled_after_refresh(true, 2));
     assert!(!import_enabled_after_refresh(false, 2));
 }
+
+/// `FormatElapsedTime` 0x0061FDB0 (branch 0x0061FDED), the time played the save list shows (`ReadMetaTimePlayed` 0x006CC040
+/// passes the dword as it is): a count of zero or less gives 0:00:00, a negative one (a corrupt or edited save) no negative parts.
+#[test]
+fn format_elapsed_time_0x0061fdb0_gives_zero_for_a_count_of_zero_or_less() {
+    let dates = paragon_core::panels::datetime::Dates {
+        elapsed: "[hh]:[mm]:[ss]".into(),
+        ..Default::default()
+    };
+    assert_eq!(dates.elapsed(3725), "1:02:05");
+    assert_eq!(dates.elapsed(0), "0:00:00");
+    assert_eq!(dates.elapsed(-65), "0:00:00");
+}

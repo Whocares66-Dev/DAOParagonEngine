@@ -337,11 +337,15 @@ pub fn refresh(
     let mut t = tree.0.lock().unwrap();
     t.saves.heroes = heroes(install, talks, None);
     if choose {
-        t.saves.hero = if t.front_end == 0 {
-            t.saves.heroes.first().map(|h| h.name.clone()).unwrap_or_default()
-        } else {
-            hero_name(world)
-        };
+        // `SaveLoadProxy::ChooseHero` (0x006CBF10): the list's first hero where there is one (0x006CBF35; an empty list
+        // leaves the one chosen before), then the party's hero over it where the party and its hero object exist
+        // (0x006CBFD9, 0x006CBFF2).
+        let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
+        if playing {
+            t.saves.hero = hero_name(world);
+        } else if let Some(first) = t.saves.heroes.first().map(|h| h.name.clone()) {
+            t.saves.hero = first;
+        }
     }
     let class_id = t
         .members

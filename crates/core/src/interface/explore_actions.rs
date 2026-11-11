@@ -203,8 +203,13 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
             {
                 used = bag;
             }
-            let action =
-                crate::world::objects::placeables::placeable_action(f.world, f.data, used, usize::from(secondary));
+            // The action is the target's slot 0x100 (0x00712C98): a placeable's row, and for a creature (a corpse not
+            // swapped for its bag, CCCreature's slot answers) 0, which orders no use.
+            let action = if f.world.get(used).is_some_and(|o| o.kind == ObjectType::Creature) {
+                0
+            } else {
+                crate::world::objects::placeables::placeable_action(f.world, f.data, used, usize::from(secondary))
+            };
             if let Some(&user) = members.first()
                 && action != 0
             {

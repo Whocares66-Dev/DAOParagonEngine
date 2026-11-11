@@ -1,5 +1,6 @@
 //! Contracts of the dialogue mode, through core's public API (the exe's address in each name).
 
+mod common;
 use paragon_core::GameMode;
 use paragon_core::World;
 use paragon_core::staging::{LINE_LEAD, LineTimer, cut_line_length, line_length};
@@ -180,4 +181,41 @@ fn game_mode_loading_should_update_lod_is_the_gate_a_load_step_sets() {
     assert!(w.should_update_lod(false), "every other mode's slot is true");
     w.begin_loading(2);
     assert!(!w.should_update_lod(false), "the next enter clears it again");
+}
+
+/// `Conversation::ResolveObjectTag` 0x007F2D80 (0x007F2F66, `cmp vector[index], ownerId`): a `HENCHMAN_<n>` tag naming the
+/// conversation's own owner answers none (-1), and the member otherwise.
+#[test]
+fn resolve_object_tag_0x007f2d80_answers_none_for_the_owner_in_the_index_form() {
+    let (mut w, area) = common::world();
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().active = true;
+    paragon_core::restore_follower_state(&mut w, hero, 1);
+    let member = common::creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+    paragon_core::restore_follower_state(&mut w, member, 1);
+    let order = paragon_core::members_in_order(&w);
+    let at = order
+        .iter()
+        .position(|&m| m == member)
+        .expect("the member is in the party");
+    let tag = format!("HENCHMAN_{at}");
+    assert_eq!(
+        paragon_core::conversation::resolve_object_tag(&w, &tag, hero, false),
+        Some(member)
+    );
+    assert_eq!(
+        paragon_core::conversation::resolve_object_tag(&w, &tag, member, false),
+        None
+    );
+}
+
+/// `GameModeDialog::Enter` 0x0068FE40 -> `SetDesiredFacing` 0x00A638B0 (0x00A638EA): the owner is turned to the partner unless the
+/// squared length of the way is 1e-6 or less, so a partner 2e-3 m away is faced and one 5e-4 m away is not (its length is over 1e-6, its square under).
+#[test]
+fn set_desired_facing_0x00a638b0_tests_the_squared_length() {
+    use paragon_core::staging::{EntryStep, entry_steps};
+    let steps = entry_steps(false, Some([0.0; 3]), Some([2e-3, 0.0, 0.0]));
+    assert!(steps.iter().any(|s| matches!(s, EntryStep::Face(_))));
+    let steps = entry_steps(false, Some([0.0; 3]), Some([5e-4, 0.0, 0.0]));
+    assert!(!steps.iter().any(|s| matches!(s, EntryStep::Face(_))));
 }

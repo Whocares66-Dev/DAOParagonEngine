@@ -348,8 +348,10 @@ pub fn entry_steps(controlled: bool, owner: Option<[f32; 3]>, partner: Option<[f
     if let (Some(o), Some(p)) = (owner, partner) {
         steps.extend([EntryStep::ClearCommands, EntryStep::PlayPause, EntryStep::HardStop]);
         let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
-        let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        if length > 1e-6 {
+        // The squared length is the one tested: at 1e-6 or less there is no direction (0x00A638EA).
+        let squared = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        if squared > 1e-6 {
+            let length = squared.sqrt();
             steps.push(EntryStep::Face([d[0] / length, d[1] / length, d[2] / length]));
         }
     }

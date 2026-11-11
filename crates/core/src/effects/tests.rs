@@ -1826,6 +1826,20 @@ fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
     assert_eq!(stopped, [true, false]);
 }
 
+/// `StopEffectVisualsMatching` (0x007F30E3, from `ClearType2EffectVisualsInArea` 0x007F2FF0) adds `InvalidWordIs` to the matchers:
+/// an invalid type 2 effect keeps its visual.
+#[test]
+fn a_conversations_start_leaves_an_invalid_type_2_effect_alone() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let area = world.get(c).unwrap().area;
+    let mut stale = held(2, DURATION_TEMPORARY, 0, c, 1);
+    stale.invalid = true;
+    world.get_mut(c).unwrap().effects = vec![stale];
+    world.stop_type_2_visuals_in_area(area);
+    assert!(!world.get(c).unwrap().effects[0].visual_stopped);
+}
+
 /// The death effect's removal (0x007A1410) applies each valid innate visual effect again: a revived creature has its
 /// crust back; an invalid one is not applied again.
 #[test]
