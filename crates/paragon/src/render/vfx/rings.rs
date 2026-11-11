@@ -117,12 +117,14 @@ pub(crate) fn selection_rings(
             controlled: object.0 == controlled,
             seen: o.creature.seen_by_party,
             interactive: crate::render::glow::interactive(o),
-            // The cached IsHostile byte (+0x4E8, 0x006AAD81): the party's group's hostility to the creature's, written by
-            // `OnGroupChanged` (0x006B8250) and kept by core (`cache_hostility`).
+            // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as RestoreState
+            // 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group (party+0x1E4) to the
+            // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.
+            // A group not given is the constructor's -1 (0x00699670). Core keeps the byte (`cache_hostility`).
             hostile: paragon_core::is_hostile(w, object.0),
             in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
-            // (0x00712700): the party's common attack target.
+            // (0x00712700): the party's common attack target, the id it keeps in its static 0x00C06798 (0x007127D3, 0x00712810).
             targeted: target == Some(object.0),
             controlled_has_ability,
         };
