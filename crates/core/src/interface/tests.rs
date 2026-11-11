@@ -558,6 +558,7 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
             owner,
             input: false,
             default_input: 0,
+            notice: None,
         }]
     );
     assert!(ui.party_picker_asked);

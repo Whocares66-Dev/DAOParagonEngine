@@ -181,6 +181,7 @@ pub use interface::levelup::{
     SKILL_POINTS, SPECIALIZATION_POINTS, Spending, Step, TALENT_POINTS, plan as plan_level_up,
     points as level_up_points,
 };
+pub use interface::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad, failed_popup};
 pub use interface::panels;
 pub use party::restore_state;
 // The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.

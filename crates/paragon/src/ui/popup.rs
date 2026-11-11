@@ -45,6 +45,9 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 
+/// A box's button columns in its popups row, in order.
+const BUTTON_COLUMNS: [&str; 4] = ["Button1", "Button2", "Button3", "Button4"];
+
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
 
@@ -76,17 +79,22 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     // end a mode entered for a box that is not there.
     t.popup_gui = needs_gui_mode(mode);
     // The row's labels up to the first without text (0x00709280 stops counting there), numbered by their column (1 to 4).
-    let buttons: Vec<(i32, String)> = (1..=4)
-        .map_while(|i| {
-            let label = install
-                .0
-                .worksheet_cell(POPUPS, p.kind, &format!("Button{i}"))
-                .ok()
-                .and_then(|c| c.number())
-                .filter(|n| *n > 0.0)?;
-            Some((i, text(label as i32))).filter(|(_, label)| !label.is_empty())
-        })
-        .collect();
+    // A box the engine builds itself (`PopupData`) has its one button's label and callback set (LoadGameFromSlot 0x005DA500).
+    let buttons: Vec<(i32, String)> = match &p.notice {
+        Some(n) => vec![(1, text(n.label))],
+        None => (1..)
+            .zip(BUTTON_COLUMNS)
+            .map_while(|(i, column)| {
+                let label = install
+                    .0
+                    .worksheet_cell(POPUPS, p.kind, column)
+                    .ok()
+                    .and_then(|c| c.number())
+                    .filter(|n| *n > 0.0)?;
+                Some((i, text(label as i32))).filter(|(_, label)| !label.is_empty())
+            })
+            .collect(),
+    };
     let owner = if p.owner == paragon_core::OBJECT_INVALID {
         -1
     } else {
@@ -113,7 +121,10 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         set(&format!("Label{i}"), label.clone());
         set(
             &format!("Callback{i}"),
-            format!("GUIPopupLayer.ScriptDialogResult {} {column} {owner}", p.kind),
+            match &p.notice {
+                Some(n) => n.callback.clone(),
+                None => format!("GUIPopupLayer.ScriptDialogResult {} {column} {owner}", p.kind),
+            },
         );
     }
     info!("gui: popup {} (row {}): {:?}", p.message, p.kind, text(p.message));

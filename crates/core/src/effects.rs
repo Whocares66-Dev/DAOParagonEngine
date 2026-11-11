@@ -361,6 +361,13 @@ pub fn age_effects(functions: &mut Functions<'_>, holder: u32) {
     }
 }
 
+/// An area's effects holder updated (`CCArea::UpdateTimerAndEffects`: `ObjectTimer::Update`, then slot 0x10 of the
+/// holder at area+0xCC, the same walk an object's holder makes). The area is no creature and has no update gate of its own:
+/// the call is unconditional.
+pub(crate) fn update_timer_and_effects(functions: &mut Functions<'_>, area: u32) {
+    age_listed(functions, area);
+}
+
 /// `EffectsManager::Update`'s walk of one holder's list: the invalid and the started instant ones dropped, the timed ones
 /// whose time is up ended.
 fn age_listed(functions: &mut Functions<'_>, holder: u32) {

@@ -189,6 +189,25 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
     crate::vm::events::end_finished_command(f.world, f.scripts.as_deref_mut(), f.data, id, done);
 }
 
+/// What `CSAreaList::UpdateStep` (0x006FA700) does of the area step, called by `CCModule::UpdateAreaList` at the end of
+/// the world update: the cursor (`CSAreaList` +0xC4) in the current list's areas updates that area
+/// (`GetAreaById`, then `CCArea::UpdateTimerAndEffects`: its effects holder's update; an area no longer there
+/// is passed over), the cursor moves on and the step answers true; a cursor out of range goes back to 0 and the step answers
+/// false (where the module's own `ObjectTimer::Update` follows, which keeps only a clock). One area a frame.
+pub fn update_step(f: &mut Functions<'_>) -> bool {
+    let areas = f.world.current_list_areas();
+    let cursor = f.world.area_cursor;
+    let Some(&area) = areas.get(cursor) else {
+        f.world.area_cursor = 0;
+        return false;
+    };
+    if f.world.get(area).is_some() {
+        crate::effects::update_timer_and_effects(f, area);
+    }
+    f.world.area_cursor = cursor + 1;
+    true
+}
+
 /// A whole frame of the creatures' updates for a host with no parts of its own (a test, a tool): [`begin`], then each
 /// creature the pass takes updated whole, `step` standing for the host's command step.
 pub fn update_creatures(
@@ -216,6 +235,8 @@ pub fn update_creatures(
             object_update(f, &frame, id, &mut done);
         }
     }
+    // The module's area step follows the levels' walk (`CCModule::UpdateAreaList`, its CALL of UpdateStep at 0x005FE20D).
+    update_step(f); // CALL 0x005FE20D
     done
 }
 

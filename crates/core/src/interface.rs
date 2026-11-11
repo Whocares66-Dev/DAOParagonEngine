@@ -15,6 +15,7 @@ pub(crate) mod functions;
 mod game_mode;
 pub(crate) mod gui;
 pub(crate) mod levelup;
+pub mod load_slot;
 pub mod mode_effects;
 pub mod panels;
 pub(crate) mod quickbar;
@@ -43,6 +44,16 @@ pub struct Popup {
     pub owner: u32,
     pub input: bool,
     pub default_input: i32,
+    /// A box with its one button's label and callback set by the engine rather than by a popups.gda row (`PopupData`'s
+    /// first button string at +0x28 and the callback string at +0xC8: [`load_slot::failed_popup`]).
+    pub notice: Option<Notice>,
+}
+
+/// The one button of a box the engine builds itself: its label's string id and the message the button sends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub label: i32,
+    pub callback: String,
 }
 
 /// A request on the game-mode controller's stack (16 bytes: the mode, the mode it was asked in, the force, the mode's data;
@@ -402,6 +413,9 @@ pub struct Interface {
     /// The GUI scene ShowStartMenu's `GameModePregameData` (+4) has the pregame mode push: 62 (the credits) with
     /// bShowCredits, else -1 for none (0x005DD310). The host's pregame mode takes it.
     pub pregame_scene: i32,
+    /// The save the app last loaded by slot (`CClientExoApp` +0x234 the character, +0x250 the slot, +0x254 the kind), none
+    /// loaded as zero and an empty character ([`load_slot`]).
+    pub loaded_slot: load_slot::LoadedSlot,
 }
 
 impl Interface {
@@ -510,6 +524,7 @@ impl Default for Interface {
             loading_lod: false,
             end_credits_music: false,
             pregame_scene: -1,
+            loaded_slot: Default::default(),
         }
     }
 }

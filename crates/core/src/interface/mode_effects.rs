@@ -233,7 +233,7 @@ pub fn fail_load(kind: i32, code: i32) -> LoadFailure {
         FAIL_NO_IFO => Some("COULD NOT LOAD IFO"),
         FAIL_LOAD_AREA => Some("LOAD AREA FAILED"),
         FAIL_BAD_SAVE => {
-            string = 0x5B697;
+            string = super::load_slot::LOAD_FAILED_TEXT as u32;
             Some("BAD SAVE GAME")
         }
         FAIL_VERSION => {

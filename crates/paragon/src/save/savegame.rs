@@ -140,6 +140,11 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
             save.build, save.save_version
         ));
     }
+    // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is empty
+    // (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
+    if save.campaign.resource.is_empty() {
+        return Err(format!("save {name}: it names no campaign"));
+    }
     info!(
         "save {name}: {} kept areas, in {} at {:?}, read in {:?}",
         save.area_tags.len(),
@@ -1556,12 +1561,24 @@ pub fn adopt_party(world: &mut World, area: u32) {
 /// A saved game loaded into the running game (the remote control's `paragon/load`): what is shown is
 /// let go, the script world made again from the save, and its area built as the first was (its level,
 /// walk grid, objects and the hero), as an area transition builds one.
+/// The engine's load unloads the module in `GameModeLoading::UpdateGameLoad` (0x006C76F0, its CALL of `UnloadModule` at
+/// 0x006C78CB), which [`load_opened`] does by making the world again.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<String, String> {
+    let save = open(name)?;
+    load_opened(world, name, save)
+}
+
+/// The module's teardown (`CClientExoApp::UnloadModule` 0x005D6A50, in the load's UnloadModule phase) is this function's making of the script world again: the
+/// AI events (`AIMaster::ClearEvents`, the world's queue), the group hostility (`GroupHostility`'s destructor, the world's
+/// matrix) and the ability chains (`AbilityChains::Clear`: nothing is cached here, each
+/// answer is made from the data) are the old world's and go with it; the app's `SaveGame` (+0x14C) is the [`LoadedGame`] below.
+/// [`load_game`] with the save already opened (`SaveGame::LoadFromSlot` first, then the module's load, whose
+/// failure `LoadGameFromSlot` 0x005DA500 tells from the save's own).
+pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Save>) -> Result<String, String> {
     use crate::world::level::{
         AreaToShow, GameDir, Install, LevelBounds, LevelName, LevelRoot, ModuleLoaded, Player, StartAt,
     };
-    let save = open(name)?;
     let install = world.resource::<Install>().0.clone();
     let game = world.resource::<GameDir>().0.clone();
     let mut area = Area::read(&install, &save.campaign.entry_area)?;

@@ -289,6 +289,12 @@ pub(crate) fn update_creatures(world: &mut World, core: &mut SystemState<Core>) 
         core.apply(world);
         world.run_schedule(CreatureStep);
     }
+    // The module's area list steps one area (`CCModule::UpdateAreaList` calls `CSAreaList::UpdateStep` at 0x005FE20D, after the
+    // levels' walk).
+    core.get_mut(world)
+        .expect("the world pass's resources")
+        .turn(|f, _| _ = paragon_core::world_update::update_step(f)); // CALL 0x005FE20D
+    core.apply(world);
     let c = core.get_mut(world).expect("the world pass's resources");
     if let Some(report) = c.world.0.slice.report() {
         log_slice(report, c.time.elapsed_secs());

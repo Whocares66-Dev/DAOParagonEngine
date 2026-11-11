@@ -809,6 +809,8 @@ pub struct World {
     pub current_list: Option<String>,
     /// The add-in scripts the current area list runs once (list_scripts.rs: `CSAreaList` +0xCC/+0xDC).
     pub list_scripts: crate::vm::list_scripts::ListScripts,
+    /// The current area list's update cursor (`CSAreaList` +0xC4, 0x006FA700): the index of the area its next step updates.
+    pub area_cursor: usize,
     /// The module's name, `CCModule::ForScript_GetName` 0x0051B370 (module +0x230): the start menu's LoadModule argument,
     /// "single player", which the host gives. The list scripts' runner tests it without case (0x006FBC3C, 0x004C0350).
     pub module_name: String,
@@ -973,6 +975,7 @@ impl Default for World {
             packages: Vec::new(),
             current_list: None,
             list_scripts: Default::default(),
+            area_cursor: 0,
             module_name: String::new(),
             inventory_flags: 0,
             deactivated_at_end: HashMap::new(),
@@ -2827,6 +2830,23 @@ impl World {
     /// The area list an area is in (`al_*.rim`, the campaign's), by its resref or tag.
     pub fn list_of(&self, area: &str) -> Option<String> {
         self.list_named(area)
+    }
+
+    /// The areas of the current list, the entries `CSAreaList::UpdateStep` (0x006FA700) walks (+0xB8 to +0xBC, 0x48 bytes
+    /// each, the area id first). The entries' order is the list's read order, which the world does not keep: by id, the
+    /// order the areas were added in. None while no list is current: no step is made.
+    pub fn current_list_areas(&self) -> Vec<u32> {
+        let Some(list) = self.current_list.as_deref() else {
+            return Vec::new();
+        };
+        let mut areas: Vec<u32> = self
+            .objects
+            .values()
+            .filter(|o| o.kind == ObjectType::Area && o.list == list)
+            .map(|o| o.id)
+            .collect();
+        areas.sort_unstable();
+        areas
     }
 
     /// The list of the area the party is in.
