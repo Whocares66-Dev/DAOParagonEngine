@@ -318,7 +318,7 @@ impl Functions<'_> {
                 let tag = m.pop_string()?;
                 let mut n = m.pop_int()?;
                 let all = n < 0;
-                // The tag match is exact, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30; `held_by_tag_in` ignores case.
+                // The tag match is exact, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30, reached by the slot-8 call at 0x006661A1; `held_by_tag_in` ignores case.
                 let exact = |f: &Self, option| {
                     let mut items = f.held_by_tag_in(o, &tag, option);
                     items.retain(|&i| f.world.get(i).is_some_and(|i| *i.tag == *tag));

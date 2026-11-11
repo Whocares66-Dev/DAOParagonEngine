@@ -337,12 +337,19 @@ impl Functions<'_> {
                 // `CCCreatureStats::SetCooldown` (0x0071DCE0) goes to `CooldownManager::SetCooldown` (0x0071D630), which
                 // finds the entry `AddAbility` made for the ability (`FindOrCreate` 0x0071D6D0, the item's tag for an item
                 // ability, else empty) and does nothing without one: a creature without the ability keeps no cooldown for it.
-                // A time under 0 is stored as 0. Item abilities (a tag) are not gated: their entries are the item
-                // abilities' (INFERRED, #169).
+                // A time under 0 is stored as 0. The entry is the ability's own (an empty tag) or the item ability's
+                // instance for that tag (`AddOrUpdateInstance` 0x0062D760, party/item_abilities.rs): a tag no instance
+                // holds finds none (0x0066A247 CALL to `CCCreatureStats::SetCooldown`).
                 let end = self.world.now + f64::from(seconds.max(0.0));
-                if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature)
-                    && (!tag.is_empty() || c.abilities.contains(&ability))
-                {
+                let entry = match self.world.get(o).filter(|c| c.kind == ObjectType::Creature) {
+                    Some(c) if tag.is_empty() => c.abilities.contains(&ability),
+                    Some(_) => self.world.party_state.item_abilities.get(&o).is_some_and(|list| {
+                        list.iter()
+                            .any(|i| i.ability == ability && i.tag.eq_ignore_ascii_case(&tag))
+                    }),
+                    None => false,
+                };
+                if entry && let Some(c) = self.world.get_mut(o) {
                     c.creature.cooldowns.insert((ability, tag), end);
                 }
             }

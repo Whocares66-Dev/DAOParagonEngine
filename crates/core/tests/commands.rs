@@ -182,3 +182,32 @@ fn add_command_0x0066e0e0_fronts_only_for_one_and_takes_a_default_behaviour() {
     let waits: Vec<f32> = w.get(hero).unwrap().commands.iter().map(|c| c.floats[0]).collect();
     assert_eq!(waits, [3.0, 1.0, 2.0], "0073ce93: 2 goes to the back, 1 to the front");
 }
+
+/// `SetCooldown` (0x0066A150, command 194) reaches `CooldownManager::SetCooldown` 0x0071D630 (CALL at 0x0066A247), which
+/// writes only an entry that exists: the ability's own (an empty tag) for a creature that has it, or the item ability's
+/// instance for its tag; an item tag no instance holds, or an ability the creature lacks, keeps no cooldown.
+#[test]
+fn set_cooldown_0x0066a150_writes_only_an_existing_entry() {
+    use paragon_core::Value::{Float as F, Int as I, Object as O, String as S};
+    use paragon_core::{ItemInstance, ObjectType};
+    let (mut w, _) = world();
+    let hero = w.hero();
+    assert_eq!(w.get(hero).unwrap().kind, ObjectType::Creature);
+    w.get_mut(hero).unwrap().abilities.add_ability(10);
+    w.party_state.item_abilities.insert(
+        hero,
+        vec![ItemInstance {
+            ability: 20,
+            tag: "ring".into(),
+            item: 5,
+        }],
+    );
+    let set = |w: &mut paragon_core::World, ability: i32, tag: &str| {
+        call(w, hero, 194, &[O(hero), I(ability), F(5.0), S(tag.into())]);
+        call(w, hero, 195, &[O(hero), I(ability), S(tag.into())])
+    };
+    assert_eq!(set(&mut w, 10, ""), [F(5.0)], "the creature's own ability");
+    assert_eq!(set(&mut w, 11, ""), [F(0.0)], "an ability it does not have");
+    assert_eq!(set(&mut w, 20, "ring"), [F(5.0)], "an item ability's instance");
+    assert_eq!(set(&mut w, 20, "belt"), [F(0.0)], "an item tag with no instance");
+}

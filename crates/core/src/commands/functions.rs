@@ -215,7 +215,7 @@ impl Functions<'_> {
             533 => {
                 let object = m.pop_object()?;
                 let mut c = self.pop_command(m)?;
-                // QueueCommand tests the raw int against 1 (`0073ce93`), so 2 queues at the back.
+                // QueueCommand, called at 0x0066E1AF with the raw int, tests it against 1 (`0073ce93`), so 2 queues at the back.
                 let front = m.pop_int()? == ADD_COMMAND_FRONT; // CALL StackPopInteger at 0x0066E143
                 // The handler overwrites the command's static word with bStatic (0x0066E19B,
                 // commands.md): a constructor's static (Deathblow's, Fly's) holds only when the

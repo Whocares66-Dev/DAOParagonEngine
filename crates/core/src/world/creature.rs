@@ -479,7 +479,7 @@ impl Functions<'_> {
                 && (!living || crate::world::properties::health_of(self.world, o.id) > 0)
                 && (!perceived || seen.contains(&o.id))
         };
-        // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE: none, no result),
+        // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02: none, no result),
         // the source first at distance 0 with include_self when it passes the filter, then the list walked outward in the
         // order +1, -1, +2, -2 ... from the source's index. An id already held is skipped, an id the world no longer has is
         // skipped, and an object that fails the filter is skipped without a stop test.
