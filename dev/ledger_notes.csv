@@ -7154,6 +7154,7 @@ gog,decision,note
 0x006454d0,not-needed,"Gff4::HasPcV40Header: the GFF V4.0 PC header test, which core's readers make on every save and .das.met."
 0x00645a60,replaced,"SaveGame::MakeNewHeroFolderName: the original writer's folder name (the name's valid characters, then a number while taken); Paragon's own folder is hero_folder, outside the profile."
 0x00645fc0,replaced,SaveGame::CreateCharacterFolder: the original writer's character folder; Paragon's own saves keep theirs under PARAGON_SAVES (savewrite.rs).
+0x0064616a,left,"SaveGame::CreateSlotFolder: left: CreateDirectory accepts an existing slot (0x0064616A), and Paragon does too for a slot of its own characters folder (replace, swapped in whole); a slot of the original profile is never written over, a deliberate policy: a save of the player's own install is not to be destroyed by a port."
 0x006461b0,replaced,"SaveGame::LoadFromSlot: finds the slot's file and reads it; daolib_sys::save::find_save and Save::parse do it, the host loads the result."
 0x00646740,not-needed,"SaveGame::RecordStorySoFarLevelUp: appends a level-up to the tree's story so far, which no part of a game reads back."
 0x00647710,replaced,SaveGame::BuildMetaTemplate: the .das.met writer's schema; core's SaveMeta::Blank and Write replace it.
@@ -7214,6 +7215,7 @@ gog,decision,note
 0x0064c3c0,not-needed,GroupHostility::~GroupHostility: Constructor/destructor of an engine structure.
 0x0064c3f0,not-needed,ScreenFade::ScreenFade: Constructor/destructor of an engine structure.
 0x0064c540,not-needed,ScreenFade::Release: Constructor/destructor of an engine structure.
+0x0064c5ca,left,"FadeEffects::SetColorFade: left: its only caller in the exe is GameModeExplore::Update 0x00712F90, which calls it only while the value is already above 0 (to lower it, 0x0071318F..0x00713238), and nothing in the decompiled exe raises the value from 0, so the colour fade effect is never added to the list nor drawn in play; core keeps the value (ColorFade::set_color_fade) for that fade-out."
 0x0064ca30,replaced,GameModePregame::AcceptData: Keeps the data's popup and scene; Interface::pregame_scene and popups.
 0x0064ca70,not-needed,RefreshCreditEntriesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064cab0,not-needed,ShowCreditsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -12122,6 +12124,8 @@ gog,decision,note
 0x007df530,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007dfc60,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007e04e0,not-needed,"EC::Cutscene::Actor::~Actor: teardown of the cutscene actor; its one rule (slot 1 of the body overlay set to 0 for race 1000) belongs to paragon_core::animation::body_overlay, which nothing in the app plays yet."
+0x007e1add,left,CutscenePlayer::Load: left: the EclipseGame +0x254 frame-rate override is a debug or command-line setting of the game that Paragon has no counterpart for; normal play reads the file's CutsceneFPS (0x1398).
+0x007e1b27,left,"CutscenePlayer::Load: left: a written CutsceneFPS of 0 would make the exe's last frame 0 and its time 0/0; no cut of the install writes 0 (ghilana query over 2598 cuts: CutsceneFPS is 100 in 1857 and 30 in 741), so Paragon's reading of 0 as 30 is never met."
 0x007e2210,left,"EC::Cutscene::Actor::FindFollowerAniHackEntry: left: the raw-Tag key differs from Paragon's lower-cased one only for an upper-case Tag in follower_ani_hack_tags.gda, whose two rows (gen00fl_shale, shale_new) are lower case."
 0x007e3330,replaced,"a wrapper: -1 or no object binds none, else BindObjectToActor; cutscene.rs bind"
 0x007e45e0,not-needed,CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers
@@ -15386,11 +15390,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0064616a,left,"SaveGame::CreateSlotFolder: left: CreateDirectory accepts an existing slot (0x0064616A), and Paragon does too for a slot of its own characters folder (replace, swapped in whole); a slot of the original profile is never written over, a deliberate policy: a save of the player's own install is not to be destroyed by a port."
-0x007e1a1b,left,"CutscenePlayer::Load: left: a stage area whose graphics area (+0x62C) and the graphics fallback are both null cannot occur here: Paragon's current area is the shown, loaded scene (shown.0 is Some only with it), and the load already fails for none (take_asked, cutscene.rs)."
-0x007e42b5,left,"CutscenePlayer::Update: left: the area's chunk queue (g_areaChunkQueueEmpty, 0x00BF9BA8) has no counterpart: Paragon loads an area whole before any cut is bound (no ChunkManager), so the queue is always empty at this test and the clock and Step run every frame as the exe does with an empty queue."
-0x0064c5ca,left,"FadeEffects::SetColorFade: left: its only caller in the exe is GameModeExplore::Update 0x00712F90, which calls it only while the value is already above 0 (to lower it, 0x0071318F..0x00713238), and nothing in the decompiled exe raises the value from 0, so the colour fade effect is never added to the list nor drawn in play; core keeps the value (ColorFade::set_color_fade) for that fade-out."
-0x006a3324,left,"CCCreature::ApplyRootMotion: left: the positive-rate sync path (AdjustRootMotion) needs a creature's SyncAlign record (+0x750); no creature holds one in Paragon (SyncAlign::attach_record, 0x007C1A30's records, has no caller: the paired animations' host is not ported, core combat/deathblow.rs and decay.rs say so), so the record's rate is never above 1e-6 here and the branch at 0x006A3324 is never taken. adjust_root_motion is the rule for when a host binds one."
-0x006a35ab,left,"CCCreature::ApplyRootMotion: left: the negative-rate sync path (StepToGoal scale -1, SetRate(0)) needs a creature's SyncAlign record (+0x750), which no creature holds in Paragon (attach_record has no caller), so the rate is never below -1e-6 and the branch at 0x006A35AB is never taken."
-0x007e1add,left,"CutscenePlayer::Load: left: the EclipseGame +0x254 frame-rate override is a debug or command-line setting of the game that Paragon has no counterpart for; normal play reads the file's CutsceneFPS (0x1398)."
-0x007e1b27,left,"CutscenePlayer::Load: left: a written CutsceneFPS of 0 would make the exe's last frame 0 and its time 0/0; no cut of the install writes 0 (ghilana query over 2598 cuts: CutsceneFPS is 100 in 1857 and 30 in 741), so Paragon's reading of 0 as 30 is never met."
