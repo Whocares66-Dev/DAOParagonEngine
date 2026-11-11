@@ -1840,6 +1840,39 @@ fn flash_if_full(tree: &SharedTree, failed: bool) {
     }
 }
 
+/// A table cell as the interface's `Gui_Get2DACellAsString` (0x0051C580) writes it, by its column's type: an int (type 1,
+/// `IntToString`, `%d`) or a bool (type 3, 0 or 1) in decimal, a float (type 2, `FloatToString`,
+/// `%f`, 0x0051C603) with six decimals, a string or resource (types 0 and 4) as it is; the M2DA forms
+/// (`GetM2DAValue*`, `number`) answer a number as a number. The type is the cell's own, as the table's rows hold it; a cell of
+/// no type (the exe's "any other type", 0x0051C646) writes nothing.
+fn cell_as_string(
+    install: &daolib_sys::Index,
+    table: i32,
+    row: i32,
+    column: u32,
+    cell: &daolib_sys::Cell,
+    number: bool,
+) -> Option<ExternalValue> {
+    match (cell.number(), cell.text()) {
+        (Some(v), _) if number => Some(ExternalValue::Number(v)),
+        (Some(v), _) => Some(ExternalValue::String(number_text(
+            v,
+            install.worksheet_cell_is_float(table, row, column),
+        ))),
+        (_, Some(t)) => Some(ExternalValue::String(t.to_owned())),
+        _ => None,
+    }
+}
+
+/// A numeric cell's text: `%f` for a float column (0x0051C603), else `%d`.
+fn number_text(value: f64, float: bool) -> String {
+    if float {
+        format!("{value:.6}")
+    } else {
+        format!("{}", value as i64)
+    }
+}
+
 /// The engine's side of a movie.
 struct Hook {
     install: Arc<daolib_sys::Index>,
@@ -1893,8 +1926,7 @@ impl Host for Hook {
             // "<table> <row> <column name>", and the by-index forms "<table> <row index> <column index or name>"
             // (`Get2DAValueByColumnName` 0x00521320, `ByIndex` 0x005215D0, `ByRowIndexColumnHash` 0x00520F80,
             // `ByRowIndexColumnName` 0x00521120, `GetM2DAValueByIndex` 0x00520870, each through `Gui_Get2DACellAsString` 0x0051C580).
-            // PARTIAL: the exe writes a float cell as `%f` (six decimals) and an int cell in decimal by the column's type; the
-            // worksheet's Cell carries no int/float tag, so a float whole number is written as an int and 1.5 as "1.5".
+            // The cell is written by its column's type ([`cell_as_string`]).
             "Get2DAValueByColumnName"
             | "Get2DAValueByIndex"
             | "Get2DAValueByRowIndexColumnHash"
@@ -1914,53 +1946,32 @@ impl Host for Hook {
                 } else {
                     row
                 };
-                let cell = match (name, column.parse::<i64>()) {
-                    ("Get2DAValueByIndex" | "GetM2DAValueByIndex", Ok(i)) => {
-                        let hash = *self
-                            .install
-                            .worksheet_columns(table)
-                            .ok()?
-                            .get(usize::try_from(i).ok()?)?;
-                        self.install.worksheet_cell_hashed(table, row as i32, hash).ok()?
-                    }
-                    (_, Ok(hash)) => self
+                let hash = match (name, column.parse::<i64>()) {
+                    ("Get2DAValueByIndex" | "GetM2DAValueByIndex", Ok(i)) => *self
                         .install
-                        .worksheet_cell_hashed(table, row as i32, hash as u32)
-                        .ok()?,
-                    _ => self.install.worksheet_cell(table, row as i32, column).ok()?,
+                        .worksheet_columns(table)
+                        .ok()?
+                        .get(usize::try_from(i).ok()?)?,
+                    (_, Ok(hash)) => hash as u32,
+                    _ => daolib_sys::gda_column_hash(column),
                 };
-                Some(
-                    match (cell.number(), cell.text()) {
-                        (Some(v), _) if name.starts_with("GetM") => ExternalValue::Number(v),
-                        (Some(v), _) if v.fract() == 0.0 => ExternalValue::String(format!("{}", v as i64)),
-                        (Some(v), _) => ExternalValue::String(v.to_string()),
-                        (_, Some(t)) => ExternalValue::String(t.to_owned()),
-                        _ => return None,
-                    }
-                    .into(),
-                )
+                let cell = self.install.worksheet_cell_hashed(table, row as i32, hash).ok()?;
+                // The exe's call of `Gui_Get2DACellAsString` (from `Get2DAValueByIndex`).
+                let text = cell_as_string(&self.install, table, row as i32, hash, &cell, name.starts_with("GetM")); // 0x005216CC
+                Some(text?.into())
             }
             // "<table> <row> <column hash>": a cell of the table (a worksheet), its text; the numbers as the game writes them
-            // (`Get2DAValue` 0x00520D30, `GetM2DAValue` 0x00520AD0; PARTIAL as above for a float cell).
+            // (`Get2DAValue` 0x00520D30, `GetM2DAValue` 0x00520AD0, [`cell_as_string`]).
             "Get2DAValue" | "GetM2DAValue" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
                 let [table, row, column] = n.as_slice() else {
                     return None;
                 };
-                let cell = self
-                    .install
-                    .worksheet_cell_hashed(*table as i32, *row as i32, *column as u32)
-                    .ok()?;
-                Some(
-                    match (cell.number(), cell.text()) {
-                        (Some(v), _) if name == "GetM2DAValue" => ExternalValue::Number(v),
-                        (Some(v), _) if v.fract() == 0.0 => ExternalValue::String(format!("{}", v as i64)),
-                        (Some(v), _) => ExternalValue::String(v.to_string()),
-                        (_, Some(t)) => ExternalValue::String(t.to_owned()),
-                        _ => return None,
-                    }
-                    .into(),
-                )
+                let (table, row, column) = (*table as i32, *row as i32, *column as u32);
+                let cell = self.install.worksheet_cell_hashed(table, row, column).ok()?;
+                // `Get2DAValue` writes the float with `FloatToString` itself.
+                let text = cell_as_string(&self.install, table, row, column, &cell, name == "GetM2DAValue"); // 0x00520EA5
+                Some(text?.into())
             }
             // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0) turned into what a text field takes: left as it is,
             // the text fields' own HTML takes it.
@@ -2749,8 +2760,16 @@ fn drive(
             .collect(),
         None => Vec::new(),
     };
-    // The manager's drag list (`StartDragging` 0x005159A0 adds Tooltips, `StopDragging` 0x005129F0 removes it).
-    raw.pointer.drag = if tree.0.lock().unwrap().drag.active {
+    // `Input::IsDown` of the three mouse inputs (0x36 left, 0x37 middle, 0x38 right).
+    let [remote_left, remote_right, remote_middle] = remote.down;
+    let buttons = [
+        mouse.pressed(MouseButton::Left) || remote_left,
+        mouse.pressed(MouseButton::Middle) || remote_middle,
+        mouse.pressed(MouseButton::Right) || remote_right,
+    ];
+    // The manager's drag list (`StartDragging` 0x005159A0 adds Tooltips, `StopDragging` 0x005129F0 removes it): a movie that
+    // joins has the capture's buttons brought to the input's first (0x00515A33).
+    let dragging: Vec<usize> = if tree.0.lock().unwrap().drag.active {
         movies
             .0
             .iter()
@@ -2761,17 +2780,30 @@ fn drive(
     } else {
         Vec::new()
     };
-    // `Input::IsDown` of the three mouse inputs (0x36 left, 0x37 middle, 0x38 right).
-    let [remote_left, remote_right, remote_middle] = remote.down;
-    let buttons = [
-        mouse.pressed(MouseButton::Left) || remote_left,
-        mouse.pressed(MouseButton::Middle) || remote_middle,
-        mouse.pressed(MouseButton::Right) || remote_right,
-    ];
-    let moves = raw.pointer.send_mouse_moves(at, under, &infos, buttons);
+    let mut moves: Vec<Call> = Vec::new();
+    for &movie in &dragging {
+        if !raw.pointer.drag.contains(&movie) {
+            moves.extend(raw.pointer.start_dragging(movie, buttons)); // 0x0060F5A3
+        }
+    }
+    raw.pointer.drag = dragging;
+    moves.extend(raw.pointer.send_mouse_moves(at, under, &infos, buttons)); // 0x0051679A
     for (i, m) in movies.0.iter_mut().enumerate() {
         m.over = raw.pointer.hits().contains(&i);
     }
+    // The movies each press and release of the frame goes to (`DispatchMouseDown` 0x00512340, `DispatchMouseUp` 0x00512480); a
+    // press also makes the front the capture, which the next event then sees.
+    let outside = cursor.is_none();
+    let event_targets: Vec<Vec<usize>> = button_events
+        .iter()
+        .map(|&(_, down)| {
+            if down {
+                raw.pointer.mouse_down_targets(outside) // 0x00512964
+            } else {
+                raw.pointer.mouse_up_targets(outside) // 0x00512972
+            }
+        })
+        .collect();
     // A popped screen whose movie is not played has nothing to tell.
     tree.0
         .lock()
@@ -2788,9 +2820,6 @@ fn drive(
             .map(|m| m.name.clone());
         tree.0.lock().unwrap().drag.settle(front);
     }
-    // The movie a press or a release is for: the front of the manager's hit list, the movies whose view hit-tests true at the
-    // point in draw order, whose back is the front (`DispatchMouseDown` 0x00512340 and `DispatchMouseUp` 0x00512480 take its last).
-    let topmost = raw.pointer.front();
     // The loading task is the loading screen up, from the load's start until its outro begins.
     let loading_task = {
         let t = tree.0.lock().unwrap();
@@ -3265,25 +3294,14 @@ fn drive(
         // The pointer is the movie's whenever the manager's frame step (`SendMouseMoves`, above) gave it a move; a press, a
         // release or a turn of the wheel is the engine's own event, sent at the point where the movie takes it.
         let live = cursor;
-        // A release the movie cannot be sent at the pointer (the pointer left the viewport) is still sent: left unsent, the bar
-        // keeps a slot pressed, and the next move is a drag that the next click drops off the bar, removing the ability (#278). The
-        // manager sends the up to the capture movie (0x00512340, 0x00518A50).
-        if live.is_none() {
-            let (x, y) = (0.0, 0.0);
-            for &(id, down) in &button_events {
-                if !down && movie.held[usize::from(id)] {
-                    button_up(gui, &mut movie.held, &mut movie.double, id, x, y);
-                }
-            }
-        }
         if let Some((x, y)) = live
             && (!button_events.is_empty() || notches != 0.0)
         {
-            for &(id, down) in &button_events {
+            for (&(id, down), targets) in button_events.iter().zip(&event_targets) {
                 let slot = usize::from(id);
-                // A movie in the manager's drag list is sent the up too (`DispatchMouseUp` 0x00512480).
-                let dragged = !down && raw.pointer.drag.contains(&i);
-                if !press_goes_to(topmost == Some(i), movie.held) && !dragged {
+                // The front, the drag list's other movies (0x0051243C, 0x00512573, 0x0051258A) and the capture other than the
+                // front (0x0051245F, 0x005125AB); a release outside the viewport goes to none (0x005124E4).
+                if !targets.contains(&i) {
                     continue;
                 }
                 gui.mouse_move(x, y);
@@ -3333,8 +3351,6 @@ fn drive(
                     }
                     gui.mouse_event("onMouseDown", if double { id + 4 } else { id });
                     movie.held[slot] = true;
-                    // `DispatchMouseDown` 0x00512340 makes the movie the capture.
-                    raw.pointer.capture = Some(i);
                 }
                 if !down {
                     button_up(gui, &mut movie.held, &mut movie.double, id, x, y);
@@ -4300,7 +4316,11 @@ fn screen_message(
             } else {
                 paragon_core::members_in_order(&world.0)
             };
-            if let Some(next) = adjacent_member(&members, who, name.starts_with("SelectNext")) {
+            let summons: &[u32] = &[];
+            let state = |c: u32| paragon_core::follower_state_of(&world.0, c);
+            // The call at 0x0060F3B2 (the next one's handler).
+            let next = adjacent_member(&members, who, name.starts_with("SelectNext"), summons, state); // 0x0060F3B2
+            if let Some(next) = next {
                 let record_up = {
                     let mut t = tree.0.lock().unwrap();
                     t.set_selected_char(Some(next));
@@ -4456,11 +4476,34 @@ fn levelup_target(
     asked.filter(|c| can_level_up(*c))
 }
 
-/// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (0x0060EE60).
-fn adjacent_member(members: &[u32], from: u32, next: bool) -> Option<u32> {
-    let at = members.iter().position(|&m| m == from)?;
+/// The follower state that lets the walk stop on an entry of -1 (`GetFollowerState` == 3, 0x0060EF64's `CMP EAX, 3`).
+const WALK_STOPS_ON_FOLLOWER_STATE: i32 = 3;
+
+/// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (`SelectAdjacentCharacter`
+/// 0x0060EE60). A step lands again on the next when the entry is one of the party's summons (`VectorContains` of `summons`, the
+/// party's +0x100, 0x0060EF1E); an entry of -1 is taken only when it is the selected creature or its follower state is
+/// [`WALK_STOPS_ON_FOLLOWER_STATE`] (0x0060EF64), any other entry at once. The exe loops until one is taken, for ever where none
+/// is; the walk here goes round the list once and gives none.
+fn adjacent_member(
+    members: &[u32],
+    from: u32,
+    next: bool,
+    summons: &[u32],
+    follower_state: impl Fn(u32) -> i32,
+) -> Option<u32> {
+    let mut at = members.iter().position(|&m| m == from)?;
     let step = if next { 1 } else { members.len() - 1 };
-    Some(members[(at + step) % members.len()])
+    for _ in 0..members.len() {
+        at = (at + step) % members.len();
+        let candidate = members[at];
+        if summons.contains(&candidate) {
+            continue;
+        }
+        if candidate != u32::MAX || candidate == from || follower_state(candidate) == WALK_STOPS_ON_FOLLOWER_STATE {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has and can
@@ -4900,7 +4943,17 @@ fn screen_pause(
         {
             let mut t = tree.0.lock().unwrap();
             let follower = t.gui_follower.take();
-            t.set_selected_char(follower);
+            // With none asked for, the controlled creature unless it is a summon (0x0060C906: `GetSummonEffectObject`).
+            let controlled = paragon_core::controlled(&world.0);
+            let redirect = world.0.get(controlled).and_then(|o| {
+                paragon_core::summon_redirect(
+                    &o.effects,
+                    controlled,
+                    paragon_core::in_pool(&world.0, controlled),
+                    world.0.interface.game_mode == GameMode::Gui,
+                )
+            });
+            t.set_selected_char(follower.or(redirect));
         }
         if !time.is_paused() {
             time.pause();
@@ -5425,14 +5478,6 @@ fn vk_of(key: KeyCode) -> Option<u32> {
     })
 }
 
-/// Whether a movie takes a press or a release: it is the topmost under the pointer, or it holds a button from an earlier press
-/// (the manager's capture movie, which is sent the up until none is held: `DispatchMouseDown` 0x00512340 sets it to the front,
-/// `DispatchMouseUp` 0x00512480 sends it the up). The drag list (0x005159A0) is the caller's: its movies are also sent the up.
-/// (`drag_list`).
-fn press_goes_to(topmost: bool, held: [bool; 3]) -> bool {
-    topmost || held.iter().any(|h| *h)
-}
-
 /// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
 /// target paths; for a test to see the pointer is where it thinks.
 /// A variable of a movie, read by its path in the movie (`_root.ButtonContainer_mc._visible`), for a test.
@@ -5613,20 +5658,31 @@ mod tests {
         assert_eq!(world.0.hero(), hero);
     }
 
+    /// `Gui_Get2DACellAsString` 0x0051C580: a float column's cell is written with `%f` (0x0051C603), an int's in decimal.
     #[test]
-    fn a_press_goes_to_the_topmost_and_the_capture_only() {
-        assert!(press_goes_to(true, [false; 3]));
-        assert!(!press_goes_to(false, [false; 3]));
-        // The movie that took a press is sent the release wherever the pointer went.
-        assert!(press_goes_to(false, [true, false, false]));
+    fn gui_get_2da_cell_as_string_writes_a_float_with_six_decimals() {
+        assert_eq!(number_text(1.5, true), "1.500000");
+        assert_eq!(number_text(2.0, true), "2.000000");
+        assert_eq!(number_text(2.0, false), "2");
     }
 
     #[test]
     fn the_character_arrows_step_the_party_and_wrap() {
-        assert_eq!(adjacent_member(&[1, 2, 3], 3, true), Some(1));
-        assert_eq!(adjacent_member(&[1, 2, 3], 1, false), Some(3));
-        assert_eq!(adjacent_member(&[1, 2, 3], 2, true), Some(3));
-        assert_eq!(adjacent_member(&[1, 2, 3], 9, true), None);
+        let state = |_: u32| 0;
+        assert_eq!(adjacent_member(&[1, 2, 3], 3, true, &[], state), Some(1));
+        assert_eq!(adjacent_member(&[1, 2, 3], 1, false, &[], state), Some(3));
+        assert_eq!(adjacent_member(&[1, 2, 3], 2, true, &[], state), Some(3));
+        assert_eq!(adjacent_member(&[1, 2, 3], 9, true, &[], state), None);
+    }
+
+    /// `SelectAdjacentCharacter` 0x0060EE60: a summon is stepped over (0x0060EF1E); an entry of -1 is taken only when it is the
+    /// selected creature or its follower state is 3 (0x0060EF64).
+    #[test]
+    fn select_adjacent_character_skips_summons_and_holes() {
+        let state = |c: u32| if c == u32::MAX { 3 } else { 0 };
+        assert_eq!(adjacent_member(&[1, 2, 3], 1, true, &[2], state), Some(3));
+        assert_eq!(adjacent_member(&[1, u32::MAX, 3], 1, true, &[], |_| 0), Some(3));
+        assert_eq!(adjacent_member(&[1, u32::MAX, 3], 1, true, &[], state), Some(u32::MAX));
     }
 
     #[test]

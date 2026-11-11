@@ -185,6 +185,49 @@ impl Pointer {
         active && (!self.hits.is_empty() || self.capture.is_some())
     }
 
+    /// The movies a press goes to (`DispatchMouseDown` 0x00512340): the front, then each drag-list movie other than the front
+    /// (0x0051243C), then the capture when it is not the front (0x0051245F); the front becomes the capture (0x0051247F). Nothing
+    /// while the pointer is outside the viewport (0x00512397), or with no front, no drag-list movie and no capture (0x0051238A).
+    pub fn mouse_down_targets(&mut self, outside: bool) -> Vec<usize> {
+        let targets = self.mouse_targets(outside);
+        if !outside && let Some(front) = self.front() {
+            self.capture = Some(front);
+        }
+        targets
+    }
+
+    /// The movies a release goes to (`DispatchMouseUp` 0x00512480), in the order of a press's: the front, the drag list's others
+    /// (0x00512573, 0x0051258A), the capture when it is not the front (0x005125AB). Nothing while the pointer is outside the
+    /// viewport (0x005124E4: the buttons stay down in the movies until the manager's moves bring them to the input's).
+    pub fn mouse_up_targets(&self, outside: bool) -> Vec<usize> {
+        self.mouse_targets(outside)
+    }
+
+    fn mouse_targets(&self, outside: bool) -> Vec<usize> {
+        // The hit list's back (`std::vector::back`, 0x00512369 and 0x005124A9).
+        let front = self.hits.last().copied();
+        if outside || (front.is_none() && self.drag.is_empty() && self.capture.is_none()) {
+            return Vec::new();
+        }
+        let mut targets: Vec<usize> = front.into_iter().collect();
+        targets.extend(self.drag.iter().copied().filter(|m| Some(*m) != front));
+        targets.extend(self.capture.filter(|c| Some(*c) != front));
+        targets
+    }
+
+    /// `StartDragging` 0x005159A0 for a movie: the capture's buttons are brought to the input's (`SyncButtons` 0x00518BD0 at
+    /// 0x00515A33, whatever the drag list holds) and the movie joins the drag list unless it is on it (0x00515A4A).
+    pub fn start_dragging(&mut self, movie: usize, buttons: [bool; 3]) -> Option<Call> {
+        let sync = self.capture.map(|c| Call::Sync {
+            movie: c,
+            down: buttons,
+        });
+        if !self.drag.contains(&movie) {
+            self.drag.push(movie);
+        }
+        sync
+    }
+
     /// `SendMouseMoves` 0x00515680, once a frame, for the pointer at `cursor` (`MouseToViewport`'s answer) and the movies
     /// `under` it (`MoviesUnderPoint` 0x00515560: the active movies whose view hit-tests at the point, in set order).
     /// `buttons` is the input's left, middle and right (`Input::IsDown` 0x36, 0x37, 0x38). The calls come in the exe's order.

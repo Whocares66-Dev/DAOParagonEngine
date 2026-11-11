@@ -51,6 +51,25 @@ pub fn summon_effect_object(effects: &[EffectData]) -> u32 {
     }
 }
 
+/// The creature's `IsSummonedCreature` attribute (+0x604), as `CCCreature::RefreshPoolMemberState` 0x006BBCB0 sets it for a
+/// creature in the party pool: exactly one effect of type [`SUMMON_LINK`] (0x006BBDF8 pushes the matcher, 0x006BBE5B counts one)
+/// whose first object is not the creature itself (0x006BBE89); else 0.
+pub fn is_summoned_creature(effects: &[EffectData], creature: u32) -> bool {
+    let mut links = effects.iter().filter(|e| e.kind == SUMMON_LINK);
+    matches!((links.next(), links.next()), (Some(only), None)
+        if only.objects.first().copied().unwrap_or(crate::vm::value::OBJECT_INVALID) != creature)
+}
+
+/// The creature the screens select by default instead of the controlled one (`GUI::DragonAgeGUISystem::SelectDefaultCharacter`
+/// 0x0060C890, 0x0060C906): in the GUI game mode (3), a controlled creature in the party pool that [`is_summoned_creature`]
+/// answers for the object of its summon link ([`summon_effect_object`]) unless that is -1; none otherwise.
+pub fn summon_redirect(effects: &[EffectData], creature: u32, in_pool: bool, gui_mode: bool) -> Option<u32> {
+    if !(gui_mode && in_pool && is_summoned_creature(effects, creature)) {
+        return None;
+    }
+    Some(summon_effect_object(effects)).filter(|&o| o != crate::vm::value::OBJECT_INVALID)
+}
+
 /// The effects a save writes for a holder (`EffectsHolder::WriteToSave` 0x00A64E20, from `SEffectsHolder::WriteToSave`
 /// 0x0079F200; the list is `SavegameEffectList`, 16623 = 0x40EF, `AddEffectListField` 0x00A64CE0). The writer sizes the
 /// save's list at the effects held less those whose invalid word is 1 (collected at 0x00A64ECC), then walks all the effects in
@@ -97,6 +116,20 @@ mod tests {
             summon_effect_object(&[link.clone(), link]),
             crate::vm::value::OBJECT_INVALID
         );
+    }
+
+    /// `SelectDefaultCharacter` 0x0060C890 (0x0060C906): a summoned controlled creature's screens open on its summon link's object, in
+    /// game mode 3 only.
+    #[test]
+    fn select_default_character_redirects_to_the_summon_effects_object() {
+        let mut link = effect(1, SUMMON_LINK, 3, false);
+        link.objects = vec![42];
+        assert_eq!(summon_redirect(&[link.clone()], 7, true, true), Some(42));
+        assert_eq!(summon_redirect(&[link.clone()], 7, true, false), None);
+        assert_eq!(summon_redirect(&[link.clone()], 7, false, true), None);
+        // The link's object is the creature itself: not summoned (0x006BBE89).
+        assert_eq!(summon_redirect(&[link.clone()], 42, true, true), None);
+        assert_eq!(summon_redirect(&[link.clone(), link], 7, true, true), None);
     }
 
     /// `EffectsHolder::WriteToSave` 0x00A64E20 (0x00A64F33): every effect whose invalid word is not 1 is written, in order, an instant

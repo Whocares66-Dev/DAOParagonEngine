@@ -1307,6 +1307,9 @@ extern "C"
     // As dl_worksheet_cell, the column by its hash.
     int dl_worksheet_cell_hashed(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column,
                                  double *number, char *text, size_t capacity);
+    // 1 when that cell is a float (its column's type 2, the M2DA's float read), 0 for any other cell or none: a
+    // number's two kinds, which dl_worksheet_cell_hashed answers alike.
+    int dl_worksheet_cell_is_float(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column);
 
     // -- A data table's row read whole, by its ID: of the table file the game takes (dl_table_row, `table`
     // "statecnt_door.gda") or the row the game takes of a merged table by its m2da_base ID (dl_worksheet_row).

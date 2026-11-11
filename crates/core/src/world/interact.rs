@@ -6,18 +6,49 @@ use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::world::Object;
 
-/// Whether a point is inside an outline (the crossing rule: an even-odd count of the outline's edges a ray along +x crosses,
-/// `CCTrigger` 0x00799130). A trigger's height is not looked at.
-pub fn inside<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> bool {
-    let mut odd = false;
+/// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges
+/// above the point, a ray along +y at the point's x, is odd. A trigger's height is not looked at. Each edge runs from vertex i
+/// to the next (the last to the first). The arithmetic is single precision, as the exe stores each intermediate (`FSTP float`).
+pub fn contains_point<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> bool {
+    let mut count = 0u32;
     let n = outline.len();
     for i in 0..n {
-        let (a, b): ([f32; 2], [f32; 2]) = (outline[i].into(), outline[(i + n - 1) % n].into());
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
-            odd = !odd;
+        let (cur, next): ([f32; 2], [f32; 2]) = (outline[i].into(), outline[(i + 1) % n].into());
+        // A vertical edge is passed over (0x0079918E, FUCOMPP of the two x with JNP to 0x007992DD).
+        if cur[0] != next[0] {
+            // The edge's y at the point's x (0x007991A6 to 0x007991BA).
+            let slope = (next[1] - cur[1]) / (next[0] - cur[0]);
+            let y_at_px = cur[1] - slope * (cur[0] - p[0]);
+            // Only an edge the point lies below counts (0x007991D3: JP past it for py >= yint).
+            if p[1] < y_at_px {
+                let dx = (next[0] - cur[0]).abs();
+                let dy = (next[1] - cur[1]).abs();
+                if dx >= dy {
+                    // The x range, half open at the end the edge runs to (0x00799299, 0x007992A5, 0x007992BD, 0x007992CD).
+                    if cur[0] < next[0] {
+                        if cur[0] <= p[0] && next[0] > p[0] {
+                            count += 1;
+                        }
+                    } else if next[0] < cur[0] && next[0] < p[0] && cur[0] >= p[0] {
+                        count += 1;
+                    }
+                } else if cur[1] < next[1] {
+                    // The y range of a steep edge running up (0x00799236, 0x00799240 to 0x007992A5).
+                    if cur[1] <= y_at_px && next[1] > y_at_px {
+                        count += 1;
+                    }
+                } else if next[1] < cur[1] && next[1] < y_at_px && cur[1] >= y_at_px {
+                    // Running down (0x00799253, 0x00799264, 0x00799271).
+                    count += 1;
+                }
+            }
+        }
+        // The extra count when the point is level with the next vertex's x (0x007992EA, 0x007992FA, 0x0079930A).
+        if p[0] == next[0] && (p[1] < next[1] || p[1] <= cur[1]) {
+            count += 1;
         }
     }
-    odd
+    count & 1 == 1
 }
 
 /// The unsigned angle between two vectors in the plane (`Vector3::AngleBetweenRadians` 0x004D4C20: both taken with z 0 and
@@ -44,7 +75,7 @@ fn angle_between(a: [f32; 2], b: [f32; 2]) -> f32 {
 /// the vectors from the point to each pair of successive vertices (the last to the first) are summed, and the point is inside
 /// when the sum reaches pi. The angles are unsigned (acos), so the sum is the angle round the point for a point inside a convex
 /// polygon (2 pi) and twice the polygon's width as seen from outside it (below pi only for a point far enough away: one close outside is taken for inside). Under three vertices: outside. Its only caller is
-/// `CCPlaceable::Covers` 0x0074DC40 (0x0074DF66); a trigger's outline is tested by the crossing rule, [`inside`].
+/// `CCPlaceable::Covers` 0x0074DC40 (0x0074DF66); a trigger's outline is tested by the crossing rule, [`contains_point`].
 pub fn point_in_polygon_2d(point: [f32; 2], polygon: &[[f32; 2]]) -> bool {
     let n = polygon.len();
     if n < 3 {
@@ -127,11 +158,11 @@ mod tests {
     use crate::world::{ObjectType, World};
 
     #[test]
-    fn a_point_is_inside_an_outline_by_the_crossing_count() {
+    fn contains_point_counts_the_edges_above_the_point() {
         let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
-        assert!(inside([2.0, 2.0], &square));
-        assert!(!inside([5.0, 2.0], &square));
-        assert!(!inside([2.0, -1.0], &square));
+        assert!(contains_point([2.0, 2.0], &square));
+        assert!(!contains_point([5.0, 2.0], &square));
+        assert!(!contains_point([2.0, -1.0], &square));
         // A concave outline: the notch is outside.
         let notch = [
             [0.0, 0.0],
@@ -143,9 +174,24 @@ mod tests {
             [2.0, 6.0],
             [0.0, 6.0],
         ];
-        assert!(inside([1.0, 5.0], &notch));
-        assert!(!inside([3.0, 5.0], &notch));
-        assert!(!inside([1.0, 1.0], &[] as &[[f32; 2]]));
+        assert!(contains_point([1.0, 5.0], &notch));
+        assert!(!contains_point([3.0, 5.0], &notch));
+        assert!(!contains_point([1.0, 1.0], &[] as &[[f32; 2]]));
+    }
+
+    /// `CCTrigger::ContainsPoint` 0x00799130: the ray runs along +y, so a point level with a vertex's x gets the extra count
+    /// of 0x007992EA to 0x0079930C, and a vertical edge adds none of its own (0x0079918E).
+    #[test]
+    fn contains_point_ties_at_a_vertex_and_a_vertical_edge() {
+        let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]];
+        // On the left side (x = 0): the top edge is not counted (the point is not past next.x = 0) but the vertex corrections
+        // at (0, 4) and (0, 0) each add one, so the count is even: outside.
+        assert!(!contains_point([0.0, 2.0], &square));
+        // On the right side (x = 4): the correction at (4, 4) and the top edge's closed end (cur.x >= px) count: outside.
+        assert!(!contains_point([4.0, 2.0], &square));
+        assert!(contains_point([2.0, 2.0], &square));
+        // A point above the square is below no edge.
+        assert!(!contains_point([2.0, 5.0], &square));
     }
 
     /// `Geometry::PointInPolygon2D` 0x004EB100: a point in a convex polygon is inside, one out of it is not, a polygon under three

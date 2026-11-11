@@ -200,7 +200,7 @@ fn is_creature(world: &World, o: u32) -> bool {
 /// script's `SetFollowerState(hero, UNAVAILABLE)` takes it out of the active party (+0x234) through 0x006377E0, as the
 /// Fade (`arl300pt_fade.nss`:87-229) and Fort Drakon's rescue (`denpt_captured.nss`:463) do (DAOLib dev/PARTY.md, "The
 /// Fade's UNAVAILABLE hero" and 717). A save keeps the hero's state as any creature's (SavegamePartyMembers 16203).
-fn follower_state(world: &World, o: u32) -> i32 {
+pub fn follower_state(world: &World, o: u32) -> i32 {
     let saved = world.get(o).and_then(|o| o.state.get("follower_state")).copied();
     match saved {
         Some(s) => s,

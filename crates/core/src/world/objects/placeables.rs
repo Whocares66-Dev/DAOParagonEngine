@@ -451,7 +451,7 @@ pub fn patch_covers(corners: &[[f32; 2]; 4], cell: f32, facing: [f32; 2], at: [f
             ]
         })
         .collect();
-    crate::world::interact::inside(point, &poly)
+    crate::world::interact::contains_point(point, &poly)
 }
 
 #[cfg(test)]

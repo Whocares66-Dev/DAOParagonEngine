@@ -165,7 +165,9 @@ pub use effects::death::has_simulate_death;
 pub use effects::death::{
     DeathPlay, SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, death_step, finish_death, killer_rows, play_death,
 };
-pub use effects::holder::{SUMMON_LINK, has_effect_of_type, saved_effects, summon_effect_object};
+pub use effects::holder::{
+    SUMMON_LINK, has_effect_of_type, is_summoned_creature, saved_effects, summon_effect_object, summon_redirect,
+};
 pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_effect_rows};
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
@@ -248,11 +250,11 @@ pub use party::selection::{
 };
 pub use party::{
     BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, SELECTION_CLICK, add_non_party_follower, ai_level, away as scene_away,
-    band, band_of, client_listed, controlled, creature_show_distance, deselect, draw_alpha, drawn, in_camp, in_pool,
-    in_scene, join_new_game, leader, members as party_members, members_in_order, on_death, party_ai, party_bar,
-    pool as party_pool, restore_follower_state, restore_selected, scene_alpha, select, select_all, select_next,
-    selection, set_ai_level, set_band, set_follower_state, set_party_ai, set_selection, set_visible, shown_at,
-    tick_scene, update_ai_level, update_all_ai_levels, updated as ai_updated,
+    band, band_of, client_listed, controlled, creature_show_distance, deselect, draw_alpha, drawn,
+    follower_state as follower_state_of, in_camp, in_pool, in_scene, join_new_game, leader, members as party_members,
+    members_in_order, on_death, party_ai, party_bar, pool as party_pool, restore_follower_state, restore_selected,
+    scene_alpha, select, select_all, select_next, selection, set_ai_level, set_band, set_follower_state, set_party_ai,
+    set_selection, set_visible, shown_at, tick_scene, update_ai_level, update_all_ai_levels, updated as ai_updated,
 };
 pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,

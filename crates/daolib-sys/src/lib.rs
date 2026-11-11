@@ -1163,6 +1163,7 @@ pub mod ffi {
             capacity: usize,
         ) -> i32;
         pub fn dl_gda_column_hash(name: *const c_char) -> u32;
+        pub fn dl_worksheet_cell_is_float(index: *const Index, worksheet: i32, row: i32, column: u32) -> i32;
         pub fn dl_effect_type_name(kind: i32) -> *const c_char;
         pub fn dl_table_rows(index: *const Index, table: *const c_char, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_prefix_files(index: *const Index, prefix: *const c_char, out: *mut c_char, capacity: usize) -> i64;
@@ -3852,6 +3853,12 @@ impl Index {
         let mut hashes = vec![0u32; count];
         unsafe { ffi::dl_worksheet_columns(self.0, worksheet, hashes.as_mut_ptr(), hashes.len()) };
         Ok(hashes)
+    }
+
+    /// Whether a cell of a merged table is a float, its column's type 2 (`Gui_Get2DACellAsString` 0x0051C580 reads those through
+    /// the M2DA's float slot, and writes them with `%f`); an int, a bool, a string or no cell is not.
+    pub fn worksheet_cell_is_float(&self, worksheet: i32, row: i32, column: u32) -> bool {
+        unsafe { ffi::dl_worksheet_cell_is_float(self.0, worksheet, row, column) == 1 }
     }
 
     /// A cell of a merged table by its m2da_base ID, its row's ID and its column's hash

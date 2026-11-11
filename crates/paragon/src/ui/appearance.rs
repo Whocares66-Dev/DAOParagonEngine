@@ -424,6 +424,35 @@ const HEAD_FILE_BASE: &str = "hm_pcc_b01.mor";
 /// holds it.
 const HERO_MORPH_NAME: &str = "Head_Morph";
 
+/// The weight a beard's excluded target must exceed, either way, to be taken out (`BuildMorphRecipe` 0x00809980 at 0x00809C1E: the
+/// float 0.001 compared with `GetMorphTargetWeight`).
+const BEARD_TARGET_THRESHOLD: f32 = 0.001;
+
+/// What each make-up colour setter writes: its colour list, the tint slot, the `mml_vTintMaskColours` component and the slider
+/// whose stored intensity goes into it: `SetBlushColor` 0x00805AE0 (tint 5, component 2 at 0x00805B4B, intensity slider 0x2F, the
+/// float at +0x2B4), `SetEyeShadowColor` (tint 4, component 1, slider 9, +0x21C) and `SetLipColor` 0x00805D00 (tint 1, component
+/// 0, slider 0x31, +0x2BC). The slider ids are the ones `GUIPaperdoll::BuildSliderEntries` 0x0080ADA0 makes (0x2F blush, 9 eye shadow, 0x31 lip).
+const MAKEUP_SETTERS: [(&str, u32, i32, u8); 3] = [
+    ("blush_makeup_colors", 5, 2, 0x2F),
+    ("eyes_makeup_colors", 4, 1, 9),
+    ("lip_makeup_colors", 1, 0, 0x31),
+];
+
+/// Whether a beard takes an excluded target out of the head, by the weight it holds (`BuildMorphRecipe` 0x00809980, 0x00809C1E).
+fn beard_takes_out(held: f32) -> bool {
+    held.abs() > BEARD_TARGET_THRESHOLD
+}
+
+/// A make-up colour's mask component: the intensity the editor holds when the tint is not empty, else 0 (`SetBlushColor`
+/// 0x00805AE0 at 0x00805B4B, `SetEyeShadowColor`, `SetLipColor` 0x00805D00).
+fn makeup_strength(colour: &str, intensity: Option<f32>) -> f32 {
+    if colour.is_empty() {
+        0.0
+    } else {
+        intensity.unwrap_or(1.0)
+    }
+}
+
 /// One slider target set as SetSliderTargetWeight (0x00807F10) sets it, with keep false: the mesh's base target
 /// (UH_UEM_BASa_0 for a UEM_ target, UH_ULM_BASa_0 for ULM_, else UH_UHM_BASa_0: the mesh argument 1, 2, 0 of
 /// 0x00807F9D to 0x00807FE1) takes the target's old weight back (the add at 0x00807FC6), then minus the new weight
@@ -461,12 +490,12 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
     let tattoos = tattoo_list(head.race, head.background, config.list("tattoos", rg));
     let moved = |id: u8| head.moved.iter().find(|(i, _)| *i == id).map(|(_, v)| *v);
     let first = |id: u8| head.sliders.iter().find(|s| s.id == id);
-    let bearded = bearded(head);
-    // The value a slider stands at (the editor's): the movie's made the editor's, else the one read back.
+    // The value a slider stands at (the editor's): the movie's made the editor's, else the one read back. A beard's zeroing of
+    // the thirteen mouth, cheek, chin and jaw sliders comes after the head's sliders are applied (`BuildMorphRecipe` 0x00809980:
+    // `ApplySliderValues` at 0x00809A4A first, the setters at 0x00809B1D onward store the zero in the slider and queue an update,
+    // not rewriting the targets), so the head is composed from the values the sliders stand at, and only the eighteen targets
+    // below are taken out of it.
     let stored = |id: u8| -> Option<f32> {
-        if bearded && BEARD_ZEROED.contains(&id) {
-            return Some(weight(rg, id, 0.0));
-        }
         match moved(id) {
             Some(v) if is_weight(id) => Some(weight(rg, id, v)),
             Some(v) => Some(v),
@@ -572,12 +601,7 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
                 };
                 let colour = entry(kind, v);
                 p.set_tint(slot, &colour);
-                let strength = if colour.is_empty() {
-                    0.0
-                } else {
-                    stored(intensity).unwrap_or(1.0)
-                };
-                p.set_value(face, mask, component, strength);
+                p.set_value(face, mask, component, makeup_strength(&colour, stored(intensity)));
             }
             9 => p.set_value(face, mask, 1, v),
             0x2F => p.set_value(face, mask, 2, v),
@@ -621,24 +645,29 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             p.set_value(face, TATTOO_PARAMETERS, tattoo.component, intensity);
         }
     }
-    // A beard takes the jaw and chin shapes out (0x00809980).
+    // A beard takes the jaw and chin shapes out (0x00809980): each target the head holds above 0.001 either way (0x00809C1E) is
+    // set to 0 through `SetSliderTargetWeight` with keep false (0x00809C52), which gives its old weight back to its mesh's base
+    // target ([`slider_target`]).
     if !beard.is_empty() {
         for name in BEARDLESS {
-            p.set_model(name, 0.0);
+            let held = p
+                .models()
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map_or(0.0, |(_, w)| *w);
+            if beard_takes_out(held) {
+                slider_target(&mut p, name, 0.0);
+            }
         }
     }
     // A man has no make-up; a woman no beard; a woman or an elf no stubble (0x00809980's setters on its copy).
     if male {
-        for (kind, slot, component) in [
-            ("blush_makeup_colors", 5, 2),
-            ("eyes_makeup_colors", 4, 1),
-            ("lip_makeup_colors", 1, 0),
-        ] {
+        for (kind, slot, component, intensity) in MAKEUP_SETTERS {
             let colour = entry(kind, 0.0);
             p.set_tint(slot, &colour);
-            if colour.is_empty() {
-                p.set_value(face, mask, component, 0.0);
-            }
+            // `SetBlushColor` 0x00805AE0, `SetEyeShadowColor` and `SetLipColor` 0x00805D00 (0x00805B4B, 0x00805D5D): the mask's
+            // component is the intensity the editor holds when the tint is not empty, else 0.
+            p.set_value(face, mask, component, makeup_strength(&colour, stored(intensity)));
         }
     } else {
         p.set_part(3, &entry("beards", 0.0));
@@ -658,6 +687,22 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `BuildMorphRecipe` 0x00809980 (0x00809C1E): only a target holding more than 0.001 either way is taken out by a beard.
+    #[test]
+    fn build_morph_recipe_takes_out_a_beards_targets_above_the_threshold() {
+        assert!(beard_takes_out(0.002));
+        assert!(beard_takes_out(-0.002));
+        assert!(!beard_takes_out(0.001));
+        assert!(!beard_takes_out(0.0));
+    }
+
+    /// `SetBlushColor` 0x00805AE0 and its two siblings: a non-empty tint takes the stored intensity into the mask, an empty one 0.
+    #[test]
+    fn set_blush_color_writes_the_stored_intensity_for_a_tint() {
+        assert_eq!(makeup_strength("red", Some(0.4)), 0.4);
+        assert_eq!(makeup_strength("", Some(0.4)), 0.0);
+    }
 
     fn config() -> MorphConfig {
         let names = |n: usize| (0..n).map(|i| format!("e{i}")).collect::<Vec<_>>();

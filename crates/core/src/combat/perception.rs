@@ -39,6 +39,27 @@ fn ground_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..2).map(|i| (a[i] - b[i]).powi(2)).sum()
 }
 
+/// A creature in the tree's build: its id, its place and whether the walk may take it.
+type Member = (u32, [f32; 3], bool);
+
+/// `KDCreatureList::PartitionAt` 0x0067B580: a list split at `split` on `axis`, walked in its own order while fewer than `limit`
+/// have gone left: a member above the split goes right, any other left; what is left unwalked goes right as it stands.
+fn partition_at(list: &[Member], axis: usize, split: f32, limit: usize) -> (Vec<Member>, Vec<Member>) {
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    while at < list.len() && left.len() < limit {
+        // `fVar1 < param_3 == (fVar1 == param_3)`: true only above the split (0x0067B5C8).
+        if list[at].1[axis] > split {
+            right.push(list[at]);
+        } else {
+            left.push(list[at]);
+        }
+        at += 1;
+    }
+    right.extend_from_slice(&list[at..]);
+    (left, right)
+}
+
 /// The area's creature tree (KDCreatureBranch / KDCreatureNode), which the newcomers come out of in its walk's order, not
 /// by distance nor by id: whoever the walk meets first is announced first, and a creature's first combat round is run on
 /// its first hostile APPEAR (#304: vanilla's hurlocks go for Shale, met first, though the hero is nearer and more hated).
@@ -64,28 +85,51 @@ impl KdTree {
     /// axis), from World_Update (0x0064B010) once a call: the area's creatures in a room (+0x41C), sorted on x for the
     /// root; a branch of more than one splits its list at the middle of its extent, (last - first) * 0.5 + first
     /// (0x0067B6F0), those below the middle going left (the first always), and takes as its split the last of the left's
-    /// coordinate (0x00685D20); its children split on the other axis (x, then y). The other list's partition (0x0067B580,
-    /// at or below the split to the left) gives the same two sets. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's
+    /// coordinate (0x00685D20); its children split on the other axis (x, then y). The other list's partition ([`partition_at`], 0x0067B580)
+    /// gives the same two sets except where members tie on the split coordinate. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's
     /// `std::sort` with a strict `<`: up to 32 members an insertion sort, so ties keep the order of the area's member
     /// vector (+0x680), the order objects joined it; ties are taken by id here, as ids follow that order (inferred: after
     /// a load objects join in the loader's order, not by id; over 32 the introsort's order of ties is not kept anyway).
     /// DAOLib dev/script_commands/effect_access.md, "The area's creature tree" (fa36c8d).
-    fn build(mut items: Vec<(u32, [f32; 3], bool)>, axis: usize) -> Option<KdTree> {
-        match items.len() {
+    fn build(items: Vec<Member>, axis: usize) -> Option<KdTree> {
+        // The two lists the exe keeps, each in its own sort order (0x00686C10).
+        let sorted = |axis: usize| {
+            let mut list = items.clone();
+            list.sort_by(|a, b| a.1[axis].total_cmp(&b.1[axis]).then(a.0.cmp(&b.0)));
+            list
+        };
+        KdTree::build_creature_tree_node(sorted(1), sorted(0), axis)
+    }
+
+    /// `CCArea::BuildCreatureTreeNode` 0x00685D20 (area, ylist, xlist, axis): the working list is the axis's own; one member is
+    /// a leaf (0x00685D40), none no node (0x00685D4B). Otherwise it splits at the middle (`SplitAtMiddle` 0x0067B6F0: the first
+    /// always goes left, then those below `(last - first) * 0.5 + first`), takes the left tail's coordinate as its split, and
+    /// partitions the other axis's list at that split with the left count as its limit ([`partition_at`], 0x00685D95): that
+    /// list's left set is the first nodes at or below the split in its own order, which is the working list's left set
+    /// except where members tie on the split coordinate.
+    fn build_creature_tree_node(ylist: Vec<Member>, xlist: Vec<Member>, axis: usize) -> Option<KdTree> {
+        let work = if axis == 0 { &xlist } else { &ylist };
+        match work.len() {
             0 => None,
-            1 => Some(KdTree::Leaf(items[0].0, items[0].1, items[0].2)),
+            1 => Some(KdTree::Leaf(work[0].0, work[0].1, work[0].2)),
             _ => {
-                items.sort_by(|a, b| a.1[axis].total_cmp(&b.1[axis]).then(a.0.cmp(&b.0)));
-                let (first, last) = (items[0].1[axis], items[items.len() - 1].1[axis]);
+                let (first, last) = (work[0].1[axis], work[work.len() - 1].1[axis]);
                 let middle = (last - first) * 0.5 + first;
-                let n = 1 + items[1..].iter().take_while(|i| i.1[axis] < middle).count();
-                let split = items[n - 1].1[axis];
-                let right = items.split_off(n);
+                let n = 1 + work[1..].iter().take_while(|i| i.1[axis] < middle).count();
+                let split = work[n - 1].1[axis];
+                let (left_work, right_work) = (work[..n].to_vec(), work[n..].to_vec());
+                let other = if axis == 0 { &ylist } else { &xlist };
+                let (left_other, right_other) = partition_at(other, axis, split, n);
+                let (left, right) = if axis == 0 {
+                    ((left_other, left_work), (right_other, right_work))
+                } else {
+                    ((left_work, left_other), (right_work, right_other))
+                };
                 Some(KdTree::Branch {
                     axis,
                     split,
-                    left: Box::new(KdTree::build(items, 1 - axis)?),
-                    right: Box::new(KdTree::build(right, 1 - axis)?),
+                    left: Box::new(KdTree::build_creature_tree_node(left.0, left.1, 1 - axis)?),
+                    right: Box::new(KdTree::build_creature_tree_node(right.0, right.1, 1 - axis)?),
                 })
             }
         }
@@ -1439,6 +1483,23 @@ mod tests {
 
     /// A perceiver in no room (+0x41C null) leaves its update at once (0x006B8A11 to 0x006B8D08): those it perceives
     /// stay perceived however far they go, until it stands in a room again.
+    /// `KDCreatureBranch` build, `PartitionAt` 0x0067B580 at 0x00685D95: members tied on the split axis give the other axis's
+    /// list its own first nodes as the left set, so the leaf under a branch can be a different creature than the working
+    /// list's own head: x all equal, so the x list is in id order (1, 2, 3) but the y list is (3, 1, 2).
+    #[test]
+    fn partition_at_gives_the_other_list_its_own_first_nodes_on_a_tie() {
+        let items: Vec<Member> = vec![
+            (1, [5.0, 3.0, 0.0], true),
+            (2, [5.0, 9.0, 0.0], true),
+            (3, [5.0, 1.0, 0.0], true),
+        ];
+        let tree = KdTree::build(items, 0).unwrap();
+        // x ties: the first of the x list (1) goes left, the others right. The y list's first (3) goes left in its own list, so
+        // the left child (one member) is 3 and the right child's members are 1 and 2.
+        let KdTree::Branch { left, .. } = &tree else { panic!() };
+        assert!(matches!(**left, KdTree::Leaf(3, _, _)));
+    }
+
     #[test]
     fn a_perceiver_in_no_room_keeps_its_list() {
         let (mut w, _, me, friend) = setup(0, [10.0, 0.0, 0.0]);

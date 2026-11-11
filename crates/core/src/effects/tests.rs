@@ -2025,6 +2025,32 @@ fn a_trap_bolt_hurts_a_creature_it_passes_through_without_a_static_hit() {
     assert_eq!(struck, [in_way], "{aside} stands beside the path");
 }
 
+/// The sweep's dynamic part drops the object at +0x4C0 (the projectile's target) from the ids it found, as the static part
+/// ignores it (`CProjectile::SweepCollision` 0x007E8C10, `VectorRemoveValue` at 0x007E8FE4): a bolt fired at a creature it
+/// passes through does not strike it on the way, only on arrival.
+#[test]
+fn sweep_collision_drops_the_projectiles_own_target_from_the_creatures_it_passes() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let hero = world.hero();
+    world.get_mut(hero).unwrap().area = area;
+    world.get_mut(hero).unwrap().position = [100.0, 100.0, 0.0];
+    let trap = world.add(ObjectType::Placeable, "trap", "t", area, [0.0; 3]);
+    let target = world.add(ObjectType::Creature, "w", "w", area, [0.0, 10.0, 0.0]);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Projectiles);
+    f.fire_projectile(7, [0.0; 3], [0.0, 20.0, 0.0], target, 0, false, trap);
+    world.now += 0.05;
+    crate::effects::projectiles::fly_projectiles(&mut world, Some(&Projectiles), &mut |_, _, _| None);
+    while world.now < 1.5 {
+        world.now += 0.05;
+        crate::effects::projectiles::fly_projectiles(&mut world, Some(&Projectiles), &mut |_, _, _| None);
+    }
+    while let Some(q) = world.next_due() {
+        assert!(!q.event.objects.iter().skip(1).any(|&o| o == target), "{:?}", q.event);
+    }
+}
+
 /// A sync effect refused for its partner's distance ends the partner's effects of its ability and creator, not the creator's
 /// (`EffectsManager::ApplyEffect` 0x007A0E30 at 0x007A1096, the object of `SyncPartner`): the spider's OVERWHELMING too far
 /// from its prey takes the prey's OVERWHELMED off.

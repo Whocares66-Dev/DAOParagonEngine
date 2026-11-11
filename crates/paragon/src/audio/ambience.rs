@@ -107,16 +107,9 @@ impl Object {
     }
 }
 
+/// A trigger volume holds a point by `CCTrigger::ContainsPoint` 0x00799130.
 fn inside(p: Vec2, outline: &[Vec2]) -> bool {
-    let mut odd = false;
-    let n = outline.len();
-    for i in 0..n {
-        let (a, b) = (outline[i], outline[(i + n - 1) % n]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            odd = !odd;
-        }
-    }
-    odd
+    paragon_core::use_rules::contains_point([p.x, p.y], &outline.iter().map(|v| [v.x, v.y]).collect::<Vec<_>>())
 }
 
 /// A sound object's flags as `play_sounds` knows them: in the world (the area is shown), with an instance.

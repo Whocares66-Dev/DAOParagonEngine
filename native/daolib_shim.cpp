@@ -6304,6 +6304,16 @@ extern "C"
         });
     }
 
+    int dl_worksheet_cell_is_float(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column)
+    {
+        return Guard([&]() -> int {
+            const auto *merged = MergedOf(index, worksheet);
+            const auto *taken = merged ? core::m2da::Taken(*merged, row) : nullptr;
+            const auto *cell = taken ? core::m2da::CellOf(*merged, *taken, column) : nullptr;
+            return cell && std::holds_alternative<double>(*cell) ? 1 : 0;
+        });
+    }
+
     // -- A row read whole: the row by its ID from the lookups core keeps on the table (DAOLib #274), every cell at
     // once, so a caller that wants several of a row's cells asks once.
 

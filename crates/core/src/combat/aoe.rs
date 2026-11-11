@@ -278,7 +278,7 @@ fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32
 /// `CCTrigger::SetLocation` 0x0079B6B0 leaves the reverb and volume ones off +0x1C0, DAOLib dev/AUDIO.md) whose
 /// containment (+0x180) holds for its position as a point: an area of effect's in 3D ([`AoeData::contains`]), a
 /// trigger's in x and y by its outline
-/// (0x00799130, an even-odd crossing count: [`crate::use_rules::inside`]). No active test on either. In id order: the vector's own is
+/// (0x00799130, an even-odd crossing count: [`crate::use_rules::contains_point`]). No active test on either. In id order: the vector's own is
 /// the order its members were pushed, an area of effect as it joins its area (0x007E63C6, unless already in it) and a
 /// trigger as the area is made (read), which the ids follow so long as they are given in the order of joining. Empty
 /// for a creature with no area, not active (slot 0x6C, 0x00699FA0) or dead (slot 0x1D0).
@@ -324,7 +324,8 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
                         None => {
                             o.kind == ObjectType::Trigger
                                 && trigger_outline(world, id)
-                                    .is_some_and(|outline| crate::use_rules::inside([at[0], at[1]], outline))
+                                    // The call through slot 0x180 of the trigger's vftable.
+                                    .is_some_and(|outline| crate::use_rules::contains_point([at[0], at[1]], outline)) // 0x0073F07B
                         }
                     }
             })

@@ -443,3 +443,51 @@ fn add_token_observer_with_id_0x0051a4a0() {
     assert_eq!(tokens::batch_label(42), "_cb42");
     assert_eq!(tokens::batch_label(0x7FFF_FFFE), "_cb2147483646");
 }
+
+/// DispatchMouseDown 0x00512340: the front, each drag-list movie but the front (0x0051243C), then the capture when it is not the
+/// front (0x0051245F), and the front becomes the capture; nothing outside the viewport (0x00512397).
+#[test]
+fn dispatch_mouse_down_0x00512340_sends_the_drag_list_and_the_capture() {
+    let movies = [shown(), shown(), shown()];
+    let mut p = Pointer::default();
+    p.send_mouse_moves((5, 5), vec![0, 1], &movies, [false; 3]);
+    p.drag = vec![1, 2];
+    p.capture = Some(0);
+    assert_eq!(p.mouse_down_targets(false), vec![1, 2, 0]);
+    assert_eq!(p.capture, Some(1));
+    // 0x00512397: outside, none, and the capture is left.
+    assert!(p.mouse_down_targets(true).is_empty());
+    assert_eq!(p.capture, Some(1));
+    // 0x0051238A: no front, no drag movie, no capture.
+    assert!(Pointer::default().mouse_down_targets(false).is_empty());
+}
+
+/// DispatchMouseUp 0x00512480: the same movies in the same order, and none when the pointer is outside the viewport (0x005124E4).
+#[test]
+fn dispatch_mouse_up_0x00512480_sends_nothing_outside_the_viewport() {
+    let movies = [shown(), shown(), shown()];
+    let mut p = Pointer::default();
+    p.send_mouse_moves((5, 5), vec![0], &movies, [false; 3]);
+    p.drag = vec![2];
+    p.capture = Some(1);
+    assert_eq!(p.mouse_up_targets(false), vec![0, 2, 1]);
+    assert!(p.mouse_up_targets(true).is_empty());
+}
+
+/// StartDragging 0x005159A0: the capture's buttons are synced to the input's at 0x00515A33, and the movie joins the list once.
+#[test]
+fn start_dragging_0x005159a0_syncs_the_capture_and_joins_the_drag_list() {
+    let mut p = Pointer::default();
+    // No capture: nothing to sync (0x00515A1D), the movie still joins.
+    assert!(p.start_dragging(3, [true, false, false]).is_none());
+    p.capture = Some(1);
+    let call = p.start_dragging(3, [true, false, false]);
+    assert!(matches!(
+        call,
+        Some(Call::Sync {
+            movie: 1,
+            down: [true, false, false]
+        })
+    ));
+    assert_eq!(p.drag, vec![3]);
+}

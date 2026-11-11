@@ -138,7 +138,7 @@ pub fn fly_projectiles(
         // the creatures its step passes through, each struck once, which the impact event names.
         let passed = match (&p.flight, stop.is_none()) {
             (Some(flight), true) if flight.dynamic_collisions => {
-                creatures_crossed(world, data, from, flying.at, &p.hits)
+                creatures_crossed(world, data, from, flying.at, &p.hits, p.target)
             }
             _ => Vec::new(),
         };
@@ -158,7 +158,7 @@ pub fn fly_projectiles(
 }
 
 /// The creatures (alive, in the area shown) a step from `from` to `to` passes through, but those in `skip` (the hit list; a
-/// script projectile has no caster and its item is none): `World::RaycastObjectIds` under mask 0x20002 (0x007E8C10 part 2). INFERRED (#169): the
+/// script projectile has no caster and its item is none) and its target (+0x4C0): `World::RaycastObjectIds` under mask 0x20002 (0x007E8C10 part 2). INFERRED (#169): the
 /// ray meets a creature's physics shape, which the script world does not keep; here it is a vertical cylinder of the
 /// creature's personal space and [`CREATURE_HEIGHT`], and the sideways rays of a width +0x470 (0 on a script projectile) do
 /// not exist.
@@ -168,6 +168,7 @@ fn creatures_crossed(
     from: [f32; 3],
     to: [f32; 3],
     skip: &[u32],
+    target: u32,
 ) -> Vec<u32> {
     // The area shown: the script projectile has none of its own (objects.md), so the hero's.
     let area = world.get(world.hero()).map_or(OBJECT_INVALID, |h| h.area);
@@ -175,6 +176,9 @@ fn creatures_crossed(
         .ids()
         .into_iter()
         .filter(|id| !skip.contains(id))
+        // The ids removed before the impact are the hit list, then the object at +0x4C0 (the target) and the caster at +0x4BC
+        // (VectorRemoveValue, 0x007E8FE4 and 0x007E8FF4); a script projectile has no caster (-1), which no creature is.
+        .filter(|&id| id != target)
         .filter(|&id| {
             let Some(c) = world
                 .get(id)
