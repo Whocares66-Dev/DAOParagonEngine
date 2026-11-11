@@ -30,6 +30,9 @@ GUESS_HINT = "rephrase as what the exe does ('the exe requires X', not 'assumes'
 ADDR = re.compile(r"0x00[0-9A-Fa-f]{6}\b")
 NUM = re.compile(r"(?<![\w.])(-?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE]-?\d+)?)(_?[fiu](8|16|32|64|size))?(?![\w.])")
 OK_NUMS = {"0", "1", "-1", "0.0", "1.0", "-1.0"}
+# A number written in hex is a number like any other (two porters wrote command ids as 0x52 to get past NUMBER): checked
+# the same way, unless it is an exe address (0x00XXXXXX, eight digits), which ADDR treats as a citation.
+HEX = re.compile(r"(?<![\w.])(0x[0-9A-Fa-f][0-9A-Fa-f_]*)(_?[iu](8|16|32|64|size))?(?![\w.])")
 TABLE = re.compile(r"\b(const|static)\s+([A-Z0-9_]*_)?(ROWS?|COLUMNS?|GDA|2DA|ADD_BEHAVIOU?R)(_[A-Z0-9_]*)?\s*:\s*[^=]+=\s*-?\d")
 ITEM = re.compile(r"^\s*(pub(\([\w:]+\))?\s+)?(const|static)\s+\w+\s*:")
 
@@ -80,7 +83,8 @@ def test_start(tree, f):
 
 
 def value(lit):
-    return float(lit.replace("_", ""))
+    lit = lit.replace("_", "")
+    return float(int(lit, 16)) if lit.lower().startswith("0x") else float(lit)
 
 
 def same(v, c):
@@ -172,6 +176,8 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
                 continue
             code = re.sub(r";\s*\d+\s*\]", "]", re.sub(r'"[^"]*"', '""', code))  # an array type's length is not a value
             bad += [(n, m.group(1)) for m in NUM.finditer(code) if m.group(1) not in OK_NUMS]
+            bad += [(n, m.group(1)) for m in HEX.finditer(code)
+                    if not ADDR.fullmatch(m.group(1)) and int(m.group(1).replace("_", ""), 16) > 1]
         if not bad:
             continue
         context = " ".join(it["above"] + [t for _, _, t in it["lines"]])
