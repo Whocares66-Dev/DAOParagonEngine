@@ -517,7 +517,7 @@ impl Functions<'_> {
             660 => {
                 // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): there is one party.
                 // oParty is popped and not read (there is one party); the plot script's GET_PLOT event is given the command's
-                // caller as its owner (0x00660323: `MOV EDX,[EDI+0x8]`), as SetPartyPlotFlag's is.
+                // caller as its owner (the load of the owner at 0x0066031D, `MOV EDX,[EDI+0x8]` at 0x00660323), as SetPartyPlotFlag's is.
                 m.pop_object()?;
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;

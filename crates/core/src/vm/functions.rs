@@ -402,7 +402,7 @@ impl Host for Functions<'_> {
             m.pop_int()?; // 0x0064E614
             m.pop_string()?; // 0x0064E628
             m.pop_string()?; // 0x0064E63C
-            // 0x0064E4E0: `CMP argcount,8 / JL` at 0x0064E64D skips the eighth pop (0x0064E65E).
+            // 0x0064E4E0: `CMP argcount,8 / JL` at 0x0064E64D skips the eighth pop (0x0064E65E); a failed pop leaves by the error exit at 0x0064E6E9 (the pop's `?` here).
             if args >= 8 {
                 m.pop_string()?;
             }
@@ -628,7 +628,7 @@ impl Host for Functions<'_> {
             // GetObjectType 0x00659470: handler (DAOLib dev/script_commands)
             207 => {
                 let object = m.pop_object()?;
-                // The party is not answered by the object array's lookup (0x00659470, as IsObjectValid): type 0.
+                // The party is not answered by the object array's lookup (0x00659470, as IsObjectValid): type 0 (the null answer's branch, 0x006594A9).
                 let kind = self.world.get(object).filter(|o| o.kind != ObjectType::Party);
                 m.push(Value::Int(kind.map_or(0, |o| o.kind.bit())));
             }

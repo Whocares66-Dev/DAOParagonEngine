@@ -443,7 +443,7 @@ impl Functions<'_> {
             // RestoreFollowerInventory 0x00665E50: handler (DAOLib dev/script_commands)
             348 => {
                 // RestoreFollowerInventory (0x00639290, inventory.md): the placeable's items noted
-                // with the follower back to their slot and set; one the slot refuses stays.
+                // with the follower back to their slot and set, the slot's refusal not asked (g_inventoryFlags |= 0x100 at 0x00639467).
                 let follower = m.pop_object()?;
                 let chest = m.pop_object()?;
                 if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature)

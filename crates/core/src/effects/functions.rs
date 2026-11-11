@@ -85,7 +85,7 @@ impl Functions<'_> {
             19 => {
                 let kind = m.pop_int()?;
                 // The creator is the caller's id only where it is a game object, an area of effect's replaced by its own
-                // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510); else it stays -1.
+                // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510, the caller's lookup at 0x0065C519); else it stays -1.
                 let creator = match self.world.get(m.caller) {
                     None => OBJECT_INVALID,
                     Some(o) => o.aoe.as_ref().map_or(m.caller, |a| a.creator),

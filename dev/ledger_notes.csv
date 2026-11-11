@@ -7372,10 +7372,12 @@ gog,decision,note
 0x006571f0,left,GetLocalEvent on a missing object: a malformed-input path
 0x00657670,left,GetLocalEffect on a missing object: a malformed-input path
 0x00657b40,left,SetLocalResource: as SetLocalInt (0x00656120)
+0x00658500,left,"GetEventLocation (0x00658470#2): left: a negative index reads outside the exe's vector, which is undefined; no shipped script passes one, and Paragon answers the past-the-end (0,0,0)"
 0x00658c50,not-needed,"TakeScreenshotMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00658eb0,not-needed,"TakeScreenshotMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00659010,not-needed,"TakeScreenshotMessage::`scalar deleting destructor': Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x006597e0,left,"ForScript_GetObjectByTag: the no-module answer (-1) is not modelled: a Paragon world always has its module, so the case never occurs."
+0x00659e12,left,"GetAILevel (0x00659DE0#1): left: on a non-creature the exe reads that class's own field at +0x2B0, which is 0 for every class but the creature, so Paragon's 0 is the same answer"
 0x0065a250,left,SetHealth's 16-bit truncation of a placeable's value: shipped values are small
 0x0065bc30,left,"SetTeamId's area precondition: Paragon's pooled objects hold no area the same way, and the exe's case (an object outside an area) is not one a shipped script meets; to be settled when pooled creatures' area is read"
 0x0065bd90,left,SoundObjectStop's playing flag for a sound object with no event instance: the flag is read by no script

@@ -653,7 +653,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            // GetCommandIsPlayerIssued (0x00651090): the command's +0x10, which QueuePlayerCommand sets (FLAG_PLAYER here),
+            // GetCommandIsPlayerIssued (0x00651090): the command's +0x10 (read at 0x006510C0), which QueuePlayerCommand sets (FLAG_PLAYER here),
             // 0 for a script's own and for the null command.
             628 => {
                 let c = self.pop_command(m)?;
@@ -750,6 +750,8 @@ impl Functions<'_> {
             // Events' locations and resources.
             131 | 735 => {
                 let e = self.pop_event(m)?;
+                // A negative index passes the exe's signed `count > index` test (JLE at 0x00658500) and reads outside the vector;
+                // that read is undefined, so it answers the past-the-end (0, 0, 0) here.
                 let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 if command == 131 {
                     // GetEventLocation (0x00658470, events.md): the event keeps a position alone

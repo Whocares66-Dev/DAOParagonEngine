@@ -550,7 +550,8 @@ impl Functions<'_> {
         // the engine chooses it (or the one a script pinned), -1 unlocking.
         if command == 221 {
             let o = m.pop_object()?;
-            // -1 where no object is found (0x00659E08: the answer starts at -1 and is written by a found object).
+            // -1 where no object is found (0x00659E08, the branch at 0x00659E12: the answer starts at -1 and is written by a found object).
+            // A found object that is no creature has the exe read its +0x2b0, which another class holds a different field at: 0 here.
             let v = match self.world.get(o) {
                 None => -1,
                 Some(x) if fits(x) => crate::party::ai_level(self.world, o),
@@ -615,7 +616,7 @@ impl Functions<'_> {
                     x.kind == ObjectType::Creature
                         && x.state.get(key).copied().unwrap_or(i32::from(command == 264)) != v
                 });
-            // The gender stored is 1 where the number is not 1 to 3 (CAppearance::SetGender, 0x0065A554), the change test above
+            // The gender stored is 1 where the number is not 1 to 3 (CAppearance::SetGender, 0x0065A554, called at 0x0065A52F), the change test above
             // having compared the number as given (0x0065A50B).
             let v = if command == 264 && !(1..=3).contains(&v) { 1 } else { v };
             // SetCombatState (0x006AE0A0) returns at once for the value it holds, and stores the script's int raw.

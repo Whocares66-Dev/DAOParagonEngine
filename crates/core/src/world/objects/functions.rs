@@ -1044,7 +1044,7 @@ impl Functions<'_> {
             }
             // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
             626 => {
-                // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)` (call at 0x00651129), its barks the
+                // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)` (after the pop's success test at 0x00651115, call at 0x00651129), its barks the
                 // host's (`World::bark_clears`), then 1.
                 let id = m.pop_object()?;
                 self.world.bark_clears.push(crate::conversation::BarkClear::script(id));
