@@ -1781,9 +1781,9 @@ fn object_json(world: &World, id: u32) -> Value {
         "active": o.active,
         "script": o.script,
         "state": o.state,
-        "ints": o.locals.ints,
-        "strings": o.locals.strings,
-        "resources": o.locals.resources,
+        "ints": o.locals.ints.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "strings": o.locals.strings.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "resources": o.locals.resources.iter().collect::<std::collections::BTreeMap<_, _>>(),
         "properties": properties,
         "abilities": abilities,
         // sf-objects: its perception list and modal abilities on (paragon-core's combat.rs).
