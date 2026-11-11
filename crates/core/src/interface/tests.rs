@@ -596,6 +596,7 @@ fn setters_and_their_getters_agree() {
     let mut world = World::default();
     let hero = world.hero();
     let pin = world.add(ObjectType::Waypoint, "mp_pin", "mp_pin", world.module(), [0.0; 3]);
+    world.interface.quickbars.insert(hero, Default::default()); // the party data SetAutoLevelUp needs (0x00719B17)
     // SetCanLevelUp works the flag out from the points (UpdateCanLevelUp 0x006ACA10), its argument unused: one attribute point.
     world
         .get_mut(hero)
@@ -1316,7 +1317,8 @@ fn atmosphere_colours_clear_abilities_completion() {
     assert_eq!(w.interface.completion, 100.0);
     call(&mut w, c, 844, &[F(-3.0)]);
     assert_eq!(w.interface.completion, 0.0);
-    // SetAutoLevelUp: a member of the pool alone.
+    // SetAutoLevelUp (0x00719B17): a creature with party data alone (the hero here).
+    w.interface.quickbars.insert(w.hero(), Default::default());
     call(&mut w, c, 385, &[O(c), I(1)]);
     assert_eq!(call(&mut w, c, 384, &[O(c)]), [I(0)]);
     let hero = w.hero();
