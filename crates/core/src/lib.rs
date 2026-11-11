@@ -187,8 +187,8 @@ pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // calls them.
 pub use interface::explore_actions::{
     ActionHost, KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE, KIND_SELECT, KIND_TALK, KIND_USE,
-    hostile_target_of_creature, perform_action_on_target, perform_primary_action, perform_secondary_action,
-    perform_use_object, primary_kind, secondary_kind, select_hostile_under_cursor,
+    ability_order_head, hostile_target_of_creature, perform_action_on_target, perform_primary_action,
+    perform_secondary_action, perform_use_object, primary_kind, secondary_kind, select_hostile_under_cursor,
 };
 pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
 pub use interface::quickbar::{

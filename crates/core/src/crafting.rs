@@ -22,7 +22,7 @@
 //!   `Ingredient` (0x007273C0, ctor 0x00725E70) per CountN above 0: its tag, Name and Icon from the template of that name,
 //!   Need the count. Then `CountIngredientsMessage` (0x007262D0): each ingredient's Have is the backpack's count of it,
 //!   and HaveAllIngredients is 1 unless some Have is below its Need.
-//! - The count (0x007615F0): over the party backpack's items (the `Inventory`'s +8; not its plot items), those whose tag
+//! - The count (0x007615F0): over the party backpack's items (the `Inventory`'s +8, its plot items too), those whose tag
 //!   (+0xB8) equals the name (0x004C0DE0) add their stack (+0x5F0) where they stack (0x00753C60), else 1.
 //! - CraftItemMessage(recipe, character) (`GUICrafting::HandleMessage_CraftItemMessage` 0x00726430): nothing without the
 //!   party's `Inventory`; else the craft (0x0073FE00, below), then EVENT_TYPE_CRAFT_ITEM (102) with object 0 the character,
@@ -36,9 +36,8 @@
 //!   that does not goes whole and counts 1 (the backpack's remove, slot +8); then the product is added to the backpack
 //!   (0x00761940).
 //!
-//! Inferred: the tag comparison's case (0x00414170 with 0, not read: compared without case here, as the scripts' tag
-//! functions are); that the backpack add of the product (0x00761940, the add with the global flag 8 set) merges onto a
-//! stack and raises INVENTORY_ADDED as a take does (`add_item` here).
+//! The product's add to the backpack (0x00761940, the add with the global flag 8 set) is `add_item` here: it merges onto a
+//! stack and raises INVENTORY_ADDED as a take does.
 
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
@@ -110,15 +109,13 @@ pub fn listed(data: &dyn Data, world: &World) -> Vec<RecipeRow> {
         .collect()
 }
 
-/// The party backpack's items (not its plot items), in order.
+/// The party backpack's items, in order, its plot items too: `Backpack::CountByTag` (0x007615F0) and `FindByTag` (0x007613A0)
+/// walk the container's whole item list with no filter (0x0073FF6C), the plot flag being only a filter the screens apply.
 fn backpack(world: &World) -> Vec<u32> {
     world
         .get(world.party())
         .map(|p| p.inventory.clone())
         .unwrap_or_default()
-        .into_iter()
-        .filter(|&i| world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| !d.plot))
-        .collect()
 }
 
 impl Functions<'_> {

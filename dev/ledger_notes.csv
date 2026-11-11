@@ -6840,12 +6840,14 @@ gog,decision,note
 0x0062d960,not-needed,AbilityInstance objects are the Scaleform movie's data binding for the level-up and ability lists; Paragon's chains.rs gives the entries plain.
 0x0062da80,not-needed,Frees the GUI ability records and tree roots; Rust drops chains.rs's entries.
 0x0062dab0,not-needed,Allocates one tree node of the ability chains for the GUI; chains.rs walks the same tree as plain rows.
-0x0062dcd0,left,"AbilityChains::Walk: left: Row and Column are the readers' labels of AbilityGUIInfo +0x68 and +0x78, and the interface reads the depth as AbilityTemplate.Rank (views.rs); swapping them on the labels alone would break the screen, so it stays until the GUI's binding is read; the humanoid test follows the combat model tree and agrees for shipped appearances."
+0x0062dcd0,left,"AbilityChains::Walk: left (humanoid test, #2): CAppearance::IsCombatHumanoid (0x0069F030) is already ported as the combat model tree name search, case-sensitive (animation/trees.rs is_combat_humanoid), and chains.rs uses the same test, so the two agree; the Row/Column difference (#1) is ported: the AbilityGUIInfo constructor 0x0075B940 registers +0x68 as Row and +0x78 as Column, which Walk sets from the counter and the depth (0x0062DD74, 0x0062DD84), DAOLib CHARGEN.md having them the other way from names that were not read in the exe."
+0x0062e050,left,"AbilityChains::Build: left: the +0x1F8 depth, the GUI-record test and the first-bad-cell stop differ only for an abi_base row that is unreadable or whose UseType is 0 with a talent GUIType that has CombatTraining; the only shipped UseType-0 talent is INVALID (GUIType 0, no CombatTraining), and every row has its columns."
 0x0062e250,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0062e2c0,not-needed,"Set difference of two (ability, item) lists for the GUI's ready flags (see RefreshReadyFlags); no other use."
 0x0062e3d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0062e460,not-needed,PartyData::PartyData: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0062e7d0,replaced,AbilityChains::RefreshReadyFlags: sets each listed GUI ability instance's ready flag from its cooldown and three attributes; Paragon's ability screens ask the creature's cooldown and use rules when they are built.
+0x0062e9c0,left,"AbilityChains::Find: left: a creature with no +0x1B4 object does not occur (every creature that opens the level-up screen has stats), and Paragon builds the list fresh for each read of the tree, so the screen always shows the current chains where the exe stores them and notifies its observers."
 0x0062ea50,not-needed,Vector3::IsZeroXYZ: three float compares with 0; an array compare.
 0x0062ea80,not-needed,PartyMemberRecord::PartyMemberRecord: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0062eab0,not-needed,FocusCameraOnObject::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -6894,6 +6896,7 @@ gog,decision,note
 0x0062fb40,left,"The ForceInventoryRefreshMessage sent after the removal (0x0062FCE0) has no counterpart: the inventory's item list is rebuilt from the party's backpack on every sync while a screen shows it (crates/paragon/src/ui/gui.rs, tree.backpack_items), so nothing waits for the message."
 0x00630040,replaced,The GUI side: the app's interface tree.
 0x006300b0,replaced,The GUI side: the app's interface tree.
+0x00630240,left,"CCParty::SetHero: left (#2): the row is built from the hero's class (27) and background (37) base values and its race; at SetHero (the new game, the name screen) the hero carries no modifiers on those, so the base and current values agree; the empty dog name (#1) is ported."
 0x006303c0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
 0x00630580,not-needed,PartyMemberApproval::PartyMemberApproval: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x00630760,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
@@ -6913,6 +6916,7 @@ gog,decision,note
 0x00630e90,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00630ea0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00630f40,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x00630f60,left,"CCParty::Update: left: the inventory-full byte +0x4A9 is written only by the constructor (0x0063A8AD, 0) and the clear in Update (0x00631005); a scan of every x86 reference to +0x4A9 finds no store of a non-zero value, so the event 0x55 is never raised."
 0x006310c0,replaced,The party's tokens: the app's.
 0x006315a0,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006315c0,replaced,"Gff4::BlockRef::GetFloat: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -6936,6 +6940,8 @@ gog,decision,note
 0x00631cc0,replaced,"SmartData::Attribute<ECBase::ECDynArray<CCCreature*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::FindMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x00631d10,not-needed,"SmartData::Attribute<ECBase::ECDynArray<unsigned int>,ObjectIDArrayMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00631d30,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCCreature*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00631eb0,left,"CCParty::UpdatePortraitsForArea: left: InCamp is read live from the controlled creature's area local (AREA_PARTY_CAMP, set by the camp area's script as the party enters), which the stored attribute equals at every area change; the portrait render and release for pool members outside the party are the GUI's, drawn on demand by the party movie."
+0x00631f30,left,"CCParty::UpdateSurvival: left (#2): property 15 (level) changes only at a level-up, which flushes the Attributes mirror through the GUI path (0x0071E300) before the party recomputes; the mirror and the live value agree where Survival is worked out again."
 0x006322e0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyPickerEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00632350,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyPickerEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00632360,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<PartyPickerEntry*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -6988,7 +6994,10 @@ gog,decision,note
 0x006362e0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006367d0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCCreature*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00636850,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x006368f0,left,"CCParty::SetSelection: left (#2): the tutorial event 0x424 is ported (#4); the audio triggers' enter and exit (slots 0x1E4/0x1E8, which only the reverb and music-volume triggers answer) follow the controlled creature's place here each frame; the input-effect groups are read live; the click sound is the GUI layer's sound channel, which has no path from the party rules yet."
+0x00636cd0,left,CCParty::CycleSelection: left (#2): the click GUI sound (row 0x2B) has no path from the party rules to the GUI sound channel; the wrap round to the controlled creature (#1) is ported by paragon-agent game-2.
 0x00636f50,not-needed,"CCParty::HandleMessage_ApplyPartyPickerChangesMessage: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Gets the module through GetModule on the app at 0x00C327EC and reads the module's object id from its attribute at module+4."
+0x006377e0,left,"CCParty::Remove: left (#2): the creature-side cleanup is the party area slot, portrait, floaty and plot marker of a creature leaving the party, which the host draws from the world each frame (nothing is held per creature to release), and the +0xBDC, +0xB70 and LOD class writes have no reader outside those."
 0x006379b0,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x00637d50,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x006389f0,left,"CCParty::MoveGroupTo: a mover with no follower slot (-1) or one past slot 10 gets no order in group_move, where the exe's SlotLocation still places it; the player selects only party members (at most 4 active), so no mover reaches it."
@@ -7013,6 +7022,7 @@ gog,decision,note
 0x0063a2b0,not-needed,Registration with the engine's object system: the world's ids.
 0x0063a330,not-needed,CCParty::RegisterHandler_SelectPartyMemberIndexMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x0063a3b0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
+0x0063a3c0,left,"CCParty::CCParty: left: on the shipped tables (98 and 164) the forward walk and the backward search agree, and a missing table or a non-monotonic XP column is a modded-data case."
 0x0063b830,not-needed,Registration with the engine's object system: the world's ids.
 0x0063b8b0,left,"CCParty::RemoveFromPartyPool: left: a hero set INVALID while others are active leaves the active list in the exe and not here, because membership is the follower state alone (party.rs set_follower_state, a structural difference); the shipped scripts never set the hero INVALID."
 0x0063b9a0,left,"ScriptBackend::SetFollowerState: state 0 on the hero while others are active leaves the exe a half effect (off the active list, kept in the pool); a call no shipped script makes, the hero being the party's permanent first member, and Paragon refuses it whole."
@@ -8573,6 +8583,8 @@ gog,decision,note
 0x006f1a90,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PlotTip*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f1b10,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ConversationRecord*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f1b90,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006f1cf0,left,"Journal::AddEntry: left (#2): the description, area tag and offer id a saved bare entry keeps belong to the save's QEST reading (paragon-agent-2's); #1 (Updated stays false) is ported."
+0x006f1df0,left,"Journal::AddPlotGroup: left: membership answers are the same (a plot of entry type 14 is a group); the groups' Name, expanded flags and Priority are served to the journal movie from views.rs and are bound to the save's GROU list, which is the save work of paragon-agent-2."
 0x006f1fe0,left,"Journal::RebuildPlotGivers: left: Paragon marks the same givers (the flag SetPlotGiver sets, in the player's area, active); only the list order, a kind other than creature or placeable and the no-controlled-creature area -1 differ, none reached by shipped plot givers."
 0x006f2b50,not-needed,CodexEntry::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006f2b60,not-needed,CodexEntry::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
@@ -8598,6 +8610,7 @@ gog,decision,note
 0x006f39d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006f3bd0,replaced,Journal::DefineSaveStruct: declares the journal's save structs; the template is DAOLib's and the original file's.
 0x006f4150,replaced,Journal::AddCodexEntry: Codex::add_entry (world/codex.rs).
+0x006f42d0,left,"Journal::UpdateCodexEntry: left: the party and the client application's +0x1AC exist whenever a module does in play, so the two extra gates never refuse."
 0x006f4640,replaced,Journal::AddPlotGiver: the plot_giver flag SetPlotGiver sets on the object; the givers list is rebuilt from the flags.
 0x006f4680,replaced,Journal::RemovePlotGiver: the same flag cleared.
 0x006f4b20,not-needed,CodexGroup::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
@@ -9054,9 +9067,13 @@ gog,decision,note
 0x0071a1d0,replaced,IsQuickbarLocked: the party's quickbar lock
 0x0071a1f0,replaced,GetAutoLevelUp: the interface's auto_level_up map
 0x0071a280,not-needed,C++ destructor: Rust drops the value. (CooldownEntry::~CooldownEntry)
+0x0071a450,left,"CCCreatureStats::QueueAbilityAcquiredEvent: left: the removal side is already ported: item_abilities.rs remove_ability announces the event with -1 for the given and the item (Removal::Whole), the call of RemoveAbility 0x0071EF00."
 0x0071a8f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownEntry::CooldownEntry)
 0x0071a940,not-needed,RegisterAttributes: interface attribute registration
+0x0071ab10,left,"CCCreatureStats::RegisterPartyDataAttributes: left: no shipped movie binds Stats.Spells, Talents, Skills or ItemAbilities (DAOLib dev/gui_data_paths.csv), and the three chains are answered by the tree (ui/tree.rs)."
 0x0071b070,replaced,SetClass: property 27 base; has-mana derived from it where asked
+0x0071b3c0,left,"CCCreatureStats::ApplyItemStats: left: materialrules row 0 (the multiplier read for material 0) has Armor 1 and every stat column 0 or 1, which count as 1, and no itemstatdefines row has a negative CreatureProp; a zero modifier changes no property."
+0x0071b600,left,"CCCreatureStats::ApplyPassive: left (#2): the only callers that remove (ReapplyPassivesForCondition 0x0071B970, RemoveAbility) pass the condition the passive was applied with (+0x1B8), so recomputing equals removing what was stored; #1 (the loop ends at the first missing Prop) is ported."
 0x0071c0c0,not-needed,Frees the cooldown entries; Rust drops them.
 0x0071c190,replaced,"ECBase::ECList<?>::GetNext_0xC: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0071c250,replaced,"Find by ability and tag, case-insensitive: the creature's cooldowns map keyed by ability and lowercased tag (combat/functions.rs)."
@@ -9066,6 +9083,7 @@ gog,decision,note
 0x0071c990,not-needed,ReapplyAnimationTrees: the host's animation
 0x0071ca00,replaced,CCCreatureStats::Cooldowns: accessor; cooldowns live on the creature data
 0x0071ca70,replaced,TickCooldowns: remaining times are end times that the properties pass moves on for a creature not ticked
+0x0071ccd0,left,"CCCreatureStats::EnsurePartyData: left: party data exists for the pool's creatures here as it does for the members vanilla makes it for; the instances are seeded as the abilities are added (item_abilities.rs, quickbar.rs)."
 0x0071d2b0,not-needed,PublishQuickslotReasons: quickbar UI
 0x0071d570,replaced,"ECBase::ECDynArray<unsigned int>::`default constructor closure': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0071d630,replaced,"SetCooldown: ported in combat/functions.rs SetCooldown (acts only on an ability the creature has, a time under 0 stored as 0); the remaining time is an end time on the world's clock."
@@ -9992,7 +10010,7 @@ gog,decision,note
 0x0073fc10,replaced,"SmartData::Attribute<Backpack*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0073fc40,replaced,"SmartData::Attribute<PlotItems*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0073fc70,replaced,"Inventory::Save: the creature's Backpack, PlotItems, Money, MaxItems and CraftingRecipeList written by the .das writer (native/save_write.inc) and the JSON capture (save/capture.rs); Paragon keeps one copy of the party's pack."
-0x0073fe00,left,"Inventory::CraftRecipe: left: the tag compare is already exact (crafting.rs backpack_count, as 0x007613A0); whether the plot items of the backpack count is the container's content and the party's backpack lists them apart."
+0x0073fe00,left,"Inventory::CraftRecipe: left (#1): the tag compare is already exact (crafting.rs backpack_count, as Backpack::CountByTag 0x007615F0); #2 is ported: the count and the take walk the whole backpack, plot items too."
 0x00740200,not-needed,"Inventory::~Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x007402e0,not-needed,"Inventory::`scalar deleting destructor': Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 0x00740530,replaced,"Inventory::CreateIterator: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
@@ -10127,6 +10145,7 @@ gog,decision,note
 0x0074bf00,replaced,"ECBase::ECStaticArray<Math::Vector4f>::ECStaticArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0074bf90,replaced,"ECBase::ECStaticArray<Math::Vector4f>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0074bfb0,replaced,CCPlaceable::LoadTemplate: the .utp read by DAOLib and applied by world/area.rs when the placeable is made.
+0x0074c360,left,"CCPlaceable::OnAnimationEvent: left: nothing reads CCPlaceable +0x6B0 (a scan of every x86 reference finds the stores in InitFields, SetPlaceableState and this handler, and the copy), so event 13's clear is unobservable; the door sound is played at the entity rather than the model's bounds centre and attenuated, a pan difference for off-centre models only."
 0x0074cc30,replaced,"CCPlaceable::GetBodyBagPersonalSpace: the creature's PerSpace by the appearance the bag kept, in paragon_core::doors::body_bag_radius (used by world/doors.rs use_spot)."
 0x0074cfa0,replaced,CCPlaceable::FindItemByTag: Backpack::FindByTag over the placeable's inventory; items by tag are found by the script functions' item arms (items/).
 0x0074d3b0,not-needed,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -11523,7 +11542,9 @@ gog,decision,note
 0x0079f3b0,replaced,A held visual is started by the host when the effect's visual is drawn (render/vfx); no callback walks the list.
 0x0079f480,not-needed,The singleton accessor of the effects manager: the manager's rules are methods on Functions (effects/manager.rs).
 0x0079f6c0,replaced,"SEffectsHolder::HasEffectOfType: has_effect_of_type in crates/core/src/effects/holder.rs, used by animate_effect"
+0x0079fa70,left,"EffectsManager::FitDurationToVisual: left: the flag-set path is for an instant effect that is not a type-4 visual; those visuals are played once by the host (instant_visuals) and never held, so there is no held visual to remove from the holder."
 0x0079fd00,replaced,"SEffectsHolder::StartHeldVisualEffect restarts a held effect's visual by id; the host draws held visuals from the effect list (EffectData::visual_row, crates/paragon/src/render/vfx/start.rs)"
+0x007a00a0,left,"EffectsManager::ApplyVisualEffect: left: an innate type-4 visual on a holder with a top death effect, the already-made check on a replay and the LOD refusal concern only visuals the host draws on a dead holder or a far model (band 3, beyond about 29 m of the camera); none is seen."
 0x007a0200,replaced,A visual's stop is the host's (render/vfx/playing.rs); the core marks visual_stopped and drops the effect.
 0x007a0210,replaced,A visual's stop with the effect kept is the host's (render/vfx/playing.rs); the core's Callback::RemoveKeep runs the handlers only.
 0x007a05f0,replaced,A paralysis' remove handler stops its visual: the host's (render/vfx/playing.rs) once the effect leaves the list.
@@ -11813,6 +11834,8 @@ gog,decision,note
 0x007c4950,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c4970,replaced,"Lod::IsModelLevelAtMost2OrNull: A model whose level of detail is above 2 gives LookAt::Update no look-at: Paragon draws one level of detail, the host passes model_level_at_most_2 as true where the model is drawn."
 0x007c4990,replaced,"Lod::IsModelLevelAtMost2: Whether the model's level of detail is at most 2: the host's model_level_at_most_2 of anim_event_vfx_instant (world/objects/functions.rs), true for the one level drawn."
+0x007c4a60,left,"EffectsHolder::ShouldStartEffectVisual: left: an INSTANT effect on a target whose model LOD level is above 2 (band 3, beyond about 29 m of the camera) shows no visual; at that range the impact is not seen."
+0x007c4ae0,left,"IsObjectNearCameraFocus: left (#1, #3): the area layout's +0x550 is the LodManager's origin (LodManager::UpdateOrigin 0x006170CF reads it; the cutscene player's UpdateLodPositions 0x007D3A4C and PlaceDialogueCamera 0x0068D78F write it), which the band code here already takes as the camera's eye, so the floaty range is measured from the same point; the +0x1AC flag stays inferred as the object being active in the controlled creature's area (#169); the creature +0xCFC gate (#2) is ported."
 0x007c4c30,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (TargetIterator::TargetIterator)
 0x007c4c50,not-needed,C++ destructor: Rust drops the value. (TargetIterator::~TargetIterator)
 0x007c4c60,not-needed,"AreaObjectsIterator::AreaObjectsIterator: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -12055,6 +12078,7 @@ gog,decision,note
 0x007e45e0,not-needed,CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
 0x007e4780,not-needed,CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule
+0x007e4da0,left,"CCAreaOfEffectObject::SetAreaEffectId: left: every label of the persistent table (96) is alphanumeric and underscore and under 64 characters, so the sanitising changes no tag."
 0x007e5560,left,"CCAreaOfEffectObject::ExitListedCreatures: left: the EXIT order is id order here and the area's join order in the exe; the same set of scripts runs, and the join order is kept nowhere else."
 0x007e5770,not-needed,CCAreaOfEffectObject destructor: memory and the state buffers
 0x007e58e0,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 112): memory
@@ -12063,6 +12087,7 @@ gog,decision,note
 0x007e5910,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 56): memory
 0x007e5920,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 32): memory
 0x007e5930,not-needed,CCAreaOfEffectObject scalar deleting destructor: memory
+0x007e5e60,left,"CCAreaOfEffectObject::GetCreaturesInside: left: the order is the area's join order in the exe and id order here, as for ExitListedCreatures (0x007E5560); the join order is kept nowhere else."
 0x007e6630,replaced,"SaveSchema::MakeAOE1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x007e6860,not-needed,"Stops the effect attached to a projectile at its arrival; Paragon attaches none (a spell's projectile has none, render/arrows.rs), the ITEM_CRUST effect of an attack's arrow being unread."
 0x007e6880,replaced,Sets the model's orientation; render/arrows.rs orients the arrow's entity.
@@ -12203,6 +12228,7 @@ gog,decision,note
 0x007f5320,not-needed,"SlotItemLocation::~SlotItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
+0x007f6690,left,"Orders::UseAbility: left: ORDER_RECEIVED and the ProcessWithEvent event (the three crafting skills) are ported; the CanUseItem step belongs to an item's order (use_item, not this one), and slot 0x1D0 answers 1 for a creature with no stats, which every creature here has."
 0x007f6860,not-needed,"MapLocationConnection::MapLocationConnection: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f6870,not-needed,"MapLocationConnection::MapLocationConnection: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f6890,not-needed,"MapLocationConnection::MapLocationConnection_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."

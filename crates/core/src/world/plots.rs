@@ -437,7 +437,9 @@ impl Functions<'_> {
     /// the rest, not this one), so the journal screen never shows it; `update_entry` files its entries into PlotList once their
     /// parent is there. The save writes it as field 0x408A (0x006ED770) and a load fills it with AddEntry again (0x006F7290).
     fn add_entry(&mut self, data: &PlotData, text: u32) {
-        let entry = self.entry_of(data, text, false);
+        let mut entry = self.entry_of(data, text, false);
+        // AddEntry sets six attributes and never Updated (+0x170), which stays the constructor's false (0x006F1DC1).
+        entry.updated = false;
         self.world.journal.bare.push(entry);
     }
 
@@ -505,7 +507,9 @@ impl Functions<'_> {
         let mut at = 0;
         while at < self.world.journal.bare.len() {
             if self.world.journal.bare[at].parent.eq_ignore_ascii_case(&resref) {
-                let part = self.world.journal.bare.remove(at);
+                let mut part = self.world.journal.bare.remove(at);
+                // The sweep files it through UpdateEntry again with Updated 1 as the new entry's flag.
+                part.updated = true;
                 self.update_or_file(part);
                 at = 0;
             } else {
@@ -959,6 +963,8 @@ mod tests {
             set(&mut w, "orphan", 0);
             // AddEntry's list (+0x44) is not the journal's PlotList: the screen does not show the part.
             assert!(w.journal.active.is_empty() && w.journal.bare.len() == 1);
+            // AddEntry never writes Updated (+0x170): the part waits with the constructor's false (0x006F1DC1).
+            assert!(!w.journal.bare[0].updated);
             assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
             set(&mut w, "orphan", 1);
             assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());

@@ -182,6 +182,7 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::M
 /// What a conversation's end asks of the party (`paragon_core::party_after_conversation`), the frame it ends.
 fn party_after_talk(
     grid: Option<Res<crate::movement::walk::Grid>>,
+    level: Option<Res<crate::movement::ground::Ground>>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     mut world: ResMut<ScriptWorld>,
     mut talking: Local<bool>,
@@ -190,7 +191,10 @@ fn party_after_talk(
     let ground: paragon_core::Ground = &ground;
     let playing = dialogue.is_playing();
     if *talking && !playing {
-        paragon_core::party_after_conversation(&mut world.0, Some(ground));
+        // `IsStillPerceived` (0x006A8D60) asks the rooms' view and the eye-to-eye ray alone, not the room walk.
+        let view = |w: &paragon_core::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.views(w, a, b));
+        let ray = |w: &paragon_core::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.sees(w, a, b));
+        paragon_core::party_after_conversation(&mut world.0, Some(ground), &view, &ray); // Leave: 0x006911B2
     }
     *talking = playing;
 }

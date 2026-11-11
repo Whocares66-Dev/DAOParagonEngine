@@ -51,7 +51,13 @@ pub(super) fn plain_goal(
 ) -> Vec3 {
     let away = creature - place.truncate();
     let length = away.length();
-    let direction = away.normalize_or_zero();
+    // `Vector3::Normalized` (0x00451A30, from 0x007A31FE) answers (1, 0, 0) for a vector under 1e-6 squared: a creature on the
+    // place is put off along +x.
+    let direction = if away.length_squared() < 1e-6 {
+        Vec2::X
+    } else {
+        away.normalize()
+    };
     let raw = place.truncate() + direction * least;
     let radius = (most - least).max(0.5);
     let ask = |toward: Option<Vec2>| {

@@ -26,7 +26,7 @@
 //!
 //! INFERRED (#169): the hover (+0x42D, `SetHighlighted`) taken as the glow's object under the cursor (+0x42F, glow.rs); the
 //! object's "in the world" byte (+0x1AC) as its being active in the controlled creature's area, its going out as its floaties'
-//! removal (`~CCObject` 0x0069A1C3); creature +0xCFC and +0xB80, slot 0x190's +0x7F0 and placeable +0x638 as passing; a
+//! removal (`~CCObject` 0x0069A1C3); creature +0xB80, slot 0x190's +0x7F0 and placeable +0x638 as passing; a
 //! placeable's height (+0x6C8, 0x00750F80, not read where it is set) as 1 m; the area's floaty point (layout +0x550) as
 //! the camera's eye; `IsInCombat` (`[[+0xC60]] == 1`) as the creature's `combat_state` 1; the arrow's start (the camera's
 //! slots 0x34 and 0x30 summed) as a metre ahead of the eye. Not
@@ -1067,7 +1067,9 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
             } => {
                 let Some(o) = f.w.get(object) else { continue };
                 let eye = f.eye();
-                let near = Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE;
+                // `IsObjectNearCameraFocus` (0x007C4AE0) refuses a creature whose byte +0xCFC is 0 (0x007C4B14) before the range.
+                let near = (o.kind != ObjectType::Creature || f.w.slice.is_flagged(object))
+                    && Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE;
                 if !f.in_world(o) || !near {
                     continue;
                 }
@@ -1154,7 +1156,9 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
             let stats = match o.kind {
                 ObjectType::Creature => {
                     let party = f.members.contains(&id);
-                    let near = Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE;
+                    // The range test refuses a creature whose byte +0xCFC is 0 (`IsObjectNearCameraFocus` 0x007C4B14).
+                    let near = w.slice.is_flagged(id)
+                        && Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE;
                     (lit || target == Some(id))
                         && o.is_active()
                         && !w.creature_dead(id)

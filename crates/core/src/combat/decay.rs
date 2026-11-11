@@ -523,6 +523,20 @@ mod tests {
         assert!(!dying.state.contains_key("corpse_appearance"));
     }
 
+    /// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and state at once, 0 for a flag and 1 without.
+    #[test]
+    fn set_is_body_bag_hides_the_bag_and_clearing_it_shows_it_again() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let area = w.get(c).unwrap().area;
+        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [1.0, 0.0, 0.0]);
+        w.get_mut(bag).unwrap().active = true;
+        crate::set_is_body_bag(&mut w, bag, 1);
+        assert!(!crate::party::drawn(&w, bag));
+        crate::set_is_body_bag(&mut w, bag, 0);
+        assert!(crate::party::drawn(&w, bag));
+    }
+
     /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
     /// conversation does not stop, and the creature's update for a hidden one, which it does (0x006BE771, the visible byte;
     /// 0x006BE51C, the participant's return).

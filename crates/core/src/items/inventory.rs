@@ -324,7 +324,8 @@ impl Functions<'_> {
         };
         for item in items {
             if let Some(o) = self.world.get_mut(item) {
-                if !tag.is_empty() {
+                // `CCObject::SetTag` (0x00757F65) keeps "player" for the hero alone: an item keeps the tag it had.
+                if !tag.is_empty() && tag != "player" {
                     o.tag = tag.to_owned();
                 }
                 if let Some(i) = &mut o.item {

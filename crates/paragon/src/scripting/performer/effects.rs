@@ -332,10 +332,6 @@ pub(in crate::scripting) fn effect_poses(
                     animation,
                 ) {
                     let repeat = looping(animation);
-                    let play = transitions.play(&mut player, node, start_blend(kind));
-                    if repeat {
-                        play.repeat();
-                    }
                     // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290, its
                     // effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): turned to its partner
                     // (0x00695750 -> MovementController::SetDesiredFacing 0x00A638B0), and its place is the root-motion
@@ -353,6 +349,18 @@ pub(in crate::scripting) fn effect_poses(
                             .and_then(|o| o.effects.iter().find(|e| e.kind == kind && !e.invalid))
                             .and_then(|e| paragon_core::sync::placement(&world.0, &data, object.0, e))
                     };
+                    // A placed clip (`PlayClipTimed` 0x007A4D50, at 0x007A4D83) is played at blend 3.0 when its placement's share is
+                    // 0.01 or more and at -1.0, no fade in, below it (a grab's 0.001): the share decides, not the effect's kind.
+                    let blend = match placed {
+                        // `PlayClipTimed` (0x007A4D50) compares the share with 0.01 (at 0x007A4D83).
+                        Some(p) if p.percentage >= 0.01 => TRANSITION_BLEND,
+                        Some(_) => Duration::ZERO,
+                        None => start_blend(kind),
+                    };
+                    let play = transitions.play(&mut player, node, blend);
+                    if repeat {
+                        play.repeat();
+                    }
                     if let Some(facing) = placed.and_then(|p| p.facing) {
                         walker.facing = facing.to_radians();
                         at.rotation = Quat::from_rotation_z(walker.facing);

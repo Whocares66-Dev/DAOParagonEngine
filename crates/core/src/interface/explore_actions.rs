@@ -269,6 +269,31 @@ pub fn order_received(f: &mut Functions<'_>, creature: u32, object: u32) {
     f.run_event_script(creature, received);
 }
 
+/// The head of `Orders::UseAbility` (0x007F6690) once the creature is alive: `Orders::OrderReceived` with the target (0x007F66F8),
+/// then, for an ability whose abi_base `ProcessWithEvent` (0x57119DC9) is not 0 (trap-making, herbalism and poison-making, all 101,
+/// EVENT_TYPE_USE_ABILITY_IMMEDIATE), that event delivered at once to the creature, int 0 the ability and object 0 the item
+/// (none here: an item's use is another order), `AIMaster::DeliverNow` (0x007F6772). True where it was, and no command is queued.
+pub fn ability_order_head(f: &mut Functions<'_>, ability: i32, creature: u32, target: u32) -> bool {
+    order_received(f, creature, target);
+    let process = f
+        .data
+        .and_then(|d| d.m2da_int(ABILITIES_TABLE, "ProcessWithEvent", ability, ""))
+        .unwrap_or(0);
+    if process == 0 {
+        return false;
+    }
+    let mut event = EventData::new(process);
+    event.creator = creature;
+    event.target = creature;
+    event.ints = vec![ability];
+    event.objects = vec![crate::vm::value::OBJECT_INVALID];
+    f.run_event_script(creature, event);
+    true
+}
+
+/// abi_base, by its number among the m2da tables.
+const ABILITIES_TABLE: i32 = 1;
+
 /// EVENT_TYPE_ORDER_RECEIVED (`Orders::OrderReceived` 0x007F6370 makes the event 0x5A).
 pub(crate) const ORDER_RECEIVED: i32 = 90;
 

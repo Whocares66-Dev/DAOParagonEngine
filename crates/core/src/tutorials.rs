@@ -26,6 +26,7 @@
 
 use crate::interface::GameMode;
 use crate::vm::functions::Functions;
+use crate::world::World;
 
 impl Functions<'_> {
     /// `TutorialControl::SendEvent(kind, event)` (0x00693290) on the module's control. Past its gates
@@ -143,6 +144,33 @@ impl Default for TutorialControl {
             unpause: false,
         }
     }
+}
+
+/// `TutorialControl::SendEvent(kind, 0)` (0x00693290) where the caller has no script machine to run `genev_tutorial` in at
+/// once (`CCParty::SetSelection`, 0x00636B73-0x00636B8C): past the same gates ([`TutorialControl::send_event`]) and with a
+/// controlled creature to be its object, the event (the mode its int 0) is queued on that creature for `genev_tutorial` at
+/// the world's time, so the script runs at the next drain, not before the call returns: the training step only waits for it.
+pub fn queue_training_event(world: &mut World, kind: i32) {
+    let Some(mode) = world
+        .interface
+        .tutorials
+        .send_event(world.interface.training_mode, kind, None)
+    else {
+        return;
+    };
+    let controlled = crate::party::controlled(world);
+    if world.get(controlled).is_none() {
+        return;
+    }
+    let mut event = crate::vm::events::EventData::new(kind);
+    event.target = controlled;
+    event.ints = vec![mode];
+    let at = world.now;
+    world.queue(crate::vm::events::Queued {
+        at,
+        event,
+        script: Some(TUTORIAL_EVENT_SCRIPT.to_string()),
+    });
 }
 
 impl TutorialControl {

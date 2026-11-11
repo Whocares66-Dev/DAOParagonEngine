@@ -94,8 +94,6 @@ const MARGIN: f32 = 2.0;
 const NEAR: f32 = 1.0;
 /// A movement direction shorter than this is none: the facing turns the formation (0x00B1CE68).
 const UNIT: f32 = 0.99;
-/// How far a member stays reachable after a conversation (0x006A8D60's kept range, 2D).
-const KEPT: f32 = crate::combat::perception::KEEP_RANGE;
 /// The party's follow state: its 0.5 s accumulator (party +0x224), the time since the sides last
 /// swapped (+0x228) and whether they are swapped (the byte +0x450 being 0); and the last move
 /// order's time and point (the steering's, 0x00764020).
@@ -703,29 +701,35 @@ pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
     }
 }
 
-/// A conversation's end (0x006326C0, from GameModeDialog's leave): unless the party holds, each
-/// active member but the controlled creature out of its reach (another area, past 60 m) is set on
-/// its walking slot at once.
-pub fn party_after_conversation(world: &mut World, ground: Option<Ground>) {
+/// A conversation's end (`CCParty::CatchUpMembers` 0x006326C0, from GameModeDialog's leave): unless the party holds, every
+/// member of the active list but the controlled creature (no slot limit, 0x006326E7) that the controlled creature is no
+/// longer perceived by, by the member's own perception range and the ray between their eyes (`IsStillPerceived` with its
+/// third argument 0, 0x0063279B; `view` and `ray` are as [`crate::combat::perception::still_perceived_in_own_range`]'s),
+/// is set on its walking slot at once (GetFollowerWouldBeLocation, then `SetPosition` with no area, 0x006327DA).
+pub fn party_after_conversation(
+    world: &mut World,
+    ground: Option<Ground>,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    ray: &dyn Fn(&World, u32, u32) -> bool,
+) {
     if world.party_state.hold {
         return;
     }
     let leader = controlled(world);
-    let Some(l) = world.get(leader) else { return };
-    let (area, there) = (l.area, l.position);
     for member in members_in_order(world) {
-        let Some(o) = world.get(member) else { continue };
-        if member == leader || (o.area == area && distance_2d(o.position, there) <= KEPT) {
+        if member == leader
+            || world.get(member).is_none()
+            || crate::combat::perception::still_perceived_in_own_range(world, member, leader, view, ray)
+        {
             continue;
         }
-        let Some(slot) = slot_of(world, member, leader).filter(|s| *s < SLOTS) else {
-            continue;
+        // The slot past the table is the leader's own place here (GetSafeLocation within 4 m in the exe: 0x00632640's note).
+        let spot = match usize::try_from(slot_raw(world, member, leader)) {
+            Ok(slot) if slot < SLOTS => would_be(world, leader, slot, false, ground),
+            _ => world.get(leader).map(|l| l.position),
         };
-        let Some(spot) = would_be(world, leader, slot, false, ground) else {
-            continue;
-        };
+        let Some(spot) = spot else { continue };
         if let Some(o) = world.get_mut(member) {
-            o.area = area;
             o.position = spot;
         }
         world.place(member);
@@ -1137,7 +1141,7 @@ mod tests {
         let delay = |w: &World, o: u32| w.get(o).unwrap().commands.front().unwrap().ints[MOVE_DELAY];
         assert_eq!((delay(&w, f[0]), delay(&w, f[1])), (300, 600));
         // The conversation's end puts those past 60 m on their slots.
-        party_after_conversation(&mut w, None);
+        party_after_conversation(&mut w, None, &|_, _, _| true, &|_, _, _| true);
         assert!(near(w.get(f[0]).unwrap().position, [-1.5, -1.0, 0.0]));
         assert!(w.placed.contains(&f[0]));
     }

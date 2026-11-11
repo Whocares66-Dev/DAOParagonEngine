@@ -2551,3 +2551,16 @@ fn a_release_replays_the_top_effects_loop_or_the_pause_when_asked() {
     });
     assert_eq!(f.replay_effect_animation(c, false), Some(3), "Die on to Dead, the loop");
 }
+
+/// `EffectsManager::RemoveEffect` (0x007A0928): an effect with its flag 3 set (a death's, once DEATH was raised) takes its holder
+/// off the explore camera's follow list as it is removed.
+#[test]
+fn a_removed_effect_with_its_flag_3_takes_its_holder_off_the_camera_follow() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+    world.get_mut(keeper).unwrap().effects[0].marks = vec![0, 0, 0, 1];
+    world.interface.camera_followed.push(keeper);
+    Functions::new(&mut world).remove_effects_where(keeper, |_| true);
+    assert!(world.interface.camera_followed.is_empty());
+}

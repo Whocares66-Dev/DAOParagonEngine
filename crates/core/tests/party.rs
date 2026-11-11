@@ -433,3 +433,80 @@ fn clear_party_picker_0x00767230_clicks_for_each_slot_left_alone() {
     assert_eq!(paragon_core::screens::picker_clear(&w, &mut chosen, 1), 4);
     assert_eq!(paragon_core::screens::PICKER_CLICK, 0x40);
 }
+
+/// `CCParty::CatchUpMembers` 0x006326C0 (the call at 0x0063279B, `IsStillPerceived` 0x006A8D60 with its third argument 0): a
+/// member is set on its walking slot when the controlled creature is out of the member's OWN perception range (30 m for a
+/// creature with none), not only past the fixed 60 m, or when the ray between their eyes is blocked; one in its range with a
+/// clear ray stays where it is, and only its position is set (0x006327DA), the area untouched.
+#[test]
+fn catch_up_members_0x006326c0_asks_the_members_own_range_and_the_ray() {
+    let clear = |_: &paragon_core::World, _: u32, _: u32| true;
+    let (mut w, members) = party_of(2, [0.0, -20.0, 0.0]);
+    w.get_mut(members[1]).unwrap().position = [0.0, -40.0, 0.0];
+    let area = w.get(members[1]).unwrap().area;
+    paragon_core::party_after_conversation(&mut w, None, &clear, &clear);
+    assert_eq!(
+        w.get(members[0]).unwrap().position,
+        [0.0, -20.0, 0.0],
+        "in its range, in sight"
+    );
+    let moved = w.get(members[1]).unwrap().position;
+    assert!(
+        (moved[1] - -40.0).abs() > 1.0,
+        "40 m is past a 30 m range, though not past 60 m: {moved:?}"
+    );
+    assert_eq!(w.get(members[1]).unwrap().area, area);
+    // The same member within its range but with no ray to the controlled creature.
+    let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+    let blocked = |_: &paragon_core::World, _: u32, _: u32| false;
+    paragon_core::party_after_conversation(&mut w, None, &clear, &blocked);
+    assert_ne!(w.get(members[0]).unwrap().position, [0.0, -20.0, 0.0]);
+}
+
+/// `CCParty::Add` 0x00637560 (0x006375E9): a creature whose CharType is 1 joins at the head of the active list, whenever it joins;
+/// one with none set (0xFF) at the end.
+#[test]
+fn add_0x00637560_puts_a_character_type_1_at_the_head() {
+    let (mut w, area) = world();
+    let a = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let b = creature(&mut w, area, 0, [2.0, 0.0, 0.0]);
+    let pc = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+    w.get_mut(pc).unwrap().state.insert(paragon_core::CHAR_TYPE, 1);
+    for o in [a, b, pc] {
+        paragon_core::set_follower_state(&mut w, o, 1);
+    }
+    let order = paragon_core::party_members(&w);
+    let at = |o: u32| order.iter().position(|&m| m == o).unwrap();
+    assert!(at(pc) < at(a) && at(a) < at(b), "{order:?}");
+}
+
+/// `CCParty::SetSelection` 0x00636B73: taking a creature other than the leader tells the training mode
+/// (`TutorialControl::SendEvent(0x424, 0)`), which, waiting for it, gets the event on the controlled creature for `genev_tutorial`.
+#[test]
+fn set_selection_0x006368f0_sends_the_training_mode_its_select_another_event() {
+    let (mut w, area) = world();
+    let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    paragon_core::set_follower_state(&mut w, other, 1);
+    w.interface.training_mode = 2;
+    w.interface.tutorials.waiting = Some(paragon_core::tutorials::Waiting {
+        step: 1,
+        kind: 0x424,
+        event: None,
+    });
+    let hero = w.hero();
+    paragon_core::set_selection(&mut w, hero);
+    assert_eq!(
+        common::events(&mut w).iter().filter(|e| e.1 == 0x424).count(),
+        0,
+        "the leader is not another character"
+    );
+    paragon_core::set_selection(&mut w, other);
+    let sent = common::events(&mut w);
+    assert_eq!(
+        sent.iter()
+            .filter(|e| e.1 == 0x424)
+            .map(|e| (e.0, e.3.clone()))
+            .collect::<Vec<_>>(),
+        [(other, vec![2])]
+    );
+}

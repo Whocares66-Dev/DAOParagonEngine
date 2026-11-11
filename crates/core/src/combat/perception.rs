@@ -162,6 +162,47 @@ pub(crate) fn creatures_near(world: &World, area: u32, centre: [f32; 3], radius:
     met
 }
 
+/// A creature's own perception range: the stats' +0x68 where it has one, else the hero's 35 m or the default.
+fn own_range(world: &World, id: u32) -> f32 {
+    match world.get(id).map_or(0.0, |o| o.creature.perception_range) {
+        r if r > 0.0 => r,
+        _ if id == world.hero() => HERO_RANGE,
+        _ => DEFAULT_RANGE,
+    }
+}
+
+/// `CCCreature::IsStillPerceived` (0x006A8D60) with its third argument 0, as `CCParty::CatchUpMembers` (0x006326C0, call
+/// at 0x0063279B) asks it of a member and the controlled creature: the perceiver (the member) is in the area of `other`
+/// (0x006A8D9C-0x006A8DAE), the perceiver's room sees the other's (`view`, `CRoom::SeesRoom` 0x00A285D0, 0x006A8DC4), the
+/// perceiver is alive (slot 0x1D0, 0x006A8DEB), the other active and alive (0x006A8DFF), the ground distance is under the
+/// perceiver's OWN range, not the 60 m (0x006A8E5C-0x006A8E65), the other is not stealthed and hostile to it (0x006A8E79),
+/// and the ray between their eyes, 1.8 m up, is clear (`ray`, `CCArea::LineOfSight` 0x006A8EB8-0x006A8EC8; no room walk).
+pub fn still_perceived_in_own_range(
+    world: &World,
+    perceiver: u32,
+    other: u32,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    ray: &dyn Fn(&World, u32, u32) -> bool,
+) -> bool {
+    let (Some(p), Some(x)) = (world.get(perceiver), world.get(other)) else {
+        return false;
+    };
+    if world.get(p.area).is_none()
+        || p.area != x.area
+        || !view(world, perceiver, perceiver)
+        || !view(world, perceiver, other)
+        || world.creature_dead(perceiver)
+        || !x.active
+        || world.creature_dead(other)
+    {
+        return false;
+    }
+    let range = own_range(world, perceiver);
+    ground_distance_squared(p.position, x.position) < range * range
+        && !(stealthed(world, other) && hostile_to(world, perceiver, other))
+        && ray(world, perceiver, other)
+}
+
 fn stealthed(world: &World, id: u32) -> bool {
     world
         .get(id)
@@ -668,11 +709,7 @@ fn update(
         return;
     }
     let (area, at) = (me.area, me.position);
-    let range = match me.creature.perception_range {
-        r if r > 0.0 => r,
-        _ if perceiver == world.hero() => HERO_RANGE,
-        _ => DEFAULT_RANGE,
-    };
+    let range = own_range(world, perceiver);
     let perceived = me.creature.perceived.clone();
     // The party's leader perceives out to the Survival range (+0x1E8 is the leader, not the controlled creature).
     let leader = perceiver == crate::party::leader(world) && party.range > 0.0;

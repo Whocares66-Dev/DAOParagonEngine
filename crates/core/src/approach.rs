@@ -112,10 +112,11 @@ pub fn clamp_range(most: f32, least: f32) -> (f32, f32) {
     (if most < least { least } else { most }, least)
 }
 
-/// ApproachTargetValid (0x007A59C0) answering false for an existing target: dead and not allowed (flag 13), or the creature
-/// itself with no away distance (float 4). The exe tests it on every update of the approach.
-pub fn target_gone(dead: bool, allow_dead: bool, itself: bool, away: f32) -> bool {
-    (dead && !allow_dead) || (itself && away == 0.0)
+/// ApproachTargetValid (0x007A59C0) answering false for an existing target: dead and not allowed (flag 13), or in another area
+/// than the walker's (+0x254 differing, 0x007A59F2), or the creature itself with no away distance (float 4). The exe tests it on
+/// every update of the approach.
+pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool, away: f32) -> bool {
+    (dead && !allow_dead) || other_area || (itself && away == 0.0)
 }
 
 /// Slot 33's arrival of a use (0x0074D0A0, the later runs of ApproachMelee 0x007AA893): within 1.0 of the placeable's centre,
@@ -401,10 +402,11 @@ mod tests {
 
     #[test]
     fn an_approach_target_is_valid_unless_dead_or_oneself() {
-        assert!(target_gone(true, false, false, 0.0));
-        assert!(!target_gone(true, true, false, 0.0));
-        assert!(target_gone(false, false, true, 0.0));
-        assert!(!target_gone(false, false, true, 3.0));
+        assert!(target_gone(true, false, false, false, 0.0));
+        assert!(!target_gone(true, true, false, false, 0.0));
+        assert!(target_gone(false, false, false, true, 0.0));
+        assert!(!target_gone(false, false, false, true, 1.0));
+        assert!(target_gone(false, false, true, false, 1.0));
     }
 
     #[test]

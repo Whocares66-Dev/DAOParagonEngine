@@ -439,7 +439,7 @@ fn quickbar_keys(
 }
 
 /// The player's order for `caster` to use an ability (`Orders::UseAbility` 0x007F6690, from `GameModeExplore::UseAbility`
-/// 0x00711680; its branches for a mode switched on and for `ProcessWithEvent` are not here, as before): USE_ABILITY with int 0 the ability, object 0 the target (`OBJECT_INVALID` for a point) and vector 0 the
+/// 0x00711680; ORDER_RECEIVED and the `ProcessWithEvent` event are `paragon_core::ability_order_head`; its branch for a mode switched on is not here, as before): USE_ABILITY with int 0 the ability, object 0 the target (`OBJECT_INVALID` for a point) and vector 0 the
 /// point, queued as the player's (`QueuePlayerCommand` 0x0073D060, FLAG_PLAYER) after commands.gda's add behaviour (hard
 /// behind anything else, soft behind another ability).
 #[allow(clippy::too_many_arguments)]
@@ -456,6 +456,12 @@ pub fn order_ability(
     // Nothing for a caster gone or dead (its slot 0x1D0 answering 1; INFERRED that 1 is death, as glow.rs takes it).
     if world.0.get(caster).is_none() || world.0.creature_dead(caster) {
         info!("ability {ability}: nobody to use it");
+        return;
+    }
+    // `Orders::OrderReceived` (0x007F66F8) and the `ProcessWithEvent` event of the three crafting skills (0x007F6772), no command.
+    if crate::scripting::with_functions(world, install, cache, talks, |f| {
+        paragon_core::ability_order_head(f, ability, caster, target)
+    }) {
         return;
     }
     info!(

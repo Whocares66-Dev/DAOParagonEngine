@@ -7,8 +7,11 @@
 //! The walk (0x0062DCD0): a node with a record whose GUIType is not 12 (a hidden class ability) is listed; a child is walked
 //! when its `ShowInCharGen` has a bit of the mode (1 chargen, 2 level-up, 4 spellbook), a GUIType 12 child only if the
 //! creature has it, a GUIType whose `Flags` bit 0 is set only for a humanoid combat model, one whose `Ability` is not 0 only
-//! for a creature that has that ability, and one that is an `Orphanage` only if the creature has the ability itself. Column
-//! is the chain's running index, Row the depth not counting the hidden parents. Siblings go in table order (inferred).
+//! for a creature that has that ability, and one that is an `Orphanage` only if the creature has the ability itself. Row
+//! (AbilityGUIInfo +0x68, the attribute the AbilityGUIInfo constructor registers as "Row", set at 0x0062DD74) is the
+//! chain's running index, Column (+0x78, "Column", set at 0x0062DD84) the depth not counting the hidden parents. (DAOLib's
+//! CHARGEN.md has them the other way, from the names Data.cpp gave.) Siblings go in the order of the list Build
+//! fills, the table's, which AddNodeRecursive (0x0062DB40) walks front to back.
 
 use crate::vm::functions::Functions;
 
@@ -27,8 +30,10 @@ pub struct ChainEntry {
     pub prereq: i32,
     /// 1 has it, 2 can learn it now, 3 not yet.
     pub state: i32,
-    pub column: i32,
+    /// AbilityGUIInfo "Row" +0x68: the chain's running index.
     pub row: i32,
+    /// AbilityGUIInfo "Column" +0x78: the depth, not counting the hidden parents.
+    pub column: i32,
 }
 
 struct Row {
@@ -66,7 +71,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         .is_some_and(|t| t.contains("combat_humanoid"));
     let gui = |g: i32, c: &str| d.m2da_int(GUI_TYPES, c, g, "").unwrap_or(0);
     let mut out: Vec<ChainEntry> = Vec::new();
-    let mut column = 0;
+    let mut counter = 0;
     let mut closed = false;
     // The walk: roots are the rows with no prerequisite.
     struct Walk<'a> {
@@ -76,16 +81,17 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
     fn visit(
         w: &Walk<'_>,
         node: Option<&Row>,
-        row: i32,
+        depth: i32,
         out: &mut Vec<(usize, i32, i32)>,
-        column: &mut i32,
+        counter: &mut i32,
         closed: &mut bool,
         allowed: &dyn Fn(&Row) -> bool,
     ) {
         let emitted = node.is_some_and(|n| n.gui_type != 12);
         if let Some(n) = node.filter(|n| n.gui_type != 12) {
             let at = w.rows.iter().position(|r| r.id == n.id).unwrap_or(0);
-            out.push((at, *column, row));
+            // Row, the counter (0x0062DD74), and Column, the depth (0x0062DD84).
+            out.push((at, *counter, depth));
         }
         *closed = false;
         let parent = node.map_or(0, |n| n.id);
@@ -94,10 +100,18 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
                 continue;
             }
             if *closed {
-                *column += 1;
+                *counter += 1;
                 *closed = false;
             }
-            visit(w, Some(child), row + i32::from(emitted), out, column, closed, allowed);
+            visit(
+                w,
+                Some(child),
+                depth + i32::from(emitted),
+                out,
+                counter,
+                closed,
+                allowed,
+            );
             *closed = true;
         }
     }
@@ -123,11 +137,11 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         None,
         0,
         &mut walked,
-        &mut column,
+        &mut counter,
         &mut closed,
         &allowed,
     );
-    for (at, column, row) in walked {
+    for (at, row, column) in walked {
         let r = &rows[at];
         let use_type = int("UseType", r.id);
         let icon = d.m2da_string(ABI_BASE, "Icon", r.id, "").unwrap_or_default();

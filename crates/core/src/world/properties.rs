@@ -513,13 +513,24 @@ impl Functions<'_> {
         if conditional != 0 && !(matches!(condition, 1 | 2 | 4 | 8 | 16) && conditional & condition != 0) {
             return Vec::new();
         }
-        (1..=3)
-            .filter_map(|n| {
-                let p = data.m2da_int(TABLE_PASSIVES, &format!("Prop{n}"), passive, "")?;
-                let v = data.m2da_float(TABLE_PASSIVES, &format!("Modifier{n}"), passive, "")?;
-                (p != 0 && v != 0.0).then_some((p, v))
-            })
-            .collect()
+        let mut given = Vec::new();
+        // The three Prop/Modifier pairs of `ApplyPassive` (0x0071B600, the bound at 0x0071B8F0): the loop leaves at the first Prop that is 0 or whose Modifier cannot be read (0x0071B7DA,
+        // 0x0071B7F8), so passive 30 (Prop1 11, Prop2 0, Prop3 45) gives its first property alone. A modifier of 0 changes nothing.
+        for n in 1..=3 {
+            let Some(p) = data
+                .m2da_int(TABLE_PASSIVES, &format!("Prop{n}"), passive, "")
+                .filter(|p| *p != 0)
+            else {
+                break;
+            };
+            let Some(v) = data.m2da_float(TABLE_PASSIVES, &format!("Modifier{n}"), passive, "") else {
+                break;
+            };
+            if v != 0.0 {
+                given.push((p, v));
+            }
+        }
+        given
     }
 
     /// An ability's passive put on a creature's property modifiers for its weapon condition and

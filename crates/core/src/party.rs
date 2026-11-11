@@ -240,13 +240,37 @@ fn note_pooled(world: &mut World, o: u32) {
     }
 }
 
-/// The active list's order kept as a creature's state changes: appended where it joins the active party, taken out where
-/// it leaves it (0x00637560 adds, 0x006377E0 removes).
-fn note_joined(world: &mut World, o: u32) {
-    let joined = &mut world.party_state.joined;
-    joined.retain(|j| *j != o);
+/// The active list's order kept as a creature's state changes: where it joins the active party it goes in by `CCParty::Add`'s
+/// rule ([`join_at`]), taken out where it leaves it (`CCParty::Remove`). `ranked` is false for a load,
+/// which gives the list in the order the save lists it.
+fn note_joined(world: &mut World, o: u32, ranked: bool) {
+    world.party_state.joined.retain(|j| *j != o);
     if in_party(world, o) {
-        world.party_state.joined.push(o);
+        let at = if ranked {
+            join_at(world, o) // `SetFollowerState` calls Add at 0x0063B9E1
+        } else {
+            world.party_state.joined.len()
+        };
+        world.party_state.joined.insert(at, o);
+    }
+}
+
+/// Where `CCParty::Add` (0x006375E9) puts a creature in the active list: at the head for a creature whose CharType (+0x7D4,
+/// 0xFF where none is set) is 1 or that is the leader, at the end for CharType 0, else before the first member whose CharType
+/// is higher, at the end where none is.
+fn join_at(world: &World, o: u32) -> usize {
+    let rank = |id: u32| {
+        world
+            .get(id)
+            .and_then(|c| c.state.get(crate::world::CHAR_TYPE))
+            .map_or(0xFF, |r| *r & 0xFF)
+    };
+    let joined = &world.party_state.joined;
+    match rank(o) {
+        1 => 0,
+        _ if o == leader(world) => 0,
+        0 => joined.len(),
+        r => joined.iter().position(|&m| rank(m) > r).unwrap_or(joined.len()),
     }
 }
 
@@ -771,6 +795,15 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
     world.track_visible(o);
 }
 
+/// `CCObject::SetVisibilityImmediate` (0x00695C20): the state to the target at once, no fade (the alpha whole or none, as
+/// [`set_visible`] has it in a mode that does not fade).
+pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
+    let Some(c) = world.get_mut(o) else { return };
+    c.scene.alpha = if shown { 1.0 } else { 0.0 };
+    c.scene.settled = !shown;
+    world.track_visible(o);
+}
+
 /// What `CCObject::SetActive` (0x00698CD0) does with the scene, after the flag and the journal's rebuilds: a deactivation is
 /// `SetVisible(0)`, so the object fades out as the pass's hides do; an activation is `SetVisible(1)` only for an object
 /// that is not scene-controlled, or is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): any other
@@ -915,6 +948,11 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
     // Any creature (step 4: id not -1 and a creature), in the party or not.
     world.party_state.selection = if is_creature(world, o) { vec![o] } else { Vec::new() };
     let new = controlled(world);
+    // The training session's step for taking another character (`TutorialControl::SendEvent(0x424, 0)`, 0x00636B73), when
+    // the id is not -1 and not the leader (0x00636B4C-0x00636B6A).
+    if o != crate::vm::value::OBJECT_INVALID && o != leader(world) {
+        crate::tutorials::queue_training_event(world, SELECTED_ANOTHER);
+    }
     if new != old {
         update_ai_level(world, old);
         update_ai_level(world, new);
@@ -924,6 +962,9 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
     // 1 only where the id's creature was found (0x00636A9F): -1 or a non-creature clears the selection and answers 0.
     is_creature(world, o)
 }
+
+/// `EVENT_TYPE_TRAINING_SELECT_CHARACTER`'s number (1060): what a selection other than the leader's sends the training mode.
+const SELECTED_ANOTHER: i32 = 0x424;
 
 /// Whether a creature may be selected (Party::Select's test, and the cycling's): controllable
 /// (+0x7F9) and alive. Who is offered (the party's members) is the callers'.
@@ -1096,7 +1137,7 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     renew_follower_entry(world, o);
     note_pooled(world, o);
     // In the order the save lists its pool (inferred: the saved order of the list at +0x244 is taken for the joins').
-    note_joined(world, o);
+    note_joined(world, o, false);
 }
 
 /// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0; Party.md): the raw
@@ -1377,7 +1418,7 @@ impl Functions<'_> {
         }
         note_pooled(self.world, o);
         if was_member != in_party(self.world, o) {
-            note_joined(self.world, o);
+            note_joined(self.world, o, true);
             // `CCParty::Add` (0x00637560) asks the band pass at once (0x00637786).
             if !was_member {
                 self.world.band_pass_due = true;
@@ -1849,8 +1890,8 @@ mod tests {
         call(&mut w, hero, 706, &[O(hero), I(0)]);
         assert_eq!(pool(&w), [hero, f]);
         call(&mut w, hero, 706, &[O(hero), I(ACTIVE)]);
-        // It joins again at the end of the active list (0x00637560 appends).
-        assert_eq!(members(&w), [f, hero]);
+        // It joins again at the head of the active list: its CharType is 1 (0x006375E9).
+        assert_eq!(members(&w), [hero, f]);
     }
 
     /// The active party is never emptied by a script: `CCParty::Remove` (0x006377E0) refuses its sole member, and

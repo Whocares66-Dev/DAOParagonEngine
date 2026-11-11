@@ -337,6 +337,17 @@ impl Functions<'_> {
         }
         self.world.effect_poses.push((holder, id, false));
         self.upkeep_sum(holder, e.kind, None);
+        // `EffectsManager::RemoveEffect` (0x007A08E0): an effect with its flag 3 set (a death's, once DEATH was raised) takes its
+        // holder off the explore camera's follow list (0x007A0928, `SetObjectFollowed(id, false)`).
+        if e.marks.get(super::death::DEATH_RAISED_MARK) == Some(&1) {
+            self.world.interface.camera_followed.retain(|&c| c != holder);
+        }
+        // A SIMULATE_DEATH effect removed with no top death effect and no other simulated death left calls the holder's slot 0x7C
+        // (0x007A09B0, the holder's OnRevive): its part the script world holds is the AI level (the look-at, obstacle and physics
+        // controller are the host's, from state), as the revive of a health change has it (combat.rs `revive`).
+        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(holder).is_some_and(|o| !holds_death_state(o, self.data)) {
+            crate::party::update_ai_level(self.world, holder);
+        }
         // The death effect's remove handler (0x007A1410, table entry 7) walks the three matchers (duration type 5, type 4,
         // not invalid) with the apply 0x007A0E30 as callback: each innate visual effect applied again, its start
         // (0x007A00A0, since +0x74 is -1) making a new visual. The removal 0x007A0A90 marked the death effect invalid

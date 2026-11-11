@@ -512,6 +512,7 @@ pub(crate) fn carry_out(
                 || move_update::target_gone(
                     world.0.is_dead(follow.target),
                     follow.allow_dead,
+                    world.0.get(follow.target).map(|t| t.area) != world.0.get(object.0).map(|o| o.area),
                     follow.target == object.0,
                     0.0,
                 );
@@ -1600,6 +1601,7 @@ pub(crate) fn carry_out(
                 && (move_update::target_gone(
                     world.0.is_dead(target.id),
                     command.flag(13),
+                    world.0.get(target.id).map(|t| t.area) != world.0.get(object.0).map(|o| o.area),
                     command.objects[0] == object.0,
                     away,
                 ))

@@ -96,6 +96,8 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
             b.strings.insert("name", name);
         }
     }
+    // SpawnBodyBag's `CCPlaceable::SetIsBodyBag(1)`, after the name: the bag is not drawn, the corpse is.
+    crate::set_is_body_bag(world, bag, 1);
     if let Some(o) = world.get_mut(creature) {
         o.state.insert("body_bag", bag as i32);
     }
