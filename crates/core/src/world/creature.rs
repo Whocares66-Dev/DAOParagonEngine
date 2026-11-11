@@ -1026,7 +1026,7 @@ impl Functions<'_> {
                         .map_or_else(crate::commands::Location::empty, |c| crate::commands::Location {
                             area: c.area,
                             position: c.roam.map_or([0.0; 3], |r| r.position),
-                            ..crate::commands::Location::empty()
+                            ..crate::commands::Location::empty() // the constructor's CALL at 0x00666916
                         });
                 let v = self.keep_location(l);
                 m.push(v);
