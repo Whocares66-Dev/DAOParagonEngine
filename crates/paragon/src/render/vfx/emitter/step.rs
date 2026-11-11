@@ -3,7 +3,7 @@
 //! spheres here (0x00554080, 0x00554220).
 
 use crate::render::vfx::emitter::birth::{birth, sample_shape};
-use crate::render::vfx::emitter::fill::age_map;
+use crate::render::vfx::emitter::fill::evaluate_age_map;
 use crate::render::vfx::emitter::splats::{spawn_splat, update_splats};
 use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, life_share};
 use bevy::math::Affine3A;
@@ -88,7 +88,7 @@ pub(crate) fn step_emitter(
                 let world = live.world_acceleration + Vec3::new(0.0, 0.0, -9.8 * live.gravity);
                 let v = p.body + world * h;
                 let to = p.position + v * h;
-                let (_, sa, sb) = age_map(&emitter.age_map, life_share(p));
+                let (_, sa, sb) = evaluate_age_map(&emitter.age_map, life_share(p));
                 let radius = (sa.abs() * live.scale_x.abs()).max(sb.abs() * live.scale_y.abs()) * p.size.abs() * scale;
                 // 0.1 at its creation (0x00554080), its fill's after.
                 let radius = if p.age <= h { 0.1 } else { radius.max(1e-3) };

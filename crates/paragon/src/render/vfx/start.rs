@@ -610,6 +610,12 @@ pub(crate) fn start_paperdoll_effects(
             let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
                 continue;
             };
+            // `DuplicateAttachedEffects` (0x0079EF50, the call at 0x007B8B3F) copies only the hero's effects with +0x440 == 1
+            // (the compare at 0x0079F00A..): the crust-attached ones (`AttachToOwnerModel` 0x0079D690 sets it), and whose node
+            // is the hero's (+0x14 of the node's owner is the hero, `fromObject`), as every effect held in the hero's list is.
+            if !crate::render::vfx::remote::crust_attached(&asset) {
+                continue;
+            }
             if asset.row.crust && owner_hooks.is_empty() {
                 continue;
             }

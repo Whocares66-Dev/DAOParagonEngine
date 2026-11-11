@@ -176,6 +176,17 @@ pub const EYE_SHAPES: [[(&str, &str, f32); 4]; 6] = [
     ],
 ];
 
+/// The nose shape counts `GetNoseShapeCount` returns for the race and gender indexes 0 to 5: the values at 0x007FE621
+/// (6), 0x007FE627 (4) and 0x007FE62D (5), picked by the jump table at 0x007FE638.
+const NOSE_SHAPE_COUNTS: [usize; 6] = [6, 4, 6, 6, 5, 6];
+
+/// How many nose shapes the hero's race and gender index offers: the Nose slider's top (`GUIPaperdoll::GetNoseShapeCount`
+/// 0x007FE610, a jump table at 0x007FE61A over the index `GetHeroRaceGenderIndex` 0x007FDCF0 answers), and 0 for any
+/// other index (0x007FE633).
+pub fn get_nose_shape_count(race_gender: u8) -> usize {
+    NOSE_SHAPE_COUNTS.get(usize::from(race_gender)).copied().unwrap_or(0)
+}
+
 /// The nose shapes by race and gender (0x007FE650; as many as 0x007FE610 counts: 6, 4, 6, 6, 5, 6): the face's target of
 /// each and its weight. The dwarf woman's list names UH_CDF_01a_0 twice, as the exe does.
 pub const NOSE_SHAPES: [&[(&str, f32)]; 6] = [

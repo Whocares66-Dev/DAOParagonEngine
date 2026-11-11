@@ -19,6 +19,8 @@ pub fn paperdoll_effect_rows(held: &[i64], shown: impl Fn(i64) -> bool, appearan
     if held.is_empty() {
         return Vec::new();
     }
+    // The list the copy filters by (0x007B8B3F): the shown rows the loop pushes, then 10 at 0x007B8AF2 (not tested for
+    // ShowInPaperdoll: it is only a name in the list, so the figure's crust is the hero's own, if it has one).
     held.iter()
         .copied()
         .filter(|&row| shown(row) || (appearance == FIRE_CRUST_APPEARANCE && row == FIRE_CRUST_ROW))

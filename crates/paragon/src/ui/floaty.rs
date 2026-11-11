@@ -632,6 +632,7 @@ impl FloatyLayer {
             return;
         }
         let at = f.fixed.or_else(|| scene.place(f.owner));
+        // `WorldToStage`, called at 0x007648F9; a place not in front is not shown, as its flag says.
         let on = at.and_then(|at| scene.stage(at).map(|s| (at, s)));
         if let Some((at, (x, y))) = on.filter(|_| scene.mode_shows()) {
             if !f.shown {
@@ -752,6 +753,9 @@ struct View {
     eye: GlobalTransform,
     planes: Vec<(Vec3, f32)>,
     size: Vec2,
+    /// The back buffer's size, the window's: what `WorldToStage` divides a pixel by (`GUIManager::GetScreenRect`
+    /// 0x00522BB0, called at 0x0063C115), not the camera's viewport, which a pillarbox narrows.
+    back_buffer: Vec2,
     /// The game's axes to Bevy's (the level's root).
     level: bevy::math::Affine3A,
     /// The stage's size the movie told (`GUI.UpdateFloatyLayerStageSize`), which places are scaled to (0x0063C0FD).
@@ -866,9 +870,10 @@ impl Scene for Frame<'_> {
     fn stage(&self, at: Vec3) -> Option<(f32, f32)> {
         let (px, on) = self.view.pixel(self.view.bevy(at))?;
         let (sx, sy) = match self.view.stage {
-            Some((w, h)) if w > 0.0 && h > 0.0 => (w / self.view.size.x, h / self.view.size.y),
+            Some((w, h)) if w > 0.0 && h > 0.0 => (w / self.view.back_buffer.x, h / self.view.back_buffer.y),
             _ => (1.0, 1.0),
         };
+        // The pixel over the back buffer's size (0x0063C11C, 0x0063C127), times the stage's (0x0063C120, 0x0063C12E).
         on.then_some((px.x * sx, px.y * sy))
     }
 
@@ -961,6 +966,7 @@ fn update(
     glow: Res<ObjectGlow>,
     game_camera: Res<crate::camera::GameCamera>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     barks: Query<(Entity, &crate::conversation::dialogue::Bark, &Text)>,
     mut names: Local<Names>,
@@ -988,6 +994,10 @@ fn update(
     };
     let requests = std::mem::take(&mut world.0.interface.floaties);
     let size = size.as_vec2();
+    // Without a window the viewport is the back buffer.
+    let back_buffer = windows.single().map_or(size, |w| {
+        Vec2::new(w.physical_width() as f32, w.physical_height() as f32)
+    });
     let level = roots.single().map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine());
     // The view's four sides: through the eye and the picture's corners (0x006961D6-0x006963F7).
     let corners: Vec<Vec3> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
@@ -1007,6 +1017,7 @@ fn update(
         eye: *eye,
         planes,
         size,
+        back_buffer,
         level,
         stage,
     };

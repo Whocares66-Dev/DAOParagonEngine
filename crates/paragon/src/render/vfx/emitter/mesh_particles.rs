@@ -2,7 +2,7 @@
 //! colour the age map's (`InitRoll` 0x005AC9A0; the instance maker 0x005609E0).
 
 use crate::render::material::DaoVfxMesh;
-use crate::render::vfx::emitter::fill::age_map;
+use crate::render::vfx::emitter::fill::evaluate_age_map;
 use crate::render::vfx::emitter::{EmitterSim, life_share};
 use crate::render::vfx::playing::PartOf;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -62,7 +62,8 @@ pub(crate) fn draw_mesh_particles(
             commands.entity(*slot).try_insert(Visibility::Hidden);
             continue;
         };
-        let (colour, scale_x, _) = age_map(&emitter.age_map, life_share(p));
+        // The call at 0x00583802; the mesh emitter's RenderPasses also calls it, and its readings do not agree.
+        let (colour, scale_x, _) = evaluate_age_map(&emitter.age_map, life_share(p));
         // Not saturated (0x00583807); the owner's colour only with UseVariationTint.
         let mut colour = colour * live.colour * tint.unwrap_or(Vec4::ONE);
         colour.w *= opacity;

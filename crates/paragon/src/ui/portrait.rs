@@ -184,6 +184,10 @@ impl Pose {
     };
 }
 
+/// The portrait renderer's row index before any tag matches, and where its tag search starts: `PortraitRenderer` +0xD48
+/// is set to 1 by the constructor (0x007F3D80) and `ReadPortraitRow` (0x007F3740) counts from `EDI = 1` (0x007F3780).
+const RENDERER_START_INDEX: usize = 1;
+
 /// The table's row for a creature: its tag's, else its appearance's (but for appearance 15), else the default's, as
 /// PlaceCamera forces it (0x007F3175-0x007F31D1); the override texture for its appearance. The hero and the paperdoll take
 /// their camera from `record` (the save's), else the Default row's as character creation copies it, and the row's lights.
@@ -218,9 +222,11 @@ fn row_of(
     // 0x00C39060 0x00AD3570 makes from 0x00AECCB0) is never looked up, so it keeps the Default row whatever the table
     // has (Darkspawn Chronicles' portraits_drk has a `player` row, PortraitTint 20, #210).
     let hero = tag.eq_ignore_ascii_case("player");
+    // The search starts at row index 1 and never reads row 0 (0x007F3780: EDI = 1; the loop ends below the row count).
     let by_tag = (!hero)
         .then(|| {
             rows.iter()
+                .skip(RENDERER_START_INDEX)
                 .copied()
                 .find(|&r| text(r, "Tag").is_some_and(|t| t.eq_ignore_ascii_case(tag)))
         })
@@ -249,7 +255,8 @@ fn row_of(
     };
     // The renderer's own row (`ReadPortraitRow` 0x007F3740): a tag match or else row 1, never the appearance's; the
     // tint and the expression come from it, and the hero keeps tint 1 and expression 0.0 with no read (0x007F379B).
-    let own_row = by_tag.or(first);
+    // Its row index is +0xD48, which the constructor sets to 1 (0x007F3D80) and only a tag match changes (0x007F37F0).
+    let own_row = by_tag.or_else(|| rows.get(RENDERER_START_INDEX).copied());
     let renderer = |column: &str, fallback: f32| {
         own_row
             .and_then(|r| number(r, column))

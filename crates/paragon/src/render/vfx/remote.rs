@@ -165,7 +165,7 @@ struct Candidate {
 }
 
 /// Whether an effect's attach is a crust's (0x0079D690: the row's CrustEffect and a crust map in its model; effect +0x440).
-fn crust_attached(asset: &EffectAsset) -> bool {
+pub(super) fn crust_attached(asset: &EffectAsset) -> bool {
     asset.row.crust && asset.effect.items.iter().any(|i| i.crust_hook.is_some())
 }
 

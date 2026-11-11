@@ -134,7 +134,10 @@ impl WeaponTrail {
         // move, the last head less it and its length, and how parallel the new edge is to the last.
         let half = (a - old[0]) / 2.0;
         let back = (old[0] - half).length();
-        let parallel = unit(b - a).dot(unit(old[1] - old[0])).abs();
+        // The two edges made unit by `NormalizedOrXAxis`, the calls at 0x005B140D and 0x005B1424.
+        let parallel = normalized_or_x_axis(b - a)
+            .dot(normalized_or_x_axis(old[1] - old[0]))
+            .abs();
         for j in (1..moved).rev() {
             let t = (moved - j) as f32 / moved as f32;
             let p = old[0].lerp(a, t);
@@ -165,10 +168,14 @@ impl WeaponTrail {
     }
 }
 
-/// A vector made unit (0x004EDE50): (1, 0, 0) for one whose squared length is not past 1e-6 (the constant at 0x00AF264C),
-/// a length of 0.001 and under.
-fn unit(v: Vec3) -> Vec3 {
-    if v.length_squared() > 1e-6 {
+/// The squared length a vector must pass to be normalised, else it is the X axis: the float at 0x00AF264C (1e-6).
+const NORMALIZE_MIN_LENGTH_SQUARED: f32 = 1e-6;
+
+/// `Vector3::NormalizedOrXAxis` (0x004EDE50): the vector made unit, (1, 0, 0) for one whose squared length is not past
+/// `NORMALIZE_MIN_LENGTH_SQUARED`, a length of 0.001 and under. The compare is 0x004EDE8E (FCOM against 0x00AF264C, the
+/// jump taken only on greater); the callers are `Quaternion::FromTo` 0x004EDF80 and `UpdateTrail` 0x005B0F60.
+fn normalized_or_x_axis(v: Vec3) -> Vec3 {
+    if v.length_squared() > NORMALIZE_MIN_LENGTH_SQUARED {
         v.normalize()
     } else {
         Vec3::X
@@ -348,14 +355,13 @@ fn ribbon_mesh(count: usize) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     /// 0x004EDE50: a vector whose squared length is not past 1e-6 becomes (1, 0, 0), where a plain normalise keeps its
     /// direction.
     #[test]
     fn unit_falls_back_to_x_up_to_a_length_of_a_thousandth() {
-        assert_eq!(unit(Vec3::new(0.0, 0.0009, 0.0)), Vec3::X);
-        assert_eq!(unit(Vec3::ZERO), Vec3::X);
-        assert_eq!(unit(Vec3::new(0.0, 0.002, 0.0)), Vec3::Y);
+        assert_eq!(normalized_or_x_axis(Vec3::new(0.0, 0.0009, 0.0)), Vec3::X);
+        assert_eq!(normalized_or_x_axis(Vec3::ZERO), Vec3::X);
+        assert_eq!(normalized_or_x_axis(Vec3::new(0.0, 0.002, 0.0)), Vec3::Y);
     }
 
     fn trail(entries: usize) -> WeaponTrail {

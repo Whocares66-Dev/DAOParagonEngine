@@ -71,26 +71,34 @@ pub(crate) struct Eye {
     pub(crate) right: Vec3,
 }
 
-/// The age map at a share of life (0x005607C0): linear between keys, flat beyond the ends.
-pub(crate) fn age_map(keys: &[daolib_sys::AgeKey], t: f32) -> (Vec4, f32, f32) {
+/// `EvaluateAgeMap` (0x005607C0): the age map at a share of life, linear between keys, flat beyond the ends. The first key
+/// whose time is past `t` (0x0056081A: `t < key.time`) is the upper one; none past `t` gives the last key (0x00560837),
+/// and the first key past `t` gives key 0 (0x0056082D). Between two keys the factor is `(t - lower.time) * upper.inverse_gap`
+/// (0x0056088E), unclamped, the inverse gap being the one `PrepareAgeMap` (0x00560620) stores in each key's +4 as
+/// `1 / (key.time - previous.time)`, so it is computed here from the two keys, as the loader's own fill is; the file has no such field.
+/// The callers apply the multipliers (the 0x005607C0 tail, 0x0056098A) where the keys are drawn.
+pub(crate) fn evaluate_age_map(keys: &[daolib_sys::AgeKey], t: f32) -> (Vec4, f32, f32) {
     let value = |k: &daolib_sys::AgeKey| (Vec4::from_array(k.colour), k.scale_x, k.scale_y);
     let Some(first) = keys.first() else {
         // An empty map reads the game's all-zero default key (0x00560930, s_default 0x00C31BC4): clear and no size.
         return (Vec4::ZERO, 0.0, 0.0);
     };
-    if t <= first.life_elapsed {
-        return value(first);
-    }
-    for pair in keys.windows(2) {
-        let (a, b) = (&pair[0], &pair[1]);
-        if t <= b.life_elapsed {
-            let s = ((t - a.life_elapsed) / (b.life_elapsed - a.life_elapsed).max(1e-6)).clamp(0.0, 1.0);
+    match keys.iter().position(|k| t < k.life_elapsed) {
+        Some(0) => value(first),
+        Some(upper) => {
+            let (a, b) = (&keys[upper - 1], &keys[upper]);
+            let inverse_gap = 1.0 / (b.life_elapsed - a.life_elapsed);
+            let s = (t - a.life_elapsed) * inverse_gap;
             let (ca, xa, ya) = value(a);
             let (cb, xb, yb) = value(b);
-            return (ca.lerp(cb, s), xa + (xb - xa) * s, ya + (yb - ya) * s);
+            (
+                cb * s + ca * (1.0 - s),
+                xb * s + xa * (1.0 - s),
+                yb * s + ya * (1.0 - s),
+            )
         }
+        None => value(&keys[keys.len() - 1]),
     }
-    value(&keys[keys.len() - 1])
 }
 
 /// A particle's axes A and B by the emitter's facing (`OrientationBehaviour`, 0x0057C7B0).
@@ -229,7 +237,8 @@ fn sprite_quads(
     sim.particles
         .iter()
         .map(|p| {
-            let (colour, sa, sb) = age_map(&emitter.age_map, life_share(p));
+            // The call at 0x00550A9F (0x00550FD9 for the tangent fill).
+            let (colour, sa, sb) = evaluate_age_map(&emitter.age_map, life_share(p));
             let mut colour = colour * live.colour;
             colour.w *= opacity;
             let colour = colour.clamp(Vec4::ZERO, Vec4::ONE);
@@ -285,7 +294,8 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3
         (n, (ribbon.uv_count - (count as i64 % n) + n + 1).rem_euclid(n))
     };
     let sample = |p: &Particle| {
-        let (colour, _, sy) = age_map(&emitter.age_map, life_share(p));
+        // The linked fill's calls, 0x005852C4 and 0x00585675.
+        let (colour, _, sy) = evaluate_age_map(&emitter.age_map, life_share(p));
         (
             (colour * live.colour).clamp(Vec4::ZERO, Vec4::ONE),
             sy * live.scale_y * p.size,
@@ -294,7 +304,7 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3
     let axis_b = |p: &Particle| axes_of(emitter, p, eye).1;
     let first = &sim.particles[0];
     let (_, mut sy) = sample(first);
-    let (raw, _, _) = age_map(&emitter.age_map, life_share(first));
+    let (raw, _, _) = evaluate_age_map(&emitter.age_map, life_share(first));
     let mut colour = raw * live.colour;
     colour.w *= opacity;
     colour = colour.clamp(Vec4::ZERO, Vec4::ONE);
@@ -356,16 +366,37 @@ mod tests {
         };
         // The wisp's glow: transparent at birth, opaque at a tenth, gone at its death.
         let keys = [key(0.0, 0.6, 0.0), key(0.1, 0.56, 1.0), key(1.0, 0.2, 0.0)];
-        assert_eq!(age_map(&keys, 0.0).0.w, 0.0);
-        assert!((age_map(&keys, 0.05).0.w - 0.5).abs() < 1e-5);
-        assert!((age_map(&keys, 0.55).1 - 0.38).abs() < 1e-5);
-        assert_eq!(age_map(&keys, 2.0).1, 0.2);
+        assert_eq!(evaluate_age_map(&keys, 0.0).0.w, 0.0);
+        assert!((evaluate_age_map(&keys, 0.05).0.w - 0.5).abs() < 1e-5);
+        assert!((evaluate_age_map(&keys, 0.55).1 - 0.38).abs() < 1e-5);
+        assert_eq!(evaluate_age_map(&keys, 2.0).1, 0.2);
+    }
+
+    /// `EvaluateAgeMap` 0x005607C0: the first key past `t` is the upper one (0x0056081A, `t < key.time`) and the factor is
+    /// `(t - lower.time)` over the gap (0x0056088E), so keys at one time are passed over and the value at a key's own time
+    /// is that key's.
+    #[test]
+    fn evaluate_age_map_takes_the_first_key_past_t() {
+        let key = |t: f32, s: f32| daolib_sys::AgeKey {
+            life_elapsed: t,
+            scale_x: s,
+            scale_y: s,
+            colour: [1.0; 4],
+        };
+        let keys = [key(0.2, 1.0), key(0.5, 2.0), key(0.5, 4.0), key(1.0, 6.0)];
+        // Before the first key: key 0 (0x0056082D).
+        assert_eq!(evaluate_age_map(&keys, 0.1).1, 1.0);
+        // At a duplicated time: the segment after both, from the second at 0.5 (s = 0).
+        assert_eq!(evaluate_age_map(&keys, 0.5).1, 4.0);
+        assert_eq!(evaluate_age_map(&keys, 0.75).1, 5.0);
+        // Past the last: the last key (0x00560837).
+        assert_eq!(evaluate_age_map(&keys, 1.0).1, 6.0);
     }
 
     /// An emitter with no age keys reads the game's all-zero default key (EvaluateAgeMap 0x005607C0): clear, no size.
     #[test]
     fn an_empty_age_map_is_the_zero_key() {
-        assert_eq!(age_map(&[], 0.5), (Vec4::ZERO, 0.0, 0.0));
+        assert_eq!(evaluate_age_map(&[], 0.5), (Vec4::ZERO, 0.0, 0.0));
     }
 
     /// The budget: over the pool, the next frame's share falls, at least a quad each; a refusal past its end.

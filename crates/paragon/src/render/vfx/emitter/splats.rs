@@ -3,7 +3,7 @@
 //! `FillSplats` 0x00540090).
 
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
-use crate::render::vfx::emitter::fill::age_map;
+use crate::render::vfx::emitter::fill::evaluate_age_map;
 use crate::render::vfx::emitter::{EmitterSim, Lcg};
 use bevy::mesh::Indices;
 use bevy::prelude::*;
@@ -139,7 +139,8 @@ pub(crate) fn draw_splats(
     let (mut positions, mut uvs, mut frames, mut colours) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut indices: Vec<u32> = Vec::new();
     for record in &sim.splats {
-        let (colour, _, _) = age_map(&splat.age_map, record.age * record.inv_life);
+        // The call at 0x0054023C.
+        let (colour, _, _) = evaluate_age_map(&splat.age_map, record.age * record.inv_life);
         let colour = (colour * sim.live.splat_colour).clamp(Vec4::ZERO, Vec4::ONE);
         let base = positions.len() as u32;
         for (at, (place, valid)) in record.vertices.iter().enumerate() {

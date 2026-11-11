@@ -7038,6 +7038,7 @@ gog,decision,note
 0x0063bf40,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063bf60,replaced,"Math::Lerp: Math and vector helpers (Lerp, InverseLerp, NotEquals3, VectorIndexOf): Rust's own and glam's."
 0x0063bf80,replaced,"Math::InverseLerp: Math and vector helpers (Lerp, InverseLerp, NotEquals3, VectorIndexOf): Rust's own and glam's."
+0x0063c0a0,left,"WorldToStage 0x0063C0FB: it writes the scaled x and y with the flag, Paragon returns none for a place not in front. Its one caller Floaty::Update (0x007648F9) shows the floaty only with the flag set and hides it otherwise, and Paragon's stage() reads the same: no player or script meets an off-screen place's x and y."
 0x0063c140,replaced,"ECBase::ECDynArray<StatsFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0063c170,replaced,"ECBase::ECDynArray<MessageFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0063c1a0,replaced,"ECBase::ECDynArray<IconFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
