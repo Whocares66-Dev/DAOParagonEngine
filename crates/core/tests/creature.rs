@@ -176,8 +176,16 @@ fn refresh_hand_item_stealth_runs_at_the_update_not_at_the_change() {
     w.get_mut(hero).unwrap().equipped.insert(0, item);
     w.get_mut(hero).unwrap().state.insert("follower_state", 1);
     w.get_mut(hero).unwrap().active = true;
-    common::call(&mut w, hero, 758, &[paragon_core::Value::Object(hero), paragon_core::Value::Int(1)]);
-    assert!(w.get(item).unwrap().effects.is_empty(), "the change itself touches no item");
+    common::call(
+        &mut w,
+        hero,
+        758,
+        &[paragon_core::Value::Object(hero), paragon_core::Value::Int(1)],
+    );
+    assert!(
+        w.get(item).unwrap().effects.is_empty(),
+        "the change itself touches no item"
+    );
     paragon_core::refresh_hand_item_stealth(&mut w, hero);
     assert_eq!(w.get(item).unwrap().effects.len(), 1);
     assert!(!w.get(hero).unwrap().creature.timers.stealth_dirty);

@@ -259,6 +259,8 @@ pub fn state_key(name: &str) -> Option<&'static str> {
 /// SetCreatureRacialType (0x0065A600, bio_appearance.md): any int, on a creature; the model rebuilt
 /// from its own appearance is the host's, the scripts doing the rest (Chargen_SelectRace).
 const CREATURE_ONLY: &[u16] = &[759, 758, 765, 764, 766, 391, 270];
+/// SetStealthEnabled's command: script command 758 (`ClientScriptCommand::SETSTEALTHENABLED` 0x006D7840).
+const SET_STEALTH_ENABLED: u16 = 758;
 /// SetCombatState's command id: InitializeCommands registers its handler 0x0065DD60 with the PUSH at 0x006780D5, immediate
 /// at 0x006780D6.
 const COMMAND_SET_COMBAT_STATE: u16 = 0x20D;
@@ -759,7 +761,8 @@ impl Functions<'_> {
             }
             if changed {
                 match command {
-                    758 => self.stealth_changed(o),
+                    // The CALL at 0x006D78B2 (SETSTEALTHENABLED).
+                    SET_STEALTH_ENABLED => crate::effects::set_stealth_enabled(self.world, o), // 0x006D78B2
                     _ => self.ghost_changed(o, v != 0),
                 }
             }

@@ -415,6 +415,15 @@ pub fn ambient_idle_row(
     (row != 0).then_some(row)
 }
 
+/// `CCCreature::RefreshHandItemStealth` (0x006BC420) for one creature, as the client update runs it (`RefreshIsInParty`
+/// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute): see
+/// [`crate::effects::refresh_hand_item_stealth`].
+pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
+    if updates_combatant(world, id) {
+        crate::effects::refresh_hand_item_stealth(&mut crate::vm::functions::Functions::new(world), id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -680,14 +689,5 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("follower_state", 1);
         raise_update_events(&mut w, 16.0);
         assert!(!party_byte(&w, c), "a statue's byte is not made again");
-    }
-}
-
-/// `CCCreature::RefreshHandItemStealth` (0x006BC420) for one creature, as the client update runs it (`RefreshIsInParty`
-/// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute): see
-/// [`crate::vm::functions::Functions::refresh_hand_item_stealth`].
-pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
-    if updates_combatant(world, id) {
-        crate::vm::functions::Functions::new(world).refresh_hand_item_stealth(id);
     }
 }

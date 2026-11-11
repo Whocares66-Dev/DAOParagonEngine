@@ -880,9 +880,10 @@ fn object_verdict(
     let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
     match o.kind {
         paragon_core::ObjectType::Creature => {
-            // Slot 0x190 is `CCCreature::IsPickable` 0x006BA810, its +0x4F8 fallback (0x006BA822) included.
+            // Slot 0x190 (the pick's call at 0x0070EC10) is `CCCreature::IsPickable` 0x006BA810, its +0x4F8 fallback (0x006BA822)
+            // included.
             let passed = id == controlled
-                || !paragon_core::is_pickable(w, id)
+                || !paragon_core::is_pickable(w, id) // CALL [EDX + 0x190] at 0x0070EC10
                 || (w.creature_dead(id) && crate::scripting::install_data::lootable_body_bag(w, install, id).is_none());
             if passed { Verdict::Skip } else { Verdict::Take }
         }

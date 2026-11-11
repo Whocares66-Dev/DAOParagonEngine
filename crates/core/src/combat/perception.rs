@@ -511,7 +511,7 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
             cached.push((id, crate::combat::hostile_to_group(world, other, id)));
         }
     }
-    // QueuePerceivedOfGroup pushes each id with std::vector::push_back (0x006F1340, the CALL at 0x006B84CF) and no
+    // QueuePerceivedOfGroup pushes each id with std::vector::push_back (the CALL at 0x006B84CF) and no
     // contains check, so an id already on +0xC28 is queued, and announced, again.
     for (perceiver, other) in queued {
         if let Some(c) = world.get_mut(perceiver).map(|o| &mut o.creature) {

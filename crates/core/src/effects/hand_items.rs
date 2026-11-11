@@ -88,44 +88,6 @@ impl Functions<'_> {
         }
     }
 
-    /// `SetStealthEnabled` (0x006A2400) on a change of the stored int: it only sets the creature's dirty byte (+0x7F8); the
-    /// hand items follow at the creature's next client update ([`Self::refresh_hand_item_stealth`]).
-    pub(crate) fn stealth_changed(&mut self, creature: u32) {
-        if let Some(o) = self.world.get_mut(creature) {
-            o.creature.timers.stealth_dirty = true;
-        }
-    }
-
-    /// `CCCreature::RefreshHandItemStealth` (0x006BC420), run by the client update (`RefreshIsInParty` 0x006BD4D0, the CALL at
-    /// 0x006BD6E3) each frame: nothing unless the dirty byte (+0x7F8, 0x006BC42A) is set. Then the in-party byte read now
-    /// (+0x4F8, 0x006BC439) picks: in the party, the hand items get the stealth effect while the stealth int (+0x7F0) is nonzero
-    /// (`ApplyHandItemStealth`, 0x006BC446) and lose it when it is zero (`ClearHandItemStealth`, 0x006BC459), and the byte is
-    /// cleared. Outside the party the exe applies the shown-in-room flag to the creature's effect visuals (0x006BC495, a flag
-    /// Paragon's visuals read from the creature itself: [`crate::world::creature::set_shown_in_room`]) and clears the byte, when
-    /// the effects holder's owner chain holds (0x006BC46C to 0x006BC491); INFERRED (#169): that chain is taken as holding, so the
-    /// byte is cleared.
-    pub(crate) fn refresh_hand_item_stealth(&mut self, creature: u32) {
-        let Some(o) = self.world.get(creature) else { return };
-        if !o.creature.timers.stealth_dirty {
-            return;
-        }
-        let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
-        if crate::party::in_party(self.world, creature) {
-            for item in self.hand_items(creature) {
-                if stealth {
-                    self.apply_hand_item_stealth(item);
-                } else {
-                    // `ClearHandItemStealth` (0x006BC340): the stealth effect off, the property visual back.
-                    self.remove_hand_item_effect(item, STEALTH_ABILITY);
-                    self.apply_last_on_hit_property_vfx(item, item);
-                }
-            }
-        }
-        if let Some(o) = self.world.get_mut(creature) {
-            o.creature.timers.stealth_dirty = false;
-        }
-    }
-
     /// `SetGhost` (0x006BBFC0) on a change of the flag: the hand items' ghost effect applied or removed. (The pathfinder's
     /// ghost flag and obstacle, `LiftObstacle` and `PlaceObstacle`, are the walk grid's, which reads the state.)
     pub(crate) fn ghost_changed(&mut self, creature: u32, ghost: bool) {
@@ -136,6 +98,44 @@ impl Functions<'_> {
                 self.remove_hand_item_effect(item, GHOST_ABILITY);
             }
         }
+    }
+}
+
+/// `CCCreature::SetStealthEnabled` (0x006A2400) on a change of the stored int: it only sets the creature's dirty byte (+0x7F8);
+/// the hand items follow at the creature's next client update ([`refresh_hand_item_stealth`]).
+pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32) {
+    if let Some(o) = world.get_mut(creature) {
+        o.creature.timers.stealth_dirty = true;
+    }
+}
+
+/// `CCCreature::RefreshHandItemStealth` (0x006BC420), run by the client update each frame (the CALL at 0x006BD6E3): nothing
+/// unless the dirty byte (+0x7F8, 0x006BC42A) is set. Then the in-party byte read now (+0x4F8, 0x006BC439) picks: in the
+/// party, the hand items get the stealth effect while the stealth int (+0x7F0) is nonzero (`ApplyHandItemStealth`, 0x006BC446)
+/// and lose it when it is zero (`ClearHandItemStealth`, 0x006BC459), and the byte is cleared. Outside the party the exe applies
+/// the shown-in-room flag to the creature's effect visuals (`ApplyShownInRoomFlag`, 0x006BC495), which Paragon's visuals read
+/// from the creature itself ([`crate::world::creature::set_shown_in_room`]), and clears the byte only when the effects
+/// holder's owner chain gives an object with +0x1BC set (0x006BC46C to 0x006BC491, not read further: INFERRED, #169); here the
+/// byte is cleared.
+pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
+    let Some(o) = f.world.get(creature) else { return };
+    if !o.creature.timers.stealth_dirty {
+        return;
+    }
+    let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
+    if crate::party::in_party(f.world, creature) {
+        for item in f.hand_items(creature) {
+            if stealth {
+                f.apply_hand_item_stealth(item);
+            } else {
+                // `ClearHandItemStealth` (0x006BC340): the stealth effect off, the property visual back.
+                f.remove_hand_item_effect(item, STEALTH_ABILITY);
+                f.apply_last_on_hit_property_vfx(item, item);
+            }
+        }
+    }
+    if let Some(o) = f.world.get_mut(creature) {
+        o.creature.timers.stealth_dirty = false;
     }
 }
 
@@ -174,13 +174,13 @@ mod tests {
     fn stealth_marks_a_party_creatures_hand_items_once() {
         let (mut w, creature, item) = setup();
         let mut f = Functions::new(&mut w);
-        f.stealth_changed(creature);
-        f.refresh_hand_item_stealth(creature);
+        set_stealth_enabled(f.world, creature);
+        refresh_hand_item_stealth(&mut f, creature);
         f.apply_hand_item_stealth(item);
         assert_eq!(marks(f.world, item), vec![STEALTH_ABILITY]);
         f.world.get_mut(creature).unwrap().state.insert("stealth", 0);
-        f.stealth_changed(creature);
-        f.refresh_hand_item_stealth(creature);
+        set_stealth_enabled(f.world, creature);
+        refresh_hand_item_stealth(&mut f, creature);
         assert!(marks(f.world, item).is_empty());
     }
 }
