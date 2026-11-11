@@ -765,11 +765,13 @@ impl View {
 
     /// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point
     /// in Bevy's space, y down, the viewport's offset not added, and whether it is in front (clip z past the near plane;
-    /// Bevy's reversed depth puts that at 0 < z <= 1). It does not say whether the pixel is inside the picture.
+    /// Bevy's reversed depth puts that at z <= 1). It does not say whether the pixel is inside the picture.
     fn pixel(&self, at: Vec3) -> Option<(Vec2, bool)> {
         let ndc = self.camera.world_to_ndc(&self.eye, at)?;
         let px = Vec2::new((ndc.x + 1.0) / 2.0 * self.size.x, (1.0 - ndc.y) / 2.0 * self.size.y);
-        Some((px, ndc.z > 0.0 && ndc.z <= 1.0))
+        // 0x0063C0A0 / 0x00465BB0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past
+        // the far plane counts). Bevy's depth is reversed and infinite, 1 at the near plane, so that is z <= 1.
+        Some((px, ndc.z <= 1.0))
     }
 
     /// `IsObjectOnScreen` (0x007C4D20) of a game place, no offset or margins: in front, and its whole pixel (the integer

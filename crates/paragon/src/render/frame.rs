@@ -686,8 +686,8 @@ impl FrameEffects {
         }
     }
 
-    /// FrameBufferEffectManager::Add 0x00457400 on the last list, with the sort. INFERRED for a cut's and a conversation's
-    /// instances: only the blur's call (0x0064C9FE, `push 1`) was read to pass the sort.
+    /// FrameBufferEffectManager::Add 0x00457400 on the last list, with the sort: every caller that adds to it passes 1 (the
+    /// blur 0x0064C9FE, the colour fade 0x0064C5C2, a conversation's 0x0068E6F1, a cut's 0x007D4522), so it always sorts.
     fn add_last(&mut self, instance: Instance) {
         self.load_requirements(&instance.program.clone());
         self.last.push(instance);
@@ -735,6 +735,16 @@ impl FrameEffects {
         (on || instance.program.available) && instance.enabled && instance.program.min_lod <= detail
     }
 
+    /// `FrameBufferEffect::SetEnabled` 0x0045FA10: the byte stored, and on a rising edge the Start event (slot 4 with 0, whose
+    /// Run puts `effect_time` to 0 where the effect runs). The Stop event and the requirements' release (UpdateDependencies,
+    /// 0x0045FA10's other calls) are left (ledger_notes.csv).
+    fn set_enabled(on: bool, detail: i32, instance: &mut Instance, enabled: bool) {
+        let was = std::mem::replace(&mut instance.enabled, enabled);
+        if enabled && !was && Self::runs(on, detail, instance) {
+            instance.time = 0.0;
+        }
+    }
+
     fn book(&mut self) -> Option<&mut Instance> {
         self.last.iter_mut().find(|i| i.owner == Owner::Book)
     }
@@ -748,10 +758,7 @@ impl FrameEffects {
             match mode {
                 0 => {
                     if state != 0 {
-                        book.enabled = true;
-                        if Self::runs(on, detail, book) {
-                            book.time = 0.0;
-                        }
+                        Self::set_enabled(on, detail, book, true);
                         book.set("FadeDirection", 0.0);
                     }
                 }
@@ -790,6 +797,7 @@ impl FrameEffects {
     /// A cut's live AFBE actions (0x007D4500): each its own instance in the last list, added on its first live frame, every
     /// parameter set each frame, enabled by its actor, removed once no longer live (0x007D47DB).
     pub fn set_cut_effects(&mut self, effects: &[CutEffect]) {
+        let (on, detail) = (self.on, self.detail);
         self.last
             .retain(|i| !matches!(i.owner, Owner::Cut(a, x) if !effects.iter().any(|e| e.actor == a && e.action == x)));
         for effect in effects {
@@ -800,7 +808,7 @@ impl FrameEffects {
                 self.add_last(Instance::new(program, owner));
             }
             if let Some(instance) = self.last.iter_mut().find(|i| i.owner == owner) {
-                instance.enabled = effect.enabled;
+                Self::set_enabled(on, detail, instance, effect.enabled);
                 for (name, value) in &effect.floats {
                     instance.set(name, *value);
                 }
@@ -1138,6 +1146,19 @@ mod tests {
                 destination: target("BackBufferCopy"),
             }
         );
+    }
+
+    /// SetEnabled 0x0045FA10: the Start event (effect_time to 0) on a rising edge only, and only where the effect runs.
+    #[test]
+    fn enabling_restarts_the_time_on_the_edge() {
+        let mut i = Instance::new(named("da_fade", 10, 0, false), Owner::Cut(0, 0));
+        i.time = 3.0;
+        FrameEffects::set_enabled(true, 2, &mut i, true);
+        assert_eq!(i.time, 3.0, "already enabled: no edge");
+        FrameEffects::set_enabled(true, 2, &mut i, false);
+        assert_eq!(i.time, 3.0);
+        FrameEffects::set_enabled(true, 2, &mut i, true);
+        assert_eq!(i.time, 0.0);
     }
 
     /// `minlod` above the detail is skipped (0x004600B9), and with the frame effects off only an available effect runs

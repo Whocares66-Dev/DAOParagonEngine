@@ -23,3 +23,14 @@ fn update_gui_0x005d5460() {
         assert!(mode.floaty_layer_updates(), "{mode:?}");
     }
 }
+
+/// GUI::CopyEquipmentToPaperCreature 0x007B8950: the row list DuplicateAttachedEffects copies the hero's attached effects by
+/// holds the ShowInPaperdoll rows and, for appearance 0x1C, row 10; the figure wears only what the hero holds.
+#[test]
+fn copy_equipment_to_paper_creature_0x007b8950() {
+    use paragon_core::paperdoll_effect_rows;
+    assert_eq!(paperdoll_effect_rows(&[3006, 1087], |r| r == 1087, 1), vec![1087]);
+    assert_eq!(paperdoll_effect_rows(&[1087], |_| true, 0x1C), vec![1087]);
+    assert_eq!(paperdoll_effect_rows(&[1087, 10], |r| r == 1087, 0x1C), vec![1087, 10]);
+    assert!(paperdoll_effect_rows(&[], |_| true, 0x1C).is_empty());
+}

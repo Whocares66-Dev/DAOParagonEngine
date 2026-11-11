@@ -165,9 +165,10 @@ impl WeaponTrail {
     }
 }
 
-/// A vector made unit (0x004EDE50): (1, 0, 0) for one too short to.
+/// A vector made unit (0x004EDE50): (1, 0, 0) for one whose squared length is not past 1e-6 (the constant at 0x00AF264C),
+/// a length of 0.001 and under.
 fn unit(v: Vec3) -> Vec3 {
-    v.try_normalize().unwrap_or(Vec3::X)
+    if v.length_squared() > 1e-6 { v.normalize() } else { Vec3::X }
 }
 
 /// A weapon trail's ribbon, drawn under the level's root in its space: the trail it is of.
@@ -343,6 +344,15 @@ fn ribbon_mesh(count: usize) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x004EDE50: a vector whose squared length is not past 1e-6 becomes (1, 0, 0), where a plain normalise keeps its
+    /// direction.
+    #[test]
+    fn unit_falls_back_to_x_up_to_a_length_of_a_thousandth() {
+        assert_eq!(unit(Vec3::new(0.0, 0.0009, 0.0)), Vec3::X);
+        assert_eq!(unit(Vec3::ZERO), Vec3::X);
+        assert_eq!(unit(Vec3::new(0.0, 0.002, 0.0)), Vec3::Y);
+    }
 
     fn trail(entries: usize) -> WeaponTrail {
         WeaponTrail::new(

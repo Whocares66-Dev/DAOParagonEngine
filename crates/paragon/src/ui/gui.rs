@@ -2990,9 +2990,9 @@ fn drive(
             // The movie's own name (the engine's record name, which a message box's callbacks name the movie by).
             gui.set_variable("_root.Filename", ExternalValue::String(movie.name.clone()));
             // `GUIScene::OnShow` (0x00A55820) plays the interface sound row 2, "Click" (the book opening), for a scene whose `b`
-            // has bit 2 and a movie: the character record, the journal, the map and the store (b = 10), not the abilities'
-            // scenes (no movie of their own) (DAOLib dev/GUI.md "The scenes").
-            if matches!(movie.name.as_str(), "characterrecord" | "journal" | "map" | "store") {
+            // has bit 2 and a movie: the character record, the journal, the map and the store (b = 10) and the saving screen
+            // (b = 6), not the abilities' scenes (no movie of their own) (DAOLib dev/GUI.md "The scenes").
+            if matches!(movie.name.as_str(), "characterrecord" | "journal" | "map" | "store" | "savescreen") {
                 sounds.push(2, "Click");
             }
             gui.invoke("_root", "StartSceneFromGame", &[]);
