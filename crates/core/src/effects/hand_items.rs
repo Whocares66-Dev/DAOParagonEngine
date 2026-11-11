@@ -114,8 +114,17 @@ pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32
 /// party, the hand items get the stealth effect while the stealth int (+0x7F0) is nonzero (`ApplyHandItemStealth`, 0x006BC446)
 /// and lose it when it is zero (`ClearHandItemStealth`, 0x006BC459), and the byte is cleared. Outside the party the exe applies
 /// the shown-in-room flag to the creature's effect visuals (`ApplyShownInRoomFlag`, 0x006BC495), which Paragon's visuals read
-/// from the creature itself ([`crate::world::creature::set_shown_in_room`]), and clears the byte when the effects holder's owner
-/// chain gives an object with +0x1BC set (0x006BC46C to 0x006BC491); Paragon clears it for every creature outside the party.
+/// from the creature itself ([`crate::world::creature::set_shown_in_room`]), and clears the byte only when the chain
+/// 0x006BC46C to 0x006BC491 reaches a model with a physics object: the animation base (slot 0x60 of the sub-object at +0x70 is
+/// `CCObject::GetAnimation` 0x0069A000, the field +0x154 `CreateAnimBase` 0x00694DB0 makes with `AnimBase::Create` 0x00A61770),
+/// its `AnimModelLods` (+0x18, `AnimBase::AnimBase` 0x00A60B50), that holder's current model (+4, `AnimModelLods::ActivatePendingModel`
+/// 0x00A68910 moves the pending one there), minus 8 for the graphics `Object` (0x006BC485), whose +0x1BC is its physics object
+/// (`Object::SetPhysicsObject` 0x00542720, from `Object::TakeOverFrom` 0x0054E201 when a model takes over another's; cleared by
+/// `DetachPhysicsObject` 0x00542770; the object the coarse selection actor lives in, `CCCreature::CreateCoarseSelectionActor`
+/// 0x006A1730). No such model: the byte stays set and the next update tries again. The model and its physics object are the
+/// host's, which core does not hold, so core clears the byte for every creature outside the party.
+// INFERRED: the host's model of a creature outside the party always has its physics object by the time of the update; the exe's
+// byte stays set (and ApplyShownInRoomFlag runs again each update, harmlessly) while the model is missing or has none.
 pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
     let Some(o) = f.world.get(creature) else { return };
     if !o.creature.timers.stealth_dirty {
