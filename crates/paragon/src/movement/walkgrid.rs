@@ -44,6 +44,10 @@ const SUPER_MASK_OVER: usize = 5;
 
 /// A second-level route of this many nodes or more is planned to its middle node only (0x00A4A080).
 const SUPER_MIDPOINT_AT: usize = 26;
+/// A second-level block is 2 by 2 first-level blocks (FindChildEntrance 0x00A4A080's base, 2 * (...)).
+const CHILD_BLOCKS_PER_SIDE: i32 = 2;
+/// The middle of a route is its index over 2 (the route goal-first, 0x00A4D8E0).
+const ROUTE_HALVES: usize = 2;
 
 /// The driver call (RequestPath's slice, 0x00A4E1B0's counter) on which a long route's second half is planned
 /// (0x00A4DDA0, lib-agent-2's pf3 section 2c): the 10th, when the super route has `SUPER_MIDPOINT_AT` nodes or more.
@@ -1378,22 +1382,24 @@ impl WalkGrid {
         )
     }
 
-    /// The first level's entrance under a super node (0x00A4A080): in the child blocks of its block, top left, bottom
-    /// left, top right, bottom right in that order (the left two only where the columns are odd and the block is in
-    /// the last column), the first entrance whose parent is the node's entrance.
-    fn entrance_under(&self, node: (u32, u8)) -> Option<(u32, u8)> {
+    /// MapAbstraction::FindChildEntrance (0x00A4A080): the first level's entrance under a super node, in the child blocks
+    /// of its block, top left, bottom left, top right, bottom right in that order, the first entrance whose parent is the
+    /// node's entrance. Where the first level's columns are odd and `goal_block` (the goal's first-level block, which
+    /// the caller 0x00A4D8E0 passes in as `*outBlock`, read at 0x00A4A0D6-0x00A4A0E9) is in the last column, only the
+    /// left two are tried: the right two, from a super node in the last column, would wrap to the next row, and that
+    /// test is the goal's, not the node's. A candidate block is the raw index `base + dc + dr * columns`; off the grid
+    /// it has no entrances (EntranceCount, 0x00A49CC0).
+    fn find_child_entrance(&self, node: (u32, u8), goal_block: u32) -> Option<(u32, u8)> {
         let (first, second) = (self.levels.first()?, self.levels.get(1)?);
-        let (column, row) = (
-            2 * (node.0 as i32 % second.columns),
-            2 * (node.0 as i32 / second.columns),
-        );
-        let right = column + 1 < first.columns;
+        let base = CHILD_BLOCKS_PER_SIDE * (node.0 as i32 % second.columns)
+            + CHILD_BLOCKS_PER_SIDE * (node.0 as i32 / second.columns) * first.columns;
+        let left_only =
+            first.columns % CHILD_BLOCKS_PER_SIDE == 1 && goal_block as i32 % first.columns == first.columns - 1;
         [(0, 0), (0, 1), (1, 0), (1, 1)]
             .into_iter()
-            .filter(|&(dc, _)| dc == 0 || right)
-            .filter(|&(_, dr)| row + dr < first.rows)
+            .filter(|&(dc, _)| dc == 0 || !left_only)
             .find_map(|(dc, dr)| {
-                let block = ((column + dc) + (row + dr) * first.columns) as u32;
+                let block = u32::try_from(base + dc + dr * first.columns).ok()?;
                 let k = first
                     .blocks
                     .get(block as usize)?
@@ -1531,7 +1537,7 @@ impl WalkGrid {
             (supers.len() > SUPER_MASK_OVER).then(|| supers.iter().copied().collect());
         let (to, from_cell, to_cell) = if supers.len() >= SUPER_MIDPOINT_AT {
             // The engine's route is goal-first: its index n / 2 is, in the start-first order kept here, n - 1 - n / 2.
-            let middle = self.entrance_under(supers[supers.len() - 1 - supers.len() / 2])?;
+            let middle = self.find_child_entrance(supers[supers.len() - 1 - supers.len() / ROUTE_HALVES], to.0)?;
             (middle, self.node_cell(from), self.node_cell(middle))
         } else {
             (to, start, goal)
@@ -2271,12 +2277,29 @@ fn relaxed_g2(stored: u16, cost: f32) -> Option<u16> {
     (f32::from(stored) * 0.5 > cost).then(|| (cost * 2.0).clamp(0.0, 4095.0) as u16)
 }
 
-/// Whether the turn at `p2`, coming from `p1` and going on to `p3`, is sharp (0x00A4C140): the squared difference of the
-/// two unit directions is 1.0 or more (the float at 0x00ADDC94), a turn of 60 degrees or more. Cells are (row, column).
+/// Vector3::Normalized's (0x00451A30) squared-length floor, the float at 0x00AE7094: at or under it the answer is the x
+/// axis (1, 0, 0), as the exe has it.
+const NORMALIZED_FLOOR_SQUARED: f32 = 0.000_001;
+
+/// Vector3::Normalized for a cell offset (x the column, y the row): the unit vector, or (1, 0) for a squared length of
+/// [`NORMALIZED_FLOOR_SQUARED`] or less (IsGentleTurn 0x00A4C140 normalizes with it).
+fn normalized_or_x(v: Vec2) -> Vec2 {
+    if v.length_squared() <= NORMALIZED_FLOOR_SQUARED {
+        Vec2::X
+    } else {
+        v.normalize()
+    }
+}
+
+/// Whether the turn at `p2` is sharp, that is, IsGentleTurn (0x00A4C140) returns 0 (the caller, 0x00A4D57D, then cuts the
+/// corner): the squared difference of the two unit rays out of `p2`, to `p1` and to `p3`, is 1.0 or more (the float at
+/// 0x00ADDC94, or unordered), the angle between the rays 60 degrees or more. Cells are (row, column); the exe's
+/// first argument of each point is its column.
 fn corner_is_sharp(p1: (i32, i32), p2: (i32, i32), p3: (i32, i32)) -> bool {
-    let direction =
-        |a: (i32, i32), b: (i32, i32)| Vec2::new((b.1 - a.1) as f32, (b.0 - a.0) as f32).normalize_or_zero();
-    (direction(p1, p2) - direction(p2, p3)).length_squared() >= 1.0
+    let ray = |to: (i32, i32)| normalized_or_x(Vec2::new((to.1 - p2.1) as f32, (to.0 - p2.0) as f32));
+    // A NaN is not gentle either (the exe's TEST AH,5 at 0x00A4C286).
+    let squared = (ray(p1) - ray(p3)).length_squared();
+    squared >= 1.0 || squared.is_nan()
 }
 
 /// Whether the angle at `p2` is obtuse (0x00A4BAA0): the squares of the two sides together are under the square of
@@ -3419,6 +3442,45 @@ pub(crate) mod tests {
         assert_eq!(make(vec![0u8; 100], 10).super_node((0, 0)), None);
     }
 
+    /// FindChildEntrance 0x00A4A080: the right two candidates are dropped when the first level's columns are odd and the
+    /// GOAL's block is in the last column (0x00A4A0D6, 0x00A4A0E9), whichever column the super node is in.
+    #[test]
+    fn find_child_entrance_tests_the_goals_column_for_the_right_candidates() {
+        let mut g = make(vec![0u8; 100], 10);
+        let entrance = |parent: i32| daolib_sys::Entrance {
+            column: 5,
+            row: 1,
+            edges: Vec::new(),
+            parent,
+        };
+        // Three columns by two rows of first-level blocks; only block 1, the top right child of super node 0, has an
+        // entrance under it. Super columns: (3 + 1) / 2 = 2.
+        let mut first: Vec<Vec<daolib_sys::Entrance>> = vec![Vec::new(); 6];
+        first[1] = vec![entrance(0)];
+        g.levels = Arc::new(vec![
+            GridLevel {
+                block_cells: 4,
+                columns: 3,
+                rows: 2,
+                blocks: first,
+            },
+            GridLevel {
+                block_cells: 8,
+                columns: 2,
+                rows: 1,
+                blocks: vec![vec![entrance(-1)]; 2],
+            },
+        ]);
+        // A goal block off the last column: all four are tried, block 1 is found.
+        assert_eq!(g.find_child_entrance((0, 0), 0), Some((1, 0)));
+        // A goal block in the last column (2 % 3 == 3 - 1): only the left two, which have none.
+        assert_eq!(g.find_child_entrance((0, 0), 2), None);
+        assert_eq!(g.find_child_entrance((0, 0), 5), None);
+        // The super node in the last column (1): its children, base 2, are blocks 2, 5, then 3 and 6 (the raw index
+        // wraps onto the next row, and block 6 is off the grid, with none).
+        assert_eq!(g.find_child_entrance((1, 0), 0), None);
+    }
+
     fn block_at(g: &WalkGrid, column: i32, row: i32) -> u32 {
         (column + g.levels[0].columns * row) as u32
     }
@@ -3547,8 +3609,8 @@ pub(crate) mod tests {
             panic!("a plan to the middle");
         };
         assert_eq!(cells.last(), Some(&(1, 4 * 28 + 2)));
-        assert_eq!(g.entrance_under((14, 0)), Some((block_at(&g, 28, 0), 0)));
-        assert_eq!(g.entrance_under((14, 1)), Some((block_at(&g, 28, 1), 0)));
+        assert_eq!(g.find_child_entrance((14, 0), 0), Some((block_at(&g, 28, 0), 0)));
+        assert_eq!(g.find_child_entrance((14, 1), 0), Some((block_at(&g, 28, 1), 0)));
         // The search asks again from there and gets to the goal.
         let found = g.search_route(start, goal, Mover::default()).expect("a search");
         assert!(found.complete && found.barred.is_none());
@@ -3649,9 +3711,21 @@ pub(crate) mod tests {
         let g = row_of_blocks();
         // A leg along row 2 from column 0 to the entrance (2, 7), the first cells of block 1 (columns 5 to 9) at its end.
         let path: Vec<(i32, i32)> = (0..=7).map(|c| (2, c)).collect();
-        // Straight on: the whole leg is committed.
-        assert!(!corner_is_sharp((2, 0), (2, 7), (2, 12)));
+        // Straight on: the rays out of the end are opposite (squared difference 4, not under 1.0), so IsGentleTurn is 0 and
+        // the corner is cut, but the angle there is obtuse and the halved run is halved again to 0.
+        assert!(corner_is_sharp((2, 0), (2, 7), (2, 12)));
+        assert!(corner_is_obtuse((2, 0), (2, 7), (2, 12)));
         assert_eq!(g.corner_cut(&path, (2, 12)), 0);
+        // Back on itself (rays 0 degrees apart, a hairpin): gentle, nothing cut (0x00A4C140 returns 1).
+        assert!(!corner_is_sharp((2, 0), (2, 7), (2, 3)));
+        assert_eq!(g.corner_cut(&path, (2, 3)), 0);
+        // Rays 59 degrees apart are gentle, 61 are not: the squared difference 2 - 2 cos(a) crosses 1.0 at 60.
+        assert!(!corner_is_sharp((0, -1000), (0, 0), (857, -515)));
+        assert!(corner_is_sharp((0, -1000), (0, 0), (875, -485)));
+        // A zero ray is (1, 0), the x axis (Vector3::Normalized's floor): with `p1 == p2` and `p3` along +x the rays are
+        // equal, gentle; with `p3` along -x they are opposite, sharp.
+        assert!(!corner_is_sharp((5, 5), (5, 5), (5, 9)));
+        assert!(corner_is_sharp((5, 5), (5, 5), (5, 1)));
         // Down at the entrance: sharp, the run of block 1's cells before the end is 2 (columns 6 and 5), half of it 1.
         assert!(corner_is_sharp((2, 0), (2, 7), (12, 7)));
         assert!(!corner_is_obtuse((2, 0), (2, 7), (12, 7)));

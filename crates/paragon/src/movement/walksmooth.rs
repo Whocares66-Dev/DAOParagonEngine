@@ -320,7 +320,7 @@ impl Smoother {
             self.corner_window(grid);
             return false;
         }
-        if self.tail_bends(done) {
+        if self.tail_collapsible(done) {
             // FinalCollapse (0x00A4C5E0).
             let r = self.collapse(grid, self.tail, self.run_end);
             self.run_end -= r;
@@ -337,20 +337,32 @@ impl Smoother {
         self.settled - self.base > 5 || self.settled == self.tail
     }
 
-    /// 0x00A4CEE0 (its tail length is `ComputeTailLength`, 0x00A4C8A0: the x/y distances from the tail on): whether the tail is no longer one octile chain (or is done and must be collapsed).
-    fn tail_bends(&mut self, done: bool) -> bool {
+    /// The waypoint at `i` as Path::GetWaypoint answers (0x00A4CEE0 and ComputeTailLength read it so): the zero vector
+    /// for an index outside the vector, a negative one too.
+    fn waypoint(&self, i: i64) -> Vec3 {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| self.points.get(i))
+            .copied()
+            .unwrap_or(Vec3::ZERO)
+    }
+
+    /// Pathfinder::TailCollapsible (0x00A4CEE0; its tail length is `ComputeTailLength`, 0x00A4C8A0: the x/y distances from the
+    /// tail on): whether the tail is no longer one octile chain (or is done and must be collapsed). It has no guard for an
+    /// empty vector or a tail past the end: a missing waypoint is the zero vector, and with none the length is 0 and
+    /// the run's end -1 (0x00A4CF1F, 0x00A4CF68). The length the exe keeps at +0x38 (AppendCellPath 0x00A4C630 adds to it
+    /// as it appends, SlideWindow 0x00A4CE40 sets it to -1.0) is read only here, just after ComputeTailLength has
+    /// written it afresh, so it is not kept.
+    fn tail_collapsible(&mut self, done: bool) -> bool {
         let n = self.len();
         if done && self.tail < n - 1 {
             self.run_end = n - 1;
             return true;
         }
-        if n == 0 || self.tail >= n {
-            return false;
-        }
         let length: f32 = (self.tail + 1..n)
-            .map(|i| euclid(self.points[i as usize - 1], self.points[i as usize]))
+            .map(|i| euclid(self.waypoint(i - 1), self.waypoint(i)))
             .sum();
-        let o = octile(self.points[self.tail as usize], self.points[n as usize - 1]);
+        let o = octile(self.waypoint(self.tail), self.waypoint(n - 1));
         if o > length + TOLERANCE || o < length - TOLERANCE {
             true
         } else {
@@ -374,6 +386,30 @@ mod tests {
 
     fn length(p: &[Vec3]) -> f32 {
         p.windows(2).map(|w| euclid(w[0], w[1])).sum()
+    }
+
+    /// TailCollapsible 0x00A4CEE0 has no guard for an empty vector or a tail past the end (0x00A4CF56): a missing waypoint
+    /// is the zero vector.
+    #[test]
+    fn tail_collapsible_reads_the_zero_vector_for_a_missing_waypoint() {
+        // No points, not done: the run's end is -1 and the tail is not collapsible (0 against 0).
+        let mut s = Smoother::new(Mover::default(), true);
+        s.run_end = 7;
+        assert!(!s.tail_collapsible(false));
+        assert_eq!(s.run_end, -1);
+        // One point far from the origin and a tail past it: the length is 0, the octile distance from the origin to the
+        // last point is not within 0.25 of it, so the tail bends and the run's end is left.
+        let mut s = Smoother::new(Mover::default(), true);
+        s.points = pts(&[(10.0, 0.0)]);
+        s.tail = 3;
+        s.run_end = 5;
+        assert!(s.tail_collapsible(false));
+        assert_eq!(s.run_end, 5);
+        // A straight tail is within the tolerance: the run's end is the last point.
+        s.points = pts(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]);
+        s.tail = 0;
+        assert!(!s.tail_collapsible(false));
+        assert_eq!(s.run_end, 2);
     }
 
     #[test]
