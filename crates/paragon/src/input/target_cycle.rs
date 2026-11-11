@@ -100,6 +100,12 @@ pub fn select_target(selected: &mut SelectedTarget, id: Option<u32>, name: impl 
     }
 }
 
+/// The name `SelectTarget`'s console line gives an object (`GetName` of its +0xB8, 0x0070D0D6): what a script named it, else its tag
+/// (the template's name is the interface's to read).
+fn object_name(o: &paragon_core::Object) -> String {
+    o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone())
+}
+
 /// The rule and the step a message text asks for.
 fn request(text: &str) -> Option<(TargetRule, i32)> {
     Some(match text {
@@ -123,8 +129,6 @@ pub fn cycle(
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut selected: ResMut<SelectedTarget>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
-    mut names: Local<std::collections::HashMap<String, String>>,
 ) {
     let asks: Vec<(TargetRule, i32)> = messages
         .read()
@@ -179,17 +183,11 @@ pub fn cycle(
             on_screen,
         });
     }
-    let mut name = |id: u32| {
-        let (o, talks) = (w.get(id)?, talks.as_deref()?);
-        Some(crate::ui::map::object_name(w, o, &install.0, talks, &mut names))
-    };
+    let mut name = |id: u32| Some(object_name(w.get(id)?));
     for (rule, step) in asks {
         // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070EE60, 0x0070F450, 0x0070F550).
-        select_target(
-            &mut selected,
-            step_sorted_target(&candidates, rule, selected.0, step),
-            &mut name,
-        );
+        let next = step_sorted_target(&candidates, rule, selected.0, step);
+        select_target(&mut selected, next, &mut name);
     }
 }
 
@@ -207,7 +205,6 @@ pub fn perform_actions(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
-    mut names: Local<std::collections::HashMap<String, String>>,
 ) {
     for m in messages.read() {
         let (target, secondary) = match m {
@@ -223,11 +220,7 @@ pub fn perform_actions(
                     selected.0.filter(exists),
                     controlled,
                 );
-                let talks = talks.as_deref();
-                select_target(&mut selected, start, |id| {
-                    let (o, talks) = (w.get(id)?, talks?);
-                    Some(crate::ui::map::object_name(w, o, &install.0, talks, &mut names))
-                });
+                select_target(&mut selected, start, |id| Some(object_name(w.get(id)?)));
                 continue;
             }
             KeyMessage::PerformSecondaryActionUnderCursor => match *under {
