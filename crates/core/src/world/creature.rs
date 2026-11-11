@@ -1293,9 +1293,12 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
         let inside = w.add(ObjectType::Creature, "in", "in", area, [0.0; 3]);
         let outside = w.add(ObjectType::Creature, "out", "out", w.module(), [0.0; 3]);
-        const SET_TEAM_ID: u16 = 806; // SetTeamID, handler 0x0065BC30
-        const GET_TEAM_ID: u16 = 807; // GetTeamId, handler 0x0065BCD0
-        const TEAM: i32 = 7; // any team id
+        /// SetTeamID's command id: `InitializeCommands` (0x00675210) registers its handler 0x0065BC30 with the PUSH at 0x00677B15, immediate at 0x00677B1A.
+        const SET_TEAM_ID: u16 = 0x326;
+        /// GetTeamId's command id: the PUSH at 0x00677B2B registers handler 0x0065BCD0, immediate at 0x00677B30.
+        const GET_TEAM_ID: u16 = 0x327;
+        /// A team: any int, which SetTeamID stores raw at +0x3C4 (0x0065BCB6).
+        const TEAM: i32 = 0x3C4;
         call(&mut w, inside, SET_TEAM_ID, &[O(inside), I(TEAM)]);
         call(&mut w, outside, SET_TEAM_ID, &[O(outside), I(TEAM)]);
         assert_eq!(call(&mut w, inside, GET_TEAM_ID, &[O(inside)]), [I(TEAM)]);
