@@ -185,30 +185,35 @@ pub fn erase(world: &mut paragon_core::World, erased: &[u32]) {
 }
 
 /// What binding a creature does to the world (`BindLookAt` 0x007F2460, as far as the world holds it): the module told
-/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86), its commands cleared as `ClearAllCommands(1, 0)` clears them (0x007F25F3 `push 0`,
-/// 0x007F25F5 `push 1`, 0x007F25F9 `call 0x0073c930`), so a static command (a death's ExecuteEffect) stays, and held from its
-/// own update. Whether it was frozen by this, for the release.
-pub fn bind_effects(world: &mut ScriptWorld, object: u32) -> bool {
-    enters_dialogue(world, object);
+/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) at once, so its handler runs before the clear (0x007F25A7), then its commands
+/// cleared as `ClearAllCommands(1, 0)` clears them (0x007F25F3 `push 0`, 0x007F25F5 `push 1`, 0x007F25F9 `call 0x0073c930`), so
+/// a static command (a death's ExecuteEffect) stays, and held from its own update. Whether it was frozen by this, for the
+/// release.
+pub fn bind_effects(
+    world: &mut ScriptWorld,
+    scripts: &mut dyn paragon_core::conversation::Scripts,
+    object: u32,
+) -> bool {
+    enters_dialogue(&mut world.0, scripts, object);
     world.0.clear_all_commands_hard(object);
     world.0.frozen.insert(object)
 }
 
-/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) for a creature, told to the module from the creature, delivered now: at a cut's
-/// bind of it (`BindLookAt` 0x007F2460), and once for a line with no cut whose speaker is a creature (`ShowLine` 0x0068E250,
-/// `AIMaster::DeliverNow(speaker, module, 10, event)`; `paragon_core::staging::sends_enters_dialogue`).
-pub fn enters_dialogue(world: &mut ScriptWorld, object: u32) {
-    let module = world.0.module();
+/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) for a creature, told to the module from the creature and delivered at once
+/// (`AIMaster::DeliverNow(creature, module, 10, event)`, the module's handler run inside the call): at a cut's bind of it
+/// (`BindLookAt` 0x007F2460 at 0x007F25A7), and once for a line with no cut whose speaker is a creature (`ShowLine` 0x0068E250;
+/// `paragon_core::staging::sends_enters_dialogue`).
+pub fn enters_dialogue(
+    world: &mut paragon_core::World,
+    scripts: &mut dyn paragon_core::conversation::Scripts,
+    object: u32,
+) {
+    let module = world.module();
     let mut e = paragon_core::EventData::new(paragon_core::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
     e.target = module;
     e.creator = object;
     e.objects = vec![object];
-    let now = world.0.now;
-    world.0.queue(paragon_core::Queued {
-        at: now,
-        event: e,
-        script: None,
-    });
+    scripts.deliver_now(world, module, e);
 }
 
 /// What releasing a creature does, inside the call that lets it go (`ReleaseParticipant` 0x007F0790 calls
@@ -263,7 +268,7 @@ mod tests {
             o.current = Some(command(true));
             o.commands.extend([command(false), command(true)]);
         }
-        bind_effects(&mut world, c);
+        bind_effects(&mut world, &mut Bare, c);
         let o = world.0.get(c).unwrap();
         assert!(
             o.current.as_ref().is_some_and(|c| c.is_static),
@@ -292,6 +297,9 @@ mod tests {
             creature: u32,
         ) -> Option<paragon_core::conversation::ReleaseShown> {
             paragon_core::Functions::new(world).release_look_at(creature, None)
+        }
+        fn deliver_now(&mut self, world: &mut paragon_core::World, receiver: u32, event: paragon_core::EventData) {
+            paragon_core::Functions::new(world).run_event_script(receiver, event);
         }
     }
 

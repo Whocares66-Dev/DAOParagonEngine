@@ -761,6 +761,10 @@ pub struct World {
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
     /// creature's entity, as `instant_visuals` and `death_notices` hand theirs over.
     pub release_shown: Vec<(u32, crate::conversation::ReleaseShown, Option<i32>)>,
+    /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`, an
+    /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
+    /// are the host's (its ambient manager), which ends each one a request takes, in order, and takes the list.
+    pub bark_clears: Vec<crate::conversation::BarkClear>,
     /// A save's destroy events (handler 0xB, `DestroyObject`'s) whose object is not in the world as the save is read (an
     /// area's object, placed later under its saved id), by object id, each with when it is due: put on the object as its
     /// `destroy_at` when one of that id is added, and dropped once due without one, as `AIMaster::ProcessEvent` (0x0064A8C0)
@@ -936,6 +940,7 @@ impl Default for World {
             spawn_dead_pending: Vec::new(),
             unstuck: Vec::new(),
             release_shown: Vec::new(),
+            bark_clears: Vec::new(),
             restored_destroys: HashMap::new(),
             restored_locations: Vec::new(),
             restored_stack_uses: Vec::new(),
@@ -2500,6 +2505,8 @@ impl World {
         }
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
+        // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
+        self.bark_clears.push(crate::conversation::BarkClear::of(id, true));
         self.visible_order.retain(|&v| v != id);
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another made)
         // has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived from the

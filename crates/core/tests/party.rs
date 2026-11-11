@@ -422,3 +422,14 @@ fn set_selection_0x006368f0_resets_the_catch_up_and_answers_for_a_found_creature
     assert!(selection(&w).is_empty());
     let _ = hero;
 }
+
+/// `GameModePartyPicker::HandleMessage_ClearPartyPickerMessage` (0x00767230) runs the unselect of slots 0 to 3 (0x00767284), and
+/// each that deselects nothing plays the Click (`PlayGUISound(0x40, "Click")`, `HandleMessage_UnselectPartyMemberMessage`
+/// 0x00767100): while the picker's status is not 2, all four.
+#[test]
+fn clear_party_picker_0x00767230_clicks_for_each_slot_left_alone() {
+    let (w, _) = world();
+    let (mut chosen, _) = paragon_core::screens::picker_start(&w);
+    assert_eq!(paragon_core::screens::picker_clear(&w, &mut chosen, 1), 4);
+    assert_eq!(paragon_core::screens::PICKER_CLICK, 0x40);
+}

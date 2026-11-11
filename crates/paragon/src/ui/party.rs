@@ -201,7 +201,7 @@ fn toggle(w: &paragon_core::World, picker: &mut PickerView, o: u32, status: i32)
     }
 }
 
-/// The picker's messages. True where it was one.
+/// The picker's messages, each its handler's (ClearPartyPickerMessage's 0x00767230 among them). True where it was one.
 pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let name = name.strip_prefix("GameModeController.").unwrap_or(name);
@@ -220,12 +220,18 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
     };
     match name {
         "UnselectPartyMember" | "UnselectPartyMemberMessage" => {
-            if let Ok(slot) = args.trim().parse::<usize>() {
-                paragon_core::screens::picker_unselect_slot(&world.0, &mut picker.chosen, status, slot);
+            if let Ok(slot) = args.trim().parse::<usize>()
+                && !paragon_core::screens::picker_unselect_slot(&world.0, &mut picker.chosen, status, slot)
+            {
+                // Nothing deselected: the Click (0x00767100).
+                t.gui_sounds.push(paragon_core::screens::PICKER_CLICK);
             }
         }
         "ClearPartyPicker" | "ClearPartyPickerMessage" => {
-            paragon_core::screens::picker_clear(&world.0, &mut picker.chosen, status);
+            // A Click for each slot that deselected nothing (0x00767284).
+            let clicks = paragon_core::screens::picker_clear(&world.0, &mut picker.chosen, status);
+            t.gui_sounds
+                .extend(std::iter::repeat_n(paragon_core::screens::PICKER_CLICK, clicks));
         }
         "PanCameraLeft" | "PanCameraLeftMessage" => picker.pans.push(-1.0),
         "PanCameraRight" | "PanCameraRightMessage" => picker.pans.push(1.0),
@@ -235,8 +241,8 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
             }
         }
         "SubmitPartyChanges" | "SubmitPartyChangesMessage" => {
-            // Ignored while the mode leaves (+0xA1; 0x00767060).
-            if t.picker_phase.closing {
+            // Ignored while the mode opens (+0xA0, 0x0076708C) or leaves (+0xA1; 0x00767060).
+            if t.picker_phase.opening || t.picker_phase.closing {
                 return true;
             }
             // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the exit.

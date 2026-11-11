@@ -165,11 +165,17 @@ pub fn picker_unselect_slot(world: &World, chosen: &mut Vec<u32>, status: i32, s
     }
 }
 
-/// Remove All: the unselect of slots 0 to 3 in turn; the hero and the locked stay, and the others' slots are left free.
-pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, status: i32) {
-    for slot in 0..PICKER_MOST {
-        picker_unselect_slot(world, chosen, status, slot);
-    }
+/// The interface sound row the picker's unselect plays where it deselects nothing (`PlayGUISound(0x40, "Click")`,
+/// `HandleMessage_UnselectPartyMemberMessage` 0x00767100).
+pub const PICKER_CLICK: i32 = 0x40;
+
+/// Remove All (`HandleMessage_ClearPartyPickerMessage` 0x00767230): the unselect of slots 0 to 3 in turn; the hero and the
+/// locked stay, and the others' slots are left free. Answers how many slots deselected nothing, each of which plays
+/// [`PICKER_CLICK`] (the unselect handler's, called per slot at 0x00767284).
+pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, status: i32) -> usize {
+    (0..PICKER_MOST)
+        .filter(|&slot| !picker_unselect_slot(world, chosen, status, slot))
+        .count()
 }
 
 fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {

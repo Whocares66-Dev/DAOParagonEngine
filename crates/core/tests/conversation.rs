@@ -251,3 +251,63 @@ fn explore_leave_0x00711480_tutorials_off_for_a_load_but_kind_3() {
     world.begin_loading(7);
     assert!(!world.interface.tutorials.enabled);
 }
+
+/// `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0) asks the ambient manager's `Clear(id, id == -1, 1)` (0x006FF8E0) and answers
+/// 1: a creature's barks, or every bark for OBJECT_INVALID (0x006FF997), each ended with its speaker's face fade cut
+/// (`EndEntry`'s flag, 0x006FF0B0).
+#[test]
+fn clear_ambient_dialogs_0x006510f0_asks_the_managers_clear() {
+    use paragon_core::Value::{Int, Object};
+    use paragon_core::conversation::BarkClear;
+    let (mut w, area) = common::world();
+    let c = common::creature(&mut w, area, 0, [0.0; 3]);
+    assert_eq!(common::call(&mut w, c, 626, &[Object(c)]), [Int(1)]);
+    assert_eq!(
+        common::call(&mut w, c, 626, &[Object(paragon_core::OBJECT_INVALID)]),
+        [Int(1)]
+    );
+    assert_eq!(
+        w.bark_clears,
+        [
+            BarkClear::of(c, true),
+            BarkClear {
+                of: None,
+                cancel_fade: true
+            }
+        ]
+    );
+}
+
+/// `CAmbientDialogManager::Clear(id, all, flag)` (0x006FF8E0) takes every entry with `all` (0x006FF997), else the one keyed by the
+/// id (0x006FF99F) and those whose conversation has it as a participant (0x006FF9B4).
+#[test]
+fn ambient_dialog_clear_0x006ff8e0_takes_the_ids_entries() {
+    use paragon_core::conversation::BarkClear;
+    let one = BarkClear::of(7, false);
+    assert!(one.takes(7, &[]), "keyed by it");
+    assert!(one.takes(3, &[3, 7]), "a participant of its conversation");
+    assert!(!one.takes(3, &[3, 8]));
+    let all = BarkClear::script(paragon_core::OBJECT_INVALID);
+    assert!(all.takes(3, &[3]) && all.of.is_none());
+}
+
+/// An object's destructor (`CCObject::~CCObject` 0x0069A140) and a party creature taken out of its area
+/// (`CCCreature::RemoveFromArea` 0x006B6E60) each end the creature's barks through `Clear(id, 0, 1)`.
+#[test]
+fn ccobject_destructor_0x0069a140_and_remove_from_area_0x006b6e60_end_the_barks() {
+    use paragon_core::conversation::BarkClear;
+    let (mut w, area) = common::world();
+    let c = common::creature(&mut w, area, 0, [0.0; 3]);
+    w.destroy(c);
+    assert_eq!(w.bark_clears, [BarkClear::of(c, true)]);
+    w.bark_clears.clear();
+    let hero = w.hero();
+    struct NoScripts;
+    impl paragon_core::Scripts for NoScripts {
+        fn load(&mut self, _: &str) -> Option<std::sync::Arc<paragon_core::Script>> {
+            None
+        }
+    }
+    paragon_core::controlled_exits_area(&mut w, &mut NoScripts, None);
+    assert!(w.bark_clears.contains(&BarkClear::of(hero, true)));
+}

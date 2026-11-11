@@ -1734,11 +1734,13 @@ fn party_member_of(
 
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
 /// told, its commands cleared, held from its update), any other that moves or plays to a figure of
-/// its own.
+/// its own. Each mapped actor's bind is `CutscenePlayer::BindObject`'s (its call of `BindLookAt` at 0x007CF3B8).
+#[allow(clippy::too_many_arguments)]
 fn bind(
     commands: &mut Commands,
     playing: &mut Playing,
     world: &mut ScriptWorld,
+    scripts: &mut dyn paragon_core::conversation::Scripts,
     replacements: &[(String, u32)],
     creatures: &Query<(Entity, &ScriptObject, &Transform)>,
     mut participants: Option<&mut Participants>,
@@ -1773,10 +1775,16 @@ fn bind(
             // first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's. A participant is
             // frozen while it is listed (participants.rs), so only a script's cut's actor is given its update back at its
             // release.
-            if participants.as_deref_mut().is_none_or(|p| p.bind(object))
-                && bind_effects(world, object)
-                && participants.is_none()
-            {
+            let first = participants.as_deref_mut().is_none_or(|p| p.bind(object));
+            // A participant's first bind ends its barks before the bind (`Clear(id, 0, 0)` at 0x007F1EBA), the ambient
+            // manager's (`World::bark_clears`, taken by dialogue.rs in the same frame).
+            if first && participants.is_some() {
+                world
+                    .0
+                    .bark_clears
+                    .push(paragon_core::conversation::BarkClear::of(object, false));
+            }
+            if first && bind_effects(world, scripts, object) && participants.is_none() {
                 playing.froze.push(object);
             }
             // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's
@@ -1995,6 +2003,7 @@ fn take_asked(world: &mut ScriptWorld, install: &daolib_sys::Index, area_shown: 
 pub(crate) fn load(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
+    (mut cache, talks): (ResMut<ScriptCache>, Option<Res<crate::conversation::dialogue::Talks>>),
     mut world: ResMut<ScriptWorld>,
     mut cutscenes: ResMut<Cutscenes>,
     shown: Res<crate::world::level::AreaToShow>,
@@ -2053,7 +2062,20 @@ pub(crate) fn load(
         }
     }
     let mut playing = Playing::new(stem.clone(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-    bind(&mut commands, &mut playing, &mut world, &replacements, &creatures, None);
+    let mut scripts = crate::conversation::dialogue::Installed {
+        install: &install.0,
+        cache: &mut cache,
+        talks: talks.as_deref(),
+    };
+    bind(
+        &mut commands,
+        &mut playing,
+        &mut world,
+        &mut scripts,
+        &replacements,
+        &creatures,
+        None,
+    );
     cutscenes.playing = Some(playing);
 }
 
@@ -2215,10 +2237,16 @@ fn follow_dialogue(
                         .ok();
                 }
                 let owner_tag = [("OWNER".to_owned(), owner)];
+                let mut scripts = crate::conversation::dialogue::Installed {
+                    install: &install.0,
+                    cache: &mut cache,
+                    talks: talks.as_deref(),
+                };
                 bind(
                     &mut commands,
                     &mut playing,
                     &mut world,
+                    &mut scripts,
                     &owner_tag,
                     &creatures,
                     dialogue.participants_mut(),

@@ -97,6 +97,10 @@ pub trait Scripts {
     /// tail jump to `ReleaseLookAt` 0x007F2800 at 0x007F2D75), made inside the call that lets it go:
     /// [`crate::vm::functions::Functions::release_look_at`] with the install's data and scripts.
     fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<ReleaseShown>;
+    /// An event delivered at once (`AIMaster::DeliverNow` 0x0064AD80, which processes it before it returns): the receiver's
+    /// event script run inside the call ([`crate::vm::functions::Functions::run_event_script`] with the install's data and
+    /// scripts).
+    fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::EventData);
 }
 
 /// `IsLineAvailable` fails once this many lines were passed over in a row (`Conversation` +0x90, 0x007F0D30).
@@ -487,6 +491,40 @@ pub struct ActiveBark<'a> {
 /// conversation has `id` as a participant.
 pub fn bark_of(owner: u32, participants: &[u32], id: u32) -> bool {
     owner == id || participants.contains(&id)
+}
+
+/// `CAmbientDialogManager::Clear(id, all, flag)` (0x006FF8E0) asked: every entry ended (`all`, 0x006FF997), or those of `id`
+/// ([`bark_of`], 0x006FF99F and 0x006FF9B4), each through `EndEntry(entry, flag)` (0x006FF020), whose flag cuts the speaker's
+/// face fade as its voice stops (`AnimBase::StopVoice(1, flag)` at 0x006FF0B0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BarkClear {
+    /// None for all of them.
+    pub of: Option<u32>,
+    pub cancel_fade: bool,
+}
+
+impl BarkClear {
+    pub fn of(id: u32, cancel_fade: bool) -> Self {
+        Self {
+            of: Some(id),
+            cancel_fade,
+        }
+    }
+
+    /// `ClearAmbientDialogs(oCreature)` (`ScriptCommand::CLEARAMBIENTDIALOGS` 0x006510F0): `Clear(id, id == -1, 1)`, so
+    /// OBJECT_INVALID (the default) ends every bark.
+    pub fn script(id: u32) -> Self {
+        Self {
+            of: (id != crate::OBJECT_INVALID).then_some(id),
+            cancel_fade: true,
+        }
+    }
+
+    /// Whether it ends the entry keyed by `owner` whose conversation has `participants` (`Clear` 0x006FF8E0: the key at
+    /// 0x006FF99F, `HasParticipant` at 0x006FF9AD).
+    pub fn takes(&self, owner: u32, participants: &[u32]) -> bool {
+        self.of.is_none_or(|id| bark_of(owner, participants, id))
+    }
 }
 
 /// `CAmbientDialogManager::Arm` (0x006FF190) for the entry of `owner`, made at `started`:
@@ -1193,6 +1231,9 @@ mod tests {
         }
         fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<ReleaseShown> {
             crate::vm::functions::Functions::new(world).release_look_at(creature, None)
+        }
+        fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::EventData) {
+            crate::vm::functions::Functions::new(world).run_event_script(receiver, event);
         }
     }
 

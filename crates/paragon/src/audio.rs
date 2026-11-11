@@ -411,7 +411,8 @@ pub(crate) fn speak(
                 mixer: &mut Option<ResMut<crate::audio::mixer::Mixer>>| {
         voices.retain(|(s, e, ids)| {
             if *s == slot {
-                commands.entity(*e).despawn();
+                // A bark's voice may be gone already, its bark ended this frame (`hush_orphans`).
+                commands.entity(*e).try_despawn();
                 if let Some(mixer) = mixer.as_mut() {
                     for &v in ids {
                         mixer.stop_event(v);
@@ -554,7 +555,8 @@ fn hush_orphans(
         if let VoiceSlot::Bark(owner) = s.0
             && alive.get(owner).is_err()
         {
-            commands.entity(e).despawn();
+            // Its bark's end may have hushed it this frame too (`speak`).
+            commands.entity(e).try_despawn();
             if let (Some(mixer), Some(m)) = (mixer.as_mut(), m) {
                 for &v in &m.voices {
                     mixer.stop_event(v);

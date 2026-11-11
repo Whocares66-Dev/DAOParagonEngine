@@ -216,9 +216,6 @@ pub struct Interface {
     pub explored: HashMap<String, Vec<u8>>,
     /// The pairs of area tags `LinkAreaMiniMaps` joined: their explored ground is shared when either is loaded.
     pub minimap_links: Vec<(String, String)>,
-    /// The creatures `ClearAmbientDialogs` (0x006510F0) asked the ambient manager to clear (`CAmbientDialogManager::Clear`
-    /// 0x006FF8E0), OBJECT_INVALID for all of them; the dialogue system ends their barks and empties this.
-    pub ambient_clears: Vec<u32>,
     /// Each creature's quickbars (the stats' party data, `CCCreatureStats`+0x1B4, made when the creature joins the pool),
     /// by creature.
     pub quickbars: HashMap<u32, Quickbar>,
@@ -436,7 +433,6 @@ impl Default for Interface {
             plot_destinations: Vec::new(),
             explored: HashMap::new(),
             minimap_links: Vec::new(),
-            ambient_clears: Vec::new(),
             quickbars: HashMap::new(),
             quickbar_cursor: HashMap::new(),
             selected_char: None,

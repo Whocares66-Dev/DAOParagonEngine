@@ -8672,6 +8672,8 @@ gog,decision,note
 0x006feca0,not-needed,save-schema declaration: DAOLib reads and writes the save format
 0x006fef20,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x006fefa0,replaced,the manager singleton: the Bark entities and the ambient systems replace it
+0x006ff020,left,"CAmbientDialogManager::EndEntry: #1 ported (the bark's voice hushed, its face's fade cut with the flag, dialogue.rs end_entry); the VO bank's unload frees nothing Paragon holds (it reads each line's voice when played). left #2: Paragon's look-at slot 1 is derived each frame from the playing conversation's line (lookat.rs talk_pair) and a bark sets none, so there is nothing for its end to clear."
+0x006ff190,left,"CAmbientDialogManager::Arm: left #3 (the mode-4 refusal, slot 0x2C and IsParticipant): every Paragon bark request runs with no unfinished dialogue, as vanilla's do: a refused start's bark after the take, a dialogue gone ambient after LeaveDialogueMode(true) has set +0x2BC, the manager's update and a save's restore which mode 4 halts; so the test is false wherever a request is made."
 0x006ffb30,not-needed,HideGUIScreenMessage::HideGUIScreenMessage_FromName: message constructor (stores arguments into fields); plumbing.
 0x006ffb90,not-needed,HideGUIScreenMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x006ffbd0,not-needed,HideGUIScreenMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -10315,6 +10317,7 @@ gog,decision,note
 0x00766570,not-needed,"GameModePartyPicker::RegisterHandler_ExitPartyPickerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00766600,not-needed,"GameModePartyPicker::RegisterHandler_PanCameraLeftMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00766680,not-needed,"GameModePartyPicker::RegisterHandler_PanCameraRightMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00767830,left,"GameModePartyPicker::ReadEntryRows: left: the exact Tag compare and the module's own table name differ from Paragon only for upper-case tags or a module naming another picker table; partypicker.gda's tags and the creatures' are lower case, and no shipped module names another table."
 0x00767ad0,not-needed,"GameModePartyPicker::RegisterHandler_SubmitPartyChangesMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00767b60,not-needed,"GameModePartyPicker::RegisterHandler_UnselectPartyMemberMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00767bf0,not-needed,"GameModePartyPicker::RegisterHandler_ClearPartyPickerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -10347,6 +10350,7 @@ gog,decision,note
 0x0076b830,replaced,"ECBase::ECDynArray<SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0076b8a0,not-needed,copy constructor: Clone derives
 0x0076bab0,not-needed,constructor: the mode is a plain struct or Bevy state
+0x0076c170,left,"GameModePartyPicker::BuildEntries: left #3: the exact Tag compare and the 64-row cap differ only for upper-case tags or a table over 64 rows; partypicker.gda has 12 rows, all lower case. #1, #2, #4 are open."
 0x0076c620,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0076c6b0,not-needed,virtual clone of the mode object: Rust Clone
 0x0076cc90,replaced,"GameModePartyPicker::GatherStageMarks: Sorts the stage's waypoints whose tag begins char_tall, char_med or char_short or char_ into the Stature lists; ui/picker_stage.rs places each figure on its char_<tag> mark or the next of its Stature's list."
@@ -11929,6 +11933,7 @@ gog,decision,note
 0x007ced20,not-needed,"WStringArray::Resize: Container, registry or hash helper; Rust's std collections replace it."
 0x007cee30,replaced,"ECBase::ECDynArray<EC::Cutscene::Actor::Action*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007cee60,replaced,container helper: Vec and slices replace it
+0x007cf2e0,left,CutscenePlayer::SeekToNextSkipMarker: left: the marker compare's 1e-4 differs only for a skip marker within 0.1 ms after the clock.
 0x007cf410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cf730,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cf800,replaced,PhysX 5: none (the legacy PxCloth was removed in 5.0; PxDeformableSurface is GPU-only); render/cloth.rs simulates the cloth itself (#363)
@@ -11964,6 +11969,7 @@ gog,decision,note
 0x007d7ce0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007d7d50,replaced,"cutscene player plumbing (load, resource wait, sound project, view): cutscene.rs and Bevy assets replace it"
 0x007d8140,replaced,"cutscene player plumbing (load, resource wait, sound project, view): cutscene.rs and Bevy assets replace it"
+0x007d8b00,left,"EC::Cutscene::Actor::CollectStepTimes: left #1: the inclusive window at prev only steps the previous step's own time again; a start or stop at prev was already in the previous window (its t), so nothing is missed. #2, #3 (the seek's 1/30 s substeps) are open."
 0x007d9040,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007d90a0,replaced,loads an action's curves from the .cut: DAOLib's Cutscene reader holds them
 0x007d9270,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
@@ -11973,6 +11979,7 @@ gog,decision,note
 0x007d9760,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007d99b0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007d9a80,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007da0f0,left,"CutscenePlayer::CollectStepTimes: left #2 and #3: a closing time's 1e-4 test in f64 and prev's float rounding differ only within one ulp of a boundary. #1 (look-at blend ends, seek substeps) is open."
 0x007da530,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007da800,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007da950,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
@@ -12016,6 +12023,7 @@ gog,decision,note
 0x007df530,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007dfc60,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007e04e0,not-needed,"EC::Cutscene::Actor::~Actor: teardown of the cutscene actor; its one rule (slot 1 of the body overlay set to 0 for race 1000) belongs to paragon_core::animation::body_overlay, which nothing in the app plays yet."
+0x007e2210,left,"EC::Cutscene::Actor::FindFollowerAniHackEntry: left: the raw-Tag key differs from Paragon's lower-cased one only for an upper-case Tag in follower_ani_hack_tags.gda, whose two rows (gen00fl_shale, shale_new) are lower case."
 0x007e3330,replaced,"a wrapper: -1 or no object binds none, else BindObjectToActor; cutscene.rs bind"
 0x007e45e0,not-needed,CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
@@ -12141,6 +12149,7 @@ gog,decision,note
 0x007f0120,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
 0x007f0170,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
 0x007f01c0,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007f26f0,left,Conversation::SendAmbientContinue: left: the CCCreature::Update made after the delivery only starts the commands the AMBIENT_CONTINUE handler queued in that call rather than at the creature's next update a frame later; the ambient animation it starts is the same.
 0x007f27d0,replaced,resolves the creature from the object id and calls BindLookAt: participants.rs bind
 0x007f2d50,replaced,resolves the creature from the object id and calls ReleaseLookAt: participants.rs release
 0x007f3120,replaced,"PortraitRenderer::UpdateGraphicsObject: The portrait's render target and scene are Bevy entities, made and despawned with the portrait (ui/portrait.rs); the queued-screenshot flush is its readback"

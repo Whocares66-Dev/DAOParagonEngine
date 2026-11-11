@@ -121,24 +121,30 @@ impl Talks {
         self.strings()?.lookup(id)
     }
 
-    /// A reply icon's label (`GameModeDialog::DialogIconLabel` 0x0068CD80): the row of table 202 `toolset_dlgicons`,
-    /// its StrRef as text, else its Name: "Persuade" for 3.
+    /// A reply icon's label (`GameModeDialog::GetReplyIconLabel` 0x0068CD80): "???" without table 202 `toolset_dlgicons`
+    /// (0x0068CDD8); the row's StrRef as text where it is not 0, empty text included (0x0068CE20); else "?" and its Name
+    /// (0x0068CE6B: the wide string at 0x00AEC7B4 is "?"), a missing row reading StrRef 0 and an empty Name. Every row of
+    /// the shipped table has a StrRef: "Persuade" for 3.
     #[cfg(feature = "gui")]
     fn icon_label(&self, icon: i32) -> Option<String> {
+        const TABLE: &str = "toolset_dlgicons.gda";
         let index = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .index
             .clone()?;
-        let text = |column| index.table_cell("toolset_dlgicons.gda", icon, column).ok();
-        text("StrRef")
-            .and_then(|c| c.number())
-            .filter(|&n| n > 0.0)
-            .and_then(|n| self.string(n as u32))
-            .filter(|t| !t.is_empty())
-            .or_else(|| text("Name").and_then(|c| c.text().map(str::to_owned)))
-            .filter(|t| !t.is_empty())
+        if index.table_rows(TABLE).is_err() {
+            return Some("???".to_owned());
+        }
+        let text = |column| index.table_cell(TABLE, icon, column).ok();
+        let strref = text("StrRef").and_then(|c| c.number()).unwrap_or(0.0) as u32;
+        Some(if strref != 0 {
+            self.string(strref).unwrap_or_default()
+        } else {
+            let name = text("Name").and_then(|c| c.text().map(str::to_owned));
+            format!("?{}", name.unwrap_or_default())
+        })
     }
 
     /// An empty response (a reply with no text, or the vector's -1): icon 0, and "(Continue.)" when `continue_text`.
@@ -974,7 +980,15 @@ impl Plugin for DialoguePlugin {
             )
             .add_systems(
                 Update,
-                (choose, voice_began, voice_line, show, bark_on, bark_place)
+                (
+                    choose,
+                    voice_began,
+                    voice_line,
+                    show,
+                    clear_asked_barks,
+                    bark_on,
+                    bark_place,
+                )
                     .chain()
                     .in_set(DialogueSystems)
                     .in_set(DialogueUpdate)
@@ -1064,6 +1078,12 @@ impl rules::Scripts for Installed<'_> {
         crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
             f.release_look_at(creature, None)
         })
+    }
+
+    fn deliver_now(&mut self, world: &mut paragon_core::World, receiver: u32, event: paragon_core::EventData) {
+        crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
+            f.run_event_script(receiver, event) // DeliverNow's ProcessEvent, 0x0064ADD0
+        });
     }
 }
 
@@ -1320,6 +1340,7 @@ fn start(
     mut speak: MessageWriter<Speak>,
     mut dialogue: ResMut<Dialogue>,
     barks: Query<(Entity, &Bark)>,
+    mut bark_voice: BarkVoice,
     mut open_at: ResMut<OpenAt>,
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     mut entry: MessageWriter<EntryAct>,
@@ -1347,30 +1368,6 @@ fn start(
     }
     // Barks ended this frame (their despawns wait for the frame's end), so none has its end action run twice.
     let mut ended = HashSet::new();
-    // What the scripts' ClearAmbientDialogs (0x006510F0) asked: `Clear(creature, creature is none, 1)` (0x006FF8E0), the barks
-    // the creature owns or is in ([`rules::bark_of`]), or every one for none.
-    let clears = std::mem::take(&mut world.0.interface.ambient_clears);
-    if !clears.is_empty() {
-        let mut scripts = Installed {
-            install: &install.0,
-            cache: &mut cache,
-            talks: Some(&talks),
-        };
-        let mut run = Runner {
-            world: &mut world,
-            scripts: &mut scripts,
-            talks: &talks,
-            owner: paragon_core::OBJECT_INVALID,
-            passed: 0,
-        };
-        for id in clears {
-            // CLEARAMBIENTDIALOGS' Clear call, 0x00651129
-            clear_barks(&mut commands, &mut run, &barks, &mut ended, |bark| {
-                // ClearAmbientDialogs 0x006510F0, Clear 0x006FF8E0
-                id == paragon_core::OBJECT_INVALID || rules::bark_of(bark.entry.owner, &bark.participants, id) // Clear's EndEntry call, 0x006FF9BE
-            });
-        }
-    }
     while dialogue.0.is_none() {
         let Some(s) = world.0.conversation.take() else { break };
         let mut scripts = Installed {
@@ -1472,6 +1469,7 @@ fn start(
             admit(&mut run.world.0, &mut playing.participants, playing.player);
             let mut clearer = BarkClearer {
                 commands: &mut commands,
+                voice: &mut bark_voice,
                 barks: &barks,
                 ended: &mut ended,
             };
@@ -1539,6 +1537,7 @@ fn start(
         info!("bark {file} by {}", s.tag);
         let mut out = BarkOut {
             commands: &mut commands,
+            voice: &mut bark_voice,
             voices: &voices,
             speak: &mut speak,
             rows: &mut rows,
@@ -1566,28 +1565,95 @@ struct BarkStart {
 }
 
 /// What a bark's start writes to: its entity, its voice and gesture, its text.
-struct BarkOut<'a, 'c, 's, 'x, 'y> {
+struct BarkOut<'a, 'c, 's, 'x, 'y, 'v> {
     commands: &'a mut Commands<'c, 's>,
+    voice: &'a mut BarkVoice<'v>,
     voices: &'a Voices,
     speak: &'a mut MessageWriter<'x, Speak>,
     rows: &'a mut MessageWriter<'y, crate::scripting::performer::PlayRow>,
     tags: &'a [(String, String)],
 }
 
+/// What a bark's end writes: its voice stopped, and the fade of its speaker's face cut where the end says so.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct BarkVoice<'w> {
+    hush: MessageWriter<'w, Hush>,
+    cancel: MessageWriter<'w, crate::audio::CancelFadeOut>,
+}
+
+/// A bark's entry gone (`EndEntry(entry, flag)` 0x006FF020, its conversation's end action run by the caller): the speaker's
+/// voice stopped, its face easing to rest or, with `cancel_fade`, at rest at once (`AnimBase::StopVoice(1, flag)` at
+/// 0x006FF0B0), and the entry gone. The voice bank's unload after it (`SoundManager::UnloadProject`) frees what Paragon
+/// reads per line, so nothing is left to unload.
+fn end_entry(commands: &mut Commands, voice: &mut BarkVoice<'_>, entity: Entity, cancel_fade: bool) {
+    if cancel_fade {
+        voice.cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Bark(entity)));
+    }
+    voice.hush.write(Hush(VoiceSlot::Bark(entity)));
+    commands.entity(entity).despawn();
+}
+
 /// The barks the test picks ended (`EndEntry` 0x006FF020, from `Clear` 0x006FF8E0): each one's conversation deleted
 /// (`EndEntry` deletes the entry's conversation, `~Conversation` 0x007F0F50), so its end action run, ambient.
+#[allow(clippy::too_many_arguments)]
 fn clear_barks(
     commands: &mut Commands,
+    voice: &mut BarkVoice<'_>,
     run: &mut Runner<'_>,
     barks: &Query<(Entity, &Bark)>,
     ended: &mut HashSet<Entity>,
+    cancel_fade: bool,
     clear: impl Fn(&Bark) -> bool,
 ) {
     for (entity, bark) in barks {
         if clear(bark) && ended.insert(entity) {
             run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
-            commands.entity(entity).despawn();
+            end_entry(commands, voice, entity, cancel_fade);
         }
+    }
+}
+
+/// The barks the world asked to end (`World::bark_clears`: `ClearAmbientDialogs`, an object destroyed, a creature taken
+/// out of its area, a cut's first bind of a participant), each request in order through `Clear` (0x006FF8E0: every one at
+/// 0x006FF997, else those of the id, 0x006FF99F and 0x006FF9B4), paused or not: `Clear` is its callers', not the manager's
+/// update's. Taken in the frame they were asked in, after the scripts and the cuts.
+#[allow(clippy::too_many_arguments)]
+fn clear_asked_barks(
+    mut commands: Commands,
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Res<Talks>,
+    barks: Query<(Entity, &Bark)>,
+    mut bark_voice: BarkVoice,
+) {
+    let asked = std::mem::take(&mut world.0.bark_clears);
+    if asked.is_empty() {
+        return;
+    }
+    let mut scripts = Installed {
+        install: &install.0,
+        cache: &mut cache,
+        talks: Some(&talks),
+    };
+    let mut run = Runner {
+        world: &mut world,
+        scripts: &mut scripts,
+        talks: &talks,
+        owner: paragon_core::OBJECT_INVALID,
+        passed: 0,
+    };
+    let mut ended = HashSet::new();
+    for clear in asked {
+        clear_barks(
+            &mut commands,
+            &mut bark_voice,
+            &mut run,
+            &barks,
+            &mut ended,
+            clear.cancel_fade,
+            |bark| clear.takes(bark.entry.owner, &bark.participants),
+        );
     }
 }
 
@@ -1599,18 +1665,20 @@ trait ClearBarks {
 }
 
 /// The barks under way, as the systems that play a dialogue's lines hold them.
-struct BarkClearer<'a, 'c, 's, 'qw, 'qs, 'b> {
+struct BarkClearer<'a, 'c, 's, 'qw, 'qs, 'b, 'v> {
     commands: &'a mut Commands<'c, 's>,
+    voice: &'a mut BarkVoice<'v>,
     barks: &'a Query<'qw, 'qs, (Entity, &'b Bark)>,
     ended: &'a mut HashSet<Entity>,
 }
 
-impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_> {
+impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_, '_> {
     fn clear_speaker(&mut self, world: &mut ScriptWorld, scripts: &mut dyn rules::Scripts, speaker: u32) {
         for (entity, bark) in self.barks {
             if rules::bark_of(bark.entry.owner, &bark.participants, speaker) && self.ended.insert(entity) {
                 rules::run_action(&mut world.0, scripts, bark.entry.owner, &CheckRef(&bark.end), true);
-                self.commands.entity(entity).despawn();
+                // `Clear(speaker, 0, 0)`: the face eases to rest (0x006FF0B0 with the flag 0).
+                end_entry(self.commands, self.voice, entity, false); // Clear's EndEntry, 0x006FF9BE
             }
         }
     }
@@ -1672,7 +1740,7 @@ fn bark_line(
 /// manager's next running update advances it (`Update` 0x006FF570: an entry with +0x2C clear takes dt off its timer, and at
 /// 0 or below, with no speaker object to wait on (+4 is -1), calls `Advance(-1)`).
 fn begin_bark(
-    out: &mut BarkOut<'_, '_, '_, '_, '_>,
+    out: &mut BarkOut<'_, '_, '_, '_, '_, '_>,
     run: &mut Runner<'_>,
     barks: &Query<(Entity, &Bark)>,
     ended: &mut HashSet<Entity>,
@@ -1682,7 +1750,7 @@ fn begin_bark(
         return;
     };
     let mut once = b.once;
-    clear_barks(out.commands, run, barks, ended, |bark| {
+    clear_barks(out.commands, out.voice, run, barks, ended, false, |bark| {
         rules::bark_of(bark.entry.owner, &bark.participants, b.owner)
     });
     if b.act {
@@ -1717,7 +1785,8 @@ fn begin_bark(
         let (entity, bark) = live[i];
         ended.insert(entity);
         run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
-        out.commands.entity(entity).despawn();
+        // `EndEntry(other, 1)` (0x006FF32A): its speaker's face at rest at once.
+        end_entry(out.commands, out.voice, entity, true);
     }
     if played == BarkLine::Refused {
         info!("bark by {} refused: a bark of its speaker plays", b.owner_tag);
@@ -1893,9 +1962,10 @@ fn choose(
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     barks: Query<(Entity, &Bark)>,
     // (one parameter: a system takes sixteen at most)
-    (faces, cutscenes): (
+    (faces, cutscenes, mut bark_voice): (
         Query<(&ScriptObject, &crate::creature::face::FacePlay)>,
         Option<Res<crate::conversation::cutscene::Cutscenes>>,
+        BarkVoice,
     ),
     mut tags: Local<Vec<(String, String)>>,
 ) {
@@ -2031,6 +2101,7 @@ fn choose(
     let mut ended = HashSet::new();
     let mut clearer = BarkClearer {
         commands: &mut commands,
+        voice: &mut bark_voice,
         barks: &barks,
         ended: &mut ended,
     };
@@ -2047,6 +2118,7 @@ fn choose(
             }
             let mut out = BarkOut {
                 commands: &mut commands,
+                voice: &mut bark_voice,
                 voices: &voices,
                 speak: &mut speak,
                 rows: &mut rows,
@@ -2076,11 +2148,12 @@ fn choose(
 }
 
 /// The voice of the conversation's line shown, asked for once as the line comes; stopped when the
-/// conversation ends.
+/// conversation ends. With it the rest of a no-cut line's `ShowLine` (0x0068E250): its animation, the revert and event 86.
 #[allow(clippy::too_many_arguments)]
 fn voice_line(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
+    (install, mut cache, talks): (Res<crate::world::level::Install>, ResMut<ScriptCache>, Res<Talks>),
     voices: Res<Voices>,
     faces: crate::creature::face::FaceLookup,
     mut dialogue: ResMut<Dialogue>,
@@ -2140,7 +2213,12 @@ fn voice_line(
             .get(speaker)
             .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
         if paragon_core::staging::sends_enters_dialogue(false, creature) {
-            crate::conversation::participants::enters_dialogue(&mut world, speaker);
+            let mut scripts = Installed {
+                install: &install.0,
+                cache: &mut cache,
+                talks: Some(&talks),
+            };
+            crate::conversation::participants::enters_dialogue(&mut world.0, &mut scripts, speaker); // 0x0068E7E7
         }
     }
     // A line's cut has the voice, from its speak-line action (cutscene.rs `advance`), and the line's own isn't played; a Skip
@@ -2293,6 +2371,7 @@ fn bark_on(
     mut speak: MessageWriter<Speak>,
     mut barks: Query<(Entity, &mut Bark, &mut Text)>,
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
+    mut bark_voice: BarkVoice,
     mut tags: Local<Vec<(String, String)>>,
     mut manager: Local<rules::AmbientManager>,
 ) {
@@ -2455,7 +2534,8 @@ fn bark_on(
             };
             run_action(&mut run, &end, true);
         }
-        commands.entity(other).despawn();
+        // `EndEntry(other, 1)` (0x006FF32A): its speaker's face at rest at once.
+        end_entry(&mut commands, &mut bark_voice, other, true); // Arm's, 0x006FF32A
     }
 }
 
@@ -2497,6 +2577,7 @@ fn restore_barks(
     mut speak: MessageWriter<Speak>,
     barks: Query<(Entity, &Bark)>,
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
+    mut bark_voice: BarkVoice,
     mut queue: Local<Vec<daolib_sys::save::SavedBark>>,
     mut tags: Local<Vec<(String, String)>>,
 ) {
@@ -2560,6 +2641,7 @@ fn restore_barks(
         let owner_tag = run.world.0.get(owner).map(|o| o.tag.clone()).unwrap_or_default();
         let mut out = BarkOut {
             commands: &mut commands,
+            voice: &mut bark_voice,
             voices: &voices,
             speak: &mut speak,
             rows: &mut rows,
@@ -2768,6 +2850,10 @@ mod tests {
 
         fn release_look_at(&mut self, world: &mut paragon_core::World, creature: u32) -> Option<rules::ReleaseShown> {
             paragon_core::Functions::new(world).release_look_at(creature, None)
+        }
+
+        fn deliver_now(&mut self, world: &mut paragon_core::World, receiver: u32, event: paragon_core::EventData) {
+            paragon_core::Functions::new(world).run_event_script(receiver, event);
         }
     }
 

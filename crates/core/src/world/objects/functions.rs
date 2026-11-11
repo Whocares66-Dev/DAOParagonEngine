@@ -973,10 +973,10 @@ impl Functions<'_> {
             }
             // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
             626 => {
-                // Clear(object, object is -1, 1) on the ambient manager (0x00651129): the entries the creature owns or whose
-                // conversation has it, or all of them for no object, ended; the host ends the barks it plays. TRUE.
-                let object = m.pop_object()?;
-                self.world.interface.ambient_clears.push(object);
+                // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)`, its barks the
+                // host's (`World::bark_clears`), then 1.
+                let id = m.pop_object()?;
+                self.world.bark_clears.push(crate::conversation::BarkClear::script(id));
                 m.push(Value::Int(1));
             }
             // Locals of type resource (`ScriptBackend::ForScript_GetLocalResource` 0x00703370, `ForScript_SetLocalResource`

@@ -326,14 +326,28 @@ fn early(panning: Option<bool>, over: bool, object: bool, aiming: bool) -> Early
 
 /// `GameMode::UpdateIdleCursor` (0x00694880), the cursor of a conversation, a cutscene and a movie (their slot 0x70 is
 /// `GameModeDialog`'s 0x0068CD50): "standard" on each frame the pointer is not where it was, "hidden_cursor" each frame
-/// once it has not moved for over 3 s, set directly, not through the interface's default.
+/// once it has not moved for over 3 s, set directly, not through the interface's default. Each mode's own (+0x74..+0x7C of its
+/// GameMode), seeded as the mode is entered: idle for the 3 s already and the pointer where it is, so a still pointer is
+/// hidden on the mode's first frame (the still path, 0x0069490E, over 3.0).
 #[derive(Default)]
 struct Idle {
     at: Option<(i32, i32)>,
     still: f32,
+    /// The mode it was seeded for.
+    mode: Option<GameMode>,
 }
 
 impl Idle {
+    /// The state of a mode entered, `at` the pointer then.
+    fn enter(&mut self, mode: GameMode, at: (i32, i32)) {
+        *self = Self {
+            at: Some(at),
+            // The hide threshold, 3.0 (0x00B0EB34), read by the still path at 0x0069492B.
+            still: 3.0,
+            mode: Some(mode),
+        };
+    }
+
     fn step(&mut self, at: (i32, i32), dt: f32) -> Option<&'static str> {
         let moved = self.at != Some(at);
         self.at = Some(at);
@@ -367,6 +381,13 @@ fn choose(
 ) {
     let w = &world.0;
     // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
+    if !matches!(
+        w.interface.game_mode,
+        GameMode::Dialog | GameMode::Cutscene | GameMode::Movie
+    ) {
+        // Left: the next of these modes entered seeds its own.
+        idle.mode = None;
+    }
     let request: Option<Request> = if w.interface.game_mode.is_explore_or_combat() {
         // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
         let panning = (mouse.pressed(MouseButton::Middle)
@@ -411,6 +432,9 @@ fn choose(
         // 0x0068CD50: the idle cursor, set directly.
         // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
         let at = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
+        if idle.mode != Some(w.interface.game_mode) {
+            idle.enter(w.interface.game_mode, at);
+        }
         idle.step(at, time.delta_secs())
             .map(|name| Request::Name(name.to_owned()))
     } else {
@@ -598,6 +622,10 @@ mod tests {
         assert_eq!(idle.step((5, 5), 1.5), Some("hidden_cursor"));
         assert_eq!(idle.step((6, 5), 0.1), Some("standard"));
         assert_eq!(idle.step((6, 5), 0.1), None);
+        // A mode entered with the pointer still hides it on its first frame (0x0069490E).
+        let at = idle.at.unwrap();
+        idle.enter(GameMode::Dialog, at);
+        assert_eq!(idle.step(at, 1.0), Some("hidden_cursor"));
     }
 
     /// A 2 x 2 8-bit cursor: palette black and white, the top-left pixel masked, hotspot (1, 0).

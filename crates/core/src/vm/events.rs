@@ -325,6 +325,8 @@ pub fn controlled_exits_area(
 fn party_leaves_area(world: &mut World) -> bool {
     let mut cleared = false;
     for o in crate::party::members(world) {
+        // RemoveFromArea (0x006B6E60) first ends the creature's barks, its voice's fade cut (`Clear(id, 0, 1)`).
+        world.bark_clears.push(crate::conversation::BarkClear::of(o, true));
         let in_area = world.get(o).is_some_and(|c| {
             world
                 .get(c.area)

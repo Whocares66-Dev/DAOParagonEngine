@@ -200,15 +200,3 @@ fn get_m2da_0x006544f0_takes_an_empty_file_name_from_a_short_call() {
     let hero = w.hero();
     assert!(call(&mut w, hero, 672, &[O(c)]).is_empty());
 }
-
-/// `ClearAmbientDialogs` (0x006510F0, command 626): TRUE, and the ambient manager is asked to clear the creature's entries
-/// (`Clear(object, object is -1, 1)`, 0x006FF8E0); the host ends the barks.
-#[test]
-fn clear_ambient_dialogs_0x006510f0_asks_the_ambient_manager_to_clear() {
-    let (mut w, area) = world();
-    let hero = w.hero();
-    let c = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
-    assert_eq!(call(&mut w, hero, 626, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut w, hero, 626, &[O(OBJECT_INVALID)]), [I(1)]);
-    assert_eq!(w.interface.ambient_clears, [c, OBJECT_INVALID]);
-}
