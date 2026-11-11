@@ -309,6 +309,22 @@ def queue_save(q):
     os.replace(tmp, QUEUE)
 
 
+def call_graph(addr):
+    """The function's direct callers and callees, from the facts store (empty when it isn't there)."""
+    p = os.path.join(FACTS, "0x%08X.json" % int(addr, 16))
+    if not os.path.exists(p):
+        return set()
+    v = json.load(open(p, encoding="utf-8"))["value"]
+    out = set()
+    for r in (v.get("callers") or []) + (v.get("callees") or []):
+        x = r.get("address") if isinstance(r, dict) else r
+        try:
+            out.add(int(x, 16))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def cmd_take(a):
     """The next open functions of a run handed to one porter, all of each function's open differences together, and
     marked taken in the queue (queue.json) under the lock, so no two porters are ever given the same function. A taking
@@ -343,7 +359,19 @@ def cmd_take(a):
             subs = set(a.subsystem.split(","))
             nodes = load_state(a.run)["nodes"]
             free = [f for f in free if nodes[f].get("subsystem") in subs]
-        take = mine + free[:max(0, a.count - len(mine))]
+        # A caller and its callee are often one behaviour (a script command and the manager method it calls), so a
+        # function whose direct caller or callee another tag holds is not handed out: two porters did one bark clear
+        # and one party-leader reorder that way (2026-11-10).
+        others = {int(f, 16) for f, t in q.items() if t["tag"] != a.tag}
+        picked, near = [], set(others)
+        for f in free:
+            if len(mine) + len(picked) >= a.count:
+                break
+            linked = call_graph(f)
+            if linked & near:
+                continue
+            picked.append(f)
+        take = mine + picked
         for f in take:
             q[f] = {"tag": a.tag, "run": os.path.basename(a.run.rstrip("\\/")), "at": q.get(f, {}).get("at", now)}
         queue_save(q)
