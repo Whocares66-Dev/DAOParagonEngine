@@ -188,7 +188,8 @@ def call_site_misses(repo, base, head, starts):
         if not path.endswith(".rs"):
             continue
         code = re.sub(r"//.*", "", text)
-        if is_test_path(path) or text.lstrip().startswith("//") or not call.search(code):
+        # An attribute (#[derive(Clone)], #[cfg(test)]) names a macro or a cfg, never a call.
+        if is_test_path(path) or text.lstrip().startswith(("//", "#[", "#![")) or not call.search(code):
             continue
         if path not in cache:
             lines = read_file(repo, head, path)

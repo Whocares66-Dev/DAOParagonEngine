@@ -76,6 +76,12 @@ class CheckReadings(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("CALLSITE crates/x/src/lib.rs:4 add_item (0x00500000): no exe call site cited"), lines)
 
+    def test_an_attribute_is_no_call(self):
+        # A ported fn named like a derive macro: #[derive(...)] above an enum is not a call to it.
+        write(self.lib, "/// Ports Derive (0x00500010).\npub fn derive() {}\n#[derive(Clone, Copy)]\npub enum E { A }\n")
+        code, lines, _ = self.run_check()
+        self.assertEqual((code, lines), (0, []))
+
     def test_call_site_cited_in_a_read_function_passes(self):
         self.reading(0x600000, 2)
         write(self.lib, PORTED + "/// Its call at 0x00600020.\nfn user() {\n    add_item();\n}\n")
