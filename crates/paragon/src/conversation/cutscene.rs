@@ -959,7 +959,8 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                         heights: ctx.heights,
                         ground: ground.as_ref(),
                     };
-                    let (position, orientation) = view.place_stage_camera( // ActionJumpToCamera::Update 0x007DF2F0, CALL at 0x007DF458
+                    let (position, orientation) = view.place_stage_camera(
+                        // ActionJumpToCamera::Update 0x007DF2F0, CALL at 0x007DF458
                         camera,
                         x.start,
                         s + q * Vec3::from_array(camera.position),
