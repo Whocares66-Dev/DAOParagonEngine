@@ -88,7 +88,7 @@ impl Functions<'_> {
                     None => OBJECT_INVALID,
                     Some(o) => o.aoe.as_ref().map_or(m.caller, |a| a.creator),
                 };
-                let e = self.new_effect(kind, creator);
+                let e = self.new_effect(kind, creator); // the CGameEffect constructor, run when the allocation is not null (0x0065C4D4) // the CGameEffect constructor, run when the allocation is not null (0x0065C4D4) // the CGameEffect constructor, run when the allocation is not null (0x0065C4D4)
                 let v = self.keep_effect(e);
                 m.push(v);
             }

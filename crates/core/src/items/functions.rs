@@ -457,7 +457,7 @@ impl Functions<'_> {
                     if let Some(at) = self.world.party_state.stored_items.get(&item).copied() {
                         let (slot, set) = (at.slot as i32, at.weapon_set as i32);
                         self.with_flags(NO_WRAPPER_CHECK, |f| {
-                            f.take_item(item);
+                            f.take_item(item); // the chest's removal inside the move, 0x00762990
                             f.equip(follower, item, slot, set);
                         });
                     }
