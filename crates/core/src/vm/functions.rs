@@ -783,7 +783,7 @@ impl Host for Functions<'_> {
                 // An object id that is not a live game object queues nothing and the event is freed (0x00657FFA:
                 // GetGameObjectById answers null, 0x00658076); the script name is not assigned either.
                 if self.world.get(object).is_some() {
-                    self.world.add_event_delta_time(object, days, ms, e, script);
+                    self.world.add_event_delta_time(object, days, ms, e, script); // DELAYEVENT's call after 0x00657FFA
                 }
             }
             _ => unreachable!("arity() lists only these"),

@@ -1710,7 +1710,7 @@ impl Functions<'_> {
                 let list = &mut self.world.party_state.non_party;
                 if let Some(at) = list.iter().position(|&f| f == o) {
                     list.remove(at);
-                    update_ai_level(self.world, o);
+                    update_ai_level(self.world, o); // slot 0x154, 0x00631E60
                 }
             }
             396 => {
