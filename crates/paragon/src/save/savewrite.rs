@@ -419,7 +419,7 @@ fn module_lists(world: &World, save: &Save) -> (String, String) {
         .get_resource::<crate::world::level::Install>()
         .and_then(|i| crate::scripting::install_data::module_override_tags(&i.0));
     #[cfg(not(feature = "gui"))]
-    let table = None;
+    let table: Option<Vec<(String, String)>> = None;
     let tag = paragon_core::panels::saves::module_override_tag(module, table.as_deref());
     let modules =
         paragon_core::panels::saves::get_module_list_with_current(&mut save.hero.module_names.clone(), module);
