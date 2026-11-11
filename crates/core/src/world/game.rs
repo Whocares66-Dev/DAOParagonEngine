@@ -372,8 +372,7 @@ impl Functions<'_> {
                         let strref = o.state.get("name_strref").copied().filter(|&id| id >= 0);
                         strref
                             .and_then(|id| self.data.and_then(|d| d.string(id)))
-                            // An area has no tag stand-in: GETNAME reads its LocString at +0x158 alone (0x0066BC58), the
-                            // default of which is "" (LocString::GetText 0x004D1EB0).
+                            // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
                             .unwrap_or_else(|| {
                                 if o.kind == ObjectType::Area {
                                     String::new()

@@ -198,9 +198,9 @@ pub struct TemplateLocals {
 /// (also kept as `declared_vars`, what the file declared before a save's variables go over them). The caller applies what the save
 /// tree kept of the area object (its variables and effects) over these.
 ///
-/// `name_strref` is the `.are`'s `Name` LocString, which the `.are` loader reads (`push 0xAE5954` at 0x00682DD6, the reader
-/// called at 0x00682DEB) into the area's LocString member at +0x158 (0x00682DF7-0x00682E3B); GetName of an area is that
-/// member's `LocString::GetText` (`GETNAME` 0x0066BBA0, at 0x0066BC58-0x0066BC5E), kept here as `state["name_strref"]`.
+/// `name_strref` is the `.are`'s `Name` LocString, which the `.are` loader reads into the area's LocString member at +0x158
+/// (DAOLib dev/GUI.md, "What it is filled from"); GetName of an area is that member's text (`GETNAME` 0x0066BBA0, at
+/// 0x0066BC58), kept here as `state["name_strref"]`.
 pub fn add_area_object(
     world: &mut World,
     saved_id: Option<u32>,

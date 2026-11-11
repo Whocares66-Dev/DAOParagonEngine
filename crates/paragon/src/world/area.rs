@@ -117,7 +117,7 @@ pub struct Area {
     pub saved_state: Option<(Vec<daolib_sys::save::Var>, Vec<daolib_sys::save::SavedEffect>)>,
     /// The areas of effect the save tree kept (savegame.rs `restore_aoe`).
     pub saved_aoes: Vec<daolib_sys::save::SavedAoe>,
-    /// Its `Name` LocString's strref (`CCArea` .are loader 0x00682DD6, the member at +0x158): what GetName answers.
+    /// Its `Name` LocString's strref (the member at +0x158 of `CCArea`, DAOLib dev/GUI.md): what GetName answers.
     pub name_strref: Option<u32>,
 }
 
