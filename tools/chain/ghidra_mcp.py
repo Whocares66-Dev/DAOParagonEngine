@@ -307,6 +307,10 @@ res = {}
 for a in @ARG@:
     ad = toAddr(a)
     f = fm.getFunctionAt(ad)
+    if f is None and L.getInstructionAt(ad) is not None:
+        # An instruction inside a function stands for that function: `TEST byte ptr [ESP+0xc], 0x10` at 0x0070D63C
+        # holds 0x10, which reading the instruction's bytes as data never finds.
+        f = fm.getFunctionContaining(ad)
     vals = []
     if f is None:
         vals = data_values(ad)
@@ -400,7 +404,7 @@ class Exe:
 
     def consts(self, addrs):
         """For each address: the numbers a function's instructions hold or read, or the values stored at data."""
-        return self._batch("consts", CONSTS, sorted(set(addrs)))
+        return self._batch("consts2", CONSTS, sorted(set(addrs)))  # consts2: an instruction address is its function
 
     def slots(self, pairs):
         """For each (vtable, slot offset): the pointer in the slot and the function it is."""
