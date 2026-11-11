@@ -257,9 +257,6 @@ pub(crate) fn on_item_removed(world: &mut World, item: u32, ability: i32, tag: &
             None => remove_ability(world, m, ability, tag, Removal::Whole),
         }
     }
-    for m in dropped {
-        announce(world, m, ability, crate::vm::value::OBJECT_INVALID, -1);
-    }
 }
 
 /// A creature joining the pool is given the hero's instances (`GuiAbilitiesAddIfNotOwner` 0x00719B30 ->
