@@ -304,7 +304,7 @@ pub fn pick(
     let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, hero, &scene, &creatures);
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
-        let add = inputs.down(crate::input::NumberedInput::SelectionModifier);
+        let add = inputs.is_down(crate::input::NumberedInput::SelectionModifier);
         // Only a party member: `Party::Select` (0x00639E50, reached from 0x0070C0B0 with the cursor's object) tests no
         // more than +0x7F9 and life, and +0x7F9 is 1 from the constructor (0x006BA402) for every creature, so a hostile
         // clicked would become the controlled creature (seen: a genlock controlled, then destroyed, and the party
@@ -434,7 +434,7 @@ fn quickbar_keys(
         caster,
         s.item,
         conjuring,
-        inputs.down(crate::input::NumberedInput::ForceSelfTarget),
+        inputs.is_down(crate::input::NumberedInput::ForceSelfTarget),
     );
 }
 
