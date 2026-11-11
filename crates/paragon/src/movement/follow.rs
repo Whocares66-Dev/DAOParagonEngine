@@ -82,7 +82,7 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
         match *m {
             KeyMessage::SelectPartyMember { index, inclusive } => {
                 if let Some(&member) = paragon_core::members_in_order(w).get(usize::from(index)) {
-                    paragon_core::select(w, member, inclusive);
+                    paragon_core::select(&mut paragon_core::Functions::new(w), member, inclusive);
                 }
             }
             KeyMessage::ToggleFullPartySelect => paragon_core::select_all(w),

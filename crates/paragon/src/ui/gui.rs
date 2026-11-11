@@ -3441,7 +3441,7 @@ fn drive(
     if let Some(member) = portrait_clicked {
         let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
         if paragon_core::party_members(&world.0).contains(&member) {
-            let changed = paragon_core::select(&mut world.0, member, add);
+            let changed = paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), member, add);
             info!(
                 "portrait click: {} {}",
                 world.0.get(member).map_or("?", |o| o.tag.as_str()),
@@ -5232,7 +5232,7 @@ fn actions(
             // and the screens are hidden, back to the world to pick the target.
             if world.0.interface.game_mode == paragon_core::GameMode::Gui && targeting.is_in_targeting_mode() {
                 if let Some(selected) = tree.0.lock().unwrap().selected_char {
-                    paragon_core::select(&mut world.0, selected, false);
+                    paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), selected, false);
                 }
                 messages.0.lock().unwrap().push("GUI.HideFullScreenGUI".into());
             }

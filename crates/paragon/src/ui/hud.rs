@@ -311,7 +311,7 @@ pub fn pick(
         // deaf to orders). What keeps the engine's select to the party (the binding's condition, or the hover value
         // 0x0070F270 gives for a hostile) is not read: inferred (#169).
         let member = paragon_core::members_in_order(&world.0).contains(&object);
-        if member && paragon_core::select(&mut world.0, object, add) {
+        if member && paragon_core::select(&mut paragon_core::Functions::new(&mut world.0), object, add) {
             taken.0 = true;
             return;
         }
