@@ -302,8 +302,8 @@ pub fn pick(
         return;
     };
     let hero = paragon_core::controlled(&world.0);
-    let skipped = pick_skips(&world.0, game.is_tactical_view());
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures);
+    let skipped = pick_skips(&world.0, game.is_tactical_view()); // IsTacticalCamera, 0x0070EC76 (0x0076EF50)
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures); // 0x0070F27B
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
         let add = inputs.is_down(crate::input::NumberedInput::SelectionModifier);
@@ -387,8 +387,8 @@ fn double_click(
     else {
         return;
     };
-    let skipped = pick_skips(&world.0, game.is_tactical_view());
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures);
+    let skipped = pick_skips(&world.0, game.is_tactical_view()); // IsTacticalCamera, 0x0070EC76 (0x0076EF50)
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, skipped, &scene, &creatures); // 0x0070F27B
     // Only where the hover is a party member: the contexts that bind the message (`UpdateInputContext` 0x00710120).
     if let Some(object) = hit
         && paragon_core::members_in_order(&world.0).contains(&object)

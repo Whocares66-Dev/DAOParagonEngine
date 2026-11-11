@@ -1395,7 +1395,10 @@ fn refresh_tree(
             };
             return (named(1, ability, "NameStrRef"), icon);
         }
-        (named(COMMANDS_TABLE, c.kind, "StrRef"), text(COMMANDS_TABLE, c.kind, "Icon"))
+        (
+            named(COMMANDS_TABLE, c.kind, "StrRef"),
+            text(COMMANDS_TABLE, c.kind, "Icon"),
+        )
     };
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
     let bar = paragon_core::party_bar(w); // 0x0063623B, 0x006373B5
