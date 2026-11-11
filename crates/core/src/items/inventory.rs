@@ -537,13 +537,19 @@ impl Functions<'_> {
         }
         if let Some(owner) = wearer {
             self.add_stat_modifiers(owner, item);
-            let mapped = self
+            // `SlotItemLocation::GetSlotOfItem` (0x007F4EE0): the slot the wearer holds the item in.
+            let slot = self
                 .world
                 .get(owner)
                 .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item))
-                .is_some_and(|(slot, _)| matches!(slot, 0 | 1 | 2 | 4..=8)); // 0x007480D0's mapped slots
-            if mapped {
-                self.appearance_changed(owner); // SetAppearance call, 0x00756629
+                .map_or(crate::animation::character::NO_SLOT.into(), |(slot, _)| *slot);
+            let appearance_slot = crate::animation::character::slot_of_inventory_slot(slot);
+            if usize::from(appearance_slot) < crate::animation::character::APPEARANCE_SLOTS {
+                // `CAppearance::SetSlotMaterialType` (0x00747DD0, called at 0x00756615), then `SetAppearance` (0x00756629).
+                if let Some(o) = self.world.get_mut(owner) {
+                    o.creature.slot_looks.set_slot_material_type(appearance_slot, material);
+                }
+                self.appearance_changed(owner);
                 // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
                 if let Some(o) = self.world.get_mut(owner) {
                     crate::world::creature::recheck_instant(o, true);

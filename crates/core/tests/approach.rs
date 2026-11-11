@@ -138,3 +138,24 @@ fn a_walking_approach_has_no_end_but_its_arrival() {
     let ms = failed_at.expect("a walker creeping 1 cm an update stands");
     assert!((2000.0..2100.0).contains(&ms), "out of combat after 2 s, at {ms} ms");
 }
+
+/// `GetTransitionClipId` 0x00A69BA0: `EnterStop` (argument 1) gets the id anim event 0x19 named (+0x60); `StopClipTravelLeft`
+/// and `StopTriggerGuard` (argument 0) get, in mode 8, the stop clip playing (+0x5C), whose travel they measure from time 0
+/// (0x00A69BB9, 0x00A69BC0); the pause is none (0x00A69BC8); the global or the strafing byte switch it off (0x00A69BA8, 0x00A69BAD).
+#[test]
+fn get_transition_clip_id_names_the_playing_stop_clip_for_the_travel_queries() {
+    use paragon_core::movement::{ANIM_MODE_STOP, get_transition_clip_id};
+    // Entering: the named id only.
+    assert_eq!(get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 7, 4), 4);
+    // The travel queries while a stop plays: the playing clip, not the (cleared) named one.
+    assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 7, 0), 7);
+    // Another mode, or nothing playing: the named id.
+    assert_eq!(get_transition_clip_id(true, false, false, 2, 7, 4), 4);
+    assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 0, 4), 4);
+    // The pause is none, either way it was chosen.
+    assert_eq!(get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 1, 0), 0);
+    assert_eq!(get_transition_clip_id(true, false, true, 0, 0, 1), 0);
+    // Switched off.
+    assert_eq!(get_transition_clip_id(false, false, false, ANIM_MODE_STOP, 7, 4), 0);
+    assert_eq!(get_transition_clip_id(true, true, false, ANIM_MODE_STOP, 7, 4), 0);
+}

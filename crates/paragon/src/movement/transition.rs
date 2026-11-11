@@ -51,18 +51,28 @@ pub struct Held {
     pub node: AnimationNodeIndex,
 }
 
-/// anim_base's `pause`: a stop clip's own event 25 names it, which the chooser answers as none
-/// (`GetTransitionClipId` 0x00A69BA0).
-const PAUSE: i32 = 1;
-
-/// The stop clip's row as the chooser gives it (`GetTransitionClipId` 0x00A69BA0): the last one event 25 named, none for
-/// none or the pause.
+/// The stop clip's row as the chooser gives it to `EnterStop` (`GetTransitionClipId` 0x00A69BA0 with argument 1): the last one
+/// event 25 named, none for none or the pause. s_startStopEnabled (0x00C1CFAC) is on and the strafing byte (+0x6F) off.
 pub fn stop_row(named: i32) -> Option<i32> {
-    (named != 0 && named != PAUSE).then_some(named)
+    let id = paragon_core::movement::get_transition_clip_id(true, false, true, 0, 0, named);
+    (id != 0).then_some(id)
+}
+
+/// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument 0,
+/// called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last one event
+/// 25 named (+0x60).
+fn travel_query_row(walker: &Walker) -> Option<i32> {
+    let (mode, playing) = match walker.held {
+        Some(held) if held.kind == Kind::Stop => (paragon_core::movement::ANIM_MODE_STOP, held.row),
+        _ => (0, 0),
+    };
+    let id = paragon_core::movement::get_transition_clip_id(true, false, false, mode, playing, walker.stop_row);
+    (id != 0).then_some(id)
 }
 
 /// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature, from its walker and its animation player: the clip is
-/// the one the chooser names ([`stop_row`], `GetTransitionClipId` 0x00A69BA0), at its start, else, while the controller
+/// the one the chooser names ([`travel_query_row`], `GetTransitionClipId` 0x00A69BA0 with argument 0: the stop clip
+/// playing, else the one named), at its start, else, while the controller
 /// stops (state 3), the clip it holds at its own time (the player's); a creature in combat plays no transition clip (the
 /// combat trees' `Transition` node is empty), and one with no animation player (`player` none) has no anim controller.
 pub fn stop_clip_travel_left(
@@ -79,7 +89,7 @@ pub fn stop_clip_travel_left(
         let file = install.anim_clip(tree.appearance, tree.gender, row)?;
         crate::creature::root_motion::gad(install, &file)
     };
-    let clip = match (stop_row(walker.stop_row), walker.held, in_combat) {
+    let clip = match (travel_query_row(walker), walker.held, in_combat) {
         (_, _, true) => None,
         (Some(row), _, _) => gad_of(row).map(|gad| (gad, 0.0)),
         (None, Some(held), _) if walker.motion == Motion::Stopping => {

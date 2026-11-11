@@ -571,6 +571,33 @@ fn hands_back_to_pause(
     main.is_some_and(|m| m != pause && moves.contains(&m))
 }
 
+/// `MovementAnimController::ClearTransition` (0x00A6A2B0) for the clip held: with none held (+0x5C 0) nothing is done
+/// (0x00A6A2B8). The root motion is reset only when its clip is the held row (0x00A6A2CA; a root motion of another clip, a
+/// swing's or a victim's, is left to run), and the held clip's weight fades to 0 over the blend (`AnimBase::SetWeightById`
+/// 0x00A5C840 with the blend time +0x50, [`MOVE_BLEND`](crate::scripting::performer::MOVE_BLEND)), by [`ClipSet::let_go`].
+/// The clip that is the main one is faded by the play that follows each call here (`PlayTransition` 0x00A6A300, `EnterStop`:
+/// [`ClipSet::play`] lets the clip before it go over the same blend), so `let_go`, which leaves the main clip to that play,
+/// is all the fade the other clips need.
+fn clear_transition(
+    commands: &mut Commands,
+    entity: Entity,
+    walker: &mut Walker,
+    root: &mut Option<&mut RootMotion>,
+    player: Option<&AnimationPlayer>,
+    transitions: Option<&mut ClipSet>,
+) {
+    let Some(held) = walker.held.take() else {
+        return;
+    };
+    if root.as_deref().is_some_and(|r| r.clip_row() == Some(held.row)) {
+        commands.entity(entity).remove::<RootMotion>();
+        *root = None;
+    }
+    if let (Some(player), Some(transitions)) = (player, transitions) {
+        transitions.let_go(player, held.node, crate::scripting::performer::MOVE_BLEND);
+    }
+}
+
 /// The stop clip's row the chooser gives (`GetTransitionClipId` 0x00A69BA0), 0 for none.
 fn stop_row_of(walker: &Walker) -> i32 {
     crate::movement::transition::stop_row(walker.stop_row).unwrap_or(0)
@@ -600,7 +627,7 @@ fn enter_stop(
     );
     commands
         .entity(entity)
-        .insert(RootMotion::start(gad, at.translation, walker.facing, scale, 1.0, 1.0));
+        .insert(RootMotion::start(gad, at.translation, walker.facing, scale, 1.0, 1.0).of_row(row));
     transitions.play(player, node, crate::scripting::performer::MOVE_BLEND);
     walker.held = Some(Held {
         kind: Kind::Stop,
@@ -862,10 +889,14 @@ fn walk(
         // A new move cuts a stop or a turn at once: its clip and its root motion (`UpdateMotion` from mode 8 or 0x10 to
         // the start, `PlayTransition`'s reset of the clip held, 0x00A6A2B0).
         if moving && matches!(walker.motion, Motion::Stopping | Motion::Turning) {
-            if walker.held.take().is_some() && root.is_some() {
-                commands.entity(entity).remove::<RootMotion>();
-                root = None;
-            }
+            clear_transition(
+                &mut commands,
+                entity,
+                &mut walker,
+                &mut root,
+                player.as_deref(),
+                transitions.as_deref_mut(),
+            );
             walker.set_state(Motion::Idle);
         }
 
@@ -907,14 +938,9 @@ fn walk(
                         at.translation,
                         angle.to_degrees()
                     );
-                    commands.entity(entity).insert(RootMotion::start(
-                        gad,
-                        at.translation,
-                        walker.facing,
-                        scale,
-                        yaw_scale,
-                        1.0,
-                    ));
+                    commands.entity(entity).insert(
+                        RootMotion::start(gad, at.translation, walker.facing, scale, yaw_scale, 1.0).of_row(row),
+                    );
                     transitions.play(player, node, crate::scripting::performer::MOVE_BLEND);
                     walker.held = Some(Held {
                         kind: Kind::Start,
@@ -956,14 +982,9 @@ fn walk(
                     let rate = turn_rate(totals.length, degrees, performer.is_some_and(|p| p.in_combat()));
                     let yaw_scale = turn_yaw_scale(degrees, totals.end_yaw);
                     debug!("turn row {row}: {degrees:.1} degrees, rate {rate:.3}, yaw x{yaw_scale:.3}");
-                    commands.entity(entity).insert(RootMotion::start(
-                        gad,
-                        at.translation,
-                        walker.facing,
-                        1.0,
-                        yaw_scale,
-                        rate,
-                    ));
+                    commands.entity(entity).insert(
+                        RootMotion::start(gad, at.translation, walker.facing, 1.0, yaw_scale, rate).of_row(row),
+                    );
                     transitions
                         .play(player, node, crate::scripting::performer::MOVE_BLEND)
                         .set_speed(rate);
@@ -1109,9 +1130,14 @@ fn walk(
             && walker.held.is_some_and(|h| h.kind == Kind::Start)
             && root.is_some()
         {
-            commands.entity(entity).remove::<RootMotion>();
-            root = None;
-            walker.held = None;
+            clear_transition(
+                &mut commands,
+                entity,
+                &mut walker,
+                &mut root,
+                player.as_deref(),
+                transitions.as_deref_mut(),
+            );
             let remaining = distance_to_end(&walker, at.translation);
             let stop = clip_of(stop_row_of(&walker)).map(|s| (s, remaining));
             began |= enter_stop(

@@ -40,6 +40,84 @@ pub fn tinted_node(slot: usize, has_node: impl Fn(&str) -> bool) -> Option<&'sta
     }
 }
 
+/// The slots of an appearance that carry an item's looks (`CAppearance::SetSlotHeraldry` 0x00747D90 and `SetSlotMaterialType`
+/// 0x00747DD0 test `slot < 7`).
+pub const APPEARANCE_SLOTS: usize = 7;
+
+/// The "no slot" answer of `SlotOfInventorySlot` (0x007480D0, its default case) and `MaskToSlot` (0x00A66490): 0xFF.
+pub const NO_SLOT: u8 = 0xFF;
+
+/// The heraldry byte `ClearInventorySlot` writes (0x007489C0, `SetSlotHeraldry(slot, 0xFF)`).
+pub const CLEARED_HERALDRY: u8 = 0xFF;
+
+/// The material `ClearInventorySlot` writes (0x007489C0, `SetSlotMaterialType(slot, -1)`).
+pub const CLEARED_MATERIAL: i32 = -1;
+
+/// The cases of `SlotOfInventorySlot`'s switch (the jump at 0x007480D9, 0x007480D0), as (inventory slot, appearance slot): the main hand 0 to 3, the off
+/// hand and the ranged ammunition 1 and 2 to 4, the chest 4 to 0, the head 5 to 5, the boots 6 to 2, the gloves 7 to 1 and the
+/// cloak 8 to 6; any other inventory slot has none.
+const APPEARANCE_SLOT_OF: [(i32, u8); 8] = [(0, 3), (1, 4), (2, 4), (4, 0), (5, 5), (6, 2), (7, 1), (8, 6)];
+
+/// `CAppearance::SlotOfInventorySlot` (0x007480D0): the appearance slot an inventory slot is drawn in, [`NO_SLOT`] for none.
+pub fn slot_of_inventory_slot(inventory_slot: i32) -> u8 {
+    APPEARANCE_SLOT_OF
+        .iter()
+        .find(|(inventory, _)| *inventory == inventory_slot)
+        .map_or(NO_SLOT, |(_, appearance)| *appearance)
+}
+
+/// The slots `Items::MaskToSlot` (0x00A66490) tries: bits 0 to 0x13.
+const MASK_SLOTS: u8 = 0x14;
+
+/// `Items::MaskToSlot` (0x00A66490): the lowest slot whose bit is set in `mask`, else [`NO_SLOT`].
+pub fn mask_to_slot(mask: u32) -> u8 {
+    (0..MASK_SLOTS).find(|bit| mask & (1 << bit) != 0).unwrap_or(NO_SLOT)
+}
+
+/// The per-slot values of a creature's appearance (the appearance's tint block) that its items write: the heraldry bytes
+/// (+0xD3 + slot, `SetSlotHeraldry`; the list a save keeps, GFF4 0x3FC6) and the material types (+0xDC + 4 slot,
+/// `SetSlotMaterialType`). `None` where nothing has written the slot since the creature was made (what the creature template's load writes is the loader's).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotLooks {
+    pub heraldry: [Option<u8>; APPEARANCE_SLOTS],
+    pub material: [Option<i32>; APPEARANCE_SLOTS],
+}
+
+impl SlotLooks {
+    /// `CAppearance::SetSlotHeraldry` (0x00747D90): the byte kept for a slot below 7.
+    pub fn set_slot_heraldry(&mut self, slot: u8, value: u8) {
+        if let Some(h) = self.heraldry.get_mut(usize::from(slot)) {
+            *h = Some(value);
+        }
+    }
+
+    /// `CAppearance::SetSlotMaterialType` (0x00747DD0): the material kept for a slot below 7.
+    pub fn set_slot_material_type(&mut self, slot: u8, value: i32) {
+        if let Some(m) = self.material.get_mut(usize::from(slot)) {
+            *m = Some(value);
+        }
+    }
+
+    /// `CAppearance::SetSlotFromItem` (0x00748DA0) for the two values kept here: the item's heraldry byte (item +0x46C) and
+    /// material (+0x4FC) in the appearance slot its inventory slot maps to.
+    pub fn set_slot_from_item(&mut self, inventory_slot: i32, heraldry: u8, material: i32) {
+        let slot = slot_of_inventory_slot(inventory_slot);
+        if slot != NO_SLOT {
+            self.set_slot_heraldry(slot, heraldry);
+            self.set_slot_material_type(slot, material);
+        }
+    }
+
+    /// `CAppearance::ClearInventorySlot` (0x007489C0) for the two values kept here: heraldry 0xFF and material -1.
+    pub fn clear_inventory_slot(&mut self, inventory_slot: i32) {
+        let slot = slot_of_inventory_slot(inventory_slot);
+        if slot != NO_SLOT {
+            self.set_slot_heraldry(slot, CLEARED_HERALDRY);
+            self.set_slot_material_type(slot, CLEARED_MATERIAL);
+        }
+    }
+}
+
 /// The scale a model is drawn at, from its appearance's row of apr_base (CAppearance::ApplyModelScale 0x006A13C0, called at the end
 /// of SetupHeadParts 0x006BFCD0): ModelScaleX, ModelScaleY and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or
 /// none: the first column the row cannot give leaves the model unscaled (CRules::GetFloat false). `cell` reads a column of the

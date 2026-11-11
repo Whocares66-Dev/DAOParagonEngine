@@ -814,7 +814,9 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let on = m.pop_int()? != 0;
-                self.set_modal_ability(o, ability, on);
+                // `ScriptCommand::SETMODALABILITY` calls `Engine_SetModalAbilityGUI` (0x0071DA90) at 0x00669F0A with quiet 0, which
+                // tells the interface through `SetAbilityGuiAttribute` (0x00719A40) at 0x0071DCA8.
+                self.set_modal_ability(o, ability, on, false); // call at 0x00669F0A
             }
             // IsModalAbilityActive 0x0066DD80: handler (DAOLib dev/script_commands)
             726 => {

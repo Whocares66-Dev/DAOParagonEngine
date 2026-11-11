@@ -158,6 +158,10 @@ pub struct CreatureData {
     /// #34: its party AI switched off (the tactics' `Enabled` false, +0x5C; party.rs's
     /// `party_ai`).
     pub party_ai_off: bool,
+    /// The heraldry and material its appearance's slots hold, as its items wrote them (equip, unequip, `SetItemHeraldry`,
+    /// `SetItemMaterialType`): [`SlotLooks`](crate::animation::character::SlotLooks). The model is drawn from them again
+    /// when they change (`SetAppearance` 0x006C1400); a save keeps the heraldry list (GFF4 0x3FC6).
+    pub slot_looks: crate::animation::character::SlotLooks,
     /// Its appearance before `SetAppearanceType` changed it.
     pub original_appearance: Option<i32>,
     /// The appearance row its animation base was built for: the row it had when `SetAppearanceType` first met it, kept

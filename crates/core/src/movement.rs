@@ -459,6 +459,37 @@ impl LeafPhase {
     }
 }
 
+/// The anim controller's mode while a stop clip plays (`MovementAnimController` +0x54 against 8, `GetTransitionClipId` 0x00A69BA0).
+pub const ANIM_MODE_STOP: i32 = 8;
+
+/// anim_base's `pause` row: a clip id of 1 is answered as none (`GetTransitionClipId` 0x00A69BC8).
+pub const PAUSE_CLIP_ID: i32 = 1;
+
+/// `MovementAnimController::GetTransitionClipId` (0x00A69BA0): the transition clip the controller names, 0 for none.
+/// `enabled` is the global s_startStopEnabled (0x00C1CFAC) and `strafing` the byte at +0x6F, either of which (off, set)
+/// answers none (0x00A69BA8, 0x00A69BAD). With `entering` (the stack argument, nonzero: `EnterStop` passes 1) the answer
+/// is `named`, the id the last anim event 0x19 gave (+0x60); with it 0 (`StopClipTravelLeft`, `StopTriggerGuard`) and the
+/// controller in mode 8 with a clip playing (`playing`, +0x5C, nonzero) it is that clip (0x00A69BB9, 0x00A69BC0). The
+/// pause becomes none (0x00A69BC8).
+pub fn get_transition_clip_id(
+    enabled: bool,
+    strafing: bool,
+    entering: bool,
+    mode: i32,
+    playing: i32,
+    named: i32,
+) -> i32 {
+    if !enabled || strafing {
+        return 0;
+    }
+    let id = if !entering && mode == ANIM_MODE_STOP && playing != 0 {
+        playing
+    } else {
+        named
+    };
+    if id == PAUSE_CLIP_ID { 0 } else { id }
+}
+
 /// The travel a stop or start clip has left (`MovementController::StopClipTravelLeft` 0x00A636B0): the distance from the
 /// clip's gob translation at its playhead (`AnimClip::GetGobTranslation`; the clip's start, time 0, for the clip
 /// the anim controller names by id, `GetTransitionClipId` 0x00A69BA0, else the held clip's own time when the controller is

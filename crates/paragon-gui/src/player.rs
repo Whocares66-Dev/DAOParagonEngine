@@ -973,7 +973,7 @@ impl Gui {
                 }
             }
         }
-        tokens::deliver_tokens(&mut pending, |ids, values, pending| {
+        tokens::deliver(&mut pending, |ids, values, pending| {
             let ids: Vec<Value> = ids.iter().map(|id| Value::Number(*id as f64)).collect();
             let values: Vec<Value> = values.iter().map(|v| Value::String(v.clone())).collect();
             self.set_variable("TokenManager.BatchTokenReplacementCallbackIDs", Value::List(ids));

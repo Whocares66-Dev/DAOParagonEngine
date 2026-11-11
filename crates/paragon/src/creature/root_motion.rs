@@ -81,6 +81,9 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32
 pub struct RootMotion {
     /// The clip held (+0x40); none for a swing's lunge, which runs with no clip (+0x6A).
     gad: Option<Arc<Gad>>,
+    /// The animation table's row of the clip held (the clip object's +0xC, which `ClearTransition` 0x00A6A2B0 compares with
+    /// the transition row at 0x00A6A2CA), where the clip is a transition's; none for any other.
+    clip_row: Option<i32>,
     /// The root motion's place (RootMotion +0): where it started, moved toward the placement's target while that lerps.
     from: Vec3,
     /// The facing it started with, radians (the creature's, a model looking along +y at 0), the controller's turns since
@@ -112,6 +115,7 @@ impl RootMotion {
         let turns = gad.yaw_degrees().abs() > 1e-6;
         Self {
             gad: Some(gad),
+            clip_row: None,
             from,
             facing,
             translation_scale,
@@ -123,6 +127,17 @@ impl RootMotion {
             by_controller: false,
             facing_delta: 0.0,
         }
+    }
+
+    /// Names the row of the clip held (a transition clip's).
+    pub fn of_row(mut self, row: i32) -> Self {
+        self.clip_row = Some(row);
+        self
+    }
+
+    /// The row of the clip held, where it was named ([`of_row`](Self::of_row)).
+    pub fn clip_row(&self) -> Option<i32> {
+        self.clip_row
     }
 
     /// `EndShared`'s `animation +0xE8..+0xEA = 0` (0x00746AE8 region): the placement's ease flags off, so its position and yaw
@@ -142,6 +157,7 @@ impl RootMotion {
     pub fn lunge(from: Vec3, facing: f32, target: Vec3, end_ms: i32, rate: f32) -> Self {
         Self {
             gad: None,
+            clip_row: None,
             from,
             facing,
             translation_scale: 1.0,

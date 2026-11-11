@@ -116,7 +116,7 @@ pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) 
             }
             ContextCommand::BlockByDefault(name) => {
                 if let Some(g) = modes.named(&name) {
-                    modes.block_game_messages_by_default(g);
+                    modes.bar_other_texts(g);
                 }
             }
         }

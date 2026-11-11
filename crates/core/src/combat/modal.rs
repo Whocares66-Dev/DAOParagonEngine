@@ -61,6 +61,10 @@ pub struct BlendTreeChange {
     /// Queued as a play-animation sub-action (after what the creature does); else applied at once
     /// (`ApplyAnimationTree(creature, 2, tree, 0)`, the switch-off of a creature under a command).
     pub queued: bool,
+    /// The on change's `quiet` argument (`Engine_SetModalAbilityGUI` 0x0071DA90's third): the queued 0x88 sub-action carries
+    /// `quiet == 0` as its second value (0x0071DC47), so a save load's (quiet 1) carries 0 and a script's 1. Off changes carry
+    /// the fixed 2 (0x89) and are never quiet.
+    pub quiet: bool,
 }
 
 /// What the interface is told of a modal ability (`CCCreatureStats::SetAbilityGuiAttribute` 0x00719A40(ability, value):
@@ -110,6 +114,7 @@ impl Functions<'_> {
                 tree,
                 on: false,
                 queued,
+                quiet: false,
             });
         }
     }
@@ -125,11 +130,11 @@ impl Functions<'_> {
     /// creature, which must exist): a mode on is added to the stats' list unless it is there, off is taken out if it is
     /// there. Only a real change of the list asks for its blend tree (an on already on, an off already off, ask nothing),
     /// and only when the ability has one and [`Self::held_items_allow_tree`] says the hands allow it, off as on: sub-action
-    /// 0x88 (on, third parameter `quiet == 0`, which the command passes as 0) or 0x89 (off). Then the interface is told of
+    /// 0x88 (on, its value `quiet == 0`: the command passes `quiet` 0, a save's load of its modal list 1, 0x0071DC47) or 0x89 (off). Then the interface is told of
     /// the ability (`SetAbilityGuiAttribute` 0x00719A40 with 1 on, 0 off, INT_MIN for no change), recorded in
     /// [`CreatureData::ability_gui`](crate::combat::CreatureData). `SwitchModalAbilityOff` ([`Self::switch_modal_off`]) is
     /// another path with no hand test.
-    pub(crate) fn set_modal_ability(&mut self, creature: u32, ability: i32, on: bool) {
+    pub fn set_modal_ability(&mut self, creature: u32, ability: i32, on: bool, quiet: bool) {
         if self.world.get(creature).is_none() {
             return;
         }
@@ -156,9 +161,12 @@ impl Functions<'_> {
             return;
         }
         if let Some(tree) = tree.filter(|_| hands_allow) {
-            o.creature
-                .blend_tree_changes
-                .push(BlendTreeChange { tree, on, queued: true });
+            o.creature.blend_tree_changes.push(BlendTreeChange {
+                tree,
+                on,
+                queued: true,
+                quiet,
+            });
         }
         match o.creature.ability_gui.iter_mut().find(|g| g.ability == ability) {
             Some(g) => g.value = value,
@@ -548,10 +556,10 @@ mod tests {
         assert_eq!(world.get(c).unwrap().creature.modal, [BEAR]);
         // Switched on again later, the mode takes the end of the order, not its id's place.
         let mut f = Functions::new(&mut world);
-        f.set_modal_ability(c, OTHER, true);
-        f.set_modal_ability(c, 5, true);
-        f.set_modal_ability(c, OTHER, true);
-        assert_eq!(world.get(c).unwrap().creature.modal, [BEAR, OTHER, 5]);
+        f.set_modal_ability(c, OTHER, true, false);
+        f.set_modal_ability(c, PLAIN, true, false);
+        f.set_modal_ability(c, OTHER, true, false);
+        assert_eq!(world.get(c).unwrap().creature.modal, [BEAR, OTHER, PLAIN]);
     }
 
     #[test]
@@ -583,12 +591,13 @@ mod tests {
         let (mut world, mut scripts, c) = scene(&[]);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
-        f.set_modal_ability(c, BEAR, true);
-        f.set_modal_ability(c, OTHER, true);
+        f.set_modal_ability(c, BEAR, true, false);
+        f.set_modal_ability(c, OTHER, true, false);
         let tree = |on, queued| BlendTreeChange {
             tree: "bear_tree".into(),
             on,
             queued,
+            quiet: false,
         };
         assert_eq!(
             std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes),
@@ -620,6 +629,19 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_modal_toggle_still_queues_the_blend_tree_with_its_value_zero() {
+        // 0x0071DC47: a save load's SetModalAbilityGUI(id, 1, quiet 1) queues the 0x88 animation all the same; quiet is only the
+        // sub-action's value (quiet == 0), 0 here, 1 for a script's call.
+        let (mut world, _, c) = scene(&[]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, BEAR, true, true);
+        let changes = std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes);
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].on && changes[0].quiet);
+    }
+
+    #[test]
     fn a_modal_toggle_asks_for_its_animation_only_on_a_change_and_the_hands_allow_it_either_way() {
         // 0x0071DA90: the blend tree is queued inside the branch that changed the list, on and off alike, when the ability
         // has a tree and `ok` (either hand reading 1, an empty hand counting as 1); an unchanged call asks nothing.
@@ -628,7 +650,7 @@ mod tests {
         let toggle = |world: &mut World, ability, on| {
             let mut f = Functions::new(world);
             f.data = Some(&Rows);
-            f.set_modal_ability(c, ability, on);
+            f.set_modal_ability(c, ability, on, false);
             std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes).len()
         };
         // Twice on is one request, twice off is one.
@@ -667,17 +689,17 @@ mod tests {
         let told = |value| [AbilityGuiAttribute { ability: OTHER, value }];
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
-        f.set_modal_ability(c, OTHER, false);
+        f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(gui(&world), told(i32::MIN));
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
-        f.set_modal_ability(c, OTHER, true);
+        f.set_modal_ability(c, OTHER, true, false);
         assert_eq!(f.world.get(c).unwrap().creature.ability_gui, told(1));
-        f.set_modal_ability(c, OTHER, true);
+        f.set_modal_ability(c, OTHER, true, false);
         assert_eq!(gui(&world), told(i32::MIN));
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
-        f.set_modal_ability(c, OTHER, false);
+        f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(gui(&world), told(0));
     }
 
@@ -687,11 +709,11 @@ mod tests {
         assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 0);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
-        f.set_modal_ability(c, OTHER, true);
+        f.set_modal_ability(c, OTHER, true, false);
         assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 1);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
-        f.set_modal_ability(c, OTHER, false);
+        f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 0);
         // A mode listed by a save's load, never told: the model load's 1 (0x006C0560).
         world.get_mut(c).unwrap().creature.modal.push(BEAR);

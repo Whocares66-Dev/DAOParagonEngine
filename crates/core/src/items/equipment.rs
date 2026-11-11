@@ -381,6 +381,18 @@ impl Functions<'_> {
         // the on-unequip of a corpse being looted skips it (`0x006C1A6F`). The appearance's part (`0x007489C0`, the
         // slot by `CAppearance::SlotOfInventorySlot` `0x007480D0`) and `CCCreature::SetAppearance`, the model rebuild's
         // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
+        // The appearance's slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1790) and cleared
+        // on an unequip (`ClearInventorySlot` 0x007489C0), the latter in the same skipped block as the rebuild.
+        let (heraldry, material) = self.item(item).map_or((0, 0), |i| (i.heraldry as u8, i.material));
+        if kind == EVENT_EQUIP {
+            if let Some(o) = self.world.get_mut(creature) {
+                o.creature.slot_looks.set_slot_from_item(slot, heraldry, material);
+            }
+        } else if !self.keeps_style_on_unequip(creature)
+            && let Some(o) = self.world.get_mut(creature)
+        {
+            o.creature.slot_looks.clear_inventory_slot(slot);
+        }
         if kind != EVENT_UNEQUIP || !self.keeps_style_on_unequip(creature) {
             let stored = self.weapon_record(creature);
             self.recompute_weapon_style(creature);

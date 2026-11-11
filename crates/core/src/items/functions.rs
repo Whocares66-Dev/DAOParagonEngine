@@ -148,11 +148,20 @@ impl Functions<'_> {
                 // SetItemHeraldry 0x0065D7D0.
                 } else if command == 172 {
                     // SetItemHeraldry (DAOLib dev/script_commands/bio_appearance.md): the low byte stored (item +0x46C),
-                    // then, for a worn item, the model's part reloaded (`0x006C1400`).
+                    // then, for a wearer with an appearance, the slot of the item's own equippable-slots mask
+                    // (`GetEquippableSlots` 0x00A66440, `MaskToSlot` 0x00A66490, `SlotOfInventorySlot` 0x007480D0) given the
+                    // byte (`SetSlotHeraldry` 0x00747D90), and the model rebuilt (`SetAppearance` 0x006C1400).
+                    let heraldry = v & 0xFF;
                     if let Some(i) = self.item_mut(item) {
-                        i.heraldry = v & 0xFF;
+                        i.heraldry = heraldry;
                     }
                     if let Some(wearer) = self.wearer(item) {
+                        let mask = self.base_column(item, "EquippableSlots").unwrap_or(0) as u32;
+                        let masked = crate::animation::character::mask_to_slot(mask); // call at 0x0065D854
+                        let slot = crate::animation::character::slot_of_inventory_slot(i32::from(masked)); // 0x0065D85A
+                        if let Some(o) = self.world.get_mut(wearer) {
+                            o.creature.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
+                        }
                         self.appearance_changed(wearer);
                     }
                 } else {

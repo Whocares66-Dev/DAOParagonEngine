@@ -169,7 +169,7 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
     if !journal.groups.iter().any(String::is_empty) {
         journal.groups.push(String::new());
     }
-    codex.sort_codex_entries();
+    codex.sort();
     journal.codex = codex;
 }
 

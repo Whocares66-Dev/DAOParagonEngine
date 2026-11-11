@@ -482,10 +482,6 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // The loader's order: talents, spells, then skills (0x0071EDC0).
         o.abilities.extend(c.talents.iter().chain(&c.spells).chain(&c.skills));
         o.abilities.extend(c.modal_abilities.iter());
-        // The save's load fills the list IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through
-        // 0x0071DA90(id, 1, 1); DAOLib dev/ABILITIES.md): the upkeep effects restored with the creature do not run
-        // their apply script again, so without it a follower's mode is switched on a second time.
-        o.creature.modal.extend(c.modal_abilities.iter().copied());
         o.gore = c.appearance.gore;
         o.roam_radius = c.roam_radius;
         if c.roam_radius > 0.0 {
@@ -500,6 +496,15 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             o.script = c.event_script.clone();
         }
         o.effects = c.effects.iter().map(|e| effect_of(e, now)).collect();
+    }
+    // The save's load fills the list IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through 0x0071DA90(id, 1, 1),
+    // quiet: the caller's call at 0x0071DC47 still queues the mode's blend tree, its value 0; DAOLib dev/ABILITIES.md): the
+    // upkeep effects restored with the creature do not run their apply script again, so without it a follower's mode is
+    // switched on a second time.
+    // `CCCreatureStats::LoadFromStruct` (0x0071EDC0) calls 0x0071DA90 at 0x0071EEC5, which tells the interface through
+    // `SetAbilityGuiAttribute` 0x00719A40 (0x0071DCA8).
+    for &ability in &c.modal_abilities {
+        f.set_modal_ability(id, ability, true, true); // call at 0x0071EEC5
     }
     paragon_core::restore_immortal(f.world, id, c.immortal.into());
     // SavegamePlayerSoundSet (16951) through SetSoundSet without the default (the save load 0x006BE980, 0x006BF06C to

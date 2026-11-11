@@ -957,3 +957,32 @@ fn find_location_for_0x007ca5e0_places_an_arriving_item_before_the_entry_it_merg
     r.with(|f| paragon_core::acquire_item(f, c, new));
     assert_eq!(r.w.backpack(c), [a, new, b], "beside the alike item, not at the end");
 }
+
+/// `CAppearance::SlotOfInventorySlot` (0x007480D0), `Items::MaskToSlot` (0x00A66490), `SetSlotFromItem` (0x00748DA0) and
+/// `ClearInventorySlot` (0x007489C0): the appearance slot an item's looks go in, and what equip and unequip write there (the
+/// heraldry list a save keeps, GFF4 0x3FC6).
+#[test]
+fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_and_unequip_write() {
+    use paragon_core::animation::character::{NO_SLOT, SlotLooks, mask_to_slot, slot_of_inventory_slot};
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5, 6, 7, 8].map(slot_of_inventory_slot),
+        [3, 4, 4, NO_SLOT, 0, 5, 2, 1, 6]
+    );
+    // The lowest set bit of the mask, none past bit 19 or for an empty mask.
+    assert_eq!(
+        [0b1010, 0, 1 << 19, 1 << 20].map(mask_to_slot),
+        [1, NO_SLOT, 19, NO_SLOT]
+    );
+    let mut looks = SlotLooks::default();
+    looks.set_slot_from_item(4, 9, 33);
+    assert_eq!((looks.heraldry[0], looks.material[0]), (Some(9), Some(33)));
+    // An inventory slot with no appearance slot writes nothing.
+    looks.set_slot_from_item(3, 1, 1);
+    assert_eq!(looks.heraldry.iter().flatten().count(), 1);
+    looks.clear_inventory_slot(4);
+    assert_eq!((looks.heraldry[0], looks.material[0]), (Some(0xFF), Some(-1)));
+    // A slot of 7 or more is not kept (0x00747D90, 0x00747DD0).
+    looks.set_slot_heraldry(7, 1);
+    looks.set_slot_material_type(NO_SLOT, 1);
+    assert_eq!(looks.heraldry.iter().flatten().count(), 1);
+}
