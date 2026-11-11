@@ -47,13 +47,13 @@ A porter's mistake becomes a check, in lint.py, check_readings.py or gate.sh, ea
 
 ## 3. Gate
 
-`bash tools/chain/gate.sh push <commit>...` queues the commits. One gate runs at a time, in its own worktree:
+`bash tools/chain/gate.sh push <name> <commit>...` queues a batch (GATE_QUEUE names the file). `bash tools/chain/gate.sh train` is the one runner: everything queued goes as one train onto a fresh origin/master, in the gate's own worktree, with master's own tools:
 - the porter's checks again, so READY can't differ from the gate;
-- the workspace's tests;
+- one build of the workspace with the interface and the remote control, its tests run;
 - the PII guard;
 - the push.
 
-A commit printed `SKIPPED` conflicts: send it back to be rebased, and keep its worktree. On PUSHED, remove the picked commits' worktrees and run `chain.py release <tag>`.
+A train that fails is bisected: its first half is gated, then the rest, down to the one failing batch, which is taken off the queue. Send that batch back to its author with the error. A commit printed `SKIPPED` conflicts: send it back to be rebased, and keep its worktree. On PUSHED, remove the picked commits' worktrees and run `chain.py release <tag>`.
 
 ## 4. Confirm
 

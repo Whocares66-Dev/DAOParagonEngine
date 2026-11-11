@@ -1,6 +1,8 @@
 #!/bin/bash
 # gate.sh check <worktree> <build dir>   a porter's checks on its worktree (what the gate will enforce), each PASS or FAIL
-# gate.sh push <commit>...               the commits queued for the gate; the gate runs them in order, one at a time
+# gate.sh push <name> <commit>...        a batch queued for the gate (a line of GATE_QUEUE)
+# gate.sh train                          the runner: gates everything queued as one train, bisecting a failure
+# gate.sh once <commit>...               one gate over these commits, now
 #
 # The checks (both modes): fmt, the lint (tools/chain/lint.py), check_readings.py (two reconciled readings for every exe
 # function cited, a real exe CALL for every call of a ported function), core clippy -D warnings, core tests. The push
@@ -211,17 +213,49 @@ once)
     gate_one "$@" ;;
 push)
     shift
-    [ $# -gt 0 ] || { echo "usage: gate.sh push <commit>..."; exit 2; }
+    [ $# -gt 1 ] || { echo "usage: gate.sh push <name> <commit>..."; exit 2; }
     echo "$*" >> "$GATE_QUEUE"
-    # One runner at a time: whoever holds the lock gates the queue's lines until it is empty; others only queue.
-    if ! mkdir "$GATE_QUEUE.lock" 2>/dev/null; then echo "queued behind the running gate"; exit 0; fi
+    echo "queued: $1" ;;
+train)
+    # The one runner (one at a time, by a lock): everything queued gates as one train, one build for the lot. A train
+    # that pushes takes all its lines off the queue. One that fails is bisected (the user: "Isn't the whole point of
+    # batching so that we don't have to run the build one at a time?"): the first half of its lines is gated; if that
+    # pushes, the rest goes as the next train; if it fails, its first half is tried, and so on down to one line, taken
+    # off the queue as the failing batch. Each gate runs master's own tools, taken fresh from origin/master (so the gate
+    # is never an older copy). GATE_ONCE overrides the gate (a test's fake).
+    export GATE_QUEUE
+    mkdir "$GATE_QUEUE.lock" 2>/dev/null || { echo "a train is already running"; exit 0; }
     trap 'rmdir "$GATE_QUEUE.lock"' EXIT
+    logs=$(dirname "$GATE_QUEUE")
+    fresh_once() {  # <log> <commit>...: one gate by master's own gate.sh
+        local log=$1; shift
+        if [ -n "$GATE_ONCE" ]; then sh "$GATE_ONCE" "$@" > "$log" 2>&1; return; fi
+        local d; d="$(cygpath -u "$TEMP" 2>/dev/null || echo "$TEMP")/gate-chain"
+        git -C "$GATE_WORKTREE" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin
+        rm -rf "$d" && mkdir -p "$d" && git -C "$GATE_WORKTREE" archive origin/master tools/chain | tar -x -C "$d"
+        timeout 3600 bash "$d/tools/chain/gate.sh" once "$@" > "$log" 2>&1
+    }
     while [ -s "$GATE_QUEUE" ]; do
-        line=$(head -1 "$GATE_QUEUE")
-        echo "== gate $line"
-        ( gate_one $line )
-        tail -n +2 "$GATE_QUEUE" > "$GATE_QUEUE.tmp" && mv "$GATE_QUEUE.tmp" "$GATE_QUEUE"
-    done ;;
+        cp "$GATE_QUEUE" "$logs/train.txt"
+        k=$(wc -l < "$logs/train.txt")
+        while :; do
+            head -n "$k" "$logs/train.txt" > "$logs/try.txt"
+            names=$(cut -d' ' -f1 "$logs/try.txt" | tr '\n' ' ')
+            log="$logs/train-$(date +%H%M%S).log"
+            fresh_once "$log" $(cut -d' ' -f2- "$logs/try.txt" | tr '\n' ' ')
+            res=$(grep -a -E -o 'NOT PUSHED|PUSH FAILED|NOTHING TO GATE|PUSHED' "$log" | tail -1)
+            echo "train [$names]: ${res:-no result} $(grep -a -o 'SKIPPED [0-9a-f]*' "$log" | tr '\n' ' ')($log)"
+            # No result at all is the gate itself failing (a script or machine fault), not a batch: stop, drop nothing.
+            [ -n "$res" ] || { echo "the gate gave no result: train stopped, queue kept"; exit 1; }
+            if [ "$res" = PUSHED ] || [ "$res" = "NOTHING TO GATE" ] || [ "$k" = 1 ]; then
+                [ "$k" = 1 ] && [ "$res" != PUSHED ] && echo "  failing batch: $names(taken off the queue)"
+                break
+            fi
+            k=$(( (k + 1) / 2 ))
+        done
+        tail -n +$((k + 1)) "$GATE_QUEUE" > "$GATE_QUEUE.tmp" && mv "$GATE_QUEUE.tmp" "$GATE_QUEUE"
+    done
+    echo "queue empty" ;;
 *)
     echo "usage: gate.sh check <worktree> <build dir> | gate.sh push <commit>..."; exit 2 ;;
 esac
