@@ -697,6 +697,7 @@ fn update_aim(
     targeting: Res<AbilityTargeting>,
     mut area: ResMut<AimArea>,
     mut spaces: Local<HashMap<i32, f32>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
 ) {
     let w = &world.0;
     let (mark, inside) = targeting
@@ -748,23 +749,31 @@ fn update_aim(
                 Shape::Cone => aim.length,
                 _ => aim.size,
             } + QUERY_MARGIN;
-            for id in w.ids() {
+            // Pass 2 (0x00710E09): the creatures come only from the room query about the aim's centre, which is not made where
+            // there is no room at the centre (0x00710DD7: `RoomAt` none returns); `creatures_near` is the area's tree
+            // (`SpatialQuerySphere` 0x00686F70: the 3-D distance inclusive, the leaves alive and active), the rooms its `view`.
+            let queried = if ground.as_ref().is_none_or(|g| g.room_at(mark.at.to_array()).is_some()) {
+                paragon_core::creatures_near(w, area_of, mark.at.to_array(), reach_of_query)
+            } else {
+                Vec::new()
+            };
+            // Pass 1 (0x00710C83) tests every object of the area that is no creature, active or not; of those only a placeable
+            // ever glows (glow.rs).
+            let candidates = w.ids().into_iter().filter(|id| {
+                queried.contains(id)
+                    || w.get(*id)
+                        .is_some_and(|o| o.area == area_of && o.kind == paragon_core::ObjectType::Placeable)
+            });
+            for id in candidates {
                 let Some(o) = w.get(id) else { continue };
-                if o.area != area_of || !o.active {
-                    continue;
-                }
                 let creature = o.kind == paragon_core::ObjectType::Creature;
                 let place = Vec3::from(o.position).truncate();
                 if creature {
-                    // The room's query, then +0x42C and not the controlled creature.
+                    // Then +0x42C and not the controlled creature.
                     let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-                    let near = place.distance(mark.at.truncate()) <= reach_of_query;
-                    if !near || !interactive || id == controlled {
+                    if !interactive || id == controlled {
                         continue;
                     }
-                } else if o.kind != paragon_core::ObjectType::Placeable {
-                    // Only a placeable of the rest ever glows (glow.rs).
-                    continue;
                 }
                 let radius = if creature { size_of(o, &mut spaces) } else { 0.0 };
                 let hit = match (aim.shape, mark.direction) {

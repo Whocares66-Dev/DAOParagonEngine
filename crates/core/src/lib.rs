@@ -118,6 +118,7 @@ pub use combat::modal::{
     AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,
 };
 pub use combat::perception::cache_hostility;
+pub use combat::perception::creatures_near;
 pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE};
 pub use combat::perception::{
     PerceptionFrame, Survival, SurvivalTables, begin_perception, blocks_sight, perceive_one, rebuild_creature_trees,

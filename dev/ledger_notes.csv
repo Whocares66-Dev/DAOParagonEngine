@@ -7114,6 +7114,7 @@ gog,decision,note
 0x00640c30,not-needed,scalar deleting destructor: Rust drops the mode
 0x00640c40,not-needed,scalar deleting destructor: Rust drops the mode
 0x00640c50,not-needed,scalar deleting destructor: Rust drops the mode
+0x00640cae,left,"GameModeController::TakeRequest #1: left: Paragon switches a stack mode's request at once under every mode but a cutscene, a movie and a conversation (world.rs set_game_mode), which is the vanilla take with its gate open (an interruptible screen with a non-empty stack, a finished or base mode) made in the same frame, so the mode switched to and its event 60 are the same; only the frame the take happens in is not modelled."
 0x00640e40,not-needed,scalar deleting destructor: Rust drops the mode
 0x00641050,not-needed,copy constructor: Clone derives
 0x00641370,not-needed,constructor: the mode is a plain struct or Bevy state
@@ -7124,6 +7125,7 @@ gog,decision,note
 0x00641870,replaced,"GameModeController::Initialize: Registers inputs, makes the camera rig and explore controller and the 13 modes, switches to mode 0 then the start mode and publishes CurrentGameMode; core's game_mode table, Interface::default and input/ do these, the start mode being the app's."
 0x00641e7e,left,"GameModeController::SwitchMode: left for CameraRig::ClearBehaviours before Enter (0x00641E7E): the app keeps no scene rig with a behaviour list across modes (paragon_core::camera_rig::Rig is built only by the portrait and paperdoll cameras, ui/portrait.rs and ui/stage.rs), each mode's camera is a pose the app sets from its own state, so there are no behaviours to survive into the new mode."
 0x00641eb7,left,"GameModeController::SwitchMode: left for the base slot's word +0x94 zeroed at 0x00641EB7: Paragon's base slot holds the mode alone (Interface::base_mode), no request data, so there is no word to carry into the next switch."
+0x00641f71,left,"GameModeController::SwitchMode #1: left: the event 60 is the switch's last step, and Paragon queues it due now (world.rs switch_game_mode_with) to be dispatched in the same frame's script pass; nothing the switch does follows it, so a handler's effects see the same mode state whether it runs inline or at that dispatch."
 0x00642010,not-needed,"GameModeController::Shutdown: Leaves the current mode, clears requests and switches to -1 at exit."
 0x00642050,not-needed,"GameModeController::HandleMessage_TakeScreenshotMessage: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
 0x00642a50,not-needed,"GameModeController::RegisterHandler_TakeScreenshotMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -7223,6 +7225,7 @@ gog,decision,note
 0x0064c3c0,not-needed,GroupHostility::~GroupHostility: Constructor/destructor of an engine structure.
 0x0064c3f0,not-needed,ScreenFade::ScreenFade: Constructor/destructor of an engine structure.
 0x0064c540,not-needed,ScreenFade::Release: Constructor/destructor of an engine structure.
+0x0064c5ca,left,"FadeEffects::SetColorFade: left: the list membership the exe edits is ColorFade::shown (value != 0, the same edges) and the Time parameter is ColorFade::value; the only writer of a nonzero value is not in Paragon or in the decompiled set (explore_update only lowers a value already above 0), so the effect is never in the list for a player to see."
 0x0064ca30,replaced,GameModePregame::AcceptData: Keeps the data's popup and scene; Interface::pregame_scene and popups.
 0x0064ca70,not-needed,RefreshCreditEntriesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064cab0,not-needed,ShowCreditsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -7568,6 +7571,7 @@ gog,decision,note
 0x0068f1f0,not-needed,"GameModeDialog::RegisterHandler_SkipDialogMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0068f280,not-needed,"GameModeDialog::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068f2a0,not-needed,"GameModeDialog::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068f470,left,"GameModeDialog::AbortConversation: left: its caller ~Conversation (0x007F10A7) is Paragon's dialogue.rs finish, which sets the finished flag and takes the controller's request (leave_dialogue_with) and lets the participants go; the cut player is dropped with the conversation's playing state; ResumeEffects (0x006978F0) replays an effect animation Paragon never pauses (no PauseEffects model) and the GAME/DSKP message is online telemetry."
 0x0068f840,replaced,"ECBase::ECDynArray<unk_ptr>::DestroyAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0068f950,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0068f9d0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7595,6 +7599,7 @@ gog,decision,note
 0x00691e70,not-needed,"GameModeCutscene::SetLodBandEdges: Sets the LodManager's band edges for animation level of detail: a performance schedule, not a rule; Paragon updates every creature in view."
 0x00691ee0,replaced,"mode data plumbing and per-frame update: Bevy systems and resources replace it (cutscene.rs advance, dialogue.rs systems)"
 0x00691f10,not-needed,"GameModeCutsceneData::FreeContents: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00691fa3,left,"GameModeCutscene::MarkFinished: left: the zero-time SetPosition, SetOrientation and SetFOV re-apply the rig's own values and remove its FOV blend; Paragon's rigs hold no pending blend (camera/rig.rs resolves each frame from the state), so the cut's end leaves the same pose, and the finished flag's effect is leave_cutscene."
 0x00692150,replaced,"mode data plumbing and per-frame update: Bevy systems and resources replace it (cutscene.rs advance, dialogue.rs systems)"
 0x00692200,not-needed,"GameModeDialog::ShouldUpdateLod: Whether the dialog mode updates animation level of detail: a performance schedule, not a rule."
 0x00692230,not-needed,GameModeData::`scalar deleting destructor': Scalar-deleting destructor.
@@ -8144,18 +8149,25 @@ gog,decision,note
 0x006c5ec0,replaced,GameModeLoading::NotifyGuiLoadStarted: One call to the GUI system's load-started handler; ui/loadscreen.rs shows the loading screen on game mode Loading.
 0x006c5ee0,not-needed,GameModeLoading::SendLoadFrameRateTelemetry: Online telemetry of the frame rate during a load.
 0x006c60f0,replaced,"GameModeLoading::BeginFade: Re-targets the explore camera at the controlled creature, asks the camera reset, updates the rig, sets the area's focus object and starts the GUI fade; input/camera.rs follows the controlled creature and ui/loadscreen.rs fades."
+0x006c6103,left,"GameModeLoading::BeginFade: left: the camera re-target, rig update, UpdateRoom and SetFocusObject are what Paragon's per-frame systems recompute from the controlled creature (the explore camera, update_room.rs, light.rs's focus room), so after the load's fade the first frame shows the same state."
 0x006c6190,not-needed,the engine class registry: Rust types need none
 0x006c61e0,not-needed,copy constructor: Clone derives
 0x006c6310,not-needed,GameModeLoadingData::`scalar deleting destructor': Scalar-deleting destructor.
 0x006c6330,not-needed,destructor: Rust drops the mode
 0x006c6a61,left,"SaveLoadProxy::Write: left for the slot's old contents deleted first (0x006C6A61): the .das writer replaces the slot, setting the old folder aside until the new one is in place (savewrite.rs, Target::replace), so no stale file survives and a failure leaves the slot as it was; the JSON writer writes whole files."
 0x006c6ad5,left,"SaveLoadProxy::Write: left for the default save format: the .das writer is off by decision until a .das save reloaded in Paragon loses nothing against the JSON writer (crates/paragon/src/save/saving.rs json_format; saves are read from the original, not written for it)."
+0x006c6c19,left,"GameModeLoading::Worker #3: left: UploadCharacterInfo and ExportStorySoFar feed the online service and a Story.xml beside the save; no shipped script or save reads either, and the .das writer's own files are complete without them."
 0x006c6d00,not-needed,virtual clone of the mode object: Rust Clone
 0x006c6d70,not-needed,scalar deleting destructor: Rust drops the mode
 0x006c6ee0,replaced,GameModeLoading::IsAnyObjectLoading: Polls each party creature's and each area's waiting objects until none loads; world/transition.rs and the load's own threads finish the area's objects before the first frame (PARAGON_PROFILE).
 0x006c6fd0,replaced,"GameModeLoading::RegisterAreaToken: Registers the token Area as the controlled creature's area name (views.rs and ui/tree.rs answer it); the journal's plot givers and destinations are rebuilt by core's journal as flags change, not at the load (not read for a difference)."
 0x006c753e,left,"GameModeLoading::PlaceParty: left for the keep-own-place flag ([[mode+0x130]+0x68], 0x006C753E): it is the loading state's byte set only by load requests of kind 2 and 8, a saved game's and a module's (DAOLib dev/LOAD_EVENTS.md); Paragon calls place_party only from an area transition (kind 7, crates/paragon/src/world/transition.rs), where it is 0, and a saved game's load places by the save's own positions."
+0x006c84e7,left,"GameModeLoading::UpdateLightLoading #1: left: the staged machine only pauses the world (SetPaused) between its steps and unpauses it at the last; the world does not run in between, so the world's state after the transition is the one Paragon's single pass reaches; the telemetry and logs are not state."
+0x006c853a,left,"GameModeLoading::UpdateLightLoading #2: left: the extra frames wait for IsAnyObjectLoading while the world is paused; Paragon's objects are built before the placement in the same call, so there is nothing to wait for and the paused frames change no world state."
+0x006c885f,left,"GameModeLoading::UpdateAreaListSwap #2: left: the staged swap's failure path (FailLoad 0x12) needs a list that fails to read; Paragon reads an area's files before the old one is let go (transition.rs), a failure leaving the old area, and the per-frame timing is under a paused world."
+0x006c8b15,left,"GameModeLoading::UpdateAreaListSwap #1: left: the swap runs one step a frame with the world paused (step 1 SetPaused(1,0) to step 14 SetPaused(0,0)); the state after it is what transition.rs reaches in one pass (the EXIT of step 1 is exit_area), the one-area-a-frame save write and the sound sync leave the same files and sounds."
 0x006c9000,left,"GameModeLoading::UpdateAreaLoad: left for the AREALOAD_SPECIAL skip while EclipseGame+0x158 is set (0x006C9000): that field holds a start-up or debug cutscene the loading code asks for (DAOLib dev/CUTSCENES.md, 'What sets g_eclipseGame +0x208'); nothing in Paragon or a shipped script sets one, so every load has it zero."
+0x006c9030,left,"GameModeLoading::AreaLoadSteps #1: left: the steps' order is kept in level.rs (the hero's ENTER, SPECIAL, PRELOADEXIT, the pools, POSTLOADEXIT) with the world not running between steps; RoomsSeen and the start cutscene and the MEGARAM telemetry need the launch's start cutscene (EclipseGame+0x158), which Paragon has no switch for."
 0x006c93ad,left,"GameModeLoading::UpdateAreaLoad: left for the startup script run (0x006C93AD): the script is a launch option of the exe (EclipseGame), which Paragon has no switch for and no shipped script sets."
 0x006c9760,not-needed,"CKeyboardLCD::CKeyboardLCD: The Logitech LCD keyboard display object (constructor, destructor, deleting destructor): a hardware display, unused."
 0x006c9780,not-needed,"CKeyboardLCD::~CKeyboardLCD: The Logitech LCD keyboard display object (constructor, destructor, deleting destructor): a hardware display, unused."
@@ -8415,6 +8427,7 @@ gog,decision,note
 0x006dc5a0,not-needed,constructor: the mode is a plain struct or Bevy state
 0x006dc680,left,ScriptBackend::ForScript_PlayMovie: the no-movies byte (+0x99) is filled from ClientOptions +0x6C4 in the constructor and no shipped option or ini key sets it; Paragon always plays.
 0x006dc77a,left,"GameModeMovie::PlayStartupMovies: left for EclipseGame+0x209 and +0x259 (0x006DC77A, 0x006DC7A3): they are launch options (+0x259 is 'capturemovie', DAOLib dev/CAMERA.md; +0x209 is written by the launch parse, not read), and Paragon has no such launch switches."
+0x006dc7e2,left,"GameModeMovie::PlayStartupMovies #2: left: GetStartupMovie (0x006DBFE0) hands the stored string untouched and no function of the decompiled set names (UNASSIGNED); a queued name with no movie plays nothing and the list goes on, the same picture as the drop options.rs makes."
 0x006e2fd0,left,"Input::SetPerformActionKeys: the two Perform actions' keys (the mouse buttons) are carried by controls.rs and the fixed bindings (tables.rs), so the clicks work as in the exe; the actions are not in Paragon's action list, which matters only to the key-remapping screen."
 0x006ea8f0,replaced,"Input::LoadKeyBindings: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x006ea970,not-needed,Input::SaveKeyBindings: Writes KeyBindings.ini after an options commit: Paragon never writes the game's own settings files (input/bindings.rs only reads it); the Controls tab does not remap yet.
@@ -8911,6 +8924,8 @@ gog,decision,note
 0x0070c750,not-needed,scalar deleting destructor: Rust drops the mode
 0x0070c770,not-needed,"CursorTarget::~CursorTarget: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0070c7d0,left,"GameModeExplore::GetTargetingStartObjectId: left: only the pad's targeting modes call it (ActivateLinearTargetMode, ActivateAnalogTargetMode), and no key or the mouse sends them; Paragon has no pad."
+0x0070ce34,left,"GameModeExplore::GetObjectCursorName #2: left: GetParty is null only before a module's party exists, when no cursor is over an object; with a party the fold over an empty selection is the exe's (all ones)."
+0x0070cec0,left,"GameModeExplore::GetObjectCursorName #1: left: the byte at creature+0x4F8 is the IsInParty attribute, written each update as CCParty::IsInParty(id) == 1 (0x006BD51E, DAOLib dev/PARTY.md), which is the active-party membership cursor.rs tests, differing only by the sub-frame refresh."
 0x0070d030,left,"GameModeExplore::SelectTarget: left: reached only by the target-cycling messages, which no key or mouse sends (target_cycle.rs head); the console line, +0x6EC and the hover store are pad and remote paths."
 0x0070d170,left,"GameModeExplore::UpdateHoverObject: the only difference is the pad-selected-target early exit (0xC06794); Paragon has no gamepad target selection, so the hover is always the cursor's."
 0x0070d490,not-needed,"GameModeExplore::TeleportPlayerToCursor: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
@@ -8949,6 +8964,7 @@ gog,decision,note
 0x007109b0,not-needed,"GameModeExplore::RegisterHandler_SelectPreviousHostileTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00710a40,not-needed,"GameModeExplore::RegisterHandler_SelectNextUsableObjectMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00710ad0,not-needed,"GameModeExplore::RegisterHandler_SelectPreviousUsableObjectMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00710d06,left,"GameModeExplore::MarkAimedArea #2: left: slot 0x9C is PersonalSpace; CCCreature::PersonalSpace (0x006A21A0) is the only override in the decompiled set and CCObject's has no size of its own, so a placeable's radius is the 0 Paragon uses."
 0x00711f10,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00711fa0,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityOnPlayerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00712030,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityOnTargetUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."

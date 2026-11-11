@@ -154,7 +154,7 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
 /// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order (`CCArea::SpatialQuerySphere`
 /// 0x00686F70: the leaves alive and active when the tree was rebuilt), for the commands that ask the area directly
 /// (`GetClusterCenter` 0x00671980). None where the area has no tree (0x00686F70 walks only a set root).
-pub(crate) fn creatures_near(world: &World, area: u32, centre: [f32; 3], radius: f32) -> Vec<u32> {
+pub fn creatures_near(world: &World, area: u32, centre: [f32; 3], radius: f32) -> Vec<u32> {
     let mut met = Vec::new();
     if let Some(tree) = world.creature_trees.0.get(&area) {
         tree.walk(centre, radius, &mut met);
