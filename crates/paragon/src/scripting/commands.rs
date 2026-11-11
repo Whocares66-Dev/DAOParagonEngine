@@ -143,7 +143,7 @@ pub(super) fn stance(
         // The root tree name of the animation playing, before and after (0x006A82DA), for the pause row as for any other: its
         // clip is that of the first tree of the list that has it.
         let replay = current.filter(|_| {
-            trees_touched && paragon_core::performing::combat_trees_replay(before.as_deref(), after.as_deref()) // GetClipRootTreeName at 0x006A8278
+            trees_touched && paragon_core::performing::combat_trees_replay(before.as_deref(), after.as_deref()) // SetWeaponState's call of SetCombatTrees, 0x007A5020
         });
         performer.pause = to.pause;
         if performer.walk.is_some() {

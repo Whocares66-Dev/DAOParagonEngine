@@ -403,7 +403,7 @@ impl Functions<'_> {
             o.position = landed;
         }
         self.world.place(object);
-        // `OnPositionChanged`'s refresh of the regions (0x006B610A), inside the call.
+        // The refresh of the regions OnPositionChanged ends with, inside the call.
         crate::combat::aoe::position_set(self.world, object);
         landed
     }
@@ -426,7 +426,7 @@ impl Functions<'_> {
             o.position = p;
         }
         self.world.place(object);
-        // `OnPositionChanged`'s refresh of the regions (0x006B610A), inside the call.
+        // The refresh of the regions OnPositionChanged ends with, inside the call.
         crate::combat::aoe::position_set(self.world, object);
     }
 

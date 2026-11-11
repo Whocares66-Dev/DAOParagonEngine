@@ -380,13 +380,12 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     }
 }
 
-/// A creature's position set (`CCCreature::OnPositionChanged` 0x006B5EF0, called by `CCObject::SetPosition(p, 0)`): where the
-/// second argument is 0 the call at 0x006B610A refreshes the creature's regions inside the call, so a script that reads
-/// `IsInTrigger` straight after `SetPosition` sees the new set and the EXIT and ENTER are queued by then. Nothing for an
-/// object that is no creature.
+/// A creature's position set (`OnPositionChanged`, called by `SetPosition(p, 0)`): where the second argument is 0 the creature's
+/// regions are refreshed inside the call, so a script that reads `IsInTrigger` straight after `SetPosition` sees the new set and
+/// the EXIT and ENTER are queued by then. Nothing for an object that is no creature.
 pub(crate) fn position_set(world: &mut World, object: u32) {
     if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
-        refresh_regions(world, object);
+        refresh_regions(world, object); // CALL 0x006B2F70 at 0x006B610A, the end of OnPositionChanged
     }
 }
 

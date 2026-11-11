@@ -296,7 +296,7 @@ pub fn effect_input_groups(flags: i32) -> (bool, bool) {
     (flags & 0x80 != 0, flags & 0x01 != 0)
 }
 
-/// The draw's modulus (`MOV ECX, 0x64` at 0x006A565B before the `IDIV`).
+/// The draw's modulus (`MOV ECX, 0x64` before the `IDIV` in 0x006A5510).
 const RUSTLE_DRAWS: u32 = 100;
 /// The double 0.004 at 0x00B0F838 that scales the draw (`FMUL` at 0x006A5676).
 const RUSTLE_STEP: f64 = 0.004;
@@ -304,7 +304,7 @@ const RUSTLE_STEP: f64 = 0.004;
 const RUSTLE_BASE: f64 = 0.8;
 
 /// A creature's vegetation rustle state (`CCCreature::PlayVegetationSound` 0x006A5510): where it last rustled (+0x9F0) and the
-/// squared distance past which it rustles again (+0xA00). `CCCreature::InitMembers` (0x006B42CA to 0x006B42F9) begins them at
+/// squared distance past which it rustles again (+0xA00). The creature's member initialiser begins them at
 /// the origin and 1.0, so the first step in vegetation far from the origin rustles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rustle {
