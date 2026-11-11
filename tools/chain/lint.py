@@ -102,6 +102,86 @@ def same(v, c):
         return False
 
 
+CONST_DEF = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?(const|static)\s+[A-Z][A-Z0-9_]*\s*:")
+_COMMANDS = None
+
+
+def script_commands():
+    """id -> name from DAOLib's dev/script_commands.csv (the registration table read from InitializeCommands 0x00675210),
+    at DAOLib's pushed master; {} when DAOLib can't be read."""
+    global _COMMANDS
+    if _COMMANDS is None:
+        import csv
+        import io
+        import subprocess
+        repo = os.environ.get("DAOLIB_REPO", r"C:\project\DAOLib")
+        r = subprocess.run(["git", "-C", repo, "show", "origin/master:dev/script_commands.csv"], capture_output=True)
+        _COMMANDS = {}
+        if r.returncode == 0:
+            for row in csv.DictReader(io.StringIO(r.stdout.decode("utf-8", "replace"))):
+                try:
+                    _COMMANDS[int(row["id"])] = row["script_name"]
+                except (KeyError, ValueError):
+                    continue
+    return _COMMANDS
+
+
+def named_source(context, v, addrs):
+    """Whether a named constant's doc gives a source the number can be checked against:
+    - a script command: `script command <id>` or its script name, as in DAOLib's table;
+    - a case of a cited switch instruction (switch_cases);
+    - a GFF field or talk-table string stated with the number itself (`GFF field 16303`, `TLK 123`). A data table's row
+      or column is no source: the game reads it from the table (TABLE).
+    An exe address that holds it is the ordinary NUMBER-NOT-IN-FUNCTION check, after this one."""
+    m = re.search(r"script command (\d+)", context, re.I)
+    cmds = script_commands()
+    if m and int(m.group(1)) == v and v in cmds:
+        return True
+    if any(re.search(r"\b%s\b" % re.escape(name), context) for k, name in cmds.items() if k == v and name):
+        return True
+    if any(v in (switch_cases(a) or ()) for a in addrs):
+        return True
+    for m in re.finditer(r"\b(?:GFF field|TLK)\s+(0x[0-9A-Fa-f]+|\d+)\b", context, re.I):
+        if int(m.group(1), 0) == v:
+            return True
+    return False
+
+
+def switch_cases(addr):
+    """The case values a cited switch instruction dispatches (`JMP [reg*4 + table]`), from the stored disassembly of the
+    function holding it: the bias of the ADD reg,-b / SUB reg,b and the bound of the CMP reg,k before it give b..b+k.
+    A case id is no immediate (CCCreature::OnAnimationEvent 0x006C0BF0: ADD EAX,-0x1, CMP EAX,0x27, then a byte index
+    table and the jump at 0x006C0C3E), so NUMBER-NOT-IN-FUNCTION cannot see it. None when it isn't a switch."""
+    import bisect
+    import glob
+    import json
+    facts = os.path.join(os.environ.get("CHAIN_CACHE") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "paragon-chain"), "facts")
+    v = int(addr, 16)
+    starts = sorted(int(os.path.basename(p)[2:10], 16) for p in glob.glob(os.path.join(facts, "0x*.json")))
+    i = bisect.bisect_right(starts, v) - 1
+    if i < 0:
+        return None
+    try:
+        with open(os.path.join(facts, "0x%08X.json" % starts[i]), encoding="utf-8") as f:
+            lines = json.load(f)["value"].get("disassembly", "").splitlines()
+    except (OSError, ValueError, KeyError):
+        return None
+    at = [k for k, l in enumerate(lines) if l.lower().startswith("%08x:" % v)]
+    if not at or not re.search(r"JMP dword ptr \[E\w\w\*0x4", lines[at[0]]):
+        return None
+    bias = bound = None
+    for l in reversed(lines[max(0, at[0] - 10):at[0]]):
+        m = re.search(r"\bCMP E\w\w, (0x[0-9a-fA-F]+|\d+)$", l)
+        if m and bound is None:
+            bound = int(m.group(1), 0)
+        m = re.search(r"\bADD E\w\w, -(0x[0-9a-fA-F]+|\d+)$", l) or re.search(r"\bSUB E\w\w, (0x[0-9a-fA-F]+|\d+)$", l)
+        if m and bias is None:
+            bias = int(m.group(1), 0)
+    if bound is None:
+        return None
+    return range(bias or 0, (bias or 0) + bound + 1)
+
+
 class Consts:
     """The numbers each cited address holds, from Ghidra through the cache; None when Ghidra cannot be reached."""
 
@@ -183,6 +263,8 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
         context = " ".join(it["above"] + [t for _, _, t in it["lines"]])
         addrs = sorted({a.lower() for a in ADDR.findall(context)})
         n0, text0 = bad[0][0], dict((n, t) for n, _, t in it["lines"])[bad[0][0]].strip()
+        if CONST_DEF.match(first) and len({lit for _, lit in bad}) == 1 and named_source(context, value(bad[0][1]), addrs):
+            continue  # a named constant whose doc gives its source (the user: name the numbers, no magic numbers)
         if not addrs:
             flags.append((f, n0, "NUMBER", text0))
             continue
@@ -191,7 +273,8 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
             if ghidra:
                 flags.append((f, n0, "NUMBER-UNCHECKED", text0))
             continue
-        absent = sorted({lit for _, lit in bad if not any(same(value(lit), c) for a in addrs for c in held.get("0x%08X" % int(a, 16), {}).get("values", []))})
+        absent = sorted({lit for _, lit in bad if not any(same(value(lit), c) for a in addrs for c in held.get("0x%08X" % int(a, 16), {}).get("values", []))
+                         and not any(value(lit) in (switch_cases(a) or ()) for a in addrs)})
         if absent:
             flags.append((f, n0, "NUMBER-NOT-IN-FUNCTION", "%s   <- %s not held by %s" % (text0, ", ".join(absent), ", ".join(addrs))))
     return flags

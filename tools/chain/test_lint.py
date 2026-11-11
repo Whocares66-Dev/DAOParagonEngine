@@ -40,5 +40,49 @@ class Numbers(unittest.TestCase):
         self.assertEqual(kinds("1 // 0x00675357"), [])
 
 
+CONST = """diff --git a/crates/x/src/lib.rs b/crates/x/src/lib.rs
+--- a/crates/x/src/lib.rs
++++ b/crates/x/src/lib.rs
+@@ -0,0 +1,2 @@
++/// %s
++pub const X: i32 = %s;
+"""
+
+
+def const_kinds(doc, literal):
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "p.diff")
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(CONST % (doc, literal))
+        return [k for _, _, k, _ in lint.lint(p, ghidra=False)]
+
+
+class NamedSources(unittest.TestCase):
+    def setUp(self):
+        self._cmds = lint._COMMANDS
+        lint._COMMANDS = {94: "SetLocalItemProperty"}
+
+    def tearDown(self):
+        lint._COMMANDS = self._cmds
+
+    def test_a_script_command_by_id_passes(self):
+        self.assertEqual(const_kinds("Script command 94.", "94"), [])
+
+    def test_a_script_command_by_name_passes(self):
+        self.assertEqual(const_kinds("SetLocalItemProperty's id.", "94"), [])
+
+    def test_a_wrong_script_command_id_fails(self):
+        self.assertEqual(const_kinds("Script command 95.", "94"), ["NUMBER"])
+
+    def test_a_gff_field_stated_with_its_number_passes(self):
+        self.assertEqual(const_kinds("GFF field 16303, the label.", "16303"), [])
+
+    def test_a_named_constant_without_a_source_fails(self):
+        self.assertEqual(const_kinds("The thing's id.", "94"), ["NUMBER"])
+
+    def test_a_column_is_no_source(self):
+        self.assertEqual(const_kinds("The table's column 5.", "5"), ["NUMBER"])
+
+
 if __name__ == "__main__":
     unittest.main()
