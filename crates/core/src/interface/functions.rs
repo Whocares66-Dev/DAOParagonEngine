@@ -325,12 +325,14 @@ impl Functions<'_> {
         // SetAutoLevelUp 0x0066B900.
         if command == 385 {
             // SetAutoLevelUp (0x00719B10, DAOLib dev/script_commands/inventory.md): the int as
-            // given on the creature's party data, which only a member of the party pool has: the pool join
+            // given on the creature's party data (tested at +0x1B4, whose quick bars are here: the hero has it, a creature
+            // that left the pool keeps it), which a member of the party pool gets at its join: the pool join
             // 0x0063A020 calls SetAutoLevelUp at 0x0063A0C1, before EnsurePartyData at 0x0063A11C makes the data, so on a
-            // first join it does nothing (inventory.md); nothing for a creature not of the pool.
+            // first join it does nothing (inventory.md); nothing for a creature without the data.
             let o = m.pop_object()?;
             let auto = m.pop_int()?;
-            if crate::party::pool(self.world).contains(&o) {
+            if self.world.interface.quickbars.contains_key(&o) {
+                // 0x00719B17
                 self.world.interface.auto_level_up.insert(o, auto);
             }
             return Ok(());

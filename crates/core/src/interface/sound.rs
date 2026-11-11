@@ -41,6 +41,9 @@ pub enum SoundRequest {
         creature: u32,
         entry: i32,
         probability: f32,
+        /// The backend's force argument (0x006B5740's third): the script command's and the party picker's are 0, the GUI's
+        /// test is 1. The backend also forces entry 18 (COMBAT DEATH) itself (0x006B578A).
+        force: bool,
     },
 }
 
@@ -147,6 +150,7 @@ impl Functions<'_> {
                         creature: o,
                         entry,
                         probability,
+                        force: false,
                     });
                 }
             }

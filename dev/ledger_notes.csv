@@ -7362,6 +7362,7 @@ gog,decision,note
 0x00669de0,not-needed,ClusterEntry::ClusterEntry: constructor of a render clustering record (fixed arrays and a byte buffer); the renderer is Bevy's.
 0x00669e60,not-needed,ClusterEntry::~ClusterEntry: destructor of a render clustering record; Rust's Drop.
 0x0066c580,not-needed,"ScriptCommand::UploadScreenshot: gated on the online service being signed in, which a GOG install never is."
+0x0066c770,left,"ScriptBackend::ForScript_GetCreaturePropertyType: the fourth class (type 4, Derived) has no properties.gda row in the shipped data (properties.rs: no row is DERIVED), and the creature's, second (1000-1999) and party (2000+) stores are built from those same rows for every creature, so the type by row gives the stores' answer for every id a script can name."
 0x0066dd20,replaced,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
 0x0066de30,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x0066df50,replaced,ScriptCommand::VectorBackOrDefault: a std::vector accessor template; Rust slices replace it.
@@ -8009,6 +8010,7 @@ gog,decision,note
 0x006b3f00,replaced,"ECBase::ECDynArray<?>::ECDynArray: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006b3f80,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006b3fc0,not-needed,"ChunkPool<8>::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
+0x006b5740,left,"ScriptBackend::ForScript_PlaySoundSet: the force flag and the voice-playing return are ported (gamesound.rs). Left: the shuffle bag and roll still follow Paragon's audibility gates (the draws move only the shared LCG, nothing a player hears), a NaN probability exists in no table, and creature +0x969 is the sound set's FEV project user property Disable2DAProbabilities, which core's FEV reader does not expose (a DAOLib ask, INFERRED #169)."
 0x006b5d00,not-needed,CCCreature::RemoveTemporaryAnimationTrees: removes the temporary animation trees; the animation host
 0x006b7330,not-needed,CCCreature::AppendModelObjects: collects the model objects; the renderer
 0x006b7530,replaced,"PhysX 5: PxControllerManager::createController + PxController::setPosition; ControllerScene::Move sets the position each move, native/physx_queries.cpp; create 0x006B1ED0 is ported"
@@ -8628,6 +8630,7 @@ gog,decision,note
 0x006fc3a0,not-needed,"CSAreaList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006fc3c0,not-needed,ArmyControl::StaticClassInfo: class registration and run-time class info; Rust types.
 0x006fc420,replaced,"ECBase::ECDynArray<ArmyInfo*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006fc450,left,"ScriptBackend::ForScript_SetPlotActionsEnabled: the flag is stored and saved; what the attribute's observers do (the army movie's buttons) is not read, so no behaviour to port yet."
 0x006fc580,not-needed,ArmyInfo::~ArmyInfo: destructor; Rust's Drop.
 0x006fc650,not-needed,ArmyInfo::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006fc660,not-needed,ArmyInfo::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
@@ -8734,12 +8737,15 @@ gog,decision,note
 0x00702870,replaced,"Gff4::GenericRef::GetInt32: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x007028a0,replaced,"Gff4::File::NewUInt32Value: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00702fb0,left,GetLocalObject's miss answer: the exe's -1 and Paragon's one invalid object id are the same value to every script
+0x00703170,left,"ScriptBackend::ForScript_GetLocalCommand: a missing local gives a default Command where the exe gives a null one; only a script reading a local command it never set sees it, and no shipped case is known."
 0x007032c0,not-needed,ForScript_GetLocalItemProperty: command 93 has a null handler and aborts the script
 0x00703410,replaced,"ECBase::ECDynArray<ScriptVariable>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00703480,not-needed,"ScriptVariableTable::~ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00703a00,replaced,ScriptVarTable::CreateVariable: typed local maps on the object made on first set.
 0x00703d80,not-needed,"ScriptVariableTable::ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x00703f50,left,"ScriptBackend::ForScript_SetLocalPlayer: the flag byte at +0x10 is written by the save's reader; no reader of the byte is known in the exe's readings, so nothing a player, script or save shows is known to depend on it."
 0x00704160,not-needed,ForScript_SetLocalItemProperty: command 94 has a null handler and aborts the script
+0x00704200,left,"ScriptBackend::ForScript_SetLocalResource: an undeclared name is created here, ignored by the exe; only a script that sets a local its object never declared sees the difference, and no shipped case is known."
 0x007048d0,replaced,"ScriptVariableTable::DefineSaveStruct: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00704ba0,replaced,"ScriptVariableTable::WriteToSaveFixedList: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00704f60,replaced,ScriptVariableTable::ReadFromListField17000: Reads a script-variable table from a save's list field 17000: DAOLib's save reader gives the variables (save/savegame.rs).
@@ -10220,6 +10226,7 @@ gog,decision,note
 0x0075c980,replaced,Plot field getters: PlotData over the host's reading of the .plo.
 0x0075ca20,replaced,"Plots::GetFlagAssistAdvancesPlot: the assist's advances flag, PlotFlagData::assists."
 0x0075ca80,replaced,Plot field getters: PlotData over the host's reading of the .plo.
+0x0075cb30,left,"ScriptBackend::ForScript_GetPlotGUID: Paragon also answers a GUID, plt_ name or .plo name and a differently cased resref; the shipped callers pass a plot's resref, which both answer the same."
 0x0075d700,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0075d7f0,replaced,"PlotManager::BuildSaveTemplate: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 0x0075da30,not-needed,"PlotManager::InitMapWithDefault: the plot map's default entry (six zero words), called by the constructor (0x0075DAC0) alone; a plot with no stored words reads as zero in World::plot_words."

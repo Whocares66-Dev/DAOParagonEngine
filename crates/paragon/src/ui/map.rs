@@ -819,6 +819,12 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
             return;
         }
         *last = true;
+        // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler (0x0060B260)
+        // drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
+        if crate::ui::gui::world_map_refused(Some(Screen::WorldMap), t.screen, world.0.interface.world_map.gui_status) {
+            // 0x006FFF40
+            return;
+        }
         if !t.up(Screen::WorldMap) {
             t.show_screen(Screen::WorldMap);
             info!("gui: world map opened (OpenPrimaryWorldMap)");

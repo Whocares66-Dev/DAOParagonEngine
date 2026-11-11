@@ -3753,8 +3753,7 @@ fn chargen_message(
         // `ForScript_SetSoundSet(name, 0)` 0x006BD0E0), and `TestSoundSet <entry>` plays that entry of its set, forced, at
         // probability 1.0 (0x0060BA20 → `ForScript_PlaySoundSet` 0x006B5740); anywhere else both are unhandled. The hero's
         // own set is the script's, from CharGenSelectAppearanceAndSoundSet's event below. INFERRED: the paper creature is
-        // taken to be the hero object (the host draws the screen's figure from it), and the force flag (which skips
-        // 0x006B5740's "a voice is playing" test) is not carried to the audio.
+        // taken to be the hero object (the host draws the screen's figure from it).
         "GUI.SetSoundSet" | "GUI.TestSoundSet" if tree.front_end != 1 => return false,
         "GUI.SetSoundSet" => {
             if let Some(set) = tokens.first() {
@@ -3769,6 +3768,7 @@ fn chargen_message(
                     creature,
                     entry,
                     probability: 1.0,
+                    force: true,
                 });
             }
         }
@@ -3943,7 +3943,7 @@ fn chargen_message(
 
 /// `SetFullScreenGUIMessage` (GOG 0x0060B260) does nothing for the world map (scene 0x10) while the world map's GUI status
 /// (`SetWorldMapGuiStatus`, which 0x00700150 reads) is 0. Hiding the one up is not an open.
-fn world_map_refused(asked: Option<Screen>, up: Screen, gui_status: i32) -> bool {
+pub(crate) fn world_map_refused(asked: Option<Screen>, up: Screen, gui_status: i32) -> bool {
     asked == Some(Screen::WorldMap) && up != Screen::WorldMap && gui_status == 0
 }
 

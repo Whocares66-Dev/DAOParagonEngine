@@ -1049,7 +1049,8 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             SoundRequest::SoundSet {
                 creature: hero,
                 entry: 18,
-                probability: 0.0
+                probability: 0.0,
+                force: false
             },
         ]
     );

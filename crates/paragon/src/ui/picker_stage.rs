@@ -648,6 +648,7 @@ fn poses(
                 creature: pose.id,
                 entry,
                 probability: 1.0,
+                force: false,
             });
         }
         if let Some((next, left)) = pose.then {

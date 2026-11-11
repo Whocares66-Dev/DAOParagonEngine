@@ -1006,10 +1006,9 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
                 let l = self.world.get(o).and_then(|o| o.locals.locations.get(&*name)).copied();
-                let v = self.keep_location(l.unwrap_or(Location {
-                    area: OBJECT_INVALID,
-                    ..Location::default()
-                }));
+                let v = self.keep_location(l.unwrap_or_else(Location::empty)); // 0x0070301B
+                // A local never set reads back the default CScriptLocation (ForScript_GetLocalLocation 0x00702FE0 calls
+                // 0x007ABD00 when FindVariable finds nothing): zero vectors, facing -90.
                 m.push(v);
             }
             // SetLocalLocation 0x00656D60: handler (DAOLib dev/script_commands)

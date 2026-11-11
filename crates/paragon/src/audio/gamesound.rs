@@ -400,11 +400,20 @@ fn script_requests(
                 creature,
                 entry,
                 probability,
+                force,
             } => {
                 debug!("sound set: object {creature} entry {entry} probability {probability}");
                 let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == creature) else {
                     continue;
                 };
+                // ForScript_PlaySoundSet (0x006B5740) returns before any table read or draw when the creature's voice is
+                // playing, unless forced: its argument or entry 18 (COMBAT DEATH, 0x006B578A). A forced line replaces the
+                // slot's voice, as a new one always does.
+                let creature_voice = crate::audio::VoiceSlot::Bark(entity);
+                if !(force || entry == 18) && barking.iter().any(|s| s.0 == creature_voice) {
+                    // 0x006B57A7
+                    continue;
+                }
                 // A bark is heard within the 35 m its text shows in (dialogue.rs), and no more than
                 // `sound_settings` row 1's 5 ambient voices play at once (AUDIO.md Q10).
                 // The party picker's clone is where the camera is (its stage is a place apart from the creature's).
