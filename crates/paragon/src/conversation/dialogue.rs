@@ -1364,7 +1364,8 @@ fn start(
         };
         for id in clears {
             clear_barks(&mut commands, &mut run, &barks, &mut ended, |bark| {
-                id == paragon_core::OBJECT_INVALID || rules::bark_of(bark.entry.owner, &bark.participants, id)
+                // ClearAmbientDialogs 0x006510F0, Clear 0x006FF8E0
+                id == paragon_core::OBJECT_INVALID || rules::bark_of(bark.entry.owner, &bark.participants, id) // tested as Clear 0x006FF8E0 does
             });
         }
     }

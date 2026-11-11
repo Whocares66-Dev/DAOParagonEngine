@@ -384,7 +384,7 @@ impl Functions<'_> {
                         },
                     );
                     if self.item(item).is_some_and(|i| !i.plot) {
-                        self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
+                        self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest)); // the move after the iterator's note, 0x00638DAE
                     }
                 }
                 self.set_interactive(chest);
