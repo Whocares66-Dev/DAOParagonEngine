@@ -339,7 +339,9 @@ print(json.dumps(res))
 def _cache_path(kind, key):
     d = os.path.join(CACHE, kind)
     os.makedirs(d, exist_ok=True)
-    return os.path.join(d, key.replace(":", "_") + ".json")
+    # A class name can hold characters Windows refuses in a file name (a template's <...>, a namespace's ::), so each is
+    # replaced: GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures.SpriteParticle> failed to cache.
+    return os.path.join(d, re.sub(r'[<>:"/\\|?*]', "_", key) + ".json")
 
 
 def _cached(kind, key):
