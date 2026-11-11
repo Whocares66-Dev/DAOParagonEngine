@@ -10,7 +10,7 @@
 #
 # Config: GATE_WORKTREE (a worktree of this repository the gate owns), DAOLIB_DIR (the DAOLib checkout to build with),
 # GATE_QUEUE (the queue file).
-CHAIN=$(cd "$(dirname "$0")" && pwd)
+CHAIN=${GATE_CHAIN:-$(cd "$(dirname "$0")" && pwd)}
 GATE_WORKTREE=${GATE_WORKTREE:-C:/project/DAOParagonEngine-vfx}
 GATE_QUEUE=${GATE_QUEUE:-C:/project/scratch/gate-queue.txt}
 export DAOLIB_DIR=${DAOLIB_DIR:-'C:\project\DAOLib-gate'}
@@ -153,6 +153,12 @@ gate_one() {  # <commit>...: one gate over these commits
 case "$1" in
 check)
     [ -d "$2" ] && [ -n "$3" ] || { echo "usage: gate.sh check <worktree> <build dir>"; exit 2; }
+    # The rebase below can rewrite this very file, and bash reads a script as it runs it: the check runs from a copy
+    # (a carried batch's first check died with "gate.sh: No such file or directory"). The tools stay the worktree's.
+    if [ -z "$GATE_CHAIN" ]; then
+        copy="$TEMP/gate-check-$$.sh"; cp "$0" "$copy" || exit 2
+        GATE_CHAIN="$CHAIN" bash "$copy" "$@"; rc=$?; rm -f "$copy"; exit $rc
+    fi
     cd "$2" || exit 2
     export CARGO_TARGET_DIR="$3"
     # Checked on today's master: a READY means ready on the master the gate will pick it onto, and a conflict is met
