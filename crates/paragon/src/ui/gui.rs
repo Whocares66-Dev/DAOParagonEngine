@@ -730,11 +730,7 @@ fn command_strings(
 
 /// `GuiAbilityRecords::Find` (0x0062C730): an ability is there when its abi_base row (table 1) reads and its GUIType's row of
 /// guitypes (table 111) has CombatTraining. `has` says whether a cell reads, `number` gives it.
-fn ability_exists(
-    has: &dyn Fn(i32, i32, &str) -> bool,
-    number: &dyn Fn(i32, i32, &str) -> Option<f64>,
-    id: i32,
-) -> bool {
+fn find(has: &dyn Fn(i32, i32, &str) -> bool, number: &dyn Fn(i32, i32, &str) -> Option<f64>, id: i32) -> bool {
     has(1, id, "Label")
         && number(1, id, "GUIType").is_some_and(|gui_type| has(GUI_TYPES_TABLE, gui_type as i32, "CombatTraining"))
 }
@@ -2133,7 +2129,7 @@ impl Host for Hook {
             "AbilityExists" => Some(
                 ExternalValue::Bool(args.trim().parse::<i32>().is_ok_and(|id| {
                     let cell = |table: i32, row: i32, column: &str| self.install.worksheet_cell(table, row, column);
-                    ability_exists(
+                    find(
                         &|table, row, column| cell(table, row, column).is_ok(),
                         &|table, row, column| cell(table, row, column).ok().and_then(|c| c.number()),
                         id,
@@ -5733,7 +5729,7 @@ mod tests {
 
     /// `GuiAbilityRecords::Find` 0x0062C730: the ability's abi_base row and its GUIType's guitypes CombatTraining must both read.
     #[test]
-    fn ability_exists_needs_the_guitypes_row_find_0x0062c730() {
+    fn find_needs_the_guitypes_row_0x0062c730() {
         let sheet = Sheet::default()
             .text(1, 10, "Label", "A")
             .number(1, 10, "GUIType", 5.0)
@@ -5741,7 +5737,7 @@ mod tests {
             .text(1, 11, "Label", "B")
             .number(1, 11, "GUIType", 6.0);
         let exists = |id| {
-            ability_exists(
+            find(
                 &|t, r, k| sheet.find(t, r, k).is_some(),
                 &|t, r, k| sheet.find(t, r, k).and_then(|v| v.0),
                 id,
