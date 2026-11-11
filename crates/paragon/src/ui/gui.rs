@@ -5243,11 +5243,11 @@ fn actions(
             let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
             if let (Some(user), Some(object), Some(action)) = (word(0), word(1), word(2)) {
                 let (user, object) = (user as u32, object as u32);
-                if world.0.get(user).is_some() && world.0.get(object).is_some() {
-                    crate::input::controls::order_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-                        paragon_core::perform_use_object(f, user, object, action as i32)
-                    });
-                }
+                // The handler forwards the message unchecked (0x0070BC83 `CALL Orders::UseObject`, its result ignored): an object
+                // that is not in the world is `UseObject`'s own to refuse (-1) or to order on, the user's creature test being its.
+                crate::input::controls::order_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                    paragon_core::perform_use_object(f, user, object, action as i32)
+                });
             }
         } else if let Some(id) = message
             .strip_prefix("GameModeController.PerformAbilityOnPlayer ")

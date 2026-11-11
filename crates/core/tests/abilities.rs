@@ -15,8 +15,8 @@ use paragon_core::{
     SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_TURN_OBJECT,
     SUBACTION_TURN_POINT, SavedItem, Script, Scripts, UseMoves, Value, World, add_conjure_effect, approach_kind,
     can_use_ability, cast_impact, cast_start, check_use_why, conjure_disabled, conjure_effect_ms, conjure_first_run,
-    conjure_seconds, conjure_speed, has_ability_source, restore_item, set_follower_state, start_held_visual_effect,
-    target_valid, turn_kind, use_moves, use_target,
+    conjure_seconds, conjure_speed, has_ability_source, remove_visual_effects, restore_item, set_follower_state,
+    start_held_visual_effect, target_valid, turn_kind, use_moves, use_target,
 };
 
 /// A spell (type 2, hostile or ground, Range 1, a conjure of anim row 40 and its visual 12), an item ability (type 4), a
@@ -1072,4 +1072,32 @@ fn use_ability_0x007a7440_a_non_creature_fails_invalid_data_and_a_dead_creature_
         Err(paragon_core::INVALID_DATA)
     );
     assert_eq!(cast_start(&mut f, c, SPELL, c, OBJECT_INVALID, [0.0; 3]), Ok(()));
+}
+
+/// `EffectMatcher::VfxIs` (0x00742D10): `CDataArrays::GetInteger(2)` on the effect's engine arguments (0x00742D19), compared with
+/// the row (0x00742D20). A use's end takes off the conjure effect whose engine int 2 is the row, whatever its script int 0 holds.
+#[test]
+fn effect_matcher_vfx_is_0x00742d10_compares_the_engine_int_2_not_the_script_int_0() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Rows);
+    let id = add_conjure_effect(&mut f, c, 12, SPELL, 1500);
+    for e in w.get_mut(c).unwrap().effects.iter_mut().filter(|e| e.id == id) {
+        assert_eq!(
+            e.engine.ints.get(2),
+            Some(&12),
+            "the native visual's start wrote the row there"
+        );
+        e.ints[0] = 99;
+    }
+    let listed = |w: &World| w.get(c).unwrap().effects.iter().any(|e| e.id == id);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Rows);
+    remove_visual_effects(&mut f, c, 99, SPELL);
+    assert!(listed(&w), "the script int 0 is not what is compared");
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Rows);
+    remove_visual_effects(&mut f, c, 12, SPELL);
+    assert!(!listed(&w), "the engine int 2 is");
 }

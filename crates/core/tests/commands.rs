@@ -271,3 +271,16 @@ fn remove_temporary_trees_0x007a2110_answers_failed_without_a_creature() {
         Ok(TreeChange::RemoveTemporary)
     );
 }
+
+/// `CooldownManager::SetCooldown` (0x0071D630): a time under 0 is stored as 0 (`0071D66E JP` keeps what is not under 0).
+#[test]
+fn set_cooldown_0x0071d630_stores_a_negative_time_as_0() {
+    use paragon_core::Value::{Float as F, Int as I, Object as O, String as S};
+    let (mut w, _) = world();
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().abilities.add_ability(7);
+    call(&mut w, hero, 194, &[O(hero), I(7), F(5.0), S("".into())]);
+    assert_eq!(call(&mut w, hero, 195, &[O(hero), I(7), S("".into())]), [F(5.0)]);
+    call(&mut w, hero, 194, &[O(hero), I(7), F(-3.0), S("".into())]);
+    assert_eq!(call(&mut w, hero, 195, &[O(hero), I(7), S("".into())]), [F(0.0)]);
+}

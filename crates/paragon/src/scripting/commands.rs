@@ -1443,17 +1443,30 @@ pub(crate) fn carry_out(
         // sub-action 48 with 1 when the weapons are drawn): the set made active, the drawn state kept. Not yet: the new set's
         // models drawn on the creature (the redraw is sub-action 48's).
         if command.kind == SWITCH_WEAPON_SETS {
-            let set = command.ints.first().copied().unwrap_or(-1);
-            with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                paragon_core::switch_weapon_set(f, object.0, set);
-            });
+            // 0x007435A6: the object's creature cast (slot 0x10) null, the start answers 0 and adds no sub-action: anything but a
+            // creature does nothing and the command ends in success with no sub-action to run (`CCObject::StepCommands` 0x0073D320).
+            let is_creature = world
+                .0
+                .get(object.0)
+                .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
+            if is_creature {
+                let set = command.ints.first().copied().unwrap_or(-1);
+                with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    paragon_core::switch_weapon_set(f, object.0, set);
+                });
+            }
             world.0.complete(object.0, SUCCESSFUL);
             continue;
         }
         // A flight (`Commands::FlyStart` 0x00742C30: sub-action 47, commands.md): done once at the place and facing. Stand-in: put
         // there at once, the fly animations not read; its end (`Commands::FlyEnd` 0x00747330, `EnableControllerCollision`) not ported.
         if command.kind == FLY {
-            if let Some(l) = command.location {
+            // 0x00742C60: a non-creature owner (slot 0x10's cast null) answers 0 and is not moved.
+            let is_creature = world
+                .0
+                .get(object.0)
+                .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
+            if let (true, Some(l)) = (is_creature, command.location) {
                 at.translation = Vec3::from_array(l.position);
                 walker.facing = l.facing.to_radians();
                 at.rotation = Quat::from_rotation_z(walker.facing);

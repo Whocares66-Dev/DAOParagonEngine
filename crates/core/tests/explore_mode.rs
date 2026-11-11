@@ -4,8 +4,8 @@ mod common;
 
 use common::{creature, world};
 use paragon_core::{
-    CURSOR_ATTACK, CURSOR_INVALID, CURSOR_STANDARD, FLAG_DISABLE_COMBAT, Interface, KIND_ATTACK, KIND_INVALID,
-    creature_cursor_name, restore_follower_state,
+    CURSOR_ATTACK, CURSOR_INVALID, CURSOR_STANDARD, FLAG_DISABLE_COMBAT, Functions, Interface, KIND_ATTACK,
+    KIND_INVALID, creature_cursor_name, perform_use_object, restore_follower_state,
 };
 
 /// GameModeExplore::BeginTargeting 0x0070BA30 (0x0070BA69): with the option byte at ClientOptions +0x614 set the order shows
@@ -48,4 +48,21 @@ fn get_object_cursor_name_0x0070cda0_shows_invalid_for_kind_minus_one_outside_th
     restore_follower_state(&mut w, member, 1);
     assert_eq!(creature_cursor_name(&w, None, outsider, KIND_INVALID), CURSOR_INVALID);
     assert_eq!(creature_cursor_name(&w, None, member, KIND_INVALID), CURSOR_STANDARD);
+}
+
+/// `GameModeExplore::HandleMessage_PerformUseObjectMessage` 0x0070BC60 (0x0070BC83): `Orders::UseObject` is called with the
+/// message's object whatever it is (only -1 is skipped, 0x007F6578): a creature's use of an id that is not in the world is queued as
+/// the player's use command, where the app once dropped it before the call.
+#[test]
+fn perform_use_object_0x0070bc60_forwards_an_object_that_is_not_in_the_world() {
+    let (mut w, area) = world();
+    let user = creature(&mut w, area, 0, [0.0; 3]);
+    perform_use_object(&mut Functions::new(&mut w), user, 0x0BAD_0001, 2);
+    let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
+    assert_eq!(queued.kind, paragon_core::USE_OBJECT);
+    assert_eq!(queued.objects, [0x0BAD_0001]);
+    // -1 alone is skipped (0x007F6578).
+    let before = w.get(user).unwrap().commands.len();
+    perform_use_object(&mut Functions::new(&mut w), user, u32::MAX, 2);
+    assert_eq!(w.get(user).unwrap().commands.len(), before);
 }

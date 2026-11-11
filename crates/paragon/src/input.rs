@@ -51,9 +51,15 @@ impl Plugin for InputPlugin {
             .init_resource::<Inputs>()
             .add_message::<KeyMessage>()
             .init_resource::<target_cycle::SelectedTarget>()
+            .init_resource::<target_cycle::PendingTarget>()
             .add_systems(
                 Update,
-                (target_cycle::cycle, target_cycle::perform_actions)
+                (
+                    target_cycle::track_pending_target,
+                    target_cycle::cycle,
+                    target_cycle::perform_actions,
+                )
+                    .chain()
                     .run_if(resource_exists::<crate::world::level::Install>),
             )
             .configure_sets(
@@ -62,6 +68,9 @@ impl Plugin for InputPlugin {
                     .chain()
                     .after(bevy::input::InputSystems)
                     .after(controls::update_cursor)
+                    // `UpdateInputContext` runs in the mode's update, after the frame's input has been dealt with: the release's
+                    // messages saw the byte `s_movePressed` as the last update left it.
+                    .after(controls::act_button)
                     .after(controls::drag_box),
             )
             .add_systems(

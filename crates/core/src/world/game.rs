@@ -320,6 +320,17 @@ pub struct ObjectTemplate {
 /// count: they take their arguments and do nothing, and return nothing.
 const NOTHING_YET: &[(u16, u8)] = &[];
 
+impl crate::world::World {
+    /// A creature's gore level as the scripts and a save are given it: a creature's gore (its appearance's +0x180), 0.0 when the client's gore option
+    /// (`interface.show_gore`) is off, and 0.0 for anything but a creature.
+    pub fn gore_level(&self, object: u32) -> f32 {
+        let shown = self.interface.show_gore;
+        self.get(object)
+            .filter(|o| o.kind == ObjectType::Creature)
+            .map_or(0.0, |o| if shown { o.gore } else { 0.0 })
+    }
+}
+
 impl Functions<'_> {
     /// A game-state function by its number (one `arity` lists).
     pub(crate) fn game_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
@@ -485,12 +496,7 @@ impl Functions<'_> {
                 // 0x00838210; registered with the id 0x4F7C9 just before `ShowTutorials`, +0x98: [I], strong;
                 // bio_appearance.md): the host's `interface.show_gore`.
                 let o = m.pop_object()?;
-                let shown = self.world.interface.show_gore;
-                let v = self
-                    .world
-                    .get(o)
-                    .filter(|o| o.kind == ObjectType::Creature)
-                    .map_or(0.0, |o| if shown { o.gore } else { 0.0 });
+                let v = self.world.gore_level(o);
                 m.push(Value::Float(v));
             }
             720 => {

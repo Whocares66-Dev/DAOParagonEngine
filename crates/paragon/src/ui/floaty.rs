@@ -813,9 +813,31 @@ struct Frame<'a> {
     install: &'a daolib_sys::Index,
     /// The apr_base heights read, by appearance and whether a woman's.
     heights: &'a std::cell::RefCell<HashMap<(i32, bool), Option<f32>>>,
+    /// The area is a level of rooms (`CCArea::IsCurrentAreaRoomLevel`, the layout's +0x7C == 2: the camera controller's +0x9D).
+    room_level: bool,
+    /// Where the rooms of the objects are cast ([`crate::movement::ground::Ground::room_of`]).
+    ground: Option<&'a crate::movement::ground::Ground>,
 }
 
 impl Frame<'_> {
+    /// `CCPlaceable::IsWithinCameraRange` (0x0074CA20)'s last test, after its two distances: outside a room-level area
+    /// (`IsCurrentAreaRoomLevel`, 0x0074CA48) true; in one, false with no party (`GetParty`), else `CCParty::IsObjectInMemberRoom`
+    /// (0x00637460): the placeable's room is among the rooms the active members stand in (`GatherMemberRooms` 0x00635FD0).
+    /// Only the placeable's own room (+0x150) is tested; the exe's other test, through the rooms (+0x6A8, +0x6AC) of the object its
+    /// slot 0x24 answers, is not ported.
+    fn is_within_camera_range(&self, placeable: u32) -> bool {
+        if !self.room_level {
+            return true;
+        }
+        if self.members.is_empty() {
+            return false;
+        }
+        let Some(ground) = self.ground else { return false };
+        let room = |id: u32| ground.room_of(self.w, id).filter(|r| *r != -1);
+        let Some(mine) = room(placeable) else { return false };
+        self.members.iter().any(|&m| room(m) == Some(mine))
+    }
+
     /// Slot 0x1B0 with 0 (`CCCreature` 0x006A1A30): the appearance object's +0x64 (+0x7B0), its apr_base row's Height,
     /// Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40). Measured in the running game from the message
     /// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (that +0x64 is that row's is inferred
@@ -975,6 +997,8 @@ fn update(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     barks: Query<(Entity, &crate::conversation::dialogue::Bark, &Text)>,
+    cutoff: Res<crate::camera::cutoff::Cutoff>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
     mut names: Local<Names>,
 ) {
     // `UpdateGUI` 0x005D5460 runs no floaty pass in the loading mode: the requests wait, nothing is made, removed or batched.
@@ -1043,6 +1067,8 @@ fn update(
         names: HashMap::new(),
         install: &install.0,
         heights: &names.heights,
+        room_level: cutoff.rooms(),
+        ground: ground.as_deref(),
     };
     requests_taken(&mut layer, &frame, &options, requests);
     markers(&mut layer, &frame, &glow, &options);
@@ -1194,6 +1220,7 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
                         && in_world
                         && to_camera <= CAMERA_RANGE
                         && to_camera <= PLACEABLE_RANGE
+                        && f.is_within_camera_range(id) // 0x0074CA48
                 }
             };
             layer.set_stats_floaty(id, stats);

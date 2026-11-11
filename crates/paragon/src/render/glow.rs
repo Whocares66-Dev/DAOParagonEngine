@@ -116,21 +116,29 @@ fn hover(
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     shown: Query<(&ScriptObject, &Visibility)>,
+    selected: Res<crate::input::target_cycle::SelectedTarget>,
     mut glow: ResMut<ObjectGlow>,
 ) {
     let w = &world.0;
     let drawn = |id: u32| shown.iter().any(|(o, v)| o.0 == id && *v != Visibility::Hidden);
-    let now = match *under {
-        UnderCursor::Object(id) if w.interface.game_mode.is_explore_or_combat() && !over.over && drawn(id) => {
-            w.get(id).and_then(|o| match o.kind {
-                paragon_core::ObjectType::Creature => (!w.creature_dead(id)
-                    || crate::scripting::install_data::lootable_body_bag(w, &install.0, id).is_some())
-                .then_some(id),
-                paragon_core::ObjectType::Placeable => interactive(o).then_some(id),
-                _ => None,
-            })
+    // `UpdateHoverObject` returns at once while `g_selectedTarget` is not -1 (0x0070D170: `CMP [0x00C06794], -1 / JNZ` to the
+    // return), the hover being what `SelectTarget` set (`SetHoverObject(id)`, 0x0070D154): the selected target.
+    let selected = selected.0.filter(|_| w.interface.game_mode.is_explore_or_combat());
+    let now = if selected.is_some() {
+        selected
+    } else {
+        match *under {
+            UnderCursor::Object(id) if w.interface.game_mode.is_explore_or_combat() && !over.over && drawn(id) => {
+                w.get(id).and_then(|o| match o.kind {
+                    paragon_core::ObjectType::Creature => (!w.creature_dead(id)
+                        || crate::scripting::install_data::lootable_body_bag(w, &install.0, id).is_some())
+                    .then_some(id),
+                    paragon_core::ObjectType::Placeable => interactive(o).then_some(id),
+                    _ => None,
+                })
+            }
+            _ => None,
         }
-        _ => None,
     };
     if glow.hover != now {
         glow.hover = now;

@@ -80,8 +80,8 @@ pub fn interactive(o: &Object) -> bool {
 /// the use itself, once sub-action 21 has checked it against the state's: `carry_out::use_object`) is the one the placeable's
 /// state controller offers for its state (the app reads it from the install). The caller has checked [`interactive`].
 pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
-    // Only -1 skips the order (`007f6578 CMP EBP,-0x1 / JZ 0x007f666e`): the script world's OBJECT_INVALID (0x7F000000) is an id like
-    // any other here, and goes on to the attack or the use.
+    // Only -1 skips the order (`007f6578 CMP EBP,-0x1 / JZ 0x007f666e`; the message handler, 0x0070BC83, tests nothing before it): the
+    // script world's OBJECT_INVALID (0x7F000000) is an id like any other here, and goes on to the attack or the use.
     if object == u32::MAX {
         return;
     }

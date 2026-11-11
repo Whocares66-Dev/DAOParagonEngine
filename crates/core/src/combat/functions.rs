@@ -340,7 +340,8 @@ impl Functions<'_> {
                 // A time under 0 is stored as 0. The entry is the ability's own (an empty tag) or the item ability's
                 // instance for that tag (`AddOrUpdateInstance` 0x0062D760, party/item_abilities.rs): a tag no instance
                 // holds finds none (0x0066A247 CALL to `CCCreatureStats::SetCooldown`).
-                let end = self.world.now + f64::from(seconds.max(0.0));
+                // `0071D66E JP` keeps a NaN: only a time under 0 is 0.
+                let end = self.world.now + f64::from(if seconds < 0.0 { 0.0 } else { seconds });
                 let entry = match self.world.get(o).filter(|c| c.kind == ObjectType::Creature) {
                     Some(c) if tag.is_empty() => c.abilities.contains(&ability),
                     Some(_) => self.world.party_state.item_abilities.get(&o).is_some_and(|list| {

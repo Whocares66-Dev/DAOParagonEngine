@@ -285,6 +285,7 @@ pub fn perform_secondary_action(f: &mut Functions<'_>, host: &dyn ActionHost, ta
 /// `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` with the message's three fields, whatever
 /// the object or the action (the loot panel's Close sends action 2).
 pub fn perform_use_object(f: &mut Functions<'_>, user: u32, object: u32, action: i32) {
+    // 0x0070BC83: `CALL Orders::UseObject` with the message's user, object and action, unchecked.
     use_order(f, object, user, action);
 }
 

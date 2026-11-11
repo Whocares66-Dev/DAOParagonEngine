@@ -639,7 +639,7 @@ impl PickPoint<'_> {
 
     /// The pick's record good for the aim (0x0070F030): walkable ground with the ground bit, or an object taken. A
     /// portrait's creature stands for the cursor object, not the record.
-    fn record_valid(&self, w: &paragon_core::World, aim: &Aim, portrait: Option<u32>) -> bool {
+    pub(crate) fn record_valid(&self, w: &paragon_core::World, aim: &Aim, portrait: Option<u32>) -> bool {
         match *self.under {
             UnderCursor::Ground { walkable: true, .. } => aim.target_type & TARGET_GROUND != 0,
             UnderCursor::Object(id) if portrait != Some(id) => valid_target(w, id, aim.target_type),

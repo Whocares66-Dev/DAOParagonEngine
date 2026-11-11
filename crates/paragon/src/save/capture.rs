@@ -408,9 +408,18 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
                 .creature
                 .original_appearance
                 .or((o.appearance > 0).then_some(o.appearance)),
-            gore: o.gore,
-            decapitated: false,
-            heraldry: Vec::new(),
+            // `GetCreatureGoreLevel` (0x00748F24): 0 with the client's gore option off.
+            gore: world.gore_level(id),
+            // 0x00748F50: the appearance's +0x5D byte.
+            decapitated: o.creature.decapitated,
+            // 0x00748FD2: `GetSlotHeraldry(0..6)` into a list resized to 7.
+            heraldry: o
+                .creature
+                .slot_looks
+                .saved_heraldry()
+                .iter()
+                .map(|&h| i32::from(h))
+                .collect(),
             morph_name: String::new(),
         },
         equipment_set: set,

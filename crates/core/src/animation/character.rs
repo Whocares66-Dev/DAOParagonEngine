@@ -64,6 +64,13 @@ pub const NO_SLOT: u8 = 0xFF;
 /// The heraldry byte `ClearInventorySlot` writes (0x007489C0, `SetSlotHeraldry(slot, 0xFF)`).
 pub const CLEARED_HERALDRY: u8 = 0xFF;
 
+/// The heraldry byte of a slot nothing has written: what `LoadFromStruct` (0x0074A890) gives the list before it reads it
+/// (`slotHeraldry = 0xFFFFFFFF`, +0x13F = 0xFFFF, +0x141 = 0xFF).
+pub const UNSET_HERALDRY: u8 = UNSET_HERALDRY_WORD as u8;
+
+/// The word `LoadFromStruct` (0x0074A890) writes as `slotHeraldry` before reading the list.
+const UNSET_HERALDRY_WORD: u32 = 0xFFFF_FFFF;
+
 /// The material `ClearInventorySlot` writes (0x007489C0, `SetSlotMaterialType(slot, -1)`).
 pub const CLEARED_MATERIAL: i32 = -1;
 
@@ -98,6 +105,11 @@ pub struct SlotLooks {
 }
 
 impl SlotLooks {
+    /// The seven bytes a save writes for the heraldry list: each slot's, a slot nothing has written holding [`UNSET_HERALDRY`].
+    pub fn saved_heraldry(&self) -> [u8; APPEARANCE_SLOTS] {
+        self.heraldry.map(|h| h.unwrap_or(UNSET_HERALDRY))
+    }
+
     /// `CAppearance::SetSlotHeraldry` (0x00747D90): the byte kept for a slot below 7.
     pub fn set_slot_heraldry(&mut self, slot: u8, value: u8) {
         if let Some(h) = self.heraldry.get_mut(usize::from(slot)) {

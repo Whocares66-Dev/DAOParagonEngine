@@ -19,9 +19,12 @@
 //! INFERRED (#169): a placeable's primary action kind (0x0070CAD0) taken as use (8) when it is active and interactive,
 //! as glow.rs takes its glow; a creature's from [`creature_kind`]; the object's slot 0x6C ("selectable now") taken as
 //! active and interactive; +0x23C as not hidden; the object's position taken as its origin. Not ported of
-//! `SelectTarget`: the "targeted" console line, the hover object (glow.rs sets it from the cursor), and the byte +0x6EC kept while
-//! input 0x46 or 0x3D is down. `GetTargetingStartObjectId` (0x0070C7D0, [`paragon_core::targeting_start`]) is the
-//! pad's targeting mode's, not these handlers'.
+//! `SelectTarget`: the byte +0x6EC kept while input 0x46 or 0x3D is down, which nothing reads (it is written by `SelectTarget` and the
+//! constructor and the mode's copy, and is read by no function of the mode). `SelectTarget`'s other
+//! effects are [`select_target`]'s: the "targeted" console line (logged, as the console is: there is no console window), the hover
+//! object (while a target is selected the mode's `UpdateHoverObject` 0x0070D170 returns at once, so the hover stays on it: glow.rs
+//! `hover`), and the look-at (creature/lookat.rs). `GetTargetingStartObjectId` (0x0070C7D0,
+//! [`paragon_core::get_targeting_start_object_id`]) is the pad's targeting mode's, not these handlers'.
 
 use crate::input::KeyMessage;
 use crate::input::controls::creature_kind;
@@ -33,6 +36,69 @@ use paragon_core::{Candidate, TargetRule, step_sorted_target};
 /// `g_selectedTarget` (0x00C06794): the object the target-cycling messages last selected.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
 pub struct SelectedTarget(pub Option<u32>);
+
+/// The line `SelectTarget` (0x0070D030) sends the console for an object it selects: the object's name and this text
+/// (`std::operator+(name, L" targeted")` at 0x0070D0D6 .. 0x0070D0E8, the string at 0x00B166D4).
+const TARGETED: &str = " targeted";
+
+/// `GameModeExplore` +0xBC (0x0070C7D0 reads it): the controlled creature's last attack target. The mode's update takes the
+/// controlled creature's attack target into it whenever there is one (`AttackTargetById`, `!= -1`, 0x0071309A), and
+/// `Enter` (0x0070E820, which the combat mode's enter calls too) puts -1 in it.
+#[derive(Resource, Default, Debug, PartialEq, Eq)]
+pub struct PendingTarget(pub Option<u32>);
+
+/// The mode's update and enter writes of [`PendingTarget`].
+pub fn track_pending_target(
+    world: Res<ScriptWorld>,
+    mut pending: ResMut<PendingTarget>,
+    mut mode: Local<paragon_core::GameMode>,
+) {
+    let w = &world.0;
+    let now = w.interface.game_mode;
+    let left = std::mem::replace(&mut *mode, now);
+    if left != now && now.is_explore_or_combat() {
+        // `GameModeExplore::Enter` 0x0070E820: `MOV [ESI+0xBC], -1`.
+        pending.0 = None;
+    }
+    if !now.is_explore_or_combat() {
+        return;
+    }
+    // `GameModeExplore::Update` (0x00712F90): `AttackTargetById(controlled) != -1` is stored (0x007130E4).
+    let controlled = paragon_core::controlled(w); // 0x007130C0 and 0x007130D7
+    let attack = paragon_core::attack_target(w, controlled); // 0x007130C8, 0x007130DF
+    if let Some(target) = attack {
+        pending.0 = Some(target);
+    }
+}
+
+/// The pending target as `GetTargetingStartObjectId` (0x0070C7D0) takes it: an object that is there, whose slot 0x19C
+/// (`CanGlow` for a creature, 0x006AD200: [`crate::render::glow::creature_can_glow`]; a placeable's, as it is interactive) answers
+/// true, and that is not dead (`CCObject::ForScript_IsDead`).
+fn live_pending(w: &paragon_core::World, install: &daolib_sys::Index, pending: &PendingTarget) -> Option<u32> {
+    let id = pending.0?;
+    let o = w.get(id)?;
+    let selectable = match o.kind {
+        paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(w, install, id),
+        _ => crate::render::glow::interactive(o),
+    };
+    (selectable && !w.is_dead(id)).then_some(id)
+}
+
+/// `GameModeExplore::SelectTarget` (0x0070D030): the selected target (`g_selectedTarget`, 0x00C06794) becomes `id`. A change
+/// (`CMP ESI, [0x00C06794] / JZ 0x0070D159`) to an object that is there (`GetObjectById`, 0x0070D0B3) has the console told its name
+/// and [`TARGETED`] (a `PrintToConsoleMessage` to the GUI system, 0x0070D10C: logged here, with no console window), then the
+/// controlled creature's look-at slot 2 (`SetLookAtTarget(id, 2)`, 0x0070D147: creature/lookat.rs reads the change of [`SelectedTarget`])
+/// and the hover object (`SetHoverObject(id)`, 0x0070D154: glow.rs `hover` keeps it while a target is selected). A selection of
+/// none (-1) does the last two, with no console line.
+pub fn select_target(selected: &mut SelectedTarget, id: Option<u32>, name: impl FnOnce(u32) -> Option<String>) {
+    if selected.0 == id {
+        return;
+    }
+    selected.0 = id;
+    if let Some(name) = id.and_then(name) {
+        info!("console: {name}{TARGETED}");
+    }
+}
 
 /// The rule and the step a message text asks for.
 fn request(text: &str) -> Option<(TargetRule, i32)> {
@@ -57,6 +123,8 @@ pub fn cycle(
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut selected: ResMut<SelectedTarget>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut names: Local<std::collections::HashMap<String, String>>,
 ) {
     let asks: Vec<(TargetRule, i32)> = messages
         .read()
@@ -111,10 +179,17 @@ pub fn cycle(
             on_screen,
         });
     }
+    let mut name = |id: u32| {
+        let (o, talks) = (w.get(id)?, talks.as_deref()?);
+        Some(crate::ui::map::object_name(w, o, &install.0, talks, &mut names))
+    };
     for (rule, step) in asks {
-        if let Some(id) = step_sorted_target(&candidates, rule, selected.0, step) {
-            selected.0 = Some(id);
-        }
+        // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070EE60, 0x0070F450, 0x0070F550).
+        select_target(
+            &mut selected,
+            step_sorted_target(&candidates, rule, selected.0, step),
+            &mut name,
+        );
     }
 }
 
@@ -127,20 +202,32 @@ pub fn perform_actions(
     mut messages: MessageReader<KeyMessage>,
     under: Res<crate::input::controls::UnderCursor>,
     mut selected: ResMut<SelectedTarget>,
+    pending: Res<PendingTarget>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut names: Local<std::collections::HashMap<String, String>>,
 ) {
     for m in messages.read() {
         let (target, secondary) = match m {
             // The pad's targeting modes begin from `GetTargetingStartObjectId` (0x0070C7D0): `ActivateLinearTargetModeMessage`
             // (0x0070D650, which first zeroes the stick's +0xB4 and +0xB8, a pad's: not kept) and
-            // `ActivateAnalogTargetModeMessage` (0x0070D680) select that object. No pad target is pending here.
+            // `ActivateAnalogTargetModeMessage` (0x0070D680) select that object (`SelectTarget`, 0x0070D68B).
             KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
-                let exists = |id: &u32| world.0.get(*id).is_some();
-                let controlled = Some(paragon_core::controlled(&world.0)).filter(exists);
-                selected.0 = paragon_core::get_targeting_start_object_id(None, selected.0.filter(exists), controlled);
+                let w = &world.0;
+                let exists = |id: &u32| w.get(*id).is_some();
+                let controlled = Some(paragon_core::controlled(w)).filter(exists);
+                let start = paragon_core::get_targeting_start_object_id(
+                    live_pending(w, &install.0, &pending),
+                    selected.0.filter(exists),
+                    controlled,
+                );
+                let talks = talks.as_deref();
+                select_target(&mut selected, start, |id| {
+                    let (o, talks) = (w.get(id)?, talks?);
+                    Some(crate::ui::map::object_name(w, o, &install.0, talks, &mut names))
+                });
                 continue;
             }
             KeyMessage::PerformSecondaryActionUnderCursor => match *under {

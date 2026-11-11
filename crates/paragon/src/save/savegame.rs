@@ -496,6 +496,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.abilities.extend(c.talents.iter().chain(&c.spells).chain(&c.skills));
         o.abilities.extend(c.modal_abilities.iter());
         o.gore = c.appearance.gore;
+        // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
+        o.creature.decapitated = c.appearance.decapitated;
         o.roam_radius = c.roam_radius;
         if c.roam_radius > 0.0 {
             o.roam = Some(paragon_core::Location {

@@ -104,17 +104,31 @@ impl Default for MouseOptions {
 #[derive(Resource, Default)]
 pub struct Orbit {
     held: bool,
+    /// The pre-move byte `s_movePressed` (0x00C35E77): set by `PreMoveCharacterToLocationMessage` (0x0070AAF0), which the act button's
+    /// press sends where the input context lets it through; cleared by `MoveCharacterToLocationMessage` (0x0070C9CF) and by
+    /// `UpdateInputContext` ([`Orbit::disarm`]).
+    pre_move: bool,
     /// The mickeys moved since the press, x and y summed with their signs (ReadInput's +0x18).
     travel: f32,
     /// The camera takes the mouse only while this is set (camera.rs).
     pub latched: bool,
+    /// The cursor's context the last update chose delivers the act button's move messages (`PreMoveCharacterToLocationMessage` and
+    /// `MoveCharacterToLocationMessage` are allowed by the cursor-over-nothing and cursor-over-ground groups alone: input/tables.rs).
+    pub move_context: bool,
 }
 
 impl Orbit {
     /// The pre-move byte (0x00C35E77): armed by the act button's press (`PreMoveCharacterToLocationMessage`), cleared
     /// once the orbit latches (0x0071016C).
     pub fn armed(&self) -> bool {
-        self.held && !self.latched
+        self.pre_move
+    }
+
+    /// `s_movePressed = 0` (0x00C35E77), as `GameModeExplore::UpdateInputContext` (0x00710120) writes it: while the camera looks
+    /// (0x0071016C), a box is dragged (0x00710191), an ability is aimed (0x007101B6), and, at its end, when the pick's ground record
+    /// (+0xD0) is not there or not walkable (+0xD4: 0x007108D9).
+    pub fn disarm(&mut self) {
+        self.pre_move = false;
     }
 }
 
@@ -269,10 +283,13 @@ fn can_move_to(
     walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::is_location_safe(g, at, probe))
 }
 
+/// The index `sound_gui`'s "Click" is played with (`PUSH 3` before the slot 0x124 call, 0x0070CA00).
+const CLICK_SOUND_INDEX: i32 = 3;
+
 /// The act button: its press arms, its travel latches the orbit, its release acts on what is under the cursor
 /// ([`UnderCursor`], this frame's pick).
 #[allow(clippy::too_many_arguments)]
-fn act_button(
+pub(crate) fn act_button(
     buttons: Res<MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -294,6 +311,11 @@ fn act_button(
     ground.0 = None;
     if mouse.just_pressed(buttons.act) {
         orbit.held = true;
+        // `PreMoveCharacterToLocationMessage` (0x0070AAF0: `s_movePressed = 1`) is sent on the press (and on a double-click) where the
+        // context gate lets it through (the cursor over nothing or bare ground).
+        if orbit.move_context {
+            orbit.pre_move = true;
+        }
     }
     // The camera's buttons (CameraControlMode 14, CameraPanMode 16, LookAndRunForward 6) are allowed by the explore and
     // combat modes' groups alone (input/tables.rs): in a conversation or over a screen they latch nothing.
@@ -325,6 +347,9 @@ fn act_button(
         }
         return;
     }
+    // The context the last frame's `UpdateInputContext` chose delivers the release's messages: `MoveCharacterToLocationMessage` is
+    // bound to the act button's release in the cursor-over-nothing and over-ground contexts alone (input/tables.rs).
+    let move_message = orbit.move_context;
     let acts = orbit.held && !was_latched && !orbit.latched && !gui.0 && !gui.took_press(buttons.act);
     orbit.held = false;
     // While an ability is aimed, the targeting contexts bind the act button's release to the cancel (0x006E68BD), over
@@ -335,6 +360,14 @@ fn act_button(
             crate::input::aim::cancel(&mut aiming, &sounds);
         }
         return;
+    }
+    // `MoveCharacterToLocationMessage` (0x0070C9A0): with `s_movePressed` clear the handler plays the interface's "Click" (row 3: 0x0070CA00
+    // `CALL` slot 0x124 on the GUI system, `PlayGUISound(3, "Click")`) and stops; else it clears the byte and goes on to the move.
+    if move_message {
+        if !std::mem::take(&mut orbit.pre_move) {
+            sounds.push(CLICK_SOUND_INDEX, "Click");
+            return;
+        }
     }
     if !acts {
         return;

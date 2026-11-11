@@ -162,6 +162,9 @@ pub struct CreatureData {
     /// `SetItemMaterialType`): [`SlotLooks`](crate::animation::character::SlotLooks). The model is drawn from them again
     /// when they change (`SetAppearance` 0x006C1400); a save keeps the heraldry list (GFF4 0x3FC6).
     pub slot_looks: crate::animation::character::SlotLooks,
+    /// The appearance's decapitated byte (+0x5D): set by the animation event 0x1C (`CCCreature::OnDecapitateEvent` 0x006AAC20),
+    /// kept by a save (0x3FC5: `SaveToStruct` 0x00748E90, `LoadFromStruct` 0x0074A890).
+    pub decapitated: bool,
     /// Its appearance before `SetAppearanceType` changed it.
     pub original_appearance: Option<i32>,
     /// The appearance row its animation base was built for: the row it had when `SetAppearanceType` first met it, kept
@@ -294,8 +297,8 @@ pub const REASON_MODE: i32 = 311_941;
 /// shield's answer, as read; the order is the bits', abilities.md:8). So Pinning Shot (803, Conditions 4) without a bow
 /// is refused by its own row, 222425. The appearance-group bit (0x100): Condition_AppGroup & the appearance row's group
 /// (`CCCreatureAppearance::GetRestrictionGroup` 0x0071A210, row +0x9C) must be non-zero (the columns are apr_base's
-/// AppearanceRestrictionGroup and abi_base's Condition_AppGroup by name [I: hash 0xC7E5BB24 and the row offset are not
-/// matched to them]). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any is asked, need CurrentClass's
+/// AppearanceRestrictionGroup, which `AppearanceEntry::Load` reads by its hash 0x9274062D into +0x9C, and
+/// abi_base's Condition_AppGroup by name [I: hash 0xC7E5BB24 is not matched to it]). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any is asked, need CurrentClass's
 /// (property 27) bit, another class passing: a warrior (1) 0x800 (0x0071C536, 0x0071C540, else 0x5D8BF), a mage (2) 0x200
 /// (0x0071C566, 0x0071C570, else 0x5D8C0), a rogue (3) 0x400 (0x0071C596, 0x0071C5A0, else 0x5D8C1). The mode bit (0x10): Condition_Mode, when non-zero,
 /// must be in the creature's active modal abilities (the +0xF8 vector, `CCCreatureStats::HasActiveModalAbility`
