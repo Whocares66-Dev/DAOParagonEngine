@@ -91,10 +91,6 @@ pub struct QuickSlot {
     /// Empty for an ability not an item's.
     pub tag: String,
     pub template: String,
-    /// Whether the slot is written with its number: a slot loaded without one (keyed by its index in its list, as the
-    /// load 0x0062C3D0 keys it; DAOLib #248) is written back without one; a slot made here always has one, as the
-    /// game's writer 0x0062B1E0 writes it.
-    pub numbered: bool,
     /// The reason `CanUseAbility` last gave for the slot (+0x64, a talk-table id; -1 for none), as the refresh
     /// (0x0071D1B0) keeps it. Not saved: a loaded or new record starts at -1.
     pub reason: i32,
@@ -110,7 +106,6 @@ impl QuickSlot {
             item: OBJECT_INVALID,
             tag: String::new(),
             template: String::new(),
-            numbered: true,
             reason: -1,
             changed: false,
         }

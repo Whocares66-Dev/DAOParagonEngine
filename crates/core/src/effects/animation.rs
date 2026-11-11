@@ -262,10 +262,9 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
     use crate::performing::{row_loops, row_transition};
     let e = top_shown(world, object, data)?;
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
-    let state = |r| {
-        data.m2da_int(crate::commands::animation::TABLE_ANIMATIONS, "State", r, "")
-            .unwrap_or(0)
-    };
+    // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, the compare and the
+    // zero test at 0x00696080 and 0x00696084).
+    let state = |r| crate::animation::rows::state_of(data, r);
     let row = if e.marks.first().copied().unwrap_or(0) != 0 {
         animation
     } else {

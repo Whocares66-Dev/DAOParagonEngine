@@ -8,3 +8,5 @@ pub(crate) mod savecommand;
 pub(crate) mod savegame;
 pub(crate) mod savewrite;
 pub(crate) mod saving;
+#[cfg(test)]
+mod tests;

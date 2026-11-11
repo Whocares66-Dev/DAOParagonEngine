@@ -15413,3 +15413,4 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x006372a7,left,"CCParty::OnSelectionChanged UpdateRoom of each selected creature: left: Paragon keeps no room pointer to lag. Ground::room_of (movement/ground.rs) casts the 0x00695D70 ray whenever a room is asked for, cached by the creature's position, so a selection change cannot leave it stale."

@@ -271,7 +271,9 @@ pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
                 ability: s.ability,
                 item_tag: live.map_or_else(|| s.tag.clone(), |i| i.tag.clone()),
                 template: live.map_or_else(|| s.template.clone(), |i| i.resref.clone()),
-                number: s.numbered.then_some(number),
+                // The key (node+0xC) of every slot, a slot loaded without a number too, which the load keyed by its index
+                // in its list (0x0062B1E0 at 0x0062B36C writes it whenever the struct has the field, as it does).
+                number: Some(number),
                 bar,
             }
         })
@@ -1026,10 +1028,10 @@ pub fn capture(
         approval: approvals.iter().map(|r| (r.0, r.1)).collect(),
         approval_desc: approvals.iter().filter_map(|r| r.2.map(|d| (r.0, d))).collect(),
         picker_gui_status: world.interface.party_picker,
-        hold_positions: world.party_state.hold,
-        run_in_drive_mode: world.party_state.run,
-        quickbar_locked: world.party_state.quickbar_locked,
-        auto_level_default: world.party_state.auto_level_default,
+        hold_positions: Some(world.party_state.hold),
+        run_in_drive_mode: Some(world.party_state.run),
+        quickbar_locked: Some(world.party_state.quickbar_locked),
+        auto_level_default: Some(world.party_state.auto_level_default),
         backpack_sort: world.party_state.backpack_sort,
         quickbar_expand: world.party_state.quickbar_expand,
         stored_items: world

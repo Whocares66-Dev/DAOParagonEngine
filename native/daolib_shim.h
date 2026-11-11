@@ -2001,6 +2001,8 @@ extern "C"
         const dl_sv_approval *approvals;
         uint32_t approval_count;
         uint8_t hold_positions, run_in_drive_mode, quickbar_locked, auto_level_default;
+        // Whether the file has each of those four fields: CCParty::Load (0x00637D50) applies each only where present.
+        uint8_t has_hold_positions, has_run_in_drive_mode, has_quickbar_locked, has_auto_level_default;
         // The scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus): 0 no use, 1 read only, 2 use (a save without it: 2).
         int32_t picker_gui_status;
         const dl_sv_plot *plots;

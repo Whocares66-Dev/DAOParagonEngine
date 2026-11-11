@@ -275,13 +275,22 @@ pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
             continue;
         }
         let place = &mut index[q.bar as usize];
-        let key = (q.bar, q.number.unwrap_or(*place));
+        let at = *place;
+        // The index advances for every element, an ability-less one too (0x0062C3D0: `index` is the loop's counter).
         *place += 1;
+        // An element whose ability (0x3fb7) is 0 makes no entry (0x0062C486: `if (iVar4 != 0)`).
+        if q.ability == 0 {
+            continue;
+        }
+        let key = (q.bar, q.number.unwrap_or(at));
         if bar.slots.contains_key(&key) {
             continue;
         }
         let mut slot = paragon_core::QuickSlot::ability(q.ability);
-        slot.numbered = q.number.is_some();
+        // The tag (0x3fb8) is always assigned and the template (0x3fbf) always set lowercased, whether or not the tag is
+        // empty (0x0062C3D0, CResRef::SetFromWideCString at 0x0062C486 on).
+        slot.tag = q.item_tag.clone();
+        slot.template = q.template.to_ascii_lowercase();
         if !q.item_tag.is_empty() {
             let found = world
                 .backpack(id)
@@ -289,8 +298,6 @@ pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
                 .copied()
                 .find(|&i| world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(&q.item_tag)));
             slot.item = found.unwrap_or(paragon_core::OBJECT_INVALID);
-            slot.tag = q.item_tag.clone();
-            slot.template = q.template.clone();
         }
         bar.slots.insert(key, slot);
     }
@@ -961,15 +968,19 @@ pub fn world_from_save(
             .collect();
         paragon_core::restore_approval(f.world, &approvals);
         restore_party_settings(f.world, &save.party);
-        let selected = if f.world.get(save.party.selected).is_some() {
-            save.party.selected
+        // The selection is the raw id (`controlledIdAcrossLoad`, +0x208, -1 where the save has none: 0x00637EDD), and
+        // `restore_selected` leaves what the joins selected for -1 (0x00638560). A leader the world lacks is no change:
+        // `ForScript_SetPartyLeader` (called at 0x00637EDD) does nothing for a missing creature, and the field's default is
+        // the current leader (0x00637ED3).
+        let selected = if save.party.selected == 0 {
+            paragon_core::OBJECT_INVALID
         } else {
-            hero
+            save.party.selected
         };
         let leader = if f.world.get(save.party.leader).is_some() {
             save.party.leader
         } else {
-            hero
+            f.world.party_state.leader
         };
         paragon_core::restore_selected(f.world, selected, leader);
         // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the dog's by
@@ -1099,10 +1110,20 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
     // QuickbarLocked (16292), HoldPositions (16293), RunInDriveMode (16294), QuickbarExpandValue (16310), the picker's
     // status (above) and the backpack's sort (16299); then the stored items (16288, the map at +0x434 keyed by item)
     // and the newly acquired items (16290: each item of that id, wherever it is, gets NewlyAcquired, +0x620).
-    world.party_state.auto_level_default = p.auto_level_default;
-    world.party_state.quickbar_locked = p.quickbar_locked;
-    world.party_state.hold = p.hold_positions;
-    world.party_state.run = p.run_in_drive_mode;
+    // Each flag only where the save has its field (a HasField gate before each: 0x00637FFE for AutoLevelDefault,
+    // QuickbarLocked and HoldPositions, 0x006380DF for RunInDriveMode); else the party's value stays.
+    if let Some(v) = p.auto_level_default {
+        world.party_state.auto_level_default = v;
+    }
+    if let Some(v) = p.quickbar_locked {
+        world.party_state.quickbar_locked = v;
+    }
+    if let Some(v) = p.hold_positions {
+        world.party_state.hold = v;
+    }
+    if let Some(v) = p.run_in_drive_mode {
+        world.party_state.run = v;
+    }
     world.party_state.quickbar_expand = p.quickbar_expand;
     world.party_state.backpack_sort = p.backpack_sort;
     for s in &p.stored_items {
@@ -2025,45 +2046,6 @@ mod tests {
         );
         restore_quickbars(&mut world, other, &SavedCreature::default());
         assert!(!world.interface.quickbars.contains_key(&other));
-    }
-
-    /// A slot saved without a number (DAOLib #248) is keyed by its index in its bar's list, as the load 0x0062C3D0 keys
-    /// it, the first of two equal keys kept; it is written back without one, and a slot made after has its number.
-    #[test]
-    fn a_quick_slot_without_a_number_takes_its_place_in_the_list() {
-        let mut world = World::default();
-        let hero = world.hero();
-        let slot = |number, ability| daolib_sys::save::Quickslot {
-            ability,
-            number,
-            bar: 2,
-            ..Default::default()
-        };
-        let saved = SavedCreature {
-            has_quickbar: true,
-            current_quickbar: 2,
-            quickslots: vec![slot(None, 5), slot(Some(0), 6), slot(None, 7), slot(Some(9), 8)],
-            ..Default::default()
-        };
-        restore_quickbars(&mut world, hero, &saved);
-        let bar = &world.interface.quickbars[&hero];
-        let of = |n| bar.slots.get(&(2, n)).map(|s| (s.ability, s.numbered));
-        assert_eq!(of(0), Some((5, false)), "the first of a key is kept");
-        assert_eq!(of(2), Some((7, false)), "its index in the list, numbered or not");
-        assert_eq!(of(9), Some((8, true)));
-        assert_eq!(bar.slots.len(), 3);
-        world
-            .interface
-            .quickbars
-            .get_mut(&hero)
-            .unwrap()
-            .slots
-            .insert((2, 4), paragon_core::QuickSlot::ability(10));
-        let written: Vec<_> = crate::save::capture::quickslots_of(&world, hero)
-            .into_iter()
-            .map(|q| (q.ability, q.number))
-            .collect();
-        assert_eq!(written, [(5, None), (7, None), (10, Some(4)), (8, Some(9))]);
     }
 
     /// The saved queue comes due from the loading world's clock, as far on as it was from the save's

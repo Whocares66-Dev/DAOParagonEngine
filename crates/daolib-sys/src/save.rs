@@ -620,6 +620,10 @@ mod sys {
         pub run_in_drive_mode: u8,
         pub quickbar_locked: u8,
         pub auto_level_default: u8,
+        pub has_hold_positions: u8,
+        pub has_run_in_drive_mode: u8,
+        pub has_quickbar_locked: u8,
+        pub has_auto_level_default: u8,
         pub picker_gui_status: i32,
         pub plots: *const dl_sv_plot,
         pub plot_count: u32,
@@ -1434,12 +1438,18 @@ pub struct SavedParty {
     /// Change Party button reads; 2 where a save has none (the engine's default, DAOLib Savegame.h).
     #[serde(default = "picker_default")]
     pub picker_gui_status: i32,
-    pub hold_positions: bool,
-    pub run_in_drive_mode: bool,
+    /// HoldPositions (16293) and RunInDriveMode (16294), None where the save lacks the field (`CCParty::Load` 0x00637D50
+    /// leaves the party's value then).
+    #[serde(default)]
+    pub hold_positions: Option<bool>,
+    #[serde(default)]
+    pub run_in_drive_mode: Option<bool>,
     /// The party's QuickbarLocked (16292) and AutoLevelDefault (16291), which `CCParty::Load` (0x00637D50) takes as true only
-    /// for the byte 1.
-    pub quickbar_locked: bool,
-    pub auto_level_default: bool,
+    /// for the byte 1, and only where the field is present.
+    #[serde(default)]
+    pub quickbar_locked: Option<bool>,
+    #[serde(default)]
+    pub auto_level_default: Option<bool>,
     /// The backpack's sort (SavegamePartyBackpackSort 16299: 0 by type, 1 by name, 2 newest first), 0 where absent.
     #[serde(default)]
     pub backpack_sort: i32,
@@ -2156,10 +2166,11 @@ fn party(p: &sys::dl_sv_party) -> SavedParty {
             .collect(),
         picker_gui_status: p.picker_gui_status,
         // The byte 1 alone is true (`CCParty::Load` 0x00637D50: `cmp al,1; sete`).
-        hold_positions: p.hold_positions == 1,
-        run_in_drive_mode: p.run_in_drive_mode == 1,
-        quickbar_locked: p.quickbar_locked == 1,
-        auto_level_default: p.auto_level_default == 1,
+        // Each is None where the file lacks the field: the load applies a flag only where it is present (0x00637D50).
+        hold_positions: (p.has_hold_positions != 0).then_some(p.hold_positions == 1),
+        run_in_drive_mode: (p.has_run_in_drive_mode != 0).then_some(p.run_in_drive_mode == 1),
+        quickbar_locked: (p.has_quickbar_locked != 0).then_some(p.quickbar_locked == 1),
+        auto_level_default: (p.has_auto_level_default != 0).then_some(p.auto_level_default == 1),
         backpack_sort: p.backpack_sort,
         quickbar_expand: p.quickbar_expand,
         stored_items: list(p.stored_items, p.stored_item_count)

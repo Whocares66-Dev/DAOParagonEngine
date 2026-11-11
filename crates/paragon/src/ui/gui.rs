@@ -264,6 +264,7 @@ impl Plugin for GuiPlugin {
             .insert_resource(shared.clone())
             .insert_resource(MovieNames(self.0.clone()))
             .init_resource::<GuiCalls>()
+            .add_message::<SelectionChanged>()
             .init_resource::<Messages>()
             .init_resource::<QuickSaveKey>()
             .init_resource::<crate::audio::gamesound::InterfaceSounds>()
@@ -282,6 +283,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::tutorials::refresh,
                     crate::ui::tactics::sync,
                     quickbars_update,
+                    announce_selection_change,
                     refresh_tree,
                     over_frame,
                     // `UpdateGUI` (0x0052A470, F5) is after the world pass and the mode's update (F3).
@@ -1053,7 +1055,20 @@ fn quickbars_update(
     );
 }
 
+/// The party's selection changed (`CCParty::OnSelectionChanged` 0x00637220, which ends by resetting the screens' selected
+/// character, 0x00637430): sent by [`announce_selection_change`] from core's flag, read by [`refresh_tree`].
+#[derive(Message)]
+struct SelectionChanged;
+
+/// Sends [`SelectionChanged`] once for the selection edits core has made since the last frame.
+fn announce_selection_change(mut world: ResMut<ScriptWorld>, mut changed: MessageWriter<SelectionChanged>) {
+    if std::mem::take(&mut world.0.party_state.selection_changed) {
+        changed.write(SelectionChanged);
+    }
+}
+
 fn refresh_tree(
+    mut selection_changes: MessageReader<SelectionChanged>,
     tree: Res<SharedTree>,
     world: Res<ScriptWorld>,
     install: Res<Install>,
@@ -1466,7 +1481,12 @@ fn refresh_tree(
     tree.in_camp = paragon_core::in_camp(w);
     // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220 →
     // `SetSelectedChar`).
-    if tree.last_controlled != controlled {
+    // Every selection change does it, whether or not it moves control: the observer sets the `SelectedChar` token and
+    // calls `SetSelectedChar(controlled)` at its end (0x00637430), so a follower picked with the arrows is dropped for the
+    // controlled creature even where the first selected is the same.
+    let selection_now = paragon_core::selection(w);
+    let selection_changed = selection_changes.read().count() > 0;
+    if tree.last_controlled != controlled || selection_changed {
         tree.last_controlled = controlled;
         tree.selected_char = None;
     }
@@ -1485,7 +1505,7 @@ fn refresh_tree(
         .collect();
     // The party's inventory, for the item list and `IsCommandValid`'s.
     tree.party_items = paragon_core::panels::tactics::party_items(w); // ListItems 0x007AF6C0, called at 0x007B0116
-    tree.selection = paragon_core::selection(w);
+    tree.selection = selection_now;
     tree.hold = w.party_state.hold;
     tree.quickbar_locked = w.party_state.quickbar_locked;
     tree.quickbar_expand = w.party_state.quickbar_expand;

@@ -43,3 +43,15 @@ fn suspend_gives_a_non_party_object_the_argument() {
     suspend_for_cutscene(&mut w, area, false);
     assert!(!shown_in_room(&w, c) && !shown_in_room(&w, p));
 }
+
+/// CCObject::SetVisibilityImmediate 0x00695C20, from CCPlaceable::SetIsBodyBag 0x0074BD70: a body bag is hidden and one
+/// unflagged shown, the alpha set at once.
+#[test]
+fn set_is_body_bag_0x0074bd70_hides_and_shows_at_once() {
+    let (mut w, area) = common::world();
+    let p = w.add(ObjectType::Placeable, "bag", "bag", area, [0.0; 3]);
+    paragon_core::set_is_body_bag(&mut w, p, 1);
+    assert_eq!(paragon_core::scene_alpha(&w, p), 0.0);
+    paragon_core::set_is_body_bag(&mut w, p, 0);
+    assert_eq!(paragon_core::scene_alpha(&w, p), 1.0);
+}

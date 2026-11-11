@@ -744,10 +744,10 @@ fn party(a: &mut Arena, p: &super::SavedParty) -> sys::dl_sv_party {
         .collect();
     (o.approvals, o.approval_count) = a.v(list);
     o.picker_gui_status = p.picker_gui_status;
-    o.hold_positions = u8::from(p.hold_positions);
-    o.run_in_drive_mode = u8::from(p.run_in_drive_mode);
-    o.quickbar_locked = u8::from(p.quickbar_locked);
-    o.auto_level_default = u8::from(p.auto_level_default);
+    o.hold_positions = u8::from(p.hold_positions.unwrap_or(false));
+    o.run_in_drive_mode = u8::from(p.run_in_drive_mode.unwrap_or(false));
+    o.quickbar_locked = u8::from(p.quickbar_locked.unwrap_or(false));
+    o.auto_level_default = u8::from(p.auto_level_default.unwrap_or(false));
     let list = p
         .plots
         .iter()

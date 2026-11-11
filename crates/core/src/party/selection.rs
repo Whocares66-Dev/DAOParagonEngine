@@ -25,6 +25,7 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
         return false;
     }
     let old = super::controlled(world);
+    world.party_state.selection_changed = true;
     if clear_first {
         world.party_state.selection.clear();
     }
@@ -63,6 +64,7 @@ pub fn append_to_selection(world: &mut World, o: u32) -> bool {
     }
     if !world.party_state.selection.contains(&o) {
         world.party_state.selection.push(o);
+        world.party_state.selection_changed = true;
     }
     true
 }

@@ -38,6 +38,10 @@ pub struct PartyData {
     /// nobody is controlled (the engine's -1), not the hero: the hero enters it by the new game's
     /// join (`join_new_game`) or the load's restore (`restore_selected`).
     pub selection: Vec<u32>,
+    /// The selection changed since the app last asked: set wherever the selection is edited, taken by the app, which sends
+    /// the interface its `SelectionChanged` message. The exe's observer of the selection (`CCParty::OnSelectionChanged`
+    /// 0x00637220) runs on each change and ends by resetting the screens' selected character (0x00637430).
+    pub selection_changed: bool,
     /// #34: the party's leader (+0x1E8), `SetPartyLeader`'s, apart from control (a switch of control
     /// leaves it); none for the hero, the first to join the party.
     pub leader: u32,
@@ -101,6 +105,7 @@ impl Default for PartyData {
         Self {
             approval_unplaced: Vec::new(),
             selection: Vec::new(),
+            selection_changed: false,
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
             talk_female: None,
@@ -956,6 +961,7 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
     let old = controlled(world);
     // Any creature (step 4: id not -1 and a creature), in the party or not.
     world.party_state.selection = if is_creature(world, o) { vec![o] } else { Vec::new() };
+    world.party_state.selection_changed = true;
     let new = controlled(world);
     // The training session's step for taking another character (`TutorialControl::SendEvent(0x424, 0)`, 0x00636B73), when
     // the id is not -1 and not the leader (0x00636B4C-0x00636B6A).
@@ -1012,6 +1018,7 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
         set_selection(world, first);
     } else {
         world.party_state.selection.retain(|&p| p != o);
+        world.party_state.selection_changed = true;
     }
     update_ai_level(world, o);
 }
@@ -1039,6 +1046,7 @@ pub fn select(world: &mut World, o: u32, add: bool) -> bool {
         } else {
             world.party_state.selection = s;
             world.party_state.selection.push(o);
+            world.party_state.selection_changed = true;
         }
         return true;
     }
@@ -1065,6 +1073,7 @@ pub fn deselect(world: &mut World, o: u32) {
         select_next(world, 1);
     } else {
         world.party_state.selection = s.into_iter().filter(|&c| c != o).collect();
+        world.party_state.selection_changed = true;
     }
 }
 
@@ -1153,6 +1162,7 @@ pub fn select_all(world: &mut World) {
         .collect();
     s.extend(more);
     world.party_state.selection = s;
+    world.party_state.selection_changed = true;
 }
 
 /// The party AI switch of a follower (`IsPartyAIEnabled`, the tactics' `Enabled`, +0x5C): the
@@ -1471,6 +1481,21 @@ impl Functions<'_> {
         {
             let auto = i32::from(self.world.party_state.auto_level_default);
             self.world.interface.auto_level_up.insert(o, auto);
+        }
+        // The join's end names the party's dog (`AddToPool` 0x0063A020): a creature whose tag (+0xB8) is gen00fl_dog (0x0063A172)
+        // gives the party's dog name (+0x48C) its own LocString text (+0xD4), here the object's "name" string where the host
+        // has given it one (core keeps no template LocString, so a dog with no name there leaves the name `SetHero` found).
+        // The hero's own branch (+0x7D4 = 1 at 0x0063A154, `SetHero`) has no join here: the hero is in the pool as the world
+        // makes it (`in_pool`), and the hero's names are set where it is made (`set_party_hero`: chargen and a load).
+        if !was_in_pool
+            && in_pool(self.world, o)
+            && let Some(name) = self
+                .world
+                .get(o)
+                .filter(|c| c.tag.eq_ignore_ascii_case("gen00fl_dog"))
+                .and_then(|c| c.strings.get("name").filter(|n| !n.is_empty()).cloned())
+        {
+            self.world.party_state.names.dog = name;
         }
         if !was_in_pool && o != hero && in_pool(self.world, o) {
             self.join_inventory(o);

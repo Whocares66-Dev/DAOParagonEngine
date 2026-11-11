@@ -317,7 +317,7 @@ pub fn placeable_ai_level(has_model: bool, dead: bool, in_controlled_area: bool)
 }
 
 /// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and then the state at once, hidden for a flag and shown
-/// without (0x0074BD7E, 0x0074BD87, and 0x0074BD99, 0x0074BDA2), then the flag kept (+0x600). The visibility lock (+0x1C8) that
+/// without (0x0074BD7E, 0x0074BD87, and 0x0074BD99, 0x0074BDA2; `SetVisibilityImmediate` 0x00695C20 is the second call), then the flag kept (+0x600). The visibility lock (+0x1C8) that
 /// would stop them is never set by anything read (`set_visibility_target`).
 pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {

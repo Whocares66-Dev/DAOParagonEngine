@@ -221,10 +221,8 @@ fn death_step_of(
     let held = e.marks.first().copied().unwrap_or(0) != 0;
     let loops = |r: i32| f.animation_loops(creature, r);
     let rows = crate::animation::StateRows {
-        state: &|r| {
-            data.m2da_int(crate::commands::animation::TABLE_ANIMATIONS, "State", r, "")
-                .unwrap_or(0)
-        },
+        // -1 where the row has no State (`GetAnimState`), as `SkipToStateLoop` (0x00696080) compares it.
+        state: &|r| crate::animation::rows::state_of(data, r),
         loops: &loops,
         transition_to: &|r| crate::performing::row_transition(data, r),
     };
