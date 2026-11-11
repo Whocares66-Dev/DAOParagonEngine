@@ -598,7 +598,7 @@ impl Functions<'_> {
                 // effect in engine int 2 (EFFECT_INTEGER_VFX, the +0x54 arrays) where one is given. Its apply makes the
                 // area (aoe.rs).
                 let id = m.pop_int()?;
-                let script = m.pop_string()?;
+                let script = m.pop_resource()?; // StackPopResource, 0x0066269D
                 let vfx = m.pop_int()?;
                 let mut e = EffectData {
                     ints: vec![id],

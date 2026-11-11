@@ -1312,7 +1312,14 @@ mod tests {
             let made = run(
                 w,
                 212,
-                vec![S(Arc::from(resref)), O(c), I(1), S(Arc::from("")), I(0), I(1)],
+                vec![
+                    crate::vm::value::Value::Resource(Arc::from(resref)),
+                    O(c),
+                    I(1),
+                    S(Arc::from("")),
+                    I(0),
+                    I(1),
+                ],
             );
             let [O(item)] = made[..] else { panic!("{made:?}") };
             item

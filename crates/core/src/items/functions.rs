@@ -184,6 +184,11 @@ impl Functions<'_> {
                             _ => i.damaged = v != 0,
                         }
                     }
+                    // The holder's slot 0x28 with the item after the attribute is set: `CALL EAX` at 0x00752C1E
+                    // (ForScript_SetItemIrremovable) and at 0x00752C5E (ForScript_SetItemIndestructible).
+                    if matches!(command, 375 | 377) {
+                        self.notify_holder(item);
+                    }
                 }
             }
             c if crate::store::is_store_command(c) => return self.store_function(m, command),
@@ -281,7 +286,7 @@ impl Functions<'_> {
                 m.push(Value::Int(done.into()));
             }
             212 => {
-                let resref = m.pop_string()?;
+                let resref = m.pop_resource()?; // StackPopResource, 0x00673690
                 let target = m.pop_object()?;
                 let count = m.pop_int()?;
                 let tag = m.pop_string()?;
@@ -403,6 +408,8 @@ impl Functions<'_> {
                 let ability = m.pop_int()?;
                 if let Some(i) = self.item_mut(item) {
                     i.ability = ability;
+                    // The holder's slot 0x28 with the item (`CALL EAX` at 0x00752DAE): a list location re-adds it.
+                    self.notify_holder(item);
                 }
             }
             // StorePartyInventory 0x00665CF0: handler (DAOLib dev/script_commands)

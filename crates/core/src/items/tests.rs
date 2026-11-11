@@ -302,6 +302,11 @@ fn call(world: &mut World, data: &Tables, caller: u32, command: u16, args: &[Val
 
 use Value::{Float as F, Int as I, Object as O};
 
+/// A resource cell: what the exe's `StackPopResource` (0x00A2F5F0) takes where a command wants a resource.
+fn r(text: &str) -> Value {
+    Value::Resource(Arc::from(text))
+}
+
 fn s(text: &str) -> Value {
     Value::String(Arc::from(text))
 }
@@ -321,7 +326,7 @@ fn created_equipped_and_unequipped() {
     let mut w = World::default();
     let c = creature(&mut w);
     // CreateItemOnObject("boots.uti", c): into the backpack.
-    let boots = call(&mut w, &data, c, 212, &[s("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
+    let boots = call(&mut w, &data, c, 212, &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(boots)] = boots[..] else { panic!("{boots:?}") };
     assert_eq!(w.get(c).unwrap().inventory, [boots]);
     assert_eq!(w.get(boots).unwrap().kind, ObjectType::Item);
@@ -364,7 +369,7 @@ fn items_made_for_the_party_raise_the_items_received_alert_unless_suppressed_or_
             &data,
             to,
             212,
-            &[s("boots.uti"), O(to), I(1), s(""), I(suppress), I(1)],
+            &[r("boots.uti"), O(to), I(1), s(""), I(suppress), I(1)],
         );
         crate::party::take_items_alert(w)
     };
@@ -410,7 +415,7 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let boots = call(&mut w, &data, c, 212, &[s("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
+    let boots = call(&mut w, &data, c, 212, &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(boots)] = boots[..] else { panic!("{boots:?}") };
     // Not equipped: stored in the record, not started.
     call(&mut w, &data, c, 780, &[O(boots), I(77)]);
@@ -472,23 +477,23 @@ fn stacks_hands_and_material() {
         &data,
         c,
         212,
-        &[s("arrows"), O(c), I(250), s("quiver"), I(0), I(1)],
+        &[r("arrows"), O(c), I(250), s("quiver"), I(0), I(1)],
     );
     let [O(arrows)] = arrows[..] else { panic!() };
     assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(99)]);
     assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("quiver")]), [I(250)]);
-    call(&mut w, &data, c, 212, &[s("sword"), O(c), I(2), s(""), I(0), I(0)]);
+    call(&mut w, &data, c, 212, &[r("sword"), O(c), I(2), s(""), I(0), I(0)]);
     assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("sword")]), [I(2)]);
     let sword = call(&mut w, &data, c, 675, &[O(c), s("sword")]);
     let [O(sword)] = sword[..] else { panic!() };
     assert_eq!(call(&mut w, &data, c, 295, &[O(sword)]), [I(0)]);
     // Sword and shield; a greatsword clears the shield into the backpack.
-    let shield = call(&mut w, &data, c, 212, &[s("shield"), O(c), I(1), s(""), I(0), I(1)]);
+    let shield = call(&mut w, &data, c, 212, &[r("shield"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(shield)] = shield[..] else { panic!() };
     call(&mut w, &data, c, 392, &[O(c), O(sword), I(0), I(-1)]);
     call(&mut w, &data, c, 392, &[O(c), O(shield), I(1), I(-1)]);
     assert_eq!(w.get(c).unwrap().equipped.len(), 2);
-    let great = call(&mut w, &data, c, 212, &[s("greatsword"), O(c), I(1), s(""), I(0), I(1)]);
+    let great = call(&mut w, &data, c, 212, &[r("greatsword"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(great)] = great[..] else { panic!() };
     call(&mut w, &data, c, 392, &[O(c), O(great), I(0), I(-1)]);
     let o = w.get(c).unwrap();
@@ -509,7 +514,7 @@ fn stacks_hands_and_material() {
     assert_eq!(w.get(c).unwrap().weapon_sets.get(&(0, 1)), Some(&shield));
     assert_eq!(defense(&w), 0.0);
     // The boots' material changed while worn: leather's armour off, iron-less's on.
-    let boots = call(&mut w, &data, c, 212, &[s("boots"), O(c), I(1), s(""), I(0), I(1)]);
+    let boots = call(&mut w, &data, c, 212, &[r("boots"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(boots)] = boots[..] else { panic!() };
     call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
     assert!((armour(&w, c) - 0.9).abs() < 1e-6);
@@ -536,9 +541,9 @@ fn stack_sizes_ratings_and_abilities() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let sword = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s(""), I(0), I(1)]);
+    let sword = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(sword)] = sword[..] else { panic!() };
-    let arrows = call(&mut w, &data, c, 212, &[s("arrows"), O(c), I(40), s(""), I(0), I(1)]);
+    let arrows = call(&mut w, &data, c, 212, &[r("arrows"), O(c), I(40), s(""), I(0), I(1)]);
     let [O(arrows)] = arrows[..] else { panic!() };
     assert_eq!(call(&mut w, &data, c, 299, &[O(sword)]), [I(1)]);
     assert_eq!(call(&mut w, &data, c, 299, &[O(arrows)]), [I(99)]);
@@ -564,7 +569,7 @@ fn removed_counted_found_and_moved() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let arrows = call(&mut w, &data, c, 212, &[s("arrows"), O(c), I(30), s("x"), I(0), I(1)]);
+    let arrows = call(&mut w, &data, c, 212, &[r("arrows"), O(c), I(30), s("x"), I(0), I(1)]);
     let [O(arrows)] = arrows[..] else { panic!() };
     // RemoveItem with 0 takes the whole stack, with 10 of 30 splits.
     call(&mut w, &data, c, 403, &[O(arrows), I(10)]);
@@ -581,10 +586,10 @@ fn removed_counted_found_and_moved() {
     assert!(w.get(arrows).is_none());
     // Two swords tagged "x", one worn: counted 1 each; GetItemPossessedBy finds the
     // backpack's first.
-    let worn = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s("x"), I(0), I(1)]);
+    let worn = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s("x"), I(0), I(1)]);
     let [O(worn)] = worn[..] else { panic!() };
     call(&mut w, &data, c, 392, &[O(c), O(worn), I(0), I(-1)]);
-    let carried = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s("x"), I(0), I(1)]);
+    let carried = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s("x"), I(0), I(1)]);
     let [O(carried)] = carried[..] else { panic!() };
     assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("x")]), [I(2)]);
     assert_eq!(call(&mut w, &data, c, 675, &[O(c), s("x")]), [O(carried)]);
@@ -598,7 +603,7 @@ fn removed_counted_found_and_moved() {
     // an item or to one.
     let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
-    let sword = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s(""), I(0), I(1)]);
+    let sword = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(sword)] = sword[..] else { panic!() };
     call(&mut w, &data, c, 349, &[O(sword), O(chest), O(sword)]);
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, c);
@@ -635,7 +640,7 @@ fn items_in_inventory_filters_as_the_exe_does() {
     let c = creature(&mut w);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
     let make = |w: &mut World, who: u32, what: &str, tag: &str| {
-        let v = call(w, &data, c, 212, &[s(what), O(who), I(1), s(tag), I(0), I(1)]);
+        let v = call(w, &data, c, 212, &[r(what), O(who), I(1), s(tag), I(0), I(1)]);
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -673,7 +678,7 @@ fn a_follower_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
     let mut w = World::default();
     let (hero, f) = (w.hero(), creature(&mut w));
     let make = |w: &mut World, who: u32, what: &str| {
-        let v = call(w, &data, hero, 212, &[s(what), O(who), I(1), s(""), I(0), I(1)]);
+        let v = call(w, &data, hero, 212, &[r(what), O(who), I(1), s(""), I(0), I(1)]);
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -712,7 +717,7 @@ fn an_inventory_lists_its_backpack_before_its_plot_items() {
     let mut w = World::default();
     let hero = w.hero();
     let make = |w: &mut World, what: &str| {
-        let v = call(w, &data, hero, 212, &[s(what), O(hero), I(1), s(""), I(0), I(1)]);
+        let v = call(w, &data, hero, 212, &[r(what), O(hero), I(1), s(""), I(0), I(1)]);
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -731,7 +736,7 @@ fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_th
     let mut w = World::default();
     let (hero, f, party) = (w.hero(), creature(&mut w), w.party());
     let make = |w: &mut World, who: u32, what: &str, n: i32| {
-        let v = call(w, &data, hero, 212, &[s(what), O(who), I(n), s(""), I(0), I(1)]);
+        let v = call(w, &data, hero, 212, &[r(what), O(who), I(n), s(""), I(0), I(1)]);
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -762,7 +767,7 @@ fn two_members_see_one_backpack_and_keep_their_own_equipment() {
     let (hero, f) = (w.hero(), creature(&mut w));
     call(&mut w, &data, hero, 706, &[O(f), I(1)]);
     let give = |w: &mut World, who: u32, what: &str| {
-        let v = call(w, &data, hero, 212, &[s(what), O(who), I(1), s(""), I(0), I(1)]);
+        let v = call(w, &data, hero, 212, &[r(what), O(who), I(1), s(""), I(0), I(1)]);
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -806,7 +811,7 @@ fn stored_in_a_chest_and_restored() {
     call(&mut w, &data, hero, 706, &[O(follower), I(1)]);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
     let make = |w: &mut World, who: u32, what: &str| {
-        let v = call(w, &data, hero, 212, &[s(what), O(who), I(1), s(""), I(0), I(1)]);
+        let v = call(w, &data, hero, 212, &[r(what), O(who), I(1), s(""), I(0), I(1)]);
         let [O(i)] = v[..] else { panic!() };
         i
     };
@@ -843,7 +848,7 @@ fn loaded_from_a_template() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let old = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s(""), I(0), I(1)]);
+    let old = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(old)] = old[..] else { panic!() };
     call(&mut w, &data, c, 392, &[O(c), O(old), I(0), I(-1)]);
     // Without bReplaceInventory: the equipped sword destroyed, robe and boots worn, the
@@ -1055,7 +1060,7 @@ fn the_weapon_style_and_the_weapons_columns() {
     let mut w = World::default();
     let c = creature(&mut w);
     let make = |w: &mut World, resref| {
-        let made = call(w, &data, c, 212, &[s(resref), O(c), I(1), s(""), I(0), I(1)]);
+        let made = call(w, &data, c, 212, &[r(resref), O(c), I(1), s(""), I(0), I(1)]);
         let [O(item)] = made[..] else { panic!("{made:?}") };
         item
     };
@@ -1390,7 +1395,7 @@ fn equipped_items_scaled_to_a_level() {
             &data,
             who,
             212,
-            &[s("scaling_boots"), O(who), I(1), s(""), I(0), I(1)],
+            &[r("scaling_boots"), O(who), I(1), s(""), I(0), I(1)],
         );
         let [O(boots)] = made[..] else { panic!() };
         boots
@@ -1447,7 +1452,7 @@ fn equipped_items_scaled_to_a_level() {
         &plain,
         c2,
         212,
-        &[s("scaling_boots"), O(c2), I(1), s(""), I(0), I(1)],
+        &[r("scaling_boots"), O(c2), I(1), s(""), I(0), I(1)],
     );
     let [O(b2)] = made[..] else { panic!() };
     call(&mut w2, &plain, c2, 392, &[O(c2), O(b2), I(6), I(-1)]);
@@ -1474,7 +1479,7 @@ fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn()
         &data,
         c,
         212,
-        &[s("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
+        &[r("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
     );
     let [O(robe)] = robe[..] else { panic!("{robe:?}") };
     // Kept as the template lists them: only the second 1002 is dropped; the power-0 1003 stays, as the origins' armour's 10000 does.
@@ -1527,7 +1532,7 @@ fn queue_on_hit_events_0x00758180_posts_the_items_own_before_its_runes() {
     let mut w = World::default();
     let (c, d) = (creature(&mut w), creature(&mut w));
     let make = |w: &mut World, power: i32| {
-        let item = call(w, &data, c, 212, &[s("sword.uti"), O(c), I(1), s(""), I(0), I(1)]);
+        let item = call(w, &data, c, 212, &[r("sword.uti"), O(c), I(1), s(""), I(0), I(1)]);
         let [O(item)] = item[..] else { panic!("{item:?}") };
         call(w, &data, c, 303, &[O(item), I(4001), I(power)]);
         item
@@ -1549,7 +1554,7 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     let mut w = World::default();
     let (c, d) = (creature(&mut w), creature(&mut w));
     let wear = |w: &mut World, who, resref: &str, slot| {
-        let item = call(w, &data, who, 212, &[s(resref), O(who), I(1), s(""), I(0), I(1)]);
+        let item = call(w, &data, who, 212, &[r(resref), O(who), I(1), s(""), I(0), I(1)]);
         let [O(item)] = item[..] else { panic!("{item:?}") };
         call(w, &data, who, 392, &[O(who), O(item), I(slot), I(-1)]);
         item
@@ -2430,7 +2435,7 @@ fn a_runes_effects_belong_to_the_item_it_is_in() {
             &data,
             who,
             212,
-            &[s("wise_robe.uti"), O(who), I(1), s(""), I(0), I(1)],
+            &[r("wise_robe.uti"), O(who), I(1), s(""), I(0), I(1)],
         );
         let [O(item)] = item[..] else { panic!("{item:?}") };
         item
@@ -2474,7 +2479,7 @@ fn a_property_added_to_an_unworn_item_is_stored_and_applied_when_worn() {
         &data,
         c,
         212,
-        &[s("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
+        &[r("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
     );
     let [O(robe)] = robe[..] else { panic!("{robe:?}") };
     call(&mut w, &data, c, 304, &[O(robe), I(1002)]);
@@ -2616,7 +2621,7 @@ fn script_command_removeitemsbytag_0x006660c0_defaults_the_count_and_matches_the
     let mut w = World::default();
     let c = creature(&mut w);
     let make = |w: &mut World| {
-        let v = call(w, &data, c, 212, &[s("sword"), O(c), I(1), s("Foo"), I(0), I(1)]);
+        let v = call(w, &data, c, 212, &[r("sword"), O(c), I(1), s("Foo"), I(0), I(1)]);
         let [O(item)] = v[..] else { panic!() };
         item
     };
@@ -2641,7 +2646,7 @@ fn script_command_moveitem_0x00665ef0_ignores_the_targets_room() {
     call(&mut w, &data, c, 405, &[I(1), O(other)]);
     let mut made = Vec::new();
     for _ in 0..2 {
-        let v = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s(""), I(0), I(1)]);
+        let v = call(&mut w, &data, c, 212, &[r("sword"), O(c), I(1), s(""), I(0), I(1)]);
         let [O(item)] = v[..] else { panic!() };
         made.push(item);
     }
@@ -2659,7 +2664,7 @@ fn an_add_with_the_merge_flag_places_the_item_as_its_own_entry() {
     let mut w = World::default();
     let (hero, party) = (w.hero(), w.party());
     let make = |w: &mut World| {
-        call(w, &data, hero, 212, &[s("arrows"), O(hero), I(5), s(""), I(0), I(1)]);
+        call(w, &data, hero, 212, &[r("arrows"), O(hero), I(5), s(""), I(0), I(1)]);
     };
     make(&mut w);
     make(&mut w);

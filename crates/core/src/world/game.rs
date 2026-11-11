@@ -650,8 +650,10 @@ impl Functions<'_> {
             // GetTlkTableString 0x00654B50: handler (DAOLib dev/script_commands)
             14 => {
                 let id = m.pop_int()?;
-                // A gender other than 0 or 1 is 0 (0x00654BFA); the exe also leaves it as the table's current gender
-                // (+0x1C), which the host's talk table follows through SetPartyLeader's (party_state.talk_female).
+                // A gender other than 0 or 1 is 0: `JZ` at 0x00654BFA tests the first gender constant (0x00AF1110), the compare at
+                // 0x00654BFC the second (0x00AF1111), else the first is taken. The exe also stores it as the table's current gender
+                // (+0x1C, 0x00654C17), which no lookup reads (DAOLib dev/FILES.md "The gender reorders them": the argument "changed
+                // nothing"), so it is not kept.
                 let gender = m.pop_int()?;
                 let gender = if matches!(gender, 0 | 1) { gender } else { 0 };
                 let s = self

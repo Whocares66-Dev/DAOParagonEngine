@@ -563,14 +563,22 @@ impl Functions<'_> {
         }
         // 0x00756540 step 5: the rune slots sized to the new count (runes.rs).
         self.fit_runes(item);
-        // The holder's slot 0x28 with the item (0x007566D8): for a list location (a Backpack, the plot items and an
-        // ItemRepository share it, an equipment slot's does nothing) `ListItemLocation::ReAddItem` (0x007CA770).
-        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
-        if owner != OBJECT_INVALID && self.wearer(item).is_none() && self.world.backpack(owner).contains(&item) {
-            re_add_item(self, item, owner); // 0x007566D8
-        }
+        // The holder's slot 0x28 with the item (0x007566D8).
+        self.notify_holder(item);
         // Then the Cost counted again (0x007566DC).
         self.recalculate_cost(item);
+    }
+
+    /// The holder's slot 0x28 with the item, which an attribute's setter calls where the holder (+0x4E8) is non-null:
+    /// `ListItemLocation::ReAddItem` (0x007CA770) for a list location (a Backpack, the plot items and an ItemRepository share
+    /// it), a bare `ret 4` (0x00455850) for an equipment slot and for the base `ItemLocation`. With the global flags or'd
+    /// with 0x46 (no events, no alert, no new mark) the item is removed whole (`ItemLocation::Remove` with count -1, the
+    /// vtable's slot 2) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which `FindLocationFor` places.
+    pub(crate) fn notify_holder(&mut self, item: u32) {
+        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+        if owner != OBJECT_INVALID && self.wearer(item).is_none() && self.world.backpack(owner).contains(&item) {
+            re_add_item(self, item, owner); // 0x007566D8, 0x00752C1E, 0x00752C5E, 0x00752DAE
+        }
     }
 }
 

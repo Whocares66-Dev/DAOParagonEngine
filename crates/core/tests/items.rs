@@ -140,6 +140,11 @@ fn text(t: &str) -> Value {
     S(Arc::from(t))
 }
 
+/// A resource cell, what the exe's `StackPopResource` (0x00A2F5F0) takes where a command wants a resource.
+fn resource(t: &str) -> Value {
+    Value::Resource(Arc::from(t))
+}
+
 /// `SetLocalInt(on, name, GetEventType(GetCurrentEvent()))` (64, 111, 108).
 fn keep_kind(on: u32, name: &str) -> Vec<Op> {
     vec![
@@ -634,7 +639,7 @@ fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
     );
     let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
     let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
-    let one = r.call(c, 212, &[text("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    let one = r.call(c, 212, &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)]);
     let [O(one)] = one[..] else { panic!("{one:?}") };
     assert_eq!(stack(&r.w, one), 20);
 
@@ -649,7 +654,7 @@ fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
         },
     );
     let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
-    r.call(c, 212, &[text("quiver"), O(c), I(150), text(""), I(0), I(1)]);
+    r.call(c, 212, &[resource("quiver"), O(c), I(150), text(""), I(0), I(1)]);
     let mut stacks: Vec<i32> = r.w.backpack(c).iter().map(|&i| stack(&r.w, i)).collect();
     stacks.sort_unstable();
     assert_eq!(stacks, [51, 99]);
@@ -664,9 +669,9 @@ fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
         },
     );
     let d = creature(&mut r.w, r.area, 0, [0.0; 3]);
-    r.call(d, 212, &[text("blade"), O(d), I(3), text(""), I(0), I(1)]);
+    r.call(d, 212, &[resource("blade"), O(d), I(3), text(""), I(0), I(1)]);
     assert_eq!(r.w.backpack(d).len(), 3);
-    let none = r.call(d, 212, &[text("nothing"), O(d), I(3), text(""), I(0), I(1)]);
+    let none = r.call(d, 212, &[resource("nothing"), O(d), I(3), text(""), I(0), I(1)]);
     assert_eq!(none, [O(OBJECT_INVALID)]);
 }
 
@@ -845,10 +850,10 @@ fn can_stack_0x00755cb0_merges_alike_items_and_never_an_item_onto_itself() {
     );
     let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
     let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
-    let first = r.call(c, 212, &[text("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    let first = r.call(c, 212, &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)]);
     let [O(first)] = first[..] else { panic!("{first:?}") };
     let pack_before = r.w.backpack(c).len();
-    r.call(c, 212, &[text("quiver"), O(c), I(1), text(""), I(0), I(1)]);
+    r.call(c, 212, &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)]);
     assert_eq!(
         r.w.backpack(c).len(),
         pack_before,
@@ -950,6 +955,49 @@ fn set_item_material_type_0x00756540_re_adds_the_item_to_its_list_location() {
     assert!(events(&mut r.w).is_empty());
 }
 
+/// SetItemIrremovable (`ForScript_SetItemIrremovable` 0x00752BF0), SetItemIndestructible (0x00752C30) and SetItemAbilityId
+/// (0x00752D80) each end by calling the item's holder's slot 0x28 with it (the `CALL EAX` at 0x00752C1E, 0x00752C5E and 0x00752DAE):
+/// `ListItemLocation::ReAddItem` (0x007CA770) for a list location, which takes the item out and adds it again, so one whose
+/// attribute now equals an entry's goes beside it (`CanMergeWith` 0x00755A70 compares all three).
+#[test]
+fn item_attribute_setters_0x00752bf0_0x00752c30_0x00752d80_re_add_the_item_to_its_list_location() {
+    const SET_ITEM_IRREMOVABLE: u16 = 375;
+    const SET_ITEM_INDESTRUCTIBLE: u16 = 377;
+    const SET_ITEM_ABILITY_ID: u16 = 191;
+    for (command, set) in [
+        (SET_ITEM_IRREMOVABLE, 0),
+        (SET_ITEM_INDESTRUCTIBLE, 0),
+        (SET_ITEM_ABILITY_ID, -1),
+    ] {
+        let mut r = Rig::new();
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+        let [a, b, c] = [SWORD; 3].map(|base| {
+            let item = r.item(base);
+            r.w.get_mut(item).unwrap().item.as_mut().unwrap().owner = chest;
+            r.w.get_mut(chest).unwrap().inventory.push(item);
+            item
+        });
+        // B differs from the others in the attribute, so it stays where it is until the setter makes it alike.
+        {
+            let data = r.w.get_mut(b).unwrap().item.as_mut().unwrap();
+            match command {
+                SET_ITEM_IRREMOVABLE => data.irremovable = true,
+                SET_ITEM_INDESTRUCTIBLE => data.indestructible = true,
+                _ => data.ability = 9,
+            }
+        }
+        // SetItemAbilityId takes nPower too (script.ldf), which its handler leaves on the stack.
+        let args = [O(b), I(set), I(0)];
+        r.call(
+            chest,
+            command,
+            &args[..if command == SET_ITEM_ABILITY_ID { 3 } else { 2 }],
+        );
+        assert_eq!(r.w.get(chest).unwrap().inventory, [b, a, c], "command {command}");
+        assert!(events(&mut r.w).is_empty(), "the re-add raised no event");
+    }
+}
+
 /// `ListItemLocation::FindLocationFor` (0x007CA5E0), the one search `ItemLocation::Add` (0x00762240) places an arriving item
 /// by: one that does not stack goes just before the first entry it `CanMergeWith` (0x00755A70), not at the end.
 #[test]
@@ -1046,7 +1094,7 @@ fn on_item_added_0x006a2ee0_tells_only_a_party_member() {
     );
     // CreateItemOnObject (212) into the backpack.
     let told = |r: &mut Rig, to: u32| {
-        r.call(to, 212, &[text("sword"), O(to), I(1), text(""), I(0), I(1)]);
+        r.call(to, 212, &[resource("sword"), O(to), I(1), text(""), I(0), I(1)]);
         events(&mut r.w).into_iter().filter(|e| e.1 == INVENTORY_ADDED).count()
     };
     assert!(told(&mut r, hero) > 0, "a party member is told");

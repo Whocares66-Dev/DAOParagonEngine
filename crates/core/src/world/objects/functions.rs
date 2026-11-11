@@ -441,7 +441,7 @@ impl Functions<'_> {
                 // load, SPAWN, orientation, active flag and override script is LOAD_EVENTS.md's "EVENT_TYPE_SPAWN (3)".
                 // That the items come before SPAWN is [I].
                 let kind = m.pop_int()?;
-                let template = m.pop_string()?;
+                let template = m.pop_resource()?; // StackPopResource, 0x006695CF
                 let l = self.pop_location(m)?;
                 let script = m.pop_string()?;
                 let active = m.pop_int()? != 0;
@@ -1047,7 +1047,7 @@ impl Functions<'_> {
                 // (`Conversation::Open` 0x007EF310: no name, no resource, or no conversation header).
                 let initiator = m.pop_object()?;
                 let target = m.pop_object()?;
-                let file = m.pop_string()?.to_string();
+                let file = m.pop_resource()?.to_string(); // StackPopResource, 0x0065DA3E
                 let file = crate::conversation::conversation_name(&file).to_owned();
                 self.log
                     .push(format!("BeginConversation {initiator} {target} {file:?}"));
@@ -1088,7 +1088,7 @@ impl Functions<'_> {
             737 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
-                let r = m.pop_string()?.to_string();
+                let r = m.pop_resource()?.to_string(); // StackPopResource, 0x00657BE8
                 // ForScript_SetLocalResource (0x00704200): a declared name only.
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(o) {

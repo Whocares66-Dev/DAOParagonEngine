@@ -421,8 +421,8 @@ impl Machine {
     /// `StackPopInteger` (0x00A2F3C0): the top cell must be an int (type 3), or the pop fails and the script with it
     /// (-639). `pop_float` is `StackPopFloat` 0x00A2F410, `pop_string` `StackPopString` 0x00A2F4C0 and
     /// `StackPopResource` 0x00A2F5F0, `pop_object` `StackPopObject` 0x00A2F6D0 and `pop_vector` `StackPopVector`
-    /// 0x00A2F460 (z, y, x in turn). The exe's pop of a string asks its cell's tag to be 5 and a resource's 0x60; the
-    /// compiler types a resource as a string, so a string pop takes either (`pop_string`).
+    /// 0x00A2F460 (z, y, x in turn). The exe's pop of a string asks its cell's tag to be 5 and a resource's 0x60, each
+    /// refusing the other's (`pop_string`, `pop_resource`).
     pub fn pop_int(&mut self) -> Result<i32, String> {
         let v = self.pop()?;
         v.int().ok_or_else(|| format!("an int wanted, {v:?} found"))
@@ -433,11 +433,29 @@ impl Machine {
         v.float().ok_or_else(|| format!("a float wanted, {v:?} found"))
     }
 
-    /// A string, or a resource's name (held as a string, and taken where a string is).
+    /// `StackPopString` (0x00A2F4C0): the top cell's tag must be 5, a string (`CMP [cell type],5` at 0x00A2F4E7); any other, a
+    /// resource's 0x60 included, fails the pop and the script with it (-639), the stack untouched.
     pub fn pop_string(&mut self) -> Result<Arc<str>, String> {
-        match self.pop()? {
-            Value::String(s) | Value::Resource(s) => Ok(s),
-            v => Err(format!("a string wanted, {v:?} found")),
+        match self.stack.last() {
+            Some(Value::String(_)) => match self.pop()? {
+                Value::String(s) => Ok(s),
+                _ => unreachable!("the top cell was a string"),
+            },
+            Some(v) => Err(format!("a string wanted, {v:?} found")),
+            None => Err("the stack is empty".to_owned()),
+        }
+    }
+
+    /// `StackPopResource` (0x00A2F5F0): the top cell's tag must be 0x60, a resource (`CMP [cell type],0x60` and the `JNZ`
+    /// at 0x00A2F61B); a string's 5 fails the pop and the script with it (-639), the stack untouched.
+    pub fn pop_resource(&mut self) -> Result<Arc<str>, String> {
+        match self.stack.last() {
+            Some(Value::Resource(_)) => match self.pop()? {
+                Value::Resource(s) => Ok(s),
+                _ => unreachable!("the top cell was a resource"),
+            },
+            Some(v) => Err(format!("a resource wanted, {v:?} found")),
+            None => Err("the stack is empty".to_owned()),
         }
     }
 
@@ -897,6 +915,29 @@ fn text_of(v: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// StackPopString (0x00A2F4C0) takes a string cell (tag 5, 0x00A2F4E7) and StackPopResource (0x00A2F5F0) a resource's (tag 0x60,
+    /// 0x00A2F61B): each refuses the other's, and a refused pop leaves the stack as it was.
+    #[test]
+    fn stack_pop_string_and_stack_pop_resource_refuse_each_others_cells() {
+        let mut m = Machine::default();
+        m.push(Value::Resource(Arc::from("a.ncs")));
+        assert!(m.pop_string().is_err());
+        assert_eq!(m.stack(), [Value::Resource(Arc::from("a.ncs"))], "untouched");
+        assert_eq!(&*m.pop_resource().unwrap(), "a.ncs");
+        m.push(Value::String(Arc::from("a")));
+        assert!(m.pop_resource().is_err());
+        assert_eq!(m.stack(), [Value::String(Arc::from("a"))], "untouched");
+        assert_eq!(&*m.pop_string().unwrap(), "a");
+        m.push(Value::Int(1));
+        assert!(m.pop_string().is_err() && m.pop_resource().is_err());
+        assert!(m.stack().len() == 1, "an int is neither");
+        m.pop_int().unwrap();
+        assert!(
+            m.pop_string().is_err() && m.pop_resource().is_err(),
+            "an empty stack is neither"
+        );
+    }
 
     /// A host that records what command 1 (`PrintString`'s place in these tests) is given, and
     /// answers command 2 with an int and command 3 by keeping the saved action.

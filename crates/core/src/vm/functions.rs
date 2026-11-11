@@ -866,7 +866,7 @@ impl Host for Functions<'_> {
                 m.push(match command {
                     113 => Value::Int(e.ints.get(index).copied().unwrap_or(0)),
                     115 => Value::Float(e.floats.get(index).copied().unwrap_or(0.0)),
-                    // GetEventObject (handler 0x00650990): CDataArrays::GetObject answers -1, not
+                    // GetEventObject (handler 0x00650990, its CALL of CDataArrays::GetObject at 0x006509CF): GetObject answers -1, not
                     // OBJECT_INVALID, for an index outside the list, and the handler pushes it as it is (0x006509DB).
                     COMMAND_GET_EVENT_OBJECT => Value::Object(e.objects.get(index).copied().unwrap_or(u32::MAX)),
                     _ => text(e.strings.get(index).cloned().unwrap_or_default()),
@@ -914,7 +914,7 @@ impl Host for Functions<'_> {
                 // listeners), not through engineevents.gda. A script not in the install runs nothing
                 // and the caller goes on (handle_event).
                 let e = self.pop_event(m)?;
-                let name = m.pop_string()?;
+                let name = m.pop_resource()?; // StackPopResource, 0x0065874C
                 let caller = m.caller;
                 let stem = name.split_once('.').map_or(&*name, |(stem, _)| stem);
                 let name = if stem.is_empty() {
@@ -1022,6 +1022,11 @@ mod tests {
         Op::Const(Value::String(Arc::from(text)))
     }
 
+    /// A resource constant, as the exe's `StackPopResource` (0x00A2F5F0) wants where a command takes a resource.
+    fn r(text: &str) -> Op {
+        Op::Const(Value::Resource(Arc::from(text)))
+    }
+
     #[test]
     fn locals_and_tags() {
         let mut world = World::default();
@@ -1101,7 +1106,7 @@ mod tests {
                 Op::Action { command: 111, args: 1 },
                 Op::Action { command: 50, args: 1 },
                 Op::Action { command: 2, args: 2 },
-                s("rules_core"),
+                r("rules_core"),
                 Op::Action { command: 108, args: 0 },
                 Op::Action { command: 121, args: 2 },
                 Op::Retn,
@@ -1675,7 +1680,7 @@ mod tests {
             "test",
             vec![
                 Op::Const(Value::Object(dog)),
-                Op::Const(Value::Resource(Arc::from("bark.ncs"))),
+                s("bark.ncs"),
                 Op::Action { command: 8, args: 2 },
                 Op::Const(Value::Int(0)),
                 s("after"),
@@ -1960,7 +1965,7 @@ mod tests {
                 "test",
                 vec![
                     Op::Const(Value::Object(0x1234)),
-                    Op::Const(Value::Resource(Arc::from(name))),
+                    s(name),
                     Op::Action { command: 8, args: 2 },
                     Op::Retn,
                 ],

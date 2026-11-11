@@ -268,7 +268,8 @@ const COMMAND_SET_COMBAT_STATE: u16 = 0x20D;
 const COMMAND_GET_COMBAT_STATE: u16 = 0x20E;
 /// GetCreatureTreasureCategory's command id: the PUSH at 0x006765CC, immediate at 0x006765CD, registers handler 0x0065F430.
 const COMMAND_GET_CREATURE_TREASURE_CATEGORY: u16 = 0x13B;
-/// The three find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored.
+/// The three find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
+/// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState and 0x0065F464 GetCreatureTreasureCategory).
 const CREATURE_BY_ID_ONLY: &[u16] = &[
     COMMAND_SET_COMBAT_STATE,
     COMMAND_GET_COMBAT_STATE,
@@ -736,8 +737,15 @@ impl Functions<'_> {
             // SetTeamId (0x0065BC30) takes the object out of its area's team and puts it back at the end of the new
             // team's list (`CCArea::RemoveObjectFromTeam` 0x00687A50, `AddObjectToTeam` 0x00687980), which GetTeam lists
             // in that order: the join's number, kept in "team_seq".
-            let team_seq = (key == "team").then(|| self.world.next_team_seq());
-            if let Some(x) = self.world.get_mut(o).filter(|o| fits(o)) {
+            // The write is made only where the object's area (slot 0xA0) is found: with none the handler returns with no
+            // removal, no add and no store (`JZ` at 0x0065BC94).
+            let in_area = key != "team"
+                || self
+                    .world
+                    .get(o)
+                    .is_some_and(|x| self.world.get(x.area).is_some_and(|a| a.kind == ObjectType::Area));
+            let team_seq = (key == "team" && in_area).then(|| self.world.next_team_seq());
+            if let Some(x) = self.world.get_mut(o).filter(|o| in_area && fits(o)) {
                 if let Some(seq) = team_seq {
                     x.state.insert("team_seq", seq);
                 }
@@ -1275,6 +1283,21 @@ mod tests {
         assert!(w.hostile(28, 0) && w.hostile(22, 28) && w.hostile(27, 28));
         assert!(!w.hostile(0, 9), "listed only in the lower group's row");
         assert!(!w.hostile(3, 5) && !w.hostile(0, 1) && !w.hostile(1, 2));
+    }
+
+    /// SetTeamID (0x0065BC30): the team is stored only where the object's area (slot 0xA0) is found (0x0065BC94 `JZ`);
+    /// an object in no area keeps its team, and GetTeam's join order takes no number for it.
+    #[test]
+    fn set_team_id_writes_only_in_an_area() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let inside = w.add(ObjectType::Creature, "in", "in", area, [0.0; 3]);
+        let outside = w.add(ObjectType::Creature, "out", "out", w.module(), [0.0; 3]);
+        call(&mut w, inside, 806, &[O(inside), I(7)]);
+        call(&mut w, outside, 806, &[O(outside), I(7)]);
+        assert_eq!(call(&mut w, inside, 807, &[O(inside)]), [I(7)]);
+        assert_eq!(call(&mut w, outside, 807, &[O(outside)]), [I(-1)]);
+        assert!(w.get(outside).is_some_and(|o| !o.state.contains_key("team_seq")));
     }
 
     #[test]

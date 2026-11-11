@@ -593,7 +593,7 @@ impl Functions<'_> {
                 // runs for a valid OBJECT_SELF; else a command of no type and no arguments. The
                 // exe faults when one is started with an invalid target; here the host fails it.
                 let target = m.pop_object()?;
-                let dialog = m.pop_string()?.to_string();
+                let dialog = m.pop_resource()?.to_string(); // StackPopResource, 0x0066E274
                 let c = if self.world.get(m.caller).is_some() {
                     CommandData {
                         kind: START_CONVERSATION,
@@ -818,7 +818,7 @@ impl Functions<'_> {
                         );
                     }
                 } else {
-                    let r = m.pop_string()?.to_string();
+                    let r = m.pop_resource()?.to_string(); // StackPopResource, 0x0065925F
                     if let Some(i) = i {
                         put(&mut e.resources, i, String::new(), r);
                     }
@@ -831,7 +831,7 @@ impl Functions<'_> {
                 // (R"x.ncs" is x); empty clears the script, so its events then run nothing. Not
                 // checked to exist; events already queued run the new one.
                 let object = m.pop_object()?;
-                let script = m.pop_string()?;
+                let script = m.pop_resource()?; // StackPopResource, 0x00658B16
                 let stem = script.split('.').next().unwrap_or_default().to_owned();
                 if let Some(o) = self.world.get_mut(object) {
                     o.script = stem;

@@ -2391,7 +2391,7 @@ fn begin_conversation_answers_whether_the_file_opens() {
     let data = Conversations(&["talker_own"]);
     let ask = |world: &mut World, named: &str| {
         let ops = vec![
-            s(named),
+            Op::Const(Value::Resource(Arc::from(named))), // StackPopResource, 0x0065DA3E
             object(talker),
             object(hero),
             Op::Action { command: 440, args: 3 },

@@ -1901,6 +1901,28 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     assert!(world.interface.auto_level_requests.is_empty());
 }
 
+/// PlayMovie (0x0065ECB0) pops its name with StackPopResource (0x0065ECFB): a top cell that is no resource (a string's tag
+/// 5, an int, an empty stack) fails the command at the `JNZ` 0x0065ED02 with -639, before any movie is queued or mode asked for.
+#[test]
+fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
+    let mut world = World::default();
+    world.set_game_mode(GameMode::Combat, false);
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    let ops = vec![
+        Op::Const(Value::String("intro".into())),
+        Op::Action { command: 173, args: 1 },
+        Op::Retn,
+    ];
+    assert!(
+        machine
+            .run(&Arc::new(Script::assemble("test", ops)), &mut functions)
+            .is_err()
+    );
+    assert!(world.interface.movies.is_empty());
+    assert_eq!(world.interface.game_mode, GameMode::Combat);
+}
+
 /// The movie mode (GameModeMovie, vftable 0x00B11604: slots 10 and 12 false, 11 `IsFinished` 0x006DC3A0) takes no request
 /// while its queue plays; its end (`Finish` 0x006DC040) is the controller's take, the stack first, then the base slot, not
 /// the mode it was entered from. It holds no world clock (its Enter 0x006DBDA0 calls no `SetWorldClocksStopped`): the
@@ -1913,7 +1935,7 @@ fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_ba
     world.enter_gui_mode(false);
     let play = |name: &str| {
         vec![
-            Op::Const(Value::String(name.into())),
+            Op::Const(Value::Resource(name.into())),
             Op::Action { command: 173, args: 1 },
             Op::Retn,
         ]

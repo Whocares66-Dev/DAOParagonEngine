@@ -1442,7 +1442,7 @@ impl World {
     }
 
     /// An object's area as the script's GetArea (0x00655000) answers it: the object found by `GetObjectById`, and its own
-    /// stored area dword (`MOV ESI, [EAX+0x254]` at 0x00655048), read directly and for an item too, with no call to the
+    /// stored area dword (`MOV ESI, [EAX+0x254]` at 0x00655048, reached by the `JNZ` at 0x00655046 for command 0xDF), read directly and for an item too, with no call to the
     /// holder. OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party).
     pub fn area_of(&self, id: u32) -> u32 {
         self.object(id).map_or(OBJECT_INVALID, |o| o.area)
