@@ -1308,6 +1308,7 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: &mut 
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Its ambient clears are what ClearAmbientDialogs (0x006510F0) asked: `Clear` 0x006FF8E0 ends each bark the creature is in.
 fn start(
     mut commands: Commands,
     mut starts: MessageReader<StartConversation>,
