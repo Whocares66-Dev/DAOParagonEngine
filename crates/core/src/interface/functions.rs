@@ -52,7 +52,8 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (320, 2), // CharGen_ClearAbilityList: done in interface_function
     (485, 1), // StopMusic
     (361, 1), // SetLoadImage: no loading screen
-    // ShowAllCodexEntries 0x006658B0 (ForScript_ShowAllCodexEntries 0x00760250: every plot of a codex type, each of its flags set TRUE by SetPlotFlag with no script): a debug command only the zz_*_debug scripts call; not ported.
+    // ShowAllCodexEntries 0x006658B0 (ForScript_ShowAllCodexEntries 0x00760250: every plot of a codex type, each of its flags set TRUE by SetPlotFlag with no script): a debug command; a census of every .ncs of the install finds no script that calls command 619, so it
+    // stays a no-op (the ledger's not-needed rows, 0x006658B0 and 0x00760250).
     (619, 0), // ShowAllCodexEntries: no codex yet
     // SendOnlineTelemetry 0x00652170 (ForScript_SendOnlineTelemetry 0x0047D4D0: gated on the online layer being on and signed in, then a call to the service): nothing in a GOG install.
     (630, 3), // SendOnlineTelemetry: no online services

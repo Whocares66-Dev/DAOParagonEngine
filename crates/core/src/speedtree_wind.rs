@@ -15,8 +15,10 @@
 //! wind for the cloth and what else samples it.
 //!
 //! Angles are degrees through `RotateAxis` and in the leaf arrays; matrices are the exe's 16 floats, row vectors.
-//! Not ported: the instance's phase accumulator (+0x98, `pow(strength, 1) * s_phaseRate * dt`) and the leaf angle
-//! matrices (the `b` flag, `GetLeafAngleMatrix`), which nothing here reads yet.
+//! The instance's phase accumulator (+0x98, [`Wind::get_elapsed_time`], `GetElapsedTime` 0x00A55CE0) and its leaf angle
+//! matrices (the `b` flag, [`Wind::get_leaf_angle_matrix`], `GetLeafAngleMatrix` 0x00A563A0) are here too. Both are reached only
+//! through the instance's vtable (0x00B593C0 is `CSpeedTreeWind::Advance`, 0x00B593E0 `GetLeafAngleMatrix`): nothing in the exe's
+//! own code calls them directly.
 
 /// The area's wind as `LoadWinds` is given it (core's `wind::WindOf`, `dl_wind_read`): strength, direction, the gusts'
 /// strengths, the frequency a second, the gusts' durations.
@@ -216,6 +218,56 @@ fn multiply_3x3(left: &[f32; 16], right: &[f32; 16]) -> [f32; 16] {
     out
 }
 
+/// The exe's degrees-to-radians divisor in `Matrix4x4f::RotateX`, `RotateY` and `RotateZ` and in the leaf angles' arctangent
+/// (a double at 0x00B363C0: 57.29578 as a float's bits).
+const DEGREES_PER_RADIAN: f64 = 57.295_780_181_884_77;
+/// `s_phaseRate`, the float at 0x00C1CDEC: the rate the phase accumulator runs at (`WindInstance::Advance`, 0x00A57127).
+const PHASE_RATE: f32 = 40.0;
+/// The float at 0x00B38438, the third diagonal element of a leaf angle matrix before its rotations (`Advance`, 0x00A57091).
+const LEAF_MATRIX_SCALE: f32 = 1.1;
+
+/// `Matrix4x4f::RotateZ` 0x00A56A60: the matrix turned about Z by `degrees`, the 3x3 product of the rotation
+/// `[[c, s, 0], [-s, c, 0], [0, 0, 1]]` with the matrix (`Multiply3x3` 0x00A56050 at 0x00A56AE7).
+fn rotate_z(m: &[f32; 16], degrees: f32) -> [f32; 16] {
+    let (s, c) = ((f64::from(degrees) / DEGREES_PER_RADIAN) as f32).sin_cos();
+    #[rustfmt::skip]
+    let r = [
+        c, s, 0.0, 0.0,
+        -s, c, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    multiply_3x3(&r, m)
+}
+
+/// `Matrix4x4f::RotateY` 0x00A569B0: as [`rotate_z`] with the rotation `[[c, 0, -s], [0, 1, 0], [s, 0, c]]`
+/// (`Multiply3x3` at 0x00A56A37).
+fn rotate_y(m: &[f32; 16], degrees: f32) -> [f32; 16] {
+    let (s, c) = ((f64::from(degrees) / DEGREES_PER_RADIAN) as f32).sin_cos();
+    #[rustfmt::skip]
+    let r = [
+        c, 0.0, -s, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        s, 0.0, c, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    multiply_3x3(&r, m)
+}
+
+/// `Matrix4x4f::RotateX` 0x00A56900: as [`rotate_z`] with the rotation `[[1, 0, 0], [0, c, s], [0, -s, c]]`
+/// (`Multiply3x3` at 0x00A56987).
+fn rotate_x(m: &[f32; 16], degrees: f32) -> [f32; 16] {
+    let (s, c) = ((f64::from(degrees) / DEGREES_PER_RADIAN) as f32).sin_cos();
+    #[rustfmt::skip]
+    let r = [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, c, s, 0.0,
+        0.0, -s, c, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    multiply_3x3(&r, m)
+}
+
 const IDENTITY: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
@@ -237,6 +289,10 @@ pub struct Wind {
     /// The matrix angle's base: strength^exponent * max bend * the direction's length.
     bend: f32,
     matrices: Vec<[f32; 16]>,
+    /// +0x98: the phase accumulator (`Advance`, 0x00A57132 to 0x00A57138).
+    phase: f32,
+    /// The leaf angle matrices (+0x90), one for each leaf angle, made by an advance with the `b` flag.
+    leaf_matrices: Vec<[f32; 16]>,
 }
 
 impl Wind {
@@ -270,13 +326,16 @@ impl Wind {
             rustling: Oscillation::new(leaves),
             bend: 0.0,
             matrices: vec![IDENTITY; n],
+            phase: 0.0,
+            leaf_matrices: vec![IDENTITY; leaves],
             parameters,
         }
     }
 
-    /// `WindInstance::Advance` 0x00A56BC0 to `time` (seconds; the matrices only). `rand` is the C runtime's `rand()`,
-    /// 0 to 32767, drawn for the gusts: none while the frequency is 0.
-    pub fn advance(&mut self, time: f32, rand: &mut dyn FnMut() -> u32) {
+    /// `WindInstance::Advance` 0x00A56BC0 to `time` (seconds). `rand` is the C runtime's `rand()`, 0 to 32767, drawn for the
+    /// gusts: none while the frequency is 0. Given the camera's direction (the `b` flag, 0x00A56FF1) the leaf angle matrices are
+    /// made as well, turned toward it; without it only the wind matrices are.
+    pub fn advance(&mut self, time: f32, rand: &mut dyn FnMut() -> u32, camera_direction: Option<[f32; 3]>) {
         let p = &self.parameters;
         let dt = time - self.time;
         self.time = time;
@@ -311,6 +370,43 @@ impl Wind {
             let second = rotate_axis(self.branch_x.values[m], -sa, -ca, 0.0);
             *matrix = multiply_3x3(&first, &second);
         }
+        if let Some(direction) = camera_direction {
+            // 0x00A57006 to 0x00A5702A: the azimuth `atan2(y, x)` and the elevation `-asin(z)`, in degrees.
+            let [x, y, z] = direction;
+            let azimuth = (f64::from(y.atan2(x)) * DEGREES_PER_RADIAN) as f32;
+            let elevation = -((f64::from(z.asin()) * DEGREES_PER_RADIAN) as f32);
+            for (i, matrix) in self.leaf_matrices.iter_mut().enumerate() {
+                #[rustfmt::skip]
+                let mut m = [
+                    1.0, 0.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0, 0.0,
+                    0.0, 0.0, LEAF_MATRIX_SCALE, 0.0,
+                    0.0, 0.0, 0.0, 1.0,
+                ];
+                m = rotate_z(&m, azimuth); // CALL 0x00A56A60 at 0x00A570B2
+                m = rotate_y(&m, elevation); // CALL 0x00A569B0 at 0x00A570C1
+                m = rotate_z(&m, self.rustling.values.get(i).copied().unwrap_or(0.0)); // CALL 0x00A56A60 at 0x00A570E0
+                m = rotate_x(&m, self.rocking.values.get(i).copied().unwrap_or(0.0)); // CALL 0x00A56900 at 0x00A570FF
+                *matrix = m;
+            }
+        }
+        // 0x00A57114 to 0x00A57138: the accumulator takes `pow(step, 1) * s_phaseRate * dt`, `step` the strength smoother's
+        // last step (+0x48).
+        self.phase += self.strength.step * PHASE_RATE * dt;
+    }
+
+    /// `GetElapsedTime` 0x00A55CE0: the phase accumulator.
+    pub fn get_elapsed_time(&self) -> f32 {
+        self.phase
+    }
+
+    /// `GetLeafAngleMatrix` 0x00A563A0: the leaf angle matrix `index`; the exe answers none for an index past the wind
+    /// matrices' count and a default (identity) one past the leaf angle matrices'.
+    pub fn get_leaf_angle_matrix(&self, index: usize) -> Option<&[f32; 16]> {
+        if index >= self.matrices.len() {
+            return None;
+        }
+        Some(self.leaf_matrices.get(index).unwrap_or(&IDENTITY))
     }
 
     /// `GetWindMatrix` 0x00A56380: the matrix `index`, 16 floats (four rows of four), none past the count.
@@ -347,7 +443,7 @@ mod tests {
     fn matrices_are_counted_as_the_exe_counts_them() {
         let area = AreaWind::from_values(&[0.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
         let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
-        wind.advance(1.0, &mut no_rand);
+        wind.advance(1.0, &mut no_rand, None);
         assert_eq!(wind.get_wind_matrix(5).map(|m| m[15]), Some(1.0));
         assert!(wind.get_wind_matrix(6).is_none());
         let many = WindParameters {
@@ -360,6 +456,47 @@ mod tests {
                 .get_wind_matrix(0)
                 .is_some()
         );
+    }
+
+    /// `Advance`'s phase accumulator (0x00A57132): the strength smoother's last step (+0x48) times the rate 40 times the
+    /// interval, added each advance.
+    #[test]
+    fn the_phase_accumulates_the_strength_step() {
+        // A gust (frequency 1000 a second) lifts the strength's target at the second advance, so the smoother steps.
+        let area = AreaWind::from_values(&[0.2, 0.0, 1.0, 0.0, 1.0, 1.0, 1000.0, 2.0, 2.0]);
+        let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
+        wind.advance(0.0, &mut no_rand, None);
+        assert_eq!(wind.get_elapsed_time(), 0.0, "no interval, no phase");
+        wind.advance(1.0, &mut no_rand, None);
+        let step = wind.strength.step;
+        assert!(step > 0.0);
+        assert!((wind.get_elapsed_time() - step * PHASE_RATE).abs() < 1e-5);
+    }
+
+    /// `Advance` with `b` (0x00A56FF1): a leaf angle matrix is the 1.1-scaled diagonal turned by the camera's azimuth and
+    /// elevation, then the leaf's rustle and rock; without `b` none is made, and `GetLeafAngleMatrix` answers by the wind
+    /// matrices' count (0x00A563A0).
+    #[test]
+    fn the_leaf_angle_matrices_follow_the_camera_when_asked() {
+        let area = AreaWind::from_values(&[0.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let still = OscillationParameters::new(0.0, 0.0, 0.0, 0.0);
+        let parameters = WindParameters {
+            leaf_rocking: still,
+            leaf_rustling: still,
+            ..WindParameters::text_defaults(&area)
+        };
+        let mut wind = Wind::new(parameters, area.direction);
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.get_leaf_angle_matrix(0), Some(&IDENTITY));
+        // The camera looking along +x: azimuth 0, elevation 0; the leaves here do not rustle or rock.
+        wind.advance(2.0, &mut no_rand, Some([1.0, 0.0, 0.0]));
+        let m = wind.get_leaf_angle_matrix(0).unwrap();
+        assert!((m[0] - 1.0).abs() < 1e-6 && (m[5] - 1.0).abs() < 1e-6 && (m[10] - LEAF_MATRIX_SCALE).abs() < 1e-6);
+        // Looking along +y: the azimuth is 90 degrees, a turn of the first two axes by `rotate_z`.
+        wind.advance(3.0, &mut no_rand, Some([0.0, 1.0, 0.0]));
+        let m = wind.get_leaf_angle_matrix(0).unwrap();
+        assert!(m[0].abs() < 1e-6 && (m[1] - 1.0).abs() < 1e-6 && (m[4] + 1.0).abs() < 1e-6);
+        assert!(wind.get_leaf_angle_matrix(7).is_none());
     }
 
     #[test]
@@ -404,8 +541,8 @@ mod tests {
     fn a_gust_raises_the_strength_for_its_duration() {
         let area = AreaWind::from_values(&[0.2, 0.0, 1.0, 0.0, 1.0, 1.0, 1000.0, 2.0, 2.0]);
         let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
-        wind.advance(0.0, &mut no_rand);
-        wind.advance(1.0, &mut no_rand);
+        wind.advance(0.0, &mut no_rand, None);
+        wind.advance(1.0, &mut no_rand, None);
         // Frequency 1000 a second: the gust (strength 1 * 0.2 on top of 0.2) starts at once and lasts until t = 3.
         assert!(wind.gust > 0.0 && (wind.gust_end - 3.0).abs() < 1e-5);
         assert!(wind.strength_and_direction().0 > 0.2);
@@ -420,7 +557,7 @@ mod tests {
         let area = AreaWind::from_values(&[0.6, 0.8, 0.5, 0.1, 0.25, 1.0, 0.0, 2.0, 5.0]);
         let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
         for i in 0..=500 {
-            wind.advance(i as f32 / 30.0, &mut no_rand);
+            wind.advance(i as f32 / 30.0, &mut no_rand, None);
         }
         let dll = [
             0.9867, -0.0063, -0.1622, -0.0083, 0.996, -0.0887, 0.1621, 0.0889, 0.9828,

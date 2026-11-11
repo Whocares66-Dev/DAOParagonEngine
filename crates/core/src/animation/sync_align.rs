@@ -7,9 +7,10 @@
 //! Read: 0x007C1550, 0x007C1570, 0x007C15C0, 0x007C1600, 0x007C1690, 0x007C1880, 0x007C1A30, 0x007C1AA0, 0x007C1B20,
 //! 0x007C1EA0, 0x0069F810, 0x0069F840 (ghidra-dao, 2026-11-05), with `UpdateRecord` 0x007C17C0 and `RefreshWithPartner` 0x007C1A60
 //! (DAOLib's reconciled reading) left to the host, which owns the creatures they look up. `AdjustRootMotion` 0x007C1B70 is
-//! [`SyncAlign::adjust_root_motion`], ported from its disassembly (the decompilation aliases its arguments). NOT ported:
-//! `UpdateRecord` 0x007C17C0's two lookups belong to the host's animation set and models; [`SyncAlign::update_record`] takes them as
-//! closures, and the host hands in the two nodes' posed places.
+//! [`SyncAlign::adjust_root_motion`], ported from its disassembly (the decompilation aliases its arguments).
+//! `UpdateRecord` 0x007C17C0 is [`SyncAlign::update_record`]: its two lookups (the bound creature's animation object's slot 0x7C and
+//! the owner's "root" node) are the animation set's and the model's, so they are passed
+//! in as closures, and the host hands in the two nodes' posed places.
 //! INFERRED: that the float `SetDwarfOffsetFromTable` reads is the value it hands `SetDwarfOffset` (the decompiler lost it
 //! in a return-address alias).
 

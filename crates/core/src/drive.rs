@@ -13,7 +13,8 @@
 //!   decompile names it `playerIssued`; `Drive` reads it into `SetMoving`), the record's +0x10 set (a player's command: the
 //!   engine raises PLAYER_COMMAND_ADDED, `FLAG_PLAYER` here), and `QueueCommand` 0x0073CD10 at the back, override -1.
 //! - Its start is `Commands::DriveStart` 0x00745870: for a creature, sub-action 16 with a copy of the command's data (and the
-//!   weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250: integer 2, not ported: [`step`]'s note). The host keeps no list of
+//!   weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250 as integer 2: [`movement_mode`], which [`step`] asks at the
+//!   first run). The host keeps no list of
 //!   sub-actions, so the command's own data stands for its sub-action's (`CommandData::floats` and `flags`).
 //! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`].
 

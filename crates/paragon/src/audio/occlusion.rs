@@ -11,8 +11,8 @@
 //! a low-pass. The curves are FMOD's and not reachable: the voice is given the gain 1 - occlusion and no filter
 //! (INFERRED, #169), so it is louder and brighter behind a wall than the game's.
 //!
-//! Not ported, as the same output: the query's cache of eight rays (0x00A2C560..), which only spares casting a ray
-//! already cast that frame.
+//! The query's cache of eight rays is not kept: the sound manager's update empties it each pass (`Invalidate` 0x00A2C560), so it only spares casting a
+//! ray already cast in the pass, and the answer is the same (a `left` row of dev/ledger_notes.csv, 0x00A2C7A4).
 
 use crate::audio::mixer::{Listener, Mixer, Spatial};
 use crate::movement::ground::RayScene;

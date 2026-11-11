@@ -58,7 +58,33 @@ impl Value {
             _ => None,
         }
     }
+
+    /// The type byte the exe's stack keeps for the cell (`Kind::of`'s inverse): the value's type, which the array store
+    /// compares with the array's element type (`CVirtualMachineStack::WriteArrayElement` 0x00A2EC20, at 0x00A2ECA8).
+    pub fn type_byte(&self) -> u8 {
+        match self {
+            Value::Int(_) => Kind::Int.byte(),
+            Value::Float(_) => Kind::Float.byte(),
+            Value::String(_) => Kind::String.byte(),
+            Value::Object(_) => Kind::Object.byte(),
+            Value::Engine(e) => e.kind,
+            Value::Resource(_) => Kind::Resource.byte(),
+            Value::Array(tag, _) => *tag,
+        }
+    }
 }
+
+/// An int's type byte on the exe's script stack: what `ScriptArray::ElementType` 0x00A2D010 answers for an int array
+/// (`MOV EAX, 0x3` at 0x00A2D02A).
+const TYPE_INT: u8 = 3;
+/// A float's type byte: `ElementType` 0x00A2D010 for a float array (`MOV EAX, 0x4` at 0x00A2D030).
+const TYPE_FLOAT: u8 = 4;
+/// A string's type byte: `ElementType` 0x00A2D010 for a string array (`MOV EAX, 0x5` at 0x00A2D036).
+const TYPE_STRING: u8 = 5;
+/// An object's type byte: `ElementType` 0x00A2D010 for an object array (`MOV EAX, 0x6` at 0x00A2D042).
+const TYPE_OBJECT: u8 = 6;
+/// A resource's type byte: `ElementType` 0x00A2D010 for a resource array (`MOV EAX, 0x60` at 0x00A2D03C).
+const TYPE_RESOURCE: u8 = 0x60;
 
 /// A type as `RSADD` and the unary instructions name it, by their type byte: 3 int, 4 float,
 /// 5 string, 6 object, 0x10 and up the engine's structures (NWN's numbering). Dragon Age's
@@ -95,15 +121,28 @@ impl Kind {
     /// The kind of a type byte; None for one this machine does not know.
     pub fn of(byte: u8) -> Option<Self> {
         Some(match byte {
-            3 => Kind::Int,
-            4 => Kind::Float,
-            5 => Kind::String,
-            6 => Kind::Object,
+            TYPE_INT => Kind::Int,
+            TYPE_FLOAT => Kind::Float,
+            TYPE_STRING => Kind::String,
+            TYPE_OBJECT => Kind::Object,
             0x10..=0x1F => Kind::Engine(byte),
-            0x60 => Kind::Resource,
+            TYPE_RESOURCE => Kind::Resource,
             0x40..=0x59 => Kind::Array(byte),
             _ => return None,
         })
+    }
+
+    /// The type byte of a kind (`Kind::of`'s inverse): 3 int, 4 float, 5 string, 6 object, the engine structure's own, 0x60 a
+    /// resource, the array's own tag.
+    pub fn byte(self) -> u8 {
+        match self {
+            Kind::Int => TYPE_INT,
+            Kind::Float => TYPE_FLOAT,
+            Kind::String => TYPE_STRING,
+            Kind::Object => TYPE_OBJECT,
+            Kind::Engine(byte) | Kind::Array(byte) => byte,
+            Kind::Resource => TYPE_RESOURCE,
+        }
     }
 
     /// The value `RSADD` reserves: 0, 0.0, the empty string, no object, the null handle (id 0). For an effect and an

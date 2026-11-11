@@ -29,9 +29,8 @@
 //!   - `CCCreature::SetAppearance` (0x006C1591): a changed appearance (another row or gender) unless its skip flag
 //!     ([esp+0x38], 0 from SetAppearanceType) is set, `(0, 0, 1)`.
 //!   - The combat sub-actions at 0x007A8E06, 0x007A9B96, 0x007AA4AB and 0x007AA786, `(1, 0, 0)`, after `0x007A4F90`:
-//!     starting to move or attack switches off every AutoCancel mode (9611394); not ported here (the call sites are
-//!     the host's sub-actions, which cite 0x007A4F90; no readable abi_base row has AutoCancel 1, add-ins' tables could not
-//!     be read).
+//!     starting to move or attack switches off every AutoCancel mode (9611394): [`Functions::cancel_auto_modals`], which the
+//!     host's sub-actions call (drive.rs, the route search of scripting/route.rs).
 
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;

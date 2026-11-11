@@ -201,7 +201,8 @@ impl Functions<'_> {
     /// `CCModule::Update` (0x005FE800) as the mode's update reaches it: `GameMode::Update` (0x00694640) calls it only where
     /// there is a module (0x006946AC) and the mode's slot 20 answers true (0x006946B9; [`crate::GameMode::updates_module`]), so
     /// not in a load, a full-screen screen or the party picker. It updates the module's current area (`CCArea::Update`
-    /// 0x0068AF30, not ported here: the chain left it unread) and then the army's cooldowns.
+    /// 0x0068AF30, which the app runs: the cutoff it hands the scene is camera/cutoff.rs's, `RoomsSeen` and the rooms' fade are
+    /// world/rooms.rs's, and its layout update is the engine's own streaming of the area's chunks, which Bevy's assets replace) and then the army's cooldowns.
     pub fn update_module(&mut self, dt: f32) {
         if self.world.module() == crate::OBJECT_INVALID || !self.world.interface.game_mode.updates_module() {
             return;

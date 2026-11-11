@@ -512,8 +512,8 @@ impl Functions<'_> {
             773 => {
                 // SetNumTactics (0x0066D600, Party.md; `PartyTactics::SetNumTactics` 0x007AFB70 through
                 // `PartyTactics::ResizeEntries` 0x007AF2E0): a creature's tactics resized to n, those past it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
-                // A negative n changes nothing: the exe's compare is unsigned (0x007AF31F). What a huge n
-                // does there (a resize past memory) is inferred: not ported.
+                // A negative n changes nothing: the exe's compare is unsigned (0x007AF31F). A count past the
+                // vector's maximum size throws in the exe (the resize at 0x007AF3A0), which no script or save reaches (ledger).
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
                 let notify = m.pop_int()? != 0;
@@ -782,6 +782,8 @@ impl Functions<'_> {
                         self.check_modal_abilities(o, false, 0, true);
                         // Then the projectiles stuck in it go (0x006C15AA).
                         self.remove_projectiles_stuck_in(o);
+                        // The rebuilt model's sound set: BuildModel's CALL at 0x006C16B8 (its third argument the change).
+                        crate::world::creature::rebuild_sound_set(self.world, self.data, o, original); // CALL 0x006BDC70 at 0x006C16B8
                     }
                 }
             }

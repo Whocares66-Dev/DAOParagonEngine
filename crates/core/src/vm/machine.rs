@@ -727,12 +727,15 @@ impl Machine {
                     .ok_or("an array store past the stack")?;
                 match &mut self.stack[at] {
                     // The array store 0x00A2EC20 (DAOLib dev/NCS.md): an index above 1024 fails the run (above, 0x00A2EC7A);
+                    // a value whose type is not the array's element type (the tag mapped by 0x00A2D010, compared at
+                    // 0x00A2ECA8, the mismatch jumping to 0x00A2EE30) is not stored and the store still succeeds (the function returns 1);
                     // a write past the end grows the array to index + 1 with the resize helper, and the gap is
                     // filled with 0: for the object, string, resource and structure arrays that is 0x0063D330 =
                     // 0x005D26E0(n, 0), so an object's gap is the id 0, not OBJECT_INVALID, and a string's gap a
-                    // null (read as an empty one). [I] The int and float arrays use other helpers (0x005AE960,
-                    // 0x00534B10), not read; taken as the same resize with a 0 fill. Not ported: the store's
-                    // refusal of an element whose type differs from the array's (the tag mapped by 0x00A2D010).
+                    // null (read as an empty one). The int and float arrays resize with 0x005AE960 (`vector<int>::resize(n, 0)`,
+                    // called at 0x00A2ECEE) and 0x00534B10 (`vector<float>::resize(n, 0)`, at 0x00A2ED30): the same 0 fill.
+                    Value::Array(tag, _)
+                        if crate::vm::value::element_kind(*tag).map(Kind::byte) != Some(value.type_byte()) => {} // CALL 0x00A2D010 at 0x00A2EC9E, CMP at 0x00A2ECA8
                     Value::Array(tag, elements) => {
                         if elements.len() <= index {
                             let gap = match crate::vm::value::element_kind(*tag) {
@@ -1207,6 +1210,30 @@ mod tests {
         ]);
         result.unwrap();
         assert_eq!(host.printed, ["7", "0"]);
+    }
+
+    /// `WriteArrayElement` (0x00A2EC20): a value of another type than the array's element is not stored, and the store
+    /// still succeeds (0x00A2ECA8 jumps to the return of 1, 0x00A2EE30): the element keeps what it had.
+    #[test]
+    fn write_array_element_drops_a_value_of_another_type() {
+        // int[] a; a[0] = 7; a[0] = 1.5; print(a[0]): the float is not stored.
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)),
+            Op::Const(Value::Int(7)),
+            Op::Const(Value::Int(0)),
+            Op::CpSpToAl { offset: -12, size: 4 },
+            Op::MovSp(-4),
+            Op::Const(Value::Float(1.5)),
+            Op::Const(Value::Int(0)),
+            Op::CpSpToAl { offset: -12, size: 4 },
+            Op::MovSp(-4),
+            Op::Const(Value::Int(0)),
+            Op::CpAlToPSp { offset: -8, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["7"]);
     }
 
     #[test]

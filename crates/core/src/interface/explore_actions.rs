@@ -18,12 +18,13 @@
 //! is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`]); the combat word +0xC60[0] is
 //! GetCombatState's (`0065de0e MOV EDX,[EAX+0xc60] / MOV ESI,[EDX]`, the state "combat_state"); a creature's +0x7F0 is its
 //! stealth flag (the state "stealth"), tested by the primary kind alone; a placeable's +0x2C4 is its Plot byte
-//! (`placeable_action`). Not ported of `PerformActionOnTarget`: the
-//! online-telemetry send of a talk (`SendOnlineTelemetry`, after the party picker name match: not needed), and the explore
-//! camera controller's slot 0x28, which a talk (0x00712B04..0x00712B42) and a use (0x00712D09..0x00712D0F) call with the member and the
-//! target's position: NOT NEEDED, it is `Stub::NoOp_8` 0x00738C90, a bare `ret 8`, in `CameraControllerExplore`'s table and in
-//! `CameraControllerBase`'s (DAOLib dev/CAMERA.md, "After a talk or a use", read 2026-11-06 by lib-agent-3, [C]). The camera does
-//! nothing after either.
+//! (`placeable_action`). `PerformActionOnTarget` also sends the online
+//! telemetry of a talk (`SendOnlineTelemetry`, 0x00712AB6, after the party picker name match) and calls the explore camera
+//! controller's slot 0x28 with the member and the target's position after a talk (0x00712B04..0x00712B42) and after a use
+//! (0x00712D09..0x00712D0F).
+//! None is ported, each with a `left` row of dev/ledger_notes.csv: the telemetry returns unless an online session is signed in,
+//! and the slot is `Stub::NoOp_8` 0x00738C90, a bare `ret 8`, in `CameraControllerExplore`'s table and in `CameraControllerBase`'s
+//! (DAOLib dev/CAMERA.md, "After a talk or a use"). The camera does nothing after either.
 
 use crate::commands::{ATTACK, CommandData, START_CONVERSATION};
 use crate::vm::events::EventData;

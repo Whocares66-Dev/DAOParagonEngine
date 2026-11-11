@@ -331,7 +331,7 @@ pub fn restore_immortal(world: &mut crate::world::World, o: u32, v: i32) {
 /// set.
 pub const SOUND_SET: &str = "sound_set";
 /// A creature's default sound set (+0x988, saved as SavegameDefaultSoundSet 16952): its template's, or the last
-/// SetSoundSet's. A model build at the creature's own appearance goes back to it (0x006BDC70; not ported).
+/// SetSoundSet's. A model build of a changed appearance at the creature's own one goes back to it ([`rebuild_sound_set`]).
 pub const DEFAULT_SOUND_SET: &str = "default_sound_set";
 
 /// `CCCreature::ForScript_SetSoundSet` (0x006BD0E0, GOG; DAOLib dev/AUDIO.md "0x006BD0E0 in full", DAOLib 806d525):
@@ -354,6 +354,34 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
     x.strings.insert(SOUND_SET, name.to_owned());
     if default {
         x.strings.insert(DEFAULT_SOUND_SET, name.to_owned());
+    }
+}
+
+/// apr_base's `Default_Sound_Set` (0x1F6B90F1), the sound set a creature takes with an appearance that is not its own
+/// (`CCCreature::BuildModel` 0x006BDC70 at 0x006BE063: `CRules::GetString(2, row, 0x1F6B90F1)`).
+const DEFAULT_SOUND_SET_COLUMN: &str = "Default_Sound_Set";
+
+/// The sound set `CCCreature::BuildModel` (0x006BDC70) leaves on a creature whose appearance it has rebuilt after a change (its
+/// `SetAppearance` 0x006C1400 passes the change in `BuildModel`'s third argument): the appearance copy's own row (+0x58) is the
+/// one it was made with (+0x5A, `original`): the creature's default sound set (+0x988) again (0x006BE021 to 0x006BE02C, `SetSoundSet`
+/// without `default`); another row: its apr_base `Default_Sound_Set`, where the table has one (0x006BE063 to 0x006BE08A).
+pub fn rebuild_sound_set(
+    world: &mut crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    creature: u32,
+    original: i32,
+) {
+    let Some(x) = world.get(creature).filter(|x| x.kind == ObjectType::Creature) else {
+        return;
+    };
+    let row = x.appearance;
+    let set = if row == original {
+        Some(x.strings.get(DEFAULT_SOUND_SET).cloned().unwrap_or_default())
+    } else {
+        data.and_then(|d| d.m2da_string(crate::tables::TABLE_APPEARANCE, DEFAULT_SOUND_SET_COLUMN, row, ""))
+    };
+    if let Some(set) = set {
+        set_sound_set(world, creature, &set, false);
     }
 }
 
@@ -1257,7 +1285,8 @@ pub fn can_bleed(data: &dyn crate::world::game::Data, appearance: i32) -> bool {
 }
 
 /// `CCCreature::GetAppearanceHasTurnAttacks` (0x006A8AA0): apr_base's `HasTurnAttacks` (hash 0xB0EAC96B), which `AttackPrepare`
-/// (0x007A6150, at 0x007A62C4) tests before it turns a creature toward a target well off its facing. Its caller is not ported.
+/// (0x007A6150, at 0x007A62C4) tests before it turns a creature toward a target well off its facing.
+/// Its caller is `combat::attack::turn_attack_wanted`.
 pub fn appearance_has_turn_attacks(data: &dyn crate::world::game::Data, appearance: i32) -> bool {
     data.m2da_int(crate::tables::TABLE_APPEARANCE, "HasTurnAttacks", appearance, "")
         .unwrap_or(0)
@@ -1304,6 +1333,41 @@ mod tests {
         assert_eq!(call(&mut w, inside, GET_TEAM_ID, &[O(inside)]), [I(TEAM)]);
         assert_eq!(call(&mut w, outside, GET_TEAM_ID, &[O(outside)]), [I(-1)]);
         assert!(w.get(outside).is_some_and(|o| !o.state.contains_key("team_seq")));
+    }
+
+    /// `BuildModel`'s sound set after a changed appearance (0x006BE021, 0x006BE063): the appearance back at its original row
+    /// gives the default sound set again; another row takes apr_base's `Default_Sound_Set`, where the table has one.
+    #[test]
+    fn build_model_resets_the_sound_set_by_the_appearance() {
+        struct Sets;
+        const OTHER_ROW: i32 = 7;
+        const ORIGINAL_ROW: i32 = 3;
+        impl crate::world::game::Data for Sets {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                (table == crate::tables::TABLE_APPEARANCE && column == "Default_Sound_Set" && row == OTHER_ROW)
+                    .then(|| "ss_other".to_owned())
+            }
+        }
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        super::set_sound_set(&mut w, c, "ss_own", true);
+        super::set_sound_set(&mut w, c, "ss_scripted", false);
+        w.get_mut(c).unwrap().appearance = OTHER_ROW;
+        super::rebuild_sound_set(&mut w, Some(&Sets), c, ORIGINAL_ROW);
+        assert_eq!(super::sound_set(&w, c), "ss_other");
+        // A row the table has no set for leaves the set as it is.
+        w.get_mut(c).unwrap().appearance = 9;
+        super::rebuild_sound_set(&mut w, Some(&Sets), c, ORIGINAL_ROW);
+        assert_eq!(super::sound_set(&w, c), "ss_other");
+        w.get_mut(c).unwrap().appearance = ORIGINAL_ROW;
+        super::rebuild_sound_set(&mut w, Some(&Sets), c, ORIGINAL_ROW);
+        assert_eq!(super::sound_set(&w, c), "ss_own");
     }
 
     #[test]
