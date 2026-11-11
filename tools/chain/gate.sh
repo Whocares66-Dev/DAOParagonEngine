@@ -32,6 +32,8 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     python "$CHAIN/check_readings.py" . "$base" "$(git write-tree)" --list "$log/no-readings.txt" > "$log/readings.log" 2>&1
     local rc=$?; say "readings ($(head -1 "$log/readings.log"))" $rc
     [ $rc = 0 ] || sed -n 2,15p "$log/readings.log"
+    # The checks above take seconds; a failure there never costs the build below.
+    if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
     pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets '--' -D warnings" > "$log/clippy.log" 2>&1
     rc=$?; say "core clippy" $rc
     [ $rc = 0 ] || grep -E '^(error|warning)' "$log/clippy.log" | head -8
