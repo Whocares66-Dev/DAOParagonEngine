@@ -293,6 +293,8 @@ pub fn arity_of(command: u16) -> Option<u8> {
         .or_else(|| crate::party::arity(command))
 }
 
+/// script command 379, RemoveItemsByTag (0x006660C0).
+const COMMAND_REMOVE_ITEMS_BY_TAG: u16 = 379;
 /// script command 843, BeginTrainingStep (0x00663760).
 const BEGIN_TRAINING_STEP: u16 = 843;
 /// script command 848, HighlightGuiElement (0x00663D30).
@@ -331,6 +333,9 @@ impl Host for Functions<'_> {
             COMMAND_SETDEATHHINT if args < 2 => Some(Value::Int(205)),
             // GetM2DAString 9, GetM2DAResource 13, GetM2DAFloat 138, GetM2DAInt 667: `CMP argc,3 / JLE` skips the file's pop.
             9 | 13 | 138 | 667 if args <= 3 => Some(Value::String(Arc::from(""))),
+            // RemoveItemsByTag 0x006660C0: the count is popped for 3 or more arguments alone, else it stays -1, all
+            // (`CMP argc,3 / JL` at 0x00666161 skips the StackPopInteger).
+            COMMAND_REMOVE_ITEMS_BY_TAG if args < 3 => Some(Value::Int(-1)),
             // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
             11 if args < 2 => Some(Value::String(Arc::from(""))),
             // ApplyEffectOnObject (handler 0x0065CA20): `5 < argc` before the ability's pop (0x0065CAB5);

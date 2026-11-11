@@ -433,6 +433,19 @@ pub fn credits_file_name(name: &str, language: &str) -> String {
     format!("{name}_{language}.cre")
 }
 
+/// The credits' first entry, the base game's (`RefreshCreditEntries` 0x0064D7A0 pushes `MakeCreditsFileName(L"dao")`, the
+/// literal `dao` at 0x00AEB428, pushed at 0x0064D868); an add-in with a credits resource adds one after it, which
+/// the app does not list (it has no add-in records yet).
+pub const BASE_CREDITS_ENTRY: &str = "dao";
+
+/// `HandleMessage_ShowCreditsMessage` (0x0064D050): the entry `n` of the entries' list names the credits and `+0x95` is set to
+/// `n != 0`; `n` at or past the list's size (compared unsigned, `JAE` at 0x0064D09F, so a negative `n` too) does nothing.
+/// Returns the entry's name and the music object's chargen flag, none where the message does nothing.
+pub fn handle_message_show_credits_message<'a>(entries: &[&'a str], n: i32) -> Option<(&'a str, bool)> {
+    let entry = entries.get(usize::try_from(n).ok()?)?;
+    Some((entry, n != 0))
+}
+
 /// The fly camera's near and far clip planes on entering (`GameModeFlyCam::Enter` 0x0076D4A0) and on leaving (0x0076D560): the
 /// camera is set near 0.01 and far 4000, then near 0.25 and far 4000.
 pub const fn fly_cam_clip(entering: bool) -> (f32, f32) {

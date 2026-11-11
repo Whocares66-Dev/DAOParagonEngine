@@ -19,7 +19,8 @@
 //!   cleared, else the track `main`.
 //! - **The start menu's Credits** (StartMenu.as `ShowCredits(n)`, `GameModePregame.ShowCredits <n>`,
 //!   `HandleMessage_ShowCreditsMessage` 0x0064D050): the entry's name, +0x95 = (n != 0), the scene pushed. The entries'
-//!   list (`RefreshCreditEntries`) is not read: entry 0 is taken for `dao` (inferred).
+//!   list (`RefreshCreditEntries` 0x0064D7A0: `dao`, then each add-in with a credits resource) holds `dao` alone here
+//!   (the app keeps no add-in records); an `n` outside it does nothing.
 //!
 //! The music object's two bytes outlive the module (the sound manager's): here they are the tree's `end_credits` and
 //! `credits_chargen`, taken from the script world before the start over makes it again.
@@ -77,7 +78,7 @@ pub(crate) fn pregame(
     if menu && !*in_menu {
         music.write(MusicCommand::Theme("music/_menu".into()));
         if std::mem::replace(&mut t.pregame_scene, -1) == CREDITS_SCENE {
-            t.credits_name = "dao".into();
+            t.credits_name = paragon_core::mode_effects::BASE_CREDITS_ENTRY.into();
             t.pushed.push(Screen::Credits);
         }
     }
@@ -131,13 +132,16 @@ pub(crate) fn message(message: &str, tree: &SharedTree) -> bool {
     };
     let n: i32 = args.trim().parse().unwrap_or(0);
     let mut t = tree.0.lock().unwrap();
-    if n != 0 {
-        // Only entry 0 is known (the entries' list is not read).
-        warn!("credits: entry {n} is not known");
+    // The entries' list (RefreshCreditEntries 0x0064D7A0) holds the base game's `dao` alone here (the app keeps no add-in records),
+    // and an `n` outside it does nothing (0x0064D09F).
+    let Some((name, chargen)) = paragon_core::mode_effects::handle_message_show_credits_message(
+        &[paragon_core::mode_effects::BASE_CREDITS_ENTRY],
+        n,
+    ) else {
         return true;
-    }
-    t.credits_chargen = false;
-    t.credits_name = "dao".into();
+    };
+    t.credits_chargen = chargen; // the music object's +0x95 = (n != 0)
+    t.credits_name = name.into();
     if !t.up(Screen::Credits) {
         t.pushed.push(Screen::Credits);
     }

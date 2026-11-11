@@ -307,8 +307,14 @@ impl Functions<'_> {
                 let tag = m.pop_string()?;
                 let mut n = m.pop_int()?;
                 let all = n < 0;
-                let backpack = self.held_by_tag_in(o, &tag, OPTION_BACKPACK);
-                let equipment = self.held_by_tag_in(o, &tag, OPTION_EQUIPPED);
+                // The tag match is exact, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30; `held_by_tag_in` ignores case.
+                let exact = |f: &Self, option| {
+                    let mut items = f.held_by_tag_in(o, &tag, option);
+                    items.retain(|&i| f.world.get(i).is_some_and(|i| *i.tag == *tag));
+                    items
+                };
+                let backpack = exact(self, OPTION_BACKPACK);
+                let equipment = exact(self, OPTION_EQUIPPED);
                 for (item, worn) in backpack
                     .into_iter()
                     .map(|i| (i, false))
@@ -356,7 +362,8 @@ impl Functions<'_> {
                 let to = m.pop_object()?;
                 let item = m.pop_object()?;
                 if self.possessor(from) && self.possessor(to) && self.item(item).is_some() {
-                    self.move_into(item, to);
+                    // g_inventoryFlags (0x00C371B4) is OR'd with 0x10 (NO_CAN_ADD) around ForScript_MoveItem and restored (0x00665FCF); the move is `ForScript_MoveItem`'s call at 0x00665FE4, whose `MoveItemToSlot` is called at 0x00763462.
+                    self.with_flags(NO_CAN_ADD, |f| f.move_into(item, to)); // MoveItemToSlot's call, 0x00763462
                 }
             }
             // SetItemAbilityId 0x0065E330: handler (DAOLib dev/script_commands)

@@ -220,6 +220,15 @@ fn non_party(world: &World, o: u32) -> bool {
     world.party_state.non_party.contains(&o)
 }
 
+/// `ScriptBackend::GetControlledArea` (0x0062FD10): the controlled creature's area, none with an empty party list or no such
+/// creature (the script commands then do nothing).
+pub fn get_controlled_area(world: &World) -> Option<u32> {
+    if members(world).is_empty() {
+        return None;
+    }
+    world.get(controlled(world)).map(|c| c.area)
+}
+
 /// The party in the order its members joined (the active list at +0x234 appends a creature as it joins): the hero first
 /// where it has not joined by a state, a creature whose join was not seen (none in a fresh world) after them by id.
 pub fn members(world: &World) -> Vec<u32> {
@@ -1166,7 +1175,9 @@ pub fn select_all(world: &mut World) {
         .filter(|&o| world.get(o).is_some() && !world.creature_dead(o))
         .collect();
     let mut s = selection(world);
-    if living.iter().all(|o| s.contains(o)) {
+    // The toggle compares the selection's size with the living count, not membership (CMP at 0x00636ECD, JNZ to
+    // SelectAllControllable): a dead member selected, or no living member, gives the append branch.
+    if s.len() == living.len() {
         if let Some(&first) = s.first() {
             set_selection(world, first, false); // ToggleFullPartySelect's call, 0x00636F0D
         }

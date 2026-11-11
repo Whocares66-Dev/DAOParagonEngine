@@ -744,3 +744,24 @@ fn update_selected_target_marker_0x00712700_finds_the_target_every_selected_memb
     assert_eq!(paragon_core::attack_target(&w, m), None);
     assert_eq!(paragon_core::common_attack_target(&w, None), None);
 }
+
+/// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40: the toggle compares the selection's size with the living
+/// count (CMP at 0x00636ECD): equal collapses to the first selected, else every controllable member is appended.
+#[test]
+fn toggle_full_party_select_0x00636e40_compares_sizes() {
+    let (mut w, members) = party_of(2, [0.0, -20.0, 0.0]);
+    let hero = w.hero();
+    // Nobody selected beyond the hero: sizes differ (1 != 3), all are selected.
+    select_all(&mut w);
+    assert_eq!(selection(&w).len(), 3);
+    // Equal sizes: collapse to the first selected.
+    select_all(&mut w);
+    assert_eq!(selection(&w), [hero]);
+    // A dead member selected in place of a living one: size 3 == living 2 + hero? Kill one, so living is 2 and the
+    // selection (all three) is larger: sizes differ, the append branch adds nothing and the selection stays.
+    select_all(&mut w);
+    common::set_health(&mut w, members[0], 0.0);
+    let before = selection(&w);
+    select_all(&mut w);
+    assert_eq!(selection(&w), before, "3 selected != 2 living: no collapse");
+}

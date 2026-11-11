@@ -2586,3 +2586,46 @@ fn a_saved_items_property_lists_and_visuals_are_restored_together() {
     let id = restore_item(&mut f, c, &bare, Holding::Pack).unwrap();
     assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().props.properties, [1002]);
 }
+
+/// `ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0: a call of two arguments leaves the count at -1, all (`CMP argc,3 / JL` at
+/// 0x00666161), and the tag matches exactly, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30.
+#[test]
+fn script_command_removeitemsbytag_0x006660c0_defaults_the_count_and_matches_the_tag_exactly() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let make = |w: &mut World| {
+        let v = call(w, &data, c, 212, &[s("sword"), O(c), I(1), s("Foo"), I(0), I(1)]);
+        let [O(item)] = v[..] else { panic!() };
+        item
+    };
+    let (a, b) = (make(&mut w), make(&mut w));
+    call(&mut w, &data, c, 379, &[O(c), s("foo")]);
+    assert!(
+        w.get(a).is_some() && w.get(b).is_some(),
+        "a tag of another case matches nothing"
+    );
+    call(&mut w, &data, c, 379, &[O(c), s("Foo")]);
+    assert!(w.get(a).is_none() && w.get(b).is_none(), "no count removes all");
+}
+
+/// `ScriptCommand::MOVEITEM` 0x00665EF0: g_inventoryFlags is OR'd with 0x10 around `ForScript_MoveItem` (0x00665FCF), so a
+/// target with no room still takes the item.
+#[test]
+fn script_command_moveitem_0x00665ef0_ignores_the_targets_room() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
+    call(&mut w, &data, c, 405, &[I(1), O(other)]);
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        let v = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(item)] = v[..] else { panic!() };
+        made.push(item);
+    }
+    for item in &made {
+        call(&mut w, &data, c, 349, &[O(c), O(other), O(*item)]);
+    }
+    assert_eq!(w.get(other).unwrap().inventory.len(), 2, "past its one slot");
+}

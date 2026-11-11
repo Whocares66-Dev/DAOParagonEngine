@@ -198,3 +198,19 @@ fn take_request_waits_under_a_mode_that_takes_none() {
         "a stack request interrupts the screen"
     );
 }
+
+/// `GameModePregame::HandleMessage_ShowCreditsMessage` 0x0064D050: the entry n names the credits, the chargen flag is
+/// n != 0 (0x0064D0A2), and n at or past the entries' size, or negative (unsigned `JAE` at 0x0064D09F), does nothing.
+#[test]
+fn handle_message_show_credits_message_takes_entry_n_or_nothing() {
+    use paragon_core::mode_effects::{BASE_CREDITS_ENTRY, handle_message_show_credits_message};
+    let entries = [BASE_CREDITS_ENTRY, "awakening"];
+    assert_eq!(handle_message_show_credits_message(&entries, 0), Some(("dao", false)));
+    assert_eq!(
+        handle_message_show_credits_message(&entries, 1),
+        Some(("awakening", true))
+    );
+    assert_eq!(handle_message_show_credits_message(&entries, 2), None);
+    assert_eq!(handle_message_show_credits_message(&entries, -1), None);
+    assert_eq!(handle_message_show_credits_message(&[], 0), None);
+}

@@ -184,8 +184,8 @@ impl Functions<'_> {
     /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list or no
     /// such creature, and the handlers then do nothing.
     fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
-        let controlled = crate::party::controlled(self.world);
-        if crate::party::members(self.world).is_empty() || self.world.get(controlled).is_none() {
+        let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
+        if area.is_none() {
             return;
         }
         let sky = &mut self.world.interface.atmosphere;
@@ -205,6 +205,11 @@ impl Functions<'_> {
             let mut rgb = [0.0; 3];
             for c in &mut rgb {
                 *c = m.pop_float()?;
+            }
+            // The area test comes first (GetControlledArea's call at 0x00664DCA, JZ at 0x00664DD1): with none, any parameter returns 0.
+            let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664DCA
+            if area.is_none() {
+                return Ok(());
             }
             if !matches!(param, 20 | 21 | 23) {
                 return Err(format!("SetAtmosphereRGB: parameter {param} is not a colour"));
@@ -316,6 +321,11 @@ impl Functions<'_> {
             // controlled area.
             let param = m.pop_int()?;
             let value = m.pop_float()?;
+            // The area test comes first (GetControlledArea's call at 0x00664A52, JZ at 0x00664A59): with none, any parameter returns 0.
+            let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
+            if area.is_none() {
+                return Ok(());
+            }
             if !(0..=29).contains(&param) || matches!(param, 8 | 19 | 20 | 21 | 23) {
                 return Err(format!(
                     "SetAtmosphere: parameter {param} has no float in the sky block (-640)"
@@ -326,7 +336,11 @@ impl Functions<'_> {
         }
         if command == 802 {
             // ResetAtmosphere (0x00664E80): the live sky restored from the area's own block, undoing every set.
-            self.world.interface.atmosphere.clear();
+            // Nothing without a controlled area (GetControlledArea's call at 0x00664E8D, JZ at 0x00664E94).
+            let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664E8D
+            if area.is_some() {
+                self.world.interface.atmosphere.clear();
+            }
             return Ok(());
         }
         // SetAutoLevelUp 0x0066B900.
