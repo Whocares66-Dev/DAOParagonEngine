@@ -121,7 +121,6 @@ fn event_category_set_paused_reaches_the_children() {
     assert!(!category_is_paused("ambient", |c| c == "vfxambient"));
 }
 
-<<<<<<< HEAD
 /// SetSoundSet 0x006BD0E0 at 0x006BD1EB: a project with `Disable2DAProbabilities` at 1 raises the creature's flag (+0x969),
 /// and nothing lowers it, though its set is changed; a thing that is not a creature has none.
 #[test]
@@ -136,7 +135,8 @@ fn set_sound_set_disable_2da_probabilities_flag_is_raised_and_stays() {
     set_sound_set(&mut world, hero, "ss_pc_default", false);
     assert!(ignores_2da_probabilities(&world, hero));
     assert!(!ignores_2da_probabilities(&world, 999_999));
-=======
+}
+
 /// The vegetation rustle's trigger (`PlayVegetationSound`): the squared 3-D distance from the last rustle is compared with the
 /// threshold (0x006A55C9: taken, a return, unless the threshold is below the squared distance), so a climb counts, and a creature
 /// that goes away and comes back to the place rustles nowhere. The callers pass no position (0x006A557D: the creature's own).
@@ -174,5 +174,4 @@ fn vegetation_rustle_renews_only_in_vegetation_0x006a55da() {
     // The draw is the C runtime's (the world's shared stream), not another generator.
     let mut w = paragon_core::World::default();
     assert!(w.random.crt_rand() <= 0x7FFF);
->>>>>>> bc8bb5d8 (Sweep game-5: raise-entry events need a module, statue clears static commands, pooled reset renews team and plays idle, approach range reads IsActive/state 1/Normalized, regions refreshed in the call, vegetation rustle by squared 3-D distance, death clip's controller-off event, retarget keeps the delay (#353))
 }

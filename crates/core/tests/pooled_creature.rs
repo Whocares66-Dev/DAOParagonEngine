@@ -39,7 +39,7 @@ fn here(area: u32) -> Location {
 fn reset_pooled_creature_plays_the_idle_row_0x006aba30() {
     let (mut w, area, id) = pooled_world();
     let mut f = Functions::new(&mut w);
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true, 0), id);
+    assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
     assert_eq!(f.world.idle_plays, [id, id]);
 }
 
@@ -56,7 +56,7 @@ fn reset_pooled_creature_renews_its_place_in_its_team_0x006ab9f6() {
         x.state.insert("team_seq", seq);
     }
     let mut f = Functions::new(&mut w);
-    assert_eq!(f.create_object(32, "hurlock", here(area), "", true, 0), id);
+    assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
     let (team, seq) = {
         let x = f.world.get(id).unwrap();
         (x.state["team"], x.state["team_seq"])
