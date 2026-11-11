@@ -530,6 +530,7 @@ fn set_selection_0x006368f0_sends_the_training_mode_its_select_another_event() {
             .collect::<Vec<_>>(),
         [(other, vec![2])]
     );
+}
 
 /// `CCPlayer::RaiseEntryEvents`: with no module the JZ at 0x0069DAA7 leaves the function, so the dead entrant's DEATH
 /// (0x0069DB27, 0x0069DB35) is not raised either. With a module (0x0069DABD not taken) ENTER is queued.
