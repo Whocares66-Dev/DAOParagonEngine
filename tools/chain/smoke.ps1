@@ -1,0 +1,48 @@
+# smoke.ps1 <log dir>: the gate's last step, the game started once (the overseer's review, 2026-11-11, after master had
+# not started for four days, bf81490e: the gate type-checked and tested, and nothing ever ran the game).
+#
+# Builds the game (the interface and the remote control on, as played), proves the exe is this build's, starts a new
+# game (PARAGON_NEW_GAME: a human mage of the Circle, the mage origin's opening, with its creatures, scripts, HUD and
+# controls) and lets it run until the screenshot. Fails on a failed build, a stale exe, a panic, a non-zero exit, no
+# screenshot, or a hang (killed with its process tree after the timeout).
+#
+# What it does not prove: schedules entered only in conversation, combat, saving or a transition are never built here.
+param([Parameter(Mandatory)][string]$Log)
+. ./tools/env.ps1  # run from the worktree under test (the gate runs a copy of tools/chain elsewhere)
+$ErrorActionPreference = 'Continue'
+New-Item -ItemType Directory -Force $Log | Out-Null
+$start = Get-Date
+cargo build -p paragon --features remote *> "$Log\smoke-build.log"
+if ($LASTEXITCODE) { "smoke: the build failed (smoke-build.log)"; exit 1 }
+$target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+$exe = Join-Path $target 'debug\paragon.exe'
+# Cargo relinked it if the game compiled, so it must be newer than this step's start; if nothing compiled, it is fresh.
+$compiled = Select-String -Path "$Log\smoke-build.log" -Pattern 'Compiling paragon v' -Quiet
+if (-not (Test-Path $exe) -or ($compiled -and (Get-Item $exe).LastWriteTime -lt $start)) {
+    "smoke: $exe is not this build's (a failed link leaves the old one)"; exit 1
+}
+$png = Join-Path $Log 'smoke.png'
+Remove-Item -Force $png -ErrorAction SilentlyContinue
+$saves = Join-Path $Log 'smoke-saves'
+New-Item -ItemType Directory -Force $saves | Out-Null
+# The game's own switches (CLAUDE.md): the new game, the frame saved after the delay, then the game quits.
+$env:PARAGON_NEW_GAME = '3,1,2,4,Smoke'
+$env:PARAGON_SCREENSHOT = $png
+$env:PARAGON_SCREENSHOT_DELAY = '20'
+$env:PARAGON_SAVES = $saves
+$env:PARAGON_SIZE = '1280,720'
+$timeout = 300
+$p = Start-Process -FilePath $exe -PassThru -NoNewWindow -RedirectStandardOutput "$Log\smoke-out.log" -RedirectStandardError "$Log\smoke-err.log"
+try { $p.PriorityClass = 'AboveNormal' } catch {}
+if (-not $p.WaitForExit($timeout * 1000)) {
+    taskkill /PID $p.Id /T /F | Out-Null
+    Start-Sleep -Seconds 2
+    $gone = -not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)
+    "smoke: no exit after $timeout s (a hang); killed: $gone"; exit 1
+}
+$panic = Select-String -Path "$Log\smoke-out.log", "$Log\smoke-err.log" -Pattern 'panicked at' | Select-Object -First 3
+if ($panic) { "smoke: the game panicked:"; $panic | ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) }; exit 1 }
+if ($p.ExitCode -ne 0) { "smoke: the game exited with $($p.ExitCode)"; exit 1 }
+if (-not (Test-Path $png)) { "smoke: no screenshot ($png)"; exit 1 }
+"smoke: the game started and ran a new game for $env:PARAGON_SCREENSHOT_DELAY s ($png)"
+exit 0

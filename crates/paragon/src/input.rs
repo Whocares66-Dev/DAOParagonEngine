@@ -62,11 +62,13 @@ impl Plugin for InputPlugin {
                     .chain()
                     .run_if(resource_exists::<crate::world::level::Install>),
             )
+            // The order above: Read, then the mode's update (controls.rs runs it after Read), then Contexts. Read itself
+            // can't come after the mode's update, which reads it: that cycle stopped the app at start (bf81490e).
+            .configure_sets(PreUpdate, InputSet::Read.after(bevy::input::InputSystems))
             .configure_sets(
                 PreUpdate,
-                (InputSet::Read, InputSet::Contexts)
-                    .chain()
-                    .after(bevy::input::InputSystems)
+                InputSet::Contexts
+                    .after(InputSet::Read)
                     .after(controls::update_cursor)
                     // `UpdateInputContext` runs in the mode's update, after the frame's input has been dealt with: the release's
                     // messages saw the byte `s_movePressed` as the last update left it.
