@@ -356,7 +356,14 @@ def cmd_take(a):
 
 
 def cmd_release(a):
-    """A porter's takings given back (on READY, after the gate, or when stopped): the functions leave the queue."""
+    """A porter's takings given back after its batch is on master: the functions leave the queue. Refused while the tag's
+    branch has commits not on master, since its ported functions would be handed out again before their citations land
+    (2026-11-10: releasing a READY batch's tag gave its ports to the next porter, which redid them)."""
+    r = subprocess.run(["git", "-C", REPO, "rev-list", "--count", "origin/master..port-%s" % a.tag],
+                       capture_output=True, text=True)
+    if not a.force and r.returncode == 0 and r.stdout.strip() not in ("", "0"):
+        sys.exit("%s: port-%s has %s commits not on master; release after its batch is pushed (or --force for work "
+                 "that was abandoned)" % (a.tag, a.tag, r.stdout.strip()))
     with Lock():
         q = queue_load()
         gone = [f for f, t in q.items() if t["tag"] == a.tag]
@@ -372,8 +379,9 @@ def add_commands(sp):
     t.add_argument("count", type=int)
     t.add_argument("tag")
     t.add_argument("--subsystem", help="only these subsystems (comma-separated)")
-    r = sp.add_parser("release", help="a porter's takings given back")
+    r = sp.add_parser("release", help="a porter's takings given back, once its batch is on master")
     r.add_argument("tag")
+    r.add_argument("--force", action="store_true", help="release even with commits not on master (abandoned work)")
     o = sp.add_parser("open", help="the sweep's differences by state; open ids to open_diffs.txt")
     o.add_argument("run")
     c = sp.add_parser("calls", help="the exe CALL instructions to each callee")
