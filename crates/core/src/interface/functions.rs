@@ -546,6 +546,15 @@ impl Functions<'_> {
             let creature = m.pop_object()?;
             let mode = m.pop_int()?;
             let import_enabled = m.pop_int()? != 0;
+            // No creature of that id: nothing is done (`0066b1bd` after GetCreatureById 0x005D58C0, which answers a creature
+            // alone), so no screen is asked for and no import flag stored.
+            if self
+                .world
+                .get(creature)
+                .is_none_or(|c| c.kind != crate::world::ObjectType::Creature)
+            {
+                return Ok(());
+            }
             // The import button is the creation screen's alone (0x0066B0E0: stored only for mode 0).
             if mode == 0 {
                 self.world.interface.chargen_import_enabled = import_enabled;

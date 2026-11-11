@@ -259,6 +259,16 @@ const COMMAND_PLAYSOUNDSET: u16 = 479;
 const COMMAND_EFFECTAREAOFEFFECT: u16 = 634;
 /// SetDeathHint, registered in InitializeCommands 0x00675210 (`PUSH 0x660DC0 / PUSH 0x141` at 0x676FF5).
 const COMMAND_SETDEATHHINT: u16 = 321;
+/// SetCooldown, `ScriptCommand::SETCOOLDOWN` 0x0066A150's command id.
+const COMMAND_SETCOOLDOWN: u16 = 194;
+/// GetRemainingCooldown, `ScriptCommand::GETREMAININGCOOLDOWN` 0x0066A280's command id.
+const COMMAND_GETREMAININGCOOLDOWN: u16 = 195;
+/// SetWorldMapLocationStatus, `ScriptCommand::SETWORLDMAPLOCATIONSTATUS` 0x0066DC90's command id.
+const COMMAND_SETWORLDMAPLOCATIONSTATUS: u16 = 753;
+/// AddCommand, `ScriptCommand::ADDCOMMAND` 0x0066E0E0's command id.
+const COMMAND_ADDCOMMAND: u16 = 533;
+/// AddCommand's behaviour when the call carries none: the handler's local starts at -1 (0x0066E165 path).
+const BEHAVIOUR_UNSET: i32 = -1;
 
 /// A script named as the scripts name one (HandleEvent's resource, SetEventScript's, a plot's
 /// script), without its extension: ".ncs", or ".nss", as sp_module_item_acq's
@@ -367,6 +377,18 @@ impl Host for Functions<'_> {
             // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`0066A106
             // CMP argc,1 / JLE`), else 0.
             CHARGEN_CLEAR_ABILITY_LIST if args <= 1 => Some(Value::Int(0)),
+            // SETCOOLDOWN 0x0066A150 (COMMAND_SETCOOLDOWN 194): the tag is popped for 4 or more arguments alone, else it is
+            // the empty string (`0066a1e6 CMP argc,4 / JL`).
+            COMMAND_SETCOOLDOWN if args < 4 => Some(Value::String(Arc::from(""))),
+            // GETREMAININGCOOLDOWN 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the tag for 3 or more arguments alone
+            // (`0066a2fc CMP argc,3 / JL`).
+            COMMAND_GETREMAININGCOOLDOWN if args < 3 => Some(Value::String(Arc::from(""))),
+            // SETWORLDMAPLOCATIONSTATUS 0x0066DC90 (COMMAND_SETWORLDMAPLOCATIONSTATUS 753): the suppress-flash flag for more
+            // than 2 arguments alone, else FALSE (`0066dcd2 CMP argc,2 / JLE`).
+            COMMAND_SETWORLDMAPLOCATIONSTATUS if args <= 2 => Some(Value::Int(0)),
+            // ADDCOMMAND 0x0066E0E0 (COMMAND_ADDCOMMAND 533): the behaviour for more than 4 arguments alone, else -1
+            // (`0066e165 CMP argc,4 / JLE`).
+            COMMAND_ADDCOMMAND if args <= 4 => Some(Value::Int(BEHAVIOUR_UNSET)),
             // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`), else it
             // stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
             COMMAND_GETTEAM if args <= 1 => Some(Value::Int(1 << (GET_TEAM_DEFAULT_TYPE - 1))),

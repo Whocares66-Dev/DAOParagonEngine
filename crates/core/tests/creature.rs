@@ -1,6 +1,8 @@
 //! Contracts of a creature's client update, through core's public API (DAOLib dev/EFFECTS.md, COMBAT.md; the exe's address in each
 //! name). A refactor that breaks one changes what scripts read or what is drawn.
 
+mod common;
+
 use paragon_core::{ObjectType, World, refresh_shown_in_room, set_shown_in_room, shown_in_room};
 
 fn creature(w: &mut World) -> u32 {
@@ -52,4 +54,83 @@ fn get_shown_in_room_hides_a_stealthed_creature_outside_the_party() {
     }
     assert!(shown_in_room(&w, hero));
     assert!(!shown_in_room(&w, other));
+}
+
+/// `SetName` (0x0066BA00, command 276): the object tagged gen00fl_dog gives the party its dog's name (`0066babf`, +0x48C),
+/// an object of another tag does not.
+#[test]
+fn set_name_0x0066ba00_names_the_party_dog() {
+    use common::{call, creature, world};
+    use paragon_core::Value::{Object as O, String as S};
+    use std::sync::Arc;
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let other = creature(&mut w, area, 0, [0.0; 3]);
+    call(&mut w, hero, 276, &[O(other), S(Arc::from("Rex"))]);
+    assert_ne!(w.party_state.names.dog, "Rex");
+    let dog = w.add(ObjectType::Creature, "gen00fl_dog", "gen00fl_dog", area, [0.0; 3]);
+    call(&mut w, hero, 276, &[O(dog), S(Arc::from("Barkspawn"))]);
+    assert_eq!(w.party_state.names.dog, "Barkspawn");
+    assert_eq!(call(&mut w, hero, 275, &[O(dog)]), [S(Arc::from("Barkspawn"))]);
+}
+
+/// `GetName` (0x0066BBA0, command 275): the talk-table text of the strref `SetLocName` gave (`0066bc33`, LocString::GetText).
+#[test]
+fn get_name_0x0066bba0_reads_the_names_strref_text() {
+    use common::{creature, world};
+    use paragon_core::Value::{Int as I, Object as O, String as S};
+    use paragon_core::{Functions, Machine, Op, Script};
+    use std::sync::Arc;
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    let run = |w: &mut paragon_core::World, command: u16, count: u8, args: &[paragon_core::Value]| {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action { command, args: count });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&Talk);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    };
+    run(&mut w, 307, 2, &[O(c), I(1234)]);
+    assert_eq!(run(&mut w, 275, 1, &[O(c)]), [S(Arc::from("Duncan"))]);
+}
+
+/// A host with one talk-table string.
+struct Talk;
+
+impl paragon_core::Data for Talk {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ini_value(&self, _: &str, _: &str) -> Option<String> {
+        None
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        (id == 1234).then(|| "Duncan".to_string())
+    }
+}
+
+/// `UT_GetNearestObjectByTag` (0x0066DB20, command 360) is GetNearestObjects over the area's x-sorted list (CALL at
+/// 0x0066DC0A): of two matches at one distance the walk meets the upper neighbour first (+1 before -1) and a later equal
+/// goes after the first held, so the one on the greater x wins, not the lower id.
+#[test]
+fn ut_get_nearest_object_by_tag_0x0066db20_breaks_a_tie_by_the_x_sorted_walk() {
+    use common::world;
+    use paragon_core::Value::{Int as I, Object as O, String as S};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let lower = w.add(ObjectType::Placeable, "t", "t", area, [-3.0, 0.0, 0.0]);
+    let upper = w.add(ObjectType::Placeable, "t", "t", area, [3.0, 0.0, 0.0]);
+    assert!(lower < upper);
+    let found = common::call(&mut w, hero, 360, &[O(hero), S(std::sync::Arc::from("t")), I(0)]);
+    assert_eq!(found, [O(upper)]);
 }

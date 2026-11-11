@@ -138,11 +138,17 @@ impl Functions<'_> {
                     // the item is then destroyed, out of its holder.
                     if self.stacks(item) {
                         let most = self.max_stack(item);
-                        if let Some(i) = self.item_mut(item) {
-                            i.stack = v.clamp(0, most);
-                        }
-                        if v <= 0 {
-                            self.remove_and_destroy(item);
+                        let size = v.clamp(0, most);
+                        // `0066a94b CMP size,[+0x5F0] / JZ`: a size equal to the item's own sets and destroys nothing
+                        // (an item at 0 asked for 0 stays); `0066a95a` then tests the clamped size, not the asked one.
+                        if self.item(item).is_some_and(|i| i.stack != size) {
+                            if let Some(i) = self.item_mut(item) {
+                                i.stack = size;
+                            }
+                            if size <= 0 {
+                                // `0066a96d` calls ForScript_DestroyObject 0x00752C90.
+                                self.remove_and_destroy(item); // its CALL ForScript_RemoveItem at 0x00752CA7
+                            }
                         }
                     }
                 // SetItemHeraldry 0x0065D7D0.

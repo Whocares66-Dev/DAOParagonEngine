@@ -215,12 +215,14 @@ impl Functions<'_> {
             533 => {
                 let object = m.pop_object()?;
                 let mut c = self.pop_command(m)?;
-                let front = m.pop_int()? != 0;
+                // QueueCommand tests the raw int against 1 (`0073ce93`), so 2 queues at the back.
+                let front = m.pop_int()? == ADD_COMMAND_FRONT; // CALL StackPopInteger at 0x0066E143
                 // The handler overwrites the command's static word with bStatic (0x0066E19B,
                 // commands.md): a constructor's static (Deathblow's, Fly's) holds only when the
                 // script passes TRUE, and UT_ExitDestroy's walk-out is static by it.
                 c.is_static = m.pop_int()? != 0;
-                let behaviour = m.pop_int()?;
+                // The behaviour is popped for more than 4 arguments, else -1 (0x0066E165): the call's default, vm/functions.rs.
+                let behaviour = m.pop_int()?; // CALL StackPopInteger at 0x0066E172
                 let added = self.world.get_mut(object).is_some() && c.kind != 0;
                 if added {
                     // QueueCommand (0x0073CD10, read by lib-agent-2, 2026-10-18,
@@ -924,3 +926,6 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         _ => return None,
     })
 }
+
+/// AddCommand's bFront value that queues at the front: QueueCommand's `param_3 == 1` (0x0073CE93).
+const ADD_COMMAND_FRONT: i32 = 1;

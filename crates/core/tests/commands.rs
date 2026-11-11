@@ -140,3 +140,45 @@ fn link_area_mini_maps_0x00602af0_answers_true_and_appends_the_pair_as_given() {
     let pair = ("Lot100AR".to_owned(), "lot101ar".to_owned());
     assert_eq!(w.interface.minimap_links, [pair.clone(), pair]);
 }
+
+/// `SetCooldown` (0x0066A150, command 194) with 3 arguments pops no tag (`0066a1e6 CMP argc,4 / JL`), and
+/// `GetRemainingCooldown` (0x0066A280, command 195) with 2 pops none (`0066a2fc CMP argc,3 / JL`): the empty tag.
+#[test]
+fn set_cooldown_0x0066a150_and_get_remaining_cooldown_0x0066a280_take_an_empty_tag_when_short() {
+    use paragon_core::Value::{Float as F, Int as I, Object as O};
+    let (mut w, _) = world();
+    let hero = w.hero();
+    assert_eq!(call(&mut w, hero, 194, &[O(hero), I(1), F(5.0)]), []);
+    assert_eq!(call(&mut w, hero, 195, &[O(hero), I(1)]), [F(0.0)]);
+}
+
+/// `AddCommand` (0x0066E0E0, command 533): only a front of exactly 1 queues at the front (`0073ce93`, QueueCommand's
+/// `param_3 == 1`); the behaviour is popped for more than 4 arguments alone (`0066e165 CMP argc,4 / JLE`).
+#[test]
+fn add_command_0x0066e0e0_fronts_only_for_one_and_takes_a_default_behaviour() {
+    use paragon_core::Value::{Float as F, Int as I, Object as O};
+    use paragon_core::{Functions, Machine, Op, Script};
+    use std::sync::Arc;
+    let (mut w, _) = world();
+    let hero = w.hero();
+    let add = |w: &mut paragon_core::World, seconds: f32, front: i32| {
+        let ops = vec![
+            Op::Const(I(0)),
+            Op::Const(I(front)),
+            Op::Const(F(seconds)),
+            Op::Action { command: 578, args: 1 },
+            Op::Const(O(hero)),
+            Op::Action { command: 533, args: 4 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = hero;
+        machine.run(&script, &mut Functions::new(w)).unwrap();
+    };
+    add(&mut w, 1.0, 0);
+    add(&mut w, 2.0, 2);
+    add(&mut w, 3.0, 1);
+    let waits: Vec<f32> = w.get(hero).unwrap().commands.iter().map(|c| c.floats[0]).collect();
+    assert_eq!(waits, [3.0, 1.0, 2.0], "0073ce93: 2 goes to the back, 1 to the front");
+}

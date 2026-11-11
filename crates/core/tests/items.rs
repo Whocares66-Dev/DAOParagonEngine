@@ -986,3 +986,28 @@ fn slot_of_inventory_slot_and_mask_to_slot_pick_the_appearance_slot_that_equip_a
     looks.set_slot_material_type(NO_SLOT, 1);
     assert_eq!(looks.heraldry.iter().flatten().count(), 1);
 }
+
+/// `SetItemStackSize` (0x0066A8A0, command 301): the size is clamped to 0..StackSize and a size equal to the item's own does
+/// nothing (`0066a94b CMP size,[+0x5F0] / JZ`), so an item already at 0 asked for 0 is not destroyed; a different size is
+/// stored, and a clamped size of 0 destroys the item (`0066a95a`).
+#[test]
+fn set_item_stack_size_0x0066a8a0_does_nothing_for_the_same_size() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let stack = |w: &World, i: u32| w.get(i).and_then(|o| o.item.as_ref()).map(|i| i.stack);
+
+    let empty = r.item(ARROWS);
+    r.w.get_mut(empty).unwrap().item.as_mut().unwrap().stack = 0;
+    r.call(c, 301, &[O(empty), I(0)]);
+    assert_eq!(
+        stack(&r.w, empty),
+        Some(0),
+        "0066a94b: the same size leaves the item alone"
+    );
+
+    let arrows = r.item(ARROWS);
+    r.call(c, 301, &[O(arrows), I(500)]);
+    assert_eq!(stack(&r.w, arrows), Some(99), "0066a90c: at most StackSize");
+    r.call(c, 301, &[O(arrows), I(-4)]);
+    assert!(r.w.get(arrows).is_none(), "0066a95a: a clamped size of 0 destroys it");
+}

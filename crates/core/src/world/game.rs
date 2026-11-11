@@ -333,12 +333,18 @@ impl Functions<'_> {
                 // The object's name: as `SetName` gave it, else its tag until names are read
                 // from the talk table.
                 let o = m.pop_object()?;
-                m.push(Value::String(Arc::from(
-                    self.world
-                        .get(o)
-                        .map(|o| o.strings.get("name").unwrap_or(&o.tag).clone())
-                        .unwrap_or_default(),
-                )));
+                // `LocString::GetText` of the name attribute (+0xD4): the text SetName gave, else the talk table's text of
+                // the strref SetLocName gave (`state["name_strref"]`); the tag stands in for a name with neither: the
+                // object's template name is kept apart from the object (#169).
+                let name = self.world.get(o).map(|o| {
+                    o.strings.get("name").cloned().unwrap_or_else(|| {
+                        let strref = o.state.get("name_strref").copied().filter(|&id| id >= 0);
+                        strref
+                            .and_then(|id| self.data.and_then(|d| d.string(id)))
+                            .unwrap_or_else(|| o.tag.clone())
+                    })
+                });
+                m.push(Value::String(Arc::from(name.unwrap_or_default()))); // CALL StackPushString at 0x0066BCB7
             }
             500 => {
                 // IsHero (0x00660A20, DAOLib dev/script_commands/players.md): the creature's CharType is 1.

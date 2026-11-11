@@ -226,20 +226,21 @@ impl Functions<'_> {
                 let from = m.pop_object()?;
                 let tag = m.pop_string()?;
                 let include_self = m.pop_int()? != 0;
+                // GetNearestObjects (0x006849C0) over the reference's area with the reference, type -1, count 1, the tag, group
+                // -1 and no hostile, living or perceived filter (0x0066DC0A): equidistant matches come in the area's x-sorted
+                // list's walk order, and a reference not in the list gives none.
+                let what = crate::world::creature::Nearest {
+                    tag: tag.to_string(),
+                    group: -1,
+                    hostile: false,
+                };
                 let found = self.world.get(from).and_then(|f| {
-                    let mut ids = self.world.ids();
-                    ids.sort_unstable();
-                    ids.into_iter()
-                        .filter_map(|id| self.world.get(id))
-                        .filter(|o| o.area == f.area && (o.is_active() || !tag.is_empty()))
-                        .filter(|o| o.tag.eq_ignore_ascii_case(&tag))
-                        .filter(|o| include_self || o.id != from)
-                        .map(|o| {
-                            let d = (0..3).map(|i| (o.position[i] - f.position[i]).powi(2)).sum::<f32>();
-                            (d, o.id)
-                        })
-                        .min_by(|a, b| a.0.total_cmp(&b.0))
-                        .map(|(_, id)| id)
+                    let (area, at) = (f.area, f.position);
+                    let nearest = self.get_nearest_objects(area, at, from, -1, 1, false, false, include_self, &what); // CALL GetNearestObjects 0x0066DC0A
+                    match nearest[..] {
+                        [Value::Object(id), ..] => Some(id),
+                        _ => None,
+                    }
                 });
                 m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
             }
@@ -470,7 +471,13 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
                 if let Some(o) = self.world.get_mut(o) {
+                    // `0066babf`: the object whose tag is exactly gen00fl_dog (a case-sensitive wstring compare) also gives
+                    // the party its dog's name (+0x48C, `PartyNames::dog`); the party always exists here (0x0066BACE).
+                    let is_dog = o.tag == DOG_TAG;
                     o.strings.insert("name", name.to_string());
+                    if is_dog {
+                        self.world.party_state.names.dog = name.to_string();
+                    }
                 }
             }
             210 => {
@@ -1374,3 +1381,6 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         _ => return None,
     })
 }
+
+/// The dog's tag, the literal SetName compares an object's tag with (0x0066BA00, `0066babf`).
+const DOG_TAG: &str = "gen00fl_dog";

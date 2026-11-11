@@ -4,6 +4,8 @@
 //! messages (`CharGenResetCreature` 0x00738410, `UpdateHeroAppearance` 0x00738550, `ImportHero` 0x007386B0) hold no rule of
 //! their own: what they do is what the core functions they call do, pinned here at the handler's call.
 
+mod common;
+
 use paragon_core::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
 use paragon_core::views::{HeroEntry, SaveEntry, SaveView};
 use paragon_core::{ObjectType, World, party_members, restore_follower_state};
@@ -234,4 +236,29 @@ fn get_nose_shape_count_by_race_and_gender() {
     for (index, shapes) in NOSE_SHAPES.iter().enumerate() {
         assert_eq!(get_nose_shape_count(index as u8), shapes.len());
     }
+}
+
+/// `StartCharGen` (0x0066B0E0, command 746): no creature of that id, nothing is asked for (`0066b1bd`).
+#[test]
+fn start_char_gen_0x0066b0e0_does_nothing_for_no_creature() {
+    use common::{call, world};
+    use paragon_core::OBJECT_INVALID;
+    use paragon_core::Value::{Int as I, Object as O};
+    let (mut w, _) = world();
+    let hero = w.hero();
+    call(&mut w, hero, 746, &[O(OBJECT_INVALID), I(0), I(1)]);
+    assert_eq!(w.interface.start_chargen, None);
+    call(&mut w, hero, 746, &[O(hero), I(0), I(1)]);
+    assert_eq!(w.interface.start_chargen, Some((hero, 0)));
+}
+
+/// `GetBackgroundDefaultsIndex` (0x0066C500, command 637): a creature without stats (no properties) gives -1 (`0066c548`).
+#[test]
+fn background_defaults_index_0x0066c500_is_minus_one_without_stats() {
+    use common::{call, creature, world};
+    use paragon_core::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    assert_eq!(call(&mut w, hero, 637, &[O(c)]), [I(-1)]);
 }

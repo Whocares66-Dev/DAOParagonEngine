@@ -399,10 +399,10 @@ pub fn ignores_2da_probabilities(world: &crate::world::World, creature: u32) -> 
 /// rest), a group (436; -1, any, for the rest) and whether only hostile objects count (127, an
 /// on/off switch; off for the rest). The handler never sets the group and hostility slots for
 /// 433, 435 and 436 (lib-agent-2-nearest.md): -1 and off are the evident intent.
-struct Nearest {
-    tag: String,
-    group: i32,
-    hostile: bool,
+pub(crate) struct Nearest {
+    pub(crate) tag: String,
+    pub(crate) group: i32,
+    pub(crate) hostile: bool,
 }
 
 impl Nearest {
@@ -441,7 +441,7 @@ impl Functions<'_> {
     /// - active, unless a tag is asked for (scripts find a creature they set inactive by its tag,
     ///   bhm100tr_jowan_caught's Irving, Greagoir and Duncan);
     /// - the type mask (OBJECT_TYPE_* bits);
-    /// - the tag, compared exactly (the compare's body, 0x004C0350, taken as exact);
+    /// - the tag, compared without case (`ECString::EqualsNoCase` in the filter 0x0067FEC0, whose body 0x004C0350 lowers A-Z);
     /// - the group, unless -1;
     /// - hostile to the source by IsObjectHostile's rule (0x0064B900, both creatures), when asked;
     /// - living, when asked: the health slot (+0x120) above 0, so an item (-1) never is;
@@ -452,7 +452,7 @@ impl Functions<'_> {
     /// The source itself only with `include_self`. Equal distances keep the exe's scan order, the
     /// area's list sorted by x walked outward from the source (0x006849C0, as `area_by_x` holds it).
     #[allow(clippy::too_many_arguments)]
-    fn get_nearest_objects(
+    pub(crate) fn get_nearest_objects(
         &self,
         area: u32,
         at: [f32; 3],
@@ -473,7 +473,7 @@ impl Functions<'_> {
         let passes = |o: &crate::world::Object| {
             (o.is_active() || !what.tag.is_empty())
                 && (kind == -1 || o.kind.bit() & kind != 0)
-                && (what.tag.is_empty() || o.tag == what.tag)
+                && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
                 && (what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
                 && (!what.hostile || crate::combat::hostile_to(self.world, o.id, from))
                 && (!living || crate::world::properties::health_of(self.world, o.id) > 0)
@@ -593,7 +593,13 @@ impl Functions<'_> {
             // GetBackgroundDefaultsIndex (0x0066C500 over 0x0071BE90): race * 1000 + class * 100 + background, as the
             // party's hero set-up computes it (party/names.rs); -1 for anything not a creature.
             let o = m.pop_object()?;
-            let v = if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+            // A creature without a stats object (no properties, the convention `set_hero` uses) leaves the result -1
+            // (`0066c548`, the +0x7C4 attribute's Get answering null).
+            let v = if self
+                .world
+                .get(o)
+                .is_some_and(|c| c.kind == ObjectType::Creature && !c.properties.is_empty())
+            {
                 crate::party::names::background_defaults_index(self.world, o)
             } else {
                 -1
@@ -1447,14 +1453,14 @@ mod tests {
         let nearest = |w: &mut World, living: i32| ids(call(w, me, 433, &[O(me), I(ALL), I(1), I(living), I(0), I(0)]));
         assert_eq!(nearest(&mut w, 0), [O(item)]);
         assert_eq!(nearest(&mut w, 1), [O(friend)]);
-        // ByTag compares exactly: "Wolf" is not "wolf".
+        // ByTag compares without case (EqualsNoCase, 0x0067FEC0): "Wolf" is "wolf"; the item is not a creature.
         let by_tag = ids(call(
             &mut w,
             me,
             435,
             &[O(me), Value::String("wolf".into()), I(CREATURE), I(5), I(0), I(0), I(0)],
         ));
-        assert_eq!(by_tag, [O(foe), O(far_foe)]);
+        assert_eq!(by_tag, [O(friend), O(foe), O(far_foe)]);
         // ByGroup -1 is any group.
         let by_group = ids(call(
             &mut w,

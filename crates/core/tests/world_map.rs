@@ -167,3 +167,13 @@ fn map_object_load_from_save_0x007c7dd0_matches_an_empty_area_and_empties_the_ro
     assert!(m.before.is_empty() && m.after.is_empty());
     assert_ne!(m.player, none);
 }
+
+/// `SetWorldMapLocationStatus` (0x0066DC90, command 753) with 2 arguments pops no suppress flag (`0066dcd2 CMP argc,2 / JLE`).
+#[test]
+fn set_world_map_location_status_0x0066dc90_pops_the_flag_only_for_three_arguments() {
+    use common::{call, world};
+    use paragon_core::Value::{Int as I, Object as O};
+    let (mut w, _) = world();
+    let hero = w.hero();
+    assert_eq!(call(&mut w, hero, 753, &[O(OBJECT_INVALID), I(1)]), []);
+}

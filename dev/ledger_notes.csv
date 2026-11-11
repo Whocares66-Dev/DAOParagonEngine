@@ -7411,19 +7411,23 @@ gog,decision,note
 0x006666d5,left,"GetFollowerWouldBeLocation: left: the free-cell cleanup needs the host's walk grid, which the script machine lacks; the location holds a facing and a 3-vector orientation, not the creature's 16-byte quaternion (+0x130)."
 0x00666725,left,"GetFollowerWouldBeLocation: left: the free-cell cleanup needs the host's walk grid, which the script machine lacks; the location holds a facing and a 3-vector orientation, not the creature's 16-byte quaternion (+0x130)."
 0x006667be,left,"SetZoomLevel: ported NaN (0x006667CC). Left: the null explore controller (0x006667BE): the value is kept pending and taken only when the controller exists, which no script can tell apart from the exe dropping it before a controller is made."
-0x00666b57,left,"GetPlayTime: left: the per-call truncation differs by at most one second and only the clock's first reading decides it; the -1 for no client app never happens in Paragon."
+0x00666b57,left,GetPlayTime: left: the per-call truncation differs by at most one second and only the clock's first reading decides it; the -1 for no client app never happens in Paragon.
 0x00666cb0,not-needed,ScriptCommand::OpenJournalPRCTab: opens the DLC store tab; there is no store and no shipped script calls it.
 0x00666e70,replaced,"ByteArray::Resize: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00666ee0,replaced,"ECBase::ECDynArray<Command*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00666f10,not-needed,Builds the script debugger's text for an engine structure; Paragon has no script debugger.
 0x00668910,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
 0x006689c7,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
-0x00668b85,left,"GetObjectProperty: left: HasDeathEffect's top-effect and flag-3 test is not ported here; the effect list's top is not modelled for it."
+0x00668b85,left,GetObjectProperty: left: HasDeathEffect's top-effect and flag-3 test is not ported here; the effect list's top is not modelled for it.
 0x0066902c,left,"ToString: left: Paragon's world holds no object that is not CCObject-derived with a tag, so the OBJECT_INVALID branch cannot be reached."
 0x00669228,left,"FloatToString: left: NaN, infinity and above 1e17 are not printed by the scripts' data, and the CRT's large-value digits are unverified."
 0x00669de0,not-needed,ClusterEntry::ClusterEntry: constructor of a render clustering record (fixed arrays and a byte buffer); the renderer is Bevy's.
 0x00669e60,not-needed,ClusterEntry::~ClusterEntry: destructor of a render clustering record; Rust's Drop.
-0x0066a141,left,"CharGen_ClearAbilityList: ported the argument count (0x0066A106). Left: RemoveAbility's side effects (0x0066A141) need per-type ability vectors Paragon does not keep."
+0x0066a141,left,CharGen_ClearAbilityList: ported the argument count (0x0066A106). Left: RemoveAbility's side effects (0x0066A141) need per-type ability vectors Paragon does not keep.
+0x0066ac20,left,"GetPartyLeader: #1: the exe's no-party -1 and an unchecked stored leader are met by no player, script or save: the party exists from the world's first frame in Paragon and the engine never destroys a party member while it leads (SetPartyLeader 0x00636180 is the only writer, and it takes a living member)."
+0x0066b0e0,left,"StartCharGen: #4: a mode other than 0 and 1 is met by no shipped script (script.ldf declares StartCharGen's mode as 0 creation, 1 level-up) and no save holds the call, so the exe's SetGameMode(11) with the +0x84 byte false for it cannot be reached."
+0x0066ba00,left,"SetName: #2 the attribute observer's notification (vtable slot 0x24) has no observer a player or script could reach in Paragon, where every name is read from the object when it is shown; #3 a failed pop is a script compiled against a different argument list than script.ldf, which no shipped script is (a bad pop ends the script call with the VM's stack error either way)."
+0x0066bba0,left,"GetName: #3 a failed pop is met only by a script compiled against another argument list than script.ldf's, which no shipped script is; the VM's stack error ends the call either way."
 0x0066c580,not-needed,"ScriptCommand::UploadScreenshot: gated on the online service being signed in, which a GOG install never is."
 0x0066c770,left,"ScriptBackend::ForScript_GetCreaturePropertyType: the fourth class (type 4, Derived) has no properties.gda row in the shipped data (properties.rs: no row is DERIVED), and the creature's, second (1000-1999) and party (2000+) stores are built from those same rows for every creature, so the type by row gives the stores' answer for every id a script can name."
 0x0066dd20,replaced,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
