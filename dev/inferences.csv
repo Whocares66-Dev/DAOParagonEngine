@@ -317,7 +317,7 @@ unknown,crates/paragon/src/ui/portrait.rs,Setup gives the scene none that was fo
 0x007BB890,crates/paragon/src/ui/stage.rs,"not read: the sign of the camera's pitch (checked against the picture), the turn buttons' and drag's directions;",seed
 0x007ECF00,crates/paragon/src/ui/store.rs,"(a sound and a fade), so none is sent: inferred.",seed
 0x007EC8B0,crates/paragon/src/ui/store.rs,that the screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is,seed
-0x006BFAE0,crates/paragon/src/ui/tree.rs,"`: the pointer attribute's text (`GetTextInto` 0x006BFAE0, slot 11,",runtime-state: worldmap SecondaryMap (the token's own value once the map is set; WorldMap+0x78)
+0x00701F70,crates/paragon/src/ui/tree.rs,"`: the pointer attribute's text (slot 11 of vftable 0x00B15494,",runtime-state: worldmap SecondaryMap (the token's own value once the map is set; WorldMap+0x78)
 0x00719A90,crates/paragon/src/ui/tree.rs,"made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains 0x00719A90). INFERRED:",runtime-state: gui SkillChains (the notice the movie's SkillChains.<n> observers get after FindAbilityChains)
 0x00620680,crates/paragon/src/ui/tree.rs,that the minus of a result rounded to zero stays).,external: KERNEL32.DLL!GetNumberFormatW
 unknown,crates/paragon/src/ui/upgrade.rs,any length that covers every slot held lists the same).,seed
