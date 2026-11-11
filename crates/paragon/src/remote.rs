@@ -79,7 +79,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/gift", gift)
             // #154: a store's state, and a trade with it as the store screen makes one.
             .with_method_main("paragon/store", store)
-            // An item equipped as the inventory screen equips it (equip_item), for a test or a driver.
+            // An item equipped as the inventory screen equips it (equip_item_gui), for a test or a driver.
             .with_method_main("paragon/equip", equip)
             .with_method_main("paragon/use_item", use_item)
             // A creature's quick bars with each slot's item copies and its CanUseAbility answer (#196 gaps).
@@ -1170,7 +1170,7 @@ fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 /// Equips `item` (an object id held by the creature or its party) on the creature of `tag`, in `slot` (script.ldf's
-/// INVENTORY_SLOT_*, the main hand's 0 by default), as the inventory screen does (`equip_item`: EQUIP events and all).
+/// INVENTORY_SLOT_*, the main hand's 0 by default), as the inventory screen does (`equip_item_gui`: EQUIP events and all).
 fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)
