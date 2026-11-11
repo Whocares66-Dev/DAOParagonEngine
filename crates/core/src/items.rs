@@ -12,8 +12,8 @@
 //!
 //! Read and not ported (INFERRED, #169): `CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1
 //! where none) for the item's data tree (`CCItem::RegisterDataTree` 0x007546F0), which `ItemView` has no field for, whether the
-//! inventory movie reads them being unread; `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
-//! adds it again with the inventory flags 0x46 (no events, no alert, no new mark), its callers being unread.
+//! inventory movie reads them being unread. `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
+//! adds it again with the inventory flags 0x46 (no events, no alert, no new mark): `set_material` does it (SetItemMaterialType 0x00756540).
 //!
 //! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. An item's heraldry is
 //! kept (SetItemHeraldry); the model it repaints is the host's.

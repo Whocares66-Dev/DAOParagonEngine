@@ -2180,7 +2180,8 @@ fn an_item_added_to_the_party_is_newly_acquired_until_the_screen_clears_it() {
     assert!(f.with_flags(NO_NEW_MARK, |f| f.move_into(c, party)));
     let mark = |f: &Functions<'_>, i| f.world.get(i).unwrap().item.as_ref().unwrap().newly_acquired;
     assert!(mark(&f, a) && mark(&f, b) && !mark(&f, c));
-    f.world.get_mut(b).unwrap().item.as_mut().unwrap().props.stacking_group = 1.0;
+    // The adds gave a the group 1 and b, alike, a's (`FindLocationFor` 0x007CA5E0); b is given another to show a different group is not cleared.
+    f.world.get_mut(b).unwrap().item.as_mut().unwrap().props.stacking_group = 5.0;
     crate::items::clear_newly_acquired(f.world, a);
     assert!(!mark(&f, a) && mark(&f, b));
 }

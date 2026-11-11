@@ -14,7 +14,8 @@ use crate::interface::GameMode;
 use crate::vm::events::{EventData, Queued, gated};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
-use crate::world::ObjectType;
+use crate::world::game::Data;
+use crate::world::{ObjectType, World};
 
 impl Functions<'_> {
     pub(crate) fn item(&self, id: u32) -> Option<&ItemData> {
@@ -33,13 +34,21 @@ impl Functions<'_> {
 
     /// bitm_base's StackSize of an item's base item; 0 where it has none.
     pub(crate) fn max_stack(&self, item: u32) -> i32 {
-        self.base_column(item, "StackSize").unwrap_or(0)
+        ItemRecords {
+            world: self.world,
+            data: self.data,
+        }
+        .max_stack(item)
     }
 
     /// Whether an item stacks (`IsStackable`, 0x00753C60, DAOLib dev/script_commands/items.md): not the engine's
     /// made ammunition (item +0x5D0, registered as DefaultAmmo), and its StackSize above 1.
     pub(crate) fn stacks(&self, item: u32) -> bool {
-        self.world.get(item).is_some() && !self.is_made(item) && self.max_stack(item) > 1
+        ItemRecords {
+            world: self.world,
+            data: self.data,
+        }
+        .stacks(item)
     }
 
     /// An item's count where items are counted: its stack for one that stacks, else 1.
@@ -543,6 +552,17 @@ impl Functions<'_> {
         }
         // 0x00756540 step 5: the rune slots sized to the new count (runes.rs).
         self.fit_runes(item);
+        // The holder's slot 0x28 with the item (0x007566D8), `ListItemLocation::ReAddItem` (0x007CA770) for a list location (a
+        // Backpack, the plot items and an ItemRepository share it, an equipment slot's does nothing): with the global flags or'd
+        // with 0x46 (no events, no alert, no new mark) the item is removed whole (`ItemLocation::Remove` with count -1, the
+        // vtable's slot 2) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which `FindLocationFor` places.
+        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+        if owner != OBJECT_INVALID && self.wearer(item).is_none() && self.world.backpack(owner).contains(&item) {
+            self.with_flags(NO_EVENTS | NO_ALERT | NO_NEW_MARK, |f| {
+                f.take_item(item);
+                f.add_item(item, owner);
+            });
+        }
         // Then the Cost counted again (0x007566DC).
         self.recalculate_cost(item);
     }
@@ -574,47 +594,93 @@ fn same_properties(a: &crate::items::ItemProps, b: &crate::items::ItemProps) -> 
         })
 }
 
-impl Functions<'_> {
-    /// Whether an item takes a place in the backpack: not a plot item (the `Inventory` keeps those apart,
-    /// +0x18) nor copper (the money location, +0x28).
-    pub(crate) fn in_backpack(&self, item: u32) -> bool {
-        self.item(item).is_some_and(|i| !i.plot && i.base_item != COPPER)
+/// Where `ListItemLocation::FindLocationFor` (0x007CA5E0) puts an arriving item.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ListPlace {
+    /// A stackable item's first entry that `CanStack` (0x00755CB0): the location returned is that entry's own.
+    Stack(u32),
+    /// Any other item's first entry that `CanMergeWith` (0x00755A70): just before it, in its `StackingGroupID`.
+    Before { entry: u32, group: f32 },
+    /// No match: at the end (index `GetItemCount`), in the last entry's group plus 1, or 1 in an empty list.
+    End { group: f32 },
+}
+
+impl ListPlace {
+    /// The placement of `ListItemLocation::InsertItem` (0x007CAC30, the list's slot 0x38) for an item newly in `list`: the
+    /// array's InsertAt at the place's index, just before the entry it went beside; at the end, where it was put, for none.
+    pub(crate) fn insert_item(self, list: &mut Vec<u32>, item: u32) {
+        let (Self::Stack(beside) | Self::Before { entry: beside, .. }) = self else {
+            return;
+        };
+        let Some(at) = list.iter().position(|&i| i == beside) else {
+            return;
+        };
+        if let Some(from) = list.iter().position(|&i| i == item) {
+            list.remove(from);
+            list.insert(list.iter().position(|&i| i == beside).unwrap_or(at), item);
+        }
     }
 
-    /// `ItemLocation::FindLocationForOrInvalid` (0x00761340, through `ListItemLocation::FindLocationFor` 0x007CA5E0 for
-    /// the backpack): the stack in `to`'s backpack an item merges onto, None for the invalid location: the first for which `CanStack` (0x00755CB0, see `can_stack`) says yes, the item's own
-    /// entry not excluded. `CanAdd` (0x007CA890) takes the entry at the location its caller gives rather than walking
-    /// the list; the exe checks the entry at the location its caller passes; this walks every stack, as before. 0x00755A70 finds them alike: the tag (+0xB8, an ordinal,
-    /// case-sensitive wstring compare), MaterialType (+0x4FC), the ability (+0x660), the trade state (+0x5C0), +0x5E0
-    /// (damaged), +0x640 (indestructible), +0x630 (irremovable) and the property lists (+0x680, +0x69C: the same size,
-    /// each id in the other with the same power). The template resref and the base item are not compared (the tag stands
-    /// for them).
-    pub(crate) fn find_location_for_or_invalid(&self, to: u32, item: u32) -> Option<u32> {
-        // `FindLocationFor` calls CanStack with `this` the arriving item and the argument the stack in the list
-        // (0x007CA618: ECX = the item, the entry pushed; 0x007CA61A), so the room test is on the stack there; no entry
-        // is excluded (an in-pack item answers for itself, as it does in `CanAdd`, 0x007CA900).
-        self.world
-            .backpack(to)
-            .iter()
-            .copied()
-            .find(|&e| self.can_stack(item, e))
+    /// The `StackingGroupID` (+0x600) the item takes, the place's second word.
+    pub(crate) fn group(self, entry_group: impl FnOnce(u32) -> f32) -> f32 {
+        match self {
+            Self::Stack(entry) => entry_group(entry),
+            Self::Before { group, .. } | Self::End { group } => group,
+        }
+    }
+}
+
+/// The item records and the base-item table (bitm_base) that the rules over items read: what `CanStack`, `CanMergeWith` and
+/// `IsStackable` look at.
+#[derive(Clone, Copy)]
+pub(crate) struct ItemRecords<'a> {
+    pub(crate) world: &'a World,
+    pub(crate) data: Option<&'a dyn Data>,
+}
+
+impl ItemRecords<'_> {
+    fn item(&self, id: u32) -> Option<&ItemData> {
+        self.world.get(id)?.item.as_ref()
+    }
+
+    /// bitm_base's StackSize of an item's base item; 0 where it has none.
+    pub(crate) fn max_stack(&self, item: u32) -> i32 {
+        let base = self.item(item).map(|i| i.base_item);
+        base.and_then(|base| self.data?.m2da_int(BITM_BASE, "StackSize", base, ""))
+            .unwrap_or(0)
+    }
+
+    /// Whether an item stacks (`IsStackable`, 0x00753C60): not the engine's made ammunition (item +0x5D0, registered as
+    /// DefaultAmmo), and its StackSize above 1.
+    pub(crate) fn stacks(&self, item: u32) -> bool {
+        self.item(item).is_some_and(|i| !i.made) && self.max_stack(item) > 1
     }
 
     /// `CCItem::CanStack` (0x00755CB0) on `this` with `arg`: both stack (0x00753C60), `arg`'s size is below its base
     /// item's maximum (0x00753070, table 6's column 0x39974122: that it is `StackSize` is [I]), and `this` finds them
-    /// alike (CanMergeWith 0x00755A70, [`Self::find_location_for`] says on what). It has no test of `this == arg`. `MergeStack`
+    /// alike (CanMergeWith 0x00755A70, [`Self::can_merge_with`] says on what). It has no test of `this == arg`. `MergeStack`
     /// (0x00755D10) calls it with `this` the stack in place and `arg` the arriving item; `FindLocationFor`
     /// (0x007CA5E0) and `CanAdd` (0x007CA890) with `this` the arriving item and `arg` the stack in place.
-    fn can_stack(&self, this: u32, arg: u32) -> bool {
+    pub(crate) fn can_stack(&self, this: u32, arg: u32) -> bool {
         let (onto, item) = (this, arg);
         if !self.stacks(item) || !self.stacks(onto) {
             return false;
         }
+        let Some(a) = self.item(item) else {
+            return false;
+        };
+        self.can_merge_with(item, onto) && a.stack < self.max_stack(item)
+    }
+
+    /// `CCItem::CanMergeWith` (0x00755A70, `this` the arriving `item`, the argument `other`): the tag (+0xB8, an ordinal,
+    /// case-sensitive wstring compare), MaterialType (+0x4FC), the ability (+0x660), the trade state (+0x5C0), +0x5E0 (damaged),
+    /// +0x640 (indestructible), +0x630 (irremovable) and the property lists alike.
+    pub(crate) fn can_merge_with(&self, item: u32, other: u32) -> bool {
         let (Some(a), Some(ao), Some(b), Some(bo)) = (
             self.item(item),
             self.world.get(item),
-            self.item(onto),
-            self.world.get(onto),
+            self.item(other),
+            self.world.get(other),
         ) else {
             return false;
         };
@@ -626,7 +692,93 @@ impl Functions<'_> {
             && b.indestructible == a.indestructible
             && b.irremovable == a.irremovable
             && same_properties(&b.props, &a.props)
-            && a.stack < self.max_stack(item)
+    }
+}
+
+/// The entries of one list location (`ListItemLocation`, 0x007CA5E0's `this`) an arriving item is placed among: the backpack's,
+/// the plot items' (an `Inventory` keeps them apart, +0x18; copper is the money's) or a repository's, in list order.
+pub(crate) struct ListItemLocation<'a> {
+    records: ItemRecords<'a>,
+    entries: Vec<u32>,
+}
+
+impl<'a> ListItemLocation<'a> {
+    /// The list of `to` that `item` goes to: in an `Inventory` the location of the item's kind (`Inventory::FindLocationFor`
+    /// 0x0073F710), a repository's only list otherwise.
+    pub(crate) fn of(records: ItemRecords<'a>, to: u32, item: u32) -> Self {
+        let kind = |e: u32| records.item(e).map(|i| (!i.plot && i.base_item != COPPER, i.plot));
+        let apart = records.world.is_inventory(to);
+        let want = kind(item);
+        let entries = records
+            .world
+            .backpack(to)
+            .iter()
+            .copied()
+            .filter(|&e| !apart || kind(e) == want)
+            .collect();
+        Self { records, entries }
+    }
+
+    /// `ListItemLocation::FindLocationFor` (0x007CA5E0), `this` the list: walking it in order, the first entry that matches
+    /// decides. A stackable item (0x00753C60) asks `CanStack` of each with itself as `this` and the entry pushed (0x007CA618,
+    /// the call 0x007CA61A), any other asks `CanMergeWith` (0x007CA63C) and takes the entry's `StackingGroupID`; no entry is
+    /// skipped, the item's own included.
+    pub(crate) fn find_location_for(&self, item: u32) -> ListPlace {
+        let r = self.records;
+        let group = |e: u32| r.item(e).map_or(0.0, |i| i.props.stacking_group);
+        let stacks = r.stacks(item);
+        for &e in &self.entries {
+            if stacks {
+                if r.can_stack(item, e) {
+                    return ListPlace::Stack(e);
+                }
+            } else if r.can_merge_with(item, e) {
+                return ListPlace::Before {
+                    entry: e,
+                    group: group(e),
+                };
+            }
+        }
+        ListPlace::End {
+            group: self.entries.last().map_or(1.0, |&e| group(e).trunc() + 1.0),
+        }
+    }
+}
+
+impl Functions<'_> {
+    /// Whether an item takes a place in the backpack: not a plot item (the `Inventory` keeps those apart,
+    /// +0x18) nor copper (the money location, +0x28).
+    pub(crate) fn in_backpack(&self, item: u32) -> bool {
+        self.item(item).is_some_and(|i| !i.plot && i.base_item != COPPER)
+    }
+
+    /// `ItemLocation::FindLocationForOrInvalid` (0x00761340, through the list's `FindLocationFor` 0x007CA5E0,
+    /// [`ListItemLocation::find_location_for`], the one search): the stack in `to`'s list an item merges onto, None where the
+    /// place is not a stack's. `CanAdd` (0x007CA890) takes the entry at the location its caller gives rather than
+    /// walking the list; here the search answers for it, the item's own entry not excluded (an in-pack item answers for itself,
+    /// as in `CanAdd`, 0x007CA900).
+    pub(crate) fn find_location_for_or_invalid(&self, to: u32, item: u32) -> Option<u32> {
+        match ListItemLocation::of(
+            ItemRecords {
+                world: self.world,
+                data: self.data,
+            },
+            to,
+            item,
+        )
+        .find_location_for(item)
+        {
+            ListPlace::Stack(entry) => Some(entry),
+            ListPlace::Before { .. } | ListPlace::End { .. } => None,
+        }
+    }
+
+    fn can_stack(&self, this: u32, arg: u32) -> bool {
+        ItemRecords {
+            world: self.world,
+            data: self.data,
+        }
+        .can_stack(this, arg)
     }
 
     /// The merge of `ItemLocation::Add` (0x00762240), each stack of `to`'s backpack in turn through `MergeStack`
@@ -817,7 +969,29 @@ impl Functions<'_> {
         }
         let consumed = self.merge_onto_stacks(to, item);
         if !consumed {
+            // Placed at `FindLocationFor`'s index through the list's slot 0x38 (`ListItemLocation::InsertItem` 0x007CAC30: the
+            // array's InsertAt at the location's index, then the item's StackingGroupID, +0x600, set to the location's second word).
+            let place = ListItemLocation::of(
+                ItemRecords {
+                    world: self.world,
+                    data: self.data,
+                },
+                to,
+                item,
+            )
+            .find_location_for(item);
+            let held = self.world.backpack(to).contains(&item);
             self.put_in(to, item);
+            if !held {
+                let holder = self.world.pack_of(to);
+                if let Some(o) = self.world.get_mut(holder) {
+                    place.insert_item(&mut o.inventory, item);
+                }
+            }
+            let group = place.group(|e| self.item(e).map_or(0.0, |i| i.props.stacking_group));
+            if let Some(i) = self.item_mut(item) {
+                i.props.stacking_group = group;
+            }
         }
         self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
         self.placeable_on_item_added(to);

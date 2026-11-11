@@ -366,11 +366,13 @@ mod tests {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
         let (a, b) = (s.give(chest, "sword", 1), s.give(chest, "sword", 1));
+        // The second sword is placed before the first (both swords alike, `FindLocationFor` 0x007CA5E0), so the chest lists b, a,
+        // and the hero's pack, filled in that order, lists a, b again.
         let (loot, log) = s.with(|f| acquire_all_items(f, hero, chest));
         assert_eq!(
             loot,
             Loot {
-                moved: vec![a, b],
+                moved: vec![b, a],
                 failed: false
             }
         );
@@ -491,7 +493,8 @@ mod tests {
         assert_eq!(s.stack(stack), 15);
         assert!(s.world.get(arrows).is_none());
         assert_eq!(s.world.get(hero).unwrap().inventory.len(), BACKPACK_MAX + 2);
-        assert_eq!(s.world.get(chest).unwrap().inventory, [sword, sword2]);
+        // sword2 was placed before sword (`FindLocationFor` 0x007CA5E0: the swords are alike).
+        assert_eq!(s.world.get(chest).unwrap().inventory, [sword2, sword]);
         // Copper taken by a creature outside the party stays a copper stack (`Inventory::Add` 0x00740950).
         assert!(s.world.get(hero).unwrap().state.get("money").is_none_or(|&m| m == 0));
         assert_eq!(s.stack(copper), 250);
@@ -728,7 +731,8 @@ mod tests {
                 failed: false
             }
         );
-        assert_eq!(s.world.get(chest).unwrap().inventory, [a, b]);
+        // b goes back before a, the sword alike (`FindLocationFor` 0x007CA5E0).
+        assert_eq!(s.world.get(chest).unwrap().inventory, [b, a]);
         assert!(s.world.get(hero).unwrap().inventory.is_empty());
         // Nothing for an item that is not there.
         assert_eq!(s.with(|f| acquire_item(f, hero, 9999)).0, Loot::default());
@@ -752,7 +756,8 @@ mod tests {
         s.with(|f| fill_body_bag(f, bag));
         let held = s.world.get(bag).unwrap().inventory.clone();
         assert_eq!(held.len(), 3);
-        assert_eq!(held[..2], [carried, worn]);
+        // worn, added after carried, is placed before it (the swords are alike, `FindLocationFor` 0x007CA5E0).
+        assert_eq!(held[..2], [worn, carried]);
         let copper = held[2];
         assert_eq!(
             (s.world.get(copper).unwrap().resref.as_str(), s.stack(copper)),

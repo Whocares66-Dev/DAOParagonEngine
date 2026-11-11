@@ -10,7 +10,7 @@ mod common;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use common::{call, creature, world};
+use common::{call, creature, events, world};
 use paragon_core::Value::{Int as I, Object as O, String as S};
 use paragon_core::{
     Data, Functions, ItemData, ItemTemplate, Machine, OBJECT_INVALID, ObjectType, Op, QuickSlot, Script, Scripts,
@@ -910,4 +910,50 @@ fn load_equipment_layout_0x006a3eb0_reads_layout_and_weapon_sets() {
         (none.layout, none.can_switch_weapon_sets, none.available_slots),
         (0, true, -1)
     );
+}
+
+/// SetItemMaterialType (`ForScript_SetItemMaterialType` 0x00756540) ends by calling its holder's slot 0x28 with the item
+/// (0x007566D8), which for a list location is `ListItemLocation::ReAddItem` (0x007CA770): the item is taken out and added
+/// again, and `FindLocationFor` (0x007CA5E0) places one that does not stack beside the first item it `CanMergeWith`
+/// (0x00755A70: the material among what must be alike), so a changed material moves it there. An item in the list
+/// that nothing merges with stays at the end, and an item whose holder is a wearer's slot is left where it is.
+#[test]
+fn set_item_material_type_0x00756540_re_adds_the_item_to_its_list_location() {
+    const SET_ITEM_MATERIAL_TYPE: u16 = 137;
+    let mut r = Rig::new();
+    let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+    let [a, b, c] = [(SWORD, 1), (SWORD, 2), (SWORD, 1)].map(|(base, material)| {
+        let item = r.item(base);
+        let data = r.w.get_mut(item).unwrap().item.as_mut().unwrap();
+        data.material = material;
+        data.owner = chest;
+        r.w.get_mut(chest).unwrap().inventory.push(item);
+        item
+    });
+    // B takes A's material: removed and added again, it goes beside A, the first it merges with.
+    r.call(chest, SET_ITEM_MATERIAL_TYPE, &[O(b), I(1)]);
+    assert_eq!(r.w.get(chest).unwrap().inventory, [b, a, c]);
+    // Given a material nothing has, it goes to the end.
+    r.call(chest, SET_ITEM_MATERIAL_TYPE, &[O(b), I(3)]);
+    assert_eq!(r.w.get(chest).unwrap().inventory, [a, c, b]);
+    // It is the same item still, in the same holder, and the re-add raised no event.
+    assert_eq!(r.w.get(b).unwrap().item.as_ref().unwrap().owner, chest);
+    assert!(events(&mut r.w).is_empty());
+}
+
+/// `ListItemLocation::FindLocationFor` (0x007CA5E0), the one search `ItemLocation::Add` (0x00762240) places an arriving item
+/// by: one that does not stack goes just before the first entry it `CanMergeWith` (0x00755A70), not at the end.
+#[test]
+fn find_location_for_0x007ca5e0_places_an_arriving_item_before_the_entry_it_merges_with() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let [a, b, new] = [(SWORD, 1), (SWORD, 2), (SWORD, 2)].map(|(base, material)| {
+        let item = r.item(base);
+        r.w.get_mut(item).unwrap().item.as_mut().unwrap().material = material;
+        item
+    });
+    r.with(|f| paragon_core::acquire_item(f, c, a));
+    r.with(|f| paragon_core::acquire_item(f, c, b));
+    r.with(|f| paragon_core::acquire_item(f, c, new));
+    assert_eq!(r.w.backpack(c), [a, new, b], "beside the alike item, not at the end");
 }
