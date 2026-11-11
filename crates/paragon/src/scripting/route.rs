@@ -303,7 +303,7 @@ pub(super) fn step_search(
                     // #277: run or walk decided again on the new path: the settling search block cleared the path
                     // (`StopMovement` 0x006A9430, `MovementPath::Reset` 0x00A62890: the follower's index 0) and a held waypoint is
                     // cancelled as the path comes (`MovementPath::Cancel` 0x00A62960 sets the index 0), so `NextWaypoint()`
-                    // (0x00A625E0) is 0 and the move update's SetMoving runs (0x007A935F).
+                    // (0x00A625E0) is 0 and the move update's SetMoving runs (0x007A9370, 0x007A935F).
                     // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
                     // 0x0073EA80): the search's goal, not the path's last waypoint.
                     walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);

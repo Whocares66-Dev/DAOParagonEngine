@@ -217,6 +217,7 @@ pub(super) fn tick(
                 let placed = (first && phase == interact::ENTER)
                     .then(|| paragon_core::sync::clip_placement(&world.0, &data, object, st.partner, first, table, id))
                     .flatten();
+                // (`PlayClipTimed` 0x007A4D83: the share 0.01; `BlendLength` 0x00694FE0 over the clip's milliseconds.)
                 let blend = match placed {
                     Some(p) if p.percentage >= 0.01 => TRANSITION_BLEND,
                     Some(_) => Duration::ZERO,

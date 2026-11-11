@@ -225,14 +225,14 @@ impl Attacking<'_> {
         // The attack's end (AttackEnd 0x00746B30, DAOLib dev/COMBAT.md): where the command's status (the handler's +0x50, as
         // `SendCommandComplete` 0x00743DD0 sends it) is not 1 and the creature has a ranged weapon (HasRangedWeapon 0x006A2AD0:
         // humanoid, main hand Type 5 or 6) it plays row 1, the pause, through its slot 44 at speed 1.0 with the blend code -2.0
-        // (0x00AFF63C), a fade over a fifth of the clip, before the shared end ([`paragon_core::attack_end_plays_pause`]). It
+        // (0x00AFF63C), a fade over a fifth of the clip, before the shared end ([`paragon_core::attack_end`]). It
         // plays nothing for a melee attacker or after a success: the creature's pose then is its movement animation controller's
         // (state 0, `MovementController::SetState` 0x00A63800), which `stand` stands in for. The root motion's flags (a lunge's)
         // are cleared by the shared end (movement/command_end.rs).
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::has_ranged_weapon(f, object)
         });
-        if paragon_core::attack_end_plays_pause(status, ranged) {
+        if paragon_core::attack_end(status, ranged) {
             body.stand_blended(PAUSE_ROW);
         } else {
             body.stand();

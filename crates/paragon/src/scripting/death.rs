@@ -6,7 +6,7 @@
 //! length (0x007AB1D4-0x007AB24C); a sync death (a deathblow's) goes through 0x007A7290 to 0x007A4D50, which plays the React
 //! at blend 3.0 (its record's +0x24 is 1.0) and sets the timer to the React's AnimationStepLength (read 2026-10-23). The
 //! exe's sub-action then plays Dead (3) held each tick (DAOLib dev/COMBAT.md); that the creature enters it by its clip's
-//! TransitionTo once the clip ends is inferred. With no clip the step's time is 0 and DEATH follows at the next tick. A creature
+//! TransitionTo once the clip ends is the registered one below. With no clip the step's time is 0 and DEATH follows at the next tick. A creature
 //! raised again (its health above 0 again: IsDead is derived from health) stands.
 //!
 //! A decaying corpse's fade (`fade_corpses`) is here too.
@@ -257,6 +257,7 @@ pub(super) fn die(
                 let placed = (play == DeathPlay::Sync)
                     .then(|| paragon_core::death_placement(&world.0, &data, object.0))
                     .flatten();
+                // `PlayClipTimed` 0x007A4D50 blends a placed clip at -1.0 below the share 0.01 (0x007A4D83).
                 let blend = match play {
                     DeathPlay::Loop => code(paragon_core::performing::BLEND_CODE_FIFTH),
                     DeathPlay::OnceShort => code(paragon_core::performing::BLEND_CODE_TWENTIETH),
@@ -287,8 +288,8 @@ pub(super) fn die(
                     // whose current animation is Die, so its Dead comes of the animation tree's own chain (the next animation
                     // `SetNextAnimationIfNotLooping` files at +0x140), the timing of which is runtime state that Eluvian's
                     // game_events (`eluvian.animation.played`, rows 250 then 3 with their times) shows; the hand over here, by the
-                    // clip's TransitionTo at its blend 3.0 (1/3 s), is
-                    // inferred (#169).
+                    // clip's TransitionTo at its blend 3.0 (1/3 s), stands where 0x007AB368's tests do not fire:
+                    // inferred (#169): Dead's start after Die at 0x007AB368 is runtime state.
                     let ended_in_loop = transitions.follow(
                         shown,
                         pause,

@@ -1436,11 +1436,7 @@ fn a_death_with_no_clip_is_due_at_the_next_tick() {
     world.now = 1.0;
     apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
     play_death(&mut world, victim, 0.0);
-    assert_eq!(
-        world.dying[0].due,
-        Some(1.0),
-        "due now, DEATH_DELAY is the host-less stand-in"
-    );
+    assert_eq!(world.dying[0].due, Some(1.0), "due now");
     assert_eq!(expire(&mut world), ["4", "-1", "-1", "-1", "1"]);
 }
 

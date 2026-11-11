@@ -8,7 +8,7 @@ mod common;
 use common::{call, creature, set_health, world};
 use paragon_core::{
     APPEARANCE_RADIUS, CommandData, Data, FAILED, Functions, ItemData, ItemTemplate, OBJECT_INVALID, ObjectType,
-    SUCCESSFUL, TURN_DISABLED, TurnRun, World, attack_end_plays_pause, melee_ring_spot, per_space_of, ranged_range,
+    SUCCESSFUL, TURN_DISABLED, TurnRun, World, attack_end, melee_ring_spot, per_space_of, ranged_range,
     swing::aim_wait_failure, swing_run_failure, turn_toward_run,
 };
 
@@ -442,8 +442,8 @@ fn apply_area_of_effect_0x007a0230_keeps_a_creator_no_object_has() {
 /// is not successful (the handler's +0x50 is 1).
 #[test]
 fn attack_end_pauses_a_ranged_attacker_unless_it_succeeded() {
-    assert!(attack_end_plays_pause(FAILED, true));
-    assert!(attack_end_plays_pause(TURN_DISABLED, true));
-    assert!(!attack_end_plays_pause(SUCCESSFUL, true), "status 1 skips the pause");
-    assert!(!attack_end_plays_pause(FAILED, false), "a melee attacker plays nothing");
+    assert!(attack_end(FAILED, true));
+    assert!(attack_end(TURN_DISABLED, true));
+    assert!(!attack_end(SUCCESSFUL, true), "status 1 skips the pause");
+    assert!(!attack_end(FAILED, false), "a melee attacker plays nothing");
 }

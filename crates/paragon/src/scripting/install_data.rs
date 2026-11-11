@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains
 /// "combat_humanoid". It gates the scripts' SetAttackDuration and SetAimLoopDuration (combat_h), the weapon style and the
 /// draw and sheathe (DAOLib dev/ANIMATION.md). A genlock or a hurlock is one (ModelType H). The deathblow's row filter does
-/// not read the appearance's ModelType: its `Partsbased` is the gore option with a non-empty `Neck_Model` and its `Appearance`
+/// not use the appearance's ModelType: its `Partsbased` is the gore option with a non-empty `Neck_Model` and its `Appearance`
 /// column apr_base's `ValidDeathBlows` (`deathblow_choice`, `Commands::DeathblowStart` 0x00745E10), so no such state is kept.
 pub(crate) fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'static str, i32); 1] {
     let text = |column: &str| {

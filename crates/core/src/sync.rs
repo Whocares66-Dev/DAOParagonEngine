@@ -257,6 +257,7 @@ pub fn clip_placement(
             let (turn, then) = if initiator { (-targ, atk) } else { (atk, targ) };
             let along = (p.facing() + turn).to_radians();
             let [x, y, _] = p.orientation;
+            // The partner's height is kept for the spot (0x007A5A30's position keeps its own z).
             Placement {
                 position: Some([
                     p.position[0] - along.sin() * distance,

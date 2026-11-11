@@ -19,6 +19,9 @@ use bevy::render::{RenderApp, RenderSystems};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// The bytes of a pixel of the frame: A8R8G8B8, the format of the back buffer `EndFrame` (0x00528BB0) takes the screenshot of.
+const PIXEL_BYTES: usize = 4;
+
 /// Where a picture's DDS goes.
 pub(crate) type Destination = Arc<Mutex<Option<Vec<u8>>>>;
 
@@ -83,7 +86,7 @@ fn capture(
         return;
     }
     let (width, height) = (frame.width(), frame.height());
-    let row = RenderDevice::align_copy_bytes_per_row(width as usize * 4) as u32;
+    let row = RenderDevice::align_copy_bytes_per_row(width as usize * PIXEL_BYTES) as u32;
     let buffer = ctx.render_device().create_buffer(&BufferDescriptor {
         label: Some("paragon save picture"),
         size: u64::from(row) * u64::from(height),
@@ -137,10 +140,10 @@ fn read_back(picture: Res<Picture>) {
             let Ok(mapped) = copy.buffer.slice(..).get_mapped_range() else {
                 return;
             };
-            let mut rgba = Vec::with_capacity(copy.width as usize * copy.height as usize * 4);
+            let mut rgba = Vec::with_capacity(copy.width as usize * copy.height as usize * PIXEL_BYTES);
             for y in 0..copy.height as usize {
                 let from = y * copy.row as usize;
-                rgba.extend_from_slice(&mapped[from..from + copy.width as usize * 4]);
+                rgba.extend_from_slice(&mapped[from..from + copy.width as usize * PIXEL_BYTES]);
             }
             rgba
         };

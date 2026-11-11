@@ -2029,6 +2029,8 @@ pub(crate) fn carry_out(
                 creatures.iter_mut().find(|(_, o, ..)| o.0 == object)
                 && let Some((node, length)) = performer.clips.get(&row).copied()
             {
+                // `PlayClipTimed` 0x007A4D50 blends at 3.0 from a share of 0.01 (0x007A4D83), else -1.0; the code -2.0 is a fifth of
+                // the clip's milliseconds (`PlayClipWithPlacement` 0x007A6C10, `Animation::BlendLength` 0x00694FE0).
                 let blend = match placement {
                     Some(p) if p.percentage >= 0.01 => super::performer::TRANSITION_BLEND,
                     Some(_) => std::time::Duration::ZERO,
@@ -2233,7 +2235,7 @@ pub(crate) fn live_subactions(
 /// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
 fn executing_effect_subactions(world: &paragon_core::World, object: u32) -> Option<Vec<paragon_core::Subaction>> {
     // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5 is 0,
-    // 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE70A, and before `StepCommands`): its 32
+    // 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE6FF to 0x006BE70A, and before `StepCommands`): its 32
     // stands queued, as the game's file has it, and is not begun here.
     if !world.get(object)?.active {
         return None;

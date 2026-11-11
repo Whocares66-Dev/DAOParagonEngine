@@ -257,7 +257,7 @@ unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (
 0x007A0520,crates/paragon/src/render/vfx/start.rs,inferred.,seed
 0x006978F0,crates/paragon/src/render/vfx/start.rs,the activation's 0x006978F0 is not read through).,seed
 0x0051B97D,crates/paragon/src/scripting.rs,[I]: character creation's,seed
-0x007AB368,crates/paragon/src/scripting/death.rs,inferred (#169).,"runtime-state: the animation rows a dying creature plays and when (AnimBase +0x13C, stored by CCObject::Play 0x0069B3D0), mcp__eluvian__game_events eluvian.animation.played row and time"
+0x007AB368,crates/paragon/src/scripting/death.rs,Dead's start after Die at 0x007AB368 is runtime state.,"runtime-state: the animation rows a dying creature plays and when (AnimBase +0x13C, stored by CCObject::Play 0x0069B3D0); eluvian game_events.animation_played row and time"
 0x0057E640,crates/paragon/src/scripting/install_data.rs,that the cache is filled when,seed
 0x00805F20,crates/paragon/src/ui/appearance.rs,not read: that a pair slider's value read back is its positive target's weight less its negative one's (the,seed
 0x00805F20,crates/paragon/src/ui/appearance.rs,the engine's test of,seed
