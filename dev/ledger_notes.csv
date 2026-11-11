@@ -5575,6 +5575,7 @@ gog,decision,note
 0x005d2100,replaced,"CRoom::SetFadeEnabled: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d2120,replaced,"EC::ModelPlacementArray::Data: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x005d2130,not-needed,"RoomLoadingTask::RoomLoadingTask: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d2150,left,"CRoom::StartDarknessFade: Paragon retargets the darkness fade every frame from the room's state, so its same-target guard stands for the exe's 'the seen state changed'; the exe's SetSeen calls it only on a change."
 0x005d2230,replaced,"IRoomLayout::QueueFreeLevelMemory: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d2480,replaced,"Core::GetVectorRange<?>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005d2800,replaced,CRoom::ApplyDarknessLevel: the room's darkness is applied to its materials by world/rooms.rs's render side
@@ -7169,6 +7170,7 @@ gog,decision,note
 0x00648bd0,left,World::CollectRayHits: whether PhysX 2.8's raycastAllShapes culls back faces is a SDK property the game's code does not show; Paragon's single-sided sound and cursor rays stay INFERRED (#169) until the SDK is read.
 0x00648fc0,replaced,"World::RaycastObjectIds: Ray test returning object ids: ground.rs's ray query and the cursor classifier (input/controls.rs, 0x00648B70) give the objects a ray meets."
 0x006490b0,left,"World::SweepCapsuleNearest: the start-overlap answer depends on PhysX 2.8's SweepCapsule initial-overlap output, not read; the shim's NaN test over all axes cannot differ for finite hits. Open: read the SDK behaviour first."
+0x006497a0,left,"World::Raycast: #1 (a creature's selection-volume hit and body hit kept as two records with their groups) needs the pick's reading of the record's groups (0x0070EAA0); OPEN with it. #2 (a hit with no kind keeps the buffer's old kind) is the exe's reuse of a buffer, taken as neither, INFERRED on #169."
 0x00649990,not-needed,ClientAIMaster::DiscardDelayedPayload: deletes a kind-1 delayed event's script state when the client queue drops it (ClientAIMaster::Update 0x0064A3FA); Rust drops the payload.
 0x00649a40,not-needed,"ClientAIMaster::~ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00649b30,not-needed,"ClientAIMaster::ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -7687,8 +7689,10 @@ gog,decision,note
 0x006969d0,replaced,"Gff4::Block::ReadQuaternion: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00696ab0,not-needed,`CCObject::ClearModelStateMasks`: six model state masks cleared: the host's.
 0x00696bd0,not-needed,`CCObject::OnAnimEventBlendStart`: sets a state-1/2 clip's weight to 1e-6 at rate 3 on the animation set: the host's.
+0x00696c50,left,"CCObject::OnAnimEventAnimationDone: the pending-deactivation branch (#1) and the death rows' hand-over (#2) are left: Paragon deactivates at the command's end (queue.rs deactivated_at_end) and the dying creature ends in the same dead loop, only the blend into it (a third of a second here, a fifth of the clip's length in the ExecuteEffect step) differs; the dead loop's own start is #169's inference."
 0x00696d20,not-needed,"`CCObject::OnAnimEventGameSpeed`: SetTimeScale from the event's string: the app's game speed (Time relative_speed), wiring listed."
 0x00696f00,not-needed,`CCObject::AddToScene`: puts the model in the scene instance (AnimBase vslot 2) and updates the room: the host's.
+0x00696f90,left,"CCObject::SetLocation: #1 (a destination that is no area) is left, Paragon's SetLocation places an object whose location names none on purpose (its comment, 0x006B6BC0), and an invalid area comes only from an invalid location; #2 (a forced remove and re-add in the same area) and #3 (the team vector and ApplyAllEffects(0) at each placement) have no Paragon state: the area lists and teams are derived from the object's area; #4 is structural (where the orientation is written)."
 0x006970c0,not-needed,AttackRecordList::AttackRecordList: makes a two-slot array of null record pointers; the attack record is a struct with two hands.
 0x00697150,not-needed,AttackRecordList::~AttackRecordList: frees the two lazily made records; Rust's Drop does.
 0x00697220,replaced,"AttackRecordList::Get: the record of hand 0 or 1, made on first ask (null past 1); Paragon's creature attack record holds both hands from the start (`Hand` array)."
@@ -7703,6 +7707,7 @@ gog,decision,note
 0x00698420,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00698460,not-needed,`CCObject::ListPopFront<uint>`: std::list pop: container plumbing.
 0x006984f0,not-needed,"CCObject::GetProjectileQueue: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Lazy getter."
+0x00698e50,left,"CCObject::SetSceneControlled: #1 (an inactive object is off the band pass's list) is ported in the pass's gather; #2 (the scene-controlled flag set as the model loads) is left: a creature without a model yet is at distance 1000 in both, and the frames between spawn and model load are the only difference."
 0x00699560,replaced,"ECBase::ECDynArray<unk_ptr>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00699f20,not-needed,SEffectsHolder::CallAttributeVfunction15 is a tail jump into the attribute table's slot; no data of its own
 0x00699f30,replaced,SEffectsHolder::PlayAnimation forwards to the object's play-animation slot; Paragon's animation commands in crates/paragon/src/creature/anim.rs
@@ -7852,6 +7857,7 @@ gog,decision,note
 0x006a2570,not-needed,CCCreature::Movement: getter of the mover
 0x006a2cc0,not-needed,CCCreature::GetParty: getter of the party object (World::party)
 0x006a2d10,replaced,CCCreature::TickApproachTimer: the approach timer's tick: the app's Approach counts by the clock (approach.rs)
+0x006a3150,left,"CCCreature::ApplyRootMotion: #1 and #2 (a sync partner walked to its aligned pose, and a reversed sync's step back) need the paired-animation host, which no creature has (deathblow.rs head, sync_align.rs has the rule and no caller): OPEN with it. #3 (a start, stop or turn clip's translation through the controller at the ground z) matches on level ground and differs only where such a clip's metre of travel meets a wall; it needs a played check on master first."
 0x006a3c50,not-needed,CCCreature::StartRootMotionLunge: starts the root-motion lunge record; the app's root motion
 0x006a3cb0,not-needed,CCCreature::IsRootMotionLunging: reads the root-motion lunge flag; the app's root motion
 0x006a43f0,not-needed,"Plumbing, constructor of an engine record; PhysX 5: PxActor::userData / PxController hit report; Rust owns it (HitInfo in daolib-sys collision.rs)"
@@ -7899,12 +7905,14 @@ gog,decision,note
 0x006a4d50,replaced,"Gff4::Block::ReadUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x006a4f00,replaced,"LoadFromCreatureTemplate reads a creature template's appearance fields and its Equip_ItemList into the appearance: DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) does the same from the template (Character.cpp Equip_ItemList), used for cut actors made from a CreatureResRef."
 0x006a5490,replaced,UpdateLightSubsetIndex reads the cell's light subset at the creature and stores it; figure_light.rs reads the grid cell under the figure when it lights it.
+0x006a59d0,left,"CCCreature::ResetTwitchCountdown: the countdown is drawn at the creature's next idle-twitch pass in Paragon, at the command's end in the exe; the draw is the same rand() % (base / 2) + base from the same table row, so only which draw of the stream a creature gets differs, which neither a player nor a script can read."
 0x006a5ad0,replaced,CCCreature::MakeBodyfallSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006a5b00,replaced,CCCreature::MakeAbilityCastSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006a5b70,not-needed,"CCCreature::OnAnimEventWeaponBlocked: plays the weapon-blocked effect (vfx 8) at a clip event; effects, the app's"
 0x006a5c10,not-needed,"CCCreature::OnAnimEventDecapitateVFX: plays the decapitation blood effect (vfx 0x402) when CanBleed; effects, the app's"
 0x006a5de0,replaced,CCCreature::SnapToGround: snaps a place to the ground by a walk-mesh ray; Data::ground_height and snap_location replace it
 0x006a68c0,replaced,CCCreature::SetGender: sets the appearance's gender and the talk table's gender for the controlled hero; the core passes the gender per string (Data::string_of_gender)
+0x006a7d90,left,"CCCreature::GetRacialType: the -1 for a creature with neither stats nor an appearance is a half-built creature's, Paragon answers its template's race or 0."
 0x006a9030,replaced,"CCCreature::EnsurePartyTactics: makes the creature's PartyTactics lazily (AddToPool 0x0063A020, LoadFromStruct 0x006BE980); CreatureData::tactics exists for every creature"
 0x006a91c0,replaced,"Pathfinding::Path::GetPointCount: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
 0x006a9460,not-needed,CCCreature::RemoveVisualEffects: removes the selection effect and the visual effects; the effects manager's
@@ -8011,6 +8019,7 @@ gog,decision,note
 0x006b3f80,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006b3fc0,not-needed,"ChunkPool<8>::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006b5740,left,"ScriptBackend::ForScript_PlaySoundSet: the force flag and the voice-playing return are ported (gamesound.rs). Left: the shuffle bag and roll still follow Paragon's audibility gates (the draws move only the shared LCG, nothing a player hears), a NaN probability exists in no table, and creature +0x969 is the sound set's FEV project user property Disable2DAProbabilities, which core's FEV reader does not expose (a DAOLib ask, INFERRED #169)."
+0x006b5b30,left,"CCCreature::ApplyAnimationTree: #2 (the recorded-names list at +0xCA0) is read only by RemoveTemporaryAnimationTrees and #3 (the look-at clip restart after an apply) only follows an apply; the sub-action's TreeChange (carry_out.rs) has no host consumer yet, so both wait for that port (OPEN with it)."
 0x006b5d00,not-needed,CCCreature::RemoveTemporaryAnimationTrees: removes the temporary animation trees; the animation host
 0x006b7330,not-needed,CCCreature::AppendModelObjects: collects the model objects; the renderer
 0x006b7530,replaced,"PhysX 5: PxControllerManager::createController + PxController::setPosition; ControllerScene::Move sets the position each move, native/physx_queries.cpp; create 0x006B1ED0 is ported"
@@ -8386,6 +8395,7 @@ gog,decision,note
 0x006dc530,not-needed,virtual clone of the mode object: Rust Clone
 0x006dc5a0,not-needed,constructor: the mode is a plain struct or Bevy state
 0x006dc680,left,ScriptBackend::ForScript_PlayMovie: the no-movies byte (+0x99) is filled from ClientOptions +0x6C4 in the constructor and no shipped option or ini key sets it; Paragon always plays.
+0x006e2fd0,left,"Input::SetPerformActionKeys: the two Perform actions' keys (the mouse buttons) are carried by controls.rs and the fixed bindings (tables.rs), so the clicks work as in the exe; the actions are not in Paragon's action list, which matters only to the key-remapping screen."
 0x006ea8f0,replaced,"Input::LoadKeyBindings: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x006ea970,not-needed,Input::SaveKeyBindings: Writes KeyBindings.ini after an options commit: Paragon never writes the game's own settings files (input/bindings.rs only reads it); the Controls tab does not remap yet.
 0x006eace0,replaced,"Gff4::Block::WriteUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -8702,7 +8712,11 @@ gog,decision,note
 0x007005b0,replaced,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetMemberCount: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x007005d0,replaced,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::vfunction20: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x007005f0,not-needed,"SmartData::Attribute<MapObject*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00700610,left,"WorldMap::HandleMessage_WorldMapClosedMessage: the event is queued at the current time and drained in the same update, where the exe delivers it inside the handler; the open and animating flags are the host's own state and are cleared with the screen."
+0x00700a90,left,WorldMap::RefreshPlayerPins: #1 (the module's CurrentArea against the hero's area) differs only while the module holds its own area during a transition; #2 is ported (exact tags).
 0x00700b10,not-needed,"WorldMap::RegisterHandler_WorldMapClosedMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00700b90,left,"WorldMap::HandleMessage_WorldMapPreTransitionMessage: the screen sends the message once at the click, after a travel has set state 1 or 2 (world_map_pre_transition), so the early return for state 0 and the started flag do not act, and the event is queued and drained in the same update; #3 (a failed area transition completing the random encounter) needs the host's transition failure, OPEN with it."
+0x00700ca0,left,WorldMap::BeginTravelFromAreaTransition: #2 is the same queued event drained in the same update; #1 is ported (exact area strings).
 0x00700e60,replaced,WorldMap::ResolveMapConnections: interface/worldmap.rs add_world_maps connects the routes as the maps load
 0x00700fe0,replaced,"WorldMap::WriteToSave: save/capture.rs writes the primary and secondary map, the pins and the routes"
 0x007011c0,not-needed,"WorldMap::RegisterHandler_WorldMapPreTransitionMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -11340,7 +11354,9 @@ gog,decision,note
 0x00798c60,replaced,Equipment constructor: 20 slots and 2 stored sets
 0x00798de0,replaced,CCTrigger::GetNearestPointOnOutline: audio/ambience.rs heard_from takes the sound's place from the region (its only caller is CCSoundObjectPannable::AIUpdate)
 0x00799010,replaced,CCTrigger::GetBoundingBox: audio/ambience.rs reverb_preset_at (its only caller is GetReverbPresetAtPoint)
+0x00799130,left,CCTrigger::ContainsPoint: the two crossing rules agree for a point whose x and y differ from every vertex coordinate and do not lie on an edge; they differ only for a position exactly on a vertex or edge of a trigger.
 0x007993c0,not-needed,"CCTrigger::ReadFields: reads LinkedTo, LinkedToFlags, KeyName, AutoRemoveKey, TrapOneShot, Cursor, HighlightHeight and CreatorId; none of those labels is in any of the 297 shipped area files (byte scan of their GFF3 label tables, Geometry as the control), whose triggers hold only Tag, TemplateResRef, position, Active, Geometry, Importance and VarTable, which DAOLib reads."
+0x00799850,left,"CCTrigger::RaiseEnterOrExitEvent: the OnEnter/OnExit slots' audio work (reverb and music volume triggers) is core's audio.rs (0x00799380, 0x00799A80, 0x0079B3D0, 0x0079AB70) and the host's ambience.rs and music.rs; the reverb handlers' push to the area's trigger list at area+300 is not kept (nothing reads it)."
 0x007998c0,not-needed,"CCTriggerTrap::ReadFields: the TrapDisarmable, TrapDetectable, TrapDisarm and TrapDetection labels are in none of the 297 shipped area files; no trap trigger is placed."
 0x00799970,not-needed,"CCTriggerAreaTransition::ReadFields: LoadScreenID is in none of the 297 shipped area files, so nothing in a shipped area sets a transition's load screen."
 0x007999b0,not-needed,"CCTriggerAudioReverb::ReadFields: Reading of the .are's or template's fields; DAOLib's reader gives them (defaults to compare, see the report)."
@@ -11935,12 +11951,15 @@ gog,decision,note
 0x007cee60,replaced,container helper: Vec and slices replace it
 0x007cf2e0,left,CutscenePlayer::SeekToNextSkipMarker: left: the marker compare's 1e-4 differs only for a skip marker within 0.1 ms after the clock.
 0x007cf410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007cf450,left,"EC::Cutscene::Actor::SetModelPlace: the light-subset handoff is the exe's way of lighting a figure from the cell under it, which figure_light.rs does from the figure's transform each frame; the +0.9 offset stored at +0x420 has no reader in Paragon's cut place (OPEN with the head-tracking fallback, 0x007d07a0)."
 0x007cf730,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cf800,replaced,PhysX 5: none (the legacy PxCloth was removed in 5.0; PxDeformableSurface is GPU-only); render/cloth.rs simulates the cloth itself (#363)
 0x007cfe70,replaced,"an event key's string (field 3): daolib-sys ClipEvent.text, put into the Bevy clip by creature/node_events.rs add_events and anim.rs"
 0x007d0640,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007d06c0,replaced,tells the entity its room from the area's RoomAt and keeps the room id: the host's room tracking
 0x007d0750,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007d07a0,left,"EC::Cutscene::Actor::GetModelPlacement: the fallback for a head-tracking actor with no eye hook takes the creature's own transform in Paragon and the cut actor's position and orientation in the exe, which is the mapped creature's model pose where one is mapped; the reset-first release has no counterpart (OPEN)."
+0x007d0850,left,"EC::Cutscene::Actor::RealignOrientation: the realign state machine and the cos-limit test act only on a cut whose head-tracking sets the realign flags (+0x15E, +0x15F, +0x160); no shipped cut has been checked for them, OPEN until one is."
 0x007d0b20,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007d18a0,replaced,Stage::GetPlaceCount: DAOLib's core reads the stage file's places and cameras (daolib_shim); staging.rs and the cutscene player look them up by tag.
 0x007d1900,replaced,Stage::GetPlaceAt: DAOLib's core reads the stage file's places and cameras (daolib_shim); staging.rs and the cutscene player look them up by tag.
@@ -13856,6 +13875,7 @@ gog,decision,note
 0x00882280,replaced,"InputNames::InputNames: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008822f0,replaced,"InputNames::~InputNames: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00882350,replaced,"InputNames::Get: The input-name registry (name to input word and back, by std::map): the static tables in input/tables.rs and input/word.rs."
+0x008823c0,left,InputWord::Parse: whitespace-only pieces and the trim set differ only for a malformed KeyBindings.ini line.
 0x0088eca0,replaced,InputModes::FindName: The input-mode groups' map lookup by name (GroupAt creates the group): input/modes.rs keys its groups by an enum.
 0x0088f5a0,replaced,"InputModeGroup::TextSet::Insert: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0088f930,replaced,"InputModeGroup::TextSet::TextSet_copy: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
@@ -13888,6 +13908,8 @@ gog,decision,note
 0x00892670,replaced,"Input::AxisPair: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00892790,replaced,"Eclipse::GroupedInputMappings::StaticClassInfo: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x008927f0,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::GetName: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
+0x00892850,left,"Input::BindWithModifierVariants: the order of the eight modifier variants in a numbered input's list is read only by IsDown, which is any of them down; the set is the same."
+0x00892dc0,left,"Input::BindPairWithModifierVariants: the order of the variants is unread (IsDown is any of them), and the shipped chords pair keys of one device with the same modifiers; #2 to #4 only differ for a chord of mixed devices or modifiers."
 0x00893810,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::GetKeyWord: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00893840,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::IsKeyValid: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00893a40,replaced,"Eclipse::GroupedInputMappings::GroupedInputs::SetKey: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
@@ -14961,7 +14983,9 @@ gog,decision,note
 0x00a60010,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a60150,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a60220,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
+0x00a603c0,left,"AnimBase::ReleaseClipAttachments: #1 (the length test) cannot differ, a ClipSet node is a loaded clip with a length; #2 is covered: a clip stopped through the set's release path (clipset.rs) is pushed to released as well as one a play replaces."
 0x00a604a0,replaced,SetTintMaskColors: the creature's tint colours in creature/character.rs
+0x00a60810,left,AnimBase::MoveTreeToPosition: the callers pass only 0 and 0x7FFFFFFF and a name with its .anb as it is stored; a negative or large position and a name differing in case do not occur.
 0x00a60980,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a60b30,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
 0x00a60b50,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
@@ -15008,6 +15032,7 @@ gog,decision,note
 0x00a64840,replaced,EffectList::RemoveEffect: Removes an effect from the list and recomputes the top animation effect: Functions::remove_effect (effects/apply.rs) takes it out of the holder's Vec and top_animation_effect is computed on demand.
 0x00a64880,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (EffectList::EffectList)
 0x00a648a0,not-needed,C++ destructor: Rust drops the value. (EffectList::~EffectList)
+0x00a64900,left,"EffectList::AddEffect: Paragon rescans the list for the top animation effect each time where the exe keeps a stored pointer set at add (an effect added invalid never becomes the top); the stored top needs a field on the object and differs only for an effect added already invalid (a refused sync effect), and Paragon has no sync-effect path."
 0x00a64a80,replaced,"EffectList::CollectEffectsMatchingPattern: Collects the effects that match every matcher of a pattern: Rust iterator filters over the holder's effects (effect_icons, remove_effects_where)."
 0x00a64ce0,not-needed,EffectsHolder::AddEffectListField (second copy): the save template is DAOLib's
 0x00a64d10,replaced,EffectsHolder::CollectMatchingEffects: the GetEffects script commands' filters in crates/core/src/effects/functions.rs
@@ -15273,28 +15298,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00696c50,left,"CCObject::OnAnimEventAnimationDone: the pending-deactivation branch (#1) and the death rows' hand-over (#2) are left: Paragon deactivates at the command's end (queue.rs deactivated_at_end) and the dying creature ends in the same dead loop, only the blend into it (a third of a second here, a fifth of the clip's length in the ExecuteEffect step) differs; the dead loop's own start is #169's inference."
-0x00696f90,left,"CCObject::SetLocation: #1 (a destination that is no area) is left, Paragon's SetLocation places an object whose location names none on purpose (its comment, 0x006B6BC0), and an invalid area comes only from an invalid location; #2 (a forced remove and re-add in the same area) and #3 (the team vector and ApplyAllEffects(0) at each placement) have no Paragon state: the area lists and teams are derived from the object's area; #4 is structural (where the orientation is written)."
-0x00698e50,left,"CCObject::SetSceneControlled: #1 (an inactive object is off the band pass's list) is ported in the pass's gather; #2 (the scene-controlled flag set as the model loads) is left: a creature without a model yet is at distance 1000 in both, and the frames between spawn and model load are the only difference."
-0x006a59d0,left,"CCCreature::ResetTwitchCountdown: the countdown is drawn at the creature's next idle-twitch pass in Paragon, at the command's end in the exe; the draw is the same rand() % (base / 2) + base from the same table row, so only which draw of the stream a creature gets differs, which neither a player nor a script can read."
-0x006a7d90,left,"CCCreature::GetRacialType: the -1 for a creature with neither stats nor an appearance is a half-built creature's, Paragon answers its template's race or 0."
-0x006b5b30,left,"CCCreature::ApplyAnimationTree: #2 (the recorded-names list at +0xCA0) is read only by RemoveTemporaryAnimationTrees and #3 (the look-at clip restart after an apply) only follows an apply; the sub-action's TreeChange (carry_out.rs) has no host consumer yet, so both wait for that port (OPEN with it)."
-0x00a64900,left,"EffectList::AddEffect: Paragon rescans the list for the top animation effect each time where the exe keeps a stored pointer set at add (an effect added invalid never becomes the top); the stored top needs a field on the object and differs only for an effect added already invalid (a refused sync effect), and Paragon has no sync-effect path."
-0x006a3150,left,"CCCreature::ApplyRootMotion: #1 and #2 (a sync partner walked to its aligned pose, and a reversed sync's step back) need the paired-animation host, which no creature has (deathblow.rs head, sync_align.rs has the rule and no caller): OPEN with it. #3 (a start, stop or turn clip's translation through the controller at the ground z) matches on level ground and differs only where such a clip's metre of travel meets a wall; it needs a played check on master first."
-0x007cf450,left,"EC::Cutscene::Actor::SetModelPlace: the light-subset handoff is the exe's way of lighting a figure from the cell under it, which figure_light.rs does from the figure's transform each frame; the +0.9 offset stored at +0x420 has no reader in Paragon's cut place (OPEN with the head-tracking fallback, 0x007d07a0)."
-0x007d07a0,left,"EC::Cutscene::Actor::GetModelPlacement: the fallback for a head-tracking actor with no eye hook takes the creature's own transform in Paragon and the cut actor's position and orientation in the exe, which is the mapped creature's model pose where one is mapped; the reset-first release has no counterpart (OPEN)."
-0x007d0850,left,"EC::Cutscene::Actor::RealignOrientation: the realign state machine and the cos-limit test act only on a cut whose head-tracking sets the realign flags (+0x15E, +0x15F, +0x160); no shipped cut has been checked for them, OPEN until one is."
-0x006e2fd0,left,"Input::SetPerformActionKeys: the two Perform actions' keys (the mouse buttons) are carried by controls.rs and the fixed bindings (tables.rs), so the clicks work as in the exe; the actions are not in Paragon's action list, which matters only to the key-remapping screen."
-0x005d2150,left,"CRoom::StartDarknessFade: Paragon retargets the darkness fade every frame from the room's state, so its same-target guard stands for the exe's 'the seen state changed'; the exe's SetSeen calls it only on a change."
-0x00799130,left,CCTrigger::ContainsPoint: the two crossing rules agree for a point whose x and y differ from every vertex coordinate and do not lie on an edge; they differ only for a position exactly on a vertex or edge of a trigger.
-0x00799850,left,"CCTrigger::RaiseEnterOrExitEvent: the OnEnter/OnExit slots' audio work (reverb and music volume triggers) is core's audio.rs (0x00799380, 0x00799A80, 0x0079B3D0, 0x0079AB70) and the host's ambience.rs and music.rs; the reverb handlers' push to the area's trigger list at area+300 is not kept (nothing reads it)."
-0x00a603c0,left,"AnimBase::ReleaseClipAttachments: #1 (the length test) cannot differ, a ClipSet node is a loaded clip with a length; #2 is covered: a clip stopped through the set's release path (clipset.rs) is pushed to released as well as one a play replaces."
-0x00a60810,left,AnimBase::MoveTreeToPosition: the callers pass only 0 and 0x7FFFFFFF and a name with its .anb as it is stored; a negative or large position and a name differing in case do not occur.
-0x00892850,left,"Input::BindWithModifierVariants: the order of the eight modifier variants in a numbered input's list is read only by IsDown, which is any of them down; the set is the same."
-0x00892dc0,left,"Input::BindPairWithModifierVariants: the order of the variants is unread (IsDown is any of them), and the shipped chords pair keys of one device with the same modifiers; #2 to #4 only differ for a chord of mixed devices or modifiers."
-0x008823c0,left,InputWord::Parse: whitespace-only pieces and the trim set differ only for a malformed KeyBindings.ini line.
-0x00700610,left,"WorldMap::HandleMessage_WorldMapClosedMessage: the event is queued at the current time and drained in the same update, where the exe delivers it inside the handler; the open and animating flags are the host's own state and are cleared with the screen."
-0x00700b90,left,"WorldMap::HandleMessage_WorldMapPreTransitionMessage: the screen sends the message once at the click, after a travel has set state 1 or 2 (world_map_pre_transition), so the early return for state 0 and the started flag do not act, and the event is queued and drained in the same update; #3 (a failed area transition completing the random encounter) needs the host's transition failure, OPEN with it."
-0x00700ca0,left,WorldMap::BeginTravelFromAreaTransition: #2 is the same queued event drained in the same update; #1 is ported (exact area strings).
-0x00700a90,left,WorldMap::RefreshPlayerPins: #1 (the module's CurrentArea against the hero's area) differs only while the module holds its own area during a transition; #2 is ported (exact tags).
-0x006497a0,left,"World::Raycast: #1 (a creature's selection-volume hit and body hit kept as two records with their groups) needs the pick's reading of the record's groups (0x0070EAA0); OPEN with it. #2 (a hit with no kind keeps the buffer's old kind) is the exe's reuse of a buffer, taken as neither, INFERRED on #169."
