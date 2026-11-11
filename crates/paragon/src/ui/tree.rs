@@ -325,6 +325,9 @@ pub struct Tree {
     pub popup_gui: bool,
     /// The HUD's scenes, as the last mode change or the Escape menu's show left them.
     pub hud: Hud,
+    /// A tutorial's training mode is under way (the tutorial control's +0x88, `SetTrainingMode` 0x00692E90): the mode change's
+    /// HUD in explore and combat hides the alerts (scene 0x2C).
+    pub training: bool,
     /// The creature whose tactics the interface has written since the world was last read (gui_tactics.rs).
     pub tactics_written: Option<u32>,
     /// The party's pool (the hero first, then every follower with a state) and their names.

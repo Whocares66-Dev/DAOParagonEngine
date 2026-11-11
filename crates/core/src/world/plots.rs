@@ -342,6 +342,7 @@ impl Functions<'_> {
                     resref: resref.clone(),
                     name: name.clone(),
                     completed: false,
+                    mode: self.world.interface.game_mode,
                 });
             }
         }
@@ -355,6 +356,7 @@ impl Functions<'_> {
                 resref: resref.clone(),
                 name,
                 completed: top,
+                mode: self.world.interface.game_mode,
             });
         }
         self.complete_plot(&resref, true);
@@ -827,6 +829,7 @@ mod tests {
                 resref: resref.into(),
                 name: "Quest name".into(),
                 completed,
+                mode: Default::default(),
             }
         }
 
@@ -853,6 +856,17 @@ mod tests {
             set(&mut w, "bare", 0);
             assert_eq!(w.interface.quest_banners.len(), 2);
             assert_eq!(w.interface.quest_banners[1].priority, 1);
+        }
+
+        /// AddJournalAlert's loading-mode test (0x00629CAE) is made inside SetPlotFlag, so the notice keeps the mode it was raised in.
+        #[test]
+        fn a_notice_keeps_the_mode_it_was_raised_in() {
+            let mut w = World::default();
+            w.interface.game_mode = crate::interface::GameMode::Loading;
+            set(&mut w, "top2", 0);
+            w.interface.game_mode = crate::interface::GameMode::Explore;
+            assert_eq!(w.interface.quest_notices.len(), 1);
+            assert_eq!(w.interface.quest_notices[0].mode, crate::interface::GameMode::Loading);
         }
 
         /// Priority 2 or more has no banner: "updated" at once.

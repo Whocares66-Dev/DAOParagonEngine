@@ -146,9 +146,9 @@ pub fn sliders(
     add(7, 374718, 3, 0.0, top("eyes_colors"), true);
     add(0x10, 374719, 3, -1.0, 1.0, false);
     add(0x11, 374720, 3, -1.0, 1.0, false);
-    // Nose: the shapes' count (0x007FE610) is not read; 0 to 6 in the game for a human and a dwarf male (inferred for the
-    // rest).
-    add(0x1E, 374722, 4, 0.0, 6.0, true);
+    // Nose: 0 to the race and gender's shapes' count (`GetNoseShapeCount` 0x007FE610: 6, 4, 6, 6, 5, 6), which
+    // is how many shapes `NOSE_SHAPES` lists.
+    add(0x1E, 374722, 4, 0.0, NOSE_SHAPES[usize::from(rg.min(5))].len() as f32, true);
     for (id, label) in [
         (0x1B, 374723),
         (0x19, 374724),
@@ -499,12 +499,13 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
             slider_target(&mut p, name, w.max(0.0));
         }
     }
-    let shape = stored(0xA).unwrap_or(0.0).round() as usize;
+    // The shape indices are the stored floats truncated toward zero (FISTP under a truncating control word, 0x00808CE3, 0x0080974C).
+    let shape = stored(0xA).unwrap_or(0.0).trunc() as usize;
     if let Some((face, lashes, w)) = shape.checked_sub(1).and_then(|i| shapes.get(i)) {
         slider_target(&mut p, face, *w);
         slider_target(&mut p, lashes, *w);
     }
-    let nose = stored(0x1E).unwrap_or(0.0).round() as usize;
+    let nose = stored(0x1E).unwrap_or(0.0).trunc() as usize;
     if let Some((face, w)) = nose.checked_sub(1).and_then(|i| noses.get(i)) {
         slider_target(&mut p, face, *w);
     }

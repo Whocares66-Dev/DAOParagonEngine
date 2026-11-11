@@ -234,6 +234,15 @@ fn row_of(
             .filter(|n| *n < 60000.0)
             .unwrap_or(fallback)
     };
+    // The renderer's own row (`ReadPortraitRow` 0x007F3740): a tag match or else row 1, never the appearance's; the
+    // tint and the expression come from it, and the hero keeps tint 1 and expression 0.0 with no read (0x007F379B).
+    let own_row = by_tag.or(first);
+    let renderer = |column: &str, fallback: f32| {
+        own_row
+            .and_then(|r| number(r, column))
+            .filter(|n| *n < 60000.0)
+            .unwrap_or(fallback)
+    };
     let d = Pose::DEFAULT;
     let from_default = |column: &str, fallback: f32| {
         first
@@ -272,12 +281,16 @@ fn row_of(
                 pick("LightYAdjust", d.light.y),
                 pick("LightZAdjust", d.light.z),
             ),
-            expression: pick("Expression", d.expression),
-            // The record's PortraitTint (+0x6C), set by 0x007F3740 from the row's, but 1 for the hero, whose row is not read.
+            expression: if hero {
+                d.expression
+            } else {
+                renderer("Expression", d.expression)
+            },
+            // The record's PortraitTint (+0x6C), set by 0x007F3740 from the renderer's row, but 1 for the hero, whose row is not read.
             tint: if hero {
                 d.tint
             } else {
-                pick("PortraitTint", d.tint as f32) as i32
+                renderer("PortraitTint", d.tint as f32) as i32
             },
         },
         overridden,

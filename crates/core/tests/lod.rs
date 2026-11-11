@@ -190,3 +190,21 @@ fn lod_manager_update_without_an_origin_rebuilds_nothing() {
     assert_eq!(band(&w, c), None);
     assert!(!m.update(&mut w, 0.0, cx(true), |_| unreachable!(), 0, &mut clock));
 }
+
+/// LodManager::BandDistance 0x006170F0 ends a creature's distance: a dead one that is not an active party member is x1.2
+/// (0x0061721C, IsActivePartyMember), a living one and a dead party member as they are; a door's is halved (0x00617240).
+#[test]
+fn lod_manager_band_distance_scales_the_dead_who_are_not_in_the_party_and_doors() {
+    use paragon_core::performing::adjusted_distance;
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let other = creature(&mut w, area, 1, [0.0; 3]);
+    let door = w.add(paragon_core::ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+    assert_eq!(adjusted_distance(&w, other, 10.0, false), 10.0);
+    common::set_health(&mut w, other, 0.0);
+    common::set_health(&mut w, hero, 0.0);
+    assert_eq!(adjusted_distance(&w, other, 10.0, false), 12.0);
+    assert_eq!(adjusted_distance(&w, hero, 10.0, false), 10.0, "a dead party member keeps its distance");
+    assert_eq!(adjusted_distance(&w, door, 10.0, true), 5.0);
+    assert_eq!(adjusted_distance(&w, door, 10.0, false), 10.0);
+}

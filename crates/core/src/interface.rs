@@ -67,12 +67,14 @@ pub struct ConversationRequest {
 
 /// The party's "quest updated / quest completed" alert (`Party.Alerts` type 1) a plot flag's setting raised:
 /// `PartyAlerts::AddJournalAlert` (0x00629CA0, called at 0x007600A0 and 0x007600F0 of `SetPlotFlag`). The host's interface
-/// drops it in the loading mode (0x00629CAE) and keeps one alert of the type, rewriting it.
+/// drops it in the loading mode (0x00629CAE, the mode read inside `SetPlotFlag`, so `mode` is the one when the flag was set)
+/// and keeps one alert of the type, rewriting it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuestNotice {
     pub resref: String,
     pub name: String,
     pub completed: bool,
+    pub mode: GameMode,
 }
 
 /// The "new quest" banner (`Party.UberAlerts` type 1): `PartyAlerts::AddUberQuestAlert` (0x00628FE0, called at 0x0075FF59).

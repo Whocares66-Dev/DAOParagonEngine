@@ -40,8 +40,8 @@ impl Lean {
             return self.value;
         };
         let angle = prev.dot(heading).clamp(-1.0, 1.0).acos();
-        // No turn this frame (the angle in thousandths rounds to 0): the decay.
-        if (angle * 1000.0).round() == 0.0 {
+        // No turn this frame (the angle in thousandths floors to 0, 0x00A6DFCC): the decay.
+        if (angle * 1000.0).floor() == 0.0 {
             return self.decay(dt);
         }
         let mut target = (angle / (FULL_TURN * dt.max(1e-6))).clamp(0.0, 1.0);

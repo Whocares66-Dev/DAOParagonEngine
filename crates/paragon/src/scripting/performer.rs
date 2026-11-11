@@ -343,8 +343,8 @@ pub(crate) fn overlay_stance(
 }
 
 /// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only where the
-/// weapons are not as asked, the creature has the clip and the opposite row is not under way (the draw only while the sheathe
-/// is at weight 0 and the other way about, lib-agent-2, layer2). Whether the clip was played.
+/// weapons are not as asked, the creature has the clip and its own layer has no weight yet (0x00696B99; the other row's clip
+/// does not matter). Whether the clip was played.
 fn play_overlay(
     world: &paragon_core::World,
     performer: &mut Performer,
@@ -357,8 +357,7 @@ fn play_overlay(
         return false;
     };
     let row = paragon_core::performing::overlay_row(drawn);
-    let blocked =
-        paragon_core::performing::overlay_blocked(performer.upper.is_some(), performer.drawing.map(|d| d.1), drawn);
+    let blocked = paragon_core::performing::overlay_blocked(performer.drawing.map(|d| (d.1, now - d.0)), drawn);
     if was != drawn
         && !blocked
         && let Some((node, seconds)) = performer.clips.get(&row).copied()
@@ -1679,8 +1678,9 @@ pub(super) fn lod_bands(
             };
             let creature = o.kind == paragon_core::ObjectType::Creature;
             // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an
-            // inactive object (`CCObject::SetActive` takes it out).
-            if !creature && !shown.contains_key(&id) {
+            // inactive object: `SetSceneControlled` (0x00698E50, 0x00698E6E) takes it off the list, so the pass gives it no
+            // band and no AI level change while it is inactive.
+            if (!creature && !shown.contains_key(&id)) || !o.active {
                 continue;
             }
             let distance = match shown.get(&id) {
@@ -1700,9 +1700,16 @@ pub(super) fn lod_bands(
                 && *doors
                     .entry(o.appearance)
                     .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
+            // The creature and door factors come only after a model position is found: the 1000.0 of another area or no model
+            // is returned as it is (0x0061711A, 0x0061712D, 0x0061713A, 0x0061714D jump to 0x00617257).
+            let measured = shown.contains_key(&id) && Some(o.area) == area;
             list.push(Candidate {
                 id,
-                distance: paragon_core::performing::adjusted_distance(w, id, distance, door),
+                distance: if measured {
+                    paragon_core::performing::adjusted_distance(w, id, distance, door)
+                } else {
+                    distance
+                },
                 class: if party.contains(&id) { 0 } else { 2 },
             });
         }

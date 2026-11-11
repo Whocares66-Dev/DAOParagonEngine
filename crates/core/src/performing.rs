@@ -302,11 +302,12 @@ pub fn overlay_row(drawn: bool) -> i32 {
     if drawn { 108 } else { 109 }
 }
 
-/// The draw (108) only while the sheathe (109) is at weight 0 and the other way about (lib-agent-2, layer2; rows 100 and 101 are
-/// not played here): whether an upper-body overlay is playing and the clip under way is the opposite of the one asked.
-pub fn overlay_blocked(upper_playing: bool, drawing_row: Option<i32>, drawn: bool) -> bool {
-    let opposite = overlay_row(!drawn);
-    upper_playing && drawing_row == Some(opposite)
+/// `CCObject::PlayOverlayAnimation` (0x00696B50) not forced declines a clip whose own layer has weight (0x00696B99: `GetWeightById(row)
+/// != 0.0`), whatever the other row does: `drawing` is the draw or sheathe clip under way (its row and the seconds it has run). The
+/// layer starts at weight 0 and rises, so a clip that has run any time has weight.
+pub fn overlay_blocked(drawing: Option<(i32, f32)>, drawn: bool) -> bool {
+    let row = overlay_row(drawn);
+    drawing.is_some_and(|(r, seen)| r == row && seen > 0.0)
 }
 
 /// The weapon events a draw or sheathing clip has passed: those at or before `seen` seconds into it, after the `fired` already
@@ -613,8 +614,8 @@ pub fn band_distance(eye: [f32; 3], model: [f32; 3], size: Option<f32>) -> f32 {
 }
 
 /// An object's `BandDistance` as `LodManager::BandDistance` 0x006170F0 ends it, from the 3-D distance and size factor
-/// ([`band_distance`]): a door's is halved (0x00617240), a dead creature that is not the party's x1.2 (not in the pool, not
-/// the hero).
+/// ([`band_distance`]): a door's is halved (0x00617240), a dead creature that is not an active party member x1.2
+/// (`IsActivePartyMember` 0x0061721C: a follower left in the pool but not in the party gets it).
 pub fn adjusted_distance(world: &World, id: u32, distance: f32, door: bool) -> f32 {
     let creature = world
         .get(id)
@@ -622,7 +623,7 @@ pub fn adjusted_distance(world: &World, id: u32, distance: f32, door: bool) -> f
     if !creature {
         return if door { distance * 0.5 } else { distance };
     }
-    if world.creature_dead(id) && !crate::party::pool(world).contains(&id) && id != world.hero() {
+    if world.creature_dead(id) && !crate::party::members(world).contains(&id) {
         distance * 1.2
     } else {
         distance

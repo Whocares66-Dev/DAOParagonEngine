@@ -645,11 +645,12 @@ pub(crate) fn is_ribbon(emitter: &Emitter) -> bool {
 
 /// A particle's place in its life, for its age map.
 pub(crate) fn life_share(p: &Particle) -> f32 {
-    // `GetPercentLifeElapsed` (0x0053F380): 1 for an age below 0, 0 for one that never ages out.
-    if p.age < 0.0 {
-        1.0
-    } else if p.inv_life < 0.0 {
+    // `GetPercentLifeElapsed` (0x0053F380): 0 for an inverse life of exactly -1 (never ages out, tested first, 0x0053F391), then
+    // 1 for an age below 0; else the age's share, whatever the inverse life's sign.
+    if p.inv_life == -1.0 {
         0.0
+    } else if p.age < 0.0 {
+        1.0
     } else {
         (p.age * p.inv_life).min(1.0)
     }

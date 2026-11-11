@@ -485,6 +485,15 @@ fn use_ability_start_0x00743f50_a_gone_target_is_a_ground_use() {
     assert!(!target_valid(&w, c, use_target(&w, t), 0x4));
 }
 
+/// `GetObjectById` (0x005D5BE0) answers null for an area, the module and the party (0x005D5C11), so a use-ability command whose
+/// target id is one of them is a ground use (0x007441B0).
+#[test]
+fn get_object_by_id_0x005d5be0_gives_no_object_for_an_area_or_the_module() {
+    let (w, area) = world();
+    assert_eq!(use_target(&w, area), OBJECT_INVALID);
+    assert_eq!(use_target(&w, w.module()), OBJECT_INVALID);
+}
+
 /// The conjure's first run (0x007A66A0): −8 for a disabling effect before anything (0x007A66DA); with no ConjureAnim done
 /// and nothing started (0x007A6709); else its held effect started (0x007A671B) and the walk dropped (0x007A6728). Every
 /// later run asks the effects again (0x007A66DA; the flag 0x007A66F5 and the ms 0x007A673B are the host's clip).

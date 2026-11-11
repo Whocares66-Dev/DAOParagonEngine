@@ -226,10 +226,10 @@ pub fn turn_kind(ground: bool) -> u32 {
 }
 
 /// The target a use-ability command is carried out on (`Commands::UseAbilityStart` 0x00743F50 at 0x007441AC..0x007441D4): its
-/// object 0 while an object of that id exists (`GetObjectById` 0x005D5BE0, 0x007441B0); else, gone or never given,
+/// object 0 while an object of that id exists (`GetObjectById` 0x005D5BE0, 0x007441B0: not an area, the module or the party); else, gone or never given,
 /// `OBJECT_INVALID`, a use on the ground at the command's vector 0, which the target test then judges by the ground bit.
 pub fn use_target(world: &World, target: u32) -> u32 {
-    if world.get(target).is_some() {
+    if world.object(target).is_some() {
         target
     } else {
         OBJECT_INVALID

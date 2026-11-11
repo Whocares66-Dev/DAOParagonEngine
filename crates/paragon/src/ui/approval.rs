@@ -136,8 +136,7 @@ pub fn refresh(
     if let Some(a) = tree.alerts.list.iter_mut().find(|a| a.kind == ALERT_LEVEL_UP) {
         a.name = name(a.object);
     }
-    // AddJournalAlert's mode test (0x00629CAE) is made here, when the host takes the notice, not when SetPlotFlag raised it
-    // (inferred, #169: the same frame's mode; a load's change of mode between the two is not seen).
+    // AddJournalAlert's mode test (0x00629CAE) is made with the mode SetPlotFlag raised the notice in, not the one now.
     for n in quest_notices {
         info!(
             "gui: quest {} {} ({})",
@@ -145,7 +144,7 @@ pub fn refresh(
             n.resref,
             n.name
         );
-        tree.alerts.journal_alert(mode, &n.resref, &n.name, n.completed, false);
+        tree.alerts.journal_alert(n.mode, &n.resref, &n.name, n.completed, false);
     }
     for b in quest_banners {
         info!("gui: new quest {} ({}, priority {})", b.resref, b.name, b.priority);

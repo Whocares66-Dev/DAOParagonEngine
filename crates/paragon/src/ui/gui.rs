@@ -675,7 +675,14 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // The alerts (an approval's change among them) are not shown in a conversation: Eluvian's `gui` in dialogue mode lists
         // Tooltips, PopupLayer and Conversation alone, and an approval noticed there is shown, merged with the later ones, once
         // the HUD is back (Shale's line 191, +4, then a reply's -5: one "-1" in explore).
-        "notifications" => tree.front_end == 2 && tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
+        // In explore and combat a training mode under way hides them (the mode change's HUD: the tutorial
+        // control's +0x88 != 0, then `HideScene(0x2C)`).
+        "notifications" => {
+            tree.front_end == 2
+                && tree.game_mode != GameMode::Dead
+                && tree.hud == Hud::Up
+                && !(tree.training && matches!(tree.game_mode, GameMode::Explore | GameMode::Combat))
+        }
         "quickbar" | "portraits" | "minimap" | "navbar" => tree.front_end == 2 && tree.hud != Hud::Down,
         "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
         // Not in dialogue mode either (the same list), nor in a cutscene: the mode switch (OnGameModeChanged 0x0060BC60) sends
@@ -755,8 +762,7 @@ fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)
 /// layer and the alerts hidden; the GUI mode with neither hides it (`HideHud` 0x00606D50), any other mode closes it
 /// (`CloseHud` 0x00606CF0).
 ///
-/// INFERRED (#169): the alerts' hide in explore and combat under the tutorial control's +0x88 (0x0060BDB7) is not ported, the
-/// field not being read.
+/// The alerts' hide in explore and combat under the tutorial control's +0x88, a training mode, is `Tree::training`.
 fn hud_on_mode(mode: GameMode, panel: bool, popup: bool, loading_kind: i32) -> Hud {
     match mode {
         GameMode::Explore | GameMode::Combat => Hud::Up,
@@ -767,19 +773,22 @@ fn hud_on_mode(mode: GameMode, panel: bool, popup: bool, loading_kind: i32) -> H
     }
 }
 
-/// The mode switch's HUD (`hud_on_mode`), asked only when the mode changes: moving between screens in the GUI mode leaves it,
+/// The mode switch's HUD (`hud_on_mode`), asked when the mode changes, and when the training mode does (`SetTrainingMode`
+/// 0x00692E90 calls `OnGameModeChanged` after every change, 0x0069316A): moving between screens in the GUI mode leaves it,
 /// so a cycle from the inventory to the options keeps it, where the options alone hide it. The Escape menu's show hides it
 /// whatever the mode's change left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change.
 fn hud_on_mode_change(
     tree: Res<SharedTree>,
     world: Res<ScriptWorld>,
-    mut last_mode: Local<Option<GameMode>>,
+    mut last_mode: Local<Option<(GameMode, i32)>>,
     mut menu_was_up: Local<bool>,
 ) {
     let mode = world.0.interface.game_mode;
+    let training = world.0.interface.training_mode;
     let mut t = tree.0.lock().unwrap();
-    if *last_mode != Some(mode) {
-        *last_mode = Some(mode);
+    t.training = training != 0;
+    if *last_mode != Some((mode, training)) {
+        *last_mode = Some((mode, training));
         t.hud = hud_on_mode(
             mode,
             t.full_screen_panel(),

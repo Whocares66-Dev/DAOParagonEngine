@@ -762,11 +762,13 @@ impl FrameEffects {
                         book.set("FadeDirection", 0.0);
                     }
                 }
-                1 => {
+                // Mode 1 again while it is the state does nothing but store it (0x0064C48E).
+                1 if state != 1 => {
                     let now = book.time;
                     book.set("FadeOutStart", now);
                     book.set("FadeDirection", 1.0);
                 }
+                1 => {}
                 _ => book.enabled = false,
             }
         }
