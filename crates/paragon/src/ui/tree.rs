@@ -744,7 +744,7 @@ impl Tree {
                     // A `MapObject*` attribute (WorldMap+0x78, 0x00702175). Unset it reads 0, which disables the movie's
                     // toggle button (`ToggleMapButton_mc_init`); set it is a node with no number of its own (as Eluvian
                     // reads it in Denerim), null to the movie. `inferred`: the pointer attribute's text (slot 11 of vftable 0x00B15494,
-                    // set at 0x007004F6: the pointer as an integer, "0" unset) is not what the movie was seen to read once set.
+                    // the pointer as an integer, "0" unset) is not what the movie was seen to read once set.
                     ["SecondaryMap"] => w.other.is_none().then(|| "0".into()),
                     ["SecondaryMap", "Type"] => w.other.map(|k| k.to_string()),
                     ["PrimaryMap", tail @ ..] => match tail {
