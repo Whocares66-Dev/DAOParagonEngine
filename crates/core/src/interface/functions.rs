@@ -474,7 +474,7 @@ impl Functions<'_> {
             let z = m.pop_float()?;
             // 0x006667CC: `TEST AH,0x41` is also true for an unordered compare, so a NaN takes the <= 0 path and stores -1.
             let z = if z.is_nan() { 0.0 } else { z.clamp(0.0, 1.0) };
-            self.world.interface.camera_zoom = Some(z + z - 1.0) // 0x006667E1: value + value - 1.0;
+            self.world.interface.camera_zoom = Some(z + z - 1.0); // 0x006667E1: value + value - 1.0
             return Ok(());
         }
         if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
