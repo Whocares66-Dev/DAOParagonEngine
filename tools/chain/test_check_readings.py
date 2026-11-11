@@ -104,6 +104,11 @@ class CheckReadings(unittest.TestCase):
         write(self.lib, PORTED + "fn user() {\n    add_item(); // 0x00600020\n}\n")
         self.assertEqual(self.run_check()[0], 0)
 
+    def test_an_inlined_call_site_on_the_line_passes(self):
+        # The exe inlines AddItem into a caller: the call line cites an instruction inside the port's own exe function.
+        write(self.lib, PORTED + "fn user() {\n    add_item(); // inlined at 0x00500040\n}\n")
+        self.assertEqual(self.run_check()[0], 0)
+
     def test_call_site_in_an_unreconciled_function_fails(self):
         for reading in (None, 1):  # no reading; a function read once for a spec only
             with self.subTest(reading=reading):

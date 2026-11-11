@@ -217,7 +217,10 @@ def call_site_misses(repo, base, head, starts):
             if own & containing(addrs_in("\n".join(doc)), starts):
                 continue  # a fn of the same exe function's port
             cs = addrs_in(text) | addrs_in("\n".join(doc))
-            sites = containing(cs, starts) - own
+            # An address cited on the call line itself is its call site even inside the port's own exe function: where
+            # the exe inlines a function into its caller, the inlined body is all the call there is (GetPlotSummary in
+            # its command handler 0x006640B0). Addresses from the doc above still exclude the port's own function.
+            sites = (containing(cs, starts) - own) | containing(addrs_in(text), starts)
             where = "%s:%d %s (%s)" % (path, n, name, ",".join(sorted(own)))
             if not sites:
                 misses.append("CALLSITE %s: no exe call site cited" % where)
