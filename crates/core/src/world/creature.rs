@@ -954,11 +954,8 @@ impl Functions<'_> {
                     },
                     |id| world.get(id).map(|o| o.position[0]),
                 );
-                m.push(Value::Array(
-                    // (StackPushArray called at 0x00671900)
-                    crate::combat::OBJECTS,
-                    found.into_iter().take(count).map(Value::Object).collect(),
-                ));
+                let found: Vec<Value> = found.into_iter().take(count).map(Value::Object).collect();
+                m.push(Value::Array(crate::combat::OBJECTS, found)); // StackPushArray called at 0x00671900
             }
             669 => {
                 // ResetReaction (0x0065BBE0, reaction.md): SetReactionOverride's (471, any object,
