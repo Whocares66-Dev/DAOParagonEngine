@@ -1,6 +1,6 @@
 //! A placeable's state controller: its row for a state, the state set, and a dead placeable removed by its type.
 
-use super::{PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
+use super::{PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, PLACEABLE_TRANSITION};
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
 
@@ -19,14 +19,42 @@ impl Functions<'_> {
     /// door is. A dead placeable whose type is removed when dead goes (#296) when its animation ends:
     /// [`placeable_animation_done`].
     pub(crate) fn set_placeable_state(&mut self, o: u32, state: i32) {
-        let row = self.placeable_row(o, Some(state));
+        let Some(appearance) = self.world.get(o).map(|p| p.appearance) else {
+            return;
+        };
+        // A placeable with no state controller (+0x654 null) does nothing at all (0x0074F9D0 returns at once); where the host has
+        // no tables the state is stored as asked.
+        let count = match self.data {
+            Some(data) => match data.placeable_state_count(appearance) {
+                Some(count) => count,
+                None => return,
+            },
+            None => i32::MAX,
+        };
         let Some(p) = self.world.get_mut(o) else { return };
         // The same state asked again, with the instant flag no script passes clear, does nothing at all
         // (`ForScript_SetPlaceableState` 0x0074F9D0 tests the stored state against the new one first).
-        if p.state.get(PLACEABLE_STATE).copied().unwrap_or(0) == state {
+        let old = p.state.get(PLACEABLE_STATE).copied().unwrap_or(0);
+        if old == state {
             return;
         }
-        let old = p.state.insert(PLACEABLE_STATE, state).unwrap_or(0);
+        // The transition animation [old][new]: when it does not loop the transition byte is set (0x0074FA4D), when it loops
+        // and the byte is set it is cleared (0x0074FA5B).
+        let transition = self
+            .data
+            .and_then(|d| d.placeable_transition(appearance, old, state).map(|t| (d, t)))
+            .map(|(d, t)| t.tree_loops.unwrap_or_else(|| anim_type_has_flag(d, t.animation, 1)));
+        let Some(p) = self.world.get_mut(o) else { return };
+        match transition {
+            Some(false) => _ = p.state.insert(PLACEABLE_TRANSITION, 1),
+            Some(true) => _ = p.state.remove(PLACEABLE_TRANSITION),
+            None => {}
+        }
+        // The stored state is 0 where the asked one is past the table's count (0x0074FAEA `CMP [table + 0x20]`, `SBB`, `AND`).
+        let state = if state >= count { 0 } else { state };
+        let row = row_of(self.world, self.data, o, Some(state));
+        let Some(p) = self.world.get_mut(o) else { return };
+        p.state.insert(PLACEABLE_STATE, state);
         p.state.insert(PLACEABLE_STATE_BEFORE, old);
         if row.is_some_and(|r| r[0] == 0 && r[3] == 0) {
             p.state.insert("interactive", 0);
@@ -197,17 +225,35 @@ pub fn placeable_animation_done(world: &mut crate::world::World, data: Option<&d
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
-    if p.destroy_at.is_none()
-        && crate::world::properties::health_of(world, o) <= 0
-        && removed_when_dead(data, p.appearance)
-    {
+    // The transition byte (+0x6CC) is cleared first (0x0074D200).
+    let appearance = p.appearance;
+    if let Some(p) = world.get_mut(o) {
+        p.state.remove(PLACEABLE_TRANSITION);
+    }
+    if crate::world::properties::health_of(world, o) <= 0 && removed_when_dead(data, appearance) {
+        // The fade out the 3 s run under (`SetVisibilityTarget(0)`, 0x00695C00), done on every animation-done (0x0074D227).
+        crate::party::set_visibility_target(world, o, false);
+        // Slot 0x198 with 3000 (`CCObject::ForScript_DestroyObject` 0x00696A60): with a destroy already pending it does nothing,
+        // so the first delay wins (as the script command's, `functions.rs`), and the fade alone is done again.
         let at = world.now + 3.0;
-        if let Some(p) = world.get_mut(o) {
+        if let Some(p) = world.get_mut(o).filter(|p| p.destroy_at.is_none()) {
             p.destroy_at = Some(at);
         }
-        // The fade out the 3 s run under (`SetVisibilityTarget(0)`, 0x00695C00).
-        crate::party::set_visibility_target(world, o, false);
     }
+}
+
+/// `GdaTables::AnimTypeHasFlag` (0x005CA610): true where the animation row is not 0 and the Animations table's `Type` column
+/// (worksheet 0, `CRules::GetInt(0, row, 0x12A02374)`) has a bit of the mask; `CCObject::IsAnimationLooping` (0x00695390) asks
+/// it with mask 1 of an object with no animation base.
+pub(crate) fn anim_type_has_flag(data: &dyn crate::world::game::Data, row: i32, mask: i32) -> bool {
+    row != 0 && data.m2da_int(0, "Type", row, "").is_some_and(|t| t & mask != 0)
+}
+
+/// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): the interactive byte (+0x42C) with the transition byte (+0x6CC) clear, which
+/// the pick asks of a placeable that passed its view test (slot 0x190). An absent interactive flag reads as interactive.
+pub fn is_usable_now(o: &crate::world::Object) -> bool {
+    o.state.get(PLACEABLE_TRANSITION).copied().unwrap_or(0) == 0
+        && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
 /// The constructor's defaults a placeable's state starts from (`CCPlaceable::InitFields` 0x0074EA90): AutoRemoveKey (+0x5E8) 1

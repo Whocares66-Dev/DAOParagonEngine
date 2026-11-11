@@ -3,6 +3,7 @@
 // to UTF-8 once, at parse, so an accessor is a lookup.
 #include "daolib_shim.h"
 #include "physx_queries.h"
+#include <limits>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -6851,6 +6852,19 @@ extern "C"
         });
     }
 
+    int dl_anim_clip_loops_in_tree(const dl_index *index, const char *tree, int32_t animation)
+    {
+        return Guard([&]() -> int {
+            const auto *animations = MergedOf(index, 0);
+            const core::anb::Tree *found = TreeNamed(index, tree);
+            if (animations == nullptr || found == nullptr)
+                return -1;
+            const core::anb::Tree *trees[] = {found};
+            const auto clip = core::anb::ClipOf(*animations, animation, trees, false);
+            return clip && clip->node != nullptr ? static_cast<int>(clip->node->flags) : std::numeric_limits<int>::min();
+        });
+    }
+
     int dl_model_takes_appearance(const dl_index *index, int32_t first, int32_t target)
     {
         return Guard([&]() -> int {
@@ -8772,6 +8786,8 @@ void Items(Arena &a, const std::vector<sv::Item> &items, const dl_sv_item *&at, 
         one.current_vfx_property = i.currentVfxPropertyId.value_or(0);
         one.has_current_vfx_power = i.currentVfxPropertyPower.has_value();
         one.current_vfx_power = static_cast<int32_t>(i.currentVfxPropertyPower.value_or(0));
+        one.has_heraldry = i.field16237.has_value();
+        one.heraldry = i.field16237.value_or(0);
         a.Set(one.subitems, one.subitem_count, i.subitemResRefs);
         one.crafting_recipe = i.craftingRecipeId.value_or(0);
         one.droppable = i.droppable.value_or(0);

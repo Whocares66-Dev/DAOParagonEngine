@@ -278,6 +278,33 @@ impl paragon_core::Data for InstallData<'_> {
         ])
     }
 
+    /// The state controller table's row count (`[table + 0x20]` of `PlaceableStateTable`), none for a type with no controller.
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        let (table, _) = crate::world::doors::controller_of(self.install, appearance)?;
+        let table = format!("{table}.gda");
+        i32::try_from(self.install.table_rows(&table).ok()?.len()).ok()
+    }
+
+    /// The transition animation [from][to] of a placeable's state controller (`GetTransitionAnimation`, asked by
+    /// `ForScript_SetPlaceableState` 0x0074F9D0) and whether its clip loops by the node's flag in the placeable's own blend tree
+    /// (`~flags & 1`, a clip it has no node for answering false); with no tree the animation table's Type bit decides.
+    fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<paragon_core::PlaceableTransition> {
+        let (controller, tree) = crate::world::doors::controller_of(self.install, appearance)?;
+        let animation = crate::world::doors::animation_of(self.install, &controller, from, to)?;
+        let tree = if tree.ends_with(".anb") {
+            tree
+        } else {
+            format!("{tree}.anb")
+        };
+        Some(paragon_core::PlaceableTransition {
+            animation,
+            tree_loops: self
+                .install
+                .anim_clip_flags_in_tree(&tree, animation)
+                .map(|node| node.is_some_and(|flags| flags & 1 == 0)),
+        })
+    }
+
     fn plot(&self, plot: &str) -> Option<Arc<paragon_core::PlotData>> {
         super::plots::plot(self.install, plot)
     }

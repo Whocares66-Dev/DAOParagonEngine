@@ -120,10 +120,15 @@ pub fn attach_rune(f: &mut Functions<'_>, item: u32, rune: u32, slot: usize) -> 
         .item(item)
         .and_then(|i| i.runes.get(slot))
         .is_some_and(|r| *r == OBJECT_INVALID);
-    if !empty || rune == item || f.item(rune).is_none() {
+    // The exe has no `rune != item` test (0x00759B00..0x00759BC0): a rune that is the item itself goes through the same
+    // removal. The slot is empty (0x00759B72 `CMP [..], -1`) and the rune an item (`GetItemById` non-null, else
+    // `ForScript_RemoveItem` 0x00762100 leaves its result byte 0).
+    if !empty || f.item(rune).is_none() {
         return false;
     }
-    // ForScript_RemoveItem(rune, -1): out of its holder, the holder told.
+    // ForScript_RemoveItem(rune, -1): out of its holder, the holder told. The attach goes on only where its result byte is 1
+    // (0x00759BC0): a rune with no location (+0x4E8 null, 0x00762100 sets the byte) or whose holder lets it go
+    // (`CanRemoveChecked` 0x007611E0: flag 0x100, else slot 14, which lets everything through that is read).
     f.take_item(rune);
     f.set_rune(item, slot, rune);
     true
@@ -143,7 +148,10 @@ pub fn detach_rune(f: &mut Functions<'_>, item: u32, slot: usize) -> bool {
     // OnItemAdded (0x006313A0, 0x0063141A); its INVENTORY_ADDED to the party and the controlled creature are tested
     // on 0x2 alone (0x006313AA: ItemPossessor::OnItemAdded 0x00763390 -> 0x00763100, which returns at 0x00763123; 0x00631415), so they are raised, queued
     // (no 0x400). That 0x00762010 reaches `Inventory::Add` and the Backpack's OnItemAdded is [I] (not followed).
-    f.with_flags(NO_CAN_ADD | NO_ALERT, |f| f.add_item(rune, party));
+    // The slot is cleared, the effects and the cost made again, only where the add's result byte is 1 (0x00759D9A).
+    if !f.with_flags(NO_CAN_ADD | NO_ALERT, |f| f.add_item(rune, party)) {
+        return false;
+    }
     f.set_rune(item, slot, OBJECT_INVALID);
     true
 }

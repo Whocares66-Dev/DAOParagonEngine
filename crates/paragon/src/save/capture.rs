@@ -214,6 +214,8 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         },
         current_vfx: Some(i.property_vfx.current),
         current_vfx_power: Some(i.property_vfx.power),
+        // The byte at +0x46C (SetItemHeraldry's low byte) as field 16237 (0x3F6D, 0x007545A4).
+        heraldry: Some(i32::from(i.heraldry as u8)),
     })
 }
 
@@ -469,8 +471,9 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         detect_check: state("trap_detection_difficulty"),
         disarm_check: state("trap_disarm_difficulty"),
         name_strref: None,
-        // IsBodyBag (+0x600) and LootableObjectId (+0x664) of a bag: the corpse it holds the loot of.
-        body_bag: state("body_bag_of").is_some(),
+        // IsBodyBag (0x40D9) is the flag `SetIsBodyBag` stores (+0x600, `!= 0`, 0x0074D600), whatever the link; LootableObjectId
+        // (0x40DA, +0x664) is the corpse the bag holds the loot of, -1 with none.
+        body_bag: state(paragon_core::IS_BODY_BAG).unwrap_or(0) != 0,
         lootable_object: state("body_bag_of").map(|c| c as u32),
         lootable_appearance: state("corpse_appearance")
             .filter(|&a| a != 0)
@@ -2441,6 +2444,7 @@ mod tests {
         world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
         world.get_mut(corpse).unwrap().creature.decay.dead_ms = 45_000.0;
         world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        world.get_mut(bag).unwrap().state.insert(paragon_core::IS_BODY_BAG, 1);
         world.set_hostile(18, 0, true);
         world.set_hostile(18, 4, true);
 

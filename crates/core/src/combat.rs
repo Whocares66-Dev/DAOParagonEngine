@@ -402,6 +402,23 @@ fn class_refusal(class: i32, mask: i32) -> Option<i32> {
 /// The effect type `RemoveInnateType2Effects` (0x0069B830) removes on a revive (its matcher 0x00651810's value).
 const INTERACTIVE_EFFECT_TYPE: i32 = 2;
 
+/// `CCObject::RemoveInnateType2Effects` (0x0069B830): the object's valid innate effects of type 2 removed (matchers 0x00651810
+/// = 2, 0x00695400 = 5, 0x006953E0 = 0).
+pub(crate) fn remove_innate_type_2_effects(f: &mut Functions<'_>, o: u32) {
+    let innate: Vec<i32> = f.world.get(o).map_or(Vec::new(), |x| {
+        x.effects
+            .iter()
+            .filter(|e| {
+                e.kind == INTERACTIVE_EFFECT_TYPE && e.duration_type == crate::effects::DURATION_INNATE && !e.invalid
+            })
+            .map(|e| e.id)
+            .collect()
+    });
+    for id in innate {
+        f.remove_effect(o, id);
+    }
+}
+
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
 /// dev/script_commands/reaction.md) answers it: never unless both are creatures; of different
 /// groups, where either has a reaction override (SetReactionOverride), hostile if either's is 1
@@ -589,20 +606,7 @@ impl Functions<'_> {
             x.creature.decay.dead_ms = 0.0;
         }
         crate::combat::aoe::refresh_trigger_membership(self.world, o);
-        let innate: Vec<i32> = self.world.get(o).map_or(Vec::new(), |x| {
-            x.effects
-                .iter()
-                .filter(|e| {
-                    e.kind == INTERACTIVE_EFFECT_TYPE
-                        && e.duration_type == crate::effects::DURATION_INNATE
-                        && !e.invalid
-                })
-                .map(|e| e.id)
-                .collect()
-        });
-        for id in innate {
-            self.remove_effect(o, id);
-        }
+        remove_innate_type_2_effects(self, o);
         if !self.holds_simulate_death(o) {
             crate::party::update_ai_level(self.world, o);
         }

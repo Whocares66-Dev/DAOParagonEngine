@@ -208,7 +208,13 @@ impl Functions<'_> {
         let Some(o) = self.world.get(container).filter(|o| o.kind == ObjectType::Placeable) else {
             return;
         };
-        if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 || !o.inventory.is_empty() {
+        if !o.inventory.is_empty() {
+            return;
+        }
+        // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:
+        // `RemoveInnateType2Effects`, 0x0074E81C the count test).
+        if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 {
+            crate::combat::remove_innate_type_2_effects(self, container);
             return;
         }
         // The bag's model: one a host filled, else a body bag's corpse model (apr_base CorpseModel of the
@@ -217,9 +223,11 @@ impl Functions<'_> {
             let appearance = *o.state.get("corpse_appearance").filter(|&&a| a != 0)?;
             self.data?.m2da_string(TABLE_APPEARANCE, "CorpseModel", appearance, "")
         });
-        let coin_bag = model.is_some_and(|m| m.eq_ignore_ascii_case(COIN_BAG_MODEL));
-        let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
+        // The model's name is tested only inside the +0x664 != -1 branch (0x0074E77C): a placeable with no linked creature is never
+        // a coin bag here.
         let creature = o.state.get("body_bag_of").map(|&c| c as u32);
+        let coin_bag = creature.is_some() && model.is_some_and(|m| m.eq_ignore_ascii_case(COIN_BAG_MODEL));
+        let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
         if let Some(o) = self.world.get_mut(container) {
             o.state.insert("interactive", 0);
         }
@@ -236,6 +244,9 @@ impl Functions<'_> {
         {
             crate::combat::decay::set_decay_delay(self.world, creature, 0.0);
         }
+        // The final empty check (0x0074E81E) runs after the destroy call on a container the exe still holds; the world's destroy
+        // removes it at once, so the effects are removed first.
+        crate::combat::remove_innate_type_2_effects(self, container);
         if destroy {
             self.world.destroy(container);
         }
@@ -671,9 +682,18 @@ mod tests {
         let c = s.world.get_mut(coins).unwrap();
         c.state.insert(CANNOT_ADD, 1);
         c.strings.insert("model", COIN_BAG_MODEL.to_owned());
+        // The coin-bag test is inside the +0x664 != -1 branch (0x0074E77C): a model name alone destroys nothing.
         s.give(coins, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, coins));
-        assert!(s.world.get(coins).is_none());
+        assert!(s.world.get(coins).is_some(), "no creature linked: not a coin bag");
+        let linked = s.world.add(ObjectType::Placeable, "linked", "linked", module, [0.0; 3]);
+        let c = s.world.get_mut(linked).unwrap();
+        c.state.insert(CANNOT_ADD, 1);
+        c.state.insert("body_bag_of", corpse as i32);
+        c.strings.insert("model", COIN_BAG_MODEL.to_owned());
+        s.give(linked, "arrows", 3);
+        s.with(|f| acquire_all_items(f, hero, linked));
+        assert!(s.world.get(linked).is_none());
         // A container that may be added to is not emptied.
         let open = s.world.add(ObjectType::Placeable, "open", "open", module, [0.0; 3]);
         s.give(open, "sword", 1);

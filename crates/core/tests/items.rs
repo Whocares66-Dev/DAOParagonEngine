@@ -1146,3 +1146,12 @@ fn switch_to_set_0x007977d0_ignores_a_set_past_the_count() {
     call(&mut w, c, 273, &[O(c), I(5)]);
     assert_eq!(w.get(c).unwrap().state.get("weapon_set").copied().unwrap_or(0), 0);
 }
+
+/// `SlotItemLocation::PositionToLocation` (0x00797420) converts the saved Position with the x87 rounding set toward zero
+/// (`OR 0xC00` at 0x00797432): a fractional slot or set is truncated, not rounded.
+#[test]
+fn position_to_location_0x00797420_truncates_toward_zero() {
+    assert_eq!(paragon_core::position_to_location([2.0, 1.0]), (2, 1));
+    assert_eq!(paragon_core::position_to_location([2.7, 0.5]), (2, 0));
+    assert_eq!(paragon_core::position_to_location([-0.9, 1.99]), (0, 1));
+}

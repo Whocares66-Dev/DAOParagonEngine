@@ -1,8 +1,183 @@
-//! A placeable's contracts as the pointer meets them (`CCCreature::CanPerformPlaceableAction` 0x006A8860).
+//! The world's placeables as the scripts and the pick meet them: a body bag's personal space (`CCPlaceable::GetBodyBagPersonalSpace`
+//! 0x0074CC30), the end of a placeable's animation (`OnAnimEventAnimationDone` 0x0074D200), its state change
+//! (`ForScript_SetPlaceableState` 0x0074F9D0), what the pick asks (`IsUsableNow` 0x00750F90) and the door a placeable is
+//! (`SetLocation` 0x00750B10), and what the pointer meets (`CCCreature::CanPerformPlaceableAction` 0x006A8860).
 
 mod common;
 
-use paragon_core::{ObjectType, World, can_perform_placeable_action};
+use std::sync::Arc;
+
+use common::world;
+use paragon_core::{
+    Data, Functions, Machine, ObjectType, Op, PLACEABLE_STATE, PLACEABLE_TRANSITION, PlaceableTransition, Script,
+    Value, World, can_perform_placeable_action, is_usable_now, placeable_animation_done,
+};
+
+/// A host with the tables these rules read: apr_base's PerSpace of row 7 (0.5), placeable_types' RemoveWhenDead of row 5, a state
+/// controller of three states for appearance 1 and none for the others, and the transition [0][1] of appearance 1 not looping,
+/// [1][2] looping.
+struct Rows;
+
+impl Data for Rows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column) {
+            (93, "RemoveWhenDead") => Some(i32::from(row == 5)),
+            (0, "Type") => Some(i32::from(row == 21)),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        (table == 2 && column == "PerSpace" && row == 7).then_some(0.5)
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        (appearance == 1 && (0..3).contains(&state)).then_some([1, 0, 0, 0, 0, 0, 0])
+    }
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        (appearance == 1).then_some(3)
+    }
+    fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<PlaceableTransition> {
+        (appearance == 1).then_some(())?;
+        match (from, to) {
+            (0, 1) => Some(PlaceableTransition {
+                animation: 20,
+                tree_loops: Some(false),
+            }),
+            // No tree: the animation table's Type bit 0 decides (row 21 has it).
+            (1, 2) => Some(PlaceableTransition {
+                animation: 21,
+                tree_loops: None,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// A script command run with the host's tables, as a script's ACTION runs it.
+fn call_with(w: &mut World, command: u16, args: &[Value]) {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut f = Functions::new(w);
+    f.data = Some(&Rows);
+    machine.run(&script, &mut f).unwrap();
+}
+
+/// A placeable of an appearance, in a world.
+fn placeable(w: &mut World, area: u32, appearance: i32) -> u32 {
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    w.get_mut(p).unwrap().appearance = appearance;
+    p
+}
+
+/// `GetBodyBagPersonalSpace` (0x0074CC30): the out-float starts at 0.0 (`FLDZ`, 0x0074CC4D) and the apr_base lookup writes it
+/// only on a hit, so a row with no cell, or no tables, gives 0.0 and not a creature's own personal-space fallback.
+#[test]
+fn get_get_body_bag_personal_space_0x0074cc30_is_zero_where_the_cell_is_missing() {
+    assert_eq!(paragon_core::doors::get_body_bag_personal_space(Some(&Rows), 7), 0.5);
+    assert_eq!(paragon_core::doors::get_body_bag_personal_space(Some(&Rows), 8), 0.0);
+    assert_eq!(paragon_core::doors::get_body_bag_personal_space(None, 7), 0.0);
+}
+
+/// `OnAnimEventAnimationDone` (0x0074D200) clears the transition byte (+0x6CC); with health at or below 0 on a type removed when
+/// dead it fades the placeable and asks slot 0x198 for a destroy in 3000 ms, which does nothing where one is pending: the first
+/// deadline stands.
+#[test]
+fn on_anim_event_animation_done_0x0074d200_clears_the_byte_and_keeps_the_first_destroy() {
+    let (mut w, area) = world();
+    let p = placeable(&mut w, area, 5);
+    w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+    w.get_mut(p).unwrap().state.insert("health", 0);
+    w.now = 10.0;
+    placeable_animation_done(&mut w, Some(&Rows), p);
+    assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION));
+    assert_eq!(w.get(p).unwrap().destroy_at, Some(13.0));
+    w.now = 11.0;
+    placeable_animation_done(&mut w, Some(&Rows), p);
+    assert_eq!(w.get(p).unwrap().destroy_at, Some(13.0));
+    // Alive, or of a type that stays: no destroy.
+    let alive = placeable(&mut w, area, 5);
+    w.get_mut(alive).unwrap().state.insert("health", 4);
+    placeable_animation_done(&mut w, Some(&Rows), alive);
+    assert_eq!(w.get(alive).unwrap().destroy_at, None);
+    let stays = placeable(&mut w, area, 6);
+    w.get_mut(stays).unwrap().state.insert("health", 0);
+    placeable_animation_done(&mut w, Some(&Rows), stays);
+    assert_eq!(w.get(stays).unwrap().destroy_at, None);
+}
+
+/// `ForScript_SetPlaceableState` (0x0074F9D0): with no state controller (+0x654 null) it does nothing; a state at or past the
+/// table's count is stored as 0 (0x0074FAEA); a transition animation that does not loop sets the transition byte (+0x6CC), which
+/// keeps the pick off the placeable (`IsUsableNow`, 0x00750F90), and one that loops clears it.
+#[test]
+fn set_placeable_state_0x0074f9d0_needs_a_controller_clamps_the_state_and_marks_the_transition() {
+    const SET_PLACEABLE_STATE: u16 = 287;
+    let (mut w, area) = world();
+    let bare = placeable(&mut w, area, 9);
+    call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(bare), Value::Int(1)]);
+    assert!(
+        !w.get(bare).unwrap().state.contains_key(PLACEABLE_STATE),
+        "no controller: nothing"
+    );
+
+    let door = placeable(&mut w, area, 1);
+    call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(1)]);
+    assert_eq!(w.get(door).unwrap().state.get(PLACEABLE_STATE), Some(&1));
+    assert!(!is_usable_now(w.get(door).unwrap()), "transition [0][1] does not loop");
+    call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(2)]);
+    assert!(is_usable_now(w.get(door).unwrap()), "transition [1][2] loops");
+
+    call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(door), Value::Int(7)]);
+    assert_eq!(
+        w.get(door).unwrap().state.get(PLACEABLE_STATE),
+        Some(&0),
+        "past the count"
+    );
+}
+
+/// `IsUsableNow` (0x00750F90) is the interactive byte with the transition byte clear.
+#[test]
+fn is_usable_now_0x00750f90_needs_the_transition_byte_clear() {
+    let (mut w, area) = world();
+    let p = placeable(&mut w, area, 1);
+    assert!(is_usable_now(w.get(p).unwrap()));
+    w.get_mut(p).unwrap().state.insert("interactive", 0);
+    assert!(!is_usable_now(w.get(p).unwrap()));
+    w.get_mut(p).unwrap().state.insert("interactive", 1);
+    w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+    assert!(!is_usable_now(w.get(p).unwrap()));
+}
+
+/// `CCPlaceable::SetLocation` (0x00750B10) registers a door where the RoomIDs are not both -1 and differ (0x00750C19: one may be
+/// -1), scanning every state of the controller for a BlockVis (0x00750BE5), not the first eight.
+#[test]
+fn set_location_0x00750b10_registers_a_door_by_its_rooms_and_every_state() {
+    use paragon_core::room_rules::door_of;
+    let (mut w, area) = world();
+    let p = placeable(&mut w, area, 90);
+    // Only state 10 blocks sight, past the eight the port once scanned; the table has 12 states.
+    let blocks = |_: i32, s: i32| (s < 12).then_some(s == 10);
+    let rooms = |w: &mut World, a: i32, b: i32| {
+        let o = w.get_mut(p).unwrap();
+        o.state.insert(paragon_core::room_rules::ROOM_1, a);
+        o.state.insert(paragon_core::room_rules::ROOM_2, b);
+    };
+    rooms(&mut w, 7, 3);
+    assert!(door_of(w.get(p).unwrap(), blocks).is_some(), "state 10 blocks");
+    rooms(&mut w, 7, -1);
+    assert!(door_of(w.get(p).unwrap(), blocks).is_some(), "one room of -1");
+    rooms(&mut w, -1, -1);
+    assert!(door_of(w.get(p).unwrap(), blocks).is_none(), "both -1");
+    rooms(&mut w, 4, 4);
+    assert!(door_of(w.get(p).unwrap(), blocks).is_none(), "the same room");
+}
 
 /// A creature outside the party (its own backpack), a locked placeable needing a key tagged `key`, and the Unlock action (3).
 fn lock() -> (World, u32, u32) {

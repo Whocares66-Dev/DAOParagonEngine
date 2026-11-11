@@ -152,6 +152,8 @@ mod sys {
         pub current_vfx_property: i32,
         pub has_current_vfx_power: i32,
         pub current_vfx_power: i32,
+        pub has_heraldry: i32,
+        pub heraldry: i32,
     }
 
     #[repr(C)]
@@ -936,6 +938,9 @@ pub struct SavedItem {
     pub current_vfx: Option<i32>,
     #[serde(default)]
     pub current_vfx_power: Option<i32>,
+    /// The item's heraldry byte (field 16237 = 0x3F6D, item +0x46C), none where the save lacks it.
+    #[serde(default)]
+    pub heraldry: Option<i32>,
 }
 
 /// One of a creature's properties (`ATTR`, `DPLT`, `SMPL`): by properties.gda's row.
@@ -1754,6 +1759,7 @@ fn items(items: &[sys::dl_sv_item]) -> Vec<SavedItem> {
             property_vfx: list(i.property_vfx, i.property_vfx_count).to_vec(),
             current_vfx: (i.has_current_vfx_property != 0).then_some(i.current_vfx_property),
             current_vfx_power: (i.has_current_vfx_power != 0).then_some(i.current_vfx_power),
+            heraldry: (i.has_heraldry != 0).then_some(i.heraldry),
         })
         .collect()
 }

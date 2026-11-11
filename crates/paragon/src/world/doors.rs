@@ -58,7 +58,7 @@ struct Shown {
 }
 
 /// A placeable's type's state controller table and blend tree, by its appearance.
-fn controller_of(install: &daolib_sys::Index, appearance: i32) -> Option<(String, String)> {
+pub(crate) fn controller_of(install: &daolib_sys::Index, appearance: i32) -> Option<(String, String)> {
     let text = |column: &str| {
         install
             .table_cell("placeable_types.gda", appearance, column)
@@ -73,7 +73,7 @@ fn controller_of(install: &daolib_sys::Index, appearance: i32) -> Option<(String
 /// The animation of cell [from][to] of a state controller table: its state columns are named by
 /// its rows' labels, in row order (`PlaceableStateTable::GetTransitionAnimation` 0x00A3BA80; its "to" of 0xFFFF, the from state itself,
 /// is the idle [s][s]).
-fn animation_of(install: &daolib_sys::Index, controller: &str, from: i32, to: i32) -> Option<i32> {
+pub(crate) fn animation_of(install: &daolib_sys::Index, controller: &str, from: i32, to: i32) -> Option<i32> {
     let table = format!("{controller}.gda");
     let column = install.table_cell(&table, to, "Label").ok()?.text()?.to_owned();
     let id = install.table_cell(&table, from, &column).ok()?.number()? as i32;
@@ -173,6 +173,11 @@ fn placeable_looks(
         // A state with no transition clip has none to end (INFERRED, #169: the exe reaches the done handler through the state's
         // own animation's end events, which this host does not raise), so the change itself is taken as its end.
         if changed && transition.is_none() {
+            ended.push(object.0);
+        }
+        // A state change made before the placeable was first drawn plays no transition here, so its transition byte (+0x6CC) is
+        // cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from being picked.
+        if first && o.state.contains_key(paragon_core::PLACEABLE_TRANSITION) {
             ended.push(object.0);
         }
         commands.entity(entity).insert((
@@ -454,9 +459,10 @@ pub fn use_spot(
                 at.to_array(),
                 user_at.to_array(),
                 match target.state.get("body_bag_of") {
-                    // A body bag with its creature (0x0074F2AB: +0x664 not -1): the creature's PerSpace by the appearance it cached.
+                    // A body bag with its creature (0x0074F2AB: +0x664 not -1): the creature's PerSpace by the appearance it cached
+                    // (`GetBodyBagPersonalSpace`, the call at 0x0074F305: 0.0 where the cell is not found).
                     Some(_) => paragon_core::doors::body_bag_radius(
-                        paragon_core::per_space_of(
+                        paragon_core::doors::get_body_bag_personal_space(
                             Some(&crate::scripting::install_data::InstallData::new(install, None)),
                             target
                                 .state

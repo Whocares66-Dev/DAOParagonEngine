@@ -152,18 +152,29 @@ pub struct Door {
     pub blocks: bool,
 }
 
-/// The door a placeable is, if registered (0x0068C190): two different RoomIDs, neither -1, one of whose states has
-/// BlockVis (DAOLib dev/COMBAT.md); it blocks while active and its state has BlockVis (0x0074BCC0). `blocks_in(appearance, state)`
-/// is that state's BlockVis (the app keeps each (appearance, state)'s from the install).
+/// The door a placeable is, if registered (`CCPlaceable::SetLocation` 0x00750B10 into `CCArea::RegisterDoorBetweenRooms`, 0x0068C190):
+/// RoomIDs (+0x6A8, +0x6AC; -1 where unset) that are not both -1 and not equal (0x00750C19: one of them may be -1), and a state
+/// of the controller with BlockVis (DAOLib dev/COMBAT.md), found by the walk over all the table's states (0x00750BE5 `index <
+/// [table + 0x20]`); it blocks while active and its state has BlockVis (0x0074BCC0). `blocks_in(appearance, state)` is that state's
+/// BlockVis, none past the table's last state (the app keeps each (appearance, state)'s from the install).
 pub fn door_of(o: &Object, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) -> Option<Door> {
-    let (Some(&a), Some(&b)) = (o.state.get(ROOM_1), o.state.get(ROOM_2)) else {
-        return None;
-    };
-    if a < 0 || b < 0 || a == b || o.appearance <= 0 {
+    let a = o.state.get(ROOM_1).copied().unwrap_or(-1);
+    let b = o.state.get(ROOM_2).copied().unwrap_or(-1);
+    if (a == -1 && b == -1) || a == b || o.appearance <= 0 {
         return None;
     }
     let state = o.state.get(crate::PLACEABLE_STATE).copied().unwrap_or(0);
-    let registered = (0..8).any(|s| blocks_in(o.appearance, s) == Some(true));
+    let mut registered = false;
+    for s in 0.. {
+        match blocks_in(o.appearance, s) {
+            Some(true) => {
+                registered = true;
+                break;
+            }
+            Some(false) => {}
+            None => break,
+        }
+    }
     registered.then(|| Door {
         pair: (a.min(b), a.max(b)),
         blocks: o.active && blocks_in(o.appearance, state) == Some(true),
@@ -300,7 +311,7 @@ mod tests {
         o.state.insert(ROOM_1, 7);
         o.state.insert(ROOM_2, 3);
         // State 2 blocks (a shut door's); the door stands in state 0.
-        let blocks = |_: i32, s: i32| Some(s == 2);
+        let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
         let door = door_of(world.get(id).unwrap(), blocks).unwrap();
         assert_eq!((door.pair, door.blocks), ((3, 7), false));
         world.get_mut(id).unwrap().state.insert(crate::PLACEABLE_STATE, 2);
@@ -308,8 +319,11 @@ mod tests {
         world.get_mut(id).unwrap().active = false;
         assert!(!door_of(world.get(id).unwrap(), blocks).unwrap().blocks);
         // No state blocks: not a door; a room of -1: not a door.
-        assert!(door_of(world.get(id).unwrap(), |_, _| Some(false)).is_none());
+        assert!(door_of(world.get(id).unwrap(), |_, s| (s < 12).then_some(false)).is_none());
+        // One room of -1 still registers (0x00750C19); both -1, or both the same, do not.
         world.get_mut(id).unwrap().state.insert(ROOM_2, -1);
+        assert!(door_of(world.get(id).unwrap(), blocks).is_some());
+        world.get_mut(id).unwrap().state.insert(ROOM_1, -1);
         assert!(door_of(world.get(id).unwrap(), blocks).is_none());
     }
 }

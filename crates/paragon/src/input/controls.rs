@@ -810,8 +810,8 @@ fn pick(
 ///   (`creature_bodies`), and +0x4F8 is taken as clear;
 /// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
 ///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
-///   and clears it when true; what it marks is not read, and it is not kept here (INFERRED, #169), so a placeable that
-///   passes slot 0x190 is picked.
+///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `PLACEABLE_TRANSITION`, kept in the
+///   core and read through `paragon_core::is_usable_now`.
 ///
 /// The rooms of a placeable (0x0074D8C0): its RoomIDs' with +0x610 clear, any in view; with +0x610 set, the room it
 /// stands in. +0x610 is set at 0x0074EC9A and cleared by SetLocation (0x00750B10) when the model has a physics
@@ -856,7 +856,10 @@ fn object_verdict(
         }
         paragon_core::ObjectType::Placeable => {
             if interactive && placeable_in_view(w, Some(scene), rooms, id) {
-                Verdict::Take
+                // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
+                // false and the walk ends with nothing picked.
+                let usable = paragon_core::is_usable_now(o); // 0x00750F90, called at 0x0070ED90
+                if usable { Verdict::Take } else { Verdict::Stop }
             } else {
                 Verdict::Skip
             }

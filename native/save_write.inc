@@ -425,6 +425,8 @@ void PutItem(WriteCtx &ctx, sv::Item &it, const dl_sv_item &v, bool make)
         Put(it.currentVfxPropertyId, v.current_vfx_property, make);
     if (v.has_current_vfx_power)
         Put(it.currentVfxPropertyPower, static_cast<uint32_t>(v.current_vfx_power), make);
+    if (v.has_heraldry)
+        Put(it.field16237, static_cast<uint8_t>(v.heraldry), make);
     it.subitemResRefs.clear();
     for (const auto s : Span(v.subitems, v.subitem_count))
         it.subitemResRefs.push_back(Wide(s));

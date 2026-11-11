@@ -2635,3 +2635,75 @@ fn script_command_moveitem_0x00665ef0_ignores_the_targets_room() {
     }
     assert_eq!(w.get(other).unwrap().inventory.len(), 2, "past its one slot");
 }
+
+/// `ItemLocation::Add` (0x00762240) skips every merge while bit 0 of the global item flags is set (0x0076231D): an item that could
+/// stack on an entry is placed as its own, and merges again once the flag is clear.
+#[test]
+fn an_add_with_the_merge_flag_places_the_item_as_its_own_entry() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, party) = (w.hero(), w.party());
+    let make = |w: &mut World| {
+        call(w, &data, hero, 212, &[s("arrows"), O(hero), I(5), s(""), I(0), I(1)]);
+    };
+    make(&mut w);
+    make(&mut w);
+    assert_eq!(w.get(party).unwrap().inventory.len(), 1, "merged");
+    w.inventory_flags = super::NO_MERGE;
+    make(&mut w);
+    assert_eq!(w.get(party).unwrap().inventory.len(), 2, "its own entry");
+}
+
+/// `CCItem::HandleMessage_AttachRuneToItemMessage` (0x00759B00) has no `rune != item` test: an item given itself as a rune goes
+/// through `ForScript_RemoveItem` and fills the slot.
+#[test]
+fn attach_rune_0x00759b00_does_not_refuse_the_item_as_its_own_rune() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "runecount".into(), 2), 0);
+    data.ints.insert((MATERIAL_RULES, "runecount".into(), 2), 2);
+    let mut w = World::default();
+    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, [0.0; 3]);
+    w.get_mut(sword).unwrap().item = Some(ItemData::of(&ItemTemplate {
+        base_item: 2,
+        material: 60,
+        ..ItemTemplate::default()
+    }));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.world
+        .get_mut(sword)
+        .unwrap()
+        .locals
+        .ints
+        .insert(crate::runes::RUNE_ENABLED.into(), 1);
+    f.fit_runes(sword);
+    assert!(crate::runes::attach_rune(&mut f, sword, sword, 0));
+    assert_eq!(f.item(sword).unwrap().runes, [sword, OBJECT_INVALID]);
+}
+
+/// `CCItem::LoadFromStruct` (0x00758340) reads field 0x3F6D into the heraldry byte (+0x46C) where the save has it; a save without
+/// the field leaves the template's.
+#[test]
+fn a_saved_items_heraldry_byte_is_restored_where_the_save_has_it() {
+    let mut data = Tables::new();
+    data.items.insert(
+        "ring".into(),
+        ItemTemplate {
+            heraldry: 3,
+            ..ItemTemplate::default()
+        },
+    );
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = |heraldry| SavedItem {
+        resref: "ring".into(),
+        stack: 1,
+        heraldry,
+        ..SavedItem::default()
+    };
+    let id = restore_item(&mut f, c, &saved(Some(7)), Holding::Pack).unwrap();
+    assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().heraldry, 7);
+    let id = restore_item(&mut f, c, &saved(None), Holding::Pack).unwrap();
+    assert_eq!(f.world.get(id).unwrap().item.as_ref().unwrap().heraldry, 3);
+}

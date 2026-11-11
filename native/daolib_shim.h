@@ -786,6 +786,9 @@ extern "C"
     // finds it (ModelAnimationTree::IsLooping 0x00813CA0 answers ~flags & 1): -1 for a clip with no node, -2 where there
     // are no trees or tables (no model).
     int dl_anim_clip_loops(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation);
+    // The same for one named tree (a placeable's BlendTree), the clip found as dl_anim_clip_in_tree finds it: the node's flags,
+    // INT_MIN for a clip with no node, -1 where the tree or the tables are missing.
+    int dl_anim_clip_loops_in_tree(const dl_index *index, const char *tree, int32_t animation);
     // 1 where a creature first made as apr_base row `first` can take row `target`'s appearance (SETAPPEARANCETYPE
     // 0x00674C80: core's character::CanTakeAppearance over KindMask of the first row's ModelType), 0 where not, -1 where
     // either row or the table is missing or the first row has no kind (no animation base, so no test).
@@ -1576,6 +1579,7 @@ extern "C"
         uint32_t property_vfx_count;
         int32_t has_current_vfx_property, current_vfx_property; // SavegameItemCurrentVFXPropertyID (16233, +0x6D8)
         int32_t has_current_vfx_power, current_vfx_power;       // SavegameItemCurrentVFXPropertyPower (16234, +0x6DC)
+        int32_t has_heraldry, heraldry;                          // the item's heraldry byte (16237 = 0x3F6D, +0x46C)
     } dl_sv_item;
 
     typedef struct dl_sv_stat

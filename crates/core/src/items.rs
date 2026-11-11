@@ -101,6 +101,9 @@ pub(crate) const EVENT_UNEQUIP: i32 = 12;
 /// no inventory events, no "Items received" alert, `Backpack::CanAdd` skipped, the `CanAdd` and `CanRemove` wrappers
 /// skipped, and the events delivered at once.
 pub(crate) const NO_EVENTS: u32 = 0x2;
+/// Bit 0 of the global item flags: `ItemLocation::Add` (0x00762240, the test at 0x0076231D on the flags' low byte) skips both
+/// merges, the occupant's and the iterator's, and places the item as its own entry.
+pub(crate) const NO_MERGE: u32 = 0x1;
 pub(crate) const NO_ALERT: u32 = 0x4;
 pub(crate) const NO_CAN_ADD: u32 = 0x10;
 pub(crate) const NO_WRAPPER_CHECK: u32 = 0x100;

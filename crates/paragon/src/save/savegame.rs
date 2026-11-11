@@ -285,6 +285,7 @@ fn item_of(i: &SavedItem, now: f64) -> paragon_core::SavedItem {
         property_vfx: i.property_vfx.clone(),
         current_vfx: i.current_vfx,
         current_vfx_power: i.current_vfx_power,
+        heraldry: i.heraldry,
     }
 }
 
@@ -560,11 +561,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         paragon_core::restore_dead(f.world, id);
     }
     for item in &c.equipment {
-        // `SlotItemLocation::PositionToLocation` (0x00797420): the Position's x and y rounded to the slot and the weapon set.
-        let holding = Holding::Slot {
-            slot: item.position[0].round() as i32,
-            set: item.position[1].round() as i32,
-        };
+        // `SlotItemLocation::PositionToLocation` (0x00797420): the Position's x and y truncated to the slot and the weapon set.
+        let (slot, set) = paragon_core::position_to_location([item.position[0], item.position[1]]); // 0x00797420
+        let holding = Holding::Slot { slot, set };
         let saved = item_of(item, f.world.now);
         paragon_core::restore_item(f, id, &saved, holding);
     }
@@ -665,8 +664,13 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.state.insert("treasure_category", p.treasure_group);
         o.state.insert("pick_lock_level", p.pick_lock);
         // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
-        if let Some(creature) = p.lootable_object.filter(|_| p.body_bag) {
+        // (+0x664 is read whatever the flag, as it is saved whatever the flag: 0x0074D600.)
+        if let Some(creature) = p.lootable_object {
             o.state.insert("body_bag_of", creature as i32);
+        }
+        // The flag (+0x600, 0x40D9) is kept as saved.
+        if p.body_bag {
+            o.state.insert(paragon_core::IS_BODY_BAG, 1);
         }
         // Its corpse's appearance (+0x668, LootableCreatureAppearanceType): what names the model a decayed bag is drawn
         // and met by (`level::corpse_model_of`), kept by the save as the engine's is.

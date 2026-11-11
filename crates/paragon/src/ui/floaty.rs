@@ -86,9 +86,8 @@ const FLOATY_RANGE: f32 = 50.0;
 /// `CCObject::IsWithinCameraRange` (0x00694DF0, 0x00B03BF8), and a placeable's own camera distance (0x0074CA20, 0x00C0CBC0).
 const CAMERA_RANGE: f32 = 60.0;
 const PLACEABLE_RANGE: f32 = 50.0;
-/// The creature's height where its model has no `head` (0x00B0F44C), and a placeable's (inferred, #169).
+/// The creature's height where its model has no `head` (0x00B0F44C).
 const NO_HEAD: f32 = 1.75;
-const PLACEABLE_HEIGHT: f32 = 1.0;
 /// The ambient manager's bark colour (0x006FE779: 0xFFFFFF).
 const WHITE: u32 = 0x00FF_FFFF;
 
@@ -821,10 +820,13 @@ impl Frame<'_> {
     /// Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40). Measured in the running game from the message
     /// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (that +0x64 is that row's is inferred
     /// from these, #169: what writes it is not read). Without a row, the same function's
-    /// node `head`, else 1.75 (0x00B0F44C). A placeable's (+0x6C8, 0x00750F80) is inferred.
+    /// node `head`, else 1.75 (0x00B0F44C). A placeable's is its +0x6C8 (`CCPlaceable::GetHeight` 0x00750F80), the top height its
+    /// model loaded with (`paragon_core::get_height`: placeable_types' Height; a type with none reads 0, the model's bounding
+    /// box not being at hand here).
     fn height(&self, o: &paragon_core::Object) -> f32 {
         if o.kind != ObjectType::Creature {
-            return PLACEABLE_HEIGHT;
+            let data = crate::scripting::install_data::InstallData::new(self.install, None);
+            return paragon_core::get_height(self.w, Some(&data), o.id, true);
         }
         let female = o.state.get("gender").copied() == Some(2);
         let row = *self

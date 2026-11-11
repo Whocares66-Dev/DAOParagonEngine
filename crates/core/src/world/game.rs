@@ -38,6 +38,15 @@ pub(crate) fn human_spaces(world: &mut crate::World) -> crate::vm::functions::Fu
     f
 }
 
+/// A placeable's transition animation: its animation row, and whether the clip loops by its node in the placeable's own tree
+/// (`CCObject::IsAnimationLooping` 0x00695390), none where the placeable has no tree and the animation table's Type bit decides
+/// (`CCObject::IsAnimationLooping` 0x00695390).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceableTransition {
+    pub animation: i32,
+    pub tree_loops: Option<bool>,
+}
+
 pub trait Data {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
     /// The length of a prj_base row's model along its forward axis (+0x46C, `CProjectile::LoadModel` 0x007E7390); none where
@@ -77,6 +86,17 @@ pub trait Data {
     /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a,
     /// BlockVis.
     fn placeable_state(&self, _appearance: i32, _state: i32) -> Option<[i32; 7]> {
+        None
+    }
+    /// How many states a placeable's state controller table has (`[table + 0x20]`, the count `ForScript_SetPlaceableState`
+    /// 0x0074F9D0 clamps against); none where the type has no controller (`CCPlaceable` +0x654 null). A host that gives rows
+    /// only has a controller where state 0's row exists, and no count to clamp to.
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        self.placeable_state(appearance, 0).map(|_| i32::MAX)
+    }
+    /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80): none
+    /// where there is none (its id 0) or the host cannot say.
+    fn placeable_transition(&self, _appearance: i32, _from: i32, _to: i32) -> Option<PlaceableTransition> {
         None
     }
     /// An appearance's `DecayBehaviour` (apr_base's column, 0x006A3A80); none where the host has no such table.

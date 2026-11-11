@@ -223,7 +223,7 @@ pub use items::loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,
     fill_body_bag, lootable_body_bag,
 };
-pub use items::saved::{Holding, SavedItem, restore_item};
+pub use items::saved::{Holding, SavedItem, position_to_location, restore_item};
 pub use items::{
     GuiItemMove, ItemData, ItemProps, ItemTemplate, PropertyVfx, TemplateItem, TemplateItems, destroy_item,
     drop_item_gui, equip_item, equip_item_gui, equip_sound_row, give_placeable_items, give_template_items, make_ammo,
@@ -289,16 +289,16 @@ pub use world::creature::{
     shown_in_room, suspend_for_cutscene, within_camera_range,
 };
 pub use world::doors;
-pub use world::game::{Data, ObjectTemplate};
+pub use world::game::{Data, ObjectTemplate, PlaceableTransition};
 pub use world::interact as use_rules;
-pub use world::objects::placeables::placeable_animation_done;
 pub use world::objects::placeables::{
     IS_BODY_BAG, action_unless_plot, can_perform_placeable_action, jump_point_of_placeable, model_top_height,
     patch_covers, placeable_set_facing_angle, placeable_should_show_interactive_effect, placeable_update_ai_level,
     placeable_update_turn, set_is_body_bag,
 };
+pub use world::objects::placeables::{is_usable_now, placeable_animation_done};
 pub use world::objects::plot_actions::{USE_PLOT_ACTION, use_plot_action_event};
-pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, get_height};
+pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, PLACEABLE_TRANSITION, get_height};
 pub use world::placement::{
     Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, SafeSearch, segment_clear_of_creatures,
 };

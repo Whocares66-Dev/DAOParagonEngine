@@ -100,6 +100,15 @@ pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
 /// The slack `MeleeRingSpot` (0x0074F240) adds to a body bag's circle (`s_useSpotExtraRadius`, 0x00C0CBC4, 5.0 in the image).
 const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
 
+/// `CCPlaceable::GetBodyBagPersonalSpace` (0x0074CC30): the held creature's PerSpace, apr_base's cell (worksheet 2) at the cached
+/// appearance row (`FindTable(2)`, slot 0x24 with the hash 0xB04DB298). The out-float starts at 0.0 (`FLDZ`, 0x0074CC4D) and the
+/// lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6 [`crate::per_space_of`] falls back to
+/// for a creature's own personal space.
+pub fn get_body_bag_personal_space(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
+    data.and_then(|d| d.m2da_float(crate::tables::TABLE_APPEARANCE, "PerSpace", appearance, ""))
+        .unwrap_or(0.0)
+}
+
 /// The radius of that circle for a body bag with its creature (+0x664 not -1): the creature's PerSpace (`GetBodyBagPersonalSpace`
 /// 0x0074CC30, apr_base by the cached appearance) + 0.5 + the slack + the user's PersonalSpace, in place of 4 times the latter.
 pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {

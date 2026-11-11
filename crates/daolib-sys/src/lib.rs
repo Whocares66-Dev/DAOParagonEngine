@@ -1034,6 +1034,7 @@ pub mod ffi {
             capacity: usize,
         ) -> i32;
         pub fn dl_anim_clip_loops(index: *const Index, appearance: i32, gender: i32, animation: i32) -> i32;
+        pub fn dl_anim_clip_loops_in_tree(index: *const Index, tree: *const c_char, animation: i32) -> i32;
         pub fn dl_model_takes_appearance(index: *const Index, first: i32, target: i32) -> i32;
         pub fn dl_character_model(character: *const Character) -> *const c_char;
         pub fn dl_character_prefix(character: *const Character) -> *const c_char;
@@ -3688,6 +3689,17 @@ impl Index {
         match unsafe { ffi::dl_anim_clip_loops(self.0, appearance, gender, animation) } {
             -2 => None,
             flags if flags < 0 => Some(None),
+            flags => Some(Some(flags as u32)),
+        }
+    }
+
+    /// The flags of the node an animation's clip is in one named tree (a placeable's BlendTree): `None` where the tree is
+    /// missing, `Some(None)` for a clip with no node.
+    pub fn anim_clip_flags_in_tree(&self, tree: &str, animation: i32) -> Option<Option<u32>> {
+        let tree = c_text(tree).ok()?;
+        match unsafe { ffi::dl_anim_clip_loops_in_tree(self.0, tree.as_ptr(), animation) } {
+            -1 => None,
+            i32::MIN => Some(None),
             flags => Some(Some(flags as u32)),
         }
     }

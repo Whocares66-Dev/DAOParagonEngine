@@ -5,6 +5,13 @@ use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::{Locals, ObjectType};
 
+/// `SlotItemLocation::PositionToLocation` (0x00797420): an equipment item's saved `Position` as its slot and weapon set. Each
+/// float is converted with the x87 rounding mode set to toward zero (`FNSTCW`, `OR 0xC00` at 0x00797432, then `FISTP` for x and,
+/// at 0x00797465 and 0x00797472, for y), so it is truncated: slot 2.7 is slot 2.
+pub fn position_to_location(position: [f32; 2]) -> (i32, i32) {
+    (position[0].trunc() as i32, position[1].trunc() as i32)
+}
+
 /// What a save keeps of an item (issue #20), over the template's.
 #[derive(Clone, Debug, Default)]
 pub struct SavedItem {
@@ -36,6 +43,9 @@ pub struct SavedItem {
     /// them, which leaves the template's.
     pub current_vfx: Option<i32>,
     pub current_vfx_power: Option<i32>,
+    /// The heraldry byte (16237 = 0x3F6D, item +0x46C): read where the save has it (0x00758340), written where the template has the
+    /// field (0x00754020 at 0x007545A4); none where the save lacks it, the template's staying.
+    pub heraldry: Option<i32>,
 }
 
 /// Where a restored item is.
@@ -144,6 +154,10 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     data.props.stacking_group = stacking_group;
     data.props.crafting_recipe = crafting_recipe;
     data.props.infinite = infinite;
+    // 16237 (+0x46C), read only where present and set (0x00758340: `HasField`, not unset, `GetUInt8`).
+    if let Some(heraldry) = saved.heraldry {
+        data.heraldry = i32::from(heraldry as u8); // GetUInt8: one byte
+    }
     // 16233 and 16234, read only where present and set (0x00758340).
     if let Some(current) = saved.current_vfx {
         data.property_vfx.current = current;

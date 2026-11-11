@@ -7,8 +7,8 @@ use super::equipment::EQUIP_OK;
 use super::loot::COPPER;
 use super::{
     BITM_BASE, DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP, ITEM_PROPERTIES, ItemData,
-    MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_NEW_MARK, NO_WRAPPER_CHECK, OPTION_BACKPACK,
-    OPTION_EQUIPPED, TemplateItem,
+    MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_MERGE, NO_NEW_MARK, NO_WRAPPER_CHECK,
+    OPTION_BACKPACK, OPTION_EQUIPPED, TemplateItem,
 };
 use crate::interface::GameMode;
 use crate::vm::events::{EventData, Queued, gated};
@@ -797,6 +797,10 @@ impl Functions<'_> {
     /// is filled to its maximum and the walk goes on with what is left on the item. Answers whether the item is used up;
     /// if not it is placed with what is left.
     pub(crate) fn merge_onto_stacks(&mut self, to: u32, item: u32) -> bool {
+        // Flag bit 0 (`g_inventoryFlags & 1`, 0x0076231D) skips every merge: straight to placement.
+        if self.world.inventory_flags & NO_MERGE != 0 {
+            return false;
+        }
         for onto in self.world.backpack(to).to_vec() {
             // `Add`'s walk of the location's iterator skips the stack whose index is the item's own slot attribute
             // (+4, 0x00762240's loop): an item already in the list is never merged onto itself. `CanStack`
