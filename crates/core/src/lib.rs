@@ -320,5 +320,5 @@ pub use world::rooms::RoomMask;
 pub use world::transition;
 pub use world::{
     CHAR_TYPE, ConversationGlobals, DAY_MS, DAY_SECONDS, EngineData, Journal, JournalEntry, LOCATION_EVENT, LocalKind,
-    Locals, Object, ObjectType, Vars, World, seconds_to_day_milliseconds, seconds_to_days,
+    Locals, Object, ObjectType, Vars, World, add_to_object_lists, seconds_to_day_milliseconds, seconds_to_days,
 };

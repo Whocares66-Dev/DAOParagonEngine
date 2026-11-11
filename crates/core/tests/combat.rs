@@ -385,8 +385,8 @@ mod aoe {
         let first = creature(&mut w, area, 0, [0.0; 3]);
         let second = creature(&mut w, area, 0, [0.0; 3]);
         let elsewhere = w.add(ObjectType::Area, "", "", paragon_core::OBJECT_INVALID, [0.0; 3]);
-        w.set_area(first, elsewhere);
-        w.set_area(first, area);
+        paragon_core::add_to_object_lists(&mut w, first, elsewhere);
+        paragon_core::add_to_object_lists(&mut w, first, area);
         for c in [first, second] {
             paragon_core::enter_regions(&mut w, c, vec![aoe]);
         }

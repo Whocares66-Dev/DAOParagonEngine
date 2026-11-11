@@ -392,7 +392,7 @@ pub(crate) fn position_set(world: &mut World, object: u32) {
 
 /// `CCObject::SetPosition(aoe, at, false)` (0x00695540) of an area of effect: nothing where it stands at `at`
 /// already, else its position set and its own scan run with the centre it is at and the one it left (slot 31).
-fn set_aoe_position(world: &mut World, aoe: u32, at: [f32; 3]) {
+fn set_position(world: &mut World, aoe: u32, at: [f32; 3]) {
     if let Some(left) = world.get(aoe).map(|o| o.position).filter(|&p| p != at) {
         if let Some(o) = world.get_mut(aoe) {
             o.position = at;
@@ -425,7 +425,7 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
         .collect();
     attached.sort_unstable();
     for aoe in attached {
-        set_aoe_position(world, aoe, at); // CALL 0x00695540 at 0x00696A4C
+        set_position(world, aoe, at); // CALL 0x00695540 at 0x00696A4C
     }
 }
 
@@ -894,7 +894,7 @@ impl Functions<'_> {
             }
             list_in(self.world, creature, aoe, false);
             self.exit_listed_inside(aoe);
-            set_aoe_position(self.world, aoe, at);
+            set_position(self.world, aoe, at);
             list_in(self.world, creature, aoe, true);
             scan_area_of_effect(self.world, aoe, None, None);
         }

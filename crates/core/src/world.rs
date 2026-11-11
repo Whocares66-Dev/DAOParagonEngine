@@ -412,7 +412,7 @@ pub struct Object {
     pub registered: u64,
     /// The order it joined its area in: the world's join count when it was added or last put in another area
     /// (`CCArea::AddToMobileObjectList` 0x00682420 pushes a creature on the area's +0x680 list where it is not, so the
-    /// list is in this order). [`World::set_area`] gives it.
+    /// list is in this order). [`add_to_object_lists`] gives it.
     pub area_joined: u64,
     /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
     /// for none known and for every other object.
@@ -1541,19 +1541,6 @@ impl World {
     pub fn is_hero(&self, o: u32) -> bool {
         self.get(o)
             .is_some_and(|o| o.kind == ObjectType::Creature && o.state.get(CHAR_TYPE) == Some(&1))
-    }
-
-    /// An object put in `area`: where it is another one than it was in, it joins the new at the end of the area's list
-    /// (`CCArea::AddToMobileObjectList` 0x00682420, a push where the id is absent, called by `AddToObjectLists`
-    /// 0x00682450), so [`Object::area_joined`] is the next join's number; into the area it is in, nothing changes.
-    pub fn set_area(&mut self, object: u32, area: u32) {
-        let next = self.area_joins + 1;
-        let Some(o) = self.objects.get_mut(&object) else { return };
-        if o.area != area {
-            o.area = area;
-            o.area_joined = next;
-            self.area_joins = next;
-        }
     }
 
     /// An object's place or facing set by a script: kept for the host (`placed`).
@@ -3427,5 +3414,19 @@ mod clock_tests {
         w.queue_delayed(event(32, 34.0));
         w.queue_delayed(event(33, 33.0));
         assert_eq!(due(&mut w), [30, 31, 33]);
+    }
+}
+
+/// `CCArea::AddToObjectLists` (0x00682450) for an object put in `area`: where it is another area than it was in, it joins the
+/// new one's list at the end (`CCArea::AddToMobileObjectList` 0x00682420, called at 0x00682483: a push where the id is absent),
+/// so [`Object::area_joined`] is the next join's number; into the area it is in, nothing changes. Its caller `CCArea::AddObject`
+/// (0x0068BF90, CALL at 0x0068C00E) is where a creature is put in an area.
+pub fn add_to_object_lists(world: &mut World, object: u32, area: u32) {
+    let next = world.area_joins + 1;
+    let Some(o) = world.objects.get_mut(&object) else { return };
+    if o.area != area {
+        o.area = area;
+        o.area_joined = next;
+        world.area_joins = next;
     }
 }

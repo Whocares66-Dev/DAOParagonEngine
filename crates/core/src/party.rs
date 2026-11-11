@@ -572,22 +572,16 @@ fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
     ids
 }
 
-/// `CCArea::SetCurrent(area, true)` (0x006880E0) for the part the script world holds: each object of the area is asked
+/// `CCArea::SetCurrent(area, current)` (0x006880E0), the new area's with `true` and the old one's with `false`, for the part the script world holds: each object of the area is asked
 /// through slot 0xA4 (`CCObject::RequestAILevelUpdate` 0x00695170, which runs slot 0x154, `UpdateAILevel`), in the
-/// list's order (the loop at 0x006880E0 over +0x694). Its other effects are the host's, which shows the area the controlled
+/// list's order, whichever the flag is, slot 0xA4 taking and dropping it (the loop at 0x006880E0 over +0x694). Its other effects are the host's, which shows the area the controlled
 /// creature is in (the explored map made current, the reverb presets, the portraits, the minimap's texture); the party's
 /// byte +0x4AB it clears (0x006880E0) is written there and in the party's constructor and read nowhere (the stored
 /// decompiles name no reader).
-fn set_current_area(world: &mut World, area: u32) {
+fn set_current(world: &mut World, area: u32) {
     for o in objects_of_area(world, area) {
         update_ai_level(world, o);
     }
-}
-
-/// `CCArea::SetCurrent(area, false)` (0x006880E0): each object is asked as for `true` (slot 0xA4 is `RequestAILevelUpdate`, 0x00695170, which takes the argument and passes it on to nothing); the
-/// current flag (+0x334) cleared and the area's own texture's pointer (+0x56C) dropped are the host's.
-fn set_not_current_area(world: &mut World, area: u32) {
-    set_current_area(world, area);
 }
 
 /// `UpdateAILevel` for every creature: an area load or a change of the controlled creature's area (the exe's show/hide
@@ -1083,7 +1077,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         // new area is made the current one (CALL 0x006880E0 at 0x0069D5DC) and the old one not (0x0069D5E3).
         if is_creature(world, new) && was_in != now_in {
             if let Some(area) = now_in {
-                set_current_area(world, area);
+                set_current(world, area);
             }
             if let Some(area) = was_in {
                 set_not_current_area(world, area);
@@ -1630,7 +1624,7 @@ impl Functions<'_> {
         }
         // Then the party data is made where the creature has none (`EnsurePartyData`, CALL at 0x0063A11C).
         if !was_in_pool && in_pool(self.world, o) {
-            crate::interface::quickbar::ensure_party_data(self.world, o);
+            crate::interface::quickbar::ensure_party_data(self.world, o); // CALL 0x0071CCD0 at 0x0063A11C
         }
         // The join's end names the party's dog (`AddToPool` 0x0063A020): a creature whose tag (+0xB8) is gen00fl_dog (0x0063A172)
         // gives the party's dog name (+0x48C) its own LocString text (+0xD4), here the object's "name" string where the host

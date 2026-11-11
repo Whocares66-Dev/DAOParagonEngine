@@ -3,7 +3,7 @@
 //! loads the area, reads the walk grid and the ground and moves the camera; what it finds of them comes in as values or as the
 //! `safe` closure of [`place_party`].
 
-use crate::world::World;
+use crate::world::{World, add_to_object_lists};
 
 /// A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds the target's id
 /// equal to the controlled creature's area and sets no load. Nothing is saved, unloaded or loaded, the waypoint isn't read and the
@@ -101,7 +101,7 @@ pub fn place_party(
         .filter(|m| *m != hero && !members.contains(m))
         .collect();
     for m in rest {
-        world.set_area(m, area);
+        add_to_object_lists(world, m, area);
         if let Some(o) = world.get_mut(m) {
             o.active = false;
         }
@@ -129,7 +129,7 @@ pub fn place_party(
             spot = found;
             moved = true;
         }
-        world.set_area(member, area);
+        add_to_object_lists(world, member, area);
         if let Some(o) = world.get_mut(member) {
             o.position = spot;
             o.set_facing(arrival.facing);

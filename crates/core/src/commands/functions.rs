@@ -38,7 +38,7 @@ impl Functions<'_> {
             crate::vm::events::queue_exit_of_removed(self.world, object, left);
         }
         if to_area {
-            self.world.set_area(object, area);
+            crate::world::add_to_object_lists(self.world, object, area);
         }
         if let Some(o) = self.world.get_mut(object) {
             o.position = position;
