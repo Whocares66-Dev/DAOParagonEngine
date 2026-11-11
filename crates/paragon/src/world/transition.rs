@@ -37,6 +37,7 @@ impl Plugin for TransitionPlugin {
     }
 }
 
+/// The light loading's arrival: the party placed by `PlaceParty` (0x006C73C0, the CALL at 0x006C8647 of `UpdateLightLoading`).
 fn change_area(world: &mut World) {
     // A transition asked for while a script's cutscene plays waits for its end (the plot that loads
     // bhm500cs_harrowing asks for the Fade at once; in the game the cutscene plays first. Inferred:
@@ -216,6 +217,7 @@ fn change_area(world: &mut World) {
         .get_resource::<crate::world::level::Install>()
         .map(|i| i.0.clone());
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let played;
     {
         let mut script = world.resource_mut::<ScriptWorld>();
         let (at, turn) = start;
@@ -225,7 +227,7 @@ fn change_area(world: &mut World) {
             ahead: (turn * Vec3::Y).to_array(),
             facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
         };
-        paragon_core::transition::place_party(&mut script.0, arrival, |script, member, spot| {
+        played = paragon_core::transition::place_party(&mut script.0, arrival, |script, member, spot| {
             let spot = Vec3::from_array(spot);
             let grid = grid.as_ref()?;
             let found = grid.get_safe_location(
@@ -251,6 +253,10 @@ fn change_area(world: &mut World) {
         });
         // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650).
         script.0.set_loading_lod();
+    }
+    // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty 0x006C7511).
+    for object in played {
+        world.write_message(crate::scripting::performer::PlayRow { object, row: 1 });
     }
     // The camera behind and above where the party arrives, looking the way the waypoint faces: the free camera's, which the
     // camera rig (camera/rig.rs) leaves alone; the explore camera's pose covers it from the next frame.

@@ -831,8 +831,8 @@ fn conversations_and_modes_share_one_stack() {
         [(change, GameMode::Pregame, vec![GameMode::Cutscene])]
     );
     assert!(world.conversation.is_none());
-    // The second still waits behind; a load lets it go.
-    assert_eq!(world.interface.mode_requests.len(), 1);
+    // The second waited behind, and the pregame mode's enter dropped it (`ClearRequests`, 0x00641EA7).
+    assert!(world.interface.mode_requests.is_empty());
     world.drop_conversations();
     assert!(world.interface.mode_requests.is_empty());
     // One conversation waits for the one playing, and accepted enters mode 4 directly.

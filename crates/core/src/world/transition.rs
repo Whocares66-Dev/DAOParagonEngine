@@ -54,14 +54,21 @@ pub fn put_hero(world: &mut World, position: [f32; 3], facing: f32) {
     }
 }
 
-/// The party's other members come along (followers outside it too), each at its slot of the engine's arrival formation about the
+/// The party's other members come along, each at its slot of the engine's arrival formation about the
 /// waypoint (PlaceParty 0x006C73C0, which asks PartyFollow::SlotLocation 0x007605B0): the slot GetFollowerSlot counts from the
 /// controlled creature (0x00631D90, `slot_of`), its offset (x right, y forward, metres) on the sides the party has (the byte
 /// +0x450, flipped by a turn against the leader's facing, 0x0062EB50), turned to the waypoint's facing, at the nearest safe place
 /// within 20 m (GetSafeLocation 0x0073E370 as 0x006C73C0 calls it: the spot if it is free, else square rings about it by half a
-/// cell, a line from the spot to the place asked; the creature check and the physics rays are not ported), which `safe` finds
-/// from the world, the member and the spot, putting the point on the ground (0x0073E75B) or giving none; all facing the waypoint's
-/// way; their commands dropped (draw_made draws them in the new area). Not yet: the walk test to the leader.
+/// cell, a line from the spot to the place asked), which `safe` finds from the world, the member and the spot, putting the
+/// point on the ground (0x0073E75B) or giving none, and which is asked only for a member that `IsActive` (0x006C762F); all facing
+/// the waypoint's way; their commands dropped (draw_made draws them in the new area). Not yet: the walk test to the leader.
+///
+/// A non-party follower (`AddNonPartyFollower`, in the list at party+0x260 and not in the pool) is no part of the arrival: the
+/// loop walks the pool at party+0x244 alone (0x006C742A, 0x006C76AE).
+///
+/// Answers the members to play row 1 on, in the pool's order: `CCCreature::Play(1, 1.0, 0x00AFF63C, 1)` (slot 0xB0, 0x006C7511)
+/// for each creature of the pool that `IsInParty` (0x006C74EF), the controlled creature among them, after its movement is
+/// stopped and its path cleared (here, its commands dropped); the app plays them.
 ///
 /// The rest of the party pool comes too, whatever its state (AVAILABLE, UNAVAILABLE, SUSPENDED): not into the formation but
 /// deactivated at its old place (the arrival, 0x006C73C0, walks the pool at party+0x244 and gives each member outside the active
@@ -71,16 +78,16 @@ pub fn place_party(
     world: &mut World,
     arrival: Arrival,
     mut safe: impl FnMut(&World, u32, [f32; 3]) -> Option<[f32; 3]>,
-) {
+) -> Vec<u32> {
     let hero = world.hero();
     let Some(area) = world.get(hero).map(|h| h.area) else {
-        return;
+        return Vec::new();
     };
-    let mut members: Vec<u32> = crate::party::members(world)
+    let plays: Vec<u32> = crate::party::members(world)
         .into_iter()
-        .filter(|m| *m != hero)
+        .filter(|m| world.get(*m).is_some())
         .collect();
-    members.extend(world.party_state.non_party.iter().copied().filter(|m| *m != hero));
+    let members: Vec<u32> = plays.iter().copied().filter(|m| *m != hero).collect();
     let rest: Vec<u32> = crate::party::pool(world)
         .into_iter()
         .filter(|m| *m != hero && !members.contains(m))
@@ -107,7 +114,10 @@ pub fn place_party(
         for (i, s) in spot.iter_mut().enumerate() {
             *s = arrival.at[i] + arrival.right[i] * x + arrival.ahead[i] * y;
         }
-        if let Some(found) = safe(world, member, spot) {
+        // `GetSafeLocation` is run for a creature that `IsActive` (slot 0x6C, 0x006C762F).
+        if world.get(member).is_some_and(|o| o.is_active())
+            && let Some(found) = safe(world, member, spot)
+        {
             spot = found;
         }
         if let Some(o) = world.get_mut(member) {
@@ -129,6 +139,7 @@ pub fn place_party(
     }
     // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
     crate::party::update_all_ai_levels(world);
+    plays
 }
 
 #[cfg(test)]
@@ -226,5 +237,71 @@ mod tests {
             assert_eq!(o.state.get("plot"), Some(&1));
             assert_eq!(o.locals.ints.get("MY_LOCAL"), Some(&7));
         }
+    }
+
+    fn world_with_party() -> (World, u32, u32) {
+        let mut world = World::default();
+        let hero = world.hero();
+        let old = world.add(ObjectType::Area, "old", "old", world.module(), [0.0; 3]);
+        let new = world.add(ObjectType::Area, "new", "new", world.module(), [0.0; 3]);
+        world.get_mut(hero).unwrap().area = old;
+        let ally = world.add(ObjectType::Creature, "ally", "ally", old, [5.0, 5.0, 0.0]);
+        crate::party::set_follower_state(&mut world, ally, 1);
+        world.get_mut(hero).unwrap().area = new;
+        (world, hero, ally)
+    }
+
+    fn arrival() -> Arrival {
+        Arrival {
+            at: [10.0, 20.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            ahead: [0.0, 1.0, 0.0],
+            facing: 0.0,
+        }
+    }
+
+    /// `place_party_plays_the_pause_row_on_the_party`: 0x006C74EF, `IsInParty` true: `Play(1, ...)` (slot 0xB0, 0x006C7511) on each
+    /// pool creature of the party, the controlled creature among them, and on none outside it.
+    #[test]
+    fn place_party_plays_the_pause_row_on_the_party() {
+        let (mut world, hero, ally) = world_with_party();
+        let area = world.get(hero).unwrap().area;
+        let away = world.add(ObjectType::Creature, "away", "away", area, [1.0, 1.0, 0.0]);
+        crate::party::set_follower_state(&mut world, away, 3);
+        let mut plays = place_party(&mut world, arrival(), |_, _, spot| Some(spot));
+        plays.sort_unstable();
+        let mut expected = crate::party::members(&world);
+        expected.sort_unstable();
+        assert!(expected.contains(&hero) && expected.contains(&ally));
+        assert_eq!(plays, expected);
+        assert!(!plays.contains(&away));
+    }
+
+    /// `place_party_leaves_a_non_party_follower_out`: the loop (0x006C742A, 0x006C76AE) walks the pool alone; a follower in the
+    /// list at party+0x260 is in no pool and keeps its area and place.
+    #[test]
+    fn place_party_leaves_a_non_party_follower_out() {
+        let (mut world, _, _) = world_with_party();
+        let old = world.add(ObjectType::Area, "old2", "old2", world.module(), [0.0; 3]);
+        let follower = world.add(ObjectType::Creature, "f", "f", old, [3.0, 4.0, 0.0]);
+        world.party_state.non_party.push(follower);
+        place_party(&mut world, arrival(), |_, _, spot| {
+            Some([spot[0] + 100.0, spot[1], spot[2]])
+        });
+        let o = world.get(follower).unwrap();
+        assert_eq!((o.area, o.position), (old, [3.0, 4.0, 0.0]));
+    }
+
+    /// `place_party_asks_the_safe_place_for_an_active_member_only`: 0x006C762F, `IsActive` false skips `GetSafeLocation`.
+    #[test]
+    fn place_party_asks_the_safe_place_for_an_active_member_only() {
+        let (mut world, _, ally) = world_with_party();
+        world.get_mut(ally).unwrap().active = false;
+        let mut asked = Vec::new();
+        place_party(&mut world, arrival(), |_, member, spot| {
+            asked.push(member);
+            Some(spot)
+        });
+        assert!(!asked.contains(&ally));
     }
 }

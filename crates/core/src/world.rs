@@ -725,6 +725,9 @@ pub struct World {
     /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait to run out
     /// ([`crate::in_way::Blocked::release`], through [`World::take_released_walkers`]).
     released_walkers: Vec<u32>,
+    /// The dialogue mode's leave made, a second take having accepted a conversation (`Self::second_take`): the enter that
+    /// follows is the mode's next and does not leave again.
+    dialog_left: bool,
     /// The LodManager's pass runs at the next update, not at the end of its third of a second: the exe sets its timer
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
@@ -930,6 +933,7 @@ impl Default for World {
             conversation_ending: false,
             keep_out: Default::default(),
             released_walkers: Vec::new(),
+            dialog_left: false,
             band_pass_due: false,
             stage_area: None,
             moving: Default::default(),
@@ -1934,7 +1938,7 @@ impl World {
             let Some(request) = self.interface.mode_requests.pop_front() else {
                 let base = self.interface.base_mode;
                 if base != self.interface.game_mode {
-                    self.switch_game_mode_with(base, true, leave);
+                    self.switch_taken(base, true, leave, true);
                 }
                 return;
             };
@@ -1958,9 +1962,38 @@ impl World {
                 }
                 _ => {}
             }
-            self.switch_game_mode_with(request.mode, request.force, leave);
+            self.switch_taken(request.mode, request.force, leave, false);
             return;
         }
+    }
+
+    /// The second `TakeRequest` of a switch whose first request came from the base slot (0x00641DB7, 0x00641DC6, 0x00641DE9):
+    /// after the old mode's leave, a request that the leave put on the stack (a conversation's end action loading a cut)
+    /// replaces the base request. The take is the same one (0x00640C60): the oldest on the stack, a request for the mode
+    /// being left unforced dropped, a cut with no player refused, a conversation accepted by the host before the enter. It
+    /// answers the mode and force of the request that replaces the first, or `None` where the first stands (no request
+    /// taken, 0x00641DF0) and where a conversation was accepted, which the host enters.
+    fn second_take(&mut self, old: GameMode) -> Option<Option<(GameMode, bool)>> {
+        while let Some(request) = self.interface.mode_requests.pop_front() {
+            if !request.force && request.mode == old {
+                continue;
+            }
+            if let Some(conversation) = request.conversation {
+                self.conversation = Some(conversation);
+                self.conversation_taken = true;
+                return Some(None);
+            }
+            match (request.mode, request.cutscene) {
+                (GameMode::Cutscene, None) => continue,
+                (_, Some((name, replacements))) => {
+                    self.cutscene = Some(name);
+                    self.cutscene_replacements = replacements;
+                }
+                _ => {}
+            }
+            return Some(Some((request.mode, request.force)));
+        }
+        None
     }
 
     /// Whether a request for `mode` would wait rather than be taken now: the current mode takes none of that kind (a script's
@@ -1995,19 +2028,43 @@ impl World {
 
     /// The controller's switch (0x00641220's take): the old mode's leave, `leave` inside it, then the new mode's enter.
     fn switch_game_mode_with(&mut self, mode: GameMode, force: bool, leave: &mut dyn FnMut(&mut World)) {
+        self.switch_taken(mode, force, leave, false);
+    }
+
+    /// [`Self::switch_game_mode_with`] for a request the take made, `from_base` where it came from the base slot rather than
+    /// the stack (`GameModeController::SwitchMode` 0x00641D30).
+    fn switch_taken(&mut self, mode: GameMode, force: bool, leave: &mut dyn FnMut(&mut World), from_base: bool) {
         let old = self.interface.game_mode;
         if old == mode && !force {
             return;
         }
+        let mut mode = mode;
         // Dialogue mode's leave (0x006910D0) lets the hostiles its enter deactivated go (ReactivateHostiles 0x0068F7A0), then
         // deletes the conversation (`leave`), the mode still 4.
-        if old == GameMode::Dialog {
+        if old == GameMode::Dialog && !std::mem::take(&mut self.dialog_left) {
             self.reactivate_hostiles();
             leave(self);
             // The leave then zeroes the box and has each walker it kept let go (0x006910D0, after the conversation's deletion).
             self.released_walkers = self.keep_out.leave();
         }
+        // A request from the base slot with the stack not empty once the old mode has left is replaced by a second take
+        // (0x00641DB7, 0x00641DC6, 0x00641DF0).
+        if from_base && let Some(second) = self.second_take(old) {
+            match second {
+                Some((second_mode, _)) => mode = second_mode,
+                // The host accepts the conversation and enters the mode (`Self::enter_conversation`), the old mode already left.
+                None => {
+                    self.dialog_left = old == GameMode::Dialog;
+                    return;
+                }
+            }
+        }
         self.interface.game_mode = mode;
+        // `ClearRequests` (0x00641700) at the pregame mode's enter and at the loading mode's unless its kind is 3
+        // (0x00641E8B, 0x00641EA0, 0x00641EA7).
+        if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != 3) {
+            self.interface.mode_requests.clear();
+        }
         // `GameModeLoading::Enter` clears the mode's LOD gate (0x006C5953).
         if mode == GameMode::Loading {
             self.interface.loading_lod = false;
