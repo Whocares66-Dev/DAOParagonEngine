@@ -69,6 +69,17 @@ class CheckReadings(unittest.TestCase):
                 lines = f.read().splitlines()
         return r.returncode, lines, r.stdout
 
+    def test_a_data_table_is_citable_without_readings(self):
+        # InitializeCommands (0x00675210) holds the script commands' ids and no behaviour; another unread function fails.
+        write(self.csv, "kind,gog-1.05\nfunction,0x00500000\nfunction,0x00600000\nfunction,0x00675210\nfunction,0x00700000\n")
+        write(self.lib, PORTED + "/// PrintToLogWindow's id, registered at 0x00675357.\npub const PRINT: u16 = 82;\n")
+        rc, lines, _ = self.run_check()
+        self.assertEqual((rc, lines), (0, []))
+        write(self.lib, PORTED + "/// At 0x00600010.\npub const OTHER: u16 = 82;\n")
+        rc, lines, _ = self.run_check()
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines, ["0x00600000"])
+
     def test_new_call_without_an_exe_call_site_fails(self):
         write(self.lib, PORTED + "fn user() {\n    add_item();\n}\n")
         code, lines, _ = self.run_check()

@@ -82,8 +82,17 @@ def containing(addrs, starts):
     return out
 
 
+# Functions that are data, not behaviour: citable for the numbers they hold without the two readings, which would read
+# nothing. lint.py still checks each cited number against their immediates, so a number cited to them is verified.
+DATA_TABLES = {
+    # CVirtualMachineCommands::InitializeCommands: 4157 instructions of PUSH name, PUSH handler, PUSH id, CALL 0x0064DD40
+    # (one branch). The script commands' ids are its immediates (PrintToLogWindow's 0x52 at 0x00675357).
+    0x00675210,
+}
+
+
 def ok_at(addr):
-    return extras.reconciled(extras.reading_at(cache_dir(), addr))
+    return int(addr, 16) in DATA_TABLES or extras.reconciled(extras.reading_at(cache_dir(), addr))
 
 
 def doc_above(lines, i):
