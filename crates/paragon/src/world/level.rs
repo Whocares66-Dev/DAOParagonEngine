@@ -6479,6 +6479,7 @@ pub fn spawn_area(
             &area.tag,
             &area.script,
             area.declared_locals(),
+            area.name_strref.map(|s| s as i32),
         );
         // What the save tree kept of the area object: its variables and effects, over the file's.
         if let Some((vars, effects)) = &area.saved_state

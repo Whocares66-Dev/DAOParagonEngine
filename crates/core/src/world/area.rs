@@ -197,12 +197,26 @@ pub struct TemplateLocals {
 /// The area as an object of the script world: under the id a save gave it, its script, and the file's whole VarTable as its locals
 /// (also kept as `declared_vars`, what the file declared before a save's variables go over them). The caller applies what the save
 /// tree kept of the area object (its variables and effects) over these.
-pub fn add_area_object(world: &mut World, saved_id: Option<u32>, tag: &str, script: &str, declared: Locals) -> u32 {
+///
+/// `name_strref` is the `.are`'s `Name` LocString, which the `.are` loader reads (`push 0xAE5954` at 0x00682DD6, the reader
+/// called at 0x00682DEB) into the area's LocString member at +0x158 (0x00682DF7-0x00682E3B); GetName of an area is that
+/// member's `LocString::GetText` (`GETNAME` 0x0066BBA0, at 0x0066BC58-0x0066BC5E), kept here as `state["name_strref"]`.
+pub fn add_area_object(
+    world: &mut World,
+    saved_id: Option<u32>,
+    tag: &str,
+    script: &str,
+    declared: Locals,
+    name_strref: Option<i32>,
+) -> u32 {
     let module = world.module();
     let id = world.add_as(saved_id, ObjectType::Area, tag, tag, module, [0.0; 3]);
     if let Some(a) = world.get_mut(id) {
         a.script = script.to_owned();
         a.locals = declared.clone();
+        if let Some(s) = name_strref {
+            a.state.insert("name_strref", s);
+        }
     }
     world.declared_vars.insert(id, declared);
     id
@@ -430,7 +444,7 @@ mod tests {
     fn the_area_object_keeps_what_the_file_declared() {
         let mut world = World::default();
         let declared = declared_locals(&[("X".into(), 7)], &[], &[], Some(1));
-        let id = add_area_object(&mut world, None, "area", "script", declared);
+        let id = add_area_object(&mut world, None, "area", "script", declared, None);
         enter_area(&mut world, id);
         assert_eq!(world.get(id).unwrap().script, "script");
         assert_eq!(world.declared_vars[&id].ints["X"], 7);

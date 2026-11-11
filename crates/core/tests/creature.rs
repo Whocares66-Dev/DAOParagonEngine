@@ -98,6 +98,36 @@ fn get_name_0x0066bba0_reads_the_names_strref_text() {
     assert_eq!(run(&mut w, 275, 1, &[O(c)]), [S(Arc::from("Duncan"))]);
 }
 
+/// `GetName` of an area (`GETNAME` 0x0066BBA0, 0x0066BC58): the text of the `.are`'s `Name` LocString (+0x158), not the tag; with
+/// no Name the LocString's default, "".
+#[test]
+fn get_name_of_an_area_is_its_are_name_not_its_tag() {
+    use paragon_core::Value::{Object as O, String as S};
+    use paragon_core::{Functions, Locals, Machine, Op, Script, area_rules};
+    use std::sync::Arc;
+    let mut w = World::default();
+    let named = area_rules::add_area_object(
+        &mut w,
+        None,
+        "bhm500ar_tower_harrowing",
+        "",
+        Locals::default(),
+        Some(1234),
+    );
+    let unnamed = area_rules::add_area_object(&mut w, None, "other", "", Locals::default(), None);
+    let mut name = |o: u32| {
+        let ops = vec![Op::Const(O(o)), Op::Action { command: 275, args: 1 }, Op::Retn];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Talk);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    };
+    assert_eq!(name(named), [S(Arc::from("Duncan"))]);
+    assert_eq!(name(unnamed), [S(Arc::from(""))]);
+}
+
 /// A host with one talk-table string.
 struct Talk;
 

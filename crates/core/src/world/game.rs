@@ -372,7 +372,15 @@ impl Functions<'_> {
                         let strref = o.state.get("name_strref").copied().filter(|&id| id >= 0);
                         strref
                             .and_then(|id| self.data.and_then(|d| d.string(id)))
-                            .unwrap_or_else(|| o.tag.clone())
+                            // An area has no tag stand-in: GETNAME reads its LocString at +0x158 alone (0x0066BC58), the
+                            // default of which is "" (LocString::GetText 0x004D1EB0).
+                            .unwrap_or_else(|| {
+                                if o.kind == ObjectType::Area {
+                                    String::new()
+                                } else {
+                                    o.tag.clone()
+                                }
+                            })
                     })
                 });
                 m.push(Value::String(Arc::from(name.unwrap_or_default()))); // CALL StackPushString at 0x0066BCB7
