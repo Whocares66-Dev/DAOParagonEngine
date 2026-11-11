@@ -121,8 +121,8 @@ pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32
 /// `Object::SetPhysicsObject` 0x00542720 when a model takes over another's). No such model: the byte stays set and the next
 /// update tries again. The model and its physics object are the host's, which core does not hold, so core clears the byte for
 /// every creature outside the party.
-// INFERRED: the host's model of a creature outside the party has its physics object by the time of the update; the exe keeps the
-// byte set, and runs ApplyShownInRoomFlag again each update, while the model is missing or has none.
+// INFERRED: core clears the byte at once for a creature outside the party; the exe requires the creature's model, with its
+// physics object, first, and till then keeps the byte set and runs ApplyShownInRoomFlag again each update.
 pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
     let Some(o) = f.world.get(creature) else { return };
     if !o.creature.timers.stealth_dirty {
@@ -132,12 +132,11 @@ pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
     if crate::party::in_party(f.world, creature) {
         for item in f.hand_items(creature) {
             if stealth {
-                // `ApplyHandItemStealth`, the callback pushed at 0x006BC446.
-                f.apply_hand_item_stealth(item);
+                f.apply_hand_item_stealth(item); // the callback pushed at 0x006BC446 (0x006BC360)
             } else {
-                // `ClearHandItemStealth` (0x006BC340): the stealth effect off (CALL 0x006BC346), the property visual back (CALL 0x006BC351).
+                // `ClearHandItemStealth` (0x006BC340): the stealth effect off (CALL 0x006BC346), the property visual back.
                 f.remove_hand_item_effect(item, STEALTH_ABILITY);
-                f.apply_last_on_hit_property_vfx(item, item);
+                f.apply_last_on_hit_property_vfx(item, item); // CALL 0x006BC351 (0x00759880)
             }
         }
     }
