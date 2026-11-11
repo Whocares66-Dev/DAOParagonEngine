@@ -330,10 +330,13 @@ def cmd_take(a):
         for f, t in list(q.items()):
             if now - t["at"] > STALE_HOURS * 3600 and t["tag"] != a.tag and not has_work(t["tag"]):
                 del q[f]
+        held = {f for f, t in q.items() if t["tag"] == a.tag}
         by_fn = {}
         for i, (s, _) in sorted(st.items()):
-            if s == "open":
-                by_fn.setdefault(i.split("#")[0], []).append(i)
+            f = i.split("#")[0]
+            # The tag's own takings count as claimed in states(); they're still its work, so a second take returns them.
+            if s == "open" or (s == "claimed" and f in held):
+                by_fn.setdefault(f, []).append(i)
         mine = [f for f, t in q.items() if t["tag"] == a.tag and f in by_fn]
         free = [f for f in sorted(by_fn) if f not in q]
         if a.subsystem:
