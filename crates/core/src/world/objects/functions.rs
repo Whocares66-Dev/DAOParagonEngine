@@ -454,6 +454,7 @@ impl Functions<'_> {
                 };
                 if kind == ObjectType::Creature {
                     if safe {
+                        // The call at 0x006555F9 in SetPosition (0x006554B0).
                         p = crate::party::follow::place_in_party_formation(self.world, o, p);
                     }
                     let found = safe
