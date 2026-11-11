@@ -115,16 +115,14 @@ pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32
 /// and lose it when it is zero (`ClearHandItemStealth`, 0x006BC459), and the byte is cleared. Outside the party the exe applies
 /// the shown-in-room flag to the creature's effect visuals (`ApplyShownInRoomFlag`, 0x006BC495), which Paragon's visuals read
 /// from the creature itself ([`crate::world::creature::set_shown_in_room`]), and clears the byte only when the chain
-/// 0x006BC46C to 0x006BC491 reaches a model with a physics object: the animation base (slot 0x60 of the sub-object at +0x70 is
-/// `CCObject::GetAnimation` 0x0069A000, the field +0x154 `CreateAnimBase` 0x00694DB0 makes with `AnimBase::Create` 0x00A61770),
-/// its `AnimModelLods` (+0x18, `AnimBase::AnimBase` 0x00A60B50), that holder's current model (+4, `AnimModelLods::ActivatePendingModel`
-/// 0x00A68910 moves the pending one there), minus 8 for the graphics `Object` (0x006BC485), whose +0x1BC is its physics object
-/// (`Object::SetPhysicsObject` 0x00542720, from `Object::TakeOverFrom` 0x0054E201 when a model takes over another's; cleared by
-/// `DetachPhysicsObject` 0x00542770; the object the coarse selection actor lives in, `CCCreature::CreateCoarseSelectionActor`
-/// 0x006A1730). No such model: the byte stays set and the next update tries again. The model and its physics object are the
-/// host's, which core does not hold, so core clears the byte for every creature outside the party.
-// INFERRED: the host's model of a creature outside the party always has its physics object by the time of the update; the exe's
-// byte stays set (and ApplyShownInRoomFlag runs again each update, harmlessly) while the model is missing or has none.
+/// 0x006BC46C to 0x006BC491 reaches a model with a physics object: the animation base (slot 0x60 of the sub-object at +0x70
+/// returns the field +0x154, which `CreateAnimBase` 0x00694DB0 fills), its model holder (+0x18, `AnimModelLods`), the holder's
+/// current model (+4), minus 8 for the graphics `Object` (0x006BC485), whose +0x1BC is its physics object (written by
+/// `Object::SetPhysicsObject` 0x00542720 when a model takes over another's). No such model: the byte stays set and the next
+/// update tries again. The model and its physics object are the host's, which core does not hold, so core clears the byte for
+/// every creature outside the party.
+// INFERRED: the host's model of a creature outside the party has its physics object by the time of the update; the exe keeps the
+// byte set, and runs ApplyShownInRoomFlag again each update, while the model is missing or has none.
 pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
     let Some(o) = f.world.get(creature) else { return };
     if !o.creature.timers.stealth_dirty {
@@ -134,9 +132,10 @@ pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
     if crate::party::in_party(f.world, creature) {
         for item in f.hand_items(creature) {
             if stealth {
+                // `ApplyHandItemStealth`, the callback pushed at 0x006BC446.
                 f.apply_hand_item_stealth(item);
             } else {
-                // `ClearHandItemStealth` (0x006BC340): the stealth effect off, the property visual back.
+                // `ClearHandItemStealth` (0x006BC340): the stealth effect off (CALL 0x006BC346), the property visual back (CALL 0x006BC351).
                 f.remove_hand_item_effect(item, STEALTH_ABILITY);
                 f.apply_last_on_hit_property_vfx(item, item);
             }
