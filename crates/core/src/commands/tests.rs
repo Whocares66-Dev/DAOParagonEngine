@@ -601,7 +601,7 @@ fn events_locations_resources_and_scripts() {
     let ev = call(&mut w, c, 132, &[ev, I(0), l]).remove(0);
     let got = call(&mut w, c, 131, &[ev.clone(), I(0)]).remove(0);
     let got = location(&w, &got);
-    assert_eq!((got.area, got.position, got.facing), (area, [3.0, 4.0, 5.0], 0.0));
+    assert_eq!((got.area, got.position, got.facing), (area, [3.0, 4.0, 5.0], -90.0));
     // With a creator that is not there, area 0.
     let mut orphan = event(&w, &ev);
     orphan.creator = OBJECT_INVALID;

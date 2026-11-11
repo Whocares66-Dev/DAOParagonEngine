@@ -1196,7 +1196,7 @@ fn the_talk_table_answers_a_string_id() {
             (id == 42).then(|| "Ostagar".to_owned())
         }
         fn string_of_gender(&self, id: i32, gender: i32) -> Option<String> {
-            (id == 42 && gender == 2).then(|| "Ostagar (f)".to_owned())
+            (id == 42 && gender == 1).then(|| "Ostagar (f)".to_owned())
         }
         fn m2da_columns(&self, table: i32) -> Option<i32> {
             (table == 98).then_some(7)
@@ -1208,11 +1208,11 @@ fn the_talk_table_answers_a_string_id() {
         vec![
             int(42),
             Op::Action { command: 179, args: 1 },
-            // GetTlkTableString(42, GENDER_FEMALE), (42, GENDER_MALE); GetM2DAColumns(98).
-            int(2),
+            // GetTlkTableString(42, 1), (42, 0): the exe's table takes a gender of 0 or 1 alone (0x00654BFA); GetM2DAColumns(98).
+            int(1),
             int(42),
             Op::Action { command: 14, args: 2 },
-            int(1),
+            int(0),
             int(42),
             Op::Action { command: 14, args: 2 },
             int(98),
