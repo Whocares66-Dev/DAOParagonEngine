@@ -317,8 +317,7 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
 // selection is replaced where the engine replaces it: the controlled creature leaving the active
 // party (0x006377E0: the first active member made the selection), a selected one dying (Deselect
 // 0x00639DB0), made uncontrollable (0x00636C00).
-// Departures: a destroyed creature drops out when the selection is read; ON_SELECT is queued for
-// the frame, not run within the select (RunEventScript, 0x00639F58). An empty selection is the
+// Departures: a destroyed creature drops out when the selection is read. An empty selection is the
 // engine's: nobody controlled (-1), no hero in its place (lib-agent-2, 2026-10-19,
 // scratch/lib-agent-2-sel-start.md: the selection starts as [hero] at a new game's join, the hero's
 // SetFollowerState(hero, ACTIVE) -> 0x00637560 -> SetSelection 0x006376BB (`RestoreState` 0x006A8AC0 as the hero is made;
@@ -1039,7 +1038,8 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
 /// A click's select (Party::Select 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`), of a controllable living creature: `add` false makes
 /// it the selection, so controlled, and sends it ON_SELECT (89, the id in both object slots); `add`
 /// true (Shift) appends it, or takes it out where others are selected, control kept.
-pub fn select(world: &mut World, o: u32, add: bool) -> bool {
+pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) -> bool {
+    let world = &mut *f.world;
     // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7).
     if add && selection(world).contains(&o) {
         if selection(world).len() > 1 {
@@ -1051,16 +1051,9 @@ pub fn select(world: &mut World, o: u32, add: bool) -> bool {
         return false;
     }
     if add {
-        let s = selection(world);
-        if s.contains(&o) {
-            if s.len() > 1 {
-                deselect(world, o);
-            }
-        } else {
-            world.party_state.selection = s;
-            world.party_state.selection.push(o);
-            world.party_state.selection_changed = true;
-        }
+        world.party_state.selection = selection(world);
+        world.party_state.selection.push(o);
+        world.party_state.selection_changed = true;
         return true;
     }
     if set_selection(world, o) {
@@ -1068,12 +1061,8 @@ pub fn select(world: &mut World, o: u32, add: bool) -> bool {
         event.creator = o;
         event.target = o;
         event.objects = vec![o, o];
-        let at = world.now;
-        world.queue(crate::vm::events::Queued {
-            at,
-            event,
-            script: None,
-        });
+        // `CCObject::RunEventScript` (0x00639F58, `CALL 0x00698960`): the script runs inside the select, not at the frame.
+        f.run_event_script(o, event);
     }
     true
 }
@@ -2741,7 +2730,7 @@ mod tests {
         assert_eq!(selection(&w), [hero]);
         // A click's select: control to it, AI levels 4 and 3, ON_SELECT to it; queues kept.
         w.add_command(hero, crate::commands::CommandData::default());
-        assert!(select(&mut w, a, false));
+        assert!(select(&mut crate::vm::functions::Functions::new(&mut w), a, false));
         assert_eq!(controlled(&w), a);
         assert_eq!(w.get(a).unwrap().state.get("ai_level"), Some(&4));
         assert_eq!(w.get(hero).unwrap().state.get("ai_level"), Some(&3));
@@ -2753,11 +2742,11 @@ mod tests {
         assert_eq!(controlled(&w), b);
         assert!(w.next_due_to().is_none());
         // Shift adds without moving control; IsControlled answers for every one selected.
-        select(&mut w, hero, true);
+        select(&mut crate::vm::functions::Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [b, hero]);
         assert_eq!(call(&mut w, hero, 714, &[O(hero)]), [I(1)]);
         assert_eq!(call(&mut w, hero, 714, &[O(a)]), [I(0)]);
-        select(&mut w, hero, true);
+        select(&mut crate::vm::functions::Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [b]);
         // Select all, and back to the first selected.
         select_all(&mut w);
@@ -2886,8 +2875,8 @@ mod tests {
         call(&mut w, hero, 706, &[O(a), I(AVAILABLE)]);
         assert_eq!(selection(&w), [hero]);
         // A selected one dying is deselected; the only one selected gives way to the next.
-        select(&mut w, b, false);
-        select(&mut w, hero, true);
+        select(&mut crate::vm::functions::Functions::new(&mut w), b, false);
+        select(&mut crate::vm::functions::Functions::new(&mut w), hero, true);
         on_death(&mut w, hero);
         assert_eq!(selection(&w), [b]);
         w.set_dead_for_test(b, true);

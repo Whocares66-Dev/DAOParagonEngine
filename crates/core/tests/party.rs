@@ -410,7 +410,7 @@ fn select_0x00639e50_shift_takes_a_selected_creature_out_even_if_dead() {
     select_all(&mut w);
     assert_eq!(selection(&w).len(), 3);
     common::set_health(&mut w, members[0], 0.0);
-    paragon_core::select(&mut w, members[0], true);
+    paragon_core::select(&mut Functions::new(&mut w), members[0], true);
     assert!(!selection(&w).contains(&members[0]));
     assert_eq!(selection(&w), vec![hero, members[1]]);
 }
@@ -660,4 +660,32 @@ fn update_member_gui_stats_0x0062fd60_announces_the_purse_on_a_write_once_per_pa
     assert_eq!(money_events(&mut w), [vec![0]]);
     update_quickbars(&mut Functions::new(&mut w));
     assert!(money_events(&mut w).is_empty());
+}
+
+/// `CCParty::Select` 0x00639E50 (0x00639F58, `CALL 0x00698960`): the ON_SELECT script runs inside the select call, so what
+/// it writes is there when select returns, not at the next dispatch.
+#[test]
+fn select_0x00639e50_runs_on_select_inside_the_call() {
+    struct Table(std::sync::Arc<paragon_core::Script>);
+    impl paragon_core::Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<paragon_core::Script>> {
+            (name == "sel").then(|| self.0.clone())
+        }
+    }
+    let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+    let member = members[0];
+    // SetLocalInt(member, "picked", 1): command 64.
+    let ops = vec![
+        paragon_core::Op::Const(I(1)),
+        paragon_core::Op::Const(paragon_core::Value::String("picked".into())),
+        paragon_core::Op::Const(O(member)),
+        paragon_core::Op::Action { command: 64, args: 3 },
+        paragon_core::Op::Retn,
+    ];
+    let mut table = Table(std::sync::Arc::new(paragon_core::Script::assemble("sel", ops)));
+    w.get_mut(member).unwrap().script = "sel".into();
+    let mut f = Functions::new(&mut w);
+    f.scripts = Some(&mut table);
+    assert!(paragon_core::select(&mut f, member, false));
+    assert_eq!(w.get(member).unwrap().locals.ints.get("picked").copied(), Some(1));
 }

@@ -67,7 +67,7 @@ pub fn interactive(o: &Object) -> bool {
 }
 
 /// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
-/// EBP,-0x1 / JZ 0x007f666e`; -1, here also the script's invalid id). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
+/// EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
 /// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`], which makes its
 /// own creature test). Any other, for a creature user (`GetCreatureById` 0x005D58C0, `007f65b0 CMP EDI,ESI / JZ 0x007f666e`): a
 /// use-object command of the player's (`QueuePlayerCommand(0x1f, object 0, int 0 the action & 0xFFFF, front 0)`, `007f65f6 PUSH
@@ -80,7 +80,9 @@ pub fn interactive(o: &Object) -> bool {
 /// the use itself, once sub-action 21 has checked it against the state's: `carry_out::use_object`) is the one the placeable's
 /// state controller offers for its state (the app reads it from the install). The caller has checked [`interactive`].
 pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
-    if object == u32::MAX || object == crate::vm::value::OBJECT_INVALID {
+    // Only -1 skips the order (`007f6578 CMP EBP,-0x1 / JZ 0x007f666e`): the script world's OBJECT_INVALID (0x7F000000) is an id like
+    // any other here, and goes on to the attack or the use.
+    if object == u32::MAX {
         return;
     }
     let action = action & 0xFFFF;
@@ -205,5 +207,20 @@ mod tests {
         use_order(&mut Functions::new(&mut world), door, door, 3);
         assert!(world.get(user).unwrap().commands.is_empty());
         assert!(world.get(door).unwrap().commands.is_empty());
+    }
+
+    /// `Orders::UseObject` 0x007F6550 (0x007F6578 `CMP EBP,-0x1`): only -1 is no object; 0x7F000000 is queued as any id.
+    #[test]
+    fn use_order_0x007f6550_skips_only_minus_one() {
+        let mut world = World::default();
+        let user = world.add(ObjectType::Creature, "u", "u", 0, [0.0; 3]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&crate::commands::queue::CommandsGda);
+        use_order(&mut f, crate::vm::value::OBJECT_INVALID, user, 0);
+        let commands = &world.get(user).unwrap().commands;
+        assert_eq!(
+            commands.back().map(|c| c.objects.clone()),
+            Some(vec![crate::vm::value::OBJECT_INVALID])
+        );
     }
 }

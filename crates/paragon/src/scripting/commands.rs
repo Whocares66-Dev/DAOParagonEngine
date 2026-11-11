@@ -1790,6 +1790,12 @@ pub(crate) fn carry_out(
                     }
                     None => target,
                 };
+                // The safe spot found (GetSafeLocation answered 1: 0x007A3F40 in JumpToObject 0x007A3C80, 0x007A42A1 in JumpToLocation
+                // 0x007A4100), the creature's sync effects end before it is placed (`EffectsHolder::RemoveSyncEffects` 0x007A0DC0, called at
+                // 0x007A3F48 and 0x007A42AD on its holder +0x70).
+                with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    f.remove_sync_effects(object.0);
+                });
                 // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or
                 // another creature's controller its capsule would overlap there.
                 let target = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
@@ -2090,17 +2096,13 @@ pub(crate) fn live_subactions(
 /// The sub-action 51 of a creature's ExecuteEffect under way. The handler keeps its record while the same effect shows (it
 /// writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and the
 /// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
-fn executing_effect_subactions(
-    world: &paragon_core::World,
-    object: u32,
-    data: &dyn paragon_core::Data,
-) -> Option<Vec<paragon_core::Subaction>> {
+fn executing_effect_subactions(world: &paragon_core::World, object: u32) -> Option<Vec<paragon_core::Subaction>> {
     // An inactive creature's update and steps do not run (0x006BE6FF; INFERRED, #169): its 32 stands queued, as the
     // game's file has it, and is not begun here.
     if !world.get(object)?.active {
         return None;
     }
-    let shown = execute_effect_subaction(world, object, data)?;
+    let shown = execute_effect_subaction(world, object)?;
     let kept = world.get(object)?.resumed.as_ref().filter(|subs| {
         subs.iter()
             .any(|s| s.kind == shown.kind && s.ints.first() == shown.ints.first())
@@ -2114,7 +2116,6 @@ pub(crate) fn live_of(
     world: &bevy::ecs::world::World,
 ) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::Subaction>> + '_ {
     let script = world.get_resource::<ScriptWorld>();
-    let install = world.get_resource::<crate::world::level::Install>();
     let now = script.map_or(0.0, creature_clock);
     let mut held = std::collections::HashMap::new();
     for entity in world.iter_entities() {
@@ -2125,7 +2126,7 @@ pub(crate) fn live_of(
     }
     move |object, command| {
         if command.kind == paragon_core::EXECUTE_EFFECT {
-            return executing_effect_subactions(&script?.0, object, &InstallData::new(&install?.0, None));
+            return executing_effect_subactions(&script?.0, object); // 0x00743C70, the save's write of the sub-action
         }
         let (until, animating, kept) = held.get(&object)?;
         live_subactions(

@@ -1005,7 +1005,7 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, [500.0, 500.0, 0.0]);
-    crate::party::select(&mut w, hero, false);
+    crate::party::select(&mut crate::vm::functions::Functions::new(&mut w), hero, false);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     let l = crate::Location {
@@ -1519,6 +1519,29 @@ fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn()
     call(&mut w, &data, c, 303, &[O(robe), I(1003), I(0)]);
     assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1003), I(0)]), [I(0)]);
 }
+/// `CCItem::QueueOnHitEvents` 0x00758180: the item's own on-hit events are posted (0x007581D0 loop) before its runes' (0x0075824B loop).
+#[test]
+fn queue_on_hit_events_0x00758180_posts_the_items_own_before_its_runes() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, d) = (creature(&mut w), creature(&mut w));
+    let make = |w: &mut World, power: i32| {
+        let item = call(w, &data, c, 212, &[s("sword.uti"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(item)] = item[..] else { panic!("{item:?}") };
+        call(w, &data, c, 303, &[O(item), I(4001), I(power)]);
+        item
+    };
+    let sword = make(&mut w, 1);
+    let rune = make(&mut w, 2);
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().runes = vec![rune];
+    w.take_due_events_for_test();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.item_on_hit(c, d, sword);
+    let order: Vec<u32> = f.world.take_due_for_test().into_iter().map(|(to, _)| to).collect();
+    assert_eq!(order, [sword, rune]);
+}
+
 #[test]
 fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     let data = Tables::new();

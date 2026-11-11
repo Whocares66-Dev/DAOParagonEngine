@@ -250,9 +250,8 @@ impl Functions<'_> {
                     object.deactivating,
                 );
                 // GetTopEffectAnimationPriority, called at 0x00661977.
-                let priority =
-                    crate::effects::animation::top_animation_effect(self.data, object) // 0x00661977
-                        .map_or(0, |e| crate::effects::animation::animation_priority(self.data, e)); // 0x00661977
+                let priority = crate::effects::animation::top_animation_effect(object) // 0x00661977
+                    .map_or(0, crate::effects::animation::animation_priority); // 0x00661977
                 let animated = animation != 0 && priority <= 0; // 0x006619C3/0x006619CB, 0x00661AA0/0x00661AA8
                 let length = self
                     .data

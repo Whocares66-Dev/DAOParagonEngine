@@ -192,6 +192,19 @@ fn set_vars(over: &mut Locals, vars: &[Var]) {
     over.resources.extend(saved.resources);
 }
 
+/// The arrays of a saved effect no script command reads, kept to be written back whole: none
+/// where all five are empty.
+fn kept_arrays(e: &SavedEffect) -> Option<Box<paragon_core::KeptArrays>> {
+    let kept = paragon_core::KeptArrays {
+        engine_bools: e.engine.bools.clone(),
+        engine_strings: e.engine.strings.clone(),
+        engine_quaternions: e.engine.quaternions.clone(),
+        bools: e.data.bools.clone(),
+        quaternions: e.data.quaternions.clone(),
+    };
+    (kept != paragon_core::KeptArrays::default()).then(|| Box::new(kept))
+}
+
 fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
     let vectors = |v: &[[f32; 3]]| v.to_vec();
     EffectData {
@@ -204,11 +217,14 @@ fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
         flags: e.flags,
         marks: Vec::new(),
         animation: e.animation,
+        // 0x40EC into +0x38 (`CGameEffect::ReadFromSave` 0x00A656F0).
+        priority: e.priority,
         ints: e.data.ints.clone(),
         floats: e.data.floats.clone(),
         objects: e.data.objects.clone(),
         strings: e.data.strings.clone(),
         vectors: vectors(&e.data.vectors),
+        kept: kept_arrays(e),
         engine: paragon_core::EngineArguments {
             ints: e.engine.ints.clone(),
             floats: e.engine.floats.clone(),

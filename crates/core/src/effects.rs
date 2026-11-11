@@ -135,6 +135,19 @@ pub struct EngineArguments {
     pub vectors: Vec<[f32; 3]>,
 }
 
+/// The arrays of an effect no script command or handler here reads or writes, kept as a save has them so that a saved effect is
+/// written back whole (the record's writer 0x00A65490 writes all seven arrays of each of its two sets at 0x00A655B7): the bools,
+/// the strings and the quaternions of the engine's arguments, and the bools and quaternions of the script's. Boxed on the
+/// effect: nearly every effect has none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeptArrays {
+    pub engine_bools: Vec<i32>,
+    pub engine_strings: Vec<String>,
+    pub engine_quaternions: Vec<[f32; 4]>,
+    pub bools: Vec<i32>,
+    pub quaternions: Vec<[f32; 4]>,
+}
+
 /// An effect's contents.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectData {
@@ -149,6 +162,11 @@ pub struct EffectData {
     pub duration_type: i32,
     pub duration: f32,
     pub flags: i32,
+    /// The effect's animation priority (+0x38): read from effects.gda's `Priority` column for a type of 12 and up
+    /// (`CGameEffect::ReadEffectRow` 0x00A650C0, `JL` at 0x00A650E2 skipping the native types), set by the paralysis handler
+    /// (998, 0x007A05D0) and the death handler (999, 0x007A1326), read back as a save has it (0x40EC into +0x38, 0x00A656F0);
+    /// [`animation::animation_priority`] answers from it.
+    pub priority: i32,
     /// The effect's flag list (`CDataArrays::SetFlag`, 0x00A5B890; not the flags word): the spawned-dead mark is at
     /// index 4.
     pub marks: Vec<i32>,
@@ -160,6 +178,8 @@ pub struct EffectData {
     /// Its script vectors: an effect applied at a location has the location's position in 0 and
     /// its orientation in 1 (here `[facing, 0, 0]`, a location keeping a facing).
     pub vectors: Vec<[f32; 3]>,
+    /// The arrays no script command reaches, kept as a save has them (see [`KeptArrays`]); none where all are empty.
+    pub kept: Option<Box<KeptArrays>>,
     /// The engine's arguments (`SetEffectEngine*`).
     pub engine: EngineArguments,
     /// Its invalid word (+0x48): set by `SetIsCurrentEffectValid(FALSE)` and by its removal, as

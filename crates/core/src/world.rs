@@ -707,6 +707,8 @@ pub struct World {
     pub(crate) effect_events: crate::effects::Running,
     /// properties.gda's rows, read once (properties.rs).
     pub(crate) property_rows: Option<std::sync::Arc<crate::world::properties::Rows>>,
+    /// Whether table 0x10E's party-wide rows are in `property_rows` (read once a hero is set up, properties.rs).
+    pub(crate) party_rows_loaded: bool,
     /// The party-wide properties (ids 2000 and up, `s_partyProperties`): one shared set, by (property, value kind).
     pub(crate) party_properties: HashMap<(i32, i32), f32>,
     /// Creatures a death effect took, for the host to play their death (effects.rs). `expire_effects` finishes each
@@ -941,6 +943,7 @@ impl Default for World {
             tracked: Vec::new(),
             effect_events: Default::default(),
             property_rows: None,
+            party_rows_loaded: false,
             party_properties: HashMap::new(),
             dying: Vec::new(),
             death_restarts: Vec::new(),

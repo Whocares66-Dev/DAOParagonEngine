@@ -294,10 +294,6 @@ impl Functions<'_> {
     /// the power, no int 2 in the engine (here 0). The script that runs is engineevents.gda's row 65, `rules_core`
     /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).
     pub(crate) fn item_on_hit(&mut self, creator: u32, target: u32, item: u32) {
-        // The raise recurses over the runes (+0x4BC) after the item's own (0x00758180).
-        for rune in self.runes_of(item) {
-            self.item_on_hit(creator, target, rune);
-        }
         for (id, power) in self.item_properties(item) {
             if self.property_int(id, "IPType") != IP_ON_HIT {
                 continue;
@@ -316,6 +312,11 @@ impl Functions<'_> {
                     script: None,
                 },
             );
+        }
+        // The raise recurses over the runes (+0x4BC) after the item's own events are posted: the post loop at 0x007581D0 ends
+        // (0x007581E3, the post `CALL` at 0x007581F2) before the rune loop at 0x0075824B, so the item's events run first among those due together.
+        for rune in self.runes_of(item) {
+            self.item_on_hit(creator, target, rune);
         }
     }
 

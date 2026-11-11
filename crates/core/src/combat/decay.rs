@@ -251,7 +251,7 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     if !f
         .world
         .get(id)
-        .is_some_and(|o| crate::effects::has_top_death_effect(f.data, o, true))
+        .is_some_and(|o| crate::effects::has_top_death_effect(o, true))
     {
         return;
     }

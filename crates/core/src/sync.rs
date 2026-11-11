@@ -41,7 +41,7 @@ pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
         return e.ints.first().copied().unwrap_or(0) > 0;
     }
     e.ability != 0
-        && animation_priority(Some(data), e) > 0
+        && animation_priority(e) > 0
         && e.animation != 0
         && data
             .m2da_float(TABLE_SYNC_ABILITIES, "Percentage", e.ability, "")
@@ -70,11 +70,8 @@ pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> O
         return None;
     }
     // The holder's top effect (creature +0x158 through 0x004621C0, `effects::top_animation_effect`).
-    let top = world
-        .get(holder)
-        .and_then(|o| top_animation_effect(Some(data), o))
-        .map(|t| animation_priority(Some(data), t));
-    if top.is_some_and(|top| top >= animation_priority(Some(data), e)) {
+    let top = world.get(holder).and_then(top_animation_effect).map(animation_priority);
+    if top.is_some_and(|top| top >= animation_priority(e)) {
         return Some(("its holder shows an effect as strong", true));
     }
     let distance = data.m2da_float(TABLE_SYNC_ABILITIES, "Distance", e.ability, "")?;
@@ -282,13 +279,14 @@ mod tests {
         id
     }
 
-    /// An effect as made (0x00A650C0): its animation (+0x34) from effects.gda's row for its type.
+    /// An effect as made (0x00A650C0): its animation (+0x34) and priority (+0x38) from effects.gda's row for its type.
     fn effect(kind: i32, creator: u32, ability: i32, victim: u32) -> EffectData {
         EffectData {
             kind,
             creator,
             ability,
             animation: Rows.m2da_int(TABLE_EFFECTS, "Animation", kind, "").unwrap_or(0),
+            priority: Rows.m2da_int(TABLE_EFFECTS, "Priority", kind, "").unwrap_or(0),
             objects: vec![OBJECT_INVALID, victim],
             ..EffectData::default()
         }
@@ -305,7 +303,7 @@ mod tests {
     fn grabs_and_overwhelms_are_sync_by_their_rows() {
         let e = effect(TYPE_GRABBING, 1, 90036, 2);
         assert!(is_sync(&Rows, &e));
-        assert_eq!(animation_priority(Some(&Rows), &e), 990);
+        assert_eq!(animation_priority(&e), 990);
         // The ability makes it: a knockdown of no ability is none, one of the grab's would be.
         assert!(!is_sync(&Rows, &effect(1014, 1, 0, 2)));
         assert!(is_sync(&Rows, &effect(1014, 1, 90036, 2)));

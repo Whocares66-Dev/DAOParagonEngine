@@ -123,6 +123,7 @@ impl Functions<'_> {
     pub fn backpack_count(&self, tag: &str) -> i32 {
         backpack(self.world)
             .into_iter()
+            // The tag compared exactly, no case folding (0x00761657, `Backpack::CountByTag`).
             .filter(|&i| self.world.get(i).is_some_and(|o| o.tag == tag))
             .map(|i| {
                 if self.stacks(i) {
@@ -158,6 +159,7 @@ impl Functions<'_> {
             while left > 0 {
                 let Some(item) = backpack(self.world)
                     .into_iter()
+                    // `FindByTag`'s compare is the same exact string `==` (0x00761408).
                     .find(|&i| self.world.get(i).is_some_and(|o| o.tag == *tag))
                 else {
                     break;

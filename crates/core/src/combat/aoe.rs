@@ -459,7 +459,7 @@ impl Functions<'_> {
             Some(o) => *o = id,
             None => e.objects.push(id),
         }
-        scan_area_of_effect(self.world, id, None);
+        scan_area_of_effect(self.world, id, None, None);
     }
 
     /// The end of an area of effect's effect (EFFECT_TYPE_AOE's remove handler 0x007A0520, DAOLib
@@ -544,14 +544,18 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
 /// (0x007E5E46). It walks the area's objects by x
 /// from the least x of the centres less the radius and 0.5, and stops after an object, not inside, whose x is more
 /// than the radius past the greatest. Only an active (slot 0x6C, 0x00699FA0) creature (type byte 6) not dead
-/// (ForScript_IsDead, asked of every object: `World::is_dead`) counts: [`area_of_effect_membership`].
-pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<[f32; 3]>) {
-    let Some((area, centre, radius)) = world
+/// (ForScript_IsDead, asked of every object: `World::is_dead`) counts: [`area_of_effect_membership`]. Its two arguments are `from`
+/// (param_2: for a move the sphere's current centre, the move's slot pushing its own +0x120) and `centre`, the override
+/// (param_3: the centre it left; null for the others, and then the object's own +0x120, `MOVAPS XMM0,[ESI+0x120]` at 0x007E5986,
+/// else `MOVAPS XMM0,[EDI]` at 0x007E5981).
+pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<[f32; 3]>, centre: Option<[f32; 3]>) {
+    let Some((area, own, radius)) = world
         .get(aoe)
         .and_then(|o| o.aoe.as_ref().map(|a| (o.area, o.position, a.radius)))
     else {
         return;
     };
+    let centre = centre.unwrap_or(own);
     let (low, high) = from.map_or((centre[0], centre[0]), |f| (f[0].min(centre[0]), f[0].max(centre[0])));
     let mut walk: Vec<(f32, u32)> = world
         .ids()
@@ -566,24 +570,30 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<[f32
         if !o.is_active() || world.is_dead(id) {
             continue;
         }
-        let inside = o.kind == ObjectType::Creature && area_of_effect_membership(world, aoe, id, from);
+        let inside = o.kind == ObjectType::Creature && area_of_effect_membership(world, aoe, id, from, centre);
         if !inside && x - high > radius {
             return;
         }
     }
 }
 
-/// One creature's part of the scan (0x007E5950, 0x007E5B23–0x007E5D57): whether it is inside now. A sphere moved from
-/// `from` first enters a creature not listed that the segment from `from` to its centre passed within the radius of
-/// while its centre now is not (pushed and ENTER; then the test below takes it off with an EXIT). The point the
-/// segment is measured to is the creature's position plus `from` (read, 0x007E5B29 to 0x007E5B56: the listing adds the
+/// One creature's part of the scan (0x007E5950, 0x007E5B23–0x007E5D57): whether it is inside now. A sphere scanned with a `from`
+/// first enters a creature not listed that the segment from `centre` to `from` passed within the radius of while it is
+/// not within the radius of `from` (pushed and ENTER; then the test below takes it off with an EXIT, 0x007E5B4D). The point
+/// the segment is measured to is the creature's position plus `centre` (read, 0x007E5B29 to 0x007E5B56: the listing adds the
 /// two, where the nearest point to the creature would take its position alone), so it finds one only near the origin
-/// or on a line through it: the exe's own reading, kept. Inside (a sphere: the
-/// 3D distance to its centre within the radius; anything else: slot 97, [`AoeData::contains`]) and not listed: pushed
+/// or on a line through it: the exe's own reading, kept. Inside (a sphere: the 3D distance to `from` within the radius, 0x007E5C17,
+/// or to the centre where there is no `from`, 0x007E5CBE; anything else: slot 0x180, [`AoeData::contains`]) and not listed: pushed
 /// onto the creature's +0xBA8 (0x0076B540) and sent ENTER unless withheld ([`enter_withheld`]). Outside and listed:
 /// taken off (0x004E9640) and sent EXIT. All queued.
-fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: Option<[f32; 3]>) -> bool {
-    let Some((a, centre)) = world.get(aoe).and_then(|o| o.aoe.clone().map(|a| (a, o.position))) else {
+fn area_of_effect_membership(
+    world: &mut World,
+    aoe: u32,
+    creature: u32,
+    from: Option<[f32; 3]>,
+    centre: [f32; 3],
+) -> bool {
+    let Some((a, own)) = world.get(aoe).and_then(|o| o.aoe.clone().map(|a| (a, o.position))) else {
         return false;
     };
     let Some(at) = world.get(creature).map(|c| c.position) else {
@@ -593,16 +603,17 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
     let inside = if a.shape == b'S' {
         if let Some(from) = from
             && !was
-            && distance(at, nearest_on_segment(from, centre, add(at, from))) <= a.radius
-            && distance(at, centre) > a.radius
+            && distance(at, nearest_on_segment(centre, from, add(at, centre))) <= a.radius // 0x007E5B4D, 0x007E5B95
+            && distance(at, from) > a.radius
+        // 0x007E5BC5
         {
             list_in(world, creature, aoe, true);
             queue_region_event(world, aoe, true, creature);
             was = true;
         }
-        distance(at, centre) <= a.radius
+        distance(at, from.unwrap_or(centre)) <= a.radius // 0x007E5C17 (`from`), 0x007E5CBE (null `from`)
     } else {
-        a.contains(centre, at)
+        a.contains(own, at)
     };
     if inside && !was {
         list_in(world, creature, aoe, true);
@@ -763,7 +774,7 @@ impl Functions<'_> {
                 a.place_corners(at, facing);
             }
         }
-        scan_area_of_effect(self.world, aoe, None);
+        scan_area_of_effect(self.world, aoe, None, None);
     }
 
     /// What a creature's location set does to the areas of effect attached to it (read): the loop at the end of the
@@ -807,10 +818,10 @@ impl Functions<'_> {
                 if let Some(o) = self.world.get_mut(aoe) {
                     o.position = at;
                 }
-                scan_area_of_effect(self.world, aoe, Some(left));
+                scan_area_of_effect(self.world, aoe, Some(at), Some(left)); // the current centre and the one it left
             }
             list_in(self.world, creature, aoe, true);
-            scan_area_of_effect(self.world, aoe, None);
+            scan_area_of_effect(self.world, aoe, None, None);
         }
     }
 }
@@ -1178,7 +1189,8 @@ mod tests {
             radius: 1.0,
             ..AoeData::default()
         });
-        scan_area_of_effect(&mut w, aoe, Some([0.0, 0.0, 0.0]));
+        let now = w.get(aoe).unwrap().position;
+        scan_area_of_effect(&mut w, aoe, Some(now), Some([0.0, 0.0, 0.0]));
         let log = crate::vm::events::dispatch(&mut w, &mut Table, None).log;
         let mut want = printed(ENTER, OBJECT_INVALID, passed, 0, aoe, false);
         want.extend(printed(EXIT, OBJECT_INVALID, passed, 0, aoe, false));
@@ -1204,7 +1216,8 @@ mod tests {
             radius: 1.0,
             ..AoeData::default()
         });
-        scan_area_of_effect(&mut w, aoe, Some([100.0, 0.0, 0.0]));
+        let (now, left) = (w.get(aoe).unwrap().position, w.get(passed).unwrap().position);
+        scan_area_of_effect(&mut w, aoe, Some(now), Some(left));
         let log = crate::vm::events::dispatch(&mut w, &mut Table, None).log;
         assert_eq!(log, printed(ENTER, OBJECT_INVALID, there, 0, aoe, true));
     }
@@ -1232,7 +1245,7 @@ mod tests {
             owner,
             ..AoeData::default()
         });
-        scan_area_of_effect(&mut w, aoe, None);
+        scan_area_of_effect(&mut w, aoe, None, None);
         assert!(listed(&w, owner, aoe) && !listed(&w, near, aoe));
         crate::vm::events::dispatch(&mut w, &mut Table, None);
 

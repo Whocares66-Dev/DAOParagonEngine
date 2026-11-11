@@ -211,7 +211,7 @@ pub(in crate::scripting) fn effect_poses(
         if let Some(pose) = performer.pose.as_mut() {
             raise_pose_impacts(&mut world.0, &data, object.0, pose, now);
         }
-        let top = top_effect(&world.0, object.0, &data);
+        let top = top_effect(&world.0, object.0);
         let shown = performer.pose.as_ref().map(|p| (p.kind, p.row, p.step_end, p.ending));
         match (top, shown) {
             // The same effect still tops: a one-shot's step ends and its TransitionTo takes over.
@@ -472,7 +472,8 @@ pub(in crate::scripting) fn effect_poses(
             performer.borrowed = None;
             performer.borrowed_clips.clear();
         }
-        if performer.pose.is_none() && !shows_an_effect(&world.0, object.0, &data) {
+        let shows = shows_an_effect(&world.0, object.0); // 0x007AACB7
+        if performer.pose.is_none() && !shows {
             end_execute_effect(&mut world.0, object.0, now, &mut trace_lines);
         }
     }
@@ -493,7 +494,8 @@ pub(in crate::scripting) fn effect_poses(
         if !creature && paragon_core::begin_execute_effect(&mut world.0, o) {
             trace_lines.push(format!("{now:.2} s: object {o} begins command 32"));
         }
-        if executing_effect(&world.0, o) && !shows_an_effect(&world.0, o, &data) {
+        let shows = shows_an_effect(&world.0, o); // 0x007AACB7
+        if executing_effect(&world.0, o) && !shows {
             end_execute_effect(&mut world.0, o, now, &mut trace_lines);
         }
     }

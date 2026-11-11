@@ -383,7 +383,7 @@ pub fn center_on_object(
     id: u32,
     targets: &mut MessageWriter<crate::camera::CameraTarget>,
 ) {
-    paragon_core::select(world, id, false);
+    paragon_core::select(&mut paragon_core::Functions::new(world), id, false);
     targets.write(crate::camera::CameraTarget::Snap);
 }
 

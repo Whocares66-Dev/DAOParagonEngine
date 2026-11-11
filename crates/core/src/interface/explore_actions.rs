@@ -191,7 +191,7 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
             }
         }
         KIND_SELECT => {
-            crate::party::select(f.world, target, false);
+            crate::party::select(f, target, false);
         }
         KIND_DESELECT => crate::party::deselect(f.world, target),
         KIND_USE => {

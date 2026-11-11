@@ -1,6 +1,6 @@
 //! An effect's animation: its priority, the one a creature shows on top, and the execute-effect command that plays it.
 
-use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LAST_NATIVE, TABLE_EFFECTS};
+use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LAST_NATIVE};
 use crate::commands::EXECUTE_EFFECT;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -9,29 +9,28 @@ use crate::world::{ObjectType, World};
 /// EFFECT_TYPE_PARALYZE, a native type: its handler (0x007A05B0) sets the effect's priority (+0x38) to 998 and its flags
 /// (+0x3C) to 0xFF (DAOLib dev/ANIMATION.md, "Paralysis plays no clip").
 pub(crate) const TYPE_PARALYZE: i32 = 8;
-const PARALYZE_PRIORITY: i32 = 998;
-/// `CGameEffect::GetAnimationPriority` (0x00A65380) for duration type 6.
-const DEATH_PRIORITY: i32 = 999;
+/// The priority the paralysis handler sets (`MOV dword ptr [ESI + 0x38], 0x3e6`, 0x007A05D0).
+pub(super) const PARALYZE_PRIORITY: i32 = 998;
+/// The flags the paralysis handler sets (`MOV dword ptr [ESI + 0x3c], 0xff`, 0x007A05C9).
+pub(super) const PARALYZE_FLAGS: i32 = 0xFF;
+/// `CGameEffect::GetAnimationPriority` (0x00A65380) for duration type 6, and the death handler's own (0x007A1326).
+pub(super) const DEATH_PRIORITY: i32 = 999;
 /// commands.gda's AddBehavior 2 (a hard clear), ExecuteEffect's row (AddBehavior and AddBehaviorSelf both 2).
 const ADD_HARD_CLEAR: i32 = 2;
 
-/// An effect's animation priority, `CGameEffect::GetAnimationPriority` (0x00A65380): 999 for duration type 6 (DEATH); 0 for
-/// a type of 12 and up with no animation (+0x34); else its +0x38, which the constructor (0x00A650C0) copies from effects.gda's
-/// `Priority` and the native types' handlers may set: paralysis 998 (0x007A05B0), the death 999. The other handlers (types 1, 2,
-/// 4, 5, 6, 9, 10, 11) write none (read: 0x007A1820's table and each handler), so a native type has its row's, which is 0
-/// but for the death's and the paralysis's.
-pub fn animation_priority(data: Option<&dyn crate::world::game::Data>, e: &EffectData) -> i32 {
+/// An effect's animation priority, `CGameEffect::GetAnimationPriority` (0x00A65380): 999 for duration type 6 (DEATH, 0x00A65380
+/// `CMP`); 0 for a type of 12 and up with no animation (+0x34); else its +0x38 ([`EffectData::priority`]), which the constructor
+/// reads from effects.gda's `Priority` for a type of 12 and up (0x00A650C0) and the native handlers set: paralysis 998
+/// (0x007A05D0), the death 999 (0x007A1326). The other handlers (types 1, 2, 4, 5, 6, 9, 10, 11) write none (read: 0x007A1820's
+/// table and each handler), so a native type has 0.
+pub fn animation_priority(e: &EffectData) -> i32 {
     if e.duration_type == DURATION_DEATH {
         return DEATH_PRIORITY;
-    }
-    if e.kind == TYPE_PARALYZE {
-        return PARALYZE_PRIORITY;
     }
     if e.kind > LAST_NATIVE && e.animation == 0 {
         return 0;
     }
-    data.and_then(|d| d.m2da_int(TABLE_EFFECTS, "Priority", e.kind, ""))
-        .unwrap_or(0)
+    e.priority
 }
 
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
@@ -42,13 +41,10 @@ pub fn animation_priority(data: Option<&dyn crate::world::game::Data>, e: &Effec
 /// (`HasTopDeathEffect` 0x0079F4C0, `CCCreature::Update` 0x006BE70A).
 /// (`EffectsHolder::GetTopEffectAnimation` 0x0079F240 and `GetTopEffectAnimationPriority` 0x0079F270 read its +0x34 and
 /// `GetAnimationPriority`; the holder's slot 17 gives the list.)
-pub fn top_animation_effect<'a>(
-    data: Option<&dyn crate::world::game::Data>,
-    o: &'a crate::world::Object,
-) -> Option<&'a EffectData> {
+pub fn top_animation_effect(o: &crate::world::Object) -> Option<&EffectData> {
     let mut top: Option<(&EffectData, i32)> = None;
     for e in &o.effects {
-        let p = animation_priority(data, e);
+        let p = animation_priority(e);
         if p > 0 && top.is_none_or(|(_, q)| p >= q) {
             top = Some((e, p));
         }
@@ -69,35 +65,35 @@ fn has_execute_effect(o: &crate::world::Object) -> bool {
 /// 1)` (0x0073D000): in front, static, by commands.gda's add behaviour 2 (`ClearAllCommands(1, 0)` first). Its callers are
 /// slot 0x1C (`Functions::execute_effect`), `CCCreature::Update` ([`update_execute_effect`]) and 0x006978F0 (ID 14155),
 /// whose own callers are not traced.
-fn queue_execute_effect(world: &mut World, data: Option<&dyn crate::world::game::Data>, target: u32, e: &EffectData) {
+fn queue_execute_effect(world: &mut World, target: u32, e: &EffectData) {
     let mut command = crate::commands::CommandData {
         kind: EXECUTE_EFFECT,
         is_static: true,
         ..crate::commands::CommandData::default()
     };
     if e.duration_type == DURATION_INSTANT {
-        command.ints = vec![0, e.animation, animation_priority(data, e)];
+        command.ints = vec![0, e.animation, animation_priority(e)];
         command.objects = vec![OBJECT_INVALID, e.creator];
     }
     crate::commands::queue::queue_command_front(world, target, command, ADD_HARD_CLEAR);
 }
 
-/// `CCCreature::Update`'s own queuing (0x006BE6FF-0x006BE720; read by lib-agent-2, DAOLib 3d0afd0): a creature whose top
+/// Part of `CCCreature::Update` (0x006BE4B0), its own queuing (0x006BE6FF-0x006BE720; read by lib-agent-2, DAOLib 3d0afd0): a creature whose top
 /// effect is valid (+0x48 == 0) and that has no ExecuteEffect current or queued gets one for it (0x00695F20). So a 32 ended
 /// while its effect still stands (SetActive(FALSE)'s ClearAllCommands(1, 1)) comes back on the next update. The host calls
 /// it each frame for each creature it updates. Whether queued.
-pub fn update_execute_effect(world: &mut World, data: Option<&dyn crate::world::game::Data>, creature: u32) -> bool {
+pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
     let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
         return false;
     };
     // 0x006BE706 the top there, 0x006BE70A `CMP [EBX+0x48], 0; JNZ` valid, then 0x006BE714 `0x0073C650(0x20)`.
-    let Some(top) = top_animation_effect(data, o).filter(|t| !t.invalid).cloned() else {
+    let Some(top) = top_animation_effect(o).filter(|t| !t.invalid).cloned() else {
         return false;
     };
     if has_execute_effect(o) {
         return false;
     }
-    queue_execute_effect(world, data, creature, &top);
+    queue_execute_effect(world, creature, &top);
     true
 }
 
@@ -128,7 +124,7 @@ impl Functions<'_> {
     /// animation, the pause (1) where `play_pause` is set, else nothing.
     pub(crate) fn replay_effect_animation(&self, creature: u32, play_pause: bool) -> Option<i32> {
         let o = self.world.get(creature)?;
-        let mut row = top_animation_effect(self.data, o).map_or(0, |e| e.animation);
+        let mut row = top_animation_effect(o).map_or(0, |e| e.animation);
         if row == 0 {
             return play_pause.then_some(crate::performing::PAUSE_ROW);
         }
@@ -156,7 +152,7 @@ impl Functions<'_> {
     /// queue"). So an Overwhelm's caster, whose impact applies EFFECT_TYPE_OVERWHELMING to itself, ends its UseAbility
     /// COMMAND_FAILED_COMMAND_CLEARED, as vanilla's does.
     pub(super) fn execute_effect(&mut self, target: u32, e: &EffectData) {
-        let priority = animation_priority(self.data, e);
+        let priority = animation_priority(e);
         if priority <= 0 {
             return;
         }
@@ -165,11 +161,11 @@ impl Functions<'_> {
             return;
         }
         let outranks = e.duration_type == DURATION_INSTANT
-            && top_animation_effect(self.data, o).is_some_and(|top| priority >= animation_priority(self.data, top));
+            && top_animation_effect(o).is_some_and(|top| priority >= animation_priority(top));
         if has_execute_effect(o) && !outranks {
             return;
         }
-        queue_execute_effect(self.world, self.data, target, e);
+        queue_execute_effect(self.world, target, e);
     }
 
     /// What the apply (0x007A0E30, at 0x007A11DC..0x007A1225, after the APPLY_EFFECT script has run; DAOLib dev/COMBAT.md, "An
@@ -184,10 +180,7 @@ impl Functions<'_> {
         if o.kind != ObjectType::Creature || e.animation <= 0 {
             return true;
         }
-        let priority = self
-            .data
-            .and_then(|d| d.m2da_int(TABLE_EFFECTS, "Priority", e.kind, ""))
-            .unwrap_or(0);
+        let priority = animation_priority(e); // 0x007A11DE
         if priority <= 0 {
             return true;
         }
@@ -227,19 +220,15 @@ pub const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
 /// With them the effect's ability (+0x44) and its object 1 (the partner), which `CCCreature::FillCastRecordFromEffect`
 /// 0x006A3B90 writes into the cast record.
 /// Its type, animation, ability, partner and creator.
-pub fn top_effect(
-    world: &World,
-    object: u32,
-    data: &dyn crate::world::game::Data,
-) -> Option<(i32, i32, i32, u32, u32)> {
-    let e = top_shown(world, object, data)?;
+pub fn top_effect(world: &World, object: u32) -> Option<(i32, i32, i32, u32, u32)> {
+    let e = top_shown(world, object)?;
     let partner = e.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
     Some((e.kind, animation, e.ability, partner, e.creator))
 }
 
 /// The effect [`top_effect`] describes.
-fn top_shown<'a>(world: &'a World, object: u32, data: &dyn crate::world::game::Data) -> Option<&'a EffectData> {
+fn top_shown(world: &World, object: u32) -> Option<&EffectData> {
     world
         .get(object)?
         .effects
@@ -247,7 +236,7 @@ fn top_shown<'a>(world: &'a World, object: u32, data: &dyn crate::world::game::D
         .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
         .filter_map(|e| {
             // The same rank the queuing compares by (`CGameEffect::GetAnimationPriority` 0x00A65380).
-            let priority = animation_priority(Some(data), e);
+            let priority = animation_priority(e); // 0x006977E9, as `QueueEffectAnimation` ranks them
             (priority > 0).then_some((priority, e))
         })
         .max_by_key(|(priority, _)| *priority)
@@ -260,7 +249,7 @@ fn top_shown<'a>(world: &'a World, object: u32, data: &dyn crate::world::game::D
 /// creature already in the row's state goes straight to its loop. None where no effect is shown.
 pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::game::Data, current: i32) -> Option<i32> {
     use crate::performing::{row_loops, row_transition};
-    let e = top_shown(world, object, data)?;
+    let e = top_shown(world, object)?;
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
     // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, the compare and the
     // zero test at 0x00696080 and 0x00696084).
@@ -303,10 +292,8 @@ pub fn pose_end_row(data: &dyn crate::world::game::Data, row: i32) -> i32 {
 
 /// Whether sub-action 51 still has an effect to show (0x004621C0's top, compared at 0x007AACB7): any effect with an
 /// animation priority above 0, an invalid one too (0x007AAC10 tests no validity), the deaths too, which `die` draws rather than the pose (a feign death holds its 32).
-pub fn shows_an_effect(world: &World, object: u32, data: &dyn crate::world::game::Data) -> bool {
-    world
-        .get(object)
-        .is_some_and(|o| top_animation_effect(Some(data), o).is_some())
+pub fn shows_an_effect(world: &World, object: u32) -> bool {
+    world.get(object).is_some_and(|o| top_animation_effect(o).is_some())
 }
 
 /// The sub-action 51 of a creature's ExecuteEffect as a save keeps it (`SubAction::Write` 0x00743C70), made of the effect
@@ -316,12 +303,8 @@ pub fn shows_an_effect(world: &World, object: u32, data: &dyn crate::world::game
 /// none, partner, creator], four flags clear, core and interruptible bytes 0, no time. INFERRED: the flags that other
 /// effects set (a vanilla save has [0, 1, 0, 1] for another), the partner (a sync effect's) always none. None for a
 /// creature with no effect to show.
-pub fn execute_effect_subaction(
-    world: &World,
-    object: u32,
-    data: &dyn crate::world::game::Data,
-) -> Option<crate::commands::Subaction> {
-    let shown = top_animation_effect(Some(data), world.get(object)?)?;
+pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::commands::Subaction> {
+    let shown = top_animation_effect(world.get(object)?)?;
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
     Some(crate::commands::Subaction {
@@ -346,7 +329,7 @@ pub fn executing_effect(world: &World, object: u32) -> bool {
 /// (`CCObject::GetPlayingAnimation` 0x006956B0), the host's.
 pub fn pending_effect(world: &mut World, object: u32, data: &dyn crate::world::game::Data, playing: Option<i32>) {
     if crate::creature_update::updates(world, object) {
-        update_execute_effect(world, Some(data), object);
+        update_execute_effect(world, object);
         death_hold(world, object, data, playing);
     }
 }
@@ -388,7 +371,7 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game:
     // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
     // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.
     let Some(o) = world.get(object) else { return false };
-    if !crate::effects::has_top_death_effect(Some(data), o, false) || world.health_of(object) <= 0 {
+    if !crate::effects::has_top_death_effect(o, false) || world.health_of(object) <= 0 {
         return false;
     }
     let Some(row) = playing.filter(|&r| r != crate::performing::PAUSE_ROW) else {
@@ -507,6 +490,8 @@ mod tests {
             id,
             kind,
             animation,
+            // The stored priority the constructor read from the row (`ReadEffectRow` 0x00A650C0).
+            priority: crate::world::game::Data::m2da_int(&Rows, 136, "Priority", kind, "").unwrap_or(0),
             duration_type: DURATION_TEMPORARY,
             ..EffectData::default()
         }
@@ -519,12 +504,12 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
-        assert!(execute_effect_subaction(&world, c, &Rows).is_none());
+        assert!(execute_effect_subaction(&world, c).is_none());
         let mut shown = effect(1, 1041, 250);
         shown.ability = 13002;
         shown.creator = c;
         world.get_mut(c).unwrap().effects.push(shown);
-        let sub = execute_effect_subaction(&world, c, &Rows).expect("a feign death shows");
+        let sub = execute_effect_subaction(&world, c).expect("a feign death shows");
         assert_eq!(sub.kind, 51);
         assert_eq!(sub.ints, [1041, 0, 0, 0, 0, 13002]);
         assert_eq!(sub.flags, [false; 4]);
@@ -574,7 +559,7 @@ mod tests {
         world.get_mut(c).unwrap().effects.push(effect(1, 1027, 271));
         start_execute_effect(&mut world, c, &Rows, None);
         assert!(executing_effect(&world, c));
-        assert!(shows_an_effect(&world, c, &Rows));
+        assert!(shows_an_effect(&world, c));
         // Ended under its standing effect, the 32 comes back on the next update (CCCreature::Update 0x006BE6FF).
         world.complete(c, crate::commands::CLEARED);
         start_execute_effect(&mut world, c, &Rows, None);
@@ -582,9 +567,9 @@ mod tests {
         while world.next_due_to().is_some() {}
         world.get_mut(c).unwrap().effects.clear();
         world.get_mut(c).unwrap().effects.push(effect(2, 1041, 250));
-        assert!(shows_an_effect(&world, c, &Rows), "a feign death holds the 32");
+        assert!(shows_an_effect(&world, c), "a feign death holds the 32");
         world.get_mut(c).unwrap().effects.clear();
-        assert!(!shows_an_effect(&world, c, &Rows));
+        assert!(!shows_an_effect(&world, c));
         end_execute_effect(&mut world, c);
         // Sub-action 51 done: the 32 is current, finished, until the next step's head ends it.
         assert!(world.finished(c) && !executing_effect(&world, c));

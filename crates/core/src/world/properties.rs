@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::vm::functions::Functions;
+use crate::world::game::Data;
 use crate::world::{Object, ObjectType, World};
 
 /// script.ldf's `PROPERTY_VALUE_*`.
@@ -237,14 +238,14 @@ pub fn party_properties_saved(world: &World) -> Vec<(i32, f32)> {
 
 /// A saved party-wide property put back (the load reads the list for the player character only, after SetFollowerState has
 /// built the set from table 270, and skips an index past the array: LoadFromStruct, DAOLib dev/PROPERTIES.md): its base as
-/// read, not clamped. An index the table has no row for, where the rows are known, is past the array.
+/// read, not clamped. An index the table has no row for, where the party rows are read, is past the array.
 pub fn restore_party_property(world: &mut World, index: i32, base: f32) {
     let property = PARTY_FIRST + index;
     if index < 0
         || world
             .property_rows
             .as_ref()
-            .is_some_and(|rows| !rows.contains_key(&property))
+            .is_some_and(|rows| world.party_rows_loaded && !rows.contains_key(&property))
     {
         return;
     }
@@ -437,60 +438,70 @@ pub enum TreeOrder {
     WeaponTrees { equip: bool },
 }
 
+/// One definition row of a properties table, as the creature table's loop and the heroic tables' read it: the row
+/// present (None where the table ends or has a gap), its `Type` string giving the class the property is made as (DEPLETABLE or
+/// SIMPLE, any other an attribute), its `EngineLink` the link, and the Min and Max `SetLimitsFromRow` sets. `regen` is the
+/// creature table's own: its two regeneration effect columns.
+fn definition_row(data: &dyn Data, table: i32, id: i32, regen: bool) -> Option<Row> {
+    let kind = data.m2da_string(table, "Type", id, "")?;
+    let kind = match kind.to_ascii_uppercase().as_str() {
+        "DEPLETABLE" => Kind::Depletable,
+        "SIMPLE" => Kind::Simple,
+        _ => Kind::Attribute,
+    };
+    let int = |c| data.m2da_int(table, c, id, "").unwrap_or(0);
+    Some(Row {
+        kind,
+        min: data.m2da_float(table, "Min", id, "").unwrap_or(f32::MIN),
+        max: data.m2da_float(table, "Max", id, "").unwrap_or(f32::MAX),
+        link: int("EngineLink"),
+        regen: if regen { int("NonCombatEffect") } else { 0 },
+        regen_combat: if regen { int("CombatEffect") } else { 0 },
+    })
+}
+
 impl Functions<'_> {
     /// properties.gda's rows, read once from the data tables and kept on the world; none where
     /// there are no tables (then `row`'s stand-ins).
     pub(crate) fn property_rows(&mut self) -> Arc<Rows> {
-        if let Some(rows) = &self.world.property_rows {
-            return rows.clone();
-        }
         let Some(data) = self.data else {
-            return Arc::default();
+            return self.world.property_rows.clone().unwrap_or_default();
         };
-        let mut rows = Rows::new();
-        for id in 0..256 {
-            let Some(kind) = data.m2da_string(TABLE, "Type", id, "") else {
-                continue;
-            };
-            let kind = match kind.to_ascii_uppercase().as_str() {
-                "DEPLETABLE" => Kind::Depletable,
-                "SIMPLE" => Kind::Simple,
-                _ => Kind::Attribute,
-            };
-            let float = |c| data.m2da_float(TABLE, c, id, "");
-            let int = |c| data.m2da_int(TABLE, c, id, "").unwrap_or(0);
-            rows.insert(
-                id,
-                Row {
-                    kind,
-                    min: float("Min").unwrap_or(f32::MIN),
-                    max: float("Max").unwrap_or(f32::MAX),
-                    link: int("EngineLink"),
-                    regen: int("NonCombatEffect"),
-                    regen_combat: int("CombatEffect"),
-                },
-            );
-        }
-        // The heroic definitions' rows (ids 1000 and 2000 up, by row of their tables): all SIMPLE, no engine link.
-        for (table, first) in [(TABLE_HEROIC, HEROIC_FIRST), (TABLE_HEROIC_PARTY, PARTY_FIRST)] {
-            for i in 0..256 {
-                if data.m2da_string(table, "Type", i, "").is_none() {
-                    break;
+        let mut rows = match &self.world.property_rows {
+            Some(rows) => rows.clone(),
+            None => {
+                let mut rows = Rows::new();
+                for id in 0..256 {
+                    if let Some(row) = definition_row(data, TABLE, id, true) {
+                        rows.insert(id, row);
+                    }
                 }
-                rows.insert(
-                    first + i,
-                    Row {
-                        kind: Kind::Simple,
-                        min: data.m2da_float(table, "Min", i, "").unwrap_or(f32::MIN),
-                        max: data.m2da_float(table, "Max", i, "").unwrap_or(f32::MAX),
-                        link: 0,
-                        regen: 0,
-                        regen_combat: 0,
-                    },
-                );
+                // The heroic definitions' rows (ids 1000 up, by row of the table), the creature's own set: read whatever the
+                // creature (`LoadHeroicDefinitions` 0x007966D0, the table 0x10D loop from 0x00796720), each row's Type and EngineLink
+                // handed to the property's making as the creature table's are (0x007967C2).
+                for i in 0..256 {
+                    let Some(row) = definition_row(data, TABLE_HEROIC, i, false) else {
+                        break;
+                    };
+                    rows.insert(HEROIC_FIRST + i, row);
+                }
+                Arc::new(rows)
             }
+        };
+        // The party-wide rows (ids 2000 up, table 0x10E into `s_partyProperties`) are read only where the creature being set up is
+        // the hero (`isHero != 1` returns before them, 0x00796811, `JNZ`): until a hero is set up the set has none, then it is
+        // filled once and kept, as the static vector is.
+        let hero_set_up = self.world.is_hero(self.world.hero()); // `EnsurePartyData`'s isHero argument (0x0071CCD0)
+        if !self.world.party_rows_loaded && hero_set_up {
+            let rows = Arc::make_mut(&mut rows);
+            for i in 0..256 {
+                let Some(row) = definition_row(data, TABLE_HEROIC_PARTY, i, false) else {
+                    break;
+                };
+                rows.insert(PARTY_FIRST + i, row);
+            }
+            self.world.party_rows_loaded = true;
         }
-        let rows = Arc::new(rows);
         self.world.property_rows = Some(rows.clone());
         rows
     }
@@ -1617,5 +1628,40 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("combatant", 1);
         super::tick_cooldowns(&mut w, 1.0);
         assert_eq!(end(&w), 21.0, "a non-combatant's cooldowns stand");
+    }
+
+    /// `LoadHeroicDefinitions` 0x007966D0: a heroic row takes its Type and EngineLink (0x007967C2), and table 0x10E's party rows are
+    /// read only once a hero is set up (0x00796811).
+    #[test]
+    fn load_heroic_definitions_0x007966d0_reads_type_and_link_and_the_party_rows_only_for_a_hero() {
+        struct Heroic;
+        impl Data for Heroic {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == TABLE_HEROIC && row == 0 && column == "EngineLink").then_some(1)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                match (table, column, row) {
+                    (TABLE_HEROIC, "Type", 0) => Some("DEPLETABLE".into()),
+                    (TABLE_HEROIC_PARTY, "Type", 0) => Some("SIMPLE".into()),
+                    _ => None,
+                }
+            }
+        }
+        let mut w = World::default();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.remove(crate::world::CHAR_TYPE);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Heroic);
+        let rows = f.property_rows();
+        assert_eq!(
+            (rows[&HEROIC_FIRST].kind, rows[&HEROIC_FIRST].link),
+            (Kind::Depletable, 1)
+        );
+        assert!(!rows.contains_key(&PARTY_FIRST), "no hero set up: no party rows");
+        f.world.get_mut(hero).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        assert!(f.property_rows().contains_key(&PARTY_FIRST));
     }
 }

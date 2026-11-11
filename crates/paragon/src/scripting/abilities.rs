@@ -436,13 +436,6 @@ impl Caster<'_> {
             self.play(pause, true);
         }
     }
-
-    fn face(&mut self, there: Vec3) {
-        let way = there.truncate() - self.at.translation.truncate();
-        if way.length_squared() > 1e-6 {
-            self.walker.facing = f32::atan2(-way.x, way.y);
-        }
-    }
 }
 
 impl Abilities<'_> {
@@ -1037,20 +1030,21 @@ impl Abilities<'_> {
             let wait = run == paragon_core::TurnRun::Turning;
             if wait || state.turning {
                 state.turning = true;
+                // A later run within a degree still gives the controller the way and steps it once before it ends the turn (0x007A5345,
+                // 0x007A534E); the first run within a degree returns at once (0x007A52D3) with no step.
+                body.walker.turning = Some(desired);
+                let (drawn, ms) = (
+                    paragon_core::drawn(&self.world.0, object),
+                    self.world.0.update_ms(object, self.ms),
+                );
+                crate::movement::transition::turn_toward_update(body.walker, drawn, desired, ms); // 0x007A534E
                 if wait {
-                    body.walker.turning = Some(desired);
-                    crate::movement::transition::turn_toward_update(
-                        body.walker,
-                        paragon_core::drawn(&self.world.0, object),
-                        desired,
-                        self.world.0.update_ms(object, self.ms),
-                    );
                     return (Some(state), None);
                 }
+                // The angle measured before the step at most a degree (0x007A53F8): `ClearMoveTarget` and `RequestStop`, no write of the
+                // goal's own direction, so the facing stays where the last step put it, within a degree of it.
+                body.walker.turning = None;
             }
-        }
-        if let Some(goal) = goal {
-            body.face(goal);
         }
         // The builder queued no sub-action 50 for a row with an unreadable conjure column (`AbilityRow::conjure_unread`,
         // 0x00744576, 0x00744596, 0x007445B6): the approach and the turn were all there was, and the command ends after them.

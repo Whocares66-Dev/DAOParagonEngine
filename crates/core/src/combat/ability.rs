@@ -1288,8 +1288,9 @@ mod tests {
         check_use_why(&mut f, caster, ability, "", OBJECT_INVALID)
     }
 
-    /// An effect made takes its row's flags and animation from effects.gda, and a creature under one that disables its
-    /// type's abilities may not use them (-8), until the effect is gone.
+    /// An effect of a scripted type takes its row's flags and animation from effects.gda (`ReadEffectRow` 0x00A650C0; a native type
+    /// none, the paralysis's handler setting its own), and a creature under one that disables its type's abilities may not use
+    /// them (-8), until the effect is gone.
     #[test]
     fn a_paralysed_creature_uses_no_ability() {
         let (mut world, _scripts, caster, _) = scene(RESULT_SUCCESS);
@@ -1299,9 +1300,10 @@ mod tests {
         let stun = f.new_effect(1027, caster);
         let paralysis = f.new_effect(8, caster);
         assert_eq!((stun.flags, stun.animation), (543, 271));
-        assert_eq!((paralysis.flags, paralysis.animation), (1023, 0));
+        assert_eq!((paralysis.flags, paralysis.animation), (0, 0));
         assert_eq!(f.new_effect(0, caster).flags, 0);
-        world.get_mut(caster).unwrap().effects.push(paralysis);
+        f.apply_effect(caster, paralysis);
+        assert_eq!(f.world.get(caster).unwrap().effects[0].flags, 0xFF);
         // Spells (bit 16) are among both effects' flags.
         assert_eq!(
             usable_with(&mut world, &EffectRows, caster, ARCANE_BOLT).err(),
@@ -1368,7 +1370,7 @@ mod tests {
             f.data = Some(&EffectRows);
             f.new_effect(8, caster)
         };
-        world.get_mut(caster).unwrap().effects.push(paralysis);
+        Functions::new(&mut world).apply_effect(caster, paralysis);
         assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
         // An active modal ability is usable with no more said (so it can be turned off).
         world.get_mut(caster).unwrap().creature.modal.push(ARCANE_BOLT);

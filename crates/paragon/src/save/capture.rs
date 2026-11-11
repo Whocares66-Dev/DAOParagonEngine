@@ -113,27 +113,32 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
                 .ends
                 .map_or(0.0, |end| (f64::from(e.duration) - (end - now)).max(0.0) as f32),
             animation: e.animation,
-            priority: 0,
+            // `CGameEffect::GetAnimationPriority` (0x00A65380), written at 0x00A6555D to 0x40EC.
+            priority: paragon_core::animation_priority(e), // the call at 0x00A6555D
             creator: e.creator,
             ability: e.ability,
             flags: e.flags,
             engine: DataArrays {
                 ints: e.engine.ints.clone(),
                 floats: e.engine.floats.clone(),
-                bools: Vec::new(),
+                bools: e.kept.as_ref().map(|k| k.engine_bools.clone()).unwrap_or_default(),
                 objects: e.engine.objects.clone(),
-                strings: Vec::new(),
+                strings: e.kept.as_ref().map(|k| k.engine_strings.clone()).unwrap_or_default(),
                 vectors: e.engine.vectors.clone(),
-                quaternions: Vec::new(),
+                quaternions: e
+                    .kept
+                    .as_ref()
+                    .map(|k| k.engine_quaternions.clone())
+                    .unwrap_or_default(),
             },
             data: DataArrays {
                 ints: e.ints.clone(),
                 floats: e.floats.clone(),
-                bools: Vec::new(),
+                bools: e.kept.as_ref().map(|k| k.bools.clone()).unwrap_or_default(),
                 objects: e.objects.clone(),
                 strings: e.strings.clone(),
                 vectors: e.vectors.clone(),
-                quaternions: Vec::new(),
+                quaternions: e.kept.as_ref().map(|k| k.quaternions.clone()).unwrap_or_default(),
             },
         })
         .collect()

@@ -1,10 +1,11 @@
 //! An effect applied to its holder and removed: made, kept, its events raised, its properties modified, and an item's
 //! visual effects.
 
+use super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY, TYPE_PARALYZE};
 use super::death::{TYPE_SIMULATE_DEATH, death_animation};
 use super::manager::{EffectFilter, Test};
 use super::{
-    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData,
+    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE,
     TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put,
 };
 use crate::vm::events::EventData;
@@ -38,12 +39,8 @@ const TYPE_2_ENGINE_INT: i32 = 0x47B;
 /// chosen over every effect listed, invalid ones too, is there (0x0079F4B4), of the death duration (0x0079F4BA, +0x28 == 6)
 /// and valid (0x0079F4C0, +0x48 == 0); with `require_flag3` (0x0079F4C9) its flag 3 must also be 1 (0x0079F4CB
 /// `CDataArrays::GetFlag(+0x54, 3)`), which the death's end sets as DEATH is raised ([`super::death::DEATH_RAISED_MARK`]).
-pub fn has_top_death_effect(
-    data: Option<&dyn crate::world::game::Data>,
-    o: &crate::world::Object,
-    require_flag3: bool,
-) -> bool {
-    super::animation::top_animation_effect(data, o).is_some_and(|t| {
+pub fn has_top_death_effect(o: &crate::world::Object, require_flag3: bool) -> bool {
+    super::animation::top_animation_effect(o).is_some_and(|t| {
         t.duration_type == DURATION_DEATH
             && !t.invalid
             && (!require_flag3 || t.marks.get(super::death::DEATH_RAISED_MARK) == Some(&1))
@@ -52,8 +49,8 @@ pub fn has_top_death_effect(
 
 /// [`has_top_death_effect`] or a simulated death held: the apply of a SimulateDeath calls the holder's death hook only without
 /// them (0x007A0E30: `!HasTopDeathEffect(holder, false) && !HasSimulateDeath(0)`).
-fn holds_death_state(o: &crate::world::Object, data: Option<&dyn crate::world::game::Data>) -> bool {
-    has_top_death_effect(data, o, false) || o.effects.iter().any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
+fn holds_death_state(o: &crate::world::Object) -> bool {
+    has_top_death_effect(o, false) || o.effects.iter().any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
 }
 
 /// Whether the effects manager has handlers for a type (`InitHandlerTables` 0x007A1820: apply and remove entries for 1, 2 and
@@ -77,19 +74,20 @@ impl Functions<'_> {
             };
             running.last_id
         };
-        // The effect's constructor (0x00A650C0) copies its row's `Flags` and `Animation` from effects.gda (the native types'
-        // handlers set theirs: the paralysis row's are its 1023 and 998, which the handler's own values equal), so
-        // `GetEffectsFlags` and the engine's own refusals see what the row says of every effect, the scripts' EffectStun
-        // as the native paralysis.
+        // The effect's constructor reads its row of effects.gda (`CGameEffect::ReadEffectRow` 0x00A650C0) only for a type of 12 and
+        // up (`JL` at 0x00A650E2 skips the native types, 0 to 11): `Priority` into +0x38 (0x00A650F5), `Animation` into +0x34 and `Flags` into
+        // +0x3C. A native type keeps the constructor's 0 and its handler sets what it sets (the paralysis's 0xFF and 998, the
+        // death's animation and 999), so `GetEffectsFlags` and the engine's own refusals see the row's of a scripted effect
+        // only, the scripts' EffectStun as the native paralysis.
         let row = |column: &str| {
             self.data
                 .and_then(|d| d.m2da_int(TABLE_EFFECTS, column, kind, ""))
                 .unwrap_or(0)
         };
-        let (flags, animation) = if kind == 0 {
-            (0, 0)
+        let (flags, animation, priority) = if kind <= LAST_NATIVE {
+            (0, 0, 0)
         } else {
-            (row("Flags"), row("Animation"))
+            (row("Flags"), row("Animation"), row("Priority"))
         };
         EffectData {
             id,
@@ -97,6 +95,7 @@ impl Functions<'_> {
             creator,
             flags,
             animation,
+            priority,
             ..EffectData::default()
         }
     }
@@ -173,7 +172,14 @@ impl Functions<'_> {
         if follows {
             put(&mut e.marks, super::death::DEATH_RAISED_MARK, 0, 1);
         }
+        if e.kind == TYPE_PARALYZE {
+            // The paralysis handler (`EffectsManager::ApplyParalyze` 0x007A05B0) sets the effect's flags and priority itself, the
+            // constructor having read no row for a native type.
+            e.flags = PARALYZE_FLAGS; // 0x007A05C9
+            e.priority = PARALYZE_PRIORITY; // 0x007A05D0
+        }
         if e.kind == TYPE_DEATH {
+            e.priority = DEATH_PRIORITY; // `EffectsManager::ApplyDeathEffectHandler` 0x007A1326
             // The exe's native death handler (0x007A12E0) makes it a death effect first, then
             // raises its APPLY_EFFECT itself, so the scripts' Effects_HandleApplyEffectDeath runs.
             e.duration_type = DURATION_DEATH;
@@ -235,7 +241,7 @@ impl Functions<'_> {
         // EFFECT_TYPE_SIMULATE_DEATH (0x415), with no top death effect and no simulated death held: the holder's slot 0x78,
         // `SEffectsHolder_OnDeath` 0x006B3620 (the look-at neutral, the movement stopped, the corpse no obstacle: the host's, from
         // `World::death_notices`), before the effect is queued (0x007A1226).
-        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(target).is_some_and(|o| !holds_death_state(o, self.data)) {
+        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(target).is_some_and(|o| !holds_death_state(o)) {
             self.world.death_notices.push(target);
         }
         // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
@@ -349,7 +355,7 @@ impl Functions<'_> {
         // A SIMULATE_DEATH effect removed with no top death effect and no other simulated death left calls the holder's slot 0x7C
         // (0x007A09B0, the holder's OnRevive): its part the script world holds is the AI level (the look-at, obstacle and physics
         // controller are the host's, from state), as the revive of a health change has it (combat.rs `revive`).
-        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(holder).is_some_and(|o| !holds_death_state(o, self.data)) {
+        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
             crate::party::update_ai_level(self.world, holder);
         }
         // The death effect's remove handler (0x007A1410, table entry 7) walks the three matchers (duration type 5, type 4,

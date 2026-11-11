@@ -1044,9 +1044,9 @@ fn an_update_queues_execute_effect_again_while_the_effect_stands() {
     let mut world = World::default();
     let c = creature(&mut world, "keeper");
     let rows = OverwhelmRows;
-    assert!(!update_execute_effect(&mut world, Some(&rows), c));
+    assert!(!update_execute_effect(&mut world, c));
     apply_with_data(&mut world, c, c, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
-    assert!(!update_execute_effect(&mut world, Some(&rows), c));
+    assert!(!update_execute_effect(&mut world, c));
     world.start_next(c);
     world.get_mut(c).unwrap().current = None;
     world.add_command(
@@ -1056,42 +1056,31 @@ fn an_update_queues_execute_effect_again_while_the_effect_stands() {
             ..Default::default()
         },
     );
-    assert!(update_execute_effect(&mut world, Some(&rows), c));
+    assert!(update_execute_effect(&mut world, c));
     let o = world.get(c).unwrap();
     assert_eq!(o.commands.len(), 1, "the Wait dropped by the add behaviour's clear");
     assert!(o.commands[0].kind == EXECUTE_EFFECT && o.commands[0].is_static);
-    assert!(!update_execute_effect(&mut world, Some(&rows), c));
+    assert!(!update_execute_effect(&mut world, c));
 }
 
 #[test]
 fn animation_priority_as_0x00a65380_answers() {
-    let rows = OverwhelmRows;
-    let of = |kind: i32, duration_type: i32, animation: i32| EffectData {
+    let of = |kind: i32, duration_type: i32, animation: i32, priority: i32| EffectData {
         kind,
         duration_type,
         animation,
+        priority,
         ..EffectData::default()
     };
-    assert_eq!(
-        animation_priority(Some(&rows), &of(OVERWHELMING, DURATION_TEMPORARY, 2019)),
-        10
-    );
-    assert_eq!(animation_priority(Some(&rows), &of(1014, DURATION_TEMPORARY, 148)), 981);
-    // Type 12 and up with no animation: 0, whatever the row's priority.
-    assert_eq!(animation_priority(Some(&rows), &of(1014, DURATION_TEMPORARY, 0)), 0);
-    // The death's duration type: 999; the paralysis's handler: 998; another native type: 0.
-    assert_eq!(
-        animation_priority(Some(&rows), &of(TYPE_DEATH, DURATION_DEATH, 250)),
-        999
-    );
-    assert_eq!(
-        animation_priority(Some(&rows), &of(TYPE_PARALYZE, DURATION_TEMPORARY, 0)),
-        998
-    );
-    assert_eq!(
-        animation_priority(Some(&rows), &of(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0)),
-        0
-    );
+    // The stored priority (+0x38), the constructor's read of the row for a type of 12 and up.
+    assert_eq!(animation_priority(&of(OVERWHELMING, DURATION_TEMPORARY, 2019, 10)), 10);
+    assert_eq!(animation_priority(&of(1014, DURATION_TEMPORARY, 148, 981)), 981);
+    // Type 12 and up with no animation: 0, whatever the stored priority.
+    assert_eq!(animation_priority(&of(1014, DURATION_TEMPORARY, 0, 981)), 0);
+    // The death's duration type: 999 whatever is stored; the paralysis's handler stored 998 and a native type none.
+    assert_eq!(animation_priority(&of(TYPE_DEATH, DURATION_DEATH, 250, 0)), 999);
+    assert_eq!(animation_priority(&of(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 998)), 998);
+    assert_eq!(animation_priority(&of(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, 0)), 0);
 }
 
 #[test]
@@ -2125,14 +2114,21 @@ fn a_simulated_death_notifies_the_holders_death_hook_once() {
     assert_eq!(world.death_notices, [c]);
 }
 
-/// A native type's animation priority is its row's (`GetAnimationPriority` 0x00A65380 reads +0x38, which no native handler but the
-/// paralysis's and the death's writes), not a flat 0.
+/// `CGameEffect::ReadEffectRow` 0x00A650C0 (`JL` at 0x00A650E2): a new effect of a type of 12 and up has its row's Priority,
+/// Animation and Flags; a native type (0 to 11) none of them, its handler setting what it sets (the paralysis's 0xFF and 998).
 #[test]
-fn a_native_types_animation_priority_is_its_rows() {
+fn read_effect_row_0x00a650c0_reads_the_row_only_for_a_scripted_type() {
     struct Row;
     impl crate::world::game::Data for Row {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == 136 && column == "Priority" && row == 9).then_some(7)
+            (table == 136)
+                .then_some(match column {
+                    "Priority" => 7,
+                    "Animation" => 8,
+                    "Flags" => 9,
+                    _ => 0,
+                })
+                .filter(|_| row != 0)
         }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
@@ -2141,16 +2137,15 @@ fn a_native_types_animation_priority_is_its_rows() {
             None
         }
     }
-    let native = EffectData {
-        kind: 9,
-        ..EffectData::default()
-    };
-    let scripted = EffectData {
-        kind: 1500,
-        ..EffectData::default()
-    };
-    assert_eq!(crate::effects::animation::animation_priority(Some(&Row), &native), 7);
-    assert_eq!(crate::effects::animation::animation_priority(Some(&Row), &scripted), 0);
+    let mut world = World::default();
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Row);
+    let native = f.new_effect(9, 0);
+    assert_eq!((native.priority, native.animation, native.flags), (0, 0, 0));
+    let scripted = f.new_effect(1500, 0);
+    assert_eq!((scripted.priority, scripted.animation, scripted.flags), (7, 8, 9));
+    assert_eq!(animation_priority(&native), 0);
+    assert_eq!(animation_priority(&scripted), 7);
 }
 
 /// A hero falling stays selected and controlled until the DEATH event is raised, when the party's Deselect passes control on
@@ -2301,6 +2296,7 @@ fn an_effect_shown_in_its_own_state_starts_at_its_loop() {
     world.get_mut(c).unwrap().effects.push(EffectData {
         kind: OVERWHELMING,
         animation: 2019,
+        priority: 10,
         ..Default::default()
     });
     assert_eq!(
@@ -2450,7 +2446,6 @@ fn a_deaths_command_cleared_before_death_waits_for_it_and_death_comes_once() {
     let mut world = World::default();
     let killer = creature(&mut world, "");
     let victim = creature(&mut world, "keeper");
-    let rows = DeathRows;
     world.now = 1.0;
     apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
     world.start_next(victim);
@@ -2458,7 +2453,7 @@ fn a_deaths_command_cleared_before_death_waits_for_it_and_death_comes_once() {
     world.clear_all_commands(victim);
     world.now = 1.0 + 10.0 * DEATH_DELAY;
     assert!(expire(&mut world).is_empty(), "no DEATH with its command gone");
-    assert!(update_execute_effect(&mut world, Some(&rows), victim));
+    assert!(update_execute_effect(&mut world, victim));
     world.start_next(victim);
     assert_eq!(std::mem::take(&mut world.death_restarts), [victim]);
     assert!(expire(&mut world).is_empty(), "the step starts afresh");
@@ -2469,7 +2464,7 @@ fn a_deaths_command_cleared_before_death_waits_for_it_and_death_comes_once() {
     assert_eq!(expire(&mut world).first().map(String::as_str), Some("4"));
     // Cleared and begun again after its DEATH: none more.
     world.clear_all_commands(victim);
-    assert!(update_execute_effect(&mut world, Some(&rows), victim));
+    assert!(update_execute_effect(&mut world, victim));
     world.start_next(victim);
     assert!(world.death_restarts.is_empty() && world.dying.is_empty());
     world.now += 10.0;
