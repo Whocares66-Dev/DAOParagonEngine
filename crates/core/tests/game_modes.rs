@@ -3,7 +3,7 @@
 
 use paragon_core::{GameMode, World};
 
-/// `switch_mode_clears_the_stack_for_the_pregame_mode`: 0x00641EA7, the mode 8 test, then `ClearRequests` (0x00641700): the
+/// `switch_mode_clears_the_stack_for_the_pregame_mode`: 0x00641EA7, the mode 8 test, then `ClearRequests`: the
 /// requests behind the one taken are dropped at the switch.
 #[test]
 fn switch_mode_clears_the_stack_for_the_pregame_mode() {
