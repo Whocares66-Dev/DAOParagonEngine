@@ -1522,6 +1522,7 @@ gog,decision,note
 0x004c01a0,not-needed,"EngineServices::~EngineServices: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004c0260,not-needed,EngineServices::LaunchProcess: Launches an external process (the updater and online features): not used.
 0x004c0330,not-needed,swprintf_s: Logging plumbing; Paragon logs through tracing.
+0x004c09d0,left,"ScriptBackend::ForScript_StringToFloat: the exe's parser also takes a D or d exponent letter (0x008F0104); a malformed-number oddity, no shipped string reads 1d2; Paragon takes e and E."
 0x004c0a10,replaced,ECBase::ECString::ToInt64: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 0x004c0b00,replaced,"ECBase::ECString::PrefixEqualsNoCase: String helper; Rust's str/String, parse and format replace it."
 0x004c0b60,replaced,"ECBase::ECString::EqualsNoCase(const wchar_t*,unsigned int): String helper; Rust's str/String, parse and format replace it."
@@ -1532,6 +1533,7 @@ gog,decision,note
 0x004c2910,replaced,"ECBase::ECString::FromFloat: String helper; Rust's str/String, parse and format replace it."
 0x004c29e0,replaced,"ECBase::ECString::FromDouble: String helper; Rust's str/String, parse and format replace it."
 0x004c2ad0,replaced,ECBase::ECString::Assign: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
+0x004c2b80,left,"ScriptBackend::ForScript_FloatToString: only a float of 1e24 or more (a 31-character %f, a CRT invalid-parameter error in the exe) or a non-finite one differs; a script's float never holds such a value, and the CRT's crash is not a result to copy."
 0x004c2bf0,replaced,ECBase::ECString::AssignUtf8: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 0x004c2cc0,replaced,ECBase::ECString::ToUtf8: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 0x004c3000,replaced,ECBase::ECString::ReplaceAll: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
@@ -6906,6 +6908,9 @@ gog,decision,note
 0x006325c0,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<PartyMemberApproval*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x00632600,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyPickerEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00632620,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyMemberApproval*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00632810,left,"ScriptBackend::ForScript_GetFollowerState: the exe's lookup is a lower_bound with no key test, so an object absent from the follower map can read a bucket neighbour's state; an accident of the lookup, scripts ask it of party members, and Paragon answers 0 for an absent one as the design intends."
+0x00632880,left,"ScriptBackend::ForScript_SetFollowerSubState: the exe's no-key-test lookup can write another follower's substate for a creature absent from the map; a lookup accident outside any designed call (scripts name followers), Paragon writes nothing for an absent one."
+0x00632a20,left,"ScriptBackend::ForScript_SetFollowPartyLeader: the same no-key-test lookup can flip an unrelated follower's flag for an absent creature; a lookup accident outside any designed call, Paragon writes nothing for an absent one."
 0x00632af0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::erase: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00632bb0,replaced,"CCParty::GetFollowerFormationPositionForControlled: party::follow::would_be_location(world, o, party::controlled(world))."
 0x00633450,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6965,6 +6970,7 @@ gog,decision,note
 0x0063a330,not-needed,CCParty::RegisterHandler_SelectPartyMemberIndexMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x0063a3b0,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063b830,not-needed,Registration with the engine's object system: the world's ids.
+0x0063b9a0,left,"ScriptBackend::SetFollowerState: state 0 on the hero while others are active leaves the exe a half effect (off the active list, kept in the pool); a call no shipped script makes, the hero being the party's permanent first member, and Paragon refuses it whole."
 0x0063ba30,not-needed,CCParty::RegisterClass: class registration and run-time class info; Rust types.
 0x0063ba50,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0063bf40,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
@@ -7663,6 +7669,7 @@ gog,decision,note
 0x0069d120,replaced,CScriptEvent::SetEffect: grows the list to the index and stores the pointer; EventData.effects (a Vec) holds the effect.
 0x0069d200,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0069d2b0,replaced,The player's controlled creature: party::controlled over the selection.
+0x0069d340,left,"ScriptBackend::ForScript_GetPlayTime: the exe's sum of truncated deltas telescopes to the clock's whole seconds less the reset's, whatever the call times, which World::play_time with reset_play_time already gives; the clock is the frame timer held by held_for."
 0x0069d380,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0069d420,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
 0x0069d430,not-needed,"Object plumbing (class info, constructors, destructors): Rust's types and drops."
@@ -8291,6 +8298,7 @@ gog,decision,note
 0x006dc480,not-needed,copy constructor: Clone derives
 0x006dc530,not-needed,virtual clone of the mode object: Rust Clone
 0x006dc5a0,not-needed,constructor: the mode is a plain struct or Bevy state
+0x006dc680,left,ScriptBackend::ForScript_PlayMovie: the no-movies byte (+0x99) is filled from ClientOptions +0x6C4 in the constructor and no shipped option or ini key sets it; Paragon always plays.
 0x006ea8f0,replaced,"Input::LoadKeyBindings: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x006ea970,not-needed,Input::SaveKeyBindings: Writes KeyBindings.ini after an options commit: Paragon never writes the game's own settings files (input/bindings.rs only reads it); the Controls tab does not remap yet.
 0x006eace0,replaced,"Gff4::Block::WriteUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -10145,6 +10153,7 @@ gog,decision,note
 0x007617f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemMove::ItemMove)
 0x00761870,replaced,"ItemLocation::AppendItemsTo: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
 0x00761b30,replaced,ItemLocation::RemoveByTag: no Paragon caller; iterating the Vec
+0x00762100,left,"ScriptBackend::ForScript_RemoveItem: the location's CanRemove lets everything through that is read (items.rs, the holder's CanRemove), so the exe's refusal and its success byte never differ from Paragon's take_item; a null location removes nothing in both."
 0x00762610,not-needed,ItemLocation::AddItemListToSchema: declares the ITL1 item list in the GFF4 schema; DAOLib's writer owns the .das schema.
 0x007626c0,replaced,"ItemLocation::LoadItemList: DAOLib reads the list and Paragon's restore_item places each item (no newly-acquired mark, as flag 0x40); the replace-by-id and stack-merge branches are not ported."
 0x00763020,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemPossessor::ItemPossessor)
@@ -11618,6 +11627,7 @@ gog,decision,note
 0x007c1a60,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c1ee0,not-needed,SyncAlign::~SyncAlign: destructor of engine plumbing: Rust drops what it owns
 0x007c1f10,not-needed,CCSoundObject::CCSoundObject: Constructor of an engine object; Rust's own types replace it.
+0x007c1ff0,left,"ScriptBackend::ForScript_StopSoundObject: the playing flag +0x4A1 lives in the host's SoundObjectState (audio.rs), whose stop checks the event instance as the exe does; the world state key sound_playing is a mirror nothing reads."
 0x007c2010,replaced,"CCSoundObject::OnPositionChanged: A sound object's position and facing reach its voice each frame through ambience.rs heard_from, not as pushes to an FMOD instance."
 0x007c2040,replaced,"CCSoundObject::OnOrientationChanged: A sound object's position and facing reach its voice each frame through ambience.rs heard_from, not as pushes to an FMOD instance."
 0x007c2060,replaced,"CCSoundObject::SetAddToAreaFlag: The area's sound objects are made and ended with the area shown (ambience.rs area_sounds), the sounds regions' with theirs."
@@ -14079,6 +14089,7 @@ gog,decision,note
 0x00a2ce80,not-needed,CVirtualMachineScript constructor: a zeroed slot
 0x00a2cf10,not-needed,CVirtualMachineScript::ParseHeader: DAOLib checks the NCS header
 0x00a2cff0,not-needed,Stub::ClearFiveDwords: zeroes fields
+0x00a2d010,left,"ScriptArray::ElementType: the exe checks an element's type against the array's on a store; scripts are compiled typed, so a mismatch is a malformed script, which no shipped script is."
 0x00a2d090,replaced,CVirtualMachineStack::SetCellType: Kind::default_value
 0x00a2d110,replaced,CVirtualMachineStack::AddToInteger: Machine::add_to
 0x00a2d140,replaced,CVirtualMachine::PopBasePointer: Machine's bp and call frames
@@ -14138,6 +14149,8 @@ gog,decision,note
 0x00a2f7c0,not-needed,ScriptStackValue destructor: Rust drops it
 0x00a2f7e0,not-needed,CVirtualMachineStack::Clear: Rust drops the cells
 0x00a2f7f0,replaced,CVirtualMachineStack::CopyCell: copies one cell onto another (growing at the top); Value::clone in the machine's CPTOPSP and CPDOWNSP.
+0x00a2fb90,left,"CVirtualMachineStack::SaveStack: a STORE_STATE of sizes 0 and 0 saves the whole stack in the exe and nothing here, but the compiler emits those sizes only for an action that reads no variable, so the resumed command never looks at the saved cells; counts outside the stack come from malformed bytecode alone."
+0x00a2fd10,left,CVirtualMachine::StackPopCommand: its SaveStack clamps and the zero default differ only where the saved cells are never read or the bytecode is malformed (see SaveStack 0x00a2fb90).
 0x00a2fe90,replaced,"CVirtualMachineScript::Clear resets a script's run state (stack freed, resource released, state 13); a Paragon run is a fresh `Machine` over an immutable `Script` (vm/machine.rs)."
 0x00a2fef0,not-needed,CVirtualMachineScript destructor (Clear and a resource release); Rust Drop.
 0x00a2ff60,replaced,CVirtualMachine::CVirtualMachine: Machine::default; the loader strings and ScriptCache are plumbing
@@ -15122,16 +15135,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x004c09d0,left,"ScriptBackend::ForScript_StringToFloat: the exe's parser also takes a D or d exponent letter (0x008F0104); a malformed-number oddity, no shipped string reads 1d2; Paragon takes e and E."
-0x004c2b80,left,"ScriptBackend::ForScript_FloatToString: only a float of 1e24 or more (a 31-character %f, a CRT invalid-parameter error in the exe) or a non-finite one differs; a script's float never holds such a value, and the CRT's crash is not a result to copy."
-0x00632810,left,"ScriptBackend::ForScript_GetFollowerState: the exe's lookup is a lower_bound with no key test, so an object absent from the follower map can read a bucket neighbour's state; an accident of the lookup, scripts ask it of party members, and Paragon answers 0 for an absent one as the design intends."
-0x00632880,left,"ScriptBackend::ForScript_SetFollowerSubState: the exe's no-key-test lookup can write another follower's substate for a creature absent from the map; a lookup accident outside any designed call (scripts name followers), Paragon writes nothing for an absent one."
-0x00632a20,left,"ScriptBackend::ForScript_SetFollowPartyLeader: the same no-key-test lookup can flip an unrelated follower's flag for an absent creature; a lookup accident outside any designed call, Paragon writes nothing for an absent one."
-0x0063b9a0,left,"ScriptBackend::SetFollowerState: state 0 on the hero while others are active leaves the exe a half effect (off the active list, kept in the pool); a call no shipped script makes, the hero being the party's permanent first member, and Paragon refuses it whole."
-0x0069d340,left,"ScriptBackend::ForScript_GetPlayTime: the exe's sum of truncated deltas telescopes to the clock's whole seconds less the reset's, whatever the call times, which World::play_time with reset_play_time already gives; the clock is the frame timer held by held_for."
-0x006dc680,left,ScriptBackend::ForScript_PlayMovie: the no-movies byte (+0x99) is filled from ClientOptions +0x6C4 in the constructor and no shipped option or ini key sets it; Paragon always plays.
-0x007c1ff0,left,"ScriptBackend::ForScript_StopSoundObject: the playing flag +0x4A1 lives in the host's SoundObjectState (audio.rs), whose stop checks the event instance as the exe does; the world state key sound_playing is a mirror nothing reads."
-0x00a2d010,left,"ScriptArray::ElementType: the exe checks an element's type against the array's on a store; scripts are compiled typed, so a mismatch is a malformed script, which no shipped script is."
-0x00a2fb90,left,"CVirtualMachineStack::SaveStack: a STORE_STATE of sizes 0 and 0 saves the whole stack in the exe and nothing here, but the compiler emits those sizes only for an action that reads no variable, so the resumed command never looks at the saved cells; counts outside the stack come from malformed bytecode alone."
-0x00a2fd10,left,CVirtualMachine::StackPopCommand: its SaveStack clamps and the zero default differ only where the saved cells are never read or the bytecode is malformed (see SaveStack 0x00a2fb90).
-0x00762100,left,"ScriptBackend::ForScript_RemoveItem: the location's CanRemove lets everything through that is read (items.rs, the holder's CanRemove), so the exe's refusal and its success byte never differ from Paragon's take_item; a null location removes nothing in both."
