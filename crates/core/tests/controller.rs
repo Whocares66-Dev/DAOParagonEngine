@@ -20,7 +20,7 @@ fn disable_controller_collision_excludes_the_controller_and_sets_manual_placemen
     };
     common::set_health(&mut w, other, 10.0);
     assert_eq!(blocking(&mut w), 1);
-    assert!(w.get(other).unwrap().state.get(MANUAL_PLACEMENT).is_none());
+    assert!(!w.get(other).unwrap().state.contains_key(MANUAL_PLACEMENT));
     disable_controller_collision(&mut w, other);
     assert_eq!(w.get(other).unwrap().state[INTERACTION_COUNT], 0);
     assert_eq!(w.get(other).unwrap().state[MANUAL_PLACEMENT], 1);
@@ -28,5 +28,5 @@ fn disable_controller_collision_excludes_the_controller_and_sets_manual_placemen
     // A placeable has no controller: nothing is set.
     let door = w.add(ObjectType::Placeable, "d", "d", area, [2.0, 0.0, 0.0]);
     disable_controller_collision(&mut w, door);
-    assert!(w.get(door).unwrap().state.get(MANUAL_PLACEMENT).is_none());
+    assert!(!w.get(door).unwrap().state.contains_key(MANUAL_PLACEMENT));
 }
