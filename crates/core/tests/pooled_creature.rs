@@ -10,7 +10,7 @@ use paragon_core::{Functions, Location, ObjectType};
 fn pooled_world() -> (paragon_core::World, u32, u32) {
     let (mut w, area) = world();
     let hero = w.hero();
-    paragon_core::select(&mut w, hero, false);
+    paragon_core::select(&mut paragon_core::Functions::new(&mut w), hero, false);
     let id = w.add(
         ObjectType::Creature,
         "pool_hurlock0",
