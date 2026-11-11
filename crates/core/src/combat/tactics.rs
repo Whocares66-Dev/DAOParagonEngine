@@ -158,7 +158,11 @@ pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
         .map(|(i, e)| (i as i32 + 1, e))
         .collect();
     c.tactic_presets = t.presets;
-    c.tactic_custom = t.custom;
+    // The saved custom lists fill the rows the object has, for the fewer of the two (0x007AFDE0): the engine's three slots
+    // stay, one a save lacks as built, one past them dropped.
+    let mut custom = t.custom;
+    custom.resize(CUSTOM_SLOTS, Vec::new());
+    c.tactic_custom = custom;
     true
 }
 
@@ -176,10 +180,12 @@ pub const TACTICS_AT_FIRST: i32 = 4;
 pub(crate) fn fresh_tactics(c: &mut CreatureData) {
     c.tactics.clear();
     c.num_tactics = TACTICS_AT_FIRST;
-    // PresetType 1 (custom), PresetIndex 0 and Dirty 1: the constructor's (DAOLib dev/PARTY.md).
+    // PresetType 1 (custom) and PresetIndex 0: the constructor's (DAOLib dev/PARTY.md).
     c.tactic_preset_type = 1;
     c.tactic_preset_index = 0;
-    c.tactic_dirty = true;
+    // Dirty 0: the constructor builds its `Attribute<bool>` from a byte set to 0 (`MOV byte ptr [ESP+0x58], 0` at
+    // 0x007B1247, then the bool attribute's constructor on +0xE4).
+    c.tactic_dirty = false;
     c.tactic_presets.clear();
     c.tactic_custom = vec![Vec::new(); CUSTOM_SLOTS];
     c.party_ai_off = false;

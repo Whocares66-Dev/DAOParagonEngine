@@ -1060,9 +1060,45 @@ pub fn deselect(world: &mut World, o: u32) {
 }
 
 /// The party bar's slots (CCParty+0xC8, built by 0x00635B60): the active party in its order, the
-/// first four. The engine skips a member whose creature flag byte +0x604+0xC is set (not read, so
-/// not skipped here).
+/// first four. The engine skips a member whose creature flag byte +0x604+0xC is set (the creature being destroyed, `+0x610`
+/// of DAOLib dev/PARTY.md; a destroyed creature is gone from the world here, so none is skipped).
 const BAR_SLOTS: usize = 4;
+
+/// The party bar as the GUI's `Party.*` tokens read it (`CCParty::RebuildBar` 0x00635B60).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PartyBar {
+    /// `Party.Members`: the first four of the active party that exist, in the party's order (slots +0xC8; the empty slots
+    /// read -1 and are not listed).
+    pub members: Vec<u32>,
+    /// `Party.SelectableMemberCount` (+0x154, set at 0x00635F70): the walked members that exist and are alive, counted before
+    /// the +0x604 skip, so each of the (at most four) members walked. The exe also counts only a creature that is `IsPickable` (vslot 0x190: its +0x42C byte with stealth off, else its +0x4F8 attribute); those two fields are not modelled, so every living member
+    /// counts (listed on #169).
+    pub selectable: usize,
+    /// `Party.SelectedCount` (+0x164, 0x00635EDF): the bar's slots whose member is in the selection (+0x184), and the slots whose
+    /// summon is; no summon is modelled, so the members alone.
+    pub selected: usize,
+}
+
+/// The bar of the active party: the walk stops once four slots are filled (0x00635CBC), a member with no creature is skipped
+/// (0x00635CF9) and takes no slot.
+pub fn party_bar(world: &World) -> PartyBar {
+    let selection = selection(world);
+    let mut bar = PartyBar::default();
+    for id in members_in_order(world) {
+        if bar.members.len() == BAR_SLOTS {
+            break;
+        }
+        if !is_creature(world, id) {
+            continue;
+        }
+        if !world.creature_dead(id) {
+            bar.selectable += 1;
+        }
+        bar.selected += usize::from(selection.contains(&id));
+        bar.members.push(id);
+    }
+    bar
+}
 
 /// The next (`step` 1) or previous (-1) character made the selection (0x00636CD0, `CycleSelection(1)` / `(-1)` by the handlers of
 /// `SelectNextCharacterMessage` 0x00636E20 and `SelectPreviousCharacterMessage` 0x00636E30), from the
@@ -1289,12 +1325,27 @@ pub fn set_follower_state(world: &mut World, o: u32, state: i32) {
 /// maker 0x0069D910 sets, `SetIsPlayerCharacter` 0x0069E480): every item on it, worn and carried, becomes droppable
 /// (`ItemLocation::MakeAllItemsDroppable` 0x007614B0, the item's byte +0x4B0 = 1), it takes the party's group
 /// (`SetGroupId(0)`, vtable +0x170), and a character outside the pool becomes an ACTIVE follower
-/// (`SetFollowerState(id, 1)`; the party's selection refresh, `CCParty::OnSelectionChanged`, is the host's). For every
-/// creature its cached IsHostile follows (0x006A8BC8). The AI level (`UpdateAILevel` 0x006A53E0) and the animation
-/// (`CCCreature::Play` of the next idle) the exe ends with are the host's per-tick work here.
+/// (`SetFollowerState(id, 1)`). For every creature its AI level is chosen (`UpdateAILevel` 0x006A53E0, vtable +0x154, called at 0x006A8B5D) and
+/// its cached IsHostile follows (0x006A8BC8).
+///
+/// Left to the host, which is where Paragon keeps them: the party's selection refresh the player's character ends with
+/// (`CCParty::OnSelectionChanged` 0x00637220, 0x006A8B4D: the selected flags (+0xB70) and the controlled creature are read from
+/// [`selection`] here, never cached, and the camera's focus on a change of control is the camera's, `camera.rs`), and the
+/// animation the exe replays (`CCCreature::Play` of `GetNextAnimation` with blend -1.0, 0x006A8B85), which the creature's
+/// own animation state holds. A hero outside the pool is made ACTIVE where the exe's `IsInPartyPool` finds it outside
+/// (0x006A8B38); the hero has no such state here, as `RemoveFromPartyPool` (0x0063B8B0) refuses it (0x0063B90E) and
+/// [`in_pool`] says so.
+///
+/// The droppable sweep covers the equipment (+0xBE0) and the backpack (the Inventory's +0x8), not its plot items
+/// (Inventory +0x18, a location of its own that 0x006A8AC0 never passes to `MakeAllItemsDroppable`).
 pub fn restore_state(world: &mut World, id: u32) {
     if world.is_hero(id) {
-        let mut items: Vec<u32> = world.backpack(id).to_vec();
+        let mut items: Vec<u32> = world
+            .backpack(id)
+            .iter()
+            .copied()
+            .filter(|&i| !world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| d.plot))
+            .collect();
         if let Some(c) = world.get(id) {
             items.extend(c.equipped.values().chain(c.weapon_sets.values()).copied());
         }
@@ -1309,6 +1360,7 @@ pub fn restore_state(world: &mut World, id: u32) {
             f.set_follower_state(id, ACTIVE);
         }
     }
+    update_ai_level(world, id);
     crate::combat::perception::cache_hostility(world, id);
 }
 

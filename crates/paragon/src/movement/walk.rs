@@ -1132,17 +1132,8 @@ fn walk(
         // motion (used where the clip has no turn of its own).
         let aim = walker.move_target.filter(|_| strafe.is_some()).and_then(|target| {
             let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-            paragon_core::strafe::aim_point(&f, target, at.translation.to_array()).map(|p| {
-                // `Vector3::Normalized` on the 3D delta, (1,0,0) at a squared length of 1e-6 or less (0x00A637E2): a
-                // creature on its target's point faces +x.
-                let d = Vec3::from_array(p) - at.translation;
-                let d = if d.length_squared() <= 1e-6 {
-                    Vec3::X
-                } else {
-                    d.normalize()
-                };
-                f32::atan2(-d.x, d.y)
-            })
+            let from = at.translation.to_array();
+            paragon_core::strafe::aim_point(&f, target, from).map(|p| paragon_core::strafe::aim_yaw(from, p))
         });
         let toward = match walker.motion {
             // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike

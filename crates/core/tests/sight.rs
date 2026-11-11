@@ -166,3 +166,17 @@ fn get_strike_point_is_crust_hook_one() {
     assert_eq!(doors::aim_point([1.0; 3], Some([2.0, 4.0, 6.0, 2.0])), [1.0, 2.0, 3.0]);
     assert_eq!(doors::aim_point([1.0; 3], Some([2.0, 4.0, 6.0, 0.0])), [2.0, 4.0, 6.0]);
 }
+
+/// `CProjectile::GetTargetHookNode` 0x007E6F00: an arrow aims at the target's node of its own hook (+0x4A8, 0x007E6F38) and,
+/// where the target's model has none, at hook 1 (0x007E6F4A); a target with no nodes is aimed at above its feet.
+#[test]
+fn get_target_hook_node_0x007e6f00_tries_the_projectiles_hook_before_hook_one() {
+    let (mut w, area) = world();
+    let target = creature(&mut w, area, 0, [1.0, 2.0, 0.0]);
+    w.get_mut(target).unwrap().creature.crust_nodes = vec![(1, [1.0, 2.0, 1.0]), (3, [1.0, 2.0, 1.5])];
+    let aim = |hook| paragon_core::swing::arrow_aim_of(&w, target, hook);
+    assert_eq!(aim(Some(3)), Some([1.0, 2.0, 1.5]));
+    assert_eq!(aim(Some(9)), Some([1.0, 2.0, 1.0]), "no such hook: hook 1");
+    assert_eq!(aim(None), Some([1.0, 2.0, 1.0]));
+    assert_eq!(paragon_core::swing::arrow_aim_of(&w, OBJECT_INVALID, None), None);
+}

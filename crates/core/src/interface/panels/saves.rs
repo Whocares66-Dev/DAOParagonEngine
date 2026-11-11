@@ -73,6 +73,37 @@ pub fn original_folder(name: &str) -> Option<(i32, i32)> {
         .find_map(|(prefix, kind)| Some((kind, name.strip_prefix(prefix)?.parse::<i32>().ok()?)))
 }
 
+/// What `SaveLoadProxy::SetMode` (0x006D1A50) does after storing the mode: modes 1 and 2 choose the hero and list the saves
+/// again (0x006D1A7A, 0x006D1A86), mode 0 empties the list and sets the four selections to -1 (ClearSaves, 0x006D1AA4),
+/// any other value does nothing more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeEffect {
+    Refresh,
+    Clear,
+    Nothing,
+}
+
+/// The save screen's mode (`CMP EAX, 1` at 0x006D1A83).
+pub const MODE_SAVE: i32 = 1;
+/// The load screen's mode (`CMP EAX, 2` at 0x006D1A77 in SetMode 0x006D1A50 and at 0x006CF8FC in `AddSaveFileInfo` 0x006CF550).
+pub const MODE_LOAD: i32 = 2;
+
+/// [`ModeEffect`] of a mode: the load mode is tested at 0x006D1A77 and the save mode at 0x006D1A83, both refreshing; mode 0
+/// clears (0x006D1AA4).
+pub fn mode_effect(mode: i32) -> ModeEffect {
+    match mode {
+        MODE_LOAD | MODE_SAVE => ModeEffect::Refresh,
+        0 => ModeEffect::Clear,
+        _ => ModeEffect::Nothing,
+    }
+}
+
+/// Whether a save's story text is read into the list: only in the load mode, the mode attribute (+0xAC) equal to
+/// [`MODE_LOAD`] (`SaveLoadProxy::AddSaveFileInfo`, `CMP EAX, 2` at 0x006CF8FC).
+pub fn story_listed(mode: i32) -> bool {
+    mode == MODE_LOAD
+}
+
 /// The lists' order: the newest first.
 pub fn newest_first(entries: &mut [SaveEntry]) {
     entries.sort_by_key(|e| std::cmp::Reverse(e.at));

@@ -103,6 +103,16 @@ pub fn aim_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> Option<[f32;
     Some(crate::combat::melee_ring::striking_point(f, target, from))
 }
 
+/// The yaw (the walker's: `atan2(-x, y)`, 0 along +y) a creature faces for the direction `delta` from it to its aim point
+/// (`DirectionToTarget` 0x00A63770: the 3D delta from `from` to `to` normalised by `Vector3::Normalized`, which gives (1, 0, 0)
+/// where its squared length is at most [`crate::angle::NO_DIRECTION_SQUARED`], 0x00A637E2), so a creature standing on its
+/// target's point turns to +x, and a delta that is nearly vertical keeps the direction its plane part has.
+pub fn aim_yaw(from: [f32; 3], to: [f32; 3]) -> f32 {
+    let ([fx, fy, fz], [tx, ty, tz]) = (from, to);
+    let [x, y, _] = crate::angle::normalized([tx - fx, ty - fy, tz - fz]);
+    f32::atan2(-x, y)
+}
+
 /// The strafe's reading of the angle between the move direction and the facing (`ComputeMoveFlags`, 0x00A6A0B0): which way
 /// it moves against the facing, the weight `s` the forward or backward leaf takes (the side leaf takes `1 - s`) and the side.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -5,6 +5,9 @@ use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::effects::EFFECT;
 use crate::interface::GameMode;
+
+/// The effect type whose visuals `ClearType2EffectVisualsInArea` stops: the `TypeIs` matcher's 2 (built in 0x007F2FF0).
+const TYPE_2_EFFECT: i32 = 2;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{Engine, OBJECT_INVALID, Value};
@@ -91,6 +94,9 @@ pub(super) fn plot_summary(text: &str) -> &str {
         .filter(|&end| end >= start)
         .map_or("", |end| &text[start..end])
 }
+
+/// `SetLocalItemProperty`, script command 94, handled with SetLocalPlayer (79): another function, which keeps its write.
+const SET_LOCAL_ITEM_PROPERTY: u16 = 94;
 
 impl Functions<'_> {
     /// `CCObject::OnAnimEventVFXInstant` (0x00696DE0), the animation event 38 "VFXInstant" of a clip: the event's string is
@@ -1047,14 +1053,21 @@ impl Functions<'_> {
                 if !matches!(v, Value::Engine(e) if e.kind == kind) {
                     return Err(format!("SetLocal ({command}) given {v:?}"));
                 }
-                if let Some(o) = self.world.get_mut(o) {
+                // 0x00657166: an object whose class has no variable table (the party, a world map, a pin) is left alone.
+                // SetLocalItemProperty (94) is another function (no implementation registered, DAOLib dev/script_commands.csv) and
+                // keeps the write it had.
+                let has_table =
+                    |o: &crate::world::Object| command == SET_LOCAL_ITEM_PROPERTY || o.kind.has_script_state();
+                if let Some(o) = self.world.get_mut(o).filter(|o| has_table(o)) {
                     let locals = &mut o.locals;
                     let map = if command == 79 {
                         &mut locals.players
                     } else {
                         &mut locals.item_properties
                     };
-                    // ForScript_SetLocalPlayer (0x00703F50): a declared name only.
+                    // ForScript_SetLocalPlayer (0x00703F50, called at 0x006571A9 with create 0): a declared name only, which
+                    // `Data::locals_declared_first` makes of every host's objects, as for the other setters. (The entry's flag byte, +0x10, which
+                    // the call's last argument sets, is not kept: nothing in the script commands reads it.)
                     if command == 94 || !declared_first || map.contains_key(&name) {
                         map.insert(name, v);
                     }
@@ -1205,16 +1218,31 @@ impl World {
         }
     }
 
-    /// `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0), run by dialogue mode's enter (0x0068FE40): every object of the
-    /// area has the visuals of its type 2 effects stopped (`StopEffectVisualsMatching` with the matcher `TypeIs 2`), as the
-    /// death effect stops a creature's crust: marked stopped, so the host draws nothing of them. The exe's list is the area's
-    /// +0x690 and takes the objects whose slot 0x94 answers true (INFERRED, #169: which they are; an object with no effects
-    /// has nothing to stop, so every object of the area is asked here), in the module's current area (`CurrentArea` 0x005FE470, the
-    /// caller's: [`crate::party::selection::current_area`]).
+    /// `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0; its matcher is `TypeIs` [`TYPE_2_EFFECT`]), run by dialogue mode's enter (0x0068FE40) and the cutscene's:
+    /// each object of the area that its slot 0x94 (`ShouldShowInteractiveEffect`) answers for has the visuals of
+    /// its valid type 2 effects stopped (`StopEffectVisualsMatching` with `TypeIs 2` and `InvalidWordIs`; the callback keeps
+    /// the effect), as the death effect stops a creature's crust: marked stopped, so the host draws
+    /// nothing of them. A creature answers it ([`crate::world::creature::shows_creature_interactive_effect`]): a live
+    /// one keeps its effects' visuals. Only a creature answers the interactive-effect test here; every other class is stopped. The exe's list is the area's +0x690, here the objects
+    /// whose area is this one (the same set unless an object's area field and that list differ, which nothing makes), in the
+    /// module's current area (`CurrentArea` 0x005FE470, the caller's: [`crate::party::selection::current_area`]).
     pub(crate) fn stop_type_2_visuals_in_area(&mut self, area: u32) {
-        for o in self.objects.values_mut().filter(|o| o.area == area) {
-            for e in o.effects.iter_mut().filter(|e| e.kind == 2 && !e.invalid) {
-                e.visual_stopped = true;
+        let ids: Vec<u32> = self
+            .objects
+            .iter()
+            .filter(|(_, o)| o.area == area)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ids {
+            if self.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+                && !crate::world::creature::shows_creature_interactive_effect(self, id)
+            {
+                continue;
+            }
+            if let Some(o) = self.objects.get_mut(&id) {
+                for e in o.effects.iter_mut().filter(|e| e.kind == TYPE_2_EFFECT && !e.invalid) {
+                    e.visual_stopped = true;
+                }
             }
         }
     }

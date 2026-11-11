@@ -357,14 +357,23 @@ impl Shot {
     }
 }
 
-/// The aim point of an arrow at a target: its CrustHook1 as the host last posed it (the hook the projectile sets as its aim,
-/// 0x007E6F4A), else its feet plus the stand-in height. None where the target is gone.
-pub fn arrow_aim_of(world: &World, target: u32) -> Option<[f32; 3]> {
+/// The aim point of an arrow at a target (`CProjectile::GetTargetHookNode` 0x007E6F00 through `GetDestination` 0x007E7120): the
+/// target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38) as the host last posed it, else its CrustHook1
+/// (0x007E6F4A), else its feet raised by [`ARROW_AIM_HEIGHT`] where the host has posed no node. The exe stores 1 in +0x4A8
+/// when the first lookup misses (0x007E6F4A) and looks again; that store is not made here. None where the target is gone.
+pub fn arrow_aim_of(world: &World, target: u32, hook: Option<u32>) -> Option<[f32; 3]> {
     world.get(target).map(|o| {
-        o.creature.crust_nodes.iter().find(|(id, _)| *id == 1).map_or(
-            [o.position[0], o.position[1], o.position[2] + ARROW_AIM_HEIGHT],
-            |(_, at)| *at,
-        )
+        let node = |wanted: i32| {
+            o.creature
+                .crust_nodes
+                .iter()
+                .find(|(id, _)| *id == wanted)
+                .map(|(_, at)| *at)
+        };
+        let [x, y, z] = o.position;
+        hook.and_then(|h| node(h as i32))
+            .or_else(|| node(1))
+            .unwrap_or([x, y, z + ARROW_AIM_HEIGHT])
     })
 }
 
@@ -389,8 +398,9 @@ pub fn past_aim_cone(facing: f32, to: [f32; 3]) -> bool {
 /// the status it fails with, none while it goes on. A dead target -7; no line of sight or past the cone -1. A target
 /// that has gone does not fail: the aim goes on at `point`, the sub-action's vector 0, none where the host keeps none
 /// (an attack's: nothing is then tested, inferred).
-/// The line of sight is `sees`, asked only of a target that exists.
-/// Inferred: the sight of a point (0x0067C700) is unread, so a point has only the cone.
+/// The line of sight is `sees`, asked only of a target that exists; of a point (`Combat::LineOfSightToPoint` 0x0067C700, called
+/// at 0x007A252D with ignore id -1) it is `sees_point` over [`point_sight_ray`], and a shooter in no area fails it (0x0067C713),
+/// before the cone (0x007A2537).
 pub fn aim_wait_failure(
     world: &World,
     shooter: u32,
@@ -398,6 +408,7 @@ pub fn aim_wait_failure(
     point: Option<[f32; 3]>,
     facing: f32,
     sees: impl FnOnce() -> bool,
+    sees_point: impl FnOnce(crate::SightRay) -> bool,
 ) -> Option<i32> {
     let here = world.get(shooter)?.position;
     let there = match world.get(target) {
@@ -410,7 +421,13 @@ pub fn aim_wait_failure(
             }
             t.position
         }
-        None => point?,
+        None => {
+            let point = point?;
+            match crate::combat::attack::point_sight_ray(world, shooter, point) {
+                Some(ray) if sees_point(ray) => point,
+                _ => return Some(crate::FAILED),
+            }
+        }
     };
     past_aim_cone(facing, [there[0] - here[0], there[1] - here[1], there[2] - here[2]]).then_some(crate::FAILED)
 }
@@ -596,7 +613,8 @@ mod tests {
         // Dead is current health (property 7, kind 3) at or below 0: there is no flag.
         let health = (7, 3);
         world.get_mut(target).unwrap().properties.insert(health, 10.0);
-        let failure = |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true);
+        let failure =
+            |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true, |_| true);
         assert_eq!(failure(&world, target, None, 0.0), None);
         assert_eq!(failure(&world, target, None, std::f32::consts::PI), Some(crate::FAILED));
         // No such object: the point, or with none nothing to test.

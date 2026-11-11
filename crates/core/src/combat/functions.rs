@@ -545,7 +545,9 @@ impl Functions<'_> {
                     c.tactics.entry(i).or_default().reset();
                 }
                 let mut e = crate::vm::events::EventData::new(LOAD_TACTICS_PRESET);
-                // The creator alone (0x007ADC4E): the target stays OBJECT_INVALID, as the event's constructor leaves it.
+                // The creator alone (0x007ADC4E): the target stays OBJECT_INVALID, as the event's constructor leaves it, until
+                // the delivery (`AIMaster::DeliverNow` 0x007ADC8F, `CCObject::EventHandler` type 10, then `DeliverEventScript`
+                // 0x00698685) sets it to the creature: the script reads GetEventTarget() as the creature. The call at 0x006516FC.
                 e.creator = o;
                 e.objects = vec![o];
                 e.ints = vec![preset];

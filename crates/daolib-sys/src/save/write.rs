@@ -682,6 +682,7 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
         .collect();
     (o.ambient, o.ambient_count) = a.v(list);
     o.world_map_gui = c.world_map_gui;
+    o.world_map_last_pin = c.world_map_last_pin;
     let list = c
         .world_map_pins
         .iter()
@@ -694,6 +695,12 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
                 Some(list) => list.iter().any(|(m, t)| m == map && t == tag),
                 None => *state != 1,
             }),
+            flash: i32::from(c.world_map_flashing.iter().any(|(m, t)| m == map && t == tag)),
+            name_strref: c
+                .world_map_pin_names
+                .iter()
+                .find(|(m, t, _)| m == map && t == tag)
+                .map_or(u32::MAX, |(.., strref)| *strref),
         })
         .collect();
     (o.pins, o.pin_count) = a.v(list);

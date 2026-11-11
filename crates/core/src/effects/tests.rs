@@ -1816,8 +1816,10 @@ fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
 #[test]
 fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
     let mut world = World::default();
-    let c = creature(&mut world, "");
-    let area = world.get(c).unwrap().area;
+    // A placeable: a live creature's slot 0x94 answers false and keeps its visuals (tests/game_modes.rs).
+    let creature = creature(&mut world, "");
+    let area = world.get(creature).unwrap().area;
+    let c = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
     let two = held(2, DURATION_TEMPORARY, 0, c, 1);
     let crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
     world.get_mut(c).unwrap().effects = vec![two, crust];

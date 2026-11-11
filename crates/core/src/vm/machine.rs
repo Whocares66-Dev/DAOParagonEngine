@@ -346,6 +346,13 @@ impl Machine {
         &self.stack
     }
 
+    /// Whether the run left the stack as `CVirtualMachine::RunScript` (0x00A31E70) accepts: where it began or with one cell more,
+    /// a returned value (0x00A3201B the count one past the saved, 0x00A32061 the count as saved). Any other count makes RunScript
+    /// answer 0 (0x00A32075), the script not run as far as its caller can tell. A run's stack starts empty here, so no more than one cell.
+    pub fn left_balanced(&self) -> bool {
+        self.stack.len() <= 1
+    }
+
     /// The int a run left, as `CVirtualMachine::GetReturnInteger` (0x00A2D1B0) answers it: the value `RunLoadedScript`
     /// (0x00A31D00) keeps at +0x58/+0x5C when a single cell of type 3 is what the script left (DAOLib dev/NCS.md, "What
     /// RunScript returns"); none for any other leaving, so a caller does not read a stray cell as an answer.

@@ -866,7 +866,9 @@ impl WalkGrid {
                     .cells
                     .get((row * patch.columns + column) as usize)
                     .map_or(1, |b| b & 0x0F);
-                let (r, c) = self.cell_of(Vec2::new(x, y));
+                // The level's cell by RowOfPoint and ColumnOfPoint (0x00A49410, 0x00A49440 at 0x00A46DBD): a point below the base
+                // reads row or column 0.
+                let (r, c) = self.point_cell(Vec2::new(x, y));
                 out.push((r, c, kind));
             }
         }

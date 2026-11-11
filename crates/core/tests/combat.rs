@@ -7,8 +7,9 @@ mod common;
 
 use common::{call, creature, set_health, world};
 use paragon_core::{
-    APPEARANCE_RADIUS, CommandData, Data, Functions, ItemData, ItemTemplate, ObjectType, TURN_DISABLED, TurnRun, World,
-    melee_ring_spot, per_space_of, ranged_range, swing_run_failure, turn_toward_run,
+    APPEARANCE_RADIUS, CommandData, Data, FAILED, Functions, ItemData, ItemTemplate, OBJECT_INVALID, ObjectType,
+    TURN_DISABLED, TurnRun, World, melee_ring_spot, per_space_of, ranged_range, swing::aim_wait_failure,
+    swing_run_failure, turn_toward_run,
 };
 
 /// apr_base (2): appearance 1 a humanoid (`CombatModelTree` naming combat_humanoid), 2 a beast, 3 a humanoid of `PerSpace` 0,
@@ -245,4 +246,66 @@ fn set_tactic_preset_id_0x007adb40_leaves_the_dirty_flag_as_it_was() {
     let data = &w.get(c).unwrap().creature;
     assert_eq!(data.tactic_preset_type, 2);
     assert!(data.tactic_dirty, "no write to +0xE4");
+}
+
+/// `PartyTactics` ctor 0x007B1120 (0x007B1247: Dirty built as 0) and `PartyTactics::Load` 0x007AFBF0 (0x007AFDE0: the saved
+/// custom lists fill the three slots the object has): a new party member's tactics are not dirty, and a save's custom lists
+/// neither add slots nor remove them.
+#[test]
+fn party_tactics_ctor_0x007b1247_is_clean_and_load_0x007afde0_keeps_three_custom_slots() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    paragon_core::restore_follower_state(&mut w, c, 1);
+    let fresh = paragon_core::tactics_of(&w, c).expect("a follower has tactics");
+    assert!(!fresh.dirty, "Dirty 0 at 0x007B1247");
+    assert_eq!(fresh.custom.len(), 3);
+    for lists in [0, 2, 5] {
+        let mut t = fresh.clone();
+        t.custom = vec![Vec::new(); lists];
+        assert!(paragon_core::restore_tactics(&mut w, c, t));
+        assert_eq!(
+            paragon_core::tactics_of(&w, c).unwrap().custom.len(),
+            3,
+            "{lists} saved lists"
+        );
+    }
+}
+
+/// `CSSubActionHandler::AimWait` (0x007A2410) with no object to aim at: the aim goes on at the sub-action's point only where
+/// `Combat::LineOfSightToPoint` (0x0067C700, called at 0x007A252D) sees it, else -1 (0x007A2537), whatever the facing. The ray
+/// it casts has both ends raised by 1.8 (0x0067C73A) and ignores no object; a shooter in no area (0x0067C713) never sees.
+#[test]
+fn aim_wait_0x007a2410_fails_an_unseen_point() {
+    let (mut w, area) = world();
+    let shooter = creature(&mut w, area, 0, [0.0; 3]);
+    let point = [0.0, 5.0, 0.0];
+    let run = |w: &World, sees: bool| {
+        aim_wait_failure(
+            w,
+            shooter,
+            OBJECT_INVALID,
+            Some(point),
+            0.0,
+            || true,
+            |ray| {
+                assert_eq!(ray.from, [0.0, 0.0, 1.8]);
+                assert_eq!(ray.to, [0.0, 5.0, 1.8]);
+                sees
+            },
+        )
+    };
+    assert_eq!(run(&w, true), None, "a point seen, within the cone");
+    assert_eq!(run(&w, false), Some(FAILED), "a point not seen");
+    // Out of any area the sight is false without a ray cast.
+    w.get_mut(shooter).unwrap().area = OBJECT_INVALID;
+    let unseen = aim_wait_failure(
+        &w,
+        shooter,
+        OBJECT_INVALID,
+        Some(point),
+        0.0,
+        || true,
+        |_| panic!("no ray"),
+    );
+    assert_eq!(unseen, Some(FAILED));
 }

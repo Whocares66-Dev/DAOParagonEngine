@@ -1877,6 +1877,8 @@ extern "C"
         const char *tag;
         int32_t state;
         int32_t activated; // field 16792, the pin's "activated once" flag
+        int32_t flash; // field 16789 (0x4195) == 1: the pin's flash attribute (+0x1A8, MapLocation::LoadFromSave 0x007F7090)
+        uint32_t name_strref; // field 16798 (0x419E): the pin's saved name; 0xFFFFFFFF when its text is empty (not applied)
     } dl_sv_pin;
 
     typedef struct dl_sv_point
@@ -1962,6 +1964,7 @@ extern "C"
         const char *world_map_secondary; // the secondary map (SavegameWorldmapSecondaryMap 16782), "" for none
         const struct dl_sv_ambient *ambient; // the ambient dialogue manager's barks (16530)
         uint32_t ambient_count;
+        uint32_t world_map_last_pin; // the last pin clicked (SavegameWorldmapLastPinClicked 16791, WorldMap +0xB8)
     } dl_sv_campaign;
 
     typedef struct dl_sv_plot

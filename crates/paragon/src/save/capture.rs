@@ -215,9 +215,13 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
 /// 0x00797420).
 fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
     ids.iter()
-        .filter_map(|id| {
+        .enumerate()
+        .filter_map(|(index, id)| {
             let group = world.get(*id)?.item.as_ref()?.props.stacking_group;
-            item_of(world, *id, [0.0, group, 0.0])
+            // The writer (0x00761D10) sets each element's Position from the item's location in this list
+            // (the item's location found, then the location's slot 0x64 at 0x00761E83):
+            // the item's index, then the group. A made item (+0x5D0, skipped at 0x00761DBD) is no item here; `item_of` drops it.
+            item_of(world, *id, [index as f32, group, 0.0])
         })
         .collect()
 }
@@ -947,6 +951,32 @@ pub fn capture(
             flagged.sort();
             Some(flagged)
         },
+        world_map_flashing: {
+            let wm = &world.interface.world_map;
+            wm.pins
+                .values()
+                .filter(|p| p.flash)
+                .map(|p| {
+                    (
+                        wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default(),
+                        p.def.tag.clone(),
+                    )
+                })
+                .collect()
+        },
+        // The pins given a name of their own (`SetWorldMapLocationLocName`): the others show their file's.
+        world_map_pin_names: {
+            let wm = &world.interface.world_map;
+            wm.pins
+                .values()
+                .filter(|p| p.name != p.def.name)
+                .map(|p| {
+                    let map = wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default();
+                    (map, p.def.tag.clone(), p.name)
+                })
+                .collect()
+        },
+        world_map_last_pin: world.interface.world_map.last_pin_clicked,
         // Each map's player pin and route (fields 16785, 16796, 16797).
         world_map_maps: world
             .world_map_routes()
@@ -1934,6 +1964,27 @@ mod tests {
         let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
         assert_eq!(saved.equipment.len(), 1);
         assert_eq!(saved.equipment[0].position[0], 0.0);
+    }
+
+    /// A container's or backpack's list is written with each item's Position x its place in the list (`ItemLocation::SaveItemList`
+    /// 0x00761D10 at 0x00761E83), so a diff of the save against the engine's shows the same places.
+    #[test]
+    fn a_backpacks_items_are_saved_at_their_index_in_the_list() {
+        use paragon_core::{ItemData, ItemTemplate, ObjectType};
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, [0.0; 3]);
+        let ids: Vec<u32> = (0..3)
+            .map(|_| {
+                let id = world.add(ObjectType::Item, "i", "i", u32::MAX, [0.0; 3]);
+                world.get_mut(id).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
+                id
+            })
+            .collect();
+        world.get_mut(c).unwrap().inventory = ids.clone();
+        let saved = items_of(&world, &ids);
+        let xs: Vec<f32> = saved.iter().map(|i| i.position[0]).collect();
+        let indices: Vec<f32> = (0..ids.len()).map(|i| i as f32).collect();
+        assert_eq!(xs, indices);
     }
 
     /// A store goes into a save of Paragon's own and comes back as the engine's load gives it (#154): its money, marks

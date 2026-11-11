@@ -84,6 +84,8 @@ const TARGET_SELF: i32 = 0x01;
 const TARGET_FRIENDLY: i32 = 0x02;
 const TARGET_HOSTILE: i32 = 0x04;
 const TARGET_PLACEABLE: i32 = 0x08;
+/// The bit an area of effect object needs (type 0xC): `GameModeExplore::ValidTarget` 0x0070D550 tests it at 0x0070D63C.
+const TARGET_AREA_OF_EFFECT: i32 = 0x10;
 const TARGET_GROUND: i32 = 0x20;
 const TARGET_BODY: i32 = 0x40;
 const TARGET_PARTY_HOSTILE: i32 = 0x80;
@@ -214,7 +216,8 @@ fn number(install: &daolib_sys::Index, worksheet: i32, row: i32, column: &str) -
 
 /// `GameModeExplore::ValidTarget` (0x0070D550): whether an ability of `target_type` may be aimed at `id`. A creature: the
 /// controlled one needs the self bit; a dead one the body bit; one not hostile the friendly bit; a hostile member of the
-/// party 0x80; any other hostile the hostile bit. A placeable needs the placeable bit; anything else is taken.
+/// party 0x80; any other hostile the hostile bit. A placeable needs the placeable bit and an area of effect (type 0xC,
+/// 0x0070D63C) the 0x10 bit; anything else is taken.
 pub fn valid_target(w: &paragon_core::World, id: u32, target_type: i32) -> bool {
     let Some(o) = w.get(id) else { return false };
     let bit = |b: i32| target_type & b != 0;
@@ -234,6 +237,7 @@ pub fn valid_target(w: &paragon_core::World, id: u32, target_type: i32) -> bool 
             }
         }
         paragon_core::ObjectType::Placeable => bit(TARGET_PLACEABLE),
+        paragon_core::ObjectType::AreaOfEffect => bit(TARGET_AREA_OF_EFFECT),
         _ => true,
     }
 }
@@ -885,6 +889,16 @@ mod tests {
     }
 
     use super::*;
+
+    /// `GameModeExplore::ValidTarget` 0x0070D550, at 0x0070D63C: an area of effect object (type 0xC) is taken only by a target
+    /// type with the 0x10 bit.
+    #[test]
+    fn valid_target_takes_an_area_of_effect_object_only_by_the_0x10_bit() {
+        let mut w = paragon_core::World::default();
+        let aoe = w.add(paragon_core::ObjectType::AreaOfEffect, "a", "a", w.module(), [0.0; 3]);
+        assert!(valid_target(&w, aoe, TARGET_AREA_OF_EFFECT));
+        assert!(!valid_target(&w, aoe, TARGET_AREA_OF_EFFECT - 1));
+    }
 
     /// A disc meets a circle across the ground (0x004EB340): the sum of the radii.
     #[test]

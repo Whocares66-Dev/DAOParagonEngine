@@ -622,6 +622,9 @@ fn clip_sounds(
         let state = voices.0.entry(ev.entity).or_default();
         // The voices the last play started, for the sounds that are kept.
         let started = std::cell::RefCell::new(Vec::new());
+        // Whether the last `play` had an event path to play: `PlayAnimationEventSound` (0x006B6290) calls
+        // `PlayMovementSoundInstance` once per path `LookupSoundEventPaths` gives, so with none the slot is left alone.
+        let tried = std::cell::Cell::new(false);
         let stealthed = w
             .get(so.0)
             .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0);
@@ -629,6 +632,7 @@ fn clip_sounds(
         let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
         let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
             Some(p) => {
+                tried.set(true);
                 // 0x006B6290 passes the cutscene scale on (DAOLib dev/AUDIO.md, row 14's callers).
                 let voices = start_event(&mut mixer, &listener, &p, at, !controlled, false, true, values, what);
                 // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
@@ -643,15 +647,19 @@ fn clip_sounds(
             }
             None => debug!("sound: {what} of {} has no event (surface {surface}, {:?})", so.0, m),
         };
-        // A sound kept in a slot stops the one before it, and is attached to the clip that played it
+        // A sound kept in a slot stops the one before it (always, as `PlayMovementSoundInstance` stops it first), and is attached to the clip that played it
         // (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle` 0x00A60260; only ids 14 and 17 fill the handle).
         let mut to_stop = Vec::new();
         let mut keep = |slot: &mut Vec<VoiceId>, attached: &mut Vec<(AnimationNodeIndex, VoiceId)>| {
             let new = std::mem::take(&mut *started.borrow_mut());
+            // The slot's old sound is stopped before the new one is resolved and started (`Stop` at 0x006AA9A7 comes before
+            // `Resolve` and `Start`; the play is called at 0x006B6612, 0x006B664F and 0x006B66AF of 0x006B6290), so it is gone even where nothing new plays.
+            if tried.replace(false) {
+                to_stop.append(slot);
+            }
             if new.is_empty() {
                 return false;
             }
-            to_stop.append(slot);
             if let Some(node) = clip_set.and_then(ClipSet::main) {
                 attached.extend(new.iter().map(|&v| (node, v)));
             }

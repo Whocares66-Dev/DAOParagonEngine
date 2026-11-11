@@ -1,7 +1,13 @@
 //! The game mode controller's switch: the requests it clears (`GameModeController::SwitchMode` 0x00641D30) and the second take
 //! that a request from the base slot is given once the old mode has left.
+//!
+//! The game mode controller's contracts: what a request does when it is made, and what a mode's enter or leave does.
 
-use paragon_core::{GameMode, World};
+mod common;
+
+use paragon_core::mode_effects::leave_resets_camera;
+use paragon_core::screens::saving_enabled;
+use paragon_core::{EffectData, GameMode, ObjectType, World};
 
 /// `switch_mode_clears_the_stack_for_the_pregame_mode`: 0x00641EA7, the mode 8 test, then `ClearRequests`: the
 /// requests behind the one taken are dropped at the switch.
@@ -43,4 +49,85 @@ fn switch_mode_takes_a_second_request_after_the_leave() {
     assert!(world.interface.mode_requests.is_empty());
     world.leave_dialogue_with(|w| w.set_game_mode(GameMode::Movie, false));
     assert_eq!(world.interface.game_mode, GameMode::Movie);
+}
+
+/// `GameModeController::SetGameMode` 0x006414A0 at 0x006416C4: a base mode whose no-saving byte is set (combat, dead) turns
+/// saving off when it is asked for, even while it only waits behind a full-screen screen (which leaves the flag alone).
+#[test]
+fn set_game_mode_turns_saving_off_at_the_request_of_a_no_saving_base_mode() {
+    let (mut w, _) = common::world();
+    w.set_game_mode(GameMode::Explore, true);
+    w.enter_gui_mode(false);
+    assert!(saving_enabled(&w), "the screen leaves the flag on");
+    w.set_game_mode(GameMode::Combat, false);
+    assert_eq!(
+        w.interface.game_mode,
+        GameMode::Gui,
+        "the request waits under the screen"
+    );
+    assert!(!saving_enabled(&w), "saving went off with the request");
+}
+
+/// `GameModeController::RequestCameraReset` 0x006949C0: asked by the movie mode's leave and the cutscene's
+/// (its Leave), not by explore's.
+#[test]
+fn request_camera_reset_is_asked_by_the_movie_and_cutscene_leaves() {
+    assert!(leave_resets_camera(GameMode::Movie));
+    assert!(leave_resets_camera(GameMode::Cutscene));
+    assert!(!leave_resets_camera(GameMode::Explore));
+}
+
+/// `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0: a conversation's enter stops the visuals of the valid type 2
+/// effects of what its slot 0x94 answers for (0x007F30A1); a live creature keeps its own, and an invalid effect is not matched
+/// (`InvalidWordIs`).
+#[test]
+fn clear_type_2_effect_visuals_spares_a_live_creature_and_an_invalid_effect() {
+    let (mut w, area) = common::world();
+    let effect = |invalid| EffectData {
+        kind: 2,
+        invalid,
+        ..EffectData::default()
+    };
+    let live = common::creature(&mut w, area, 1, [0.0; 3]);
+    let prop = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    w.get_mut(live).unwrap().effects.push(effect(false));
+    w.get_mut(prop).unwrap().effects.extend([effect(false), effect(true)]);
+    w.set_game_mode(GameMode::Explore, true);
+    w.set_game_mode(GameMode::Dialog, true);
+    assert!(
+        !w.get(live).unwrap().effects[0].visual_stopped,
+        "a live creature keeps its visual"
+    );
+    let stopped: Vec<bool> = w.get(prop).unwrap().effects.iter().map(|e| e.visual_stopped).collect();
+    assert_eq!(stopped, [true, false], "only the valid effect's visual stops");
+}
+
+/// `MovementController::DirectionToTarget` 0x00A63770, at 0x00A637E2 (`Vector3::Normalized`): a creature on its aim point,
+/// closer than a squared length of 1e-6 in all three axes, faces +x; a delta over it faces its own direction, a nearly
+/// vertical one by its plane part.
+#[test]
+fn direction_to_target_faces_plus_x_only_below_a_squared_millionth_in_three_axes() {
+    use paragon_core::strafe::aim_yaw;
+    let plus_x = f32::atan2(-1.0, 0.0);
+    assert_eq!(aim_yaw([0.0; 3], [0.0; 3]), plus_x);
+    assert_eq!(aim_yaw([0.0; 3], [0.0005, 0.0, 0.0005]), plus_x);
+    assert_eq!(aim_yaw([0.0; 3], [0.0, 2.0, 0.0]), 0.0, "along +y");
+    assert_eq!(
+        aim_yaw([0.0; 3], [0.0, 0.0001, 3.0]),
+        0.0,
+        "a delta nearly vertical keeps its plane direction"
+    );
+}
+
+/// `GameModePregame::MakeCreditsFileName` 0x0064CD70: the name lowercased (A to Z only, 0x0064CE01), its spaces removed
+/// (0x0064CE49), then `_`, the language and `.cre`.
+#[test]
+fn make_credits_file_name_lowercases_and_closes_up_the_name() {
+    use paragon_core::mode_effects::credits_file_name;
+    assert_eq!(credits_file_name("Dao", "en-us"), "dao_en-us.cre");
+    assert_eq!(
+        credits_file_name("Awakening Credits", "de-de"),
+        "awakeningcredits_de-de.cre"
+    );
+    assert_eq!(credits_file_name("dao", ""), "dao_.cre");
 }

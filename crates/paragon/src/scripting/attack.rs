@@ -128,8 +128,9 @@ pub(super) fn shot_sight(
     ground.is_none_or(|g| ray.is_some_and(|r| g.attack_sight(r.from, r.to, target, r.end, r.mask)))
 }
 
-/// One run of the aim's wait, sub-action 6 (`paragon_core::swing::aim_wait_failure`), its line of sight the level's ray
-/// ([`shot_sight`]). A point's, none where the host keeps none (an attack's: nothing is then tested, inferred).
+/// One run of the aim's wait, sub-action 6 (`paragon_core::swing::aim_wait_failure`, `CSSubActionHandler::AimWait` 0x007A2410), its
+/// line of sight the level's ray ([`shot_sight`], the call at 0x007A24CD; a point's, the call at 0x007A252D). The point is none where the host keeps none (an attack's:
+/// nothing is then tested; what the exe's attack puts in vector 0 is unread).
 pub(super) fn aim_wait_failure(
     ground: Option<&crate::movement::ground::Ground>,
     world: &World,
@@ -139,9 +140,19 @@ pub(super) fn aim_wait_failure(
     point: Option<Vec3>,
     facing: f32,
 ) -> Option<i32> {
-    paragon_core::swing::aim_wait_failure(world, shooter, target, point.map(|p| p.to_array()), facing, || {
-        shot_sight(ground, ray, target)
-    })
+    paragon_core::swing::aim_wait_failure(
+        world,
+        shooter,
+        target,
+        point.map(|p| p.to_array()),
+        facing,
+        // The call at 0x007A24CD (`Combat::LineOfSight` 0x0067C750, its ray over 0x0067C610 and 0x0067C3F0 from 0x0067C8C4).
+        || shot_sight(ground, ray, target),
+        |r| {
+            // The call at 0x007A252D (`Combat::LineOfSightToPoint` 0x0067C700, raising 0x0067C610 at 0x0067C73A): the ray to the point, nothing ignored; clear where the level has no collision.
+            ground.is_none_or(|g| g.attack_sight(r.from, r.to, paragon_core::NO_IGNORE, r.end, r.mask))
+        },
+    )
 }
 
 /// A root motion an attack asks for, put on the creature once the frame's commands are done (commands.rs).
@@ -378,8 +389,10 @@ impl Attacking<'_> {
                     done: false,
                 });
                 // A miss (result 3 alone) is retargeted at the release (0x007E822A -> 0x007E76D0): a fixed point past the target.
+                // The aim it scatters from is `GetDestination`'s (0x007E76E4), the arrow's own hook first.
+                let usual_aim = arrow_aim_of(&self.world.0, target, shot.hook); // 0x007E76E4
                 if s.swing.hands[0].result == paragon_core::RESULT_MISS
-                    && let (Some(arrow), Some(aim)) = (shot.arrow, arrow_aim_of(&self.world.0, target))
+                    && let (Some(arrow), Some(aim)) = (shot.arrow, usual_aim)
                 {
                     let angle = self.world.0.random_below(180) as f32;
                     let unit = self.world.0.random_below(32768) as f32 / 32767.0;
@@ -1009,7 +1022,8 @@ impl Attacking<'_> {
             if !shot.arrived
                 && shot.stuck.is_none()
                 && let Some(mut arrow) = shot.arrow
-                && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(&self.world.0, target))
+                && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(&self.world.0, target, shot.hook))
+            // 0x007E919D
             {
                 let due = shot.miss.is_none() && now >= a.impact.at;
                 let dt = (now - shot.last).max(0.0);

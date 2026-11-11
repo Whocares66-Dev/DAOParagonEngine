@@ -256,6 +256,9 @@ pub struct Tree {
     /// `Cutscene.SubtitleText`: what a script's cutscene says now.
     pub subtitle: String,
     pub members: Vec<Member>,
+    /// `Party.SelectableMemberCount` and `Party.SelectedCount` (`CCParty::RebuildBar` 0x00635B60; `paragon_core::PartyBar`).
+    pub selectable_members: usize,
+    pub selected_count: usize,
     /// The member whose screen it is (`GUI.SelectedChar`), an index into `members`.
     pub selected: usize,
     pub selection: Vec<u32>,
@@ -332,6 +335,8 @@ pub struct Tree {
     pub tactics_written: Option<u32>,
     /// The party's pool (the hero first, then every follower with a state) and their names.
     pub pool: Vec<(u32, String)>,
+    /// The party's inventory for the tactics screen's item list (`paragon_core::panels::tactics::party_items`).
+    pub party_items: Vec<(u32, i32)>,
 }
 
 /// An action's name in words (`ToggleFullPartySelect`: "Toggle Full Party Select").
@@ -1345,8 +1350,8 @@ impl Tree {
             ["Money", "Total"] => Some(self.money.to_string()),
             ["BackpackSize"] => Some(self.backpack.0.to_string()),
             ["BackpackMaxSize"] => Some(self.backpack.1.to_string()),
-            ["SelectableMemberCount"] => Some(self.members.len().to_string()),
-            ["SelectedCount"] => Some(self.selection.len().to_string()),
+            ["SelectableMemberCount"] => Some(self.selectable_members.to_string()),
+            ["SelectedCount"] => Some(self.selected_count.to_string()),
             ["QuickbarLocked"] => Some(u8::from(self.quickbar_locked).to_string()),
             ["QuickbarExpandValue"] => Some(self.quickbar_expand.to_string()),
             ["HoldPositions"] => Some(u8::from(self.hold).to_string()),

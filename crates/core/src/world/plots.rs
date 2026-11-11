@@ -679,13 +679,18 @@ impl Functions<'_> {
         let mut inner = Functions {
             world: &mut *self.world,
             log: Vec::new(),
-            event: Some(event),
+            event: Some(event.clone()),
             scripts: Some(scripts),
             data: self.data,
         };
+        // The event is the caller's current one for the run, where `GetCurrentEvent` (0x00658210) reads it.
+        let held = inner.world.get_mut(caller).map(|o| o.current_event.replace(event));
         let mut machine = Machine::default();
         machine.caller = caller;
         let result = machine.run(&script, &mut inner);
+        if let (Some(held), Some(o)) = (held, inner.world.get_mut(caller)) {
+            o.current_event = held;
+        }
         self.log.append(&mut inner.log);
         result.map_err(|e| e.to_string())?;
         Ok(machine.stack().first().and_then(Value::int).unwrap_or(-1))

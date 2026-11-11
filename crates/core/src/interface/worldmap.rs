@@ -89,6 +89,19 @@ pub const POST_TRANSITION: i32 = 103;
 /// and after it (fields 16784, 16785, 16796, 16797).
 pub type MapRoute = (String, String, Vec<(f32, f32)>, Vec<(f32, f32)>);
 
+/// What a save keeps of the world map's pins besides their status and "activated once" flag: the pins whose flash was on, the
+/// name a pin was given and the last pin clicked (`MapLocation::LoadFromSave` 0x007F7090 and `WorldMap::ReadFromSave`
+/// 0x00701250). Empty for a save of Paragon's older JSON, which kept none.
+#[derive(Clone, Debug, Default)]
+pub struct SavedPinDetails {
+    /// The map tag and pin tag of each pin whose saved flash byte (field 16789, 0x4195) is 1.
+    pub flashing: Vec<(String, String)>,
+    /// The map tag, pin tag and string reference of each pin saved with a name of non-empty text (field 16798, 0x419E).
+    pub names: Vec<(String, String, u32)>,
+    /// The last pin clicked (field 16791, 0x4197): the index the movie set at `WorldMap` +0xB8.
+    pub last_pin_clicked: u32,
+}
+
 /// A string reference no entry has.
 pub const NO_STRING: u32 = u32::MAX;
 
@@ -188,6 +201,9 @@ pub struct WorldMap {
     /// Whether the screen is to be up (OpenPrimaryWorldMap, ClosePrimaryWorldMap).
     pub open: bool,
     pub travel: Travel,
+    /// `WorldMap` +0xB8, `WorldMap.LastClickedPinIndex`: the index of the pin the movie last sent a travel to (the save's field
+    /// 16791, read at 0x00701445). [`Travel::destination`] is the pin it named when it was set.
+    pub last_pin_clicked: u32,
     /// `WorldMap` +0x100 (`IsTravelInProgress` 0x006FFB20): set by the PreTransition handler (0x00700B90), cleared only by `WorldMapClosed` (0x00700610). While it
     /// is set every area load raises POSTTRANSITION (103).
     pub travelling: bool,
@@ -221,6 +237,7 @@ impl Default for WorldMap {
                 waypoint: String::new(),
                 started: false,
             },
+            last_pin_clicked: 0,
             travelling: false,
             animating: false,
             load_screen: false,
@@ -413,6 +430,14 @@ impl World {
     /// map the toggle swaps to (`SavegameWorldmapSecondaryMap` 16782, which the load reads into `WorldMap` +0x78, 0x00701250;
     /// DAOLib dev/SAVES.md), left as it was for "" or a tag of no map. It is set after the primary's refresh, and the pins are refreshed again
     /// (0x00701120 runs `SetWorldMapSecondary`, 0x00700A90).
+    ///
+    /// `details` is the rest of what the load reads (0x007F7090 and 0x00701250): each saved pin's flash is set to its saved byte
+    /// (0x007F71FE: on for the pins listed, off for the others in `pins`), its name where the saved text was non-empty
+    /// (0x007F7151), and the last pin clicked (0x00701445). The previous status (`Pin::previous`, +0xA4) is not written by the
+    /// load: 0x007F7090 sets only the status (+0x88), and its field 0x4199 goes to another attribute (+0x98) nothing here
+    /// reads, so a pin keeps the previous status it was made with. Field 0x17 (the attribute at +4) is the engine's object id,
+    /// which Paragon's own ids stand in for. The host's load of a save calls it, as `CCModule::ReadFromSave` 0x005FF8B0 calls
+    /// `WorldMap::ReadFromSave` 0x00701250 (0x005FFB01) with the campaign's world map struct, when the module has a world map.
     pub fn restore_world_map(
         &mut self,
         primary: &str,
@@ -420,13 +445,17 @@ impl World {
         gui_status: i32,
         pins: &[(String, String, i32)],
         activated: Option<&[(String, String)]>,
+        details: &SavedPinDetails,
     ) {
         let wm = &mut self.interface.world_map;
         for (map, pin, status) in pins {
             let id = wm.map_tagged(map).and_then(|m| wm.pin_tagged(m, pin));
             if let Some(p) = id.and_then(|id| wm.pins.get_mut(&id)) {
                 p.status = *status;
-                p.previous = *status;
+                p.flash = details.flashing.iter().any(|(m, t)| m == map && t == pin);
+                if let Some((.., name)) = details.names.iter().find(|(m, t, _)| m == map && t == pin) {
+                    p.name = *name;
+                }
                 p.activated = match activated {
                     Some(list) => list.iter().any(|(m, t)| m == map && t == pin),
                     None => *status != LOCATION_NOT_ACTIVE,
@@ -434,8 +463,11 @@ impl World {
             }
         }
         wm.gui_status = gui_status;
-        if let Some(map) = wm.map_tagged(primary) {
-            wm.primary = map;
+        wm.last_pin_clicked = details.last_pin_clicked;
+        // The primary attribute takes what FindMapByName gives, null for a tag that names no map (0x007013A9, Set with the
+        // result); the player pins are refreshed only for a map (0x00701120 acts on a non-null primary).
+        wm.primary = wm.map_tagged(primary).unwrap_or(OBJECT_INVALID);
+        if wm.primary != OBJECT_INVALID {
             self.refresh_player_pins();
         }
         // The secondary map is set only where the saved tag names a map, and then the player pins are refreshed once more
@@ -449,8 +481,9 @@ impl World {
 
     /// Each map's player pin and route as a save kept them (`MapObject`'s loader 0x007C7DD0, read here in the GOG exe), by map
     /// tag: the route's two lists (fields 16796 and 16797, the map's +0xFC and +0x118) replaced by the saved points, and the
-    /// player pin (16785) the first pin of the map whose area string (+0x158) is the saved one (0x007C5D60; none found, the map
-    /// keeps its pin). Call it before [`World::restore_world_map`], whose refresh then moves the primary map's pin to the
+    /// player pin (16785) the first pin of the map whose area string (+0x158) is the saved one (0x007C5D60, called whatever the
+    /// string, so an empty one names a pin whose area is empty: 0x007C8114; none found, the map keeps its pin). A route list the
+    /// save lacks arrives empty and replaces the map's (0x007C7F29 empties the array before reading the field). Call it before [`World::restore_world_map`], whose refresh then moves the primary map's pin to the
     /// current area's as before. The strings are compared exactly, case and all (0x004C0DE0: DAOLib 806d525).
     pub fn restore_world_map_routes(&mut self, maps: &[MapRoute]) {
         let wm = &mut self.interface.world_map;
@@ -460,7 +493,7 @@ impl World {
                 .pins
                 .iter()
                 .copied()
-                .find(|p| !player.is_empty() && wm.pins.get(p).is_some_and(|p| p.def.area == *player));
+                .find(|p| wm.pins.get(p).is_some_and(|p| p.def.area == *player));
             let map = wm.maps.get_mut(&id).expect("found by tag");
             map.before.clone_from(before);
             map.after.clone_from(after);
@@ -563,6 +596,7 @@ impl World {
         // +0xB8, `WorldMap.LastClickedPinIndex`: the movie sets it (`MapPinIcon.PinClicked`'s SetValue) just before it sends the
         // message, and 0x007006F0 writes nothing into the WorldMap; the host's click carries the index, so it is set with it.
         self.interface.world_map.travel.destination = dest_id;
+        self.interface.world_map.last_pin_clicked = index as u32;
         let at = self.now;
         self.queue(Queued {
             at,
@@ -824,6 +858,8 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `WM_GUI_STATUS_USE`: the world map's GUI status 2, travel by clicking a pin.
+    const WM_GUI_STATUS_USE: i32 = 2;
     use crate::vm::machine::{Op, Script};
     use crate::vm::value::Value;
 
@@ -1271,14 +1307,28 @@ mod tests {
             ("wm_wow".to_owned(), "wml_wow_lothering".to_owned(), LOCATION_ACTIVE),
         ];
         let flagged = [("wm_wow".to_owned(), "wml_wow_camp".to_owned())];
-        w.restore_world_map("wm_wow", "", 2, &pins, Some(&flagged));
+        w.restore_world_map(
+            "wm_wow",
+            "",
+            WM_GUI_STATUS_USE,
+            &pins,
+            Some(&flagged),
+            &SavedPinDetails::default(),
+        );
         assert!(w.interface.world_map.pins[&camp].activated);
         assert!(
             !w.interface.world_map.pins[&lothering].activated,
             "active, but never flagged"
         );
         // An older save has no flag: the state stands for it.
-        w.restore_world_map("wm_wow", "", 2, &pins, None);
+        w.restore_world_map(
+            "wm_wow",
+            "",
+            WM_GUI_STATUS_USE,
+            &pins,
+            None,
+            &SavedPinDetails::default(),
+        );
         assert!(w.interface.world_map.pins[&lothering].activated);
     }
 
@@ -1351,7 +1401,14 @@ mod tests {
                 ..Map::default()
             },
         );
-        w.restore_world_map("wm_und", "wm_wow", 2, &[], None);
+        w.restore_world_map(
+            "wm_und",
+            "wm_wow",
+            WM_GUI_STATUS_USE,
+            &[],
+            None,
+            &SavedPinDetails::default(),
+        );
         assert_eq!(
             (w.interface.world_map.primary, w.interface.world_map.secondary),
             (other, map)
@@ -1359,7 +1416,7 @@ mod tests {
         assert!(w.world_map_swap_maps(), "the toggle has its other map");
         // A tag of no map leaves it (0x007011B5).
         let kept = w.interface.world_map.secondary;
-        w.restore_world_map("wm_und", "", 2, &[], None);
+        w.restore_world_map("wm_und", "", WM_GUI_STATUS_USE, &[], None, &SavedPinDetails::default());
         assert_eq!(w.interface.world_map.secondary, kept);
     }
 }

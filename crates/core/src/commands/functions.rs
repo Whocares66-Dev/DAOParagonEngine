@@ -669,9 +669,12 @@ impl Functions<'_> {
                 // GetLocalCommand (`ScriptBackend::ForScript_GetLocalCommand` 0x00703170).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
+                // A missing object, table (the party, a map and a pin have none, 0x00657500) or variable pushes the null command
+                // (0x00657620: EDI stays 0 on every failure path): type 0, which `keep_command` makes no id for.
                 let c = self
                     .world
                     .get(object)
+                    .filter(|o| o.kind.has_script_state())
                     .and_then(|o| o.locals.commands.get(&*name))
                     .cloned()
                     .unwrap_or_default();

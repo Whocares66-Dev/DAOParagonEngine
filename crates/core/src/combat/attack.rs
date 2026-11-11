@@ -1213,6 +1213,25 @@ pub fn attack_sight_ray(f: &Functions<'_>, attacker: u32, target: u32) -> Option
     Some(sight_ray(a, t, None, ranged_sight_offset(f, attacker)))
 }
 
+/// `Combat::LineOfSightToPoint` (0x0067C700, cdecl: creature, point, ignore id): the ray from the creature's place to a point,
+/// both ends raised by 1.8 (the float at 0x00AFEBA0, passed twice to `CCArea::LineOfSightRaised` 0x0067C610 at 0x0067C73A),
+/// under mask 0x24, the point the unraised end a hit near which is let through. None where the creature is gone or in no area
+/// (its slot 0xA0 null, 0x0067C713: false). The ignore id is the caller's; [`NO_IGNORE`] is the -1 of AimWait (0x007A252D).
+pub fn point_sight_ray(world: &crate::world::World, creature: u32, point: [f32; 3]) -> Option<SightRay> {
+    let a = world.get(creature)?;
+    world.get(a.area)?;
+    let raised = |[x, y, z]: [f32; 3]| [x, y, z + crate::EYE_HEIGHT];
+    Some(SightRay {
+        from: raised(a.position),
+        to: raised(point),
+        end: point,
+        mask: CREATURE_SIGHT_MASK,
+    })
+}
+
+/// The ignore id AimWait passes `Combat::LineOfSightToPoint` (-1, 0x007A252D): no object is ignored.
+pub const NO_IGNORE: u32 = u32::MAX;
+
 /// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed ([`crate::angle::elevation`]).
 fn elevation(from: [f32; 3], to: [f32; 3]) -> f32 {
     crate::angle::elevation(std::array::from_fn(|i| to[i] - from[i]))

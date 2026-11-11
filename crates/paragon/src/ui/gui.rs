@@ -1353,7 +1353,9 @@ fn refresh_tree(
         }
         (string(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
     };
-    let ids = paragon_core::members_in_order(w);
+    // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
+    let bar = paragon_core::party_bar(w); // 0x0063623B, 0x006373B5
+    let ids = bar.members.clone();
     let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
     let mut view = |id: u32| -> Option<Member> {
         let o = w.get(id)?;
@@ -1450,6 +1452,8 @@ fn refresh_tree(
         })
     };
     tree.members = ids.iter().filter_map(|&id| view(id)).collect();
+    tree.selectable_members = bar.selectable;
+    tree.selected_count = bar.selected;
     // The creature the creation screen works on, which StartCharGen publishes as `CharGenCreature` (0x0066B0E0, its +0x18
     // under that token; DAOLib dev/CHARGEN.md, "The creature"): the hero, whom each of the screen's events changes at once.
     // Its tokens are a creature's own, read live, so the pages read the points the scripts left (`Attributes.34`, `35`,
@@ -1479,6 +1483,8 @@ fn refresh_tree(
         .into_iter()
         .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
         .collect();
+    // The party's inventory, for the item list and `IsCommandValid`'s.
+    tree.party_items = paragon_core::panels::tactics::party_items(w); // ListItems 0x007AF6C0, called at 0x007B0116
     tree.selection = paragon_core::selection(w);
     tree.hold = w.party_state.hold;
     tree.quickbar_locked = w.party_state.quickbar_locked;
@@ -2091,6 +2097,7 @@ impl Host for Hook {
                     members: &tree.members,
                     pool: &tree.pool,
                     hero: tree.hero,
+                    party_items: &tree.party_items,
                 };
                 let creature = at(0) as u32;
                 let (a, b) = match name {

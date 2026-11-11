@@ -74,3 +74,17 @@ fn format_elapsed_time_0x0061fdb0_gives_zero_for_a_count_of_zero_or_less() {
     assert_eq!(dates.elapsed(0), "0:00:00");
     assert_eq!(dates.elapsed(-65), "0:00:00");
 }
+
+/// `SaveLoadProxy::SetMode` 0x006D1A50 (branches 0x006D1A7A, 0x006D1A86, 0x006D1AA4): the save and load modes list the saves
+/// again, mode 0 empties them, a mode that is neither does nothing; the story text is read for the load mode alone
+/// (`AddSaveFileInfo` 0x006CF8FF).
+#[test]
+fn set_mode_0x006d1a50_refreshes_for_save_and_load_clears_for_zero_and_ignores_the_rest() {
+    use paragon_core::panels::saves::{ModeEffect, mode_effect, story_listed};
+    assert_eq!(mode_effect(1), ModeEffect::Refresh);
+    assert_eq!(mode_effect(2), ModeEffect::Refresh);
+    assert_eq!(mode_effect(0), ModeEffect::Clear);
+    assert_eq!(mode_effect(3), ModeEffect::Nothing);
+    assert_eq!(mode_effect(-1), ModeEffect::Nothing);
+    assert!(story_listed(2) && !story_listed(1) && !story_listed(0));
+}

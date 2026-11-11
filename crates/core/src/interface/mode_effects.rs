@@ -425,6 +425,14 @@ pub fn picker_sound_due(last: f64, now: f64) -> bool {
     now - last > f64::from(PICKER_SELECT_SOUND_COOLDOWN)
 }
 
+/// The credits file's name (`GameModePregame::MakeCreditsFileName` 0x0064CD70): the name lowercased (`String::ToLowerAscii`
+/// 0x0064CE01, A to Z only) with its spaces removed (`ReplaceAll` 0x0064CE49), then `_`, the client options' language
+/// (+0x118; empty where there are no options) and `.cre`.
+pub fn credits_file_name(name: &str, language: &str) -> String {
+    let name: String = name.to_ascii_lowercase().chars().filter(|&c| c != ' ').collect();
+    format!("{name}_{language}.cre")
+}
+
 /// The fly camera's near and far clip planes on entering (`GameModeFlyCam::Enter` 0x0076D4A0) and on leaving (0x0076D560): the
 /// camera is set near 0.01 and far 4000, then near 0.25 and far 4000.
 pub const fn fly_cam_clip(entering: bool) -> (f32, f32) {
@@ -444,9 +452,11 @@ pub fn gui_screen_to_show(current: GameMode, screen: i32) -> Option<i32> {
 }
 
 /// Whether leaving the mode asks the explore camera to reset (`GameModeController::RequestCameraReset` 0x006949C0, called by the
-/// movie mode's leave 0x006DBE20 and the loading mode's fade, 0x006C60F0, which also re-targets the camera at the controlled creature).
+/// movie mode's leave 0x006DBE20, the cutscene mode's leave and the area load's steps 0x006C8EF0; the loading mode's
+/// fade, 0x006C60F0, also re-targets the camera at the controlled creature). The area load is no mode's leave: the host asks
+/// for its reset there.
 pub fn leave_resets_camera(mode: GameMode) -> bool {
-    matches!(mode, GameMode::Movie)
+    matches!(mode, GameMode::Movie | GameMode::Cutscene)
 }
 
 /// The screen's colour fade (`FadeEffects`, the 0x20-byte struct at `CClientExoApp`+0x154: its `da_colorfade` effect +0x14 and
@@ -688,5 +698,6 @@ mod tests {
         assert_eq!(gui_screen_to_show(GameMode::Gui, 5), Some(5));
         assert_eq!(gui_screen_to_show(GameMode::Explore, 5), None);
         assert!(leave_resets_camera(GameMode::Movie) && !leave_resets_camera(GameMode::Explore));
+        assert!(leave_resets_camera(GameMode::Cutscene));
     }
 }

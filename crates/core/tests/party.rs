@@ -8,8 +8,8 @@ use common::{call, creature, world};
 use paragon_core::Value::{Int as I, Object as O};
 use paragon_core::{
     CommandData, DEATHBLOW, EffectData, FLAG_DISABLE_INPUT, FLAG_PLAYER, FLAG_REGOAL, Functions, MOVE_DELAY,
-    MOVE_TO_LOCATION, Motion, follow_update, group_move, restore_follower_state, select_all, selection, should_move,
-    slot_of, would_be_location,
+    MOVE_TO_LOCATION, Motion, follow_update, group_move, party_bar, restore_follower_state, select_all, selection,
+    should_move, slot_of, would_be_location,
 };
 
 /// script.ldf's `EFFECT_FLAG_DISABLE_MOVEMENT`.
@@ -529,5 +529,63 @@ fn set_selection_0x006368f0_sends_the_training_mode_its_select_another_event() {
             .map(|e| (e.0, e.3.clone()))
             .collect::<Vec<_>>(),
         [(other, vec![2])]
+    );
+}
+
+/// `CCParty::RebuildBar` 0x00635B60: the bar holds the first four of the active party (the walk stops once four slots are
+/// filled, 0x00635CBC); `Party.SelectableMemberCount` counts the living of those walked (0x00635D1D, set at 0x00635F70) and
+/// `Party.SelectedCount` the bar's slots that are selected (0x00635EDF), so a selected creature off the bar, or a dead
+/// member, is no part of either.
+#[test]
+fn rebuild_bar_0x00635b60_counts_the_bars_living_and_selected_members() {
+    let (mut w, members) = party_of(4, [0.0, -3.0, 0.0]);
+    let hero = w.hero();
+    let bar = party_bar(&w);
+    assert_eq!(
+        bar.members.len(),
+        4,
+        "the hero and three followers; the fifth member has no slot"
+    );
+    assert_eq!(bar.members[0], hero);
+    assert_eq!(bar.selectable, 4);
+    common::set_health(&mut w, members[0], 0.0);
+    assert_eq!(party_bar(&w).selectable, 3, "a dead member is not selectable");
+    // The selection holds the hero and the member left off the bar: only the hero is a slot.
+    let off_bar = members[3];
+    assert!(!party_bar(&w).members.contains(&off_bar));
+    w.party_state.selection = vec![hero, off_bar];
+    assert_eq!(party_bar(&w).selected, 1);
+}
+
+/// `CCCreature::RestoreState` 0x006A8AC0: the player's character's equipment (+0xBE0) and backpack (Inventory +0x8) are made
+/// droppable, not its plot items (Inventory +0x18, never passed to `MakeAllItemsDroppable`: 0x006A8AF5); and every
+/// creature has its AI level chosen (`UpdateAILevel`, vtable +0x154, 0x006A8B5D): the party member's is a live one.
+#[test]
+fn restore_state_0x006a8ac0_leaves_plot_items_and_chooses_the_ai_level() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let item = |w: &mut paragon_core::World, plot: bool| {
+        let id = w.add(paragon_core::ObjectType::Item, "i", "i", area, [0.0; 3]);
+        let mut data = paragon_core::ItemData::of(&paragon_core::ItemTemplate {
+            base_item: 1,
+            stack: 1,
+            ..Default::default()
+        });
+        data.plot = plot;
+        data.droppable = false;
+        data.owner = hero;
+        w.get_mut(id).unwrap().item = Some(data);
+        let pack = w.pack_of(hero);
+        w.get_mut(pack).unwrap().inventory.push(id);
+        id
+    };
+    let (packed, plot) = (item(&mut w, false), item(&mut w, true));
+    paragon_core::restore_state(&mut w, hero);
+    let droppable = |w: &paragon_core::World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().droppable;
+    assert!(droppable(&w, packed));
+    assert!(!droppable(&w, plot), "a plot item is no part of the backpack's sweep");
+    assert!(
+        paragon_core::ai_level(&w, hero) >= 0,
+        "UpdateAILevel ran for the player's character"
     );
 }

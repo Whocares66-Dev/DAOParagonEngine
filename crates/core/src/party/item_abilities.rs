@@ -12,13 +12,16 @@
 //! A creature joining the pool is given the hero's (`AddToPool` 0x0063A020 -> `GuiAbilitiesAddIfNotOwner` 0x00719B30 ->
 //! `AddInstancesToStats` 0x0062A8A0).
 //!
-//! Inferred (DAOLib dev/ITEMS.md "Not read"): a load. `rebuild_after_load` gives every member of the pool the pack's
-//! instances, as the exe would if the pool stood when the party's pack arrived. The vanilla save of #375 shows it did not
-//! for every member: a follower made active by script (Zevran) uses an item, two others (Leliana, Shale) never do. Which
-//! members the exe leaves without is not read: the party state (which joins the pool, copying the hero's instances) comes
-//! before a creature's stats (0x0071EDC0) and its abilities, and the party's pack after the party list's creatures, but
-//! when the pool's other members are restored against the pack is not. Worn items' own instances (the creature's
-//! possessor, 0x006A2EE0) do not exist: equipping makes no instance, so a worn item's ability is refused as the exe does.
+//! A load is the same path: the party's pack is read by `Inventory::Load` (0x00740790) after every pool member
+//! (`CCParty::Load` 0x00637D50: the members first, then the inventory), through `ListItemLocation::LoadItemList`
+//! (0x007CA990) and `ItemLocation::LoadItemList` (0x007626C0), which adds each saved item, in the list's order, by the
+//! location's `Add` (0x00762240, whose success tail calls the owner's `OnItemAdded`). So each item with an ability goes
+//! through `AddItemAbilityToMembers` with the pool as it stands, as an item arriving does, and each creature is told of
+//! an ability new to it: creature +0xC58, which keeps `AddAbility` quiet, is set only inside `CCCreature::Load`
+//! (0x006ABDC0), not while the party's pack is read. Nothing is rebuilt apart from that; the type-4 ability list is not
+//! saved (`LoadFromStruct` 0x0071EDC0 reads the lists of types 1 to 3 only, the enable bytes at 0x00B174A0). Worn items'
+//! own instances (the creature's possessor, 0x006A2EE0) do not exist: equipping makes no instance, so a worn item's
+//! ability is refused as the exe does.
 
 use super::{members, pool};
 use crate::items::can_use::has_item_ability;
@@ -85,7 +88,7 @@ fn ability_of(world: &World, item: u32) -> Option<(i32, String)> {
 /// the pool.
 pub(crate) fn on_item_added(world: &mut World, item: u32) {
     let to = pool(world);
-    add_to(world, item, &to, true);
+    add_to(world, item, &to);
 }
 
 /// `EVENT_TYPE_ABILITY_ACQUIRED` (script.ldf).
@@ -118,12 +121,13 @@ fn announce(world: &mut World, creature: u32, ability: i32, item: u32, given: i3
 /// the creature's type-4 vector (stats +0x180, kept in [`crate::world::Object::abilities`] with the other types) gains
 /// the ability once, whatever the item's tag; one already there with an item given goes on to the instance only. A
 /// creature with party data then has the instance of the ability and the item's tag made or given this item
-/// (`PartyData::AddOrUpdateInstance` 0x0062D760). Only an ability new to the vector is announced, and not by a load
-/// (creature +0xC58, `announced` false here). The vector and the instances are two things in the exe: the vector is
+/// (`PartyData::AddOrUpdateInstance` 0x0062D760). Only an ability new to the vector is announced (the test of 0x0071EC77 on
+/// creature +0xC58, which only `CCCreature::Load` 0x006ABDC0 sets, around a `LoadFromStruct` 0x0071EDC0 that gives no type-4
+/// ability: it is never set where this is called, a load of the party's pack included). The vector and the instances are two things in the exe: the vector is
 /// what `HasAbility` (0x0071BEC0), `GetAbilityCount` and `RemoveAbility`'s gate read, the instances what
 /// `HasAbilitySource` (0x0071C0A0) and the quick bar read. The add's passive and animation tree are taken by the
 /// creature's next `sync_passives` (no type-4 row of abi_base has a `Passive_ID`).
-fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32, announced: bool) {
+fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
     let Some(tag) = world.get(item).map(|i| i.tag.clone()) else {
         return;
     };
@@ -142,7 +146,7 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32, announ
             item,
         );
     }
-    if new && announced {
+    if new {
         announce(world, creature, ability, item, ACQUIRED);
     }
 }
@@ -206,9 +210,8 @@ pub(crate) fn remove_ability(world: &mut World, creature: u32, ability: i32, tag
 /// `CCParty::AddItemAbilityToMembers` (0x0062FA70)'s gates and loop: nothing for an item without an ability (0x0062FA8C),
 /// with no hero (0x0062FAA7), or where the hero already has a source of the ability for the item's tag (`HasAbilitySource`
 /// with no item id, 0x0062FACB); else `AddAbility` on each creature of `to` (`CCCreature::AddAbility`, the call at
-/// 0x0062FB25). [`on_item_added`] passes the pool (+0x244) and announces; [`rebuild_after_load`] runs the same rule over the
-/// pack after a load (see the head) and announces nothing, as `AddAbility` does while the creature loads (+0xC58).
-fn add_to(world: &mut World, item: u32, to: &[u32], announced: bool) {
+/// 0x0062FB25).
+fn add_to(world: &mut World, item: u32, to: &[u32]) {
     let Some((ability, tag)) = ability_of(world, item) else {
         return;
     };
@@ -216,7 +219,7 @@ fn add_to(world: &mut World, item: u32, to: &[u32], announced: bool) {
         return;
     }
     for &m in to {
-        add_ability(world, m, ability, item, announced);
+        add_ability(world, m, ability, item);
     }
 }
 
@@ -252,7 +255,7 @@ pub(crate) fn on_item_removed(world: &mut World, item: u32, ability: i32, tag: &
     let other = pack.iter().copied().any(of_ability);
     for m in active {
         match same {
-            Some(src) => add_ability(world, m, ability, src, true),
+            Some(src) => add_ability(world, m, ability, src),
             None if other => remove_ability(world, m, ability, tag, Removal::Instance),
             None => remove_ability(world, m, ability, tag, Removal::Whole),
         }
@@ -273,24 +276,22 @@ pub(crate) fn on_join_pool(world: &mut World, who: u32) {
     for i in from {
         if i.item != crate::vm::value::OBJECT_INVALID {
             // The instance's `AddAbility` (0x0062A958).
-            add_ability(world, who, i.ability, i.item, true);
+            add_ability(world, who, i.ability, i.item);
         }
     }
 }
 
-/// A creature out of the pool keeps no instances (inferred: its `PartyData` goes with the follower map's entry).
+/// A creature out of the pool has no party data (`CCParty::RemoveFromPartyPool` 0x0063B8B0 calls
+/// `CCCreatureStats::UnregisterAttributes` 0x00719B70 at 0x0063B962, which deletes the stats' `PartyData` and sets +0x1B4 to
+/// 0): the instances go, and with them what the party data holds here, the quick bars and the auto level-up. What the
+/// creature's own ability vector has stays: nothing takes a type-4 ability out of a creature leaving the pool (the one
+/// that might, `CCParty::Remove` 0x006377E0's `GuiAbilitiesRemoveIfOwner` call at 0x006378EB, acts only for a creature
+/// that is still the first of the active list, which `Remove` has just taken the creature out of at 0x00637828). A
+/// creature that joins again is given a new party data (`AddToPool` 0x0063A020, which makes it when the creature has none).
 pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
     world.party_state.item_abilities.remove(&who);
-}
-
-/// The lists after a load (see the head): the pack's items added in order to the pool.
-pub fn rebuild_after_load(world: &mut World) {
-    world.party_state.item_abilities.clear();
-    let to = pool(world);
-    let pack: Vec<u32> = world.backpack(world.hero()).to_vec();
-    for item in pack {
-        add_to(world, item, &to, false);
-    }
+    world.interface.quickbars.remove(&who);
+    world.interface.auto_level_up.remove(&who);
 }
 
 #[cfg(test)]
@@ -351,7 +352,7 @@ mod tests {
 
     /// A creature given an item ability it did not hold is told once, ABILITY_ACQUIRED with the item and the ability;
     /// a second item of another tag with the same ability gives it nothing new (`QueueAbilityAcquiredEvent` 0x0071A450,
-    /// by `AddAbility` for a new ability only), and a load's rebuild tells nobody.
+    /// by `AddAbility` for a new ability only).
     #[test]
     fn a_new_item_ability_is_announced_once_to_each_member() {
         let (mut world, hero, active, idle) = party();
@@ -369,9 +370,6 @@ mod tests {
         for who in [hero, active, idle] {
             assert_eq!(told(&world, who), [(vec![who, first], vec![1, POULTICE])]);
         }
-        let before = world.pending_events().len();
-        rebuild_after_load(&mut world);
-        assert_eq!(world.pending_events().len(), before);
     }
 
     #[test]
@@ -427,16 +425,5 @@ mod tests {
         assert_eq!(instance_of(&world, late, POULTICE, "pot").map(|i| i.item), Some(it));
         on_leave_pool(&mut world, late);
         assert!(instance_of(&world, late, POULTICE, "pot").is_none());
-    }
-
-    #[test]
-    fn a_load_gives_the_pool_the_packs_instances() {
-        let (mut world, hero, active, idle) = party();
-        let it = item(&mut world, "pot", POULTICE);
-        world.get_mut(world.party()).unwrap().inventory.push(it);
-        rebuild_after_load(&mut world);
-        for who in [hero, active, idle] {
-            assert!(instance_of(&world, who, POULTICE, "pot").is_some());
-        }
     }
 }

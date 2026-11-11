@@ -6789,7 +6789,7 @@ gog,decision,note
 0x0062a1a0,replaced,"Gff4::Block::ReadByte: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0062a1b0,replaced,ReadItemDisplay: DAOLib reads the .uti.
 0x0062a260,replaced,"Gff4::BlockRef::GetWideStringPointer: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
-0x0062a980,replaced,"CreatureAbilities::RemoveInstancesFromStats: drops each of the party data's ability instances from the creature's stats (RemoveAbility mode 3); Paragon keeps no per-ability GUI instance list beside the creature's abilities and its quickbar slots, so there is nothing to detach."
+0x0062a980,not-needed,"CreatureAbilities::RemoveInstancesFromStats: its only caller is GuiAbilitiesRemoveIfOwner (0x00719B67), which never reaches it (see 0x00719b50): no creature has an item ability taken by it."
 0x0062af50,replaced,PartyData::DetachInstanceCooldown: the item abilities' cooldown link kept in party/item_abilities.rs.
 0x0062af90,replaced,CreatureAbilities::FindInstance: The creature's ability instance lists by type: party/item_abilities.rs and combat/modal.rs find an instance by ability and item tag.
 0x0062afd0,replaced,CreatureAbilities::SetInstanceError: files the refusal text on a GUI ability instance; Paragon's quickslot_usable answers the reason on demand.
@@ -6990,6 +6990,7 @@ gog,decision,note
 0x00635560,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00635a90,replaced,The selection kept twice in the exe (ids and creatures): one list of ids (party/selection.rs).
 0x00635b40,replaced,The selection kept twice in the exe (ids and creatures): one list of ids (party/selection.rs).
+0x00635b60,left,"CCParty::RebuildBar: Party.Members, SelectableMemberCount and SelectedCount are ported (core party_bar); left: the +0x604 skip (a destroyed creature is gone from the world), summons (+0x614, none modelled), and MemberSelected testing the previous bar (the token follows the live selection)."
 0x00636090,replaced,The party picker's entries: rebuilt by party_picker_entries each time they are asked.
 0x006362e0,replaced,"ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006367d0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCCreature*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7118,6 +7119,7 @@ gog,decision,note
 0x00640e40,not-needed,scalar deleting destructor: Rust drops the mode
 0x00641050,not-needed,copy constructor: Clone derives
 0x00641370,not-needed,constructor: the mode is a plain struct or Bevy state
+0x006414a0,left,"GameModeController::SetGameMode: #1 (saving off at a no-saving base request) ported in world.rs; #2-#3 left: the exe only files the request and the controller's update takes it (0x00640C60, 0x00641D30), where Paragon switches at once for every host caller (loads, screens, cut and movie ends); deferral is a port of the controller's take with those callers reworked, not a patch to this fn, and a host load clears the stack so no kind 4/5/7 request waits to be replaced."
 0x006416e0,replaced,"GameModeController::HandleMessage_SetGameModeMessage: SetGameMode(mode, 0, 0): World::set_game_mode(mode, false)."
 0x00641700,replaced,GameModeController::ClearRequests: Frees the stack's requests and their data: mode_requests.clear() in World::begin_loading.
 0x00641780,not-needed,virtual clone of the mode object: Rust Clone
@@ -7162,10 +7164,13 @@ gog,decision,note
 0x00643f30,not-needed,SaveGame::ExportStorySoFar: exports the story-so-far events off the machine; no part of a game reads them.
 0x006453e0,replaced,SaveGame::GetCampaignResource: reads the campaign resource (0x3E8E in root struct 16000); DAOLib's save reader gives it as save.campaign.resource and capture.rs carries it.
 0x006454d0,not-needed,"Gff4::HasPcV40Header: the GFF V4.0 PC header test, which core's readers make on every save and .das.met."
+0x00645510,left,"IsSupportedVersion: an absent SaveVersionInternal reads as 0 in DAOLib core's Savegame (Version.saveVersion default), so Save::supported accepts it; the fix is DAOLib's default of -1 (lib-agent); the original's own saves always carry the field."
+0x00645650,left,"SaveGame::Read: the last-played ini entry and the copy of the screenshot into the PLAYERS alias write into the player's profile, which Paragon never does; its own saves keep their screenshot in the slot folder."
 0x00645a60,replaced,"SaveGame::MakeNewHeroFolderName: the original writer's folder name (the name's valid characters, then a number while taken); Paragon's own folder is hero_folder, outside the profile."
 0x00645fc0,replaced,SaveGame::CreateCharacterFolder: the original writer's character folder; Paragon's own saves keep theirs under PARAGON_SAVES (savewrite.rs).
 0x006460e0,left,"SaveGame::CreateSlotFolder: left: Paragon refuses an existing slot unless the target replaces inside its own characters folder, and writes by a .new folder swapped in by renames so a failed write never harms a save (the save-integrity rule); the hero folder name is derived from the character, with no stored per-game folder name to number from (MakeNewHeroFolderName's Hero1, Hero2 needs one)."
 0x006461b0,replaced,"SaveGame::LoadFromSlot: finds the slot's file and reads it; daolib_sys::save::find_save and Save::parse do it, the host loads the result."
+0x00646280,left,"SaveGame::Write: the hero .jpg copy goes into the profile's folders, which Paragon never writes; saving stays JSON by default (the user's decision) and its staged write-and-rename is kept as the safer of the two."
 0x00646740,not-needed,"SaveGame::RecordStorySoFarLevelUp: appends a level-up to the tree's story so far, which no part of a game reads back."
 0x00647710,replaced,SaveGame::BuildMetaTemplate: the .das.met writer's schema; core's SaveMeta::Blank and Write replace it.
 0x006478b0,replaced,"SaveGame::BuildGameStateTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
@@ -7174,6 +7179,7 @@ gog,decision,note
 0x00647b40,replaced,"SaveGame::BuildStoryLevelUpTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
 0x00647ed0,replaced,"SaveGame::BuildAddInTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
 0x00648050,replaced,SaveGame::CreateMetaFile: the .das.met writer; core's SaveMeta::Write (dl_save_meta_write) replaces it.
+0x00648110,left,"SaveGame::WriteMetadata: not ported in this batch; the story text, module lists and resolved names of a .das.met need the journal and LocString state at the write, and the original-format writer is off by default (PARAGON_SAVE_FORMAT=das). Listed for a save-writer batch."
 0x00648460,replaced,"SaveGame::BuildStorySoFarTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
 0x00648530,replaced,"SaveGame::BuildRootTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
 0x006486e0,replaced,"SaveGame::PrepareTemplates: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
@@ -7203,7 +7209,10 @@ gog,decision,note
 0x0064a600,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
 0x0064a610,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
 0x0064a620,replaced,"AIEventList: thin wrappers over the pooled list of queued events (push, insert, count, step, pop); World's pending-event queue, a Rust container, replaces it."
+0x0064a850,left,"AIMaster::EventPending: front-only due test and the -2 answer matter only for a queue mis-ordered by out-of-range negative times, which no shipped script makes; Paragon's time-ordered queue delivers the same events in the same order."
 0x0064a8a0,replaced,AIMaster::PopEvent: the empty test and PopFront of the event list; the drain of World's pending queue (UpdateState's port) does it.
+0x0064a8c0,left,"AIMaster::ProcessEvent: #1 left: slot 0x18 is resolved for six vtables only (creature, placeable, item, AOE, area, module); CCTrigger, CCWaypoint, CCStore and the rest are unread, and dropping their events could stop shipped trigger scripts, so it waits for those classes' slot 0x18."
+0x0064a9d0,left,"AIMaster::WriteEventQueue: the engine's other plain event types are not modelled by Paragon's world, which queues script events and destroys alone; modelling them is a separate port, so a save loses them (listed as not ported)."
 0x0064ac80,not-needed,Event data freed on unload: Rust drops it.
 0x0064af50,not-needed,AIMaster and LevelList construction: a creature's ai_level is the list membership.
 0x0064b210,replaced,LevelList add and remove: the ai_level state key.
@@ -7360,9 +7369,11 @@ gog,decision,note
 0x00658c50,not-needed,"TakeScreenshotMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00658eb0,not-needed,"TakeScreenshotMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00659010,not-needed,"TakeScreenshotMessage::`scalar deleting destructor': Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006597e0,left,"ForScript_GetObjectByTag: the no-module answer (-1) is not modelled: a Paragon world always has its module, so the case never occurs."
 0x0065a250,left,SetHealth's 16-bit truncation of a placeable's value: shipped values are small
 0x0065bc30,left,"SetTeamId's area precondition: Paragon's pooled objects hold no area the same way, and the exe's case (an object outside an area) is not one a shipped script meets; to be settled when pooled creatures' area is read"
 0x0065bd90,left,SoundObjectStop's playing flag for a sound object with no event instance: the flag is read by no script
+0x0065c760,left,CGameEffect::Prepare: a negative duration is clamped at 0 where the exe stores the negative scaled int; a script error either way (INFERRED: the effect list's expiry test with a negative duration was not read).
 0x0065c7d0,replaced,IsObjectInArea: APPLYEFFECTATLOCATION's area check: effects/functions.rs compares the object's area with the location's.
 0x0065ccc0,left,SwitchWeaponSet: the out-of-range set is ported; the pop failure's error code is a malformed-input path
 0x0065d4a0,left,AddItemVFX on a non-item consumes an effect id in the exe: ids are seen by no script or save
@@ -7457,6 +7468,7 @@ gog,decision,note
 0x0067c230,replaced,CCArea::ActivateSoundByTag: audio/ambience.rs Ambience::set_active(tag)
 0x0067c2e0,replaced,CCArea::SetMusicVolumeStateByTag: audio/music.rs MusicCommand for SetMusicVolumeStateByTag (0x0065D1B0)
 0x0067c3b0,replaced,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it
+0x0067c700,left,"Combat::LineOfSightToPoint: ported (combat::attack::point_sight_ray, wired at AimWait 0x007A252D); the other call sites wait for their readings: QueueAimFireIfSeen 0x007A4E28, MoveUpdate 0x007A96EC, MoveToLocation 0x007A9B1B."
 0x0067cba0,replaced,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
 0x0067cc00,replaced,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
 0x0067cc80,replaced,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
@@ -7571,6 +7583,7 @@ gog,decision,note
 0x0068f1f0,not-needed,"GameModeDialog::RegisterHandler_SkipDialogMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0068f280,not-needed,"GameModeDialog::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068f2a0,not-needed,"GameModeDialog::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068f420,left,"GameModeDialog::ResetConversationState: #1 left: the fields it clears (timer, flags, three ids, +0x1A4 vector, counters) are per-conversation state that Paragon builds fresh for each conversation (staging LineTimer default, a new conversation record), so no stale value carries over between conversations."
 0x0068f470,left,"GameModeDialog::AbortConversation: left: its caller ~Conversation (0x007F10A7) is Paragon's dialogue.rs finish, which sets the finished flag and takes the controller's request (leave_dialogue_with) and lets the participants go; the cut player is dropped with the conversation's playing state; ResumeEffects (0x006978F0) replays an effect animation Paragon never pauses (no PauseEffects model) and the GAME/DSKP message is online telemetry."
 0x0068f840,replaced,"ECBase::ECDynArray<unk_ptr>::DestroyAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0068f950,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7693,6 +7706,7 @@ gog,decision,note
 0x00695970,not-needed,`CCObject::ClearByte_0x250`: clears a byte (+0x250) with no reader in the rules.
 0x00695980,not-needed,"`CCObject::ApplyRootMotion`: a clip's root motion moves the object: creature/root_motion.rs in the app (RootMotionSet), none in core."
 0x00695c90,not-needed,`CCObject::SetModelFlag0x80`: a model flag: the host's.
+0x00695cd0,left,"CCObject::GetArea: the engine's GetArea is virtual (an item's CCItem::GetArea 0x00753040 asks its holder; others look up the stored area and ask its slot 0x8), and its only direct callers are destructors; Paragon's area_of is the script command's (0x00655000, the stored dword). A second, engine-rule function waits until its callers are mapped through the vtable (getarea-1)."
 0x00695d10,replaced,`CCObject::SetRoom`: the party's rooms are the app's (world/rooms.rs) from the level's geometry; core has no room per object.
 0x00695de0,not-needed,`CCObject::GetModelLodLevel`: reads the model's LOD: the host's.
 0x00695e70,not-needed,`CCObject::StartEffectVfx`: starts the effect's visual (vfunction17 with GetVisualParams): the host's (vfx.rs).
@@ -7872,7 +7886,7 @@ gog,decision,note
 0x006a2150,replaced,CCCreature::ResetRootMotion: root motion reset: the app's root motion
 0x006a2170,not-needed,CCCreature::SetTag: writes the tag and notifies the attribute observers; the tag is World's
 0x006a21c0,replaced,CCCreature::QueueDriveCommand: queues the drive command (type 0x21) of the keys' movement; movement is paragon-agent's (proposal)
-0x006a2400,replaced,"CCCreature::SetStealthEnabled: the stealth state is ""stealth"" (759/758); the rest (the hand items' stealth effect 0x186EB, the footstep volume, the fade) is the effects manager's and the audio (proposal)"
+0x006a2400,replaced,"CCCreature::SetStealthEnabled: the stealth state is ""stealth"" (759/758); the rest (the hand items' stealth effect 0x186EB, the footstep volume, the fade) is the effects manager's and the audio (proposal) Left: game mode 9 forcing an unchanged value through (idempotent for the hand items) and the four emitters' volume set on the change (Paragon ducks sounds as they start)."
 0x006a2570,not-needed,CCCreature::Movement: getter of the mover
 0x006a2cc0,not-needed,CCCreature::GetParty: getter of the party object (World::party)
 0x006a2d10,replaced,CCCreature::TickApproachTimer: the approach timer's tick: the app's Approach counts by the clock (approach.rs)
@@ -7932,6 +7946,7 @@ gog,decision,note
 0x006a5de0,replaced,CCCreature::SnapToGround: snaps a place to the ground by a walk-mesh ray; Data::ground_height and snap_location replace it
 0x006a68c0,replaced,CCCreature::SetGender: sets the appearance's gender and the talk table's gender for the controlled hero; the core passes the gender per string (Data::string_of_gender)
 0x006a7d90,left,"CCCreature::GetRacialType: the -1 for a creature with neither stats nor an appearance is a half-built creature's, Paragon answers its template's race or 0."
+0x006a8ac0,left,"CCCreature::RestoreState: ported but three parts left. #2 the Play of the next animation (0x006A8B85) is the creature animation state's own work; #3 OnSelectionChanged (0x006A8B4D, 0x00637220) refreshes flags, bar and token Paragon derives from the selection when read, and the camera focus on control is the camera's; #5 the hero outside the pool (0x006A8B38) cannot exist, RemoveFromPartyPool (0x0063B8B0) refuses the hero at 0x0063B90E."
 0x006a9030,replaced,"CCCreature::EnsurePartyTactics: makes the creature's PartyTactics lazily (AddToPool 0x0063A020, LoadFromStruct 0x006BE980); CreatureData::tactics exists for every creature"
 0x006a91c0,replaced,"Pathfinding::Path::GetPointCount: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
 0x006a9460,not-needed,CCCreature::RemoveVisualEffects: removes the selection effect and the visual effects; the effects manager's
@@ -7964,6 +7979,7 @@ gog,decision,note
 0x006aa1b0,not-needed,CCCreature::RegisterHandler_DropItemMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006aa230,not-needed,CCCreature::RegisterHandler_DisplayFloatyMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006aa2b0,not-needed,CCCreature::RegisterHandler_SetQuickslotMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
+0x006aa440,left,"CCCreature::PlaceInPartyFormation #4: jump_spot passes no ground function; the host asks GetSafeLocation within 5 m of the answer (commands.rs), the safe-location part of SlotLocation's steps."
 0x006aa4d0,not-needed,"CCCreature::UpdateSoundEmitters: positions the sound emitters, reads the cell sound byte and picks a reverb preset; audio host"
 0x006aaaa0,replaced,CCCreature::BuildFootDownSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006aabb0,replaced,CCCreature::OnDeathblowAttackEvent: the deathblow clip event plays the killer's attack row; the app raises the clip events (the row choice is animation.rs StepRows.killer)
@@ -7981,6 +7997,7 @@ gog,decision,note
 0x006ad670,not-needed,CCCreature::RegisterHandler_SwitchWeaponSetNowMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006ad9a0,replaced,"CCCreature::GetMoveToLocationTarget: the player's MoveToLocation destination for the marker (command stack search, flag 6 the player's); presentation (proposal)"
 0x006ada50,not-needed,CCCreature::ApplySavedPortraitSettings: copies the saved hero's portrait settings (GFF4 0x3FCC to 0x3FD2) into the portrait; GUI host (proposal: the save reader)
+0x006ae2d0,left,CCCreature::UpdatePortrait: not ported; the portrait is photographed when its figure is made (ui/portrait.rs) and the stage message is ignored; the GUI is paragon-agent's.
 0x006ae450,not-needed,MinimizedAbilityHeaderList::IndexOf: std::find over a vector of attribute cells: Vec::iter().position.
 0x006ae550,not-needed,CCCreature::RefreshCommandDisplayStrings: the display name and icon of the current and next command for the GUI; interface host
 0x006ae780,replaced,CCCreature::UpdatePartyAreaSlot: the controlled member's destination marker (reserve or release the effect slot); presentation (proposal: paragon-agent)
@@ -8144,6 +8161,7 @@ gog,decision,note
 0x006c5900,not-needed,scalar deleting destructor: Rust drops the mode
 0x006c5910,not-needed,scalar deleting destructor: Rust drops the mode
 0x006c5920,not-needed,the engine class registry: Rust types need none
+0x006c5a60,left,"GameModeLoading::FailLoad: #1 left: the failed-load path (unload, delete the save, GUI.DialogBoxClosed popup, pregame) is one the shipped game never takes with a valid install; Paragon's host load reports a failed read in its log and keeps fail_load's reason and string rules in core."
 0x006c5c50,replaced,"GameModeLoading::SwitchToArrivalArea: Finds the arrival area, takes the waypoint's position and facing (the origin facing +y when it has none) and loads the area's static physics there; world/transition.rs places the party by core's transition::find_waypoint and place_party; the physics file is PhysX's (#306)."
 0x006c5e40,replaced,"GameModeLoading::ResetWorldForLoad: Silences the old area's sounds and music, destroys all effects, clears the ambient dialogs and tells the GUI; the transition despawns the old area's root with its effects and audio, and a load drops conversations (World::drop_conversations)."
 0x006c5ec0,replaced,GameModeLoading::NotifyGuiLoadStarted: One call to the GUI system's load-started handler; ui/loadscreen.rs shows the loading screen on game mode Loading.
@@ -8217,10 +8235,14 @@ gog,decision,note
 0x006cdb40,replaced,"Attribute<ECDynArray<HeroInfo*>>::GetMemberName: member naming or iteration of a list attribute in the data tree: Tree::get / Tree::count walk the path by segments, a list member's name being its decimal index (ui/tree.rs, HeroEntry and SaveEntry in core interface/views.rs)."
 0x006cdb60,replaced,"Attribute<ECDynArray<HeroInfo*>>::CreateMemberIterator: member naming or iteration of a list attribute in the data tree: Tree::get / Tree::count walk the path by segments, a list member's name being its decimal index (ui/tree.rs, HeroEntry and SaveEntry in core interface/views.rs)."
 0x006cdb90,not-needed,"Attribute<ECDynArray<HeroInfo*>> scalar deleting destructor: SmartData constructor, destructor or scalar deleting destructor of a data-tree attribute: Rust ownership; nothing to register."
+0x006cde50,left,FindNewestSaveOfKind: the front .das by name is already taken (daolib-sys slot_file); the strict-newer tie rule across kinds is kept by the stable newest-first order of the list.
 0x006ce8e0,not-needed,"Attribute<ECDynArray<HeroInfo*>>::Attribute: SmartData constructor, destructor or scalar deleting destructor of a data-tree attribute: Rust ownership; nothing to register."
 0x006ce9d0,replaced,SaveLoadProxy::ClearHeroList: frees the hero list; refresh() replaces the list.
+0x006cea00,left,"AddHero: the hero list's key is the folder (Paragon's lookup key, own saves included), so the meta name is not shown in its place; class and level defaults of -1 are unreachable now that a hero with no save is left out."
+0x006ceff0,left,GatherCharacterFolders: a hero with no save is left out (ported); the own-characters root and own-save heroes are Paragon's extension of the PLAYERS folder.
 0x006cf390,not-needed,"Attribute<ECDynArray<SaveFileInfo*>>::Attribute: SmartData constructor, destructor or scalar deleting destructor of a data-tree attribute: Rust ownership; nothing to register."
 0x006cf4e0,not-needed,SaveLoadProxy::ClearSaves: the save list and its free-slot attributes reset before a refresh; Paragon builds the list afresh each refresh.
+0x006cf550,left,"AddSaveFileInfo: the story text is listed in mode 2 only (ported); a kind outside 0 to 3 cannot arise, original_folder gives four kinds."
 0x006d02c0,not-needed,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
 0x006d03f0,not-needed,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
 0x006d0400,not-needed,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
@@ -8231,6 +8253,8 @@ gog,decision,note
 0x006d0530,not-needed,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
 0x006d06b0,not-needed,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
 0x006d0900,replaced,SaveLoadProxy::HandleMessage_DeleteHeroMessage: the player's profile characters are never deleted (ui/saves.rs refuses SaveLoad.DeleteHero).
+0x006d0a50,left,"GatherSaves: a folder with a .das lists without a readable .met, dated by the .das (ported); wcstol's tolerance of Slot_12abc is not reproduced, as no game writes such folders; the free-slot rule is in autosave_slot (capture.rs), not changed here."
+0x006d1160,left,"RefreshSaves: the empty hero gate and the TLK text of New Save are ported; the four per-list selections are the movie's (Paragon keeps only open_slot), no consumer in Paragon."
 0x006d1430,not-needed,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
 0x006d14b0,not-needed,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
 0x006d1530,not-needed,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
@@ -8714,6 +8738,7 @@ gog,decision,note
 0x006fe290,replaced,record or file field storage: DAOLib's reader and the journal in the core hold it
 0x006fe2f0,not-needed,"AmbientDialogEntry::IsReady: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Returns false if the flag byte +0x2C is zero."
 0x006fe370,replaced,"stdext::hash_map<unsigned int,?>::lower_bound: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006fe4a0,left,"CAmbientDialogManager::PlayLine: #3 left: the saved timer is 2.0 in the exe and the voice's length here, the line ends at about the same time; #1 (the speaker's and the other participant's slot-1 look-at) and #2 (text and voice only for a creature speaker) are not ported: they need the bark systems' look-at and floaty wiring in the app, to be done with it."
 0x006feab0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x006feca0,not-needed,save-schema declaration: DAOLib reads and writes the save format
 0x006fef20,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
@@ -8756,6 +8781,7 @@ gog,decision,note
 0x00700e60,replaced,WorldMap::ResolveMapConnections: interface/worldmap.rs add_world_maps connects the routes as the maps load
 0x00700fe0,replaced,"WorldMap::WriteToSave: save/capture.rs writes the primary and secondary map, the pins and the routes"
 0x007011c0,not-needed,"WorldMap::RegisterHandler_WorldMapPreTransitionMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00701250,left,"WorldMap::ReadFromSave: ported but the secondary lookup's null (0x007013EB) is not stored: ApplyLoadedMaps (0x00701120) acts only on a non-null secondary, and a tag naming no map leaves Paragon's secondary as it was; not claimed by this pass, to settle with that function."
 0x007014a0,not-needed,"WorldMap::RegisterHandler_WorldMapSwapMapsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00701520,not-needed,"WorldMap::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00701620,not-needed,"WorldMap::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -8955,6 +8981,7 @@ gog,decision,note
 0x0070e690,not-needed,"GameModeExplore::RegisterHandler_EnableObjectGlowMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070e720,not-needed,"GameModeExplore::RegisterHandler_DisableObjectGlowMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070e7b0,not-needed,virtual clone of the mode object: Rust Clone
+0x0070eaa0,left,"GameModeExplore::PickUnderCursor: #1-#8 not ported: the eight differences are one rule (the pick's walk, the selection-capsule fallback, the near fade, the aim filter and slot 0x194) in input/controls.rs object_verdict and pick, to be ported whole with the camera's near fade and the aim state, not in pieces."
 0x0070ef10,not-needed,"GameModeExplore::HandleMessage_TeleportPlayerMessage: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
 0x0070f0c0,not-needed,"GameModeExplore::RegisterHandler_SelectNextCreatureTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070f150,not-needed,"GameModeExplore::RegisterHandler_SelectPreviousCreatureTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -9077,8 +9104,8 @@ gog,decision,note
 0x007199f0,not-needed,GetAbilityVector: abilities are typed sets on the creature
 0x00719a70,not-needed,GetAbilityGuiInfo: interface views read the ability instances
 0x00719a90,not-needed,FindAbilityChains: ability chains are the quickbar UI's
-0x00719b50,not-needed,GuiAbilitiesRemoveIfOwner: UI plumbing
-0x00719b70,not-needed,UnregisterAttributes: interface attribute registration
+0x00719b50,not-needed,"CCCreatureStats::GuiAbilitiesRemoveIfOwner: acts only where the stats are the named creature's, and its only caller, CCParty::Remove (the call at 0x006378EB), names the first of the active list after taking the creature out of it (0x00637828): the test never holds, so a creature leaving the active party keeps its item abilities (tests/abilities.rs, remove_0x006377e0)."
+0x00719b70,replaced,"CCCreatureStats::UnregisterAttributes: the GUI attribute names it unregisters are Scaleform plumbing; the party data it deletes (0x00719B70's tail) is item_abilities::on_leave_pool (the instances, the quick bars, the auto level-up), called by the pool's removal (RemoveFromPartyPool's call at 0x0063B962); a test in tests/abilities.rs, remove_from_party_pool_0x0063b8b0."
 0x00719ea0,replaced,GetRacialType: creature state holds the race
 0x00719eb0,replaced,SetRacialType: creature state holds the race; the display name comes from the talk tables
 0x00719f90,not-needed,GetStringAttr_0x7C: UI string accessor
@@ -10106,8 +10133,10 @@ gog,decision,note
 0x00747e90,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 0x00747eb0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 0x00747ed0,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+0x00747ef0,left,"CAppearance::IsDifferentFrom: not ported; the full appearance comparison needs the creature look model (paragon-agent's creature visuals), and Actor::Bind's case is redraw_worn in world/level.rs."
 0x007480b0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
 0x007480c0,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
+0x007480d0,left,"CAppearance::SlotOfInventorySlot: set_material's appearance step only recomputes the weapon style, which a ring, belt or amulet (the slots with no appearance slot) cannot change; no visible difference."
 0x00748160,replaced,"Builds the appearance's part names, models, tints and masks (CHARACTERS.md): done by DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`), whose result Paragon draws."
 0x007481a0,not-needed,TintBlock::CopyColors: copies the ten colour vectors; Rust's Clone.
 0x00748240,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
@@ -10174,6 +10203,7 @@ gog,decision,note
 0x0074d510,replaced,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0074d530,replaced,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0074d560,not-needed,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0074dba0,left,"CCPlaceable::ApplyWalkPatch: the max_health guard of patch_lost_dead stands for the spawn-time health the placeable state does not hold (INFERRED, #169); without it a placeable with no recorded health would count as dead."
 0x0074e990,not-needed,CCPlaceable::RegisterHandler_DisplayFloatyMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x0074ea10,not-needed,CCPlaceable::RegisterHandler_InventoryClosedMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x0074fbc0,replaced,"CCPlaceable::SnapToCurrentState: SetPlaceableState(state, instant): the first look of a drawn placeable shows its state's idle at once (world/doors.rs placeable_looks)."
@@ -10216,6 +10246,7 @@ gog,decision,note
 0x00752dc0,not-needed,"CCItem::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x00752e20,replaced,"CCItem::SetDescription: Sets the item's description text from the template; the description is read from the .uti by the host's item view (ui/gui.rs, interface/views.rs ItemView)."
 0x00753030,replaced,CCItem::GetArea: The item's area is its holder's (the holder looked up by +0x4E8); items/inventory.rs put_in gives a held item its holder's area.
+0x00753250,left,CCItem::SetDamaged: the holder's slot 0x28 and the item's slot 0x64 only refresh the inventory view of the item; Paragon's views read the flag live.
 0x00753670,replaced,"CCItem::SetPropertyEffectId: Stores the effect id of a property by index; ItemProps.property_effects (items.rs, items/item_props.rs)."
 0x00753710,replaced,CCItem::ReadEntryFields: add_listed's stack
 0x00753800,replaced,CCItem::LoadFromListEntry: add_listed and ItemData::of
@@ -10319,9 +10350,10 @@ gog,decision,note
 0x007617f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemMove::ItemMove)
 0x00761870,replaced,"ItemLocation::AppendItemsTo: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
 0x00761b30,replaced,ItemLocation::RemoveByTag: no Paragon caller; iterating the Vec
+0x00761d10,left,"ItemLocation::SaveItemList: Position x is the item's index (ported); the +0x5D0 filter is held by item_of, which drops made ammunition, and Paragon keeps no other destroying item in a list."
 0x00762100,left,"ScriptBackend::ForScript_RemoveItem: the location's CanRemove lets everything through that is read (items.rs, the holder's CanRemove), so the exe's refusal and its success byte never differ from Paragon's take_item; a null location removes nothing in both."
 0x00762610,not-needed,ItemLocation::AddItemListToSchema: declares the ITL1 item list in the GFF4 schema; DAOLib's writer owns the .das schema.
-0x007626c0,replaced,"ItemLocation::LoadItemList: DAOLib reads the list and Paragon's restore_item places each item (no newly-acquired mark, as flag 0x40); the replace-by-id and stack-merge branches are not ported."
+0x007626c0,replaced,"ItemLocation::LoadItemList: DAOLib reads the list and Paragon's restore_item places each item (no newly-acquired mark, as flag 0x40); the replace-by-id and stack-merge branches are not ported. Left: its DestroyAllItems of the location's items before the list (0x0076272D), since a load builds a world with none, so nothing is destroyed or taken from the pool; and the merge of Add, since a saved list's stacks are already merged. The loaded pack's abilities come from each add as OnItemAdded gives them (item_abilities.rs head)."
 0x00763020,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ItemPossessor::ItemPossessor)
 0x00763030,not-needed,C++ destructor: Rust drops the value. (ItemPossessor::~ItemPossessor)
 0x00763040,not-needed,ScriptBackend::ForScript_RemoveItem_stdcall: a thunk that forwards to ForScript_RemoveItem.
@@ -10373,9 +10405,11 @@ gog,decision,note
 0x00765b10,not-needed,UnselectPartyMemberMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00765b80,not-needed,UnselectPartyMemberMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x00765bf0,replaced,"ECBase::ECDynArray<PartyPickerEntry>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007661b0,left,"GameModePartyPicker::DeselectEntry: #1 left: the picker's clone clip, deselect sound set and tint are the app stage's presentation (ui/picker_stage.rs), not core state; they need the picker stage's wiring, not a core rule."
 0x00766570,not-needed,"GameModePartyPicker::RegisterHandler_ExitPartyPickerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00766600,not-needed,"GameModePartyPicker::RegisterHandler_PanCameraLeftMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00766680,not-needed,"GameModePartyPicker::RegisterHandler_PanCameraRightMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00767100,left,GameModePartyPicker::HandleMessage_UnselectPartyMemberMessage: #1 left: the Click GUI sound on a refused unselect is the host's to play where it calls picker_unselect_slot; to be wired in the picker's message handling.
 0x00767830,left,"GameModePartyPicker::ReadEntryRows: left: the exact Tag compare and the module's own table name differ from Paragon only for upper-case tags or a module naming another picker table; partypicker.gda's tags and the creatures' are lower case, and no shipped module names another table."
 0x00767ad0,not-needed,"GameModePartyPicker::RegisterHandler_SubmitPartyChangesMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00767b60,not-needed,"GameModePartyPicker::RegisterHandler_UnselectPartyMemberMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
@@ -11665,8 +11699,10 @@ gog,decision,note
 0x007af0e0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PartyTacticEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007af190,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x007af420,replaced,"Save serialization: DAOLib reads, JSON writes."
-0x007af6c0,left,PartyTactics::ListItems: left (structural row): the combat check and the panel are two walks over the backpack with the same result; the panel's empty items() is the open difference.
+0x007af6c0,left,"PartyTactics::ListItems: #1 and #3 ported (Lists::items over the party's inventory); #2 left: combat/tactics.rs's validity walk and the panel list answer the same rule over the same backpack, so the existence test and the list agree; #4 left: INFERRED that party +0x20C holds exactly the backpack (Party.md), still to settle."
 0x007af850,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x007afbf0,left,"PartyTactics::Load: custom rows now fill the three slots (0x007AFDE0); absent 0x41C0/0x41C3/0x41C4 left, since the engine's own writer always writes the whole PTT1 block."
+0x007b0040,left,PartyTactics::IsCommandValid: #1 and #2 ported (Use Item tests the param against the listed items' ids); #3 left: SetTacticEntry's own gate (0x006615F0 passes the param) is the script command's to read before the gate in combat/tactics.rs compares the param.
 0x007b0390,replaced,"Messages::RegisterText<DirtyPresetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007b0450,replaced,"Messages::RegisterText<LoadPresetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007b0510,replaced,"Messages::RegisterText<SavePresetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
@@ -11910,6 +11946,7 @@ gog,decision,note
 0x007c76b0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c76c0,replaced,"MapObject::GetTrail: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
 0x007c7cb0,not-needed,MapObject::SaveTemplate: declares the map object's save template
+0x007c7dd0,left,"MapObject::LoadFromSave: ported but field 0x17 (the attribute at +4, 0x007C7E50) is the engine's object id, which Paragon's own ids stand in for; the pins' fields are restored by 0x007F7090's port."
 0x007c81f0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c89f0,not-needed,MapObject::MapObject: object construction or destruction plumbing; Rust values own their fields
 0x007c9580,left,MapExploredGrid::Init: a degenerate area rectangle (width or height 0 or negative) does not occur in the shipped areas' map data.
@@ -11952,6 +11989,7 @@ gog,decision,note
 0x007cacc0,not-needed,"ListItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007cad90,not-needed,Core::PointerArray::DeleteAllRaw frees each owned raw pointer; Rust's Drop does it.
 0x007cadd0,not-needed,"FixedArray<pair<uint,float>> constructor allocates a zeroed array of count pairs; a Rust Vec does it."
+0x007caf60,left,"MeleeRing::PlaceOfPoint: callers put the point at the ring's height first (PointAtRingHeight 0x007CAF30), so the 2-D bearing is the exe's; Normalized's (1,0,0) fallback needs a point within a millimetre of the ring centre, which MarkPerceivedBody already refuses (0x007CC969)."
 0x007cb2f0,not-needed,"FixedArray<unsigned int>::Resize reallocates, zero fills and copies the common prefix; Vec::resize does it."
 0x007cb370,not-needed,"FixedArray<pair<uint,float>>::Resize, the same reallocate-and-copy as the uint array's; Vec::resize does it."
 0x007cbc50,replaced,"MeleeRings::ClearBody: clears a creature that UpdatePerception found gone from every ring's places; refresh_bodies in combat/melee_ring.rs builds each ring's bodies afresh every frame from the creatures the owner perceives, so a creature gone from the list is on no place."
@@ -12114,7 +12152,9 @@ gog,decision,note
 0x007e68c0,replaced,The cache entry's row load: Flight::read reads the same columns (cited there).
 0x007e69b0,replaced,Puts the model in the area's scene; the arrow is a Bevy entity under the area's root.
 0x007e6ea0,replaced,"CProjectile::GetSourcePosition gives CProjectile::Launch the flight's start: the source object's position, else the stored one; Paragon launches the arrow from the shooter's Prop01 node (the same Launch reading). INFERRED (#169): the stored-position fallback for a shooter gone has no path here."
+0x007e6f00,left,"CProjectile::GetTargetHookNode: ported for arrows (swing::arrow_aim_of tries the arrow's hook, then 1); the +0x4A8 write-back on a miss is not kept (the next lookup misses the same way)."
 0x007e70e0,replaced,Detaches the arrow's model from its target's hook; the arrow's entity is despawned with the projectile or its target (projectile_manager::stuck_in).
+0x007e7120,left,CProjectile::GetDestination: arrows aim at the hook node (ported); a cast projectile's flight aims at the target's place plus PROJECTILE_HEIGHT (abilities.rs) and keeps no hook of its own; the stored point and Paragon's `seen` are the same place.
 0x007e7680,replaced,Releases the model and its effects at destruction: the entity's despawn does.
 0x007e85b0,not-needed,Adjustor thunk to the scalar deleting destructor.
 0x007e85c0,not-needed,Adjustor thunk to the scalar deleting destructor.
@@ -12221,7 +12261,9 @@ gog,decision,note
 0x007f01c0,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
 0x007f26f0,left,Conversation::SendAmbientContinue: left: the CCCreature::Update made after the delivery only starts the commands the AMBIENT_CONTINUE handler queued in that call rather than at the creature's next update a frame later; the ambient animation it starts is the same.
 0x007f27d0,replaced,resolves the creature from the object id and calls BindLookAt: participants.rs bind
+0x007f2b70,left,"Conversation::BuildVoiceOverName: #1 left: audio.rs picks the _f or _m sample by what the bank holds; the exe's event-exists test gives the same name for the shipped banks, and the event-name path's difference reaches only ducking properties."
 0x007f2d50,replaced,resolves the creature from the object id and calls ReleaseLookAt: participants.rs release
+0x007f2ff0,left,"GameModes::ClearType2EffectVisualsInArea: #1 (creatures only) and #2 ported; #3 left: Paragon walks the objects whose area is this one, the same set as the area's +0x690 list unless an object's area field and that list differ, which nothing makes."
 0x007f3120,replaced,"PortraitRenderer::UpdateGraphicsObject: The portrait's render target and scene are Bevy entities, made and despawned with the portrait (ui/portrait.rs); the queued-screenshot flush is its readback"
 0x007f3950,replaced,"PortraitRenderer::Release: The portrait's render target and scene are Bevy entities, made and despawned with the portrait (ui/portrait.rs); the queued-screenshot flush is its readback"
 0x007f3d00,not-needed,PortraitRenderer::~PortraitRenderer: Destructor thunk; Rust Drop replaces it
@@ -12257,6 +12299,7 @@ gog,decision,note
 0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
 0x007f6c60,replaced,MapLocation::GetConnection: interface/worldmap.rs PinDef's connections
 0x007f6ce0,replaced,"MapLocation::LoadFromResource: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007f7090,left,"MapLocation::LoadFromSave: ported but field 0x17 (+4) is the engine's object id, and field 0x4199 (+0x98, 0x007F7172) goes to an attribute nothing in the exe read so far uses (DAOLib arrays.md: field 16793 not read); the previous status (+0xA4) is not written by the load."
 0x007f73e0,not-needed,"MapLocation::~MapLocation: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f7570,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f7580,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -14732,6 +14775,7 @@ gog,decision,note
 0x00a467a0,replaced,Pathfinding::World::StepPath: Looks the area grid up and hands the move to the search driver 0x00A4E1B0: Paragon calls WalkGrid::search_route_from (the driver legs and passes) through scripting/route.rs request_path.
 0x00a46870,replaced,"Pathfinding::World::GetCellData: A cell read by area id: the one WalkGrid reads its cell directly (walkgrid.rs kind, ground)."
 0x00a468f0,replaced,"Pathfinding::World::GetStampRecordSize: The cell count a creature stamp of a radius covers, by area id: stamps.rs derives its footprint from the radius and the grid cell size directly."
+0x00a46e60,left,Pathfinding::World::StampPlaceablePatch: #1 left: a zero-length facing never occurs (the facing comes from a unit direction).
 0x00a473a0,replaced,"Pathfinding::World::GetCellHeight: A cell read by area id: the one WalkGrid reads its cell directly (walkgrid.rs kind, ground)."
 0x00a473f0,replaced,Pathfinding::World::Step: Looks the area grid up and hands the move to the search driver 0x00A4E1B0: Paragon calls WalkGrid::search_route_from (the driver legs and passes) through scripting/route.rs request_path.
 0x00a474a0,replaced,"Pathfinding::PathFollower::Reset: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
@@ -14766,6 +14810,7 @@ gog,decision,note
 0x00a48e30,replaced,Pathfinding::AreaGridMap::AddAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
 0x00a48f00,not-needed,Pathfinding::Grid::Grid: Constructor: fields start as the Rust type's defaults.
 0x00a48f70,replaced,"Pathfinding::Grid::SetNormal: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a48fb0,left,Grid light subsets: only a list with one entry per cell exists in shipped data; a coarser list is not read in Paragon (spec: no observable difference).
 0x00a491f0,replaced,"Pathfinding::Grid::RemoveRingCounter: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
 0x00a49240,left,"Pathfinding::Grid::CellRingCounter: left: every caller of Paragon's crowd_counter tests it against 0, so the clamp of 2 and 3 to 1 gives the same results."
 0x00a49290,replaced,"Pathfinding::Grid::CellSoundData: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
@@ -14795,6 +14840,8 @@ gog,decision,note
 0x00a4ab30,not-needed,Pathfinding::AStarSearch::~AStarSearch: Destructor: Rust drops it.
 0x00a4ab80,replaced,"Pathfinding::MapAbstraction::Neighbours: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
 0x00a4ad70,replaced,"Pathfinding::MapAbstraction::SuperNeighbours: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a4bf00,left,Euclid distance shortcuts (1e-6): differ from the exact length by at most a last float bit; invisible.
+0x00a4c2a0,left,"Pathfinding::Pathfinder::Collapse: #1 left: the exe re-reads a pointer into a vector it inserts into, so the spacing of the inserted points depends on whether the vector reallocated, which Paragon's Vec cannot reproduce deterministically; the even spacing stays. #2 left: Paragon's guards never trigger for a call the smoother makes, and its straight-walk test is on the plane (WalkGrid::direct has no z)."
 0x00a4e120,not-needed,Pathfinding::Pathfinder::~Pathfinder: Destructor: Rust drops it.
 0x00a4e3a0,not-needed,Pathfinding::Pathfinder::Pathfinder: Constructor: fields start as the Rust type's defaults.
 0x00a4e420,not-needed,"Pathfinding::MapAbstractionBuilder::EncodeEdgeByte: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
@@ -15074,9 +15121,12 @@ gog,decision,note
 0x00a62ff0,replaced,MovementController::GetNextWaypoint: Forwards to the movement path's waypoint list: the walker's path and next (walk.rs Walker).
 0x00a63020,not-needed,MovementController::~MovementController: Destructor: Rust drops it.
 0x00a630c0,replaced,MovementController::ReleaseAnimController: the animation controller freed and its gate cleared when the creature's animation state is released; the Walker's tree nodes go with the figure's entity.
+0x00a630e0,left,"MovementController::IsMoving: #1 left: the +0x75 enable byte and the animation controller's busy byte are not modelled; Paragon's moving set (a walker with a motion) agrees in the cases a creature takes in play, and the difference reaches only the safe-location search kind."
 0x00a632d0,not-needed,MovementController::MovementController: Constructor: fields start as the Rust type's defaults.
 0x00a63430,not-needed,MovementController::`scalar deleting destructor': Destructor: Rust drops it.
 0x00a63520,replaced,"MovementController::PushAnimInput and UpdateAnimController: the controller hands its place, direction, facings, ground normal and speeds to the animation controller, and runs it; the walk and transition systems read the Walker's fields and blend the movement tree themselves."
+0x00a63770,left,"MovementController::DirectionToTarget: #2 ported (strafe::aim_yaw); #1 left: no caller passes aim mode 0 or a missing target object in the code read, and the controller's +0xF7 byte is not modelled."
+0x00a638b0,left,"MovementController::SetDesiredFacing: #3 ported (squared length); #1-#2 left: a script's SetFacing on an active idle creature snaps in Paragon where the exe starts the standing turn; it needs a core-to-walker facing request (as the dialogue entry's Face step is) and the state and busy gates, done with the walker's port, not here."
 0x00a639f0,replaced,"MovementController::CreateAnimController: the animation controller made lazily at the model's build and given the appearance's trees, the controller's state and the combat flag; the Walker made with the figure carries them (level.rs, and keep_through_redress for a figure drawn again)."
 0x00a63ce0,replaced,"MovementController::PushAnimInput and UpdateAnimController: the controller hands its place, direction, facings, ground normal and speeds to the animation controller, and runs it; the walk and transition systems read the Walker's fields and blend the movement tree themselves."
 0x00a64620,not-needed,ILodRecycler::ILodRecycler: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components

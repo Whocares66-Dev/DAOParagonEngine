@@ -704,7 +704,15 @@ impl Host for Functions<'_> {
             }
             // GetCurrentEvent 0x00658210: handler (DAOLib dev/script_commands)
             108 => {
-                let e = self.event.clone().unwrap_or_else(|| EventData::new(0));
+                // The running object's own current event (0x00658210: the object by command +8, its event at +0x2A8, an area's at
+                // +0x3C4 (0x0065825F), the module's at +0x390), the null event for an object with none or one with no
+                // variable table's class (the party, a map or a pin: slot 0x18 null and no area or module type).
+                let e = self
+                    .world
+                    .get(m.caller)
+                    .filter(|o| o.kind.has_script_state())
+                    .and_then(|o| o.current_event.clone())
+                    .unwrap_or_else(|| EventData::new(0));
                 let v = self.event_value(e);
                 m.push(v);
             }

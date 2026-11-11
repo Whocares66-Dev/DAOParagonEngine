@@ -79,6 +79,14 @@ pub enum ObjectType {
 }
 
 impl ObjectType {
+    /// Whether the exe gives its class a script variable table and a current-event slot: an area and the module by their own
+    /// type bytes, any other object by a cast that answers itself for `CCObject` and what derives from it and nothing for the
+    /// party, a world map and a pin (the script commands GetLocalCommand, SetLocalPlayer and GetCurrentEvent give those no
+    /// table and no event).
+    pub fn has_script_state(self) -> bool {
+        !matches!(self, ObjectType::Party | ObjectType::Map | ObjectType::MapPatch)
+    }
+
     /// Its `OBJECT_TYPE_*` value (script.ldf).
     pub fn bit(self) -> i32 {
         match self {
@@ -284,6 +292,11 @@ pub struct Object {
     pub abilities: crate::combat::abilities::Abilities,
     /// The event types its script is not sent (EnablevEvent).
     pub disabled_events: std::collections::HashSet<i32>,
+    /// The event its script is handling now (`CCObject +0x2A8`, `currentScriptEvent`, which `GetCurrentEvent` 0x00658210 reads
+    /// for the object running the script; an area's is +0x3C4, the module's +0x390): `DeliverEventScript` (0x006985F0) sets it
+    /// before the script runs (0x00698669) and puts back what it was after (0x00698828), so a script run on another object
+    /// reads that object's own, none outside a delivery. Set by [`crate::vm::events::run_event`].
+    pub current_event: Option<crate::vm::events::EventData>,
     /// The effects on it (their ids the game's, effects.rs).
     pub effects: Vec<EffectData>,
     /// Its properties (properties.gda's rows) by (property, value type: total, base, current,
@@ -1059,6 +1072,7 @@ impl World {
                 abilities: Default::default(),
                 effects: Vec::new(),
                 disabled_events: Default::default(),
+                current_event: None,
                 properties: HashMap::new(),
                 heroic: Vec::new(),
                 strings: HashMap::new(),
@@ -1724,6 +1738,12 @@ impl World {
         if mode == GameMode::Invalid {
             self.interface.base_mode = mode;
             return;
+        }
+        // A base mode whose +0x68 byte is set (combat, dead; the others are no base mode or leave saving on) turns saving off when it is asked for, even if it only waits in the
+        // base slot (0x006416B6: SaveLoadProxy+0x58 := 0, then PublishSavingEnabled 0x006CB6F0 at 0x006416C4), so a full-screen
+        // screen's flag goes off at once; the other modes' flag is set on their enter (`Self::switch_game_mode_with`).
+        if matches!(mode, GameMode::Combat | GameMode::Dead) {
+            self.interface.saving_flag = false;
         }
         // A script's cutscene takes no request while it plays (GameModeCutscene, vftable 0x00B0E76C: slot 10, base mode, and
         // slot 12, interruptible, are the false stub 0x005C5E80; slot 11, finished, 0x006922D0 reads +0xCC, set only when the

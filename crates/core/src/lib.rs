@@ -94,14 +94,14 @@ pub use combat::ability::{
 pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_area_of_effect};
 pub use combat::attack::{
     APPEARANCE_RADIUS, ARROW_MASK, ATTACK_IMPACT, ArrowStop, AttackRecord, COMMAND_PENDING, CREATURE_SIGHT_MASK,
-    DEATHBLOW_REFUSED, DEFAULT_HEAD, DeathblowChoice, FAILED, Flying, Hand, LONGEST_FLIGHT, MELEE_REACH,
+    DEATHBLOW_REFUSED, DEFAULT_HEAD, DeathblowChoice, FAILED, Flying, Hand, LONGEST_FLIGHT, MELEE_REACH, NO_IGNORE,
     PLACEABLE_SIGHT_MASK, PLC_AT_DEST_AREA_TAG, RESULT_BLOCKED, RESULT_DEATHBLOW, RESULT_MISS, SightRay, Struck, Swing,
     SwingTiming, TARGET_DESTROYED, TURN_DISABLED, TURN_TOWARD_DONE, TurnRun, ability_projectile, arrow_stopped_by,
     arrow_sweep_skip, attack_impact, attack_pending, attack_sight_ray, block_arrow, combat_humanoid,
     combat_humanoid_look, deathblow_choice, has_los_mask, has_ranged_weapon, head_height, impact_hand, in_ranged_reach,
     in_striking_reach, line_of_sight_passes, miss_destination, per_space, per_space_of, placeable_strike_point,
-    ranged_flight, ranged_flight_seconds, ranged_projectile, ranged_projectile_crust, ranged_range, ranged_run,
-    ranged_sight_offset, ranged_spaces, reach, script_placement, sight_cut, sight_ray, sight_ray_from,
+    point_sight_ray, ranged_flight, ranged_flight_seconds, ranged_projectile, ranged_projectile_crust, ranged_range,
+    ranged_run, ranged_sight_offset, ranged_spaces, reach, script_placement, sight_cut, sight_ray, sight_ray_from,
     swing_run_failure, swing_timing, turn_disabled, turn_toward_run,
 };
 pub use combat::attack::{
@@ -200,7 +200,7 @@ pub use interface::sound::SoundRequest;
 pub use interface::target_cycle::{Candidate, TARGET_RADIUS, TargetRule, step_sorted_target, targeting_start};
 pub use interface::views;
 pub use interface::worldmap::{
-    LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps,
+    LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, SavedPinDetails, TrailDef, WorldMap, merge_loaded_maps,
 };
 pub use interface::{
     AlertRequest, ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice,
@@ -228,7 +228,7 @@ pub use party::follow::{
     issue_move, jump_spot, move_click, party_after_conversation, party_follow, place_in_party_formation, replan,
     should_move, slot_of, slot_offset, would_be, would_be_location,
 };
-pub use party::item_abilities::{ItemInstance, has_ability_source, rebuild_after_load as rebuild_item_abilities};
+pub use party::item_abilities::{ItemInstance, has_ability_source};
 pub use party::names::{
     BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, PartyNames, background_defaults_index, set_hero as set_party_hero,
 };
@@ -239,11 +239,11 @@ pub use party::selection::{
     set_selection_list,
 };
 pub use party::{
-    BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, away as scene_away, band, band_of, client_listed, controlled,
-    creature_show_distance, deselect, draw_alpha, drawn, in_camp, in_pool, in_scene, join_new_game, leader,
-    members as party_members, members_in_order, on_death, party_ai, pool as party_pool, restore_follower_state,
-    restore_selected, scene_alpha, select, select_all, select_next, selection, set_ai_level, set_band,
-    set_follower_state, set_party_ai, set_selection, set_visible, shown_at, tick_scene, update_ai_level,
+    BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, ai_level, away as scene_away, band, band_of, client_listed,
+    controlled, creature_show_distance, deselect, draw_alpha, drawn, in_camp, in_pool, in_scene, join_new_game, leader,
+    members as party_members, members_in_order, on_death, party_ai, party_bar, pool as party_pool,
+    restore_follower_state, restore_selected, scene_alpha, select, select_all, select_next, selection, set_ai_level,
+    set_band, set_follower_state, set_party_ai, set_selection, set_visible, shown_at, tick_scene, update_ai_level,
     update_all_ai_levels, updated as ai_updated,
 };
 pub use party::{

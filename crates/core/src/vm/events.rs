@@ -79,11 +79,20 @@ pub fn run_event(
     target: u32,
     event: EventData,
 ) -> Result<(), Error> {
+    // `DeliverEventScript` (0x006985F0) keeps the event on the object for its script (`MOV [EBP+0x2A8], ECX`, 0x00698669) and puts
+    // back the one it had after (0x00698828); `GetCurrentEvent` reads the running object's own (0x0065825F).
+    let held = functions
+        .world
+        .get_mut(target)
+        .map(|o| o.current_event.replace(event.clone()));
     let previous = functions.event.replace(event);
     let mut machine = Machine::default();
     machine.caller = target;
     let result = machine.run(script, functions);
     functions.event = previous;
+    if let (Some(held), Some(o)) = (held, functions.world.get_mut(target)) {
+        o.current_event = held;
+    }
     result
 }
 

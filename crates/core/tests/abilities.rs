@@ -10,12 +10,13 @@ use std::sync::Arc;
 
 use common::world;
 use paragon_core::{
-    AbilityRow, Data, EffectData, Functions, ItemData, ItemInstance, ItemTemplate, NOT_A_CREATURE, OBJECT_INVALID,
-    ObjectType, Op, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, Refusal, SUBACTION_APPROACH_MELEE,
-    SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT, Script, Scripts,
-    UseMoves, Value, World, add_conjure_effect, approach_kind, can_use_ability, cast_impact, cast_start, check_use_why,
-    conjure_disabled, conjure_effect_ms, conjure_first_run, conjure_seconds, conjure_speed, has_ability_source,
-    set_follower_state, start_held_visual_effect, target_valid, turn_kind, use_moves, use_target,
+    AbilityRow, Data, EffectData, Functions, Holding, ItemData, ItemInstance, ItemTemplate, NOT_A_CREATURE,
+    OBJECT_INVALID, ObjectType, Op, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, Refusal,
+    SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_TURN_OBJECT,
+    SUBACTION_TURN_POINT, SavedItem, Script, Scripts, UseMoves, Value, World, add_conjure_effect, approach_kind,
+    can_use_ability, cast_impact, cast_start, check_use_why, conjure_disabled, conjure_effect_ms, conjure_first_run,
+    conjure_seconds, conjure_speed, has_ability_source, restore_item, set_follower_state, start_held_visual_effect,
+    target_valid, turn_kind, use_moves, use_target,
 };
 
 /// A spell (type 2, hostile or ground, Range 1, a conjure of anim row 40 and its visual 12), an item ability (type 4), a
@@ -367,7 +368,16 @@ fn use_ability_start_0x00743f50_finds_the_item_before_can_use_ability() {
     let other = creature(f.world, area);
     let theirs = item(f.world, other, 1, ITEM, "gen_im_potion", None);
     assert_eq!(check_use_why(&mut f, c, ITEM, "", theirs).map(|(_, i)| i), Ok(theirs));
-    assert!(check_use_why(&mut f, c, ITEM, "other", OBJECT_INVALID).is_err());
+    // `FindAbilityItem` (0x006A6400) called with its flag clear (0x007440A9): no item of the tag, so the first of the ability
+    // is the one used (0x006A6487, 0x006A6489), a backpack's alone: a worn item of the ability is never found.
+    assert_eq!(
+        check_use_why(&mut f, c, ITEM, "other", OBJECT_INVALID).map(|(_, i)| i),
+        Ok(potion)
+    );
+    let alone = creature(f.world, area);
+    f.world.get_mut(alone).unwrap().abilities.insert(ITEM);
+    item(f.world, alone, 1, ITEM, "worn_only", Some(0));
+    assert!(check_use_why(&mut f, alone, ITEM, "", OBJECT_INVALID).is_err());
     // No row: no use, whatever CanUseAbility would say.
     assert!(check_use_why(&mut f, c, 999, "", OBJECT_INVALID).is_err());
     assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_ok());
@@ -885,4 +895,73 @@ fn get_remaining_cooldown_0x0071ce60_finds_the_exact_ability_and_tag_for_a_non_i
         .cooldowns
         .insert((MELEE_SHIELD, String::new()), 5.0);
     assert!(can_use(&mut w, c, MELEE_SHIELD, "").is_err(), "the exact entry refuses");
+}
+
+/// A party's saved pack is read by `ItemLocation::LoadItemList` (0x007626C0, from `Inventory::Load` 0x00740790 after every
+/// pool member, `CCParty::Load` 0x00637D50): each item is added in the list's order through the location's `Add`
+/// (the `CALL EDX` at 0x007628F8 of the loader, `Add` 0x00762240's success tail 0x00762558 reaching the party's `OnItemAdded`
+/// 0x006313A0), so the pool is given the item abilities as an item arriving gives them. The creatures are not loading
+/// (creature +0xC58 is set only inside `CCCreature::Load` 0x006ABDC0, 0x006ABE40), so each is told of the ability, once
+/// (0x0071EC77). The first item of an ability and tag is the source; a later one of the tag is not (0x0062FACB).
+#[test]
+fn item_location_load_item_list_0x007626c0_a_saved_pack_gives_the_pool_its_item_abilities() {
+    let (mut w, hero, active, idle) = item_party();
+    let party = w.party();
+    let saved = |tag: &str| SavedItem {
+        resref: "gen_im_potion".into(),
+        tag: tag.into(),
+        stack: 1,
+        ability: ITEM,
+        ..SavedItem::default()
+    };
+    let mut ids = Vec::new();
+    {
+        let mut f = Functions::new(&mut w);
+        for tag in ["potion_a", "potion_a", "potion_b"] {
+            ids.push(restore_item(&mut f, party, &saved(tag), Holding::Pack).unwrap());
+        }
+    }
+    for c in [hero, active, idle] {
+        assert!(has_ability(&mut w, c, ITEM));
+        assert!(has_ability_source(&w, c, ITEM, "potion_a", Some(ids[0])));
+        assert!(!has_ability_source(&w, c, ITEM, "potion_a", Some(ids[1])));
+        assert!(has_ability_source(&w, c, ITEM, "potion_b", Some(ids[2])));
+    }
+    let mut told = acquired(&mut w);
+    told.sort();
+    let mut want = vec![(hero, vec![1, ITEM]), (active, vec![1, ITEM]), (idle, vec![1, ITEM])];
+    want.sort();
+    assert_eq!(told, want);
+}
+
+/// A creature leaving the active party keeps its item abilities: `CCParty::Remove` (0x006377E0) calls
+/// `GuiAbilitiesRemoveIfOwner` (0x00719B50, the call at 0x006378EB) on the first active member's stats with the creature that
+/// left, and that acts only for the stats of that very creature, which the removal (0x00637828) has just taken out of the list.
+/// Nothing is taken and nobody is told.
+#[test]
+fn remove_0x006377e0_a_creature_leaving_the_active_party_keeps_its_item_abilities() {
+    let (mut w, _, active, _) = item_party();
+    into_pack(&mut w, "potion_a");
+    acquired(&mut w);
+    set_follower_state(&mut w, active, 2);
+    assert!(has_ability(&mut w, active, ITEM));
+    assert!(has_ability_source(&w, active, ITEM, "potion_a", None));
+    assert!(acquired(&mut w).is_empty());
+}
+
+/// A creature leaving the pool loses its party data (`RemoveFromPartyPool` 0x0063B8B0 calls `UnregisterAttributes`
+/// 0x00719B70 at 0x0063B962, which deletes it), its quick bars with it, and keeps its own abilities (nothing removes a
+/// type-4 ability). Joining again gives it new party data and the hero's item abilities (`AddToPool` 0x0063A020).
+#[test]
+fn remove_from_party_pool_0x0063b8b0_a_creature_leaving_the_pool_loses_its_party_data() {
+    let (mut w, _, active, _) = item_party();
+    let potion = into_pack(&mut w, "potion_a");
+    w.interface.quickbars.entry(active).or_default();
+    acquired(&mut w);
+    set_follower_state(&mut w, active, 0);
+    assert!(!w.interface.quickbars.contains_key(&active));
+    assert!(has_ability(&mut w, active, ITEM));
+    assert!(acquired(&mut w).is_empty());
+    set_follower_state(&mut w, active, 1);
+    assert!(has_ability_source(&w, active, ITEM, "potion_a", Some(potion)));
 }

@@ -326,19 +326,7 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     let item = if tag.is_empty() {
         OBJECT_INVALID
     } else {
-        let world = &*f.world;
-        let of_ability = |i: &&u32| {
-            world
-                .get(**i)
-                .is_some_and(|i| i.item.as_ref().is_some_and(|d| d.ability == ability))
-        };
-        let pack = world.backpack(o);
-        pack.iter()
-            .filter(of_ability)
-            .find(|&&i| world.get(i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
-            .or_else(|| pack.iter().find(of_ability))
-            .copied()
-            .unwrap_or(OBJECT_INVALID)
+        crate::combat::ability::find_ability_item(f.world, o, ability, tag, false).unwrap_or(OBJECT_INVALID)
     };
     let template = if !tag.is_empty() && template.is_empty() {
         // 0x0071F296: no template given, so the found item's (0x0071F2C0); none, nothing (0x0071F2D7).

@@ -3,7 +3,7 @@
 
 mod common;
 
-use paragon_core::{GameMode, MapDef, OBJECT_INVALID, PinDef, World};
+use paragon_core::{GameMode, MapDef, OBJECT_INVALID, PinDef, SavedPinDetails, World};
 
 fn pin(tag: &str, area: &str) -> PinDef {
     PinDef {
@@ -59,13 +59,13 @@ fn apply_loaded_maps_0x00701120_leaves_the_secondary_for_an_unknown_tag() {
     let mut w = World::default();
     w.add_world_maps(vec![map("wm_a", vec![]), map("wm_b", vec![])]);
     let (a, b) = (w.by_tag("wm_a", 0).unwrap(), w.by_tag("wm_b", 0).unwrap());
-    w.restore_world_map("wm_a", "wm_b", 2, &[], None);
+    w.restore_world_map("wm_a", "wm_b", 2, &[], None, &SavedPinDetails::default());
     assert_eq!((w.interface.world_map.primary, w.interface.world_map.secondary), (a, b));
-    w.restore_world_map("wm_a", "nowhere", 2, &[], None);
+    w.restore_world_map("wm_a", "nowhere", 2, &[], None, &SavedPinDetails::default());
     assert_eq!(w.interface.world_map.secondary, b);
     let mut fresh = World::default();
     fresh.add_world_maps(vec![map("wm_a", vec![])]);
-    fresh.restore_world_map("wm_a", "", 2, &[], None);
+    fresh.restore_world_map("wm_a", "", 2, &[], None, &SavedPinDetails::default());
     assert_eq!(fresh.interface.world_map.secondary, OBJECT_INVALID);
 }
 
@@ -81,6 +81,89 @@ fn apply_loaded_maps_0x00701120_refreshes_the_player_pins_after_the_secondary() 
     ]);
     let b = w.by_tag("wm_b", 0).unwrap();
     let b_lot = w.by_tag("b_lot", 0).unwrap();
-    w.restore_world_map("wm_a", "wm_b", 2, &[], None);
+    w.restore_world_map("wm_a", "wm_b", 2, &[], None, &SavedPinDetails::default());
     assert_eq!(w.interface.world_map.maps[&b].player, b_lot);
+}
+
+fn camp_world() -> (World, u32) {
+    let mut w = World::default();
+    w.add_world_maps(vec![map("wm_a", vec![pin("p_camp", "camp"), pin("p_far", "far")])]);
+    let camp = w.by_tag("p_camp", 0).unwrap();
+    (w, camp)
+}
+
+/// `WorldMap::ReadFromSave` 0x00701250: the primary attribute is set with FindMapByName's result whatever it is (0x007013A9), so
+/// a saved tag naming no map leaves no primary map, and the last pin clicked (0x4197, 0x00701445) is the save's.
+#[test]
+fn world_map_read_from_save_0x00701250_stores_the_lookup_and_the_last_pin_clicked() {
+    let (mut w, _) = camp_world();
+    let a = w.by_tag("wm_a", 0).unwrap();
+    w.restore_world_map("wm_a", "", 2, &[], None, &SavedPinDetails::default());
+    assert_eq!(w.interface.world_map.primary, a);
+    let details = SavedPinDetails {
+        last_pin_clicked: 5,
+        ..Default::default()
+    };
+    w.restore_world_map("nowhere", "", 2, &[], None, &details);
+    assert_eq!(w.interface.world_map.primary, OBJECT_INVALID);
+    assert_eq!(w.interface.world_map.last_pin_clicked, 5);
+    w.restore_world_map("", "", 2, &[], None, &details);
+    assert_eq!(
+        w.interface.world_map.primary, OBJECT_INVALID,
+        "an empty tag names no map either"
+    );
+}
+
+/// `MapLocation::LoadFromSave` 0x007F7090: the status (0x4194), the flash (0x4195 == 1, 0x007F71FE) and the name (0x419E, only
+/// when its text is non-empty, 0x007F7151) come from the save; the status before (+0xA4) is not written by the load.
+#[test]
+fn map_location_load_from_save_0x007f7090_restores_flash_and_name_not_the_previous_status() {
+    let (mut w, camp) = camp_world();
+    let far = w.by_tag("p_far", 0).unwrap();
+    let (name_before, far_name) = {
+        let pins = &w.interface.world_map.pins;
+        (pins[&camp].name, pins[&far].name)
+    };
+    let pins = vec![
+        ("wm_a".to_owned(), "p_camp".to_owned(), 5),
+        ("wm_a".to_owned(), "p_far".to_owned(), 5),
+    ];
+    let details = SavedPinDetails {
+        flashing: vec![("wm_a".into(), "p_camp".into())],
+        names: vec![("wm_a".into(), "p_camp".into(), 777)],
+        last_pin_clicked: 0,
+    };
+    w.interface.world_map.pins.get_mut(&far).unwrap().flash = true;
+    w.restore_world_map("wm_a", "", 2, &pins, None, &details);
+    let pins = &w.interface.world_map.pins;
+    assert!(pins[&camp].flash, "saved on");
+    assert!(
+        !pins[&far].flash,
+        "a pin saved with its flash off is off, whatever it was"
+    );
+    assert_eq!((pins[&camp].name, pins[&far].name), (777, far_name));
+    assert_ne!(pins[&camp].name, name_before);
+    assert_eq!(pins[&camp].status, 5);
+    assert_eq!(
+        pins[&camp].previous, 2,
+        "the made previous status stands: the load sets only the status"
+    );
+}
+
+/// `MapObject::LoadFromSave` 0x007C7DD0: SetPlayerLocationByArea runs whatever the saved string (0x007C8114), so an empty one
+/// names a pin whose area is empty; and the route lists are replaced by what the save has, none when it has none (0x007C7F29
+/// empties them before it reads the field).
+#[test]
+fn map_object_load_from_save_0x007c7dd0_matches_an_empty_area_and_empties_the_routes() {
+    let mut w = World::default();
+    w.add_world_maps(vec![map("wm_a", vec![pin("p_camp", "camp"), pin("p_none", "")])]);
+    let a = w.by_tag("wm_a", 0).unwrap();
+    let none = w.by_tag("p_none", 0).unwrap();
+    w.restore_world_map_routes(&[("wm_a".into(), "".into(), vec![(1.0, 2.0)], vec![(3.0, 4.0)])]);
+    assert_eq!(w.interface.world_map.maps[&a].player, none);
+    assert_eq!(w.interface.world_map.maps[&a].before, vec![(1.0, 2.0)]);
+    w.restore_world_map_routes(&[("wm_a".into(), "camp".into(), vec![], vec![])]);
+    let m = &w.interface.world_map.maps[&a];
+    assert!(m.before.is_empty() && m.after.is_empty());
+    assert_ne!(m.player, none);
 }

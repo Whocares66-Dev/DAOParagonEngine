@@ -270,7 +270,8 @@ pub fn run_now(
     run_now_in(&mut world.0, install, cache, talks, name, caller)
 }
 
-/// [`run_now`] over a bare world (a conversation's conditions and actions, through the core's rules).
+/// [`run_now`] over a bare world (a conversation's conditions and actions, through the core's rules: `Conversation::RunAction`'s
+/// call at 0x007EEE37 and `RunLineConditionScript`'s at 0x007F04FA).
 pub(crate) fn run_now_in(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -280,12 +281,13 @@ pub(crate) fn run_now_in(
     caller: u32,
 ) -> Result<Option<i32>, String> {
     use paragon_core::Scripts as _;
-    let stem = name.strip_suffix(".ncs").unwrap_or(name);
+    // `RunScript` (0x00A31E70) hands the name to `LoadScript` as it is (the call at 0x00A31EE7, which adds ".ncs" itself), so a
+    // name given with its extension finds no script and the run answers 0.
     let mut scripts = InstallScripts {
         install,
         cache: &mut cache.0,
     };
-    let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
+    let script = scripts.load(name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
     let mut functions = paragon_core::Functions::new(world);
     functions.scripts = Some(&mut scripts);
@@ -297,6 +299,13 @@ pub(crate) fn run_now_in(
         info!("script: {line}");
     }
     result.map_err(|e| e.to_string())?;
+    // A run that left more than a returned value counts as not run (0x00A32075, `RunScript` answers 0).
+    if !machine.left_balanced() {
+        return Err(format!(
+            "script {name} left {} cells on the stack",
+            machine.stack().len()
+        ));
+    }
     Ok(machine.stack().first().and_then(paragon_core::Value::int))
 }
 

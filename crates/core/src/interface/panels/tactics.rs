@@ -122,6 +122,39 @@ pub struct Lists<'a> {
     /// The party's pool, with names.
     pub pool: &'a [(u32, String)],
     pub hero: u32,
+    /// The party's inventory (`ItemLocation` at party +0x20C): each item's id and its ability (item +0x660), 0 for none
+    /// ([`party_items`]).
+    pub party_items: &'a [(u32, i32)],
+}
+
+/// The tactics target type `Self` and `Enemy` (140), as `PartyTactics::TargetTypeToAbilityTargetBit` (0x007AC000) takes them.
+const TARGET_SELF: i32 = 1;
+const TARGET_ENEMY: i32 = 3; // 0x007AC000
+/// The ability TargetType bits the exe maps them to: Self 1, Enemy 4, any other target type 2 (0x007AC000).
+const BIT_SELF: i32 = 1;
+const BIT_ENEMY: i32 = 4; // 0x007AC000
+const BIT_OTHER: i32 = 2; // 0x007AC000
+/// `IsCommandValid`'s "no item" (0x007B00FE compares the item with -1).
+const NO_ITEM: i32 = -1;
+
+/// `PartyTactics::TargetTypeToAbilityTargetBit` (0x007AC000).
+fn ability_target_bit(target: i32) -> i32 {
+    match target {
+        TARGET_SELF => BIT_SELF,
+        TARGET_ENEMY => BIT_ENEMY,
+        _ => BIT_OTHER,
+    }
+}
+
+/// The party's inventory as `PartyTactics::ListItems` (0x007AF6C0) collects it: `ItemLocation::AppendItemsTo` on the party's
+/// +0x20C; here the backpack the combat tactics' check walks (Party.md reads +0x20C as the backpack), each
+/// item's id and its ability.
+pub fn party_items(world: &crate::World) -> Vec<(u32, i32)> {
+    world
+        .backpack(world.party())
+        .iter()
+        .filter_map(|&i| Some((i, world.get(i)?.item.as_ref()?.ability)))
+        .collect()
 }
 
 impl Lists<'_> {
@@ -260,13 +293,25 @@ impl Lists<'_> {
             .collect()
     }
 
-    /// 0x007AF6C0: the party's items whose ability fits the target's mask and shows in tactics. Not done: none.
-    pub fn items(&self, _target: i32) -> Vec<i32> {
-        Vec::new()
+    /// 0x007AF6C0: the party's items, in the inventory's order, whose ability (none skips the item) shows in tactics and has
+    /// the target type's bit in its TargetType (0x007AC000: Self 1, Enemy 4, any other 2). The ids are the items' (+0x4).
+    pub fn items(&self, target: i32) -> Vec<i32> {
+        let bit = ability_target_bit(target);
+        self.party_items
+            .iter()
+            .filter(|&&(_, ability)| {
+                ability != 0 && {
+                    let (_, target_type, _, show, _) = (self.ability)(ability);
+                    show != 0 && target_type & bit != 0
+                }
+            })
+            .map(|&(id, _)| id as i32)
+            .collect()
     }
 
-    /// `ForScript_SetTacticEntry` (0x007B0040), as ValidateAction asks it: the command is among the actions; else Use
-    /// Ability (4) with its ability among the abilities, or Use Item (7) with an item among the items.
+    /// `PartyTactics::IsCommandValid` (0x007B0040), as ValidateAction (0x007B0170) asks it: the command is among the actions;
+    /// else Use Ability (4) with its param among the abilities, or Use Item (7) with an item given (`item` is not -1,
+    /// 0x007B00FE) and its param (not the item: 0x007B012B pushes arg 5) among the items' ids.
     pub fn valid(&self, creature: u32, t: &Tactic, item: i32) -> bool {
         let base = self
             .tables
@@ -279,7 +324,7 @@ impl Lists<'_> {
         }
         match t.command {
             4 => self.abilities(creature, t.target_type, base).contains(&t.param),
-            7 if item != -1 => self.items(t.target_type).contains(&item),
+            crate::combat::tactics::TACTIC_USE_ITEM if item != NO_ITEM => self.items(t.target_type).contains(&t.param),
             _ => false,
         }
     }

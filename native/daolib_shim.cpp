@@ -9137,10 +9137,12 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
     o.world_map = a.Str(c.worldMap.primaryMap);
     o.world_map_secondary = a.Str(c.worldMap.secondaryMap);
     o.world_map_gui = static_cast<int32_t>(c.worldMap.guiStatus);
+    o.world_map_last_pin = c.worldMap.lastPinClicked;
     std::vector<dl_sv_pin> pins;
     for (const auto &m : c.worldMap.maps)
         for (const auto &p : m.pins)
-            pins.push_back({a.Str(m.tag), a.Str(p.tag), p.state, p.activatedPreviously != 0 ? 1 : 0});
+            pins.push_back({a.Str(m.tag), a.Str(p.tag), p.state, p.activatedPreviously != 0 ? 1 : 0,
+                            p.recentlyActivated == 1 ? 1 : 0, p.nameText.empty() ? 0xFFFFFFFFu : p.nameStrref});
     a.Set(o.pins, o.pin_count, std::move(pins));
     std::vector<dl_sv_wm_map> maps;
     for (const auto &m : c.worldMap.maps)

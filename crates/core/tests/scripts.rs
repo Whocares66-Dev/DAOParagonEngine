@@ -385,3 +385,82 @@ fn vectortostring_0x0064f9d0_formats_as_the_crt_does() {
         "-1.#IND00 1.#QNAN0 -0.000000"
     );
 }
+
+/// `CVirtualMachine::RunScript` (0x00A31E70) answers 0 for a run that leaves the stack other than as it began or with one
+/// cell more (the compares at 0x00A3201B and 0x00A32061, the answer 0 at 0x00A32075): a script returning a value or nothing is
+/// run, one leaving two cells is not.
+#[test]
+fn run_script_0x00a31e70_counts_only_a_balanced_leaving_as_run() {
+    let left = |cells: i32| {
+        let mut ops: Vec<Op> = (0..cells).map(|i| Op::Const(Value::Int(i))).collect();
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine
+            .run(&script, &mut Functions::new(&mut World::default()))
+            .unwrap();
+        machine.left_balanced()
+    };
+    assert!(left(0), "void main");
+    assert!(left(1), "a returned value");
+    assert!(!left(2), "an unbalanced stack");
+}
+
+/// `GetLocalCommand` (0x00657500) pushes the null command (0x00657620, the pointer 0) for a variable never set: a command of
+/// type 0, as `GetCommandType` reads a null one. A command set on the object comes back as it was.
+#[test]
+fn get_local_command_0x00657500_gives_the_null_command_for_an_unset_name() {
+    let mut w = World::default();
+    let hero = w.hero();
+    let get = |w: &mut World| {
+        let ops = vec![
+            Op::Const(text("never")),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 87, args: 2 },
+            Op::Action { command: 541, args: 1 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = hero;
+        machine.run(&script, &mut Functions::new(w)).unwrap();
+        machine.stack().to_vec()
+    };
+    assert_eq!(get(&mut w), [Value::Int(0)]);
+}
+
+/// `SetLocalPlayer` (0x00657070) leaves an object whose class has no variable table (the party, 0x00657166: slot 0x18 is
+/// `Stub::ReturnZero`) as it was, even where the name is declared; a creature's declared name takes the value (0x006571A9,
+/// create 0).
+#[test]
+fn set_local_player_0x00657070_writes_only_where_the_class_has_a_table() {
+    use paragon_core::{Engine, ObjectType};
+    let mut w = World::default();
+    let hero = w.hero();
+    let party = w.add(ObjectType::Party, "p", "p", w.module(), [0.0; 3]);
+    let before = Value::Engine(Engine { kind: 0x15, id: 0 });
+    let given = Value::Engine(Engine { kind: 0x15, id: 9 });
+    for o in [hero, party] {
+        w.get_mut(o).unwrap().locals.players.insert("P".into(), before.clone());
+        let ops = vec![
+            Op::Const(given.clone()),
+            Op::Const(text("P")),
+            Op::Const(Value::Object(o)),
+            Op::Action { command: 79, args: 3 },
+            Op::Const(given.clone()),
+            Op::Const(text("UNDECLARED")),
+            Op::Const(Value::Object(o)),
+            Op::Action { command: 79, args: 3 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = hero;
+        let mut functions = Functions::new(&mut w);
+        functions.data = Some(&Declared);
+        machine.run(&script, &mut functions).unwrap();
+    }
+    assert_eq!(w.get(hero).unwrap().locals.players.get("P"), Some(&given));
+    assert_eq!(w.get(party).unwrap().locals.players.get("P"), Some(&before));
+    assert!(!w.get(hero).unwrap().locals.players.contains_key("UNDECLARED"));
+}

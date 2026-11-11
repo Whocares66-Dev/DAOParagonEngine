@@ -36,9 +36,15 @@ use paragon_core::GameMode;
 pub const CREDITS_SCENE: i32 = 62;
 
 /// The credits' text and its CR LF pairs: `<name>_<language>.cre`, UTF-16 after its byte order mark (0x0071FBC0). The
-/// language is the options' (+0x118); Paragon's is English.
+/// language is the options' (+0x118), as Paragon configures it (DragonAge.ini's Locale, `daolib_sys::language`); the name is made by
+/// `MakeCreditsFileName` (0x0064CD70, [`paragon_core::mode_effects::credits_file_name`]).
 fn read_credits(install: &daolib_sys::Index, name: &str) -> Option<(String, usize)> {
-    let bytes = install.read(&format!("{name}_en-us.cre")).ok()?;
+    let bytes = install
+        .read(&paragon_core::mode_effects::credits_file_name(
+            name,
+            &daolib_sys::language(),
+        ))
+        .ok()?;
     let rest = bytes.strip_prefix(&[0xFF, 0xFE])?;
     let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
     let text = String::from_utf16_lossy(&units);

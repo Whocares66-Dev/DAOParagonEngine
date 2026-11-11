@@ -498,6 +498,8 @@ mod sys {
         pub tag: *const c_char,
         pub state: i32,
         pub activated: i32,
+        pub flash: i32,
+        pub name_strref: u32,
     }
 
     #[repr(C)]
@@ -581,6 +583,7 @@ mod sys {
         pub world_map_secondary: *const c_char,
         pub ambient: *const dl_sv_ambient,
         pub ambient_count: u32,
+        pub world_map_last_pin: u32,
     }
 
     #[repr(C)]
@@ -1553,6 +1556,16 @@ pub struct SavedCampaign {
     /// 16797). Empty in a save of Paragon's older JSON, which kept none.
     #[serde(default)]
     pub world_map_maps: Vec<SavedWorldMapMap>,
+    /// The pins saved with their flash on (field 16789, 0x4195 == 1; `MapLocation::LoadFromSave` 0x007F7090), by map tag and pin
+    /// tag. Empty in a save of Paragon's older JSON, which kept none.
+    #[serde(default)]
+    pub world_map_flashing: Vec<(String, String)>,
+    /// The pins saved with a name of non-empty text (field 16798, 0x419E), by map tag and pin tag, with its string reference.
+    #[serde(default)]
+    pub world_map_pin_names: Vec<(String, String, u32)>,
+    /// The last pin clicked (`SavegameWorldmapLastPinClicked` 16791, read into `WorldMap` +0xB8 by 0x00701250).
+    #[serde(default)]
+    pub world_map_last_pin: u32,
     /// The journal's plot destinations (SavegameJournalPlotDestinationList 16513): each object tag the map points to, and
     /// the GUIDs of the plots naming it (16514, 16515).
     #[serde(default)]
@@ -2095,6 +2108,17 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
                 .map(|p| (cs(p.map), cs(p.tag)))
                 .collect(),
         ),
+        world_map_flashing: list(c.pins, c.pin_count)
+            .iter()
+            .filter(|p| p.flash != 0)
+            .map(|p| (cs(p.map), cs(p.tag)))
+            .collect(),
+        world_map_pin_names: list(c.pins, c.pin_count)
+            .iter()
+            .filter(|p| p.name_strref != u32::MAX)
+            .map(|p| (cs(p.map), cs(p.tag), p.name_strref))
+            .collect(),
+        world_map_last_pin: c.world_map_last_pin,
         world_map_maps: list(c.maps, c.map_count)
             .iter()
             .map(|m| {

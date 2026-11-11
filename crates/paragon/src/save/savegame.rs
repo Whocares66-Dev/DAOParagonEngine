@@ -856,6 +856,11 @@ pub fn world_from_save(
         save.campaign.world_map_gui,
         &save.campaign.world_map_pins,
         save.campaign.world_map_activated.as_deref(),
+        &paragon_core::SavedPinDetails {
+            flashing: save.campaign.world_map_flashing.clone(),
+            names: save.campaign.world_map_pin_names.clone(),
+            last_pin_clicked: save.campaign.world_map_last_pin,
+        },
     );
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();
     world.journal.conversations = save.campaign.journal_conversations.clone();
@@ -940,8 +945,6 @@ pub fn world_from_save(
             }
         }
         restore_inventory(f, party, &save.party);
-        // The pool's item abilities, as the load leaves them in the exe (script/src/party/item_abilities.rs).
-        paragon_core::rebuild_item_abilities(f.world);
         // The quick bars, once the backpack their items are used from is back.
         for (id, c) in barred {
             restore_quickbars(f.world, id, c);

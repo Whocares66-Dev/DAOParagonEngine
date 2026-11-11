@@ -392,18 +392,34 @@ pub fn disabled_mask(ability_type: i32) -> i32 {
 /// The item an item ability is used from (the UseAbility step, `0x00743F50`: "object 1, or found by the string 0's tag
 /// through `0x006A6400`", which looks in the user's inventory by ability and tag; DAOLib dev/ABILITIES.md and
 /// script_commands/inventory.md). `given` is the command's object 1: the exe fetches it with `GetItemById` alone (0x0074413A,
-/// 0x005D5870), so any item that exists, whoever holds it; else the first item of the caster's backpack and then its worn
-/// ones that carries `ability` and, where `tag` is not empty, that tag (case-blind, as tags compare).
+/// 0x005D5870), so any item that exists, whoever holds it; else [`find_ability_item`] over the caster's backpack, called with
+/// its flag clear (`PUSH 0` at 0x007440A9, before the `CALL` at 0x007440B4).
 pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: u32) -> Option<u32> {
-    let of = |item: u32| world.get(item).and_then(|o| o.item.as_ref());
     if given != OBJECT_INVALID {
-        return of(given).map(|_| given);
+        return world.get(given).and_then(|o| o.item.as_ref()).map(|_| given);
     }
-    let worn = world.get(caster).into_iter().flat_map(|o| o.equipped.values().copied());
-    world.backpack(caster).iter().copied().chain(worn).find(|&item| {
-        of(item).is_some_and(|i| i.ability == ability)
-            && (tag.is_empty() || world.get(item).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag)))
-    })
+    find_ability_item(world, caster, ability, tag, false)
+}
+
+/// `CCCreature::FindAbilityItem` (0x006A6400): in the creature's backpack alone (its inventory's +8 `ItemLocation`, never the
+/// worn items), the first item that carries `ability` and, where `tag` is not empty, has that tag (case-blind,
+/// `EqualsNoCase`). Failing a tag match, the first item of the ability whose tag differs is the answer unless `exact_only`
+/// (the exe's flag byte, set by `RemoveItemAbilityFromMembers`, clear for `UseAbilityStart` and `SetQuickslot`).
+pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, exact_only: bool) -> Option<u32> {
+    let mut fallback = None;
+    for &item in world.backpack(holder) {
+        let Some(o) = world
+            .get(item)
+            .filter(|o| o.item.as_ref().is_some_and(|i| i.ability == ability))
+        else {
+            continue;
+        };
+        if tag.is_empty() || o.tag.eq_ignore_ascii_case(tag) {
+            return Some(item);
+        }
+        fallback = fallback.or(Some(item));
+    }
+    fallback.filter(|_| !exact_only)
 }
 
 /// `CanUseAbility(ability, 0, 0)` as the aim's check asks it (`GameModeExplore::CheckTargeting` 0x00711E80): no reason
@@ -1940,7 +1956,11 @@ mod item_tests {
             item_for_use(&world, hero, POULTICE, "GEN_IM_CNS_POT_HLT_01", OBJECT_INVALID),
             Some(item)
         );
-        assert_eq!(item_for_use(&world, hero, POULTICE, "other", OBJECT_INVALID), None);
+        // Failing a tag, the first item of the ability (`FindAbilityItem` 0x006A6400 with its flag clear).
+        assert_eq!(
+            item_for_use(&world, hero, POULTICE, "other", OBJECT_INVALID),
+            Some(item)
+        );
         assert_eq!(item_for_use(&world, hero, POULTICE + 1, "", OBJECT_INVALID), None);
         assert_eq!(item_for_use(&world, hero, POULTICE, "", item), Some(item));
         // The exe fetches a given item by its id alone (GetItemById, 0x0074413A): whoever holds it. A search by ability

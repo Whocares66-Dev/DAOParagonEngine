@@ -96,13 +96,24 @@ mod tests {
     }
 }
 
+/// The squared length at or under which a vector is no direction: the float 1e-6 `Vector3::Normalized` compares with
+/// (0x00AE7094, at 0x00451A64) and `MovementController::SetDesiredFacing` (0x00A638EA) and `DirectionToTarget`'s normalise
+/// (0x00A637E2) reach it through the same call; the float at 0x00B596B8 is the same value.
+pub const NO_DIRECTION_SQUARED: f32 = 1e-6;
+
+/// The squared length of `v`, summed z first, then y and x, as `Vector3::Normalized` (0x00451A64) leaves it.
+pub fn squared_length(v: [f32; 3]) -> f32 {
+    let [x, y, z] = v;
+    z * z + (y * y + x * x)
+}
+
 /// `Vector3::Normalized` (0x00451A30): the unit vector of `v`, (1, 0, 0) for one whose squared length is 1e-6 (the float at
 /// 0x00AE7094) or less (0x00451A64: the squared length, summed z first then y and x as `FADDP` leaves it, compared with
 /// `FCOM`; a NaN is scaled, as the jump falls). A longer one is scaled by the float reciprocal of its length, `1 / sqrt`
 /// rounded to a float and multiplied in (0x00451AB1 to 0x00451ADA), not divided.
 pub fn normalized(v: [f32; 3]) -> [f32; 3] {
-    let squared = v[2] * v[2] + (v[1] * v[1] + v[0] * v[0]);
-    if squared <= 1e-6 {
+    let squared = squared_length(v);
+    if squared <= NO_DIRECTION_SQUARED {
         return [1.0, 0.0, 0.0];
     }
     let k = 1.0 / squared.sqrt();

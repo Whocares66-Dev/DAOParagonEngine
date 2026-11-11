@@ -37,6 +37,9 @@ pub struct OwnMeta {
     pub background: i32,
 }
 
+/// The New Save row's name, TLK 0x52172, as RefreshSaves asks it (0x006D1325).
+const NEW_SAVE_NAME: u32 = 0x52172;
+
 fn meta_path(stem: &str) -> PathBuf {
     crate::save::capture::saves_dir().join(format!("{stem}.meta.json"))
 }
@@ -141,13 +144,13 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 continue;
             };
             let met = PathBuf::from(format!("{}.met", das.display()));
-            let Some(meta) = std::fs::read(&met)
+            // A folder with a `.das` is listed whether or not its `.met` reads: with empty metadata then, and dated by the
+            // `.das`'s own write time (`GatherSaves` 0x006D0A50, `AddSaveFileInfo` called at 0x006D0F2C regardless).
+            let meta = std::fs::read(&met)
                 .ok()
                 .and_then(|b| daolib_sys::save::Meta::parse(&b).ok())
-            else {
-                continue;
-            };
-            let modified = std::fs::metadata(&met).and_then(|m| m.modified()).map_or(0, unix_of);
+                .unwrap_or_default();
+            let modified = std::fs::metadata(&das).and_then(|m| m.modified()).map_or(0, unix_of);
             let picture = folder.path().join("screen.dds");
             let kind = if own { kind - 10 } else { kind };
             let label = list_name(
@@ -217,7 +220,8 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
     let mut heroes: Vec<(u64, HeroEntry)> = names
         .into_iter()
         .filter_map(|name| {
-            let newest = saves_of(install, &name, true, talks).into_iter().next();
+            // A character with no valid save is left out (0x006CF23C).
+            let newest = Some(saves_of(install, &name, true, talks).into_iter().next()?);
             let at = newest.as_ref().map_or(0, |e| e.at);
             // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
             // 0xB22D0123 at 16805; `ReadMetaGender` 0x006CC570, genders' (92) `Name` at 16804; `ReadMetaClass` 0x006CC300,
@@ -383,7 +387,18 @@ pub(crate) fn list_saves(
 ) {
     let hero = saves.hero.clone();
     let mode = saves.mode;
+    // An empty current hero lists nothing and adds no New Save entry (0x006D11A5).
+    if hero.is_empty() {
+        saves.files.clear();
+        return;
+    }
     let mut files = saves_of(install, &hero, mode != 1, talks);
+    // The story text is read in the load mode alone (0x006CF8FF).
+    if !paragon_core::panels::saves::story_listed(mode) {
+        for e in &mut files {
+            e.story.clear();
+        }
+    }
     if mode == 1 {
         let used: Vec<i32> = files.iter().map(|e| e.slot).collect();
         let next = (1..=500).find(|n| !used.contains(n)).unwrap_or(0);
@@ -391,7 +406,7 @@ pub(crate) fn list_saves(
         files.insert(
             0,
             SaveEntry {
-                name: "New Save".into(),
+                name: talks.string(NEW_SAVE_NAME).unwrap_or_else(|| "New Save".into()),
                 slot: -1,
                 class_id,
                 time_played: crate::ui::datetime::dates(install, talks).elapsed(play_time as i64),
@@ -436,6 +451,7 @@ pub fn hero_selected(tree: &mut crate::ui::tree::Tree, message: &str) {
 }
 
 /// The save screens' messages. True where it was one.
+/// `SaveLoad.SetSaveLoadMode` is the handler 0x006D1C40, which calls SetMode.
 pub fn message(
     message: &str,
     tree: &crate::ui::gui::SharedTree,
@@ -452,7 +468,12 @@ pub fn message(
         "SaveLoad.SetSaveLoadMode" => {
             let mode = n.first().copied().unwrap_or(0);
             tree.0.lock().unwrap().saves.mode = mode;
-            refresh(tree, world, install, talks, matches!(mode, 1 | 2));
+            // SetMode: modes 1 and 2 choose the hero and list again, mode 0 empties the list, another does nothing.
+            match paragon_core::panels::saves::mode_effect(mode) {
+                paragon_core::panels::saves::ModeEffect::Refresh => refresh(tree, world, install, talks, true),
+                paragon_core::panels::saves::ModeEffect::Clear => clear_saves(&mut tree.0.lock().unwrap()),
+                paragon_core::panels::saves::ModeEffect::Nothing => {}
+            }
         }
         "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, false),
         "SaveLoad.RefreshHeroesForImport" => refresh_for_import(tree, world, install, talks),
@@ -784,7 +805,11 @@ pub fn into_game(world: &mut World) {
 /// and the four selections to -1 and empties the save list (0x006CF4E3-0x006CF541). Paragon keeps no selection of its
 /// own (the movie does), so the mode and the list.
 pub(crate) fn save_load_close(cx: &mut crate::ui::gui::Cx) {
-    let mut t = cx.tree.0.lock().unwrap();
+    clear_saves(&mut cx.tree.0.lock().unwrap());
+}
+
+/// SetMode's mode 0: the mode 0 and the list emptied.
+fn clear_saves(t: &mut crate::ui::tree::Tree) {
     t.saves.mode = 0;
     t.saves.files.clear();
 }

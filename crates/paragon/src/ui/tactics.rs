@@ -132,8 +132,15 @@ pub fn hook_message(
                 members: &tree.members,
                 pool: &tree.pool,
                 hero: tree.hero,
+                party_items: &tree.party_items,
             };
-            if !lists.valid(at, &e, -1) {
+            // The row's CommandItem (+0xC8) is IsCommandValid's item (0x007B0170 reads it for the call, 0x007B027B), -1 for none.
+            let item = if e.command_item == paragon_core::OBJECT_INVALID {
+                -1
+            } else {
+                e.command_item as i32
+            };
+            if !lists.valid(at, &e, item) {
                 let e = &mut tree.members[tree.selected]
                     .tactics
                     .as_mut()

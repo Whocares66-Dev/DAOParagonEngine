@@ -255,3 +255,75 @@ fn remove_object_0x0068b050_sends_no_exit_for_a_dead_controlled_creature() {
     let dead = paragon_core::controlled_exits_area(&mut w, &mut scripts, None);
     assert!(dead.ran.is_empty(), "a dead one sends none");
 }
+
+/// `GetCurrentEvent` (0x00658210) answers the event on the object running the script (the object by command +8, its slot
+/// +0x2A8, set around its delivery by `DeliverEventScript` 0x00698669 and put back at 0x00698828), not the latest event
+/// anywhere: a script `ExecuteScript` runs on the object handling an event sees that event, one run on another object that has
+/// none sees the null event.
+#[test]
+fn get_current_event_0x00658210_reads_the_running_objects_own_event() {
+    let (mut w, area) = world();
+    let me = creature(&mut w, area, 0, [0.0; 3]);
+    let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    w.get_mut(me).unwrap().script = "handler".into();
+    // IsEventValid(GetCurrentEvent()) kept on `me` as `name`.
+    let keep_valid = |name: &str| {
+        vec![
+            Op::Action { command: 108, args: 0 },
+            Op::Action { command: 107, args: 1 },
+            Op::Const(text(name)),
+            Op::Const(O(me)),
+            Op::Action { command: 64, args: 3 },
+        ]
+    };
+    // ExecuteScript(script, target) (8): the target is pushed first, the name on top.
+    let execute = |script: &str, target: u32| {
+        vec![
+            Op::Const(O(target)),
+            Op::Const(text(script)),
+            Op::Action { command: 8, args: 2 },
+        ]
+    };
+    let mut handler = execute("on_me", me);
+    handler.extend(execute("on_other", other));
+    let mut scripts = Table::default()
+        .with("handler", handler)
+        .with("on_me", keep_valid("own"))
+        .with("on_other", keep_valid("other"));
+    let ops = vec![
+        Op::Const(I(1)),
+        Op::Const(I(1001)),
+        Op::Action { command: 106, args: 1 },
+        Op::Const(O(me)),
+        Op::Action { command: 105, args: 3 },
+    ];
+    run(&mut w, &mut scripts, other, ops);
+    assert_eq!(local(&w, me, "own"), 1, "the object handling the event reads it");
+    assert_eq!(local(&w, me, "other"), 0, "an object with none reads the null event");
+    assert!(
+        w.get(me).unwrap().current_event.is_none(),
+        "the slot is put back after the delivery"
+    );
+}
+
+/// `ForScript_SetTacticPresetID` (0x007ADB40, from `SETTACTICPRESETID` 0x006516FC) delivers the LOAD_TACTICS_PRESET event
+/// through `AIMaster::DeliverNow` (call 0x007ADC8F) and `DeliverEventScript`, which names the creature the event's target
+/// (0x00698685): the creature's script reads GetEventTarget() as itself.
+#[test]
+fn set_tactic_preset_id_0x006516b0_load_event_names_the_creature_its_target() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    paragon_core::restore_follower_state(&mut w, c, 1);
+    w.get_mut(c).unwrap().script = "t".into();
+    let mut scripts = Table::default().with("t", keep_target(c, "target"));
+    let ops = vec![
+        Op::Const(I(7)),
+        Op::Const(O(c)),
+        Op::Action { command: 367, args: 2 },
+        Op::Const(I(7)),
+        Op::Const(O(c)),
+        Op::Action { command: 366, args: 2 },
+    ];
+    run(&mut w, &mut scripts, c, ops);
+    assert_eq!(w.get(c).unwrap().locals.objects.get("target"), Some(&c));
+}
