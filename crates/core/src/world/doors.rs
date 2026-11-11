@@ -147,9 +147,10 @@ pub fn no_patch_centre_reach(personal_space: f32, interact: f32) -> f32 {
 /// placeable whose BaseType (+0x638) is 1, 1.0 while its state blocks (`DoorBlocks`, 0x0074BCC0) and 0.6 (0x00C0CBC8)
 /// when it does not, unless the game mode is 4 or 5 (a conversation or a cutscene: 0x006403F0 hands it the mode's own
 /// test as the argument and applies it to every placeable as one begins or ends), when it is 1.0. The slot called
-/// (+0x5C of the model, +0x70) is inferred to be the model's opacity: the game's own draw of Redcliffe's open gate
-/// (state 2) is a blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's
-/// frame_capture, 2026-10-24).
+/// (+0x5C of the object's +0x70 vtable, 0x00B1BF5C) is `SEffectsHolder::SetFadeScale` (0x00699F60), the object's own fade scale
+/// that an alpha effect also sets ([`crate::world::Object::fade_scale`]); the host keeps the door's multiplier apart, so an alpha
+/// effect on a door does not overwrite it as it does in the exe. The game's own draw of Redcliffe's open gate (state 2) is a
+/// blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's frame_capture, 2026-10-24).
 pub const OPEN_DOOR_ALPHA: f32 = 0.6;
 
 /// A placeable's model alpha: its scene's fade (`CCObject::UpdateFade` 0x00695A90, the object's own alpha) times an open

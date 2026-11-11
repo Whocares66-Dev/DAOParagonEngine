@@ -71,6 +71,7 @@ impl crate::world::game::Data for AbilityRows {
             ],
             101 => &[
                 ("AbilityType", 2),
+                ("NameStrRef", 777),
                 ("GUIType", 6),
                 ("PrereqAbility", 100),
                 ("Conditions", 0xA00),
@@ -1316,7 +1317,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     call_abi(&mut w, 253, &[O(stranger), I(110), I(1)]);
     let banners = crate::take_alert_requests(&mut w);
     assert!(
-        matches!(banners[..], [UberAbility { creature, ability: 101, kind: 2, .. }] if creature == hero),
+        matches!(banners[..], [UberAbility { creature, ability: 101, kind: 2, name: 777, .. }] if creature == hero),
         "{banners:?}"
     );
     assert_eq!(

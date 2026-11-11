@@ -608,7 +608,7 @@ fn a_decapitated_pooled_creature_is_not_freed_by_being_deactivated() {
     let (_, first, second) = pooled(&mut w);
     w.set_pool_available(first, false);
     w.set_pool_available(second, false);
-    w.get_mut(second).unwrap().state.insert("decapitated", 1);
+    w.get_mut(second).unwrap().creature.decapitated = true;
     w.set_active(first, false);
     w.set_active(second, false);
     assert!(w.get_pool_available(first));

@@ -409,11 +409,12 @@ pub fn jump_point_of_placeable(
     Some((spot, face))
 }
 
-/// Part of `CCPlaceable::UpdateAILevel`: `CCPlaceable::UpdateAILevel` (0x0074D840): a placeable that exists and whose model holder answers its slot 0x6C (`has_model`:
-/// INFERRED to be that the model is loaded) is at level 0, or 1 if it is alive and in the area the controlled creature is in; any
-/// other is -1.
-pub fn placeable_update_ai_level(has_model: bool, dead: bool, in_controlled_area: bool) -> i32 {
-    match (has_model, !dead && in_controlled_area) {
+/// `CCPlaceable::UpdateAILevel` (0x0074D840): a placeable that exists (`GetPlaceableById` of its own id gives itself) and is active
+/// (`active`: the +0x70 subobject's slot 0x6C, `CCObject::IsActive` 0x00699FA0, vtable 0x00B1BF5C) is at level 0, or 1 if it is alive
+/// (`ForScript_IsDead` 0) and in the area the controlled creature is in (+0x254 against `GetControlledCreatureAreaId`); any
+/// other is -1 (`ForScript_SetAILevel` takes it).
+pub fn placeable_update_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i32 {
+    match (active, !dead && in_controlled_area) {
         (false, _) => -1,
         (true, false) => 0,
         (true, true) => 1,
@@ -422,7 +423,7 @@ pub fn placeable_update_ai_level(has_model: bool, dead: bool, in_controlled_area
 
 /// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and then the state at once, hidden for a flag and shown
 /// without (0x0074BD7E, 0x0074BD87, and 0x0074BD99, 0x0074BDA2; `SetVisibilityImmediate` 0x00695C20 is the second call), then the flag kept (+0x600). The visibility lock (+0x1C8) that
-/// would stop them is never set by anything read (`set_visibility_target`).
+/// would stop them is never 1 (`set_visibility_target`).
 pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;
@@ -447,8 +448,10 @@ pub fn model_top_height(table: Option<f32>, bounds_top: Option<f32>, z: f32) -> 
 }
 
 /// `CCPlaceable::Covers` (0x0074DC40): whether a point is over a placeable's walk patch for its current state. The patch's rectangle
-/// is its four corner cells (`corners`: cells (0,0), (0,rows-1), (cols-1,rows-1), (cols-1,0), as `Grid::CellPosition` gives them in
-/// the patch's own frame, INFERRED: that function is unread) grown by half a cell outward, turned by the facing (`Quaternion::FromTo`
+/// is its four corner cells (`corners`, each as `Pathfinding::Grid::CellPosition` 0x00A49B70 gives it in the patch's own frame: the
+/// grid's origin (+0, +4) plus the index times the cell size (+0x30) plus the offset +0x38; the calls' (row, column) are (0, 0),
+/// (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0), columns +0x20 and rows +0x24, so in x and y the corners run (0, 0),
+/// (max, 0), (max, max), (0, max)) grown by half a cell (+0x30 * 0.5) outward, turned by the facing (`Quaternion::FromTo`
 /// of +y to the facing) and moved to the placeable's place, then tested as a polygon in x and y (`Geometry::PointInPolygon2D`).
 /// A placeable with no patch for its state covers nothing.
 pub fn patch_covers(corners: &[[f32; 2]; 4], cell: f32, facing: [f32; 2], at: [f32; 2], point: [f32; 2]) -> bool {

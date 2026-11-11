@@ -210,7 +210,7 @@ impl Functions<'_> {
     }
 
     /// `ArmyControl::UpdateCooldowns` (0x006FC7B0, from `CCModule::Update` 0x005FE82E each frame): with the game not paused (the
-    /// client app's byte +0xD8: INFERRED to be the pause) and a controlled creature, each action in the list with time left
+    /// client app's byte +0xD8: the pause, `CClientExoApp::SetPaused` 0x005D6740 writes it at 0x005D6769) and a controlled creature, each action in the list with time left
     /// loses `dt` (never below 0) and its percent is what is left of the whole; one that reaches 0 sends its event, at once
     /// (`AIMaster::DeliverNow(caller, target, 10, event)`), made by the controlled creature, int 0 the action's id and string 0
     /// the script where it has one. The cooldown stays at 0 afterwards, so the event is sent once.

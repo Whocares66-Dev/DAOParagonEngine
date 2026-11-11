@@ -549,14 +549,15 @@ impl Functions<'_> {
 
     /// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record
     /// (`GuiAbilityRecords::Find` 0x0062C730: here an abi_base row) exists and its GUIType (+0x1B8) is not 12; the record's
-    /// name (+0x1C8, `Name`) and icon (+0xD0, `Icon`) go with it. Inferred: the record is an abi_base row (its column
-    /// names are the table's; the record's reader 0x0062C730 was read only for the prerequisites).
+    /// name (+0x1C8, `NameStrRef`, hash 0x3273F70D, read at 0x0062CA5B) and icon (+0xD0, `Icon`) go with it. The record is an abi_base row:
+    /// `GuiAbilityRecords::Find` (0x0062C730) reads each field of it from table 1 by column hash (GUIType 0xDE32796D into
+    /// +0x1B8 at 0x0062C97D).
     fn alert_ability_given(&mut self, creature: u32, ability: i32, kind: i32) {
         let Some(d) = self.data else { return };
         if d.m2da_int(1, "AbilityType", ability, "").is_none() || d.m2da_int(1, "GUIType", ability, "") == Some(12) {
             return;
         }
-        let name = d.m2da_int(1, "Name", ability, "").unwrap_or(0);
+        let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
         let icon = d.m2da_string(1, "Icon", ability, "").unwrap_or_default();
         self.world
             .interface

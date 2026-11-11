@@ -27,15 +27,13 @@ const NEAR_PAD: f32 = 1.0;
 /// (0x00C0F6A4).
 const REPATH_CHANCE: i32 = 50;
 const REPATH_LESS_EACH: i32 = 20;
-/// The wait's bounds in ms, the upper one left out (0x00A62AE0: 0x00C1CEC4, 0x00C1CEC8).
-const WAIT_LEAST_MS: i32 = 200;
-const WAIT_BOUND_MS: i32 = 400;
 /// The settling after every fresh search (0x007A92A7, while the byte 0x00C0F6C4 is set; it is 1).
 pub const SETTLE_MS: i32 = 200;
 /// A pushed creature's safe spot is looked for within this many of its personal spaces (the double 0x00B02CD0).
 const PUSH_REACH: f32 = 5.0;
-/// MoveToLocation's flag 9, which the push's move sets (0x006AC1F0). INFERRED: what it does is not read (no reader
-/// through 0x00A5A280 was found).
+/// MoveToLocation's flag 9, which the push's move sets (`CCCreature::PushAside` 0x006AC0A0, its `QueueMoveToLocation` call
+/// at 0x006AC1F0). Nothing reads it: every `CDataArrays::GetFlag` (0x00A5A280) call of the move's handlers pushes another
+/// index (0 to 8, 0xA at 0x00745772, 0xC at 0x007A39F4, 0xD to 0xF), so it only marks the move.
 const FLAG_PUSHED: usize = 9;
 /// A follow move's flag 12 (0x0069EFE4): its only reader is 0x007A3810 (0x007A39F4).
 pub const FLAG_FOLLOW: usize = 12;
@@ -224,8 +222,12 @@ pub fn in_the_way(at: [f32; 3], r: f32, probe: [f32; 3], near: &[Near]) -> Vec<u
 /// walker's way"): none for a walker in no room (CCArea::RoomAt); else the area query's (SpatialQuerySphere, as
 /// DAOLib dev/COMBAT.md's candidates: a room seen from the walker's, `view`, and a room of their own) within a 3-D centre
 /// distance of its personal space and 1 m, inclusive, itself left out and any whose local CREATURE_SPAWN_DEAD is 1 or
-/// more. INFERRED: the query's object kinds and flag bits taken as the area's active creatures, the dead left out, and
-/// the order as the ids'.
+/// more (0x0073F0E0, read whole, the call passing 0 for its party filter at 0x007A38CC and 0x007A9101). The query's entries
+/// are the creatures `CCArea::RebuildCreatureTree` (0x00686C10, each world update) keeps: those of the area's list with a
+/// room (+0x41C), flagged by `KDCreatureNode::SetCreature` (0x0067A2F0) dead (`CCCreature::IsDead` 0x006A3660, left out by
+/// 0x00685B50), party byte and active (`CCObject::IsActive`, required). INFERRED: the query's object kinds and flag bits taken
+/// as the area's active creatures, the dead left out (confirmed), and the order as the ids' (not the k-d tree's walk,
+/// 0x00685D20: unported).
 pub fn near(f: &Functions<'_>, mover: u32, at: [f32; 3], view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
     let Some(area) = f.world.get(mover).map(|o| o.area) else {
         return Vec::new();
@@ -396,8 +398,9 @@ pub fn judge(
 /// one minded): only from state 0, the walker and that creature not ghosts. Two active party members: the controlled
 /// one searches again, a walker meeting the controlled one waits, else the lower formation slot (0x00631D90 against the
 /// controlled creature) searches again and the other waits. Otherwise a roll of 100 (0x0053DF70) at most
-/// 50 - 20 (n - 1) searches again, else a wait of 200 to 399 ms (0x00A62AE0). INFERRED: the roll and the wait are drawn
-/// from the world's one generator, the engine's from two LCGs of its own (0x00C31994, 0x00C4C364).
+/// 50 - 20 (n - 1) searches again, else a wait of 200 to 399 ms (0x00A62AE0). The roll is drawn from the shared stream
+/// (0x00C31994, [`crate::random::Randoms::random_below`]) and the wait from its own (0x00C4C364,
+/// [`crate::random::Randoms::random_wait_ms`]), as the exe's two LCGs.
 pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32]) {
     let Some(&b) = list.first() else {
         return;
@@ -405,7 +408,7 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
     if ghost(world, mover) || ghost(world, b) || *blocked != Blocked::Clear {
         return;
     }
-    let wait = |world: &mut World| Blocked::Waiting(WAIT_LEAST_MS + world.random_below(WAIT_BOUND_MS - WAIT_LEAST_MS));
+    let wait = |world: &mut World| Blocked::Waiting(world.random.random_wait_ms());
     if crate::party::in_party(world, mover) && crate::party::in_party(world, b) {
         let controlled = crate::party::controlled(world);
         *blocked = if mover == controlled {
@@ -422,7 +425,7 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
         return;
     }
     let n = list.len() as i32;
-    let roll = world.random_below(100);
+    let roll = world.random.random_below(100) as i32; // RandomBelow 0x0053DF70
     *blocked = if roll <= REPATH_CHANCE - (n - 1) * REPATH_LESS_EACH {
         Blocked::Repath
     } else {

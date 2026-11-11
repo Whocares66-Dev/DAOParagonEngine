@@ -398,6 +398,9 @@ impl Host for Functions<'_> {
             COMMAND_GETITEMSININVENTORY if args <= 4 => Some(Value::Int(0)),
             // GetObjectsInArea 707 (0x00672CC0, command 0x2C3): the tag is popped for more than 1 argument alone (`00672D3A`), else empty.
             COMMAND_GETOBJECTSINAREA if args <= 1 => Some(Value::String(Arc::from(""))),
+            // SetPlotActionCooldown 861 (0x00665B20): the script name is popped for more than 4 arguments alone
+            // (`CMP argc,5 / JL` at 0x00665BBD), else it stays empty.
+            861 if args <= 4 => Some(Value::String(Arc::from(""))),
             _ => None,
         };
         let args = if let Some(default) = default {

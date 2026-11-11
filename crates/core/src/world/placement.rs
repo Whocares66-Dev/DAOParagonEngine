@@ -124,7 +124,8 @@ pub struct Contact {
 }
 
 /// `CreatureContactTest` (0x0073D570) for a creature the segment met: whether it is no block, with `radius` the sum of the
-/// mover's and the creature's (INFERRED: the argument's value is the radii's sum, as the circle test uses it).
+/// mover's and the creature's plus 0.01 (`IsSegmentClearOfCreatures` 0x0073D780 passes the `radius` it computed at 0x0073D780's
+/// decompile, the creature's movement radius + the mover's + 0.01, to the test at 0x0073DC34 and 0x0073DCA2, as it uses it for the circle).
 fn contact_allows(contact: &Contact, start: [f32; 2], creature: &Disc, radius: f32) -> bool {
     if contact.limit_to_start_radii && (start[0] - creature.centre[0]).hypot(start[1] - creature.centre[1]) <= radius {
         return true;
@@ -190,7 +191,7 @@ pub struct SafeProbe {
     pub others: Vec<Placed>,
     /// creatureCheck's discs (0x0073D780): other creatures' xy and radius, empty when the check is off.
     pub discs: Vec<Disc>,
-    /// The contact test's view of the mover; IsLocationSafe passes neither flag (INFERRED: not read at its call).
+    /// The contact test's view of the mover; IsLocationSafe passes neither flag (the call at 0x0073DF42 pushes 0 for limitToStartRadii, testPushAside, outBlockerId and testWalkTarget, 0x0073DF19-0x0073DF21).
     pub contact: Contact,
 }
 
@@ -440,10 +441,10 @@ impl Functions<'_> {
         if o.kind != ObjectType::Creature || !o.is_active() || crate::effects::death::has_simulate_death(o) {
             return false;
         }
-        // The script local the gate reads is local int 11, taken as CREATURE_SPAWN_DEAD (INFERRED, #169).
+        // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F, called at 0x006B1F67).
         if o.locals
             .ints
-            .get(crate::effects::death::SPAWN_DEAD)
+            .get(crate::interface::PHYSICS_DISABLED)
             .copied()
             .unwrap_or(0)
             != 0
@@ -685,7 +686,8 @@ mod tests {
         world.get_mut(other).unwrap().active = true;
         world.get_mut(other).unwrap().deactivating = true;
         assert!(!Functions::new(&mut world).has_controller(other));
-        // A creature placed dead never had one (the script local the gate reads).
+        // The script local the gate reads is local int 11, PHYSICS_DISABLED (key {0, 0xB}, 0x006B1ED0's `GetLocalInt`), not
+        // CREATURE_SPAWN_DEAD (key {0, 4}): a creature with the first set has none, one with the second set may.
         world.get_mut(other).unwrap().deactivating = false;
         assert!(Functions::new(&mut world).has_controller(other));
         world
@@ -694,6 +696,13 @@ mod tests {
             .locals
             .ints
             .insert(crate::effects::death::SPAWN_DEAD.into(), 1);
+        assert!(Functions::new(&mut world).has_controller(other));
+        world
+            .get_mut(other)
+            .unwrap()
+            .locals
+            .ints
+            .insert(crate::interface::PHYSICS_DISABLED.into(), 1);
         assert!(!Functions::new(&mut world).has_controller(other));
     }
 

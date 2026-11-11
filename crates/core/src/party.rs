@@ -272,16 +272,11 @@ fn note_pooled(world: &mut World, o: u32) {
 }
 
 /// The active list's order kept as a creature's state changes: where it joins the active party it goes in by `CCParty::Add`'s
-/// rule ([`join_at`]), taken out where it leaves it (`CCParty::Remove`). `ranked` is false for a load,
-/// which gives the list in the order the save lists it.
-fn note_joined(world: &mut World, o: u32, ranked: bool) {
+/// rule ([`join_at`]), taken out where it leaves it (`CCParty::Remove`).
+fn note_joined(world: &mut World, o: u32) {
     world.party_state.joined.retain(|j| *j != o);
     if in_party(world, o) {
-        let at = if ranked {
-            join_at(world, o) // `SetFollowerState` calls Add at 0x0063B9E1
-        } else {
-            world.party_state.joined.len()
-        };
+        let at = join_at(world, o); // `SetFollowerState` calls Add at 0x0063B9E1
         world.party_state.joined.insert(at, o);
     }
 }
@@ -882,7 +877,8 @@ fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
 /// `CCObject::SetVisibilityTarget` (0x00695C00): the fade's target alone (the byte +0x18D, [`Scene::shown`]), which the next
 /// frames' fade steps move the alpha toward; the object's own visible byte and the mode's immediacy are `SetVisible`'s
 /// ([`set_visible`]; the exe's calls it at 0x0069AA21). Where the exe's `visibilityLock` (+0x1C8) is 1 it changes nothing; that
-/// lock is never set by anything read here (INFERRED: its writers were not found), so it is not modelled. An object shown
+/// lock has two writers only, `CCObject::CCObject` (0 from EBX at 0x0069986A) and `CCObject::CCObject_copy` (the source's, 0x007518D6), so it is never 1
+/// and not modelled. An object shown
 /// again is taken back into the scene as `set_visible` does.
 pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
     let Some(c) = world.get_mut(o) else { return };
@@ -1333,8 +1329,9 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     // (CALLs at 0x0063B9D9 and 0x0063BA00), whose `EnsurePartyData` (CALL 0x0071CCD0 at 0x0063A11C) makes the data before
     // the stats' load gives it its saved bars (`LoadQuickbars` 0x0062C3D0, CALL at 0x0071EEE2, only where the data exists).
     crate::interface::quickbar::ensure_party_data(world, o); // 0x0063A11C, reached from 0x006BEAA1
-    // The pool's order is that of the joins (`AddToPool` appends); here, the order the host restores the members in.
-    note_joined(world, o, false);
+    // A load reads no saved active list: `CCParty::Load` (0x00637D50) loads each creature of the saved list, whose
+    // `LoadFromStruct` (0x006BE980) calls `SetFollowerState` (0x0063B9A0) and so `CCParty::Add` (0x00637560), the rank rule.
+    note_joined(world, o);
 }
 
 /// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0; Party.md): the raw
@@ -1655,7 +1652,7 @@ impl Functions<'_> {
         }
         note_pooled(self.world, o);
         if was_member != in_party(self.world, o) {
-            note_joined(self.world, o, true);
+            note_joined(self.world, o);
             // `CCParty::Add` (0x00637560) asks the band pass at once (0x00637786).
             if !was_member {
                 self.world.band_pass_due = true;
@@ -2171,7 +2168,7 @@ mod tests {
         call(&mut w, hero, 706, &[O(second), I(ACTIVE)]);
         call(&mut w, hero, 706, &[O(first), I(ACTIVE)]);
         assert_eq!(members(&w), [hero, second, first]);
-        // Leaving and coming back goes to the end; a load joins in the saved order.
+        // Leaving and coming back goes to the end (CharType alike); a load joins by the same rank rule.
         call(&mut w, hero, 706, &[O(second), I(2)]);
         call(&mut w, hero, 706, &[O(second), I(ACTIVE)]);
         assert_eq!(members(&w), [hero, first, second]);

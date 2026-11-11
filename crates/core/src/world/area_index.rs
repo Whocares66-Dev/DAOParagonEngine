@@ -56,11 +56,16 @@ pub struct Spatial {
     pub pos: [f32; 3],
 }
 
-/// The objects of the kinds in `mask` nearest `at`, nearest first (`CCArea::GetNearestObjectsToLocation` 0x00684DD0): the X-sorted
-/// list is walked outward from where `at`'s X falls, each object of a wanted kind inserted by its squared distance in three axes
-/// (after those at the same distance), and a side stops once `count` are held and its X offset alone is farther than the
-/// `count`th. More than `count` can come back, as in the exe (INFERRED: the exe's alternating walk is read only as far as its stop
-/// rule; here each side is walked in turn, which holds the same set of the nearest and the same order).
+/// The objects of the kinds in `mask` nearest `at`, nearest first (`CCArea::GetNearestObjectsToLocation` 0x00684DD0, read whole):
+/// from the index where `at`'s X falls (`FindObjectIndexByX` 0x0067CD00; none gives nothing), the X-sorted list is walked by an
+/// offset from it that goes 1, -1, -2, 2, 3, -3, -4, 4 ... (0x006850A0-0x006850CA: it flips side while the offset's parity is the
+/// side's, else steps outward; once a side has ended it only steps outward on the other), the index itself never visited. An
+/// offset below the list's start ends the left side and goes to the same offset to the right (0x00684ED9), one past its end ends
+/// the right side and goes to the same to the left (0x00684F01); an object already in the result is skipped (`VectorContains`
+/// 0x008663A0 on it, 0x00684F33), one that does not exist or is not of a wanted kind (bit `kind - 1` of the mask) is stepped
+/// past. Of a wanted object, once `count` are held and its X offset squared is above the `count`th's squared distance, its
+/// side ends (the object is still inserted, so more than `count` can come back), and it is inserted by its squared distance in
+/// three axes, after those at the same distance.
 pub fn nearest_objects(
     sorted: &[u32],
     at: [f32; 3],
@@ -73,30 +78,50 @@ pub fn nearest_objects(
     let Some(start) = find_index_by_x(sorted, at[0], x_of) else {
         return Vec::new();
     };
-    let consider = |id: u32, out: &mut Vec<(f32, u32)>| -> bool {
-        let Some(s) = info(id) else { return true };
-        let dx = s.pos[0] - at[0];
-        if count > 0 && out.len() >= count && out[count - 1].0 < dx * dx {
-            return false;
+    let (mut left_done, mut right_done) = (false, false);
+    let mut offset: i64 = 1;
+    while !(left_done && right_done) {
+        let index = offset + start as i64;
+        if index < 0 {
+            offset = offset.abs(); // 0x00684ED9
+            left_done = true;
+            continue;
         }
-        if s.kind == 0 || mask & (1u32 << ((s.kind - 1) & 31)) == 0 {
-            return true;
+        if index >= sorted.len() as i64 {
+            offset = -offset.abs(); // 0x00684F01
+            right_done = true;
+            continue;
         }
-        let (dy, dz) = (s.pos[1] - at[1], s.pos[2] - at[2]);
-        let d = dx * dx + dy * dy + dz * dz;
-        let place = out.iter().position(|&(e, _)| e > d).unwrap_or(out.len());
-        out.insert(place, (d, id));
-        true
-    };
-    for &id in &sorted[start + 1..] {
-        if !consider(id, &mut out) {
-            break;
+        let id = sorted[index as usize];
+        let mut next = offset;
+        if !out.iter().any(|&(_, o)| o == id)
+            && let Some(s) = info(id)
+            && mask & (1u32 << ((s.kind as u32).wrapping_sub(1) & 31)) != 0
+        {
+            let dx = s.pos[0] - at[0];
+            let (dy, dz) = (s.pos[1] - at[1], s.pos[2] - at[2]);
+            let d = dx * dx + dy * dy + dz * dz;
+            if out.len() >= count && count > 0 && f64::from(out[count - 1].0) < f64::from(dx) * f64::from(dx) {
+                if offset < 1 {
+                    left_done = true;
+                    next = offset.abs();
+                } else {
+                    right_done = true;
+                    next = -offset.abs();
+                }
+            }
+            let place = out.iter().position(|&(e, _)| e > d).unwrap_or(out.len());
+            out.insert(place, (d, id));
         }
-    }
-    for &id in sorted[..start].iter().rev() {
-        if !consider(id, &mut out) {
-            break;
-        }
+        // 0x00685090-0x006850CA: outward on the same side when the offset's parity differs from its side or a side has ended,
+        // else the other side at the same distance.
+        let side_positive = next > 0;
+        let odd = next.abs() & 1 == 1;
+        offset = if odd != side_positive || left_done || right_done {
+            next + next.signum()
+        } else {
+            -next
+        };
     }
     out.into_iter().map(|(_, id)| id).collect()
 }

@@ -981,8 +981,8 @@ impl Functions<'_> {
             // SetPlotActionsEnabled 0x00665930 (ForScript_SetPlotActionsEnabled 0x006FC450: the byte stored, the attribute notified)
             795 => self.world.plot_actions.enabled = m.pop_int()? != 0,
             // SetPlotActionCooldown (0x00665B20, ForScript 0x006FCF40): the action, the seconds, the event type, the object it goes to
-            // and the script (INFERRED: always five arguments, the compiler filling the default; the exe pops the string only
-            // when the call has more than four).
+            // and the script, popped only when the call has more than four arguments (`4 < param_3`, 0x00665BBD; the machine
+            // puts the empty default under a shorter call: `Functions::call`).
             861 => {
                 let id = m.pop_int()?;
                 let seconds = m.pop_float()?;
@@ -1274,10 +1274,8 @@ impl World {
             crate::effects::death::death_command_ended(self, o);
             // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes available
             // again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's +0x5D, the
-            // Decapitate event 0x006AAC20; the host's "decapitated" state, which nothing sets yet: INFERRED, #169).
-            let headless = self
-                .get(o)
-                .is_some_and(|x| x.state.get("decapitated").is_some_and(|&v| v != 0));
+            // Decapitate event 0x006AAC20; [`crate::combat::CreatureData::decapitated`], the byte the event sets).
+            let headless = self.get(o).is_some_and(|x| x.creature.decapitated);
             if !headless {
                 self.set_pool_available(o, true);
             }

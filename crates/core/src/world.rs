@@ -443,8 +443,11 @@ pub struct Object {
     pub roam_radius: f32,
     /// How bloodied it is (`SetCreatureGoreLevel`), 0 to 1.
     pub gore: f32,
-    /// The alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94): 1.0 until one applies (inferred:
-    /// the constructor is unread, and an alpha effect's removal restores 1.0).
+    /// The alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94): 1.0 until one applies. Neither
+    /// `SEffectsHolder::SEffectsHolder` (0x0079F460) nor `CCObject::CCObject` (0x00699670) writes +0x94, so the exe starts it as
+    /// the allocation leaves it (the field is the effects holder's +0x94, the object's +0x104); 1.0 is what an alpha effect's
+    /// removal stores (`RemoveAlpha` 0x0079FA30, the product from 1.0) and what a door's state update stores while it blocks
+    /// (`UpdateDoorCollision` 0x0074E850: its slot 0x5C call on +0x70 is `SetFadeScale`, vtable 0x00B1BF5C).
     pub fade_scale: f32,
     /// `CCObject` +0x23C, the object's shown-in-room flag (`SetShownInRoom` 0x0069B640, read by `GetShownInRoom` 0x006951C0 and
     /// `GETISVISIBLE`): the constructor's 0 (0x006998B3) until a creature's client update sets it from its room
@@ -545,7 +548,7 @@ impl Object {
     /// (`OnModelReady` 0x00751FB0 at 0x00752015), so it writes the file's quaternion until it is turned, then that pitch and roll under the
     /// new yaw. The model is not kept here: a placeable whose vector is still its loaded quaternion's Y axis has not been
     /// turned since, which is what the save can see (a turn to the very same vector gives back the same quaternion to a
-    /// rounding). INFERRED (#169): every creature and placeable the save writes has its model (those of the area shown do).
+    /// rounding). INFERRED (#169): every creature and placeable the save writes has its model (those of the area shown do; the orientation enters only at 0x00752015, when `OnModelReady`'s callback says the model loaded).
     pub fn saved_rotation(&self) -> [f32; 4] {
         use crate::animation::quat::Quat;
         let v = self.orientation;
@@ -1010,8 +1013,10 @@ pub struct World {
     /// idle twitch drains it.
     pub twitch_resets: Vec<u32>,
     /// What scripts and effects asked of a creature's look-at since the host last looked (object, enabled): SetLookAtEnabled
-    /// (805, 0x0066BE50; enabled resumes, disabled puts it to neutral and off: inferred, #169) and a paralysis
-    /// (`SetAnimationPaused` 0x0069F590 disables it, 0x006C9E60); drained by the look-at.
+    /// (805: case 0x325 of `ScriptCommand::SetObjectProperty` 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50, which
+    /// stores the byte +0x76C that `UpdateLookAt` 0x0069EAF0 tests, after a `ResetToNeutral` when it turns an enabled one off);
+    /// drained by the look-at. A paralysis does not come here: `SetAnimationPaused` 0x0069F590 calls `LookAt::Disable`
+    /// 0x006C9E60, [`World::look_at_disabled`].
     pub look_at_asked: Vec<(u32, bool)>,
     /// The creatures whose look-at an idle twitch queued a twitch for this frame (`LookAt::Disable` 0x006C9E60, called at 0x006AB8D7
     /// by `UpdateIdleTwitch`): the host disables their look-at ([`crate::animation::look_at::Aim::disable`]).
@@ -1052,13 +1057,10 @@ impl Default for World {
     fn default() -> Self {
         let mut world = Self {
             objects: HashMap::new(),
-            // The script compiler's constants OBJECT_SELF and OBJECT_INVALID are 0 and 1 (NWN's; the VM's `Value`s), so an object
-            // is never given 1 (the exe's pool begins at 1; what Dragon Age's own constants are is not read: INFERRED).
-            ids: {
-                let mut ids = area_index::WorldIds::default();
-                ids.reserve(1);
-                ids
-            },
+            // The exe's first pool begins at 1 (`WorldDatabase::CreateIdPools` 0x004D59A0): the first object is given id 1. The
+            // script compiler's object constants 0 (OBJECT_SELF) and 1 (OBJECT_INVALID) are tokens in the bytecode only,
+            // which the machine maps (`Op::Const`); no engine call hands one out as an id.
+            ids: area_index::WorldIds::default(),
             module: OBJECT_INVALID,
             now: 0.0,
             timer_offset_ms: NEW_GAME_TIMER_MS,
@@ -1191,8 +1193,7 @@ impl World {
         self.random.below(below)
     }
 
-    /// Adds an object and returns its id. Ids start at 2: the compiler's `OBJECT_SELF` and
-    /// `OBJECT_INVALID` constants are 0 and 1 (NWN's).
+    /// Adds an object and returns its id. Ids start at 1, the exe's first pool's base (0x004D59A0).
     pub fn add(&mut self, kind: ObjectType, tag: &str, resref: &str, area: u32, position: [f32; 3]) -> u32 {
         self.add_as(None, kind, tag, resref, area, position)
     }

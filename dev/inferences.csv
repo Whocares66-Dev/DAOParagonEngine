@@ -58,8 +58,6 @@ unknown,crates/core/src/combat/aoe.rs,""" marks what is inferred (#169); the eig
 0x00759190,crates/core/src/effects/property_vfx.rs,"to need nothing here, where the host reads the effect list afresh.",seed
 0x007A13EC,crates/core/src/effects/tests.rs,A placeable queues none (only a creature is taken to have the list at +0xE8) inferred.,seed
 0x0073F0E0,crates/core/src/in_way.rs,"the query's object kinds and flag bits taken as the area's active creatures, the dead left out, and",seed
-0x00A62AE0,crates/core/src/in_way.rs,the roll and the wait are drawn,seed
-0x006AC1F0,crates/core/src/in_way.rs,what it does is not read (no reader,seed
 0x007FCF60,crates/core/src/interface/explore_targeting.rs,the string goes in string 0 of the event where it is not empty (the decompile hides the call's arguments); the,seed
 0x007183A0,crates/core/src/interface/functions.rs,"combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end inferred.",seed
 0x00666B40,crates/core/src/interface/functions.rs,"debt: the exe truncates the clock and adds the whole-second change, Paragon truncates the difference, which can be a second off.",seed
@@ -82,11 +80,14 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x00700A90,crates/core/src/interface/worldmap.rs,"(the exe's module's current area; its tag compared, inferred).",seed
 0x007006F0,crates/core/src/interface/worldmap.rs,the loader was not read). The host gives their definitions (`MapDef`; a reader of the,seed
 0x00A66570,crates/core/src/items.rs,"0x0075473A, it",runtime-state: whether the inventory movie reads the item data tree's width and height; eluvian gui.item_data_tree
-0x0069EB60,crates/core/src/movement.rs,"`+0x1AC` (CCObject's vfunction 80,",seed
-0x00B270E8,crates/core/src/movement.rs,and,seed
+0x00A66570,crates/core/src/items.rs,`CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1,seed
+0x00752CD0,crates/core/src/items.rs,a movie or a plugin).,seed
+0x00672410,crates/core/src/items/functions.rs,its iterator's reach over the plot and money locations is not,seed
+0x00665510,crates/core/src/items/functions.rs,not read),seed
 0x00673280,crates/core/src/multi_move.rs,0x007A9CF3) with `most` and `least` the floats 0 and 1.,"runtime-state: the content of vector 4 (read by GetVector at 0x007A9CF3, an element SetCapacity 0x0053F150 constructs); eluvian creature.destination after CommandMoveToMultiLocations with nStartAt -1"
-0x0069AA21,crates/core/src/party.rs,"its writers were not found), so it is not modelled. An object shown",seed
-0x00634378,crates/core/src/party.rs,the saved order of the list at +0x244 is taken for the joins').,seed
+0x00673280,crates/core/src/multi_move.rs,with `most` and `least` the floats 0 and 1.,seed
+0x0071B010,crates/core/src/party/names.rs,"that the background's value is the base one (the class's is, 0x0071B010; the",seed
+0x00637460,crates/core/src/party/selection.rs,what slot 0x24's object is (not read); [`Data::object_rooms`] answers the object's own room first and,seed
 0x00A5E8A0,crates/core/src/performing.rs,"from the rise), to [`BLEND_START_WEIGHT`]. Only an override",seed
 0x007AB368,crates/core/src/performing.rs,inferred (#169).,seed
 0x006AAF4E,crates/core/src/performing.rs,or its own attack command is in its Swing,seed
@@ -104,28 +105,13 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x005B8970,crates/core/src/sound_set.rs,"0x005B89AF, which projects the manager holds is not told us by the host, so a set's bags here are never let go, and every",runtime-state: which sound projects the manager holds; eluvian state.sound_manager_projects (SoundManager +0x94)
 0x00819420,crates/core/src/traps.rs,the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule,external: PhysXLoader.dll!NxCreatePhysicsSDK
 0x006BAFE0,crates/core/src/world.rs,`CCCreature::~CCCreature` 0x006BAFE0 touches no other creature's rings and,seed
-0x0066BE50,crates/core/src/world.rs,and a paralysis,seed
 0x00751FB0,crates/core/src/world.rs,every creature and placeable the save writes has its model (those of the area shown do).,seed
-0x0079F300,crates/core/src/world.rs,is never given 1 (the exe's pool begins at 1; what Dragon Age's own constants are is not read: INFERRED).,seed
-0x00699F60,crates/core/src/world.rs,"The alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94): 1.0 until one applies (inferred:",seed
-0x00684DD0,crates/core/src/world/area_index.rs,the exe's alternating walk is read only as far as its stop,seed
 0x006BD4D0,crates/core/src/world/creature.rs,"its writer is not read, the app takes it as hostility to the controlled",seed
-0x0062C730,crates/core/src/world/creature.rs,the record is an abi_base row (its column,seed
 0x0074DBA0,crates/core/src/world/doors.rs,`Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).,seed
 0x007500D0,crates/core/src/world/doors.rs,its caller,seed
 0x0074D350,crates/core/src/world/doors.rs,"that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.",seed
-0x006403F0,crates/core/src/world/doors.rs,to be the model's opacity: the game's own draw of Redcliffe's open gate,seed
-0x00665B20,crates/core/src/world/objects/functions.rs,"always five arguments, the compiler filling the default; the exe pops the string only",seed
-0x006AAC20,crates/core/src/world/objects/functions.rs,"Decapitate event 0x006AAC20; the host's ""decapitated"" state, which nothing sets yet: INFERRED, #169).",seed
 0x0074C760,crates/core/src/world/objects/placeables.rs,`CCPlaceable::RefreshActionLabels` 0x0074C760 fills the placeable's two action label texts,seed
-0x0074DC40,crates/core/src/world/objects/placeables.rs,"that function is unread) grown by half a cell outward, turned by the facing (`Quaternion::FromTo`",seed
-0x0074D840,crates/core/src/world/objects/placeables.rs,"to be that the model is loaded) is at level 0, or 1 if it is alive and in the area the controlled creature is in; any",seed
-0x006FC7B0,crates/core/src/world/objects/plot_actions.rs,"to be the pause) and a controlled creature, each action in the list with time left",seed
 0x00A630E0,crates/core/src/world/placement.rs,"here: NearestFree's direction (the way from where it was to where it is put, else its facing); the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the other",seed
-0x0073D780,crates/core/src/world/placement.rs,not read at its call).,seed
-0x0073D570,crates/core/src/world/placement.rs,"the argument's value is the radii's sum, as the circle test uses it).",seed
-0x006B1ED0,crates/core/src/world/placement.rs,"The script local the gate reads is local int 11, taken as CREATURE_SPAWN_DEAD (INFERRED, #169).",seed
-0x006EB9B0,crates/core/src/world/plots.rs,`LocString::operator==` is taken as the string ids being equal.,seed
 0x00687830,crates/core/src/world/pool.rs,with its empty slots' indices.,seed
 0x0081C4F0,crates/daolib-sys/src/collision.rs,0 with none).,seed
 unknown,crates/daolib-sys/src/collision.rs,"hit from outside only, so a ray starting inside a volume meets none of its faces (the cursor's ray; inferred,",seed

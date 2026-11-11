@@ -313,7 +313,7 @@ pub fn slope_factor(normal: [f32; 3], facing: [f32; 3]) -> f32 {
 
 /// Whether two physics actors may collide (`Physics::PhysicsActorPairFiltering::onActorPairs`, 0x00821A40, the game's
 /// `NxUserActorPairFiltering`): `group_a` and `group_b` are the actors' group ids (vtable +0x58). A pair collides when one is
-/// in the table {4, 1, 6} (0x00B270E8: 4 the creatures' controllers, COLLISION.md; 1 and 6 not identified, INFERRED) and
+/// in the table {4, 1, 6} (0x00B270E8: 4 the creatures' controllers, COLLISION.md; 1 and 6 the effects' physics particles' groups, COLLISION.md section 7, EFFECTS.md) and
 /// neither is in group 3; every other pair gets the filtered byte set. Controller against controller is not this test
 /// but the interaction count's ([`obstacles`], `Controller::move` of nxcharacter.dll), so Paragon's creature-versus-creature
 /// bump does not call it: in PhysX 5 (the engine Paragon's controller scene runs on, `PxControllerManager`) the rule would be
@@ -430,9 +430,11 @@ pub const OBSTACLE_REACH: f32 = 6.0;
 /// filter keeps; the game's keeps those whose interaction flag is not EXCLUDE, DAOLib dev/PATHFINDING.md, "The
 /// controller's descriptor and its move"): the creatures of its area, at their places this frame, with
 /// their capsules. A creature's flag is INCLUDE while its `+0x778` count is above 0 and its `+0x1AC` byte is set
-/// (0x0069EB60; the count starts at 1, 0x006BA3A4), else EXCLUDE. INFERRED: `+0x1AC` (CCObject's vfunction 80,
-/// 0x0069A950, which also adds the object to its area's physics) is taken as the object being active, and the count's
-/// drop to 0 (0x006A0DF0, from an animation event, 0x006C0BF0) as death's; the count's other changes (sub-actions 37 and
+/// (`ApplyControllerInteraction` 0x0069EB60; the count starts at 1, 0x006BA3A4), else EXCLUDE. The `+0x1AC` byte is the
+/// visible byte `CCObject::SetVisible` (vfunction 80, 0x0069A950) writes at 0x0069A985 ([`crate::party::Scene::shown`]),
+/// which `SetActive` 0x00698CD0 sets through it, not the active flag; and nothing reads health here: a dead creature is
+/// EXCLUDEd by the count's drop to 0 (`DisableControllerCollision` 0x006A0DF0, from the animation event 0x23 in
+/// `OnAnimationEvent` 0x006C0BF0, [`disable_controller_collision`]), which its death clip reaches. The count's other changes (sub-actions 37 and
 /// 51, the CCCreature vfunctions 29 and 30, SetObjectProperty and 0x0069EBB0's other callers; DAOLib dev/PATHFINDING.md,
 /// "The controller's descriptor and its move") are not modelled; nor are the two sub-actions that take the count down while
 /// they play (`AdjustControllerInteractionCount` 0x006A0E30, read from `PlayAnimation` 0x007A4390 at 0x007A462F/0x007A467E when
@@ -458,8 +460,7 @@ pub fn obstacles(
             let o = f.world.get(id)?;
             if o.kind != ObjectType::Creature
                 || o.area != area
-                || !o.active
-                || f.world.creature_dead(id)
+                || !o.scene.shown()
                 // An interaction's sub-action 53 sets the controller count to 0 (SetControllerInteractionCount 0x0069EBB0):
                 // EXCLUDE, so no sweep meets it (scripting/interact.rs).
                 || o.state.get(INTERACTION_COUNT).is_some_and(|c| *c <= 0)

@@ -882,4 +882,21 @@ fn is_pickable_lets_a_party_member_through_stealth_and_non_interactive() {
     assert!(paragon_core::is_pickable(&w, member));
     w.get_mut(member).unwrap().state.insert("interactive", 0);
     assert!(paragon_core::is_pickable(&w, member));
+/// `CCParty::Load` (0x00637D50) reads no saved active list: each creature it loads has `SetFollowerState` (0x0063B9A0) called,
+/// so `CCParty::Add` (0x00637560) places it by CharType, not by the order the save lists them.
+#[test]
+fn ccparty_load_0x00637d50_joins_by_adds_rank_not_the_saved_order() {
+    let (mut w, area) = world();
+    let late = creature(&mut w, area, 0, [0.0; 3]);
+    let early = creature(&mut w, area, 0, [0.0; 3]);
+    w.get_mut(late).unwrap().state.insert(paragon_core::world::CHAR_TYPE, 5);
+    w.get_mut(early)
+        .unwrap()
+        .state
+        .insert(paragon_core::world::CHAR_TYPE, 2);
+    restore_follower_state(&mut w, late, 1);
+    restore_follower_state(&mut w, early, 1);
+    let members = paragon_core::party_members(&w);
+    let at = |o| members.iter().position(|m| *m == o).unwrap();
+    assert!(at(early) < at(late));
 }

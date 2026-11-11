@@ -39,6 +39,8 @@ pub struct Randoms {
     /// `g_randomSymmetricSeed` (0x00C36C10, 0 at launch): the same generator, drawn by `RandomSymmetric` (0x0073D540: the jump's
     /// landing angle, `JumpToObject` 0x007A3C80) and by the walk grid's fan search (0x0073DF70).
     symmetric: u32,
+    /// `RandomWaitMs::s_seed` (0x00C4C364, 0 at launch; nothing else writes it): the same generator, drawn by the in-the-way wait.
+    wait: u32,
 }
 
 impl Default for Randoms {
@@ -50,6 +52,7 @@ impl Default for Randoms {
             shared: 0,
             look_at: 0,
             symmetric: 0,
+            wait: 0,
         }
     }
 }
@@ -114,6 +117,16 @@ impl Randoms {
         }
         self.symmetric = self.symmetric.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
         (((self.symmetric >> 16) & 0x7FFF) % (n as u32 * 2)) as i32 - n
+    }
+
+    /// `MovementPath::RandomWaitMs` (0x00A62AE0): the next 15 bits of its own stream modulo the span of the wait's bounds, plus the
+    /// lower. The bounds (`s_randomWaitMinMs` 0x00C1CEC4 = 200, `s_randomWaitMaxMs` 0x00C1CEC8 = 400, initialised data nothing
+    /// writes) give 200 to 399 ms.
+    pub fn random_wait_ms(&mut self) -> i32 {
+        const MIN_MS: u32 = 200;
+        const MAX_MS: u32 = 400;
+        self.wait = self.wait.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
+        (((self.wait >> 16) & 0x7FFF) % (MAX_MS - MIN_MS) + MIN_MS) as i32
     }
 
     /// `Random`'s next 32-bit value (`RandomGenerator::Next`, 0x004E7050): the four components' XOR.

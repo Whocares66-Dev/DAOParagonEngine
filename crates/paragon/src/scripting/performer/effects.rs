@@ -314,8 +314,9 @@ pub(in crate::scripting) fn effect_poses(
                 walker.turning = None;
                 if kind == EFFECT_PARALYZE {
                     player.pause_all();
-                    // SetAnimationPaused also disables the look-at (0x0069F590, 0x006C9E60).
-                    world.0.look_at_asked.push((object.0, false));
+                    // SetAnimationPaused also disables the look-at (`LookAt::Disable` 0x006C9E60 from 0x0069F590): its mode goes
+                    // to returning, and the creature's look-at byte (+0x76C, SetLookAtEnabled's) is left as it was.
+                    world.0.look_at_disabled.push(object.0);
                     performer.pose = Some(Pose {
                         kind,
                         row: 0,

@@ -428,3 +428,22 @@ mod pooled_creature {
         );
     }
 }
+
+/// `MovementPath::RandomWaitMs` (0x00A62AE0): its own LCG from 0 (0x00C4C364) over the bounds 200 and 400, so the first wait is
+/// `(((0 * 0x343FD + 0x269EC3) >> 16) & 0x7FFF) % 200 + 200`, and it never touches the shared stream `RandomBelow` draws.
+#[test]
+fn random_wait_ms_0x00a62ae0_has_its_own_stream_and_bounds() {
+    let mut r = paragon_core::random::Randoms::default();
+    assert_eq!(r.random_wait_ms(), 0x26 % 200 + 200);
+    let shared = paragon_core::random::Randoms::default().random_below(100);
+    assert_eq!(r.random_below(100), shared);
+    assert!((0..1000).all(|_| (200..400).contains(&r.random_wait_ms())));
+}
+
+/// `WorldDatabase::CreateIdPools` (0x004D59A0): the first pool runs from 1, so a new world's first object is given id 1, not 2;
+/// the bytecode's object constants 0 and 1 are tokens the machine maps, not ids.
+#[test]
+fn world_database_0x004d59a0_gives_the_first_object_id_1() {
+    let w = World::default();
+    assert_eq!(w.module(), 1);
+}
