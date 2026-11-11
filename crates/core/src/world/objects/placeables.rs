@@ -332,7 +332,7 @@ pub fn placeable_set_facing_angle(world: &mut crate::world::World, o: u32, angle
 }
 
 /// `placeable_types`, m2da table 93.
-const PLACEABLE_TYPES: i32 = 93;
+const PLACEABLE_TYPES: i32 = 93; // 0x00750370 finds the table
 
 /// A placeable's turn rate in degrees a second (+0x63C): the constructor's 0 (`InitFields` 0x0074EA90 at 0x0074EC7C), replaced when
 /// `ReadFields` (0x00750370, at 0x007508BF) finds the cell: `placeable_types` (table 93) `TurnRate` (hash 0x5F75A070, a float) at the
