@@ -297,6 +297,10 @@ pub fn arity_of(command: u16) -> Option<u8> {
 const BEGIN_TRAINING_STEP: u16 = 843;
 /// script command 848, HighlightGuiElement (0x00663D30).
 const HIGHLIGHT_GUI_ELEMENT: u16 = 848;
+/// script command 401, GetItemInEquipSlot (0x00669C70).
+const GET_ITEM_IN_EQUIP_SLOT: u16 = 401;
+/// script command 320, CharGen_ClearAbilityList (0x0066A0D0).
+const CHARGEN_CLEAR_ABILITY_LIST: u16 = 320;
 
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
@@ -343,11 +347,11 @@ impl Host for Functions<'_> {
             // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
             // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
             HIGHLIGHT_GUI_ELEMENT if args <= 1 => Some(Value::Int(0)),
-            // GETITEMINEQUIPSLOT 0x00669C70 (command 401): the set is popped for more than 2 arguments alone (`00669CBB`), else -1.
-            401 if args <= 2 => Some(Value::Int(-1)),
-            // CHARGEN_CLEARABILITYLIST 0x0066A0D0 (command 320): the kind is popped for more than 1 argument alone (`0066A106
+            // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`00669CB2 CMP argc,0x3 / JL`), else -1.
+            GET_ITEM_IN_EQUIP_SLOT if args < 3 => Some(Value::Int(-1)),
+            // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`0066A106
             // CMP argc,1 / JLE`), else 0.
-            320 if args <= 1 => Some(Value::Int(0)),
+            CHARGEN_CLEAR_ABILITY_LIST if args <= 1 => Some(Value::Int(0)),
             _ => None,
         };
         let args = if let Some(default) = default {

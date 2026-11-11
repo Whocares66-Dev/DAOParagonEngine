@@ -1017,8 +1017,8 @@ impl Functions<'_> {
             // GetRoamLocation 0x006668D0: handler (DAOLib dev/script_commands)
             826 => {
                 let o = m.pop_object()?;
-                // 0x0066696F: a creature found gives its roam position (+0xCD0, zero until set; INFERRED: the field's
-                // initial value is unread), its own area (+0x254) and the zero orientation; none found keeps the
+                // 0x0066696F: a creature found gives its roam position (+0xCD0, zero until set: the creature's
+                // memory is zeroed when it is made), its own area (+0x254) and the zero orientation; none found keeps the
                 // constructor's default (0x007ABD00, area -1), pushed as it is (0x00666916).
                 let l = self.world.get(o).map_or_else(Location::empty, |c| Location {
                     area: c.area,
