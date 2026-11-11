@@ -385,7 +385,7 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
 /// the EXIT and ENTER are queued by then. Nothing for an object that is no creature.
 pub(crate) fn position_set(world: &mut World, object: u32) {
     if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
-        refresh_regions(world, object); // CALL 0x006B2F70 at 0x006B610A, the end of OnPositionChanged
+        refresh_trigger_membership(world, object); // CALL 0x006B2F70 at 0x006B610A, the end of OnPositionChanged
     }
 }
 

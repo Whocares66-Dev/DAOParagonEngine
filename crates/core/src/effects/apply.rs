@@ -265,7 +265,7 @@ impl Functions<'_> {
                 .get(target)
                 .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
             {
-                crate::combat::aoe::refresh_regions(self.world, target);
+                crate::combat::aoe::refresh_trigger_membership(self.world, target);
             }
         }
         // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and

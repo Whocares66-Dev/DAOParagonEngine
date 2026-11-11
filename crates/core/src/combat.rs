@@ -550,7 +550,7 @@ impl Functions<'_> {
             // Unless a SimulateDeath effect is held, slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620), which ends in
             // `RefreshTriggerMembership` (0x006B367D): the dead creature is in no region, its EXIT queued in the call.
             if creature && !self.holds_simulate_death(o) {
-                crate::combat::aoe::refresh_regions(self.world, o);
+                crate::combat::aoe::refresh_trigger_membership(self.world, o);
             }
         } else {
             self.revive(o, creature, flag);
@@ -588,7 +588,7 @@ impl Functions<'_> {
         if let Some(x) = self.world.get_mut(o) {
             x.creature.decay.dead_ms = 0.0;
         }
-        crate::combat::aoe::refresh_regions(self.world, o);
+        crate::combat::aoe::refresh_trigger_membership(self.world, o);
         let innate: Vec<i32> = self.world.get(o).map_or(Vec::new(), |x| {
             x.effects
                 .iter()
