@@ -334,24 +334,28 @@ fn apply(
             commands.entity(entity).remove::<RootMotion>();
         }
         let (place, facing) = motion.at(t);
+        let plain = object.is_some_and(|o| {
+            paragon_core::movement::plain_placed(
+                &mut script.bypass_change_detection().0,
+                data.as_ref().map(|d| d as &dyn paragon_core::Data),
+                o.0,
+            )
+        });
         let place = match (motion.by_controller, ground.as_deref(), object, walker) {
-            // A dead creature has no capsule to step: 0x006B1ED0 builds none for one dead (health 0, DecayBehaviour not 2),
-            // and the death turns the controller off at its animation event (CCCreature::DisableControllerCollision
-            // 0x006A0DF0, +0x420 set), after which ApplyRootMotion (0x006A3150) places it by a plain `CCObject::SetPosition` at
-            // the ground z, no collision (DAOLib dev/ANIMATION.md, "+0x420, the controller turned off"; COMBAT.md,
-            // "CREATURE_SPAWN_DEAD and PHYSICS_DISABLED"). So the corpse is not pushed up a table or out of a wall: Niall's
-            // body (cir230ar_tower_level_4, placed dead at (-1.6, -3.4)) lay at z 0.8 to 1.3 and a metre off on the table,
-            // where the game keeps it at its placement. A corpse killed in a fight is a plain placement from its die clip's event
-            // 0x23 (`controller_off`, scripting/death.rs: `disable_controller_collision` sets +0x420, 0x006A0E02). One placed
-            // dead builds no capsule (`CreatePhysicsController` returns early for a dead creature) and `plain_placed` takes it as plainly placed.
-            (true, g, Some(object), walker)
-                if script.0.creature_dead(object.0) && plain_placed(&script.0, object.0) =>
-            {
+            // A dead creature without a capsule is placed plainly (`paragon_core::movement::plain_placed`): `CreatePhysicsController`
+            // (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and `UpdateController` (0x006B6880) then
+            // moves it by `CCObject::SetPosition`; the death's animation event turns the controller of the others off
+            // (`CCCreature::DisableControllerCollision` 0x006A0DF0, +0x420 set; `controller_off`, scripting/death.rs), after
+            // which `ApplyRootMotion` (0x006A3150) places it plainly at the ground z too (DAOLib dev/ANIMATION.md, "+0x420, the
+            // controller turned off"). So the corpse is not pushed up a table or out of a wall: Niall's body
+            // (cir230ar_tower_level_4, placed dead at (-1.6, -3.4)) lay at z 0.8 to 1.3 and a metre off on the table, where the
+            // game keeps it at its placement.
+            (true, g, Some(object), walker) if plain => {
                 if let Some(mut walker) = walker {
                     walker.facing = facing;
                 }
                 let here = transform.translation;
-                // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (0x006B1ED0 returns early for a dead creature):
+                // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (`has_controller`: local int 11, 0x006B1F5F):
                 // MoveTo (0x006BBB70) goes to UpdateController (0x006B6880), whose no-capsule branch places nothing unless
                 // +0x7B0 is set (INFERRED: that it is not, for a corpse), so its die clip's translation does not move it. The
                 // game keeps Niall's body where the area places it, z 0 and all.
@@ -393,19 +397,6 @@ fn apply(
         transform.translation = place;
         transform.rotation = Quat::from_rotation_z(facing);
     }
-}
-
-/// Whether a dead creature is placed plainly by its root motion: its manual placement flag is set (`CCCreature` +0x420,
-/// `paragon_core::movement::disable_controller_collision`), or it was placed dead (`CREATURE_SPAWN_DEAD` 1: no capsule built).
-fn plain_placed(world: &paragon_core::World, object: u32) -> bool {
-    world.get(object).is_some_and(|o| {
-        o.state
-            .get(paragon_core::movement::MANUAL_PLACEMENT)
-            .copied()
-            .unwrap_or(0)
-            != 0
-            || o.locals.ints.get(paragon_core::SPAWN_DEAD).copied().unwrap_or(0) == 1
-    })
 }
 
 #[cfg(test)]

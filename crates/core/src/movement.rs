@@ -394,6 +394,33 @@ pub fn disable_controller_collision(world: &mut crate::world::World, creature: u
     }
 }
 
+/// Whether a dead creature's root motion places it plainly, by `CCObject::SetPosition` ([`plain_placement`]), instead of stepping
+/// a capsule: its manual placement flag is set ([`MANUAL_PLACEMENT`], +0x420, by [`disable_controller_collision`]), or it has no
+/// capsule. `CreatePhysicsController` (0x006B1ED0) builds one unless the creature is not active (slot 0x6C, 0x006B1F11), is
+/// dead with a `DecayBehaviour` other than 2 (`IsDead` slot 0x1D0 at 0x006B1F29, `CMP EAX, 2` at 0x006B1F36 keeping the
+/// refusal), holds `SimulateDeath` (0x006B1F49), has script local int 11 set (0x006B1F5F, 0x006B1F6E), has no area (0x006B1F94) or
+/// has its byte +0xC90 set (0x006B1FBE; unmodelled: nothing in Paragon sets it). `World::has_controller` is that test, and a
+/// creature without a capsule is moved by `UpdateController` (0x006B6880) through `CCObject::SetPosition`. A creature that is
+/// not dead is never placed plainly here.
+pub fn plain_placed(
+    world: &mut crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    creature: u32,
+) -> bool {
+    if !world.creature_dead(creature) {
+        return false;
+    }
+    if world
+        .get(creature)
+        .is_some_and(|o| o.state.get(MANUAL_PLACEMENT).is_some_and(|v| *v != 0))
+    {
+        return true;
+    }
+    let mut f = crate::vm::functions::Functions::new(world);
+    f.data = data;
+    !f.has_controller(creature)
+}
+
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
 /// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest capsules
 /// (a bronto's 0.9 m) and the skin, with room to spare.

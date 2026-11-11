@@ -30,3 +30,48 @@ fn disable_controller_collision_excludes_the_controller_and_sets_manual_placemen
     disable_controller_collision(&mut w, door);
     assert!(!w.get(door).unwrap().state.contains_key(MANUAL_PLACEMENT));
 }
+
+/// apr_base rows for the decay behaviour of an appearance: 2 for appearance 2, else 0.
+struct Decay;
+
+impl paragon_core::Data for Decay {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
+        Some(if appearance == 2 { 2 } else { 0 })
+    }
+}
+
+/// A dead creature is placed plainly where `CreatePhysicsController` builds no capsule (0x006B1ED0: dead with a decay behaviour
+/// other than 2, `CMP EAX, 2` at 0x006B1F36) or once its event set the manual placement flag (0x006A0E02); one of decay behaviour 2
+/// keeps its capsule until then, and one alive is never placed plainly.
+#[test]
+fn plain_placed_follows_the_capsule_condition_0x006b1f36() {
+    let (mut w, area) = world();
+    let corpse = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+    let kept = creature(&mut w, area, 0, [4.0, 0.0, 0.0]);
+    let alive = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+    for c in [corpse, kept, alive] {
+        common::set_health(&mut w, c, if c == alive { 10.0 } else { 0.0 });
+    }
+    w.get_mut(kept).unwrap().appearance = 2;
+    let d = Decay;
+    assert!(paragon_core::movement::plain_placed(&mut w, Some(&d), corpse));
+    assert!(
+        !paragon_core::movement::plain_placed(&mut w, Some(&d), kept),
+        "decay 2: the capsule stays"
+    );
+    assert!(!paragon_core::movement::plain_placed(&mut w, Some(&d), alive));
+    disable_controller_collision(&mut w, kept);
+    assert!(
+        paragon_core::movement::plain_placed(&mut w, Some(&d), kept),
+        "+0x420 set"
+    );
+}
