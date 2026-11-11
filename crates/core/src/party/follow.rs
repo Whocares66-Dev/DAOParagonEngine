@@ -258,11 +258,10 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<[f32;
     Some([at[0] + x * away, at[1] + y * away, at[2]])
 }
 
-/// `CCCreature::PlaceInPartyFormation` (0x006AA440) as its two script callers ask it (`SetPosition` 0x006555F9 for a safe
-/// position, `JumpToLocation` 0x007A426A): a party member that is not the controlled creature, asked for a spot whose
-/// squared distance in x and y from the controlled creature is under 0.01 (0x00655591, 0x007A423A), takes its slot of the
-/// arrival formation about the controlled creature instead; any other creature or spot, the spot given. The exe then asks
-/// GetSafeLocation about the answer, as the callers here do.
+/// `CCCreature::PlaceInPartyFormation` (0x006AA440) as its two script callers ask it: a party member that is not the
+/// controlled creature, asked for a spot whose squared distance in x and y from the controlled creature is under 0.01,
+/// takes its slot of the arrival formation about the controlled creature instead; any other creature or spot, the spot
+/// given. The exe then asks GetSafeLocation about the answer, as the callers here do.
 pub fn place_in_party_formation(world: &World, creature: u32, at: [f32; 3]) -> [f32; 3] {
     let leader = controlled(world);
     let Some(l) = world.get(leader) else { return at };
