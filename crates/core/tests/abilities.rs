@@ -1108,15 +1108,16 @@ fn effect_matcher_vfx_is_0x00742d10_compares_the_engine_int_2_not_the_script_int
 fn set_ability_gui_attribute_writes_only_for_an_instance_of_a_creature_with_party_data() {
     let (mut w, area) = world();
     let c = common::creature(&mut w, area, 0, [0.0; 3]);
-    let creature = &mut w.get_mut(c).unwrap().creature;
-    creature.abilities.add_ability(7);
-    creature.modal.push(7);
-    assert!(!creature.set_ability_gui_attribute(false, 7, 0), "no CreatureAbilities");
-    assert!(
-        !creature.set_ability_gui_attribute(true, 8, 0),
-        "no instance of the ability"
+    let o = w.get_mut(c).unwrap();
+    o.abilities.add_ability(7);
+    o.creature.modal.push(7);
+    assert!(!o.set_ability_gui_attribute(false, 7, 0), "no CreatureAbilities");
+    assert!(!o.set_ability_gui_attribute(true, 8, 0), "no instance of the ability");
+    assert_eq!(
+        o.creature.ability_status(7),
+        1,
+        "nothing written: the mode's own Status"
     );
-    assert_eq!(creature.ability_status(7), 1, "nothing written: the mode's own Status");
-    assert!(creature.set_ability_gui_attribute(true, 7, 0));
-    assert_eq!(creature.ability_status(7), 0);
+    assert!(o.set_ability_gui_attribute(true, 7, 0));
+    assert_eq!(o.creature.ability_status(7), 0);
 }

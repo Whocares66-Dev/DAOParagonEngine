@@ -90,7 +90,7 @@ impl crate::combat::CreatureData {
     }
 }
 
-impl crate::combat::CreatureData {
+impl crate::world::Object {
     /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities` (`partyData`, made by
     /// `EnsurePartyData` 0x0071CCD0 when the creature enters the party's pool and deleted by `UnregisterAttributes` 0x00719B70:
     /// `has_party_data`) and `FindInstance` (0x00629F90) finds an instance of the ability (one the creature has), the instance's Status
@@ -100,9 +100,10 @@ impl crate::combat::CreatureData {
         if !has_party_data || !self.abilities.contains(&ability) {
             return false;
         }
-        match self.ability_gui.iter_mut().find(|g| g.ability == ability) {
+        let gui = &mut self.creature.ability_gui;
+        match gui.iter_mut().find(|g| g.ability == ability) {
             Some(g) => g.value = value,
-            None => self.ability_gui.push(AbilityGuiAttribute { ability, value }),
+            None => gui.push(AbilityGuiAttribute { ability, value }),
         }
         true
     }
