@@ -8001,7 +8001,6 @@ gog,decision,note
 0x006ad9a0,replaced,"CCCreature::GetMoveToLocationTarget: the player's MoveToLocation destination for the marker (command stack search, flag 6 the player's); presentation (proposal)"
 0x006ada50,not-needed,CCCreature::ApplySavedPortraitSettings: copies the saved hero's portrait settings (GFF4 0x3FCC to 0x3FD2) into the portrait; GUI host (proposal: the save reader)
 0x006ae450,not-needed,MinimizedAbilityHeaderList::IndexOf: std::find over a vector of attribute cells: Vec::iter().position.
-0x006ae550,not-needed,CCCreature::RefreshCommandDisplayStrings: the display name and icon of the current and next command for the GUI; interface host
 0x006ae780,replaced,CCCreature::UpdatePartyAreaSlot: the controlled member's destination marker (reserve or release the effect slot); presentation (proposal: paragon-agent)
 0x006aec30,not-needed,"SwapRemoveList::Remove: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006aed50,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCreatureAttribute*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -10096,11 +10095,9 @@ gog,decision,note
 0x00743420,not-needed,TakeItem has no script constructor and no engine call queues it; only a saved queue could hold one.
 0x00743990,replaced,CCItem::GetIconName: the host reads the item's template
 0x007439c0,replaced,"Command::Write: writes a command (id, type, static flag, data arrays) into a save; DAOLib's writer lays the queue down and Paragon's own saves are JSON."
-0x00743b20,not-needed,"Command::GetIconName: the commands table's icon of a command, whose only caller is CCCreature::RefreshCommandDisplayStrings (0x006AE550, not-needed: the current and next command's names for the GUI's data tree, which no movie of the install reads)."
 0x00743d80,replaced,CurrentActionQueue::WriteBlank: writes an empty current action queue into a save; DAOLib's writer.
 0x007449c2,left,"Commands::PlayAnimationStart: left: string 0 of a PlayAnimation command is never set (see 0x00744a36), so the named-animation sub-action 5 is never built."
 0x00744a36,left,"Commands::PlayAnimationStart: left: the type-5 sub-action is built only for a non-empty string 0, and no creator of a type-14 command sets one (COMMANDPLAYANIMATION 0x0066FC20 sets ints 0, 2, 7 and flag 4; the two other creators, 0x006618B0 and 0x006D67A0, set int 0 alone), so no script, event or save can reach it."
-0x00744a80,not-needed,"Command::GetDisplayName: the commands table's name of a command, whose only caller is CCCreature::RefreshCommandDisplayStrings (0x006AE550, not-needed)."
 0x00745110,replaced,ActionQueue::Write: writes the current command and sub-actions into a save; DAOLib's writer.
 0x00745230,not-needed,"Core::ListRemoveValue<unsigned int>: std::list::remove, Vec::retain."
 0x00745a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
