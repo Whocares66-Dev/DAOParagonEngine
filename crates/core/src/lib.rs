@@ -249,7 +249,7 @@ pub use party::{
 };
 pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,
-    take_items_alert, take_level_up_notices,
+    take_items_alert, take_level_up_notices, take_post_campaign_save,
 };
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use tables::{TABLE_GLOBAL, global_float};

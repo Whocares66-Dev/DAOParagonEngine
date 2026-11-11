@@ -1469,6 +1469,39 @@ pub fn quicksave_name(character: &str) -> String {
     format!("quicksave_{character}_1")
 }
 
+/// The name of a character's post-campaign save among Paragon's own saves: `postcampaign_<character>_1`, the engine's one slot
+/// `Characters\<char>\Saves\PostCampaign_1` (kind 3 of `SaveLoadProxy::HandleMessage_SaveGameMessage` 0x006D1C60 saves at slot 1).
+pub fn post_campaign_name(character: &str) -> String {
+    format!("postcampaign_{character}_1")
+}
+
+/// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does: the save at slot 1, no name
+/// ([`autosave`] is the kind 1's). The save itself is the loading mode's, under the Saving scene (saving.rs).
+pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
+    let asked = world
+        .get_resource_mut::<crate::scripting::ScriptWorld>()
+        .is_some_and(|mut w| paragon_core::take_post_campaign_save(&mut w.0));
+    if !asked {
+        return;
+    }
+    let character = {
+        let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+        w.get(w.hero())
+            .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+            .unwrap_or_default()
+    };
+    if world.get_resource::<crate::save::saving::Saving>().is_some() {
+        crate::save::saving::ask(
+            world,
+            crate::save::saving::SaveAsk {
+                kind: 3,
+                file: post_campaign_name(&character),
+                name: String::new(),
+            },
+        );
+    }
+}
+
 /// The slot a character's next autosave takes, as the proxy computes it (0x006D1C60 → 0x006D15D0 → 0x006D1160 →
 /// 0x006D0A50, into +0x7C): the first free slot of 1 to 4, else the oldest autosave's (the list at +0x134 sorted newest
 /// first by the `.das` time; here the file's). `file` names a save's file ([`save_file`]).

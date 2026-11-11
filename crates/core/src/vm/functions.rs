@@ -242,6 +242,13 @@ fn arity(command: u16) -> Option<u8> {
     })
 }
 
+/// PlaySoundSet, registered at 0x00677BE2 (PUSH 0x006624C0, PUSH 0x1DF).
+const COMMAND_PLAYSOUNDSET: u16 = 479;
+/// EffectAreaOfEffect, registered at 0x00678C75 (PUSH 0x00662610, PUSH 0x27A).
+const COMMAND_EFFECTAREAOFEFFECT: u16 = 634;
+/// SetDeathHint, registered at 0x00676FF5 (PUSH 0x00660DC0, PUSH 0x141).
+const COMMAND_SETDEATHHINT: u16 = 321;
+
 /// A script named as the scripts name one (HandleEvent's resource, SetEventScript's, a plot's
 /// script), without its extension: ".ncs", or ".nss", as sp_module_item_acq's
 /// RESOURCE_SCRIPT_PRE_ITEM_ACQUIRED (R"preev_item_acquired.nss") names the prelude's handler for
@@ -291,6 +298,16 @@ impl Host for Functions<'_> {
             // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
             // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
             0x2F8 if args < 2 => Some(Value::Int(0)),
+            // PLAYSOUNDSET 0x006624C0 (registered as COMMAND_PLAYSOUNDSET 479: `00677be2 PUSH 0x6624c0 / PUSH 0x1df /
+            // CALL 0x0064dd40` in InitializeCommands 0x00675210): the probability float is popped for more than 2 arguments
+            // alone, else it stays 0.0 (`00662557 CMP dword ptr [ESP+0x4C],0x2 / JLE`).
+            COMMAND_PLAYSOUNDSET if args <= 2 => Some(Value::Float(0.0)),
+            // EFFECTAREAOFEFFECT 0x00662610 (COMMAND_EFFECTAREAOFEFFECT 634: `00678c75 PUSH 0x662610 / PUSH 0x27a`): the
+            // visual effect int is popped for more than 2 arguments alone (`006626cc CMP argc,2 / JLE`), else 0.
+            COMMAND_EFFECTAREAOFEFFECT if args <= 2 => Some(Value::Int(0)),
+            // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
+            // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
+            COMMAND_SETDEATHHINT if args < 2 => Some(Value::Int(205)),
             // GetM2DAString 9, GetM2DAResource 13, GetM2DAFloat 138, GetM2DAInt 667: `CMP argc,3 / JLE` skips the file's pop.
             9 | 13 | 138 | 667 if args <= 3 => Some(Value::String(Arc::from(""))),
             // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).

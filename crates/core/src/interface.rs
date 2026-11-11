@@ -21,6 +21,7 @@ pub(crate) mod quickbar;
 pub(crate) mod sound;
 pub mod target_cycle;
 pub mod views;
+use views::Invoke;
 pub(crate) mod worldmap;
 
 #[cfg(test)]
@@ -276,6 +277,9 @@ pub struct Interface {
     pub sounds: Vec<SoundRequest>,
     /// The floaty layer's requests, in order, until the host takes them ([`FloatyRequest`]).
     pub floaties: Vec<FloatyRequest>,
+    /// The `InvokeCallbackMessage`s the scripts sent into a movie (`DisplayPortraitMessage`: "Portraits",
+    /// `SharedLibrary.Portrait.DisplayPortraitMessage`), in order, until the host hands them to the movie's player.
+    pub movie_calls: Vec<Invoke>,
     /// The store OpenStore last opened, for the host's store GUI (the full-screen GUI `Store`).
     pub store: Option<u32>,
     /// The crafting skill ShowCraftingGUI asked the crafting screen for (the scene's `Skill`, +0xC0), until the host
@@ -304,9 +308,10 @@ pub struct Interface {
     /// +0x350 and +0x36C, `char_stage` and `partypicker` at first.
     pub party_picker_area: String,
     pub party_picker_table: String,
-    /// SetLoadHint's row and table (default 206, `loadhints`): the loading screen's hint, which the host resolves through
-    /// the table's `StrRef` (0x00660EE0; DAOLib dev/script_commands/spells_combat.md). Kept until the next load shows it.
-    pub load_hint: Option<(i32, i32)>,
+    /// SetLoadHint's hint (default table 206, `loadhints`) as the exe keeps it: the row's `StrRef`, found at the call
+    /// (0x00660F8A, 0x00660FA6); a table, row or cell not found leaves the earlier hint as it was (the function returns
+    /// before `ForScript_SetLoadHint`). The loading screen shows its text with the next load.
+    pub load_hint: Option<u32>,
     /// SetZoomLevel's value for the explore camera's pending zoom (0x00666790, the controller's +0x50), until the host's
     /// camera takes it.
     pub camera_zoom: Option<f32>,
@@ -334,9 +339,10 @@ pub struct Interface {
     pub popups: Vec<Popup>,
     /// ShowPartyPickerGUI asked for the party picker (GameModePartyPicker), until the host opens it.
     pub party_picker_asked: bool,
-    /// SetDeathHint's row and table (205 `deathhints` unless given; player_core gives 272, `deathhintsrandom`): the death
-    /// screen's `GUIDeath.DeathHint`, the row's StrRef (0x00660DC0, DAOLib dev/script_commands/spells_combat.md).
-    pub death_hint: Option<(i32, i32)>,
+    /// SetDeathHint's hint (205 `deathhints` unless given; player_core gives 272, `deathhintsrandom`): the row's StrRef,
+    /// found at the call and stored in `GUIDeath.DeathHint` only when it is found (0x00660E6A, 0x00660E86: else the
+    /// earlier hint stays; DAOLib dev/script_commands/spells_combat.md). The death screen shows its text.
+    pub death_hint: Option<u32>,
     /// The party's CapturedOnDeath, which ShowDeathScreen sets: the death screen shows its "captured" page.
     pub captured_on_death: bool,
     /// The approval notices AdjustFollowerApproval(bNotify) queued for a pool member (party+0x330's type 8, the floating
@@ -374,6 +380,11 @@ pub struct Interface {
     /// DoAutoSave (513) asked for an autosave: the engine's `SaveGameMessage` (slot -1, kind 1) sent to the save proxy, which the
     /// host answers once (the options' `AutoSave` setting is the host's: the handler tests it before sending).
     pub autosave_asked: bool,
+    /// SaveGamePostCampaign (832, 0x00660BE0) sent the save proxy a `SaveGameMessage` of slot -1 and kind 3 (the
+    /// post-campaign save); the host answers it once (`take_post_campaign_save`). The proxy's handler (0x006D1C60) takes kind 3
+    /// whatever the controller says (`save_allowed`), and goes on only where the post-campaign list's attribute (+0x9c,
+    /// `RefreshSaves` 0x006D1160) is 1 and a game runs.
+    pub post_campaign_save_asked: bool,
     /// The kind of the loading request the loading mode (GM_LOADING, 9) runs, which is also its state: 2 a saved game's
     /// load, 3 saving, 7 an area transition or character creation's end, 8 a new game (`GameModeLoadingData`, DAOLib
     /// dev/LOAD_EVENTS.md "A request's kind"); 0 for none. DoAutoSave's gate reads it ([`may_autosave`]).
@@ -460,6 +471,7 @@ impl Default for Interface {
             paused: false,
             sounds: Vec::new(),
             floaties: Vec::new(),
+            movie_calls: Vec::new(),
             store: None,
             crafting: None,
             open_container: None,
@@ -493,6 +505,7 @@ impl Default for Interface {
             mode_requests: Default::default(),
             gui_was_paused: false,
             autosave_asked: false,
+            post_campaign_save_asked: false,
             loading_kind: 0,
             loading_lod: false,
             end_credits_music: false,

@@ -394,16 +394,25 @@ pub fn leader(world: &World) -> u32 {
     if world.get(l).is_some() { l } else { world.hero() }
 }
 
-/// The active party in its order (+0x234): the hero first then its followers by id (`members`),
-/// the leader moved to the head (SetPartyLeader's reorder) where it is a member.
+/// The active party in its order (+0x234): the order its members joined in, as `SetPartyLeader` last moved the leader to
+/// its head (`ForScript_SetPartyLeader`, 0x00636180: the stored list is reordered once, at the call; it is not derived
+/// from the leader afterwards).
 pub fn members_in_order(world: &World) -> Vec<u32> {
-    let mut m = members(world);
-    let l = leader(world);
-    if let Some(i) = m.iter().position(|&o| o == l) {
-        let l = m.remove(i);
-        m.insert(0, l);
+    members(world)
+}
+
+/// The leader moved to the head of the active party's stored list, where it is in it and not already first
+/// (`ForScript_SetPartyLeader` 0x00636180: `VectorContains`, then `VectorRemoveValue` and `InsertAt(0)` at 0x00636216).
+/// `RebuildSelectedCreatures` (0x00635B40, `FillSelectedCreatures` over the selection) and `RebuildBar` (0x00635B60, the
+/// bar from the party) refill what Paragon reads from the selection and `members_in_order` as it asks, so nothing is
+/// kept to refill.
+fn move_to_front(world: &mut World, leader: u32) {
+    let mut order = members(world);
+    if order.first() != Some(&leader) && order.contains(&leader) {
+        order.retain(|&o| o != leader);
+        order.insert(0, leader);
+        world.party_state.joined = order;
     }
-    m
 }
 
 /// The state key of `SetAILevel`'s lock (creature +0x2B4, DAOLib dev/PARTY.md:525 and
@@ -1273,6 +1282,11 @@ pub fn take_autosave(world: &mut World) -> bool {
     std::mem::take(&mut world.interface.autosave_asked)
 }
 
+/// SaveGamePostCampaign's request (kind 3, 0x00660BE0), taken: whether the script asked since the host last looked.
+pub fn take_post_campaign_save(world: &mut World) -> bool {
+    std::mem::take(&mut world.interface.post_campaign_save_asked)
+}
+
 /// The approval notices waiting for the interface (the floating "approval changed" text), taken: follower and amount.
 pub fn take_approval_notices(world: &mut World) -> Vec<(u32, i32)> {
     std::mem::take(&mut world.interface.approval_notices)
@@ -1615,11 +1629,13 @@ impl Functions<'_> {
             625 => {
                 // SetPartyLeader (0x00636180, Party.md): the leader is any creature found, in the
                 // active party or not; who the player controls does not change. Its move to the
-                // front of the active party is `members_in_order`'s (#34). The talk table's gender is set from it
-                // (0x006361D5: female when the creature's gender is 2), which the host's tables follow.
+                // front of the active party's stored list is done here, once (`move_to_front`, 0x00636216). The talk
+                // table's gender is set from it (0x006361D5, called at 0x0066135A: female when the creature's gender is
+                // 2), which the host's tables follow.
                 let o = m.pop_object()?;
                 if is_creature(self.world, o) {
                     self.world.party_state.leader = o;
+                    move_to_front(self.world, o);
                     let female = self.world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(2); // 0x00636180
                     self.world.party_state.talk_female = Some(female);
                 }
@@ -1770,7 +1786,8 @@ impl Functions<'_> {
             }
             // AddNonPartyFollower 0x00661370: handler (DAOLib dev/script_commands)
             351 => {
-                // AddNonPartyFollower (0x006342E0, Party.md): a creature in neither the list nor
+                // AddNonPartyFollower (0x006342E0, called at 0x006613B0 after the party is found, 0x006613A7; Paragon's party always
+                // exists, so the null-party answer 0 is not met), Party.md): a creature in neither the list nor
                 // the party pool is added, UpdateAILevel run on it (0x00634347), its LOD class +0x240 made 0 (the party's,
                 // read where the band pass lists its candidates: a member of the list is class 0) and it is made active
                 // if IsActive says it is not (0x0063436E); TRUE. Else FALSE. The party's slot +0x64 is a no-op.

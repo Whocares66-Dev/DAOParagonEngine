@@ -2,7 +2,8 @@
 
 use super::sound::SOUNDS;
 use super::{
-    BracketEntry, FloatyRequest, GUI_HIGHLIGHTS, GameMode, PHYSICS_DISABLED, Popup, ScoreboardEntry, may_autosave,
+    BracketEntry, FloatyRequest, GUI_HIGHLIGHTS, GameMode, Invoke, PHYSICS_DISABLED, Popup, ScoreboardEntry,
+    may_autosave,
 };
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -41,8 +42,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (599, 5), // TakeScreenshot: the achievement screenshots
     (820, 3), // Screenshot (0x0064E7B0): pops its arguments, takes none
     (174, 1), // SendToRunDatabase: the game's telemetry
-    // SaveGamePostCampaign 0x00660BE0: the exe handler pops nothing and writes nothing observed (DAOLib item_prop.md has no body for it).
-    (832, 0), // SaveGamePostCampaign
     (322, 2), // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
     // PlayMusic and StopMusic: one handler (0x0065CFD0) that pops the name and does nothing
     // (sounds.md); music is the area's and its music-volume triggers'.
@@ -443,7 +442,11 @@ impl Functions<'_> {
         if command == 322 {
             let hint = m.pop_int()?;
             let table = m.pop_int()?;
-            self.world.interface.load_hint = Some((hint, table));
+            // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
+            // 0x00660FA6), the earlier hint kept.
+            if let Some(strref) = self.data.and_then(|d| d.hint_strref(table, hint)) {
+                self.world.interface.load_hint = Some(strref);
+            }
             return Ok(());
         }
         if matches!(command, 846 | 850) {
@@ -712,7 +715,10 @@ impl Functions<'_> {
             // SetDeathHint(nDeathHint, n2DAReference = 205): kept for the death screen, which resolves it.
             let hint = m.pop_int()?;
             let table = m.pop_int()?;
-            self.world.interface.death_hint = Some((hint, table));
+            // FindTable null (0x00660E6A) or the cell unread (0x00660E86) returns with no hint set: the old one stays.
+            if let Some(strref) = self.data.and_then(|d| d.hint_strref(table, hint)) {
+                self.world.interface.death_hint = Some(strref);
+            }
             return Ok(());
         }
         if command == 771 {
@@ -723,6 +729,15 @@ impl Functions<'_> {
             self.world.set_game_mode(GameMode::Dead, false);
             self.log
                 .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
+            return Ok(());
+        }
+        if command == 832 {
+            // SaveGamePostCampaign (COMMAND_SAVEGAMEPOSTCAMPAIGN 832: `00677f76 PUSH 0x660be0 / PUSH 0x340` in
+            // InitializeCommands 0x00675210), 0x00660BE0: pops nothing; builds a SaveGameMessage (slot -1, kind 3, empty name)
+            // and sends it through `ClientExoApp+0x150` (Messages::Send 0x004D20C0) to the save proxy, whose handler
+            // (SaveLoadProxy::HandleMessage_SaveGameMessage 0x006D1C60) begins the save with `CClientExoApp::BeginSave`.
+            // Kind 3 passes the controller's gate (`save_allowed`); the host carries it out.
+            self.world.interface.post_campaign_save_asked = true;
             return Ok(());
         }
         if command == 513 {
@@ -853,11 +868,19 @@ impl Functions<'_> {
             }
             // DisplayPortraitMessage 0x00661F40: handler (DAOLib dev/script_commands)
             770 => {
-                // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour).
-                m.pop_object()?;
+                // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour), 0x00661F40: the message "<object id> <colour>
+                // <text>" (the id and the colour in decimal) sent as an InvokeCallbackMessage for the movie "Portraits" and
+                // `SharedLibrary.Portrait.DisplayPortraitMessage` (0x00662050) to the GUI system (`[ClientExoApp+0x158]`), whose
+                // handler runs it with the rest of the line as its one string argument (HandleMessage_InvokeCallbackMessage
+                // 0x0060ED40; the host takes `movie_calls`).
+                let object = m.pop_object()?;
                 let text = m.pop_string()?;
-                m.pop_int()?;
+                let colour = m.pop_int()?;
                 self.log.push(format!("portrait: {text}"));
+                ui.movie_calls.push(Invoke {
+                    argument: Some(format!("{object} {colour} {text}")),
+                    ..Invoke::new("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")
+                });
             }
             747 => {
                 // DisplayStatusMessage (sMessage, nColour), 0x006623E0: the floaty layer's status line (0x0063C260).
@@ -1157,8 +1180,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        840 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694
-        | 802 | 332 => 0,
+        840 | 832 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836
+        | 694 | 802 | 332 => 0,
         // StartCharGen
         746 => 3,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity, SetZoomLevel

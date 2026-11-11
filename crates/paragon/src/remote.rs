@@ -466,9 +466,16 @@ fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // `hint`: a row of the load hints' 2DA (`table`, 206 by default), as the scripts' SetLoadHint gives one before a transition.
     let hint = param(&params, "hint").and_then(Value::as_i64);
     let table = param(&params, "table").and_then(Value::as_i64).unwrap_or(206);
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let mut script = world.resource_mut::<ScriptWorld>();
     if let Some(hint) = hint {
-        script.0.interface.load_hint = Some((hint as i32, table as i32));
+        // As SetLoadHint resolves it at the call (0x00660F8A): the row's StrRef, none for a row not found.
+        let strref = install
+            .0
+            .worksheet_cell(table as i32, hint as i32, "StrRef")
+            .ok()
+            .and_then(|c| c.number());
+        script.0.interface.load_hint = strref.filter(|id| *id > 0.0).map(|id| id as u32);
     }
     script.0.area_transition = Some((area.to_owned(), waypoint.to_owned()));
     Ok(json!({ "area": area, "waypoint": waypoint }))

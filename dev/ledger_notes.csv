@@ -7386,7 +7386,15 @@ gog,decision,note
 0x0065e670,left,"GetFollowerState's lower_bound accident (as 0x00632810) and the hero's default of 1, which equals what the hero's making sets (RestoreState 0x006A8AC0)"
 0x0065ecb0,left,PlayMovie's type check and no-movies byte (as 0x006DC680): the shipped scripts pass a resource and the option is a player's off switch
 0x0065fd30,left,GetPlotResRef with no party or plot manager: no script runs before the party exists
+0x0065fee9,left,"GetPlotGUID with no party or plot manager answers """": Paragon's World always has its party state and the plot manager's load (plots::fill_journal) runs when the world is made, so no player, shipped script or save asks with plot data present and no manager."
 0x00660be0,not-needed,ScriptCommand::SaveGamePostCampaign: the handler pops nothing and writes nothing observed.
+0x00660f74,left,"SetLoadHint with no Loading GUI does nothing: the Loading scene exists from the interface's start, before any script runs, so a script cannot meet a null one; Paragon resolves the hint at the call and keeps it for the next load screen."
+0x006613a7,left,"AddNonPartyFollower with no party object pushes 0: Paragon's World always has its party state, so a script cannot meet a null party."
+0x00661417,left,"RemoveNonPartyFollower teardown: the AI level update and the LOD class (+0x240 = 1) follow the list's membership (party.rs update_ai_level, the band pass); the bool at +0xB70 and the holder's unavailable levels (SetUnavailableLevels(0)) are not kept, since nothing in Paragon sets them for a creature in the world (creature/model_lod.rs), so resetting them changes nothing seen."
+0x00662534,left,"PlaySoundSet's failed pop returns 0xFFFFFD81: a compiled script always pushes the arguments its call names, and the machine checks the count against script.ldf, so a pop cannot fail; Paragon's Err stops the script as the VM's error code does."
+0x006625be,left,"PlaySoundSet's GUI-stage stand-in (the GUISystem scene 8's creature and attribute at +0x58 and +0x5C): Paragon has no such scene (the portraits and the paper doll are Bevy views of their own), so the creature never equals a stand-in's."
+0x00662ac5,left,"EffectImpact with OBJECT_SELF not an object leaves creatorId 0xFFFFFFFF: Paragon's OBJECT_INVALID is the value scripts see for it (GetEffectCreator reads the null effect as OBJECT_INVALID, effect_access.md, 0x0065C270's default -1), so the two are the same invalid id."
+0x00662b47,left,"EffectImpact's creator also needs GetGameObject's value nonzero: a game object found has a nonzero value, so `world.get` finding it is the same test."
 0x00664840,not-needed,ScriptCommand::REQUESTTARGET: begins script targeting in the explore game mode (GameModeExplore::BeginScriptTargeting) from a command not in script.ldf; no shipped script calls it and the targeting screen is the host's.
 0x006658b0,not-needed,ScriptCommand::ShowAllCodexEntries: a debug command no shipped script calls.
 0x00666cb0,not-needed,ScriptCommand::OpenJournalPRCTab: opens the DLC store tab; there is no store and no shipped script calls it.

@@ -447,6 +447,7 @@ impl Plugin for ScriptPlugin {
                     crate::movement::creature_stamps::sync,
                     crate::save::savegame::end_loading,
                     crate::save::capture::autosave,
+                    crate::save::capture::post_campaign_save,
                 )
                     .chain()
                     .in_set(crate::frame::WorldPassSet),

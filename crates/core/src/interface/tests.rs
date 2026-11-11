@@ -563,7 +563,7 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
     );
     assert!(ui.party_picker_asked);
     assert!(!ui.autosave_asked);
-    assert_eq!(ui.death_hint, Some((3, 272)));
+    assert_eq!(ui.death_hint, None); // no host: the row is not found (0x00660E6A), no hint set
     assert!(ui.captured_on_death);
     assert_eq!(ui.game_mode, GameMode::Dead);
     assert!(log.contains(&"gui: party picker".to_owned()));

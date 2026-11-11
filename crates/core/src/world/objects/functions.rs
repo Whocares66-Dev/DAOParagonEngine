@@ -220,55 +220,95 @@ impl Functions<'_> {
                 });
                 m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
             }
+            // COMMAND_SETACTIVE (140: `00676068 PUSH 0x6618b0 / PUSH 0x8c` in InitializeCommands 0x00675210), 0x006618B0.
             140 => {
-                // A disabled object's commands are cleared, as script.ldf says. Activating a creature with an animation
-                // (0x006618B0, DAOLib dev/PARTY.md "Activating with an animation queues a Wait"): the clip is for the host to
-                // play at once (`World::appear_clips`), and a STATIC Wait of 80 % of its length is queued at the front, which
-                // holds the creature's AI (the Harrowing's wisps wait 2.64 s, the demon 3.33 s). nVFX is a visual effect for
-                // the clip's length, holding nothing.
+                // SetObjectActive(oObject, bActive, nAnimation = 0, nVFX = 0). A disabled object's commands are cleared, as
+                // script.ldf says. The object's top effect animation priority is read first (0x006618B0 calls
+                // `GetTopEffectAnimationPriority` 0x0079F270): above 0 it skips the clip, the Wait and the vfx.
                 let o = m.pop_object()?;
                 let active = m.pop_int()? != 0;
                 let animation = m.pop_int()?;
                 let vfx = m.pop_int()?;
-                let appears = active
-                    && animation != 0
-                    && self
-                        .world
-                        .get(o)
-                        .is_some_and(|x| x.kind == ObjectType::Creature && !x.active);
-                if appears {
-                    let (appearance, gender) = self
-                        .world
-                        .get(o)
-                        .map_or((0, 1), |x| (x.appearance, x.state.get("gender").copied().unwrap_or(1)));
-                    let length = self
-                        .data
-                        .and_then(|d| d.animation_length(appearance, gender, animation));
-                    let id = self.world.next_command_id();
-                    self.world.appear_clips.push((o, animation));
-                    if let Some(length) = length {
-                        if let Some(x) = self.world.get_mut(o) {
-                            x.commands.push_front(crate::commands::CommandData {
-                                id,
+                let Some(object) = self.world.get(o) else { return Ok(()) }; // 0x00661961: not found, nothing
+                let (kind, appearance, gender, is_active, pending) = (
+                    object.kind,
+                    object.appearance,
+                    object.state.get("gender").copied().unwrap_or(1),
+                    object.is_active(),
+                    object.deactivating,
+                );
+                let priority = crate::effects::animation::top_animation_effect(self.data, object)
+                    .map_or(0, |e| crate::effects::animation::animation_priority(self.data, e));
+                let animated = animation != 0 && priority <= 0; // 0x006619C3/0x006619CB, 0x00661AA0/0x00661AA8
+                let length = self
+                    .data
+                    .and_then(|d| d.animation_length(appearance, gender, animation));
+                if active {
+                    // Slot 0x6C (IsActive) true: nothing is done (0x00661996).
+                    if is_active {
+                        return Ok(());
+                    }
+                    // The pending animated deactivation (+0x421) is ended by clearing every command first (0x006619A2).
+                    if pending {
+                        self.world.clear_all_commands_with(o, true, true);
+                    }
+                    self.world.set_active(o, true); // slot 0x140(1)
+                    // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of 80 %
+                    // of its length is queued at the front (DAOLib dev/PARTY.md "Activating with an animation queues a
+                    // Wait"): the Harrowing's wisps wait 2.64 s, the demon 3.33 s, which holds the creature's AI.
+                    if animated && kind == ObjectType::Creature {
+                        self.world.appear_clips.push((o, animation));
+                        if let Some(length) = length {
+                            let wait = crate::commands::CommandData {
                                 kind: crate::commands::WAIT,
                                 floats: vec![length * 0.8],
                                 is_static: true,
                                 ..crate::commands::CommandData::default()
-                            });
-                        }
-                        if vfx > 0 {
-                            crate::effects::apply_visual_effect(self, o, vfx, 2, length, 0);
+                            };
+                            crate::commands::queue::queue_new_command(self, o, wait, -1, true);
                         }
                     }
+                } else {
+                    // Slot 0x6C false while deactivating: nothing is done (0x00661A95).
+                    if !is_active {
+                        return Ok(());
+                    }
+                    if animated {
+                        // A command of type 0xE (PlayAnimation) with the animation, static, queued at the front; the
+                        // pending-deactivation byte +0x421 set and the object made non-interactive (0x00661AA8). The
+                        // object goes inactive when that command ends (`PlayAnimationEnd` 0x00746E80 calls slot 0x140(0)
+                        // once +0x421 was set: `World::command_ended`).
+                        let play = crate::commands::CommandData {
+                            kind: crate::commands::PLAY_ANIMATION,
+                            ints: vec![animation],
+                            is_static: true,
+                            ..crate::commands::CommandData::default()
+                        };
+                        crate::commands::queue::queue_new_command(self, o, play, -1, true);
+                        if let Some(x) = self.world.get_mut(o) {
+                            x.deactivating = true;
+                            x.state.insert("interactive", 0); // SetObjectInteractive(0), 0x0069BA70
+                        }
+                    } else {
+                        // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
+                        // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
+                        // dev/PARTY.md), so it stays active with its commands.
+                        if !crate::party::in_party(self.world, o) {
+                            // `CCObject::SetActive` (0x00698E3A): RemoveSyncEffects.
+                            self.remove_sync_effects(o);
+                        }
+                        self.world.set_active(o, false); // slot 0x140(0)
+                    }
                 }
-                // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only clears
-                // its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib dev/PARTY.md), so it stays
-                // active with its commands.
-                if !active && !crate::party::in_party(self.world, o) {
-                    // `CCObject::SetActive` (0x00698E3A): RemoveSyncEffects.
-                    self.remove_sync_effects(o);
+                // The visual effect, for either path where an animation was given and no effect animation outranks it
+                // (0x00661B42): a type-4 effect for the clip's length (duration type 2), on the object. Paragon needs the clip's
+                // length from the host's tables; without it none is made.
+                if vfx != 0
+                    && animated
+                    && let Some(length) = length
+                {
+                    crate::effects::apply_visual_effect(self, o, vfx, 2, length, 0);
                 }
-                self.world.set_active(o, active);
             }
             808 => {
                 // GetTeam (COMMAND_GETTEAM 0x0066E570, over `CCArea::GetTeam` 0x0066E3D0): the current area's team of
@@ -814,10 +854,14 @@ impl Functions<'_> {
                 // then each area list +0x300) and returns false at 0x00600B66 for a tag none has: no request, no
                 // loading mode, the waypoint never read; command 745's wrapper (0x0065F5F0) answers the script 0
                 // (DAOLib dev/LOAD_EVENTS.md:207, lib-agent-2). The bhm200 stair's "none" ends here.
-                let known = self.data.and_then(|d| d.area_known(&area)).unwrap_or(true);
+                // The wrapper asks the module first (`CCModule::GetModule` null at 0x0065F6F9: the call skipped, the
+                // answer 0); a world always has one, so only a module object gone answers so.
+                let known = self.world.get(self.world.module()).is_some() && self.world.module_has_area(&area);
                 let ok = !area.is_empty() && known;
                 if ok {
                     self.world.area_transition = Some((area.to_string(), waypoint.to_string()));
+                    // ArrivalPoint+0x7C from the command's +0x8 (0x0065F6A7).
+                    self.world.area_transition_caller = m.caller;
                 }
                 m.push(Value::Int(ok.into()));
             }
@@ -928,7 +972,13 @@ impl Functions<'_> {
             853 => {
                 // GetPlotGUID: the plot's GUID by its resref; "" for none.
                 let plot = m.pop_string()?;
-                let guid = self.plot(&plot).map(|p| p.guid.clone()).unwrap_or_default();
+                // ForScript_GetPlotGUID (0x0075CB30, called at 0x0065FEFF) compares the resref (plot field 3) exactly, case
+                // included: a GUID, or a resref in another case, finds nothing and answers "".
+                let guid = self
+                    .plot(&plot)
+                    .filter(|p| p.resref == *plot)
+                    .map(|p| p.guid.clone())
+                    .unwrap_or_default();
                 m.push(Value::String(Arc::from(guid)));
             }
             // GetPlotFlagRewardId 0x00660100 (ForScript_GetPlotFlagRewardId 0x0075F710 over FindPlot 0x0075E850)

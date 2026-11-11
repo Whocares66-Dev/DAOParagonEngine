@@ -146,29 +146,10 @@ fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, W
     }
 }
 
-/// The hint `SetLoadHint` gave: the row of the 2DA, its `StrRef`, the talk table's text.
-fn hint_text(
-    install: &crate::world::level::Install,
-    talks: &crate::conversation::dialogue::Talks,
-    hint: (i32, i32),
-) -> String {
-    let (row, table) = hint;
-    let index = &install.0;
-    let found = index.worksheet_rows(table).ok().and_then(|rows| {
-        let at = rows.iter().copied().find(|r| *r == row)?;
-        index.worksheet_cell(table, at, "StrRef").ok()?.number()
-    });
-    found
-        .filter(|id| *id > 0.0)
-        .and_then(|id| talks.string(id as u32))
-        .unwrap_or_default()
-}
-
 #[allow(clippy::too_many_arguments)]
 fn run(
     mut screen: ResMut<LoadScreen>,
     mut script: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
     talks: Res<crate::conversation::dialogue::Talks>,
     module: Res<ModuleLoaded>,
     compiling: Res<Compiling>,
@@ -193,8 +174,15 @@ fn run(
         screen.closed = false;
         screen.calm = 0;
         screen.since = Some(std::time::Instant::now());
-        if let Some(h) = script.0.interface.load_hint.take() {
-            screen.hint = hint_text(&install, &talks, h);
+        // SetLoadHint resolved its row when it was called (core); a text the talk table lacks leaves the earlier one.
+        if let Some(text) = script
+            .0
+            .interface
+            .load_hint
+            .take()
+            .and_then(|strref| talks.string(strref))
+        {
+            screen.hint = text;
         }
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
         screen.kind = std::mem::take(&mut screen.next);

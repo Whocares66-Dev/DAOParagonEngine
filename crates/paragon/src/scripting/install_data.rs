@@ -219,12 +219,6 @@ impl paragon_core::Data for InstallData<'_> {
         self.install.model_takes_appearance(first, new)
     }
 
-    /// Whether the module has an area of this tag (command 745's check, 0x00600A40). The engine's area map is keyed by the
-    /// area's tag; here a `<tag>.are` resource stands for it, the tag taken as the resref (inferred, #169).
-    fn area_known(&self, tag: &str) -> Option<bool> {
-        Some(self.install.read(&format!("{tag}.are")).is_ok())
-    }
-
     /// Every object's declarations are loaded before a script runs: a creature's, item's, placeable's, store's and trigger's
     /// template `VarTable` (`template_script`), an area's and a waypoint's own and the module's campaign variables
     /// (`declared_locals`, scripting.rs). So `SetLocalInt`/`Float`/`String`/`Object` of a name no table declares do nothing, as
@@ -410,6 +404,13 @@ impl paragon_core::Data for InstallData<'_> {
     /// nothing"), so there is no variant of its own and the caller falls back to `string`.
     fn string_of_gender(&self, _id: i32, _gender: i32) -> Option<String> {
         None
+    }
+
+    fn hint_strref(&self, table: i32, row: i32) -> Option<u32> {
+        let index = &self.install;
+        index.worksheet_rows(table).ok()?.contains(&row).then_some(())?;
+        let id = index.worksheet_cell(table, row, "StrRef").ok()?.number()?;
+        (id > 0.0).then_some(id as u32)
     }
 
     fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {

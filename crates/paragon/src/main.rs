@@ -551,6 +551,10 @@ fn main() -> AppExit {
         Last,
         ui::drop_floaty_requests.run_if(not(resource_exists::<ui::FloatyLayerPlayed>)),
     );
+    app.add_systems(
+        Last,
+        ui::portrait::drop_movie_calls.run_if(not(resource_exists::<ui::portrait::PortraitsPlayed>)),
+    );
     if daolib_sys::profile::enabled() {
         stage_marks(&mut app);
         // Where the start's time goes outside the phases: the app's plugins made, the renderer waited for, the start-up

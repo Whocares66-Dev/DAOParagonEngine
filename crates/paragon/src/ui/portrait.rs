@@ -118,6 +118,26 @@ struct Current {
     read: bool,
 }
 
+/// The portraits movie is played: the scripts' calls into it (`DisplayPortraitMessage`) are handed to it, else dropped.
+#[derive(Resource)]
+pub(crate) struct PortraitsPlayed;
+
+/// The scripts' calls into a movie (`Interface::movie_calls`, the `InvokeCallbackMessage`s `DisplayPortraitMessage` sends,
+/// 0x00662050) given to the movies' players through the interface tree's `invokes`; the GUI system takes them and the movie
+/// they name runs them (`HandleMessage_InvokeCallbackMessage` 0x0060ED40; gui.rs runs the tree's `invokes`).
+fn script_messages(mut world: ResMut<crate::scripting::ScriptWorld>, tree: Res<crate::ui::gui::SharedTree>) {
+    if world.0.interface.movie_calls.is_empty() {
+        return;
+    }
+    let calls = std::mem::take(&mut world.0.interface.movie_calls);
+    tree.0.lock().unwrap().invokes.extend(calls);
+}
+
+/// The scripts' calls into movies where no portraits movie plays them (the exe's target `[ClientExoApp+0x158]` is null).
+pub(crate) fn drop_movie_calls(mut world: ResMut<crate::scripting::ScriptWorld>) {
+    world.0.interface.movie_calls.clear();
+}
+
 pub struct PortraitPlugin;
 
 impl Plugin for PortraitPlugin {
@@ -127,7 +147,9 @@ impl Plugin for PortraitPlugin {
             .init_resource::<PortraitNames>()
             .init_resource::<Studio>()
             .insert_resource(compiling.clone())
-            .add_systems(Update, (read_rig, ask, make).chain());
+            .insert_resource(PortraitsPlayed)
+            .add_systems(Update, (read_rig, ask, make).chain())
+            .add_systems(Update, script_messages);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(compiling)

@@ -320,14 +320,18 @@ pub fn hero_folder(name: &str) -> String {
 }
 
 /// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>` is
-/// `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`, the
+/// `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`, `postcampaign_<character>_<n>` is `PostCampaign_<n>`, the
 /// engine's folders (`SaveGame::SlotFolder` 0x00643DD0: `<characters>\<hero>\Saves\<prefix><n>`, the prefix by kind; DAOLib
 /// dev/SAVES.md).
 pub fn slot_folder_of(file: &str) -> Option<String> {
     if let Some(n) = file.strip_prefix("slot_").and_then(|n| n.parse::<u32>().ok()) {
         return Some(format!("Slot_{n}"));
     }
-    for (prefix, folder) in [("autosave_", "AutoSave_"), ("quicksave_", "QuickSave_")] {
+    for (prefix, folder) in [
+        ("autosave_", "AutoSave_"),
+        ("quicksave_", "QuickSave_"),
+        ("postcampaign_", "PostCampaign_"),
+    ] {
         if let Some(n) = file
             .strip_prefix(prefix)
             .and_then(|rest| rest.rsplit_once('_'))

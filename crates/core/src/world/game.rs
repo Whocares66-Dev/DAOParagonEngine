@@ -61,10 +61,6 @@ pub trait Data {
     fn list_scripts(&self) -> Vec<(i32, String, String)> {
         Vec::new()
     }
-    /// Whether the module has an area of this tag (an `.are` of the install); none where the host cannot say.
-    fn area_known(&self, _tag: &str) -> Option<bool> {
-        None
-    }
     /// Whether every object's locals are declared before a script runs (the template loader 0x00704240 makes the records
     /// from the .utc/.utp/... `VarTable`, the area's and the module's from their files), so `SetLocal*` of another name
     /// does nothing, as the exe's setters (create 0) do. Off until the host loads the declarations (DAOLib
@@ -214,6 +210,11 @@ pub trait Data {
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
     /// talk table or no such string.
     fn string(&self, _id: i32) -> Option<String> {
+        None
+    }
+    /// The `StrRef` of a hint table's row (SetLoadHint's `loadhints`, SetDeathHint's `deathhints`: `FindTable` then the
+    /// row's cell read at 0x00660F8A and 0x00660FA6, 0x00660E6A and 0x00660E86); none for no such table, row or cell.
+    fn hint_strref(&self, _table: i32, _row: i32) -> Option<u32> {
         None
     }
     /// How many rows a table has (`GetM2DARows`).

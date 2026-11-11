@@ -37,14 +37,12 @@ pub(crate) fn tell(
 ) {
     let dead = world.0.interface.game_mode == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
     if dead && !*was {
+        // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
         let hint = world
             .0
             .interface
             .death_hint
-            .and_then(|(row, table)| install.0.worksheet_cell(table, row, "StrRef").ok())
-            .and_then(|c| c.number())
-            .and_then(|r| u32::try_from(r as i64).ok())
-            .and_then(|r| talks.string(r))
+            .and_then(|strref| talks.string(strref))
             .unwrap_or_default();
         {
             let mut t = tree.0.lock().unwrap();

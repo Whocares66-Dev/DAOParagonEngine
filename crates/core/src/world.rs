@@ -666,6 +666,10 @@ pub struct World {
     /// The area transition a script asked for (`DoAreaTransition`): the area's tag and the
     /// waypoint's, for the host to carry out.
     pub area_transition: Option<(String, String)>,
+    /// The object that asked for it (`ArrivalPoint+0x7C`, copied from the command's caller at 0x0065F6A7 before
+    /// `ForScript_DoAreaTransition`): set with `area_transition` by `DoAreaTransition`, `OBJECT_INVALID` for one asked another
+    /// way (the world map, a chargen choice).
+    pub area_transition_caller: u32,
     /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
     /// the creature and the anim_base row, for the host to play and clear.
     pub additive_animations: Vec<(u32, i32)>,
@@ -922,6 +926,7 @@ impl Default for World {
             path_blockers: HashMap::new(),
             destroyed: Vec::new(),
             area_transition: None,
+            area_transition_caller: OBJECT_INVALID,
             additive_animations: Vec::new(),
             effect_poses: Vec::new(),
             death_notices: Vec::new(),
@@ -2803,6 +2808,17 @@ impl World {
                 o.list = list;
             }
         }
+    }
+
+    /// Whether the module has an area of this tag, as `CCModule::ForScript_DoAreaTransition` (0x00600A40) asks it: the
+    /// campaign's areas (`set_area_lists`, each by its tag and resref) and the areas made, the tag compared without case
+    /// (the engine's area map is keyed by tag).
+    pub fn module_has_area(&self, tag: &str) -> bool {
+        self.area_lists.contains_key(&tag.to_ascii_lowercase())
+            || self
+                .objects
+                .values()
+                .any(|o| o.kind == ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
     }
 
     /// The area list an area is in (`al_*.rim`, the campaign's), by its resref or tag.
