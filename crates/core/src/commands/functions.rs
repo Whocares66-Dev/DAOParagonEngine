@@ -33,6 +33,10 @@ impl Functions<'_> {
     pub fn set_location(&mut self, object: u32, area: u32, position: [f32; 3], orientation: Option<[f32; 3]>) {
         let to_area = self.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
         let changed = to_area && self.world.get(object).is_some_and(|o| o.area != area);
+        if changed && let Some(left) = self.world.get(object).map(|o| o.area) {
+            // 0x0068B050 (the id compared at 0x0068B115): the controlled creature taken out of the area it leaves queues EXIT.
+            crate::vm::events::queue_exit_of_removed(self.world, object, left);
+        }
         if let Some(o) = self.world.get_mut(object) {
             if to_area {
                 o.area = area;

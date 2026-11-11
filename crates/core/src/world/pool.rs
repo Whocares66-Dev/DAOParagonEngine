@@ -45,14 +45,15 @@ pub(crate) struct AreaPool {
     slots: Vec<u32>,
 }
 
-/// A template's name as the pools key it: lower case, without its extension (a script's resource names it with, `CreateObject`'s
-/// without, the save keeps the resource's; all one pool).
+/// The longest a resource name is kept (`CResRef::SetFromWString` 0x00A2A220 copies at most 0x20 characters).
+pub const RESREF_LEN: usize = 0x20;
+
+/// A template's name as the pools key it: the script's string made a `CResRef` (`CResRef::FromWString` 0x00A2A2B0, called by
+/// `CREATEPOOL` 0x006598D0 and the script's CreateObject) and turned back to text (`ResRef::ToString` 0x00A29EE0): lower case,
+/// at most [`RESREF_LEN`] characters, its extension kept. The pool map (+0x1D0) keys that exact text (`CCArea::CreatePool` 0x00687410
+/// at 0x0068749B, and `CreateObject`'s lookup), so `wolf` and `wolf.utc` are two pools.
 pub fn pool_key(name: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    lower
-        .strip_suffix(".utc")
-        .map_or(lower.as_str(), |stem| stem)
-        .to_owned()
+    name.chars().take(RESREF_LEN).map(|c| c.to_ascii_lowercase()).collect()
 }
 
 impl World {

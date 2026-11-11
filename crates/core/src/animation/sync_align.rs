@@ -8,8 +8,8 @@
 //! 0x007C1EA0, 0x0069F810, 0x0069F840 (ghidra-dao, 2026-11-05), with `UpdateRecord` 0x007C17C0 and `RefreshWithPartner` 0x007C1A60
 //! (DAOLib's reconciled reading) left to the host, which owns the creatures they look up. `AdjustRootMotion` 0x007C1B70 is
 //! [`SyncAlign::adjust_root_motion`], ported from its disassembly (the decompilation aliases its arguments). NOT ported:
-//! `UpdateRecord` 0x007C17C0's host calls (the animation host's slot 0x7C and a node lookup), so the record's slots `a` and `b`
-//! are set by the host, which also hands in the two nodes' posed places.
+//! `UpdateRecord` 0x007C17C0's two lookups belong to the host's animation set and models; [`SyncAlign::update_record`] takes them as
+//! closures, and the host hands in the two nodes' posed places.
 //! INFERRED: that the float `SetDwarfOffsetFromTable` reads is the value it hands `SetDwarfOffset` (the decompiler lost it
 //! in a return-address alias).
 
@@ -194,6 +194,23 @@ impl SyncAlign {
         r.attacker = attacker;
     }
 
+    /// `UpdateRecord` (0x007C17C0, called by `AttachRecord` and `RefreshWithPartner`): a record that has a
+    /// bound creature (0x007C17EB, 0x007C17F0) takes what the animation host answers: `slot_of_bound` is the bound creature's
+    /// animation object's slot 0x7C asked with 3, kept in `a` (+4), and `root_of_owner` the "root" node of the owning creature's
+    /// model (`Object::FindRootNodeByName`, a creature with no model giving none), kept in `b` (+8). A record with none, or bound to
+    /// none, is left as it is. The host calls it after [`Self::attach_record`] and when the partner's record is refreshed.
+    pub fn update_record(
+        &mut self,
+        slot_of_bound: impl FnOnce(u32) -> Option<u32>,
+        root_of_owner: impl FnOnce(u32) -> Option<u32>,
+    ) {
+        let owner = self.owner;
+        let Some(r) = self.record.as_mut() else { return };
+        let Some(bound) = r.creature else { return };
+        r.a = slot_of_bound(bound);
+        r.b = root_of_owner(owner);
+    }
+
     /// `CCCreature::OnAttachPointEvent` (0x0069E5B0), the creature's handler of a synchronised clip's attach-point event (kind 0x25
     /// the attacker's, the other the victim's; its string the rate the root is walked at): nothing for a creature bound to no
     /// partner (+0x744 is -1) or with the handler's switch (a static, 1 in the shipped exe, 0x00C021D4) off. Else the rate is
@@ -326,6 +343,28 @@ mod tests {
 
     /// A rate of zero lets go of the partner and leaves nothing running; the record can then take a rate again only once it is
     /// attached (`SetRate` 0x007C1690).
+    /// `UpdateRecord` (0x007C17C0): a bound record takes the host's two lookups; an unbound or absent one takes none.
+    #[test]
+    fn update_record_fills_a_bound_record_only() {
+        const OWNER: u32 = 1;
+        const PARTNER: u32 = 0;
+        const SLOT: u32 = 1;
+        const ROOT: u32 = 0;
+        let mut s = SyncAlign::new(OWNER);
+        s.update_record(|_| Some(SLOT), |_| Some(ROOT));
+        assert!(s.record().is_none(), "no record, nothing made");
+        s.record_mut();
+        s.update_record(|_| Some(SLOT), |_| Some(ROOT));
+        assert!(
+            s.record().is_some_and(|r| r.a.is_none() && r.b.is_none()),
+            "bound to none"
+        );
+        s.bound = Some(PARTNER);
+        s.attach_record(true);
+        s.update_record(|b| (b == PARTNER).then_some(SLOT), |o| (o == OWNER).then_some(ROOT));
+        assert!(s.record().is_some_and(|r| r.a == Some(SLOT) && r.b == Some(ROOT)));
+    }
+
     #[test]
     fn stopping_lets_go_of_the_partner() {
         let mut s = bound(1, 2);

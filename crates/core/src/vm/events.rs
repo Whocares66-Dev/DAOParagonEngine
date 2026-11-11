@@ -355,18 +355,30 @@ fn party_leaves_area(world: &mut World) -> bool {
 /// creature is in no area (0x00697060 tests `CCObject::Area` first).
 fn queue_controlled_exit(world: &mut World) -> bool {
     let controlled = crate::party::controlled(world);
-    // A dead controlled creature leaving the area sends no EXIT (0x0068B0DC: the jump over it when slot 0x1D0,
-    // `CCCreature::IsDead` 0x006A3660, answers nonzero).
-    if world.creature_dead(controlled) {
-        return false;
-    }
-    let Some(area) = world
-        .get(controlled)
-        .map(|c| c.area)
-        .filter(|a| world.get(*a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
-    else {
+    let Some(area) = world.get(controlled).map(|c| c.area) else {
         return false;
     };
+    queue_exit_of(world, controlled, area)
+}
+
+/// `CCArea::RemoveObject` (0x0068B050) for any removal of an object from `area`, not the transitions' alone: the script's
+/// `SetLocation` takes a creature out of the area it is in (`CCObject::SetLocation` 0x00696F90 -> `RemoveFromArea` 0x00697060), so
+/// the controlled creature's leaving by it queues the same EXIT (the id compared at 0x0068B115). Whether one was queued.
+pub(crate) fn queue_exit_of_removed(world: &mut World, object: u32, area: u32) -> bool {
+    object == crate::party::controlled(world) && queue_exit_of(world, object, area)
+}
+
+/// The EXIT queued to `area`, from `controlled`, due now. False where `area` is no area, or the creature is dead.
+fn queue_exit_of(world: &mut World, controlled: u32, area: u32) -> bool {
+    // A dead controlled creature leaving the area sends no EXIT (0x0068B0DC: the jump over it when slot 0x1D0,
+    // `CCCreature::IsDead` 0x006A3660, answers nonzero).
+    if world.creature_dead(controlled)
+        || !world
+            .get(area)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Area)
+    {
+        return false;
+    }
     let mut event = EventData::new(EXIT);
     (event.creator, event.target) = (controlled, area);
     let at = world.now;
@@ -614,6 +626,26 @@ mod tests {
         assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
     }
 
+    /// `CCArea::RemoveObject` (0x0068B050, the id compared at 0x0068B115): the script's `SetLocation` of the controlled creature
+    /// into another area takes it out of the one it is in, which queues EXIT there; another creature's move queues none.
+    #[test]
+    fn the_controlled_creature_moved_by_script_exits_the_area_it_leaves() {
+        let mut world = World::default();
+        let (a, b) = (
+            world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]),
+            world.add(ObjectType::Area, "b", "b", 0, [0.0; 3]),
+        );
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = a;
+        let other = world.add(ObjectType::Creature, "o", "o", a, [0.0; 3]);
+        crate::vm::functions::Functions::new(&mut world).set_location(other, b, [0.0; 3], None);
+        assert!(!world.has_queued(EXIT));
+        crate::vm::functions::Functions::new(&mut world).set_location(hero, a, [1.0; 3], None);
+        assert!(!world.has_queued(EXIT), "not leaving");
+        crate::vm::functions::Functions::new(&mut world).set_location(hero, b, [0.0; 3], None);
+        assert!(world.has_queued(EXIT));
+    }
+
     /// #299: a party creature taken out of its area has its commands cleared hard (0x006B6E60's ClearAllCommands(1, 0)):
     /// the use of a transition under way ends, the queue goes, a static command stays.
     #[test]
@@ -666,10 +698,10 @@ mod tests {
             });
         }
         dispatch(&mut world, &mut table(), None);
-        let slots = world.pool(area, "arl101cr_undead").unwrap().to_vec();
+        let slots = world.pool(area, "arl101cr_undead.utc").unwrap().to_vec();
         assert_eq!(slots.len(), 4);
         assert!(slots.iter().all(|&s| world.get(s).is_some_and(|o| !o.active)));
-        assert!(world.first_available_pooled(area, "arl101cr_undead").is_some());
+        assert!(world.first_available_pooled(area, "arl101cr_undead.utc").is_some());
     }
 
     /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero: with a

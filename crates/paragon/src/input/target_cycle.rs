@@ -48,6 +48,7 @@ fn request(text: &str) -> Option<(TargetRule, i32)> {
 }
 
 /// A selected target gone from the world is dropped, as the engine's object id would stop resolving.
+/// The candidates are collected as `StepSortedTarget` does through its iterator's collector (the call at 0x007C5308, `AreaObjectsIterator::CollectCandidates` 0x007C5430).
 #[allow(clippy::too_many_arguments)]
 pub fn cycle(
     mut messages: MessageReader<KeyMessage>,
@@ -74,10 +75,12 @@ pub fn cycle(
     if selected.0.is_some_and(|id| w.get(id).is_none()) {
         selected.0 = None;
     }
+    // `AreaObjectsIterator::CollectCandidates` (0x007C5430): only the controlled creature's area's objects.
+    let in_area = paragon_core::area_object_ids(w);
     let mut candidates: Vec<Candidate> = Vec::new();
     for (object, at, visibility) in &objects {
         let id = object.0;
-        if candidates.iter().any(|c| c.id == id) {
+        if !in_area.contains(&id) || candidates.iter().any(|c| c.id == id) {
             continue;
         }
         let Some(o) = w.get(id) else { continue };

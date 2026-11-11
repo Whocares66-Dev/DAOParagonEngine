@@ -510,7 +510,7 @@ fn pooled(w: &mut World) -> (u32, u32, u32) {
                 crate::world::pool::PARKING,
             );
             w.get_mut(id).unwrap().active = false;
-            w.ensure_pool_ref(id, "hurlock.utc");
+            w.ensure_pool_ref(id, "hurlock");
             w.add_pooled_object(area, id);
             id
         })
@@ -542,9 +542,9 @@ fn a_pooled_template_is_taken_from_its_pool() {
     assert!(f.world.get(first).unwrap().active);
     assert_eq!(f.world.get(first).unwrap().position, [3.0, 4.0, 0.0]);
     assert!(!f.world.get_pool_available(first));
-    // Asked by its resource's name too ("hurlock.utc").
+    // A resource name is lower case in the exe (`CResRef::SetFromWString` 0x00A2A220), so the case asked does not matter.
     assert_eq!(
-        f.create_object(32, "hurlock.utc", here(area), "", false, NO_PERM_DEATH_CLEAR),
+        f.create_object(32, "HURLOCK", here(area), "", false, NO_PERM_DEATH_CLEAR),
         second
     );
     assert!(
@@ -651,14 +651,17 @@ fn a_pool_is_opened_empty_and_filled_at_the_load() {
     assert!(!f.create_pool(area, "wolf", 0));
     assert!(!f.create_pool(area, "wolf", 51));
     assert!(f.create_pool(area, "wolf.utc", 3));
-    assert!(!f.create_pool(area, "wolf", 3), "that pool exists");
+    assert!(!f.create_pool(area, "Wolf.utc", 3), "that pool exists");
+    // The key is the exact resource text, extension and all (`CCArea::CreatePool` 0x0068749B): `wolf` is another pool.
+    assert!(f.create_pool(area, "wolf", 1));
+    assert_eq!(f.world.pool(area, "wolf").map(<[u32]>::len), Some(1));
     assert_eq!(
-        f.world.pool(area, "wolf"),
+        f.world.pool(area, "wolf.utc"),
         Some(&[crate::world::pool::EMPTY_SLOT; 3][..])
     );
-    assert_eq!(f.world.first_available_pooled(area, "wolf"), None);
+    assert_eq!(f.world.first_available_pooled(area, "wolf.utc"), None);
     f.create_pool_creatures(area);
-    let slots = f.world.pool(area, "wolf").unwrap().to_vec();
+    let slots = f.world.pool(area, "wolf.utc").unwrap().to_vec();
     assert_eq!(slots.len(), 3);
     for (i, id) in slots.iter().enumerate() {
         let o = f.world.get(*id).expect("made");
@@ -684,18 +687,14 @@ fn a_saves_pool_is_restored_with_its_availability() {
     let b = w.add(ObjectType::Creature, "pool_ghoul1", "ghoul", area, [2.0, 1.0, 0.0]);
     let c = w.add(ObjectType::Creature, "pool_ghoul2", "ghoul", area, [3.0, 1.0, 0.0]);
     for (id, available) in [(a, Some(false)), (b, None), (c, Some(true))] {
-        w.ensure_pool_ref(id, "Ghoul.utc");
+        w.ensure_pool_ref(id, "ghoul");
         if let Some(available) = available {
             w.set_pool_available(id, available);
         }
         w.add_pooled_object(area, id);
         w.add_pooled_object(area, id);
     }
-    assert_eq!(
-        w.pool(area, "ghoul.utc"),
-        Some(&[a, b, c][..]),
-        "appended once, in order"
-    );
+    assert_eq!(w.pool(area, "Ghoul"), Some(&[a, b, c][..]), "appended once, in order");
     assert_eq!(w.first_available_pooled(area, "ghoul"), Some(b));
     w.interface.game_mode = GameMode::Loading;
     let mut f = Functions::new(&mut w);
