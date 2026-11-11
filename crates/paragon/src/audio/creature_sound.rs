@@ -233,6 +233,33 @@ pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Optio
     })
 }
 
+/// The label `CCreature::PlayImpactSound` (0x006A0220) looks the hit up by for a creature target: slot 0's material type
+/// (`GetSlotMaterialType` 0x00747DB0, the chest's appearance slot) turned to its SoundMatType by materialtypes (table 0x59,
+/// column 0xBB8AD13B; kept as it is where the row has none), then that row's Label in sound_item_materials (table 0x99).
+/// The material is read at 0x006A0270, the label's test at 0x006A02E6 and 0x006A0343: an empty label or "INVALID" is "Unknown"
+/// (0x006A0341 to 0x006A035E).
+fn impact_armour_label(install: &Index, target: &paragon_core::Object) -> String {
+    // A slot nothing has written since the creature was made keeps what its template load wrote (not modelled here):
+    // taken as the 0xFF the slot getter answers for a slot out of range.
+    let mut material = target.creature.slot_looks.material[CHEST_APPEARANCE_SLOT].unwrap_or(NO_SLOT_MATERIAL);
+    if let Some(m) = cell_int(install, "materialtypes.gda", material, "Sound_MatType") {
+        material = m;
+    }
+    match material_label(install, material) {
+        Some(l) if l != "INVALID" => l,
+        _ => UNKNOWN_LABEL.to_owned(),
+    }
+}
+
+/// The appearance slot of the chest (`SlotOfInventorySlot` 0x007480D0: inventory slot 4 to 0).
+const CHEST_APPEARANCE_SLOT: usize = 0;
+
+/// `GetSlotMaterialType`'s answer for a slot out of range (0x00747DC5: `MOV EAX,0xff`).
+const NO_SLOT_MATERIAL: i32 = 0xFF;
+
+/// The label `PlayImpactSound` uses for an empty or "INVALID" one (the string at 0x006A0341).
+const UNKNOWN_LABEL: &str = "Unknown";
+
 /// The label of a `sound_item_materials` row, the column its materials name in the hit and body
 /// fall tables (`Armor-Chain`).
 fn material_label(install: &Index, row: i32) -> Option<String> {
@@ -762,9 +789,8 @@ fn clip_sounds(
                 let target = w.get(record.target);
                 let path = match target {
                     Some(t) if t.kind == paragon_core::ObjectType::Creature => {
-                        let armour = materials(install, w, t.id).map_or(0, |m| m.armour);
-                        material_label(install, armour)
-                            .and_then(|l| cell_text(install, "sound_weapon_hits.gda", hand_material(left), &l))
+                        let label = impact_armour_label(install, t);
+                        cell_text(install, "sound_weapon_hits.gda", hand_material(left), &label)
                     }
                     // A placeable's own impact (`CCPlaceable::PlayImpactSound` 0x0074C110: the material's label against
                     // placeable_types, played by the placeable's slot 0x24).

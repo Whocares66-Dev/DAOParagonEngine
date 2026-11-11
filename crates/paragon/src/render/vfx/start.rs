@@ -327,6 +327,12 @@ pub(crate) fn start_effects(
         if !o.active {
             continue;
         }
+        // 0x0069786C: `SEffectsHolder_CreateVisual` makes no picture for an owner with no area (slot 0xA0 null); 0x00697879
+        // adds the area's +0x234 (1 only while a save is read, aoe.rs) and the owner's graphics being placed, which `drawn`
+        // (objects with a model entity) already is.
+        if world.0.get(o.area).is_none() {
+            continue;
+        }
         for e in &o.effects {
             if let Some(row) = visual_of(e) {
                 wanted.push((object, e.id, row));

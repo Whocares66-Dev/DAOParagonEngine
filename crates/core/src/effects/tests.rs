@@ -426,7 +426,7 @@ fn removals_leave_equipped_innate_death_and_as_asked() {
     assert_eq!(kinds(&w, c), [2, 3, 4]);
     // RemoveEffectsByParameters: a negative ability is any.
     w.get_mut(c).unwrap().effects = all(c);
-    call(&mut w, c, 593, &[O(c), I(0), I(-5), O(OBJECT_INVALID)]);
+    call(&mut w, c, 593, &[O(c), I(0), I(-5), O(u32::MAX)]);
     assert_eq!(kinds(&w, c), [2, 3, 4]);
     // RemoveEffectsByCreator: a negative ability is a filter; only in the creator's area.
     w.get_mut(c).unwrap().effects = all(c);

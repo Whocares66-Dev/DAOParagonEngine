@@ -7431,6 +7431,7 @@ gog,decision,note
 0x0066df50,replaced,ScriptCommand::VectorBackOrDefault: a std::vector accessor template; Rust slices replace it.
 0x0066dfb0,replaced,Engine structures are Rust values in vm/value.rs (Engine); Drop frees them.
 0x0066e3a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+0x0066e860,left,"CommandDeathBlow: #1 ported (the replacing target object); #2 (0x0066E90B) left: a null command pushed when the client command pool is absent has no player, script or save that can meet it, Paragon has no pool to be absent."
 0x006703c0,not-needed,"ScriptCommand::COMMANDDOFUNCTION: NWN-style DoFunction command, in no script.ldf and called by none of the shipped .ncs"
 0x006704d0,not-needed,"ScriptCommand::COMMANDDOEVENT: NWN-style DoEvent command, in no script.ldf and called by none of the shipped .ncs"
 0x006705f0,not-needed,Appends to the server VM's debug text field; not game behaviour.
@@ -7439,6 +7440,8 @@ gog,decision,note
 0x00670a80,replaced,EffectMatcherVector::PushBack: appends a matcher; EffectFilter's require and exclude (effects/manager.rs).
 0x00670b20,replaced,EffectMatcherVector::EffectMatcherVector: constructor of the matcher list; EffectFilter::default (effects/manager.rs).
 0x00670ba0,replaced,"ThreatTable::Resize: resizes the table's vector (0xC-byte entries, new ones empty); creature.threat is a Vec."
+0x00672410,left,"GetItemsInInventory: #1 ported (the optional flag); #2 (0x00672676) and #3 (0x00672556) left: they need the creature's +0xBE0 equipment attribute and the +0xBF0 container with its sub-container at +8 modelled, which Paragon keeps as one backpack (INFERRED on #169, plot and copper items filtered); a creature in Paragon always has equipment, so #3 is never met."
+0x00672cc0,left,"GetObjectsInAreaOrAOE: #1 (0x00672D1E, GetObjectsInArea 707 exists) and #3 (0x00672D3A, the optional tag) ported; #2 (0x00672DF9) and #4 (0x00672D8A) left: the result's order is the area's +0x680 or +0x690 list order, which Paragon gives by object id, the order objects are created in; it differs only for an object moved between areas, and the tag index order and exact tag compare are not modelled."
 0x00672e70,replaced,EffectMatcherVector::PushBackMatcher: appends a matcher; EffectFilter's require and exclude (effects/manager.rs).
 0x006741e0,replaced,"ScriptBackend::MakeEffectFilter: a matcher list of one entry (function, parameter, expected byte); an EffectFilter with one require or exclude (effects/manager.rs)."
 0x006744e0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
@@ -7600,6 +7603,10 @@ gog,decision,note
 0x0068d490,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x0068d810,not-needed,"GameModeDialog::MarkFinished: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Gets the camera partner (controlled creature unless it owns the conversation, else the hero)."
 0x0068d8a0,replaced,a field read (NoVOIngame): DAOLib's no_vo_in_game
+0x0068dc40,left,"GameModeDialog::HandleMessage_SkipDialogMessage: left: the +0x2BC finished flag is set by Enter's failed start (0x0068FE40) and the mode is left at the next take (dialogue.rs), so no Skip reaches a finished dialogue in Paragon."
+0x0068dc60,left,"GameModeDialog::HandleMessage_SkipDialogMessage: left: the first-Skip flag +0x309 and the skipped-lines count +0x30C are read only by AbortConversation (0x0068F470), which formats them into the ""%ls_S%u_W%u"" report name with TakeReply's +0x310; they are reset by ShowLine (0x0068E250) and ResetConversationState (0x0068F420), and no rule, script or save reads them."
+0x0068dc8e,left,"GameModeDialog::HandleMessage_SkipDialogMessage: left: +0x309 and +0x30C are read only by AbortConversation's ""%ls_S%u_W%u"" report name (0x0068F470); see 0x0068dc60."
+0x0068dd89,left,"GameModeDialog::HandleMessage_SkipDialogMessage: left: TakeReply(0) is queued for the start of the dialogue's next update (Dialogue::cut_skipped) where the exe takes it inside the handler; the handler runs in the same frame's message pass before the update, and nothing is observable between the two."
 0x0068ecc0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0068ed30,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0068ed40,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<Response*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -7881,6 +7888,7 @@ gog,decision,note
 0x0069ee60,not-needed,CCCreature::MarkPlacementDirty: sets the placement-dirty flags the controller update reads; Bevy transforms replace them
 0x0069f150,replaced,CCCreature::UpdateApproachTimeout: the approach timeout is counted by the clock in the app's Approach (approach.rs approach_timeout); same end: -10 once the timer is below 1
 0x0069f170,not-needed,`CCObject::UpdateModelLoads`: a second copy of 0x00695260.
+0x0069f18b,left,"CCCreature::SetModelLodLevel: left: +0x7BC is the pending appearance a creature holds from its model's build until CCreature::OnModelLoaded (0x006C04C0) hands it to BuildModel and clears it (ReleaseAnimationState 0x006A06B0 frees it); Paragon loads a model whole, so no creature is ever in the half-built state in which the exe skips the base and always calls UpdateAILevel, and set_band stores the band as the base (0x00695E00) does."
 0x0069f1d0,not-needed,`CCObject::SetModelLodMask`: a second copy of 0x00695200.
 0x0069f1e0,replaced,"`CCObject::SetPlotDestination`: core keeps the destination tags (interface.plot_destinations, plots.rs) and the host derives the flag."
 0x0069f470,not-needed,CCCreature::ReleasePortrait: frees the portrait renderer
@@ -15474,6 +15482,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0066e860,left,"CommandDeathBlow: #1 ported (the replacing target object); #2 (0x0066E90B) left: a null command pushed when the client command pool is absent has no player, script or save that can meet it, Paragon has no pool to be absent."
-0x00672410,left,"GetItemsInInventory: #1 ported (the optional flag); #2 (0x00672676) and #3 (0x00672556) left: they need the creature's +0xBE0 equipment attribute and the +0xBF0 container with its sub-container at +8 modelled, which Paragon keeps as one backpack (INFERRED on #169, plot and copper items filtered); a creature in Paragon always has equipment, so #3 is never met."
-0x00672cc0,left,"GetObjectsInAreaOrAOE: #1 (0x00672D1E, GetObjectsInArea 707 exists) and #3 (0x00672D3A, the optional tag) ported; #2 (0x00672DF9) and #4 (0x00672D8A) left: the result's order is the area's +0x680 or +0x690 list order, which Paragon gives by object id, the order objects are created in; it differs only for an object moved between areas, and the tag index order and exact tag compare are not modelled."

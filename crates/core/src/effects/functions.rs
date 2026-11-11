@@ -11,6 +11,9 @@ use crate::vm::machine::Machine;
 use crate::vm::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::{EngineData, ObjectType};
 
+/// The creator argument of `RemoveEffectsByParameters` that adds no `CreatorIs` matcher: -1 (`CMP EAX,-1` at 0x00673A5C).
+const CREATOR_ANY: u32 = u32::MAX;
+
 /// The null effect handle, as RSADD reserves it for an `effect` variable (effect_access.md "The factory returns null").
 pub(super) fn null_effect() -> Value {
     Value::Engine(Engine { kind: EFFECT, id: 0 })
@@ -294,10 +297,11 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
                 let creator = m.pop_object()?;
+                // CMP EAX,-1 / JZ at 0x00673A5C: only -1 omits CreatorIs; OBJECT_INVALID (0x7F000000) is matched.
                 self.remove_effects_where(target, |e| {
                     (kind == 0 || e.kind == kind)
                         && (ability <= 0 || e.ability == ability)
-                        && (creator == OBJECT_INVALID || e.creator == creator)
+                        && (creator == CREATOR_ANY || e.creator == creator)
                 });
             }
             594 => {

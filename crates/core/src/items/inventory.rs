@@ -415,8 +415,13 @@ impl Functions<'_> {
         items
     }
 
+    /// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`,
+    /// which compares the item's tag (+0xB8) with the string by `std::operator==` at 0x006A2EB7: case-sensitive).
     pub(super) fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
-        self.held_by_tag_in(o, tag, 1)
+        self.held(o, 1)
+            .into_iter()
+            .filter(|i| self.world.get(*i).is_some_and(|i| *i.tag == *tag))
+            .collect()
     }
 
     /// The items with a tag an object holds, by `GET_ITEMS_OPTION_*`.

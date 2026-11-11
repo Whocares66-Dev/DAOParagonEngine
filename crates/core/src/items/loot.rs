@@ -56,6 +56,9 @@ pub struct Loot {
 pub fn acquire_all_items(f: &mut Functions<'_>, receiver: u32, container: u32) -> Loot {
     let mut loot = Loot::default();
     if !f.possessor(container) || !f.possessor(receiver) {
+        // ForScript_MoveAllItems returns a default ItemMove (byte +0 = 0) for a null possessor, so the JNZ at 0x006A205B
+        // is not taken and the overlay flashes.
+        loot.failed = true;
         return loot;
     }
     // The list is copied first (0x00762E90), the moves made after.

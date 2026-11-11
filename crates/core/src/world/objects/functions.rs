@@ -117,7 +117,11 @@ impl Functions<'_> {
         if row == 0 || !model_level_at_most_2 {
             return;
         }
-        let mut e = self.new_effect(crate::effects::TYPE_VISUAL_EFFECT, object);
+        // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
+        let mut e = self.new_effect(
+            crate::effects::TYPE_VISUAL_EFFECT,
+            crate::effects::creator_of(self.world, object),
+        );
         e.duration_type = crate::effects::DURATION_INSTANT;
         e.duration = 0.0;
         e.ints = vec![row];
