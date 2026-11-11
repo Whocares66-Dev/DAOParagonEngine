@@ -21,6 +21,11 @@ say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 checks() {  # <base> <log dir>: the checks over the working tree against base
     local base=$1 log=$2
     mkdir -p "$log"
+    # What is mechanical is fixed, not reported (the user: "Shouldn't passing lint etc be a mechanical process"): clippy's
+    # own machine-applicable fixes on the core, then fmt. A porter only sees what needs judgement.
+    if [ "$FIX" = 1 ]; then
+        pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets --fix --allow-dirty --allow-staged" > "$log/clippy-fix.log" 2>&1
+    fi
     cargo fmt --all
     git add -A
     git diff --cached "$base" > "$log/patch.diff"
@@ -97,7 +102,7 @@ check)
     [ -d "$2" ] && [ -n "$3" ] || { echo "usage: gate.sh check <worktree> <build dir>"; exit 2; }
     cd "$2" || exit 2
     export CARGO_TARGET_DIR="$3"
-    checks origin/master "$TEMP/gate-check-$(basename "$3")"
+    FIX=1 checks origin/master "$TEMP/gate-check-$(basename "$3")"  # a porter's own tree: fix what is mechanical
     git reset -q
     [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
     exit $fail ;;
