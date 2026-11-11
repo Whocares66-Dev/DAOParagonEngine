@@ -35,19 +35,6 @@ impl Ring {
     }
 }
 
-/// `IsHostile` (+0x4E8) as `RestoreState` (0x006A8AC0, 0x006A8BC8) and `OnGroupChanged` (0x006B8250) keep it: the relation
-/// (0x0064B9A0) of the creature's group (+0x3C0) to the party leader's, read as 1; a stored flag the engine recomputes at
-/// those two, so read here from the groups as they are. A creature or leader that is not there is not hostile (0x006A8BF1).
-/// A reaction override (SetReactionOverride) is the object-to-object test's (0x0064B900), not this one's.
-fn hostile_to_leader(w: &paragon_core::World, id: u32) -> bool {
-    // A group not given is the constructor's -1 (0x00699670), hostile to nothing.
-    let group = |o: u32| w.get(o).map(|o| o.state.get("group").copied().unwrap_or(-1));
-    match (group(id), group(paragon_core::leader(w))) {
-        (Some(creature), Some(leader)) => w.hostile(creature, leader),
-        _ => false,
-    }
-}
-
 /// What a creature keeps of its selection ring (`CCCreature` +0xA0C its row, the mode-and-activity it last saw) and of the
 /// cursor (+0xA10): the engine's rings change only when a caller of the chooser runs, so these are what a run is compared with.
 #[derive(Component, Default)]
@@ -64,8 +51,7 @@ pub(crate) struct SelectionRing {
 /// no: `GameModeCombat`'s answers yes (0x004137C0); `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or
 /// with the explore camera in the tactical view (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view
 /// flag zc < 0.5, CAMERA.md), or with input state 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the
-/// base's no (0x005C5E80). Input state 0x3A is `RadialPartySelectMode`, read from [`crate::input::Inputs`]. The cursor's creature is the glow's hover (the global 0x00C06798 the target marker keeps) and
-/// `IsHostile` is hostility to the creature controlled (the setter's test 0x0064B9A0). The engine
+/// base's no (0x005C5E80). Input state 0x3A is `RadialPartySelectMode`, read from [`crate::input::Inputs`]. The ring's cursor flag (+0xA10) is the party's common attack target and its hostile flag (+0x4E8) the cached IsHostile, as below. The engine
 /// re-chooses only when a caller asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
 /// `selection_ring::set_location`, asked by `World::located`). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
 /// the health at slot 0x120 below 1).
@@ -89,7 +75,6 @@ pub(crate) fn selection_rings(
     time: Res<Time>,
     roots: Query<Entity, With<LevelRoot>>,
     camera: Option<Res<crate::camera::GameCamera>>,
-    glow: Option<Res<crate::render::glow::ObjectGlow>>,
     inputs: Res<crate::input::Inputs>,
 ) {
     let Ok(level_root) = roots.single() else { return };
@@ -107,7 +92,10 @@ pub(crate) fn selection_rings(
         );
     let members = paragon_core::party_members(w);
     let controlled = paragon_core::controlled(w);
-    let hover = glow.as_deref().and_then(|g| g.hover);
+    let target = paragon_core::common_attack_target(
+        w,
+        Some(&crate::scripting::install_data::InstallData::new(&install.0, None)),
+    );
     let controlled_has_ability = w
         .get(controlled)
         .is_some_and(|c| c.abilities.contains(&selection_ring::ABILITY));
@@ -129,9 +117,13 @@ pub(crate) fn selection_rings(
             controlled: object.0 == controlled,
             seen: o.creature.seen_by_party,
             interactive: crate::render::glow::interactive(o),
-            hostile: hostile_to_leader(w, object.0),
+            // The cached IsHostile byte (+0x4E8, 0x006AAD81): the party's group's hostility to the creature's, written by
+            // `OnGroupChanged` (0x006B8250) and kept by core (`cache_hostility`).
+            hostile: paragon_core::is_hostile(w, object.0),
             in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
-            targeted: hover == Some(object.0),
+            // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
+            // (0x00712700): the party's common attack target.
+            targeted: target == Some(object.0),
             controlled_has_ability,
         };
         // The callers of `UpdateSelectionRing` (EFFECTS.md): the creature's update (`AIUpdate` 0x006BD4D0, 0x006BD6C7: one

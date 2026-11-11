@@ -379,7 +379,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
 /// A creature's cached IsHostile byte (+0x4E8, `perception::IS_HOSTILE`): hostility to the party's group as `OnGroupChanged`
 /// (0x006B8250) and the group-hostility refresh write it, which the kinds (`0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 /
 /// TEST AL,AL / JZ 0x0070cbc3`) and the hostile target (`0070f375 LEA ECX,[EAX+0x4e8]`) read.
-fn is_hostile(world: &World, creature: u32) -> bool {
+pub fn is_hostile(world: &World, creature: u32) -> bool {
     world
         .get(creature)
         .is_some_and(|c| c.state.get(crate::combat::perception::IS_HOSTILE).copied().unwrap_or(0) != 0)
