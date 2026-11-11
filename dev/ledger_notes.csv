@@ -5911,7 +5911,6 @@ gog,decision,note
 0x005feb00,replaced,CCModule::RunEventScripts: vm/events.rs dispatch runs the module's script; the add-ins' extra scripts are not run yet (add-ins last)
 0x005ff010,replaced,"CCModule::ReadScriptVariablesFromCifs: daolib-sys Campaign.variables, DAOLib's campaign reader"
 0x005ff100,replaced,"CCModule::ReadRimTreesFromCifs: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
-0x005ff580,left,"CCModule::GetObjectIdByTag: the 64-character truncation and the sorted-index lower bound agree with a linear case-insensitive scan for the shipped data (tags under 64 characters, no waypoints sharing a tag with different case); duplicate-tag order is not observable with the shipped areas."
 0x005ff740,replaced,"CCModule::ReleaseResources: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005ff7a0,replaced,"Gff4::BlockRef::ReadVector3ById: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x005ff850,replaced,"CCModule::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the module's scripts)"
@@ -6906,7 +6905,6 @@ gog,decision,note
 0x00630e90,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00630ea0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00630f40,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
-0x00630f60,left,"CCParty::Update: left: the inventory-full byte +0x4A9 is written only by the constructor (0x0063A8AD, 0) and the clear in Update (0x00631005); a scan of every x86 reference to +0x4A9 finds no store of a non-zero value, so the event 0x55 is never raised."
 0x006310c0,replaced,The party's tokens: the app's.
 0x006315a0,not-needed,PartyMemberApproval::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006315c0,replaced,"Gff4::BlockRef::GetFloat: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -7323,7 +7321,6 @@ gog,decision,note
 0x00654d10,not-needed,ScriptCommand::DEBUG_SpawnDebugger: sets the VM debugger request only for a toolset run.
 0x00654e40,not-needed,ScriptCommand::ADDITEMSUBITEM: Rune-adding command outside script.ldf; no shipped .ncs calls it (Paragon's rune slots are set by the item functions)
 0x00654f30,not-needed,ScriptCommand::REMOVEITEMSUBITEM: Rune-removing command outside script.ldf; no shipped .ncs calls it
-0x00655000,left,"GetArea of an item answers the holder's area; the exe's stored field (+0x254) is stale for a held item, which no shipped script asks"
 0x00655a50,left,"GetDistanceBetweenObjects on an object whose class keeps the base slot 0x18 (-1.0): shipped scripts pass creatures, placeables and items"
 0x00655d90,not-needed,DisplayFloatyMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00655e00,not-needed,DisplayFloatyMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
@@ -7533,7 +7530,6 @@ gog,decision,note
 0x0068a5b0,not-needed,"NamedHashMap::NamedHashMap_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068a7e0,not-needed,CCArea::~CCArea: object construction or destruction plumbing; Rust values own their fields
 0x0068bf70,not-needed,CCArea scalar deleting destructor: object construction or destruction plumbing; Rust values own their fields
-0x0068bf90,left,"CCArea::AddObject: every arrival in Paragon builds its area through spawn_area, which queues ENTER once for the controlled creature, and the disabled-set gate is applied at delivery (events.rs), so the shipped transitions see the engine's ENTER; the per-add SetCurrent(true) and RoomAt/SetRoom steps have no state Paragon reads. A SetLocation add outside a transition is not a shipped path."
 0x0068c120,not-needed,"RoomDoorMap::RoomDoorMap_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068c1e0,not-needed,"CCArea::CCArea_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068ca40,not-needed,CCArea::CloneArea: copy of the engine structure (the shared character stage's clone)
@@ -7930,7 +7926,6 @@ gog,decision,note
 0x006a4f00,replaced,"LoadFromCreatureTemplate reads a creature template's appearance fields and its Equip_ItemList into the appearance: DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) does the same from the template (Character.cpp Equip_ItemList), used for cut actors made from a CreatureResRef."
 0x006a52c3,left,"CCCreature::UpdateInteractionMarker: the three inputs are the exe's: +0xA10 by UpdateSelectedTargetMarker (0x00712700, the common attack target), +0x42D by SetHighlighted (UpdateHighlightedObject 0x0070D6E0, glow hover) and force the highlight key's IsDown passed by GameModeExplore::UpdateInteractionMarkers (0x0070D340), which calls the slot only in the explore and combat modes, so nothing is evaluated or destroyed outside them."
 0x006a5490,replaced,UpdateLightSubsetIndex reads the cell's light subset at the creature and stores it; figure_light.rs reads the grid cell under the figure when it lights it.
-0x006a59d0,left,"CCCreature::ResetTwitchCountdown: the countdown is drawn at the creature's next idle-twitch pass in Paragon, at the command's end in the exe; the draw is the same rand() % (base / 2) + base from the same table row, so only which draw of the stream a creature gets differs, which neither a player nor a script can read."
 0x006a5ad0,replaced,CCCreature::MakeBodyfallSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006a5b00,replaced,CCCreature::MakeAbilityCastSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006a5b70,not-needed,"CCCreature::OnAnimEventWeaponBlocked: plays the weapon-blocked effect (vfx 8) at a clip event; effects, the app's"
