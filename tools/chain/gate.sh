@@ -52,12 +52,28 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     fi
     # The checks above take seconds; a failure there never costs the build below.
     if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
+    if [ -z "$(builds_needed "$base")" ]; then echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"; return; fi
     pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets '--' -D warnings" > "$log/clippy.log" 2>&1
     rc=$?; say "core clippy" $rc
     [ $rc = 0 ] || grep -E '^(error|warning)' "$log/clippy.log" | head -8
     pwsh -NoProfile -Command ".\\tools\\build.ps1 test -p paragon-core" > "$log/core-tests.log" 2>&1
     rc=$?; say "core tests" $rc
     [ $rc = 0 ] || grep -E 'FAILED|panicked' "$log/core-tests.log" | head -10
+}
+
+builds_needed() {  # <base>: the changed files that can alter a build, one a line; none: no cargo build is needed
+    # A comment, the ledger, a note or the gate's own tools build to the same binaries, so no build is spent on them
+    # (the user: "Why the fuck do we need to run a gate for a comment change"). A .rs file counts as comments only when
+    # every line it adds or removes is blank or a // comment.
+    local f
+    for f in $(git diff --name-only "$1"); do
+        case "$f" in
+        dev/*|*.md|tools/chain/*) ;;
+        *.rs) git diff -U0 "$1" -- "$f" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' \
+                | grep -qvE '^[-+][[:space:]]*(//.*)?$' && echo "$f" ;;
+        *) echo "$f" ;;
+        esac
+    done
 }
 
 gate_one() {  # <commit>...: one gate over these commits
@@ -100,11 +116,20 @@ gate_one() {  # <commit>...: one gate over these commits
         git add -u
         git -c core.autocrlf=true commit -q --amend --no-edit
     fi
+    if [ -n "$(git diff --name-only origin/master -- tools/chain)" ]; then  # the gate's tools: their own tests
+        python -m unittest discover tools/chain > scratch/gate/tools-tests.log 2>&1
+        say "tools tests" $?
+        [ $fail = 0 ] || tail -15 scratch/gate/tools-tests.log
+    fi
+    if [ -z "$(builds_needed origin/master)" ]; then
+        echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"
+    else
     # The app's two other feature sets compile too (a check, no second test run): master broke in both unseen on
     # 2026-11-11, since only the default set was built here.
     pwsh -NoProfile -Command '. ./tools/env.ps1; cargo clippy -p daolib-sys --all-targets -- -D warnings 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test --workspace 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo check -p paragon --no-default-features --all-targets 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo check -p paragon --features remote --all-targets 2>&1' > scratch/gate/tests.log 2>&1
     say "workspace clippy and tests" $?
     [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
+    fi
     { git log --format=%B origin/master..HEAD; git log -p --format= origin/master..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
     python "$HOME/.claude/hooks/pii_guard.py" --check scratch/gate/outgoing.txt > scratch/gate/pii.log 2>&1
     say "PII guard" $?
