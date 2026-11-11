@@ -61,7 +61,7 @@ impl Candidate {
 /// creature's area (its object-id vector, area+0x690), none where nobody is controlled (0x007C5440) or the creature is in no
 /// area (0x007C544F). An id that resolves to no object is skipped (0x007C54B3). The vector's order is the order the objects
 /// joined the area; here ids ascending, which the sort by screen x shows only for objects at one x, as a tie.
-pub fn area_object_ids(world: &crate::World) -> Vec<u32> {
+pub fn collect_candidates(world: &crate::World) -> Vec<u32> {
     let Some(area) = world
         .get(crate::party::controlled(world))
         .map(|c| c.area)
@@ -121,9 +121,9 @@ mod tests {
         let hero = w.hero();
         let here = w.add(ObjectType::Creature, "h", "h", a, [0.0; 3]);
         let there = w.add(ObjectType::Creature, "t", "t", b, [0.0; 3]);
-        assert!(area_object_ids(&w).is_empty(), "the hero is in no area");
+        assert!(collect_candidates(&w).is_empty(), "the hero is in no area");
         w.get_mut(hero).unwrap().area = a;
-        let ids = area_object_ids(&w);
+        let ids = collect_candidates(&w);
         assert!(ids.contains(&here) && ids.contains(&hero) && !ids.contains(&there));
     }
 

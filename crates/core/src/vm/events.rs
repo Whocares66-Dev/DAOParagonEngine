@@ -361,7 +361,7 @@ fn queue_controlled_exit(world: &mut World) -> bool {
     queue_exit_of(world, controlled, area)
 }
 
-/// `CCArea::RemoveObject` (0x0068B050) for any removal of an object from `area`, not the transitions' alone: the script's
+/// Part of `CCArea::RemoveObject` (0x0068B050): its EXIT for any removal of an object from `area`, not the transitions' alone: the script's
 /// `SetLocation` takes a creature out of the area it is in (`CCObject::SetLocation` 0x00696F90 -> `RemoveFromArea` 0x00697060), so
 /// the controlled creature's leaving by it queues the same EXIT (the id compared at 0x0068B115). Whether one was queued.
 pub(crate) fn queue_exit_of_removed(world: &mut World, object: u32, area: u32) -> bool {

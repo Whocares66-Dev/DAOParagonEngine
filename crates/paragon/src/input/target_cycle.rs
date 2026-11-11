@@ -76,7 +76,7 @@ pub fn cycle(
         selected.0 = None;
     }
     // `AreaObjectsIterator::CollectCandidates` (0x007C5430): only the controlled creature's area's objects.
-    let in_area = paragon_core::area_object_ids(w);
+    let in_area = paragon_core::collect_candidates(w);
     let mut candidates: Vec<Candidate> = Vec::new();
     for (object, at, visibility) in &objects {
         let id = object.0;

@@ -201,7 +201,7 @@ pub use interface::quickbar::{
 };
 pub use interface::sound::SoundRequest;
 pub use interface::target_cycle::{
-    Candidate, TARGET_RADIUS, TargetRule, area_object_ids, get_targeting_start_object_id, step_sorted_target,
+    Candidate, TARGET_RADIUS, TargetRule, collect_candidates, get_targeting_start_object_id, step_sorted_target,
 };
 pub use interface::views;
 pub use interface::worldmap::{
