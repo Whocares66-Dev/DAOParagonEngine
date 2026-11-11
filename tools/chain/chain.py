@@ -1487,6 +1487,13 @@ def cmd_status(a):
 # ---------------------------------------------------------------- new and rerun
 
 def resolve_commit(rev):
+    """A remote ref (origin/master, the default) is fetched first: a new run always starts at the latest pushed ledger
+    and code, never a stale local copy (the user, 2026-11-10: "Always move to latest ledger before new sweep"). A fetch
+    that fails stops the run rather than start it on old data."""
+    if rev.startswith(("origin/", "refs/remotes/origin/")):
+        branch = rev.split("origin/", 1)[1]
+        subprocess.run(["git", "-C", REPO, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                        "fetch", "-q", "origin", branch], check=True)
     return git("rev-parse", rev).decode().strip()
 
 
