@@ -1700,9 +1700,18 @@ impl Functions<'_> {
             }
             // RemoveNonPartyFollower 0x006613E0: handler (DAOLib dev/script_commands)
             352 => {
-                // RemoveNonPartyFollower (0x00631E00): out of the list; not made inactive.
+                // RemoveNonPartyFollower (0x00631E00): only an id in the list does anything (0x00631E19): it leaves the list and
+                // the creature, where there is one, has UpdateAILevel run on it (0x00631E60: slot 0x154), so its level is
+                // chosen without the list's membership. It is not made inactive. Its LOD class +0x240 returning to 1 is the
+                // list's membership again (the band pass reads it so); the exe also clears the bool at +0xB70 and the
+                // animation host's unavailable levels, which Paragon does not keep, and releases the party area slot, which
+                // move_marker.rs's per-update pass does.
                 let o = m.pop_object()?;
-                self.world.party_state.non_party.retain(|&f| f != o);
+                let list = &mut self.world.party_state.non_party;
+                if let Some(at) = list.iter().position(|&f| f == o) {
+                    list.remove(at);
+                    update_ai_level(self.world, o);
+                }
             }
             396 => {
                 // AddToParty (oCreatureToAdd, oPlayer), registered by the exe and commented out of

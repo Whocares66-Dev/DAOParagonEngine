@@ -502,10 +502,11 @@ impl Functions<'_> {
                 // for any object, active or not, at once: a vector of squared length 1e-6 or less is (1, 0, 0), east; a z is
                 // kept, so a tilted or vertical one stays so.
                 let v = crate::angle::normalized(m.pop_vector()?);
-                if let Some(o) = self.world.get_mut(o) {
-                    o.orientation = v;
+                // An id that is no object does nothing (0x006553A0).
+                if let Some(x) = self.world.get_mut(o) {
+                    x.orientation = v;
+                    self.world.place(o);
                 }
-                self.world.place(o);
             }
             464 => {
                 // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's
@@ -972,8 +973,10 @@ impl Functions<'_> {
             }
             // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
             626 => {
-                // None are playing, so clearing them succeeds.
-                m.pop_object()?;
+                // Clear(object, object is -1, 1) on the ambient manager (0x00651129): the entries the creature owns or whose
+                // conversation has it, or all of them for no object, ended; the host ends the barks it plays. TRUE.
+                let object = m.pop_object()?;
+                self.world.interface.ambient_clears.push(object);
                 m.push(Value::Int(1));
             }
             // Locals of type resource (`ScriptBackend::ForScript_GetLocalResource` 0x00703370, `ForScript_SetLocalResource`

@@ -1346,6 +1346,28 @@ fn start(
     }
     // Barks ended this frame (their despawns wait for the frame's end), so none has its end action run twice.
     let mut ended = HashSet::new();
+    // What the scripts' ClearAmbientDialogs (0x006510F0) asked: `Clear(creature, creature is none, 1)` (0x006FF8E0), the barks
+    // the creature owns or is in ([`rules::bark_of`]), or every one for none.
+    let clears = std::mem::take(&mut world.0.interface.ambient_clears);
+    if !clears.is_empty() {
+        let mut scripts = Installed {
+            install: &install.0,
+            cache: &mut cache,
+            talks: Some(&talks),
+        };
+        let mut run = Runner {
+            world: &mut world,
+            scripts: &mut scripts,
+            talks: &talks,
+            owner: paragon_core::OBJECT_INVALID,
+            passed: 0,
+        };
+        for id in clears {
+            clear_barks(&mut commands, &mut run, &barks, &mut ended, |bark| {
+                id == paragon_core::OBJECT_INVALID || rules::bark_of(bark.entry.owner, &bark.participants, id)
+            });
+        }
+    }
     while dialogue.0.is_none() {
         let Some(s) = world.0.conversation.take() else { break };
         let mut scripts = Installed {

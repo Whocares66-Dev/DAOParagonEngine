@@ -437,8 +437,7 @@ impl Functions<'_> {
                 // 0x0071DD10): the creature's modal abilities switched on (the stats' +0xF8 list) whose asked
                 // conditions fail now (`ForScript_CanUseConditionedAbility` 0x0071C310 not 1); empty for an invalid
                 // or non-creature. player_core's UNEQUIP asks 0xC7 and removes their upkeep (#321).
-                // inferred The exe walks the list in the order the modes were switched on; Paragon keeps a set, so in
-                // the order of their ids, as modal.rs's walk does (#169).
+                // The exe walks the list in the order the modes were switched on (0x0071DD20), which `modal` keeps.
                 let o = m.pop_object()?;
                 let conditions = m.pop_int()?;
                 let mut modes: Vec<i32> = self
@@ -446,7 +445,6 @@ impl Functions<'_> {
                     .get(o)
                     .filter(|o| o.kind == ObjectType::Creature)
                     .map_or(Vec::new(), |o| o.creature.modal.to_vec());
-                modes.sort_unstable();
                 modes.retain(|&a| !self.conditions_met(o, a, conditions));
                 m.push(Value::Array(INTS, modes.into_iter().map(Value::Int).collect()));
             }
@@ -689,8 +687,13 @@ impl Functions<'_> {
                     .get(o)
                     .map(|o| o.state.get(crate::world::WEAPON_SET).copied().unwrap_or(0))
                 {
-                    let next = if set == 0 || set == 1 { set } else { 1 - now };
-                    self.switch_weapon_set(o, next);
+                    // A set below the count (two) is switched to; -1 is the other of the two; any other number changes
+                    // nothing (ForScript_SwitchWeaponSet, 0x0065CCFF).
+                    match set {
+                        0 | 1 => self.switch_weapon_set(o, set),
+                        -1 => self.switch_weapon_set(o, 1 - now),
+                        _ => {}
+                    }
                 }
             }
             178 => {

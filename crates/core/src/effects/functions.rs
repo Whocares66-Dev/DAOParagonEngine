@@ -82,7 +82,13 @@ impl Functions<'_> {
             // Effect 0x0065C460: handler (DAOLib dev/script_commands)
             19 => {
                 let kind = m.pop_int()?;
-                let e = self.new_effect(kind, m.caller);
+                // The creator is the caller's id only where it is a game object, an area of effect's replaced by its own
+                // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510); else it stays -1.
+                let creator = match self.world.get(m.caller) {
+                    None => OBJECT_INVALID,
+                    Some(o) => o.aoe.as_ref().map_or(m.caller, |a| a.creator),
+                };
+                let e = self.new_effect(kind, creator);
                 let v = self.keep_effect(e);
                 m.push(v);
             }

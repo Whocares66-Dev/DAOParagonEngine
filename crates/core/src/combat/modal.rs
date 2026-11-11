@@ -143,8 +143,15 @@ impl Functions<'_> {
         } else if changed {
             o.creature.modal.retain(|&a| a != ability);
         }
+        // A call that changed nothing still tells the interface, with INT_MIN (0x0071DAD2): SetAbilityGuiAttribute
+        // (0x00719A40) stores what it is given in the instance's Status (Attribute<int>::Set 0x004A97D0), so a repeat of
+        // the state it is in leaves INT_MIN there.
+        let value = if changed { i32::from(on) } else { i32::MIN };
         if !changed {
-            // The GUI call goes out with INT_MIN, which the interface's instance ignores (INFERRED, #169).
+            match o.creature.ability_gui.iter_mut().find(|g| g.ability == ability) {
+                Some(g) => g.value = value,
+                None => o.creature.ability_gui.push(AbilityGuiAttribute { ability, value }),
+            }
             return;
         }
         if let Some(tree) = tree.filter(|_| hands_allow) {
@@ -152,7 +159,6 @@ impl Functions<'_> {
                 .blend_tree_changes
                 .push(BlendTreeChange { tree, on, queued: true });
         }
-        let value = i32::from(on);
         match o.creature.ability_gui.iter_mut().find(|g| g.ability == ability) {
             Some(g) => g.value = value,
             None => o.creature.ability_gui.push(AbilityGuiAttribute { ability, value }),
@@ -652,35 +658,26 @@ mod tests {
     }
 
     #[test]
-    fn the_interface_is_told_of_a_mode_only_when_its_state_changes() {
-        // 0x0071DA90's last call, SetAbilityGuiAttribute 0x00719A40: 1 on, 0 off, nothing for a call that changed nothing.
+    fn the_interface_is_told_of_every_call_and_a_repeat_leaves_int_min() {
+        // 0x0071DA90's last call, SetAbilityGuiAttribute 0x00719A40 (stores its value): 1 on, 0 off, INT_MIN for a call that
+        // changed nothing.
         let (mut world, _, c) = scene(&[]);
         let gui = |w: &World| w.get(c).unwrap().creature.ability_gui.clone();
+        let told = |value| [AbilityGuiAttribute { ability: OTHER, value }];
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
         f.set_modal_ability(c, OTHER, false);
-        assert!(gui(&world).is_empty());
+        assert_eq!(gui(&world), told(i32::MIN));
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
         f.set_modal_ability(c, OTHER, true);
+        assert_eq!(f.world.get(c).unwrap().creature.ability_gui, told(1));
         f.set_modal_ability(c, OTHER, true);
-        assert_eq!(
-            gui(&world),
-            [AbilityGuiAttribute {
-                ability: OTHER,
-                value: 1
-            }]
-        );
+        assert_eq!(gui(&world), told(i32::MIN));
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
         f.set_modal_ability(c, OTHER, false);
-        assert_eq!(
-            gui(&world),
-            [AbilityGuiAttribute {
-                ability: OTHER,
-                value: 0
-            }]
-        );
+        assert_eq!(gui(&world), told(0));
     }
 
     #[test]

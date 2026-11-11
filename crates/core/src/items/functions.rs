@@ -371,12 +371,10 @@ impl Functions<'_> {
                     return Ok(());
                 }
                 let party = self.world.party();
-                let items: Vec<u32> = self
-                    .held(party, OPTION_BACKPACK)
-                    .into_iter()
-                    .filter(|&i| self.item(i).is_some_and(|i| !i.plot))
-                    .collect();
+                let items: Vec<u32> = self.held(party, OPTION_BACKPACK);
                 for item in items {
+                    // Every item the iterator yields is noted, plot or not (0x00638DAE tests nothing); the move that follows
+                    // (0x00762E90) is what leaves a plot item where it is.
                     self.world.party_state.stored_items.insert(
                         item,
                         StoredItem {
@@ -385,7 +383,9 @@ impl Functions<'_> {
                             weapon_set: 0,
                         },
                     );
-                    self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
+                    if self.item(item).is_some_and(|i| !i.plot) {
+                        self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
+                    }
                 }
                 self.set_interactive(chest);
             }
@@ -451,16 +451,15 @@ impl Functions<'_> {
                 for item in self.stored_in(chest, follower) {
                     // Placed as a move is (0x00762990: the slot's test first, then out of the chest, then in): the chest's
                     // removal is `CCPlaceable::OnItemRemoved` (0x0074FC60: REMOVED, the party forgets the item as
-                    // stored, the emptied check), which `take_item` is. That the slot's test is `can_equip_in_slot` is
-                    // INFERRED (0x007611A0 not read whole).
+                    // stored, the emptied check), which `take_item` is. The moves run with the inventory flags' 0x100 held
+                    // (NO_WRAPPER_CHECK: ItemLocation::CanAddChecked 0x007611A0 answers true while it is set, 0x0063942C), as
+                    // 346 and 347 run theirs, so an item the follower could no longer equip goes back all the same.
                     if let Some(at) = self.world.party_state.stored_items.get(&item).copied() {
                         let (slot, set) = (at.slot as i32, at.weapon_set as i32);
-                        let takes = self.world.inventory_flags & NO_WRAPPER_CHECK != 0
-                            || self.can_equip_in_slot(follower, item, slot, true) == super::equipment::EQUIP_OK;
-                        if takes {
-                            self.take_item(item);
-                            self.equip(follower, item, slot, set);
-                        }
+                        self.with_flags(NO_WRAPPER_CHECK, |f| {
+                            f.take_item(item);
+                            f.equip(follower, item, slot, set);
+                        });
                     }
                 }
             }

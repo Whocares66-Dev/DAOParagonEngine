@@ -353,9 +353,9 @@ impl Functions<'_> {
         }
         // SetGameCompletionPercentage 0x00663CD0.
         if command == 844 {
-            // SetGameCompletionPercentage (0x0073BF80, inventory.md): clamped to 0..100, NaN 100.
+            // SetGameCompletionPercentage (0x0073BF80, inventory.md): clamped to 0..100, NaN 0 (the compare is unordered, 0x0073BF8D).
             let p = m.pop_float()?;
-            self.world.interface.completion = if p.is_nan() { 100.0 } else { p.clamp(0.0, 100.0) };
+            self.world.interface.completion = if p.is_nan() { 0.0 } else { p.clamp(0.0, 100.0) };
             return Ok(());
         }
         // CharGen_ClearAbilityList 0x0066A0D0.

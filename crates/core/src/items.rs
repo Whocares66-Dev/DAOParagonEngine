@@ -449,7 +449,8 @@ fn stat_of(data: &dyn Data, base_item: i32, material_type: i32, stat: i32) -> f3
     let material = data
         .m2da_int(MATERIAL_TYPES, "Material", material_type, "")
         .unwrap_or(0);
-    let factor = if material > 0 {
+    // Any material but 0 asks materialrules (0x00753D33: `JZ` skips only 0).
+    let factor = if material != 0 {
         data.m2da_float(MATERIAL_RULES, &label, material, "")
     } else {
         None

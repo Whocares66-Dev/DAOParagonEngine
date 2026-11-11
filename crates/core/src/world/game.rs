@@ -440,7 +440,8 @@ impl Functions<'_> {
             // GetArraySize 0x006608F0: handler (DAOLib dev/script_commands)
             708 => match m.pop()? {
                 Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),
-                v => return Err(format!("an array wanted, {v:?} found")),
+                // A value that is not an array has size 0, pushed as the command's answer (0x006609AD).
+                _ => m.push(Value::Int(0)),
             },
             // GetGameMode (0x0065E490, DAOLib dev/script_commands/game_modes.md): the mode as the
             // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
@@ -474,12 +475,12 @@ impl Functions<'_> {
             }
             720 => {
                 // SetCreatureGoreLevel (0x0065D650, bio_appearance.md): on a creature, within 0
-                // and 1 (a NaN passes the exe's compares, and Rust's clamp, as it is); the model's
+                // and 1 (CAppearance::SetGore stores 1.0 for a NaN, 0x0065D6AD: its compare is unordered); the model's
                 // blood is the host's to draw from it.
                 let o = m.pop_object()?;
                 let g = m.pop_float()?;
                 if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
-                    o.gore = g.clamp(0.0, 1.0);
+                    o.gore = if g.is_nan() { 1.0 } else { g.clamp(0.0, 1.0) };
                 }
             }
             // GetLowResTimer: the game's clock in milliseconds.
@@ -521,11 +522,13 @@ impl Functions<'_> {
             // GetPartyPlotFlag 0x00660200: handler (DAOLib dev/script_commands)
             660 => {
                 // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): there is one party.
-                let owner = m.pop_object()?;
+                // oParty is popped and not read (there is one party); the plot script's GET_PLOT event is given the command's
+                // caller as its owner (0x00660323: `MOV EDX,[EDI+0x8]`), as SetPartyPlotFlag's is.
+                m.pop_object()?;
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
                 let call_script = m.pop_int()? != 0;
-                let set = self.plot_flag(&plot, flag, owner, call_script);
+                let set = self.plot_flag(&plot, flag, m.caller, call_script);
                 m.push(Value::Int(set.into()));
             }
             661 => {
@@ -591,15 +594,17 @@ impl Functions<'_> {
                 let column = m.pop_string()?;
                 let row = m.pop_int()?;
                 let file = m.pop_string()?;
-                let data = self.data.ok_or("GetM2DA with no data tables")?;
+                // No data tables (no rules loaded) is no table found: the command's own empty answer is pushed (0x0065424E,
+                // 0x00653FEE: the lookup is skipped, not the push).
+                let data = self.data;
                 m.push(match command {
-                    667 => Value::Int(data.m2da_int(table, &column, row, &file).unwrap_or(0)),
-                    138 => Value::Float(data.m2da_float(table, &column, row, &file).unwrap_or(0.0)),
+                    667 => Value::Int(data.and_then(|d| d.m2da_int(table, &column, row, &file)).unwrap_or(0)),
+                    138 => Value::Float(data.and_then(|d| d.m2da_float(table, &column, row, &file)).unwrap_or(0.0)),
                     13 => Value::Resource(Arc::from(
-                        data.m2da_string(table, &column, row, &file).unwrap_or_default(),
+                        data.and_then(|d| d.m2da_string(table, &column, row, &file)).unwrap_or_default(),
                     )),
                     _ => Value::String(Arc::from(
-                        data.m2da_string(table, &column, row, &file).unwrap_or_default(),
+                        data.and_then(|d| d.m2da_string(table, &column, row, &file)).unwrap_or_default(),
                     )),
                 });
             }
@@ -614,7 +619,10 @@ impl Functions<'_> {
             // GetTlkTableString 0x00654B50: handler (DAOLib dev/script_commands)
             14 => {
                 let id = m.pop_int()?;
+                // A gender other than 0 or 1 is 0 (0x00654BFA); the exe also leaves it as the table's current gender
+                // (+0x1C), which the host's talk table follows through SetPartyLeader's (party_state.talk_female).
                 let gender = m.pop_int()?;
+                let gender = if matches!(gender, 0 | 1) { gender } else { 0 };
                 let s = self
                     .data
                     .and_then(|d| d.string_of_gender(id, gender).or_else(|| d.string(id)));

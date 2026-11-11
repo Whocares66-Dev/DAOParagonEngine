@@ -265,27 +265,38 @@ pub fn arity_of(command: u16) -> Option<u8> {
 
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        // The commands whose handlers pop their last argument only where the instruction carries it, else take it as 0:
-        // GetPartyPlotFlag's nCallScript with more than 3 (0x00660200), SetPartyPlotFlag's with more than 4 (0x0065FB90),
-        // SetCanLevelUp's unused int with more than 1 (0x00662EA0). A shorter call has the 0 put under its arguments here, so
-        // the handlers pop as for a full one.
-        let short = match command {
+        // The commands whose handlers pop their last argument only where the instruction carries it, else take it as the
+        // default: GetPartyPlotFlag's nCallScript with more than 3 (0x00660200), SetPartyPlotFlag's with more than 4
+        // (0x0065FB90), SetCanLevelUp's unused int with more than 1 (0x00662EA0), the 2DA file name of GetM2DAString
+        // (0x00653EF0), GetM2DAResource (0x00654150), GetM2DAFloat (0x006547C0) and GetM2DAInt (0x006544F0) with more than 3
+        // (the empty name), of GetM2DARows (0x006549D0) with more than 1, and SpawnBodyBag's bForce with more than 1
+        // (0x0065E3D6). A shorter call has the default put under its arguments here, so the handlers pop as for a full one.
+        let default = match command {
             // GETPARTYPLOTFLAG 0x00660200: `006602c4 CMP dword ptr [ESP+0x50],0x3 / JLE 0x006602df` skips the pop.
-            0x294 => args <= 3,
+            0x294 if args <= 3 => Some(Value::Int(0)),
             // SETPARTYPLOTFLAG 0x0065FB90: `0065fc74 CMP dword ptr [ESP+0x54],0x5 / JL 0x0065fc8f`.
-            0x295 => args < 5,
+            0x295 if args < 5 => Some(Value::Int(0)),
             // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
             // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
-            0x2F8 => args < 2,
-            _ => false,
+            0x2F8 if args < 2 => Some(Value::Int(0)),
+            // GetM2DAString 9, GetM2DAResource 13, GetM2DAFloat 138, GetM2DAInt 667: `CMP argc,3 / JLE` skips the file's pop.
+            9 | 13 | 138 | 667 if args <= 3 => Some(Value::String(Arc::from(""))),
+            // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
+            11 if args < 2 => Some(Value::String(Arc::from(""))),
+            // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
+            672 if args < 2 => Some(Value::Int(0)),
+            _ => None,
         };
-        if short {
+        let args = if let Some(default) = default {
             let given: Vec<Value> = (0..args).map(|_| m.pop()).collect::<Result<_, _>>()?;
-            m.push(Value::Int(0));
+            m.push(default);
             for v in given.into_iter().rev() {
                 m.push(v);
             }
-        }
+            args + 1
+        } else {
+            args
+        };
         // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: pops the package's name and pushes
         // whether it is loaded (0x006657B0 → 0x005FBC10 on the ModuleResourceManager, `[app+0xC0]`; DAOLib
         // dev/script_commands/item_prop.md): whether the name, in any case, is in the RUNNING CAMPAIGN's .cif
@@ -553,7 +564,9 @@ impl Host for Functions<'_> {
             // GetObjectType 0x00659470: handler (DAOLib dev/script_commands)
             207 => {
                 let object = m.pop_object()?;
-                m.push(Value::Int(self.world.get(object).map_or(0, |o| o.kind.bit())));
+                // The party is not answered by the object array's lookup (0x00659470, as IsObjectValid): type 0.
+                let kind = self.world.get(object).filter(|o| o.kind != ObjectType::Party);
+                m.push(Value::Int(kind.map_or(0, |o| o.kind.bit())));
             }
             // GetTag 0x006596A0: handler (DAOLib dev/script_commands)
             208 | 209 => {
@@ -561,7 +574,10 @@ impl Host for Functions<'_> {
                 let o = self.world.get(object);
                 m.push(text(
                     o.map(|o| {
-                        if command == 208 {
+                        if command == 208 && o.kind == ObjectType::Party {
+                            // The party has no slot 0x18 and is neither an area nor the module: the empty resref (0x006595EA).
+                            String::new()
+                        } else if command == 208 {
                             // GetResRef (0x006594E0): the wide string at +0x1CC, the resref the creature was loaded from
                             // (CCCreature::LoadTemplate 0x006A27B0: ResRef::ToCString). A pooled creature was made by
                             // CreatePoolCreatures from the pool's resource as given, extension and all.
@@ -764,7 +780,11 @@ impl Host for Functions<'_> {
                     crate::world::seconds_to_days(seconds),
                     crate::world::seconds_to_day_milliseconds(seconds),
                 );
-                self.world.add_event_delta_time(object, days, ms, e, script);
+                // An object id that is not a live game object queues nothing and the event is freed (0x00657FFA:
+                // GetGameObjectById answers null, 0x00658076); the script name is not assigned either.
+                if self.world.get(object).is_some() {
+                    self.world.add_event_delta_time(object, days, ms, e, script);
+                }
             }
             _ => unreachable!("arity() lists only these"),
         }

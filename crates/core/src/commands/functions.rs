@@ -653,9 +653,14 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            // GetCommandIsPlayerIssued (0x00651090): 0 for a script's command; the host's orders do
-            // not mark theirs yet. GetCommandPriority (0x0066EC10): always 0, nothing read.
-            628 | 730 => {
+            // GetCommandIsPlayerIssued (0x00651090): the command's +0x10, which QueuePlayerCommand sets (FLAG_PLAYER here),
+            // 0 for a script's own and for the null command.
+            628 => {
+                let c = self.pop_command(m)?;
+                m.push(Value::Int(c.flag(super::FLAG_PLAYER).into()));
+            }
+            // GetCommandPriority (0x0066EC10): always 0, nothing read.
+            730 => {
                 self.pop_command(m)?;
                 m.push(Value::Int(0));
             }
@@ -747,16 +752,13 @@ impl Functions<'_> {
                     // GetEventLocation (0x00658470, events.md): the event keeps a position alone
                     // (its vector), (0, 0, 0) past the end; the area is its creator's where the
                     // creator is now, 0 (not OBJECT_INVALID) for a creator that is not there; the
-                    // orientation (0, 0, 0), a facing of 0 here (a location keeps a facing, not a
-                    // vector: the exe's empty orientation reads back as -90 through
-                    // GetFacingFromLocation, not represented).
+                    // orientation (0, 0, 0, w) the empty one, which GetFacingFromLocation reads back as -90 (0x00658577).
                     let area = self.world.get(e.creator).map_or(0, |o| o.area);
                     let position = e.locations.get(i).map_or([0.0; 3], |l| l.position);
                     let v = self.keep_location(Location {
                         area,
                         position,
-                        facing: 0.0,
-                        orientation: None,
+                        ..Location::empty()
                     });
                     m.push(v);
                 } else {

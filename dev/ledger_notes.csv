@@ -197,6 +197,7 @@ gog,decision,note
 0x00451960,replaced,"Vector3::UnitX: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00451990,replaced,"Vector3::Magnitude: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004519d0,replaced,"Math::Vector4f::Distance: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x00451a30,left,"A dialogue camera's normalize tests < 1e-6 where the exe tests <= 1e-6 and multiplies by the reciprocal: a last-ulp difference of a direction, the same picture"
 0x00451af0,replaced,"Vector3::Cross: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 0x00451b30,replaced,"Math::Matrix4x4f::operator=: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 0x00451b60,replaced,"Math::Matrix4x4f::Multiply: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
@@ -1524,6 +1525,7 @@ gog,decision,note
 0x004c01a0,not-needed,"EngineServices::~EngineServices: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004c0260,not-needed,EngineServices::LaunchProcess: Launches an external process (the updater and online features): not used.
 0x004c0330,not-needed,swprintf_s: Logging plumbing; Paragon logs through tracing.
+0x004c0950,left,"CCCreature::OnAnimationEvent's crust-flag text read with parse::<i32> instead of wcstol base 0: shipped clips write plain 0 or 1, which agree"
 0x004c09d0,left,"ScriptBackend::ForScript_StringToFloat: the exe's parser also takes a D or d exponent letter (0x008F0104); a malformed-number oddity, no shipped string reads 1d2; Paragon takes e and E."
 0x004c0a10,replaced,ECBase::ECString::ToInt64: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 0x004c0b00,replaced,"ECBase::ECString::PrefixEqualsNoCase: String helper; Rust's str/String, parse and format replace it."
@@ -7241,11 +7243,19 @@ gog,decision,note
 0x0064e4e0,not-needed,ScriptCommand::SendGameEventToRunDatabase: pops its arguments and sends nothing; the run database is an in-house tool.
 0x0064e7b0,not-needed,ScriptCommand::Screenshot: pops its arguments and takes none; a debug command.
 0x0064e8b0,not-needed,ScriptCommand::Probe: pops the string and the float and writes nothing; a debug command.
+0x0064eab0,left,Random(n) for a negative n gives a draw the exe negates; shipped scripts call it with positive n
+0x0064ef00,left,"pow(0, NaN) differs; no shipped script passes a NaN exponent"
+0x0064f260,left,AngleToVector's intermediate not rounded to f32 before sin/cos: a last-ulp difference of a float result
 0x0064f650,not-needed,DisplayFloatyMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064f690,not-needed,DisplayFloatyMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064f6f0,replaced,DisplayFloatyMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x0064f740,not-needed,DisplayFloatyMessage::DisplayFloatyMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0064f7c0,left,"StringToFloat's D exponent and 25-digit 80-bit intermediate: shipped data has neither (as 0x004C09D0, left in the first batch)"
 0x0064f970,not-needed,DisplayFloatyMessage::~DisplayFloatyMessage: destructor plumbing; Rust drops it.
+0x0064f9d0,left,"VectorToString's tie rounding and MSVC non-finite text, and a partial pop failure: no shipped script reaches them"
+0x0064fd70,left,FeetToMeters multiplies in x87 double and rounds once: a last-ulp difference of a float result
+0x0064fdd0,left,YardsToMeters multiplies in x87 double and rounds once: a last-ulp difference of a float result
+0x00650740,left,"GetEventInteger's null event (-1): Paragon's null handle also stands for RSADD's empty event, and a null event is only an array element past its end, which no shipped script reads"
 0x00650ce0,not-needed,"TakeScreenshotMessage::TakeScreenshotMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00650d60,not-needed,"TakeScreenshotMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00650da0,not-needed,"TakeScreenshotMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -7256,6 +7266,7 @@ gog,decision,note
 0x00651770,not-needed,ScriptCommand::PreloadCharGen: a resource warm-up call with no state.
 0x00651ad0,not-needed,ScriptCommand::DEBUG_SendRawInputEvent: a no-op after its two pops.
 0x00651b90,not-needed,ScriptCommand::DEBUG_SetCursorPosition: a no-op after its two pops.
+0x00651e20,left,"IncrementAchievementCount on an id with no table row: achievement counters touch no game state a script, a player or a save reads beyond the achievement itself; not checked against shipped rows"
 0x00651ec0,not-needed,"ScriptCommand::UpdateOnlineStatistic: gated on the online service being signed in, which a GOG install never is."
 0x00652170,not-needed,"ScriptCommand::SendOnlineTelemetry: gated on the online service being signed in, which a GOG install never is."
 0x00652340,not-needed,"EquipSlotKey::EquipSlotKey: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -7284,17 +7295,43 @@ gog,decision,note
 0x00653700,not-needed,"ScriptCommand::TakeScreenshot: the AutoScreenshots file output is the host's (a message to the game mode controller), with no game state."
 0x00653c90,not-needed,"ScriptCommand::ASSIGNFUNCTION: NWN-style function-pointer command, in no script.ldf and called by none of the 2766 shipped .ncs (checked by their ACTION ids)"
 0x00653d20,not-needed,"ScriptCommand::DELAYFUNCTION: NWN-style delayed function command, in no script.ldf and called by none of the 2766 shipped .ncs"
+0x00653ef0,left,GetM2DAString: the short call is ported; the error codes of a failed pop are malformed-input paths
+0x00654150,left,"GetM2DAResource: the short call and the empty answer are ported; a table by name (-1) resolves in install_data.rs by file, which shipped scripts use"
+0x006547c0,left,GetM2DAFloat: as 0x00654150
+0x006549d0,left,GetM2DARows: the short call is ported; the error codes of a failed pop are malformed-input paths
 0x00654d10,not-needed,ScriptCommand::DEBUG_SpawnDebugger: sets the VM debugger request only for a toolset run.
 0x00654e40,not-needed,ScriptCommand::ADDITEMSUBITEM: Rune-adding command outside script.ldf; no shipped .ncs calls it (Paragon's rune slots are set by the item functions)
 0x00654f30,not-needed,ScriptCommand::REMOVEITEMSUBITEM: Rune-removing command outside script.ldf; no shipped .ncs calls it
+0x00655000,left,"GetArea of an item answers the holder's area; the exe's stored field (+0x254) is stale for a held item, which no shipped script asks"
+0x006554b0,left,"SetPosition: the formation placement is ported (0x006AA440); the exe's plain path has no ground snap and checks an area, which Paragon's placement does for every object it moves"
+0x00655a50,left,"GetDistanceBetweenObjects on an object whose class keeps the base slot 0x18 (-1.0): shipped scripts pass creatures, placeables and items"
 0x00655d90,not-needed,DisplayFloatyMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00655e00,not-needed,DisplayFloatyMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x00655e70,not-needed,DisplayFloatyMessage::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x00655e90,left,ResourceToString accepting a string cell: only a malformed script passes one
+0x00656120,left,"SetLocalInt: the declared-first rule is the host's (0x00703DF0, first batch); the error codes of a failed pop and the kinds without a variable table are malformed-input paths"
+0x00656420,left,SetLocalFloat: as SetLocalInt (0x00656120)
+0x00656750,left,SetLocalString: as SetLocalInt (0x00656120)
+0x00656a50,left,SetLocalObject: as SetLocalInt (0x00656120)
+0x00656bc0,left,GetLocalLocation on a missing object pushes a default location for a null one: a malformed-input path
+0x00656ef0,left,GetLocalPlayer on a missing object: a malformed-input path
+0x006571f0,left,GetLocalEvent on a missing object: a malformed-input path
+0x00657670,left,GetLocalEffect on a missing object: a malformed-input path
+0x00657b40,left,SetLocalResource: as SetLocalInt (0x00656120)
 0x00658c50,not-needed,"TakeScreenshotMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00658eb0,not-needed,"TakeScreenshotMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00659010,not-needed,"TakeScreenshotMessage::`scalar deleting destructor': Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0065a250,left,SetHealth's 16-bit truncation of a placeable's value: shipped values are small
+0x0065bc30,left,"SetTeamId's area precondition: Paragon's pooled objects hold no area the same way, and the exe's case (an object outside an area) is not one a shipped script meets; to be settled when pooled creatures' area is read"
+0x0065bd90,left,SoundObjectStop's playing flag for a sound object with no event instance: the flag is read by no script
 0x0065c7d0,replaced,IsObjectInArea: APPLYEFFECTATLOCATION's area check: effects/functions.rs compares the object's area with the location's.
+0x0065ccc0,left,SwitchWeaponSet: the out-of-range set is ported; the pop failure's error code is a malformed-input path
+0x0065d4a0,left,AddItemVFX on a non-item consumes an effect id in the exe: ids are seen by no script or save
+0x0065e330,left,SetItemAbilityId's re-add into a backpack: no shipped script calls it (0x00752D80)
 0x0065e610,not-needed,ScriptCommand::GETPARTYSIZE: Pops an object and answers the party's size; no shipped .ncs calls command 398 (scripts use GetPartyList)
+0x0065e670,left,"GetFollowerState's lower_bound accident (as 0x00632810) and the hero's default of 1, which equals what the hero's making sets (RestoreState 0x006A8AC0)"
+0x0065ecb0,left,PlayMovie's type check and no-movies byte (as 0x006DC680): the shipped scripts pass a resource and the option is a player's off switch
+0x0065fd30,left,GetPlotResRef with no party or plot manager: no script runs before the party exists
 0x00660be0,not-needed,ScriptCommand::SaveGamePostCampaign: the handler pops nothing and writes nothing observed.
 0x00664840,not-needed,ScriptCommand::REQUESTTARGET: begins script targeting in the explore game mode (GameModeExplore::BeginScriptTargeting) from a command not in script.ldf; no shipped script calls it and the targeting screen is the host's.
 0x006658b0,not-needed,ScriptCommand::ShowAllCodexEntries: a debug command no shipped script calls.
@@ -8669,6 +8706,7 @@ gog,decision,note
 0x00702840,replaced,"Gff4::GenericRef::GetFloat: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00702870,replaced,"Gff4::GenericRef::GetInt32: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x007028a0,replaced,"Gff4::File::NewUInt32Value: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x00702fb0,left,GetLocalObject's miss answer: the exe's -1 and Paragon's one invalid object id are the same value to every script
 0x007032c0,not-needed,ForScript_GetLocalItemProperty: command 93 has a null handler and aborts the script
 0x00703410,replaced,"ECBase::ECDynArray<ScriptVariable>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00703480,not-needed,"ScriptVariableTable::~ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -8986,6 +9024,7 @@ gog,decision,note
 0x0071e1d0,not-needed,RefreshQueuedAbilities: feeds the quickbar ready flags
 0x0071eac0,left,"On the item paths (party/item_abilities.rs add_ability) the type gate (GetAbilityType != 0, 0x0071EB07) is not asked and the ability is taken as type 4: every shipped .uti AbilityID is -1, 200000 or an abi_base AbilityType 4 row (ghilana, 1275 templates). The add's ApplyPassive (0x0071EC8C) and animation tree count (0x0071EBD8 on) are taken by the creature's next sync_passives: no type-4 row has a Passive_ID, and their GUIType 14 has no BlendTree."
 0x0071ef00,left,"For an item ability taken as a whole (party/item_abilities.rs remove_ability) the cooldown's Remove (0x0071EFB7) and DetachInstanceCooldown (0x0071F0E8) are not copied: the cooling entry stays readable by Find until it runs out, as world/creature.rs's RemoveAbility says, so the kept cooldown is what scripts see. The passive and tree count-down are sync_passives' (no type-4 row has a Passive_ID or a BlendTree)."
+0x0071f160,left,"CharGen_ClearAbilityList's full RemoveAbility per type: chargen's list holds the picks alone, whose removal Paragon does by the list"
 0x0071f520,replaced,"CCCreatureStats::LoadFromTemplate: sets the stats' defaults, class, starting package, ability lists and perception class and range from a creature template; the template is read through DAOLib's typed view into ObjectTemplate (area.rs: abilities, perception_class) and the spawn applies it."
 0x0071f6c0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x0071f760,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -9844,6 +9883,7 @@ gog,decision,note
 0x0073b300,replaced,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::CustomStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0073b400,not-needed,GUI::GUICharGen::RegisterClass: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
 0x0073b460,replaced,"GUI::GUICharGen::GUICharGen: The screen's constructor registers its token paths and message handlers; tree.rs serves the tokens (GUICharGen.*, CharGenCreature.*) and ui/gui.rs the messages."
+0x0073bf80,left,"SetGameCompletionPercentage: the NaN is ported; the observer notification is the interface's own refresh, which reads the value each frame"
 0x0073bff0,not-needed,"GUI::GUICharacterRecord::~GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0073c0e0,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0073c0f0,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
@@ -10073,7 +10113,10 @@ gog,decision,note
 0x00752b10,replaced,CCItem::SetBaseItem: Sets the base item row and refreshes the object; Paragon's ItemData.base_item is set once when the item is made from its template (items/inventory.rs make_item).
 0x00752b80,not-needed,`CCObject::ReleaseAnimation`: releases the animation set: the host's.
 0x00752bd0,replaced,"CCItem::SetUnique: Setter of the Unique attribute (+0x610), called by the template load; ItemData.unique (items.rs, ItemData::of)."
+0x00752bf0,left,SetItemIrremovable's holder re-add: not read whole (Backpack::AddItem 0x00761940); the item keeps its place in Paragon's lists
+0x00752c30,left,SetItemIndestructible's holder re-add: as 0x00752BF0
 0x00752c70,replaced,"CCItem::GetBaseItemType: The cached bitm_base Type (+0x6E0); Paragon reads the Type column where it needs it (items.rs hands_of, items/equipment.rs)."
+0x00752d80,left,"SetItemAbilityId's holder re-add: as 0x00752BF0, and no shipped script calls it"
 0x00752dc0,not-needed,"CCItem::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x00752e20,replaced,"CCItem::SetDescription: Sets the item's description text from the template; the description is read from the .uti by the host's item view (ui/gui.rs, interface/views.rs ItemView)."
 0x00753030,replaced,CCItem::GetArea: The item's area is its holder's (the holder looked up by +0x4E8); items/inventory.rs put_in gives a held item its holder's area.
@@ -11647,6 +11690,7 @@ gog,decision,note
 0x007bdee0,not-needed,"GUIPaperdoll::GUIPaperdoll(const GUIPaperdoll&): C++ constructor, destructor, copy or adjustor thunk of a paperdoll class; Rust ownership and Bevy components replace it."
 0x007be420,not-needed,"GUIPaperdoll::Clone: C++ constructor, destructor, copy or adjustor thunk of a paperdoll class; Rust ownership and Bevy components replace it."
 0x007bfd80,replaced,"GUI::HeadPreset::HeadPreset: The recipe and the compose task: core's preset::Preset and ComposeHead through daolib-sys HeadPreset, composed in ui/appearance.rs compose, synchronously."
+0x007c0480,left,"PreloadCharGen's pre-built paper creatures: a cache of the figures the paper doll builds on demand, which Paragon builds directly"
 0x007c0ac0,replaced,"GUI::ComposeMorphTask::ComposeMorphTask: The recipe and the compose task: core's preset::Preset and ComposeHead through daolib-sys HeadPreset, composed in ui/appearance.rs compose, synchronously."
 0x007c0b60,not-needed,GUI::ComposeMorphTask::~ComposeMorphTask: Destructor: Rust drops it.
 0x007c0bd0,not-needed,GUI::ComposeMorphTask::`scalar deleting destructor': Destructor: Rust drops it.
@@ -14161,6 +14205,7 @@ gog,decision,note
 0x00a2e710,replaced,"ECBase::ECDynArray<std::wstring *>::DeleteAllAndClear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a2e830,not-needed,ScriptArray::~ScriptArray: destructor; Rust's Drop.
 0x00a2e920,not-needed,"ScriptArray::ScriptArray: constructor of an array from a typed vector; Value::Array(tag, Vec<Value>)."
+0x00a2ec20,left,WriteArrayElement's element-type check: no shipped script stores a mistyped element
 0x00a2efd0,not-needed,"ScriptCache::ScriptCache: Container, registry or hash helper; Rust's std collections replace it."
 0x00a2f040,not-needed,"ScriptCache::Preload: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00a2f130,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
