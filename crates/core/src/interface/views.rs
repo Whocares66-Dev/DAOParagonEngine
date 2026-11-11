@@ -37,6 +37,10 @@ pub struct Member {
     /// under the creature's token, which the save writer stores as SavegameCreatureCanChangeEquipment): the paperdoll and the
     /// inventory lock their slots.
     pub equipment_locked: bool,
+    /// The `EquipmentLayout` token (creature +0x634, `CCCreature::LoadEquipmentLayout` 0x006A3EB0's `Layout`).
+    pub equipment_layout: u32,
+    /// The `CanSwitchWeaponSets` token (creature +0x644, `EnableWeaponSets != 0`, 0x006A3F9F).
+    pub can_switch_weapon_sets: bool,
     pub auto_level: bool,
     /// Whether it can level up from its sheet (`CanLevelUpFromCharacterSheet`).
     pub can_level_up: bool,

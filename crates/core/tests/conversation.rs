@@ -311,3 +311,22 @@ fn ccobject_destructor_0x0069a140_and_remove_from_area_0x006b6e60_end_the_barks(
     paragon_core::controlled_exits_area(&mut w, &mut NoScripts, None);
     assert!(w.bark_clears.contains(&BarkClear::of(hero, true)));
 }
+
+/// `CCObject::FindNearestByTag` 0x006973B0 at 0x00697564: the tag asked is filtered (`FUN_004c3bc0`: alphanumerics and
+/// underscores, at most 63) before it is compared with the objects' tags.
+#[test]
+fn find_nearest_by_tag_0x006973b0_filters_the_tag_asked() {
+    use paragon_core::conversation::{filter_tag, find_nearest_by_tag};
+    assert_eq!(filter_tag("gu-ard_1 !"), "guard_1");
+    assert_eq!(filter_tag(&"a".repeat(70)).len(), 63);
+    let (mut w, area) = common::world();
+    let me = common::creature(&mut w, area, 0, [0.0; 3]);
+    let found = w.add(
+        paragon_core::ObjectType::Placeable,
+        "guard_1",
+        "guard",
+        area,
+        [3.0, 0.0, 0.0],
+    );
+    assert_eq!(find_nearest_by_tag(&w, me, "gu-ard_1 !", true), Some(found));
+}

@@ -95,9 +95,16 @@ pub fn camera_orientation(yaw: f32) -> f32 {
     if degrees > 180.0 { degrees - 360.0 } else { degrees }
 }
 
+/// The icon's speed while the game is paused, m/s (`CCCreature::UpdateMapIconPosition` 0x006A9480, the constant 10.0).
+const MAP_ICON_PAUSED_SPEED: f32 = 10.0;
+/// The distance the unpaused speed is taken in tenths of (0x006A9535, FDIV 10.0).
+const MAP_ICON_SPEED_DIVISOR: f32 = 10.0;
+/// The factor on those tenths added to them (0x006A9535, FLD 5.0, FMUL).
+const MAP_ICON_SPEED_FACTOR: f32 = 5.0;
+
 /// `CCCreature::UpdateMapIconPosition` (0x006A9480): the place a creature's map icon is drawn at (its +0xD10) follows its real
 /// one (+0x120), so a step does not jump. Past 10 m it snaps. Else it moves toward it by `speed * dt / distance` of the way,
-/// at 10 m/s while the game is paused, else `distance / 10 * 5 + 5` m/s. `dt` is the time since the batch was last built
+/// at 10 m/s while the game is paused, else `distance / 10 + 5 * (distance / 10)` m/s (0x006A9535). `dt` is the time since the batch was last built
 /// (`DragonAgeGUISystem` +0x158); a negative one gives the real place.
 pub fn update_map_icon_position(
     shown: &mut Option<(f32, f32)>,
@@ -119,7 +126,13 @@ pub fn update_map_icon_position(
     let now = if distance > 10.0 {
         actual
     } else {
-        let speed = if paused { 10.0 } else { distance / 10.0 * 5.0 + 5.0 };
+        // 0x006A9535: FLD d, FDIV 10.0, FLD 5.0, FMUL ST1, FADDP: the stack held nothing before, so the sum is
+        // d/10 + 5*(d/10), not the 5 + d/10*5 that reads as the intent.
+        let speed = if paused {
+            MAP_ICON_PAUSED_SPEED
+        } else {
+            distance / MAP_ICON_SPEED_DIVISOR + MAP_ICON_SPEED_FACTOR * (distance / MAP_ICON_SPEED_DIVISOR)
+        };
         let t = if distance > 0.0 {
             (speed * dt / distance).clamp(0.0, 1.0)
         } else {
@@ -406,14 +419,14 @@ mod framing_tests {
     }
 
     /// The icon follows the creature and does not jump: a step of 1 m a tenth of a second at rest moves it a part of the way
-    /// (speed 5 + 0.5 m/s over its distance), and a leap past 10 m is followed at once.
+    /// (speed 0.6 m/s per metre of its distance, 0x006A9535), and a leap past 10 m is followed at once.
     #[test]
     fn an_icon_follows_the_creature_and_snaps_past_ten_metres() {
         let mut shown = None;
         // First sight: where it is.
         assert_eq!(update_map_icon_position(&mut shown, (0.0, 0.0), 0.1, false), (0.0, 0.0));
         let (x, y) = update_map_icon_position(&mut shown, (1.0, 0.0), 0.1, false);
-        assert!((x - 0.55).abs() < 1e-4 && y == 0.0);
+        assert!((x - 0.06).abs() < 1e-4 && y == 0.0);
         // Paused: 10 m/s.
         let mut shown = Some((0.0, 0.0));
         let (x, _) = update_map_icon_position(&mut shown, (1.0, 0.0), 0.05, true);

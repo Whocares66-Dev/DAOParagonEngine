@@ -75,12 +75,34 @@ pub fn meets_item_requirement(total: f32, value: f32, in_pool: bool) -> bool {
     !in_pool || total < 1e-6 || value <= total
 }
 
-/// A creature's available equipment slots, a mask (+0xCB0): all of them (the constructor's -1, 0x006BA6EE) until
-/// `CCCreature::LoadEquipmentLayout` (0x006A3EB0, from the end of `CCCreature::Load` 0x006AC064) goes through the table's rows in
-/// order, the first row and every row whose `Tag` is the creature's own (as strings, case and all) giving `AvailableEquipmentSlots`:
-/// the last of them stands. No table leaves it as it was.
-pub fn available_slots(d: &dyn Data, tag: &str) -> i32 {
-    let mut slots = -1;
+/// What `CCCreature::LoadEquipmentLayout` (0x006A3EB0, from the end of `CCCreature::Load` 0x006AC064) gives a creature from the
+/// `equipmentlayout` table: its available equipment slots (+0xCB0), its layout (+0x634) and whether weapon sets may be
+/// switched (+0x644).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EquipmentLayout {
+    /// `AvailableEquipmentSlots`, a mask; all of them (-1) as the constructor leaves it (0x006BA6EE).
+    pub available_slots: i32,
+    /// `Layout` (0x35A753C0), 0 as the constructor leaves it (0x006BA20D, EBX).
+    pub layout: u32,
+    /// `EnableWeaponSets != 0` (0xAF79BA5C, the SETNZ at 0x006A3F9F), true as the constructor leaves it (0x006BA221).
+    pub can_switch_weapon_sets: bool,
+}
+
+impl Default for EquipmentLayout {
+    fn default() -> Self {
+        Self {
+            available_slots: -1,
+            layout: 0,
+            can_switch_weapon_sets: true,
+        }
+    }
+}
+
+/// A creature's layout: the table's rows in order, the first row and every row whose `Tag` is the creature's own (as strings,
+/// case and all) giving `Layout`, `EnableWeaponSets` and `AvailableEquipmentSlots` (0x006A3F8F, 0x006A3FA9): the last of them
+/// stands, each column that is missing leaving the value before. No table leaves it as the constructor made it.
+pub fn equipment_layout(d: &dyn Data, tag: &str) -> EquipmentLayout {
+    let mut layout = EquipmentLayout::default();
     for index in 0..d.m2da_rows(EQUIPMENT_LAYOUT, "").unwrap_or(0) {
         let Some(row) = d.m2da_row_id(EQUIPMENT_LAYOUT, index, "") else {
             continue;
@@ -89,12 +111,23 @@ pub fn available_slots(d: &dyn Data, tag: &str) -> i32 {
             || d.m2da_string(EQUIPMENT_LAYOUT, "Tag", row, "")
                 .is_some_and(|t| t == tag)
         {
-            slots = d
-                .m2da_int(EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", row, "")
-                .unwrap_or(slots);
+            if let Some(v) = d.m2da_int(EQUIPMENT_LAYOUT, "Layout", row, "") {
+                layout.layout = v as u32;
+            }
+            if let Some(v) = d.m2da_int(EQUIPMENT_LAYOUT, "EnableWeaponSets", row, "") {
+                layout.can_switch_weapon_sets = v != 0;
+            }
+            if let Some(v) = d.m2da_int(EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", row, "") {
+                layout.available_slots = v;
+            }
         }
     }
-    slots
+    layout
+}
+
+/// A creature's available equipment slots, a mask (+0xCB0): [`equipment_layout`]'s.
+pub fn available_slots(d: &dyn Data, tag: &str) -> i32 {
+    equipment_layout(d, tag).available_slots // 0x006A3EB0, called at the end of Load (0x006AC064)
 }
 
 /// The tail's slot test (0x006AEB82..0x006AEB97): an item with no equippable slot is not asked; else one of them must be among the

@@ -240,33 +240,29 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
 /// `STATS_TrackMoneySpent`) from the event's integer 0.
 pub const PARTY_MONEY_CHANGED: i32 = 99;
 
-/// The money part of `CCParty::UpdateMemberGuiStats` (0x0062FD60, the GUI's per-member refresh): when the party's purse
-/// (the party `Inventory`'s +0x28 attribute) has changed since the last pass, `EVENT_TYPE_PARTY_MONEY_CHANGED` (99) is
-/// queued to the module with the purse as its integer 0, once however many members the pass walks (the exe's `bVar2`).
-/// Returns whether it was queued. INFERRED: the exe tests a dirty byte (+0x5C of the attribute) that a write sets, so it
-/// fires on a write of the same value too, and the value read is the attribute record's +0x90, taken to be the purse;
-/// here a changed purse stands for the write, and the first pass only records it. The host calls this where the exe's
-/// pass runs (the party's GUI refresh).
-pub fn announce_money(world: &mut World) -> bool {
-    let money = world.money(world.party());
-    let Some(seen) = world.party_state.money_announced.replace(money) else {
-        return false;
-    };
-    if seen == money {
-        return false;
-    }
+/// Takes the change byte of a member's purse (`CCParty::UpdateMemberGuiStats` 0x0062FD60 at 0x0062FE98: the Money
+/// attribute's +0x5C, tested and cleared): whether it was written since the pass last looked.
+pub fn take_money_changed(world: &mut World, member: u32) -> bool {
+    let purse = world.pack_of(member);
+    world.party_state.money_changed.remove(&purse)
+}
+
+/// The money event of `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FEEC onward): `EVENT_TYPE_PARTY_MONEY_CHANGED` (99)
+/// queued to the module, created by it, with the member's purse as its integer 0 (the Money record's +0x90), as
+/// `AddEventDeltaTime(0, 0, module, module, 10, event)`. The pass makes it once however many members have a change byte set
+/// (the once flag at 0x0062FEBB); the caller keeps that flag.
+pub fn announce_money(world: &mut World, member: u32) {
     let module = world.module();
     let mut event = crate::vm::events::EventData::new(PARTY_MONEY_CHANGED);
     event.creator = module;
     event.target = module;
-    event.ints = vec![money];
+    event.ints = vec![world.money(member)];
     let at = world.now;
     world.queue(crate::vm::events::Queued {
         at,
         event,
         script: None,
     });
-    true
 }
 
 #[cfg(test)]
@@ -336,24 +332,6 @@ mod tests {
         select_all_controllable(&mut w);
         assert_eq!(super::super::selection(&w), [hero, b]);
         assert_eq!(controlled_area(&w), w.get(hero).unwrap().area);
-    }
-
-    /// A change of the party's money tells the module's scripts once, with the new amount (they track the most held and
-    /// the money spent); a pass with no change tells nothing (0x0062FD60).
-    #[test]
-    fn a_changed_purse_is_announced_to_the_module_once() {
-        let (mut w, _, _, _) = party_of_three();
-        assert!(!announce_money(&mut w));
-        let party = w.party();
-        w.set_money(party, 250);
-        assert!(announce_money(&mut w));
-        assert!(!announce_money(&mut w));
-        let module = w.module();
-        let (to, q) = w.next_due_to().unwrap();
-        assert_eq!(
-            (to, q.event.kind, q.event.ints.clone()),
-            (module, PARTY_MONEY_CHANGED, vec![250])
-        );
     }
 
     /// A creature entering the module tells the module (unless it turned the event off), and one that enters dead is told

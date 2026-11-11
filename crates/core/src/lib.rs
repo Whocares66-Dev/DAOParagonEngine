@@ -170,8 +170,8 @@ pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, EngineArguments,
     FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,
     FLAG_DISABLE_TALENTS, HELD, TYPE_VISUAL_EFFECT, add_conjure_effect, age_effects, apply_visual_effect,
-    common_effect_flags, effect_counter, effects_flags, hold_inactive_effects, remove_visual_effects,
-    restore_effect_counter, start_held_visual_effect,
+    common_effect_flags, effect_counter, effects_flags, hold_inactive_effects, on_anim_event_deathblow_damage,
+    remove_visual_effects, restore_effect_counter, start_held_visual_effect,
 };
 pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};
@@ -212,8 +212,8 @@ pub use interface::{
     may_autosave,
 };
 pub use items::can_use::{
-    IGNORE_REQUIREMENTS, RESTRICTION, has_item_ability, item_requirement, item_restriction_answer,
-    meets_item_requirement, quickbar_locked_out, requirement_count,
+    EquipmentLayout, IGNORE_REQUIREMENTS, RESTRICTION, equipment_layout, has_item_ability, item_requirement,
+    item_restriction_answer, meets_item_requirement, quickbar_locked_out, requirement_count,
 };
 pub use items::item_props::landed_blow;
 pub use items::loot::{
@@ -241,7 +241,7 @@ pub use party::selection::{
     PARTY_MONEY_CHANGED, PickerEntry, STAGE_NO_ROW_KEY, StoredItem, announce_money, append_to_selection,
     controlled_area, current_area, forget_stored_item, is_object_in_member_room, member_rooms, order_stage_entries,
     party_picker_entries, raise_entry_events, rebuild_drag_selection, select_all_controllable, selection_filtered,
-    set_selection_list,
+    set_selection_list, take_money_changed,
 };
 pub use party::{
     BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, add_non_party_follower, ai_level, away as scene_away, band, band_of,

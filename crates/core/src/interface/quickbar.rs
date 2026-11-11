@@ -201,18 +201,25 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
 /// The quickbar part of `CCParty::UpdateMemberGuiStats` (0x0062FD60, each frame of the explore, combat, GUI and creation
 /// modes' updates: `GameModeExplore::Update` 0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls, `GameModeGUI`
 /// 0x00717FA0, `GameModeCharGen` 0x007193C0): [`update_quickbar_usable`] for each member of the active party in its order,
-/// or of the pool while the party is in camp.
+/// or of the pool while the party is in camp; and the party's purse, told to the module when written (0x0062FE98).
 pub fn update_quickbars(f: &mut Functions<'_>) {
     let members = if crate::party::in_camp(f.world) {
         crate::party::pool(f.world)
     } else {
         crate::party::members_in_order(f.world)
     };
+    // The once flag of the money event (0x0062FEBB): set at the first member whose purse was written.
+    let mut money_told = false;
     for o in members {
         if f.world.get(o).is_some() {
             // The creature's own update runs the rebuild each frame (`RefreshIsInParty` 0x006BD4D0, 0x006BD6BE).
             rebuild_movie_quick_slots(f.world, o);
             update_quickbar_usable(f, o);
+            // 0x0062FE98: the Money attribute's change byte, cleared as it is tested; the event once per pass.
+            if crate::party::selection::take_money_changed(f.world, o) && !money_told {
+                money_told = true;
+                crate::party::selection::announce_money(f.world, o);
+            }
         }
     }
 }

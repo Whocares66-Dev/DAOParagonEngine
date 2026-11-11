@@ -234,6 +234,8 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
     if tag.is_empty() {
         return None;
     }
+    // 0x00697564: `operator==(obj+0xB8, FUN_004c3bc0(tag))`; the empty test above (0x0069748C) is on the tag as given.
+    let filtered = filter_tag(tag);
     let mut in_area: Vec<&crate::world::Object> = world
         .ids()
         .into_iter()
@@ -243,7 +245,7 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
     in_area.sort_by(|a, b| a.position[0].total_cmp(&b.position[0]).then(a.id.cmp(&b.id)));
     let mut best: Option<(f32, u32)> = None;
     for o in in_area {
-        if o.tag != tag || !(o.is_active() || include_inactive) {
+        if o.tag != filtered || !(o.is_active() || include_inactive) {
             continue;
         }
         let d = o
@@ -300,6 +302,13 @@ pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive
             .and_then(|i| party.get(i).copied())
             .filter(|&member| member != owner);
     }
+    nearest_by_tag_of_owner_or_leader(world, tag, owner, include_inactive)
+}
+
+/// The resolver's last branch (`Conversation::ResolveObjectTag` 0x007F2D80): the nearest object of the tag to the owner,
+/// a creature (`GetCreatureById`), else to the party's leader ([`find_nearest_by_tag`], measured from that reference);
+/// none where neither is a creature.
+pub fn nearest_by_tag_of_owner_or_leader(world: &World, tag: &str, owner: u32, include_inactive: bool) -> Option<u32> {
     let creature = |id: u32| {
         world
             .get(id)
@@ -315,6 +324,20 @@ pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive
         leader
     };
     find_nearest_by_tag(world, reference, tag, include_inactive)
+}
+
+/// The count `FUN_004c3bc0` stops after (`CMP EBP, 0x3e` at 0x004C3C96, after the count is incremented: it keeps 63 units).
+const FILTERED_TAG_LAST_INDEX: usize = 0x3E;
+
+/// `FUN_004c3bc0` (called at 0x00697564 on `FindNearestByTag`'s tag before each compare): the tag's UTF-16 units that are
+/// alphanumeric (`_iswalnum`, the C locale: ASCII) or `_` (0x5F), the first 63 of them.
+pub fn filter_tag(tag: &str) -> String {
+    let units: Vec<u16> = tag
+        .encode_utf16()
+        .filter(|&u| u == u16::from(b'_') || u8::try_from(u).is_ok_and(|b| b.is_ascii_alphanumeric()))
+        .take(FILTERED_TAG_LAST_INDEX + 1)
+        .collect();
+    String::from_utf16_lossy(&units)
 }
 
 // `ScriptBackend::ForScript_StringToInt`: `_wcstol(str, &end, 0)` (0x004C0975), the one parse (`vm::strings::wcstol`).

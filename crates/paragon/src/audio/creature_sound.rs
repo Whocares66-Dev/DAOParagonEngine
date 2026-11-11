@@ -170,14 +170,20 @@ fn clamp_armour(v: i32) -> i32 {
 /// script.ldf's `INVENTORY_SLOT_CHEST`.
 const SLOT_CHEST: i32 = 4;
 
+/// A hand's sound material when none is read (`SetSoundMaterials` 0x006A0910 sets +0x938 and +0x93C to -1 at 0x006A0ABE).
+const NO_HAND_MATERIAL: i32 = -1;
+
 /// A creature's sound materials (0x006A0910): apr_base's footstep type, size, unarmed material and
 /// default armour; the chest's material over the default; the hands' weapons' `InvSoundType`.
 pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Option<Materials> {
     let o = world.get(id)?;
-    let a = o.appearance.max(1);
+    // 0x006A095B: the apr_base row is the appearance's word (+0x58) as it is, row 0 included.
+    let a = o.appearance;
     let apr = "apr_base.gda";
     let flag = |c: &str| cell_int(install, apr, a, c).unwrap_or(0) != 0;
-    let unarmed = cell_int(install, apr, a, "Sound_Unarmed").unwrap_or(19);
+    // 0x006A0ABE: both hands' materials start at -1 (NO_HAND_MATERIAL) and the unarmed read (0x7D86F95A) overwrites one only
+    // where it succeeds, so an apr_base row without it leaves the hand at -1.
+    let unarmed = cell_int(install, apr, a, "Sound_Unarmed");
     let mut armour = cell_int(install, apr, a, "Sound_Default_Armor").unwrap_or(16);
     if !flag("Disabled_Armor_Sounds")
         && let Some(item) = o
@@ -203,15 +209,20 @@ pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Optio
         }
     }
     let hand = |slot: i32| {
-        if flag("Disabled_Weapon_Sounds") {
-            return unarmed;
-        }
-        o.equipped
+        // 0x006A0AFC and 0x006A0B03/0x006A0B3C: the flag set or the slot empty reads the unarmed material.
+        let item = o
+            .equipped
             .get(&slot)
             .and_then(|i| world.get(*i))
-            .and_then(|i| i.item.as_ref())
-            .and_then(|i| cell_int(install, "bitm_base.gda", i.base_item, "InvSoundType"))
-            .unwrap_or(unarmed)
+            .and_then(|i| i.item.as_ref());
+        match item {
+            Some(item) if !flag("Disabled_Weapon_Sounds") => {
+                // 0x006A0BE0, 0x006A0BF3: a held item stores bitm_base's InvSoundType (0x7E0505A1), -1 where the cell is
+                // missing (the local is set to -1 before the read).
+                cell_int(install, "bitm_base.gda", item.base_item, "InvSoundType").unwrap_or(NO_HAND_MATERIAL)
+            }
+            _ => unarmed.unwrap_or(NO_HAND_MATERIAL),
+        }
     };
     Some(Materials {
         footstep: cell_text(install, apr, a, "Sound_Footstep_Type").unwrap_or_else(|| "Humanoid_Large".into()),

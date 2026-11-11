@@ -1412,6 +1412,7 @@ fn refresh_tree(
         let points: f32 = [34, 35, 36].iter().map(|p| paragon_core::property(w, id, *p, 1)).sum();
         let can_level_up =
             points > 0.0 || (paragon_core::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
+        let layout = paragon_core::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
         Some(Member {
             bases,
             quickbar_locked_out: paragon_core::quickbar_locked_out(w, id),
@@ -1426,6 +1427,8 @@ fn refresh_tree(
             in_combat: o.state.get("combat_state").copied() == Some(1),
             ability_upkeep_cost: o.creature.ability_upkeep_cost,
             equipment_locked: o.state.get("can_change_equipment").copied() == Some(0),
+            equipment_layout: layout.layout,
+            can_switch_weapon_sets: layout.can_switch_weapon_sets,
             auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
             can_level_up,
             portrait_level_up: w.interface.can_level_up.contains(&id),

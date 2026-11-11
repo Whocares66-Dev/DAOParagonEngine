@@ -1668,7 +1668,7 @@ fn bound_object(
             match party_member_of(world, tag, replacements, taken.counter) {
                 Some(Some(member)) if taken.bound.contains(&member) => {}
                 Some(member) => break member,
-                None => break nearest_by_tag(world, tag),
+                None => break nearest_by_tag(world, tag, replacements),
             }
         }
     } else if tag.eq_ignore_ascii_case("PLAYER") {
@@ -1676,7 +1676,7 @@ fn bound_object(
     } else {
         match party_member_of(world, tag, replacements, 0) {
             Some(member) => member,
-            None => nearest_by_tag(world, tag),
+            None => nearest_by_tag(world, tag, replacements),
         }
     };
     // Bound where the object is (`GetObjectById` answers it) and was not bound before; the id is then kept (0x007E3831).
@@ -1693,22 +1693,15 @@ struct Henchmen {
     bound: Vec<u32>,
 }
 
-/// The active object of a tag in the hero's area nearest the hero (`CCObject::FindNearestByTag`, which the resolver's last
-/// branch calls from the owner or, with none, the party's leader).
-fn nearest_by_tag(world: &ScriptWorld, tag: &str) -> Option<u32> {
-    let hero = world.0.get(world.0.hero())?;
-    let (area, from) = (hero.area, Vec3::from_array(hero.position));
-    let mut nearest: Option<(f32, u32)> = None;
-    for n in 0.. {
-        let Some(id) = world.0.by_tag(tag, n) else { break };
-        if let Some(o) = world.0.get(id).filter(|o| o.active && o.area == area) {
-            let d = Vec3::from_array(o.position).distance(from);
-            if nearest.is_none_or(|(best, _)| d < best) {
-                nearest = Some((d, id));
-            }
-        }
-    }
-    nearest.map(|(_, id)| id)
+/// The active object of a tag nearest the conversation's owner (the cut's `OWNER` replacement), else the party's leader, in
+/// the reference's area (`CCObject::FindNearestByTag` 0x006973B0, which the resolver 0x007F2D80's last branch calls: the
+/// tag filtered by `FUN_004c3bc0`, the reference's own distance, a later tie replacing: 0x00697613).
+fn nearest_by_tag(world: &ScriptWorld, tag: &str, replacements: &[(String, u32)]) -> Option<u32> {
+    let owner = replacements
+        .iter()
+        .find(|(t, _)| t == "OWNER")
+        .map_or(paragon_core::OBJECT_INVALID, |(_, o)| *o);
+    paragon_core::conversation::nearest_by_tag_of_owner_or_leader(&world.0, tag, owner, false)
 }
 
 /// A party member named by a mapping tag (`Conversation::ResolveObjectTag` 0x007F2D80, tags of ten UTF-16 units or more

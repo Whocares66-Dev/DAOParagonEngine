@@ -623,3 +623,41 @@ fn load_from_struct_0x006be980_lists_a_non_party_byte_by_add_non_party_follower(
         );
     }
 }
+
+/// `CCParty::SelectFirstControllable` 0x00636C00: with no living controllable member the loop ends at 0x00636C2B and
+/// returns; no SetSelection runs, so the selection is not marked changed and the follow's catch-up is not reset.
+#[test]
+fn select_first_controllable_0x00636c00_selects_nothing_when_no_member_can_be() {
+    let (mut w, _) = world();
+    let hero = w.hero();
+    w.party_state.selection.clear();
+    w.party_state.selection_changed = false;
+    w.party_state.catch_up.insert(hero, 1.0);
+    call(&mut w, hero, 814, &[O(hero), I(0)]);
+    assert!(!w.party_state.selection_changed);
+    assert!(w.party_state.catch_up.contains_key(&hero));
+}
+
+/// `CCParty::UpdateMemberGuiStats` 0x0062FD60, 0x0062FE98 and 0x0062FEBB: the Money attribute's change byte, set by any
+/// write (a write of the same value too), queues EVENT_TYPE_PARTY_MONEY_CHANGED once per pass however many members are
+/// walked; a pass with no write queues none.
+#[test]
+fn update_member_gui_stats_0x0062fd60_announces_the_purse_on_a_write_once_per_pass() {
+    use paragon_core::{PARTY_MONEY_CHANGED, update_quickbars};
+    let (mut w, members) = party_of(2, [0.0; 3]);
+    assert_eq!(members.len(), 2);
+    let money_events = |w: &mut paragon_core::World| {
+        std::iter::from_fn(|| w.next_due_to())
+            .filter(|(_, q)| q.event.kind == PARTY_MONEY_CHANGED)
+            .map(|(_, q)| q.event.ints)
+            .collect::<Vec<_>>()
+    };
+    update_quickbars(&mut Functions::new(&mut w));
+    assert!(money_events(&mut w).is_empty());
+    let party = w.party();
+    w.set_money(party, 0);
+    update_quickbars(&mut Functions::new(&mut w));
+    assert_eq!(money_events(&mut w), [vec![0]]);
+    update_quickbars(&mut Functions::new(&mut w));
+    assert!(money_events(&mut w).is_empty());
+}

@@ -34,3 +34,12 @@ fn copy_equipment_to_paper_creature_0x007b8950() {
     assert_eq!(paperdoll_effect_rows(&[1087, 10], |r| r == 1087, 0x1C), vec![1087, 10]);
     assert!(paperdoll_effect_rows(&[], |_| true, 0x1C).is_empty());
 }
+
+/// `CCCreature::UpdateMapIconPosition` 0x006A9480 at 0x006A9535: unpaused, the icon's speed is d/10 + 5 * (d/10) = 0.6 d.
+#[test]
+fn update_map_icon_position_0x006a9480_unpaused_speed_is_point_six_per_metre() {
+    let mut shown = Some((0.0, 0.0));
+    let (x, _) = paragon_core::panels::map::update_map_icon_position(&mut shown, (2.0, 0.0), 0.5, false);
+    // t = speed * dt / d = 1.2 * 0.5 / 2.
+    assert!((x - 0.6).abs() < 1e-4);
+}

@@ -306,6 +306,41 @@ pub fn add_conjure_effect(f: &mut Functions<'_>, caster: u32, row: i32, ability:
     id
 }
 
+/// The visual effects row of a deathblow's blood when the event names none (`OnAnimEventDeathblowDamage` 0x006A62F0, 0x3F7).
+const DEATHBLOW_BLOOD_EFFECT: i32 = 0x3F7;
+
+/// `CCCreature::OnAnimEventDeathblowDamage` (0x006A62F0), the animation event 30 of a deathblow's clip: a creature that
+/// can bleed (`CanBleed` 0x006A3A30, asked at 0x006A632E) is given a visual effect, as the event 38's: a type-4 effect of
+/// duration type 1 and duration 0 (0x006A63B5, 0x006A63BC), its int 0 the row (`SetInteger(0, row)`) and the creature its
+/// creator, added to its effects holder (`SEffectsHolder::AddEffect`). The row is [`DEATHBLOW_BLOOD_EFFECT`] unless the
+/// event's string (an event given, 0x006A633B) parses (`ForScript_StringToInt`, `wcstol` base 0) to a non-zero one
+/// (0x006A635D). The effect is instant, so it goes to the host to play once (`World::instant_visuals`).
+pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: &str) {
+    let Some(appearance) = f
+        .world
+        .get(object)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .map(|o| o.appearance)
+    else {
+        return;
+    };
+    if f.data
+        .is_some_and(|d| !crate::world::creature::can_bleed(d, appearance))
+    {
+        return;
+    }
+    // 0x006A6390: CanBleed false returns; 0x006A63C9: the effect is made and added to the creature's holder.
+    let row = match crate::vm::strings::wcstol(text) {
+        0 => DEATHBLOW_BLOOD_EFFECT,
+        parsed => parsed,
+    };
+    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, object);
+    e.duration_type = DURATION_INSTANT;
+    e.duration = 0.0;
+    e.ints = vec![row];
+    f.apply_effect_on_object(object, e);
+}
+
 /// `SEffectsHolder::StartHeldVisualEffect(id)` (0x0079FD00), as the conjure's first run calls it with the use's int 3
 /// (`CSSubActionHandler::Conjure` 0x007A66A0, 0x007A671B: not for 0): the holder's effect of that id whose engine int 2
 /// (its visual's row) is set and whose int [`HELD`] is 1 has its visual started and the int cleared

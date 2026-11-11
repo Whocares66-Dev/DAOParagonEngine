@@ -1426,10 +1426,12 @@ impl Tree {
             }
             ["Equipment", n] => m.equipment.get(&n.parse::<i32>().ok()?).map(|i| i.id.to_string()),
             ["Equipment", n, field @ ..] => m.equipment.get(&n.parse::<i32>().ok()?)?.field(field),
-            ["EquipmentLayout"] => Some("0".into()),
-            // The script's switch (+0x5F4), 1 unless a script turned it off. (`CanSwitchWeaponSets`, +0x644, has no writer read: 1.)
+            // +0x634 (`LoadEquipmentLayout` 0x006A3EB0).
+            ["EquipmentLayout"] => Some(m.equipment_layout.to_string()),
+            // The script's switch (+0x5F4), 1 unless a script turned it off.
             ["CanChangeEquipment"] => Some(u8::from(!m.equipment_locked).to_string()),
-            ["CanSwitchWeaponSets"] => Some("1".into()),
+            // +0x644: the table row's `EnableWeaponSets != 0`.
+            ["CanSwitchWeaponSets"] => Some(u8::from(m.can_switch_weapon_sets).to_string()),
             ["ActiveWeaponSet"] => Some(m.weapon_set.to_string()),
             ["InCombat"] => Some(u8::from(m.in_combat).to_string()),
             ["AbilityUpkeepCost"] => Some(number(m.ability_upkeep_cost)),

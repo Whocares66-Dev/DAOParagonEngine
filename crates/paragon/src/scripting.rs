@@ -527,11 +527,9 @@ impl Plugin for ScriptPlugin {
 
 /// What runs each frame beside the creatures: `CCModule::Update` as the mode's update reaches it (core's `update_module`: the
 /// army's plot-action cooldowns, `ArmyControl::UpdateCooldowns` 0x006FC7B0, gated on the mode at 0x006946B9 of
-/// `GameMode::Update` 0x00694640), and the money part of the party's GUI stats pass (`CCParty::UpdateMemberGuiStats` 0x0062FD60:
-/// a changed purse told to the module, `paragon_core::announce_money`).
+/// `GameMode::Update` 0x00694640). The purse's money event is the party's GUI pass's (`update_quickbars`).
 fn module_update(time: Res<Time>, mut world: ResMut<ScriptWorld>) {
     world.0.update_module(time.delta_secs());
-    paragon_core::announce_money(&mut world.0);
 }
 
 /// The pause the area load's step 7 asks for (`World::load_step_pause`, 0x006C91A0..0x006C9247): paused while the load holds

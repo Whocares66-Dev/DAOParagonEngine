@@ -851,3 +851,63 @@ fn can_stack_0x00755cb0_merges_alike_items_and_never_an_item_onto_itself() {
     assert_eq!(stack(&r.w, first), 10);
     assert_eq!(r.w.backpack(c), [first]);
 }
+
+/// A table with one row: `Layout` 5, `EnableWeaponSets` 0, `AvailableEquipmentSlots` 7.
+struct LayoutRow;
+
+impl Data for LayoutRow {
+    fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+        match column {
+            "Layout" => Some(5),
+            "EnableWeaponSets" => Some(0),
+            "AvailableEquipmentSlots" => Some(7),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        Some("x".into())
+    }
+    fn ini_value(&self, _: &str, _: &str) -> Option<String> {
+        None
+    }
+    fn m2da_rows(&self, _: i32, _: &str) -> Option<i32> {
+        Some(1)
+    }
+    fn m2da_row_id(&self, _: i32, index: i32, _: &str) -> Option<i32> {
+        Some(index)
+    }
+}
+
+/// A host with no tables.
+struct NoTables;
+
+impl Data for NoTables {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ini_value(&self, _: &str, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `CCCreature::LoadEquipmentLayout` 0x006A3EB0 at 0x006A3FA9: the row-0 row gives the Layout (+0x634), the weapon sets
+/// switch (EnableWeaponSets != 0, +0x644) and the slots (+0xCB0); no table leaves the constructor's values.
+#[test]
+fn load_equipment_layout_0x006a3eb0_reads_layout_and_weapon_sets() {
+    let l = paragon_core::equipment_layout(&LayoutRow, "anyone");
+    assert_eq!((l.layout, l.can_switch_weapon_sets, l.available_slots), (5, false, 7));
+    let none = paragon_core::equipment_layout(&NoTables, "anyone");
+    assert_eq!(
+        (none.layout, none.can_switch_weapon_sets, none.available_slots),
+        (0, true, -1)
+    );
+}

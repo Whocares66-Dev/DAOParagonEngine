@@ -80,8 +80,10 @@ pub struct PartyData {
     pub on_screen: std::collections::HashSet<u32>,
     /// The hero's names and the dog's (names.rs).
     pub names: names::PartyNames,
-    /// The party's money as `update_member_gui_stats` last announced it.
-    pub money_announced: Option<i32>,
+    /// The purses written since `CCParty::UpdateMemberGuiStats` (0x0062FD60) last looked, by the purse's owner
+    /// ([`World::pack_of`]): each is the change byte (+0x5C) of an Inventory's Money attribute, which a write sets and the
+    /// pass clears (0x0062FEB2).
+    pub money_changed: std::collections::BTreeSet<u32>,
     /// Items taken out of a member and kept to be put back (the map at +0x434, `PartyStoredItem`; saved as 16288), by item id.
     pub stored_items: std::collections::BTreeMap<u32, selection::StoredItem>,
     /// The party's auto-level-up default (`AutoLevelDefault`, the bool at +0x84, saved as 16291; the engine reads 1 as true):
@@ -119,7 +121,7 @@ impl Default for PartyData {
             catch_up: Default::default(),
             on_screen: Default::default(),
             names: Default::default(),
-            money_announced: None,
+            money_changed: std::collections::BTreeSet::new(),
             stored_items: Default::default(),
             auto_level_default: false,
             quickbar_locked: false,
@@ -1714,11 +1716,14 @@ impl Functions<'_> {
                         deselect(self.world, o);
                     }
                     if controlled(self.world) == OBJECT_INVALID {
-                        let first = members_in_order(self.world)
+                        // SelectFirstControllable 0x00636C00: with none found the loop ends and returns at 0x00636C2B; the
+                        // SetSelection(-1) tail (0x00636CAE) cannot be reached, so nothing is selected or reset.
+                        if let Some(first) = members_in_order(self.world) // 0x00636C00, called at 0x006A5F80
                             .into_iter()
                             .find(|&p| selectable(self.world, p))
-                            .unwrap_or(OBJECT_INVALID);
-                        set_selection(self.world, first);
+                        {
+                            set_selection(self.world, first); // 0x00636CA6
+                        }
                     }
                 }
             }

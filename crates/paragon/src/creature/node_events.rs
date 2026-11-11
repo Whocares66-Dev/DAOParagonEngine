@@ -20,6 +20,8 @@ pub const HIDE_NODE: u32 = 0x27;
 pub const SHOW_NODE: u32 = 0x28;
 /// "VFXInstant" (events.gda 38): a visual effect played once, its row the event's text.
 pub const VFX_INSTANT: u32 = 0x26;
+/// "DeathblowDamage" (events.gda 30): the blood of a deathblow, its text the visual effects row (`OnAnimEventDeathblowDamage` 0x006A62F0, case 0x1E of `CCCreature::OnAnimationEvent` 0x006C0BF0, its switch at 0x006C0C3E, the call at 0x006C0CA5).
+pub const DEATHBLOW_DAMAGE: u32 = 0x1E;
 /// "GameSpeed" (events.gda 33): the game's time scale, the event's text (`CCObject::OnAnimEventGameSpeed` 0x00696D20).
 pub const GAME_SPEED: u32 = 0x21;
 
@@ -38,6 +40,13 @@ pub struct GameSpeed {
     pub text: String,
 }
 
+/// A clip's event 30 reached on `entity`, with its text.
+#[derive(Message, Clone, Debug)]
+pub struct DeathblowDamage {
+    pub entity: Entity,
+    pub text: String,
+}
+
 /// A clip's event 38 reached on `entity`, with its text.
 #[derive(Message, Clone, Debug)]
 pub struct VfxInstant {
@@ -51,13 +60,14 @@ impl Plugin for NodeEventsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<HideShowNode>()
             .add_message::<VfxInstant>()
+            .add_message::<DeathblowDamage>()
             .add_message::<GameSpeed>()
             // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (slot 0x160, before `UpdateMovement`), which
             // `GameModeController::Update` (0x00641F90) runs before `World_Update`: the events the animation raised since the
             // last dispatch (last frame's PostUpdate here) are handed out before the movement controller and the world's pass.
             .add_systems(
                 Update,
-                (hide_show_nodes, vfx_instants, game_speeds)
+                (hide_show_nodes, vfx_instants, deathblow_damages, game_speeds)
                     .before(crate::creature::update_gate::UpdateGateSet)
                     .before(crate::scripting::run_scripts)
                     .in_set(crate::frame::ClipEventSet),
@@ -81,6 +91,15 @@ pub fn add_events(events: &[ClipEvent], clip: &mut AnimationClip) {
         let text = e.text.clone();
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
             commands.write_message(GameSpeed {
+                entity,
+                text: text.clone(),
+            });
+        });
+    }
+    for e in events.iter().filter(|e| e.id == DEATHBLOW_DAMAGE) {
+        let text = e.text.clone();
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+            commands.write_message(DeathblowDamage {
                 entity,
                 text: text.clone(),
             });
@@ -117,6 +136,28 @@ fn vfx_instants(
         let lod = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, object));
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
             f.anim_event_vfx_instant(object, &event.text, lod <= 2)
+        });
+    }
+}
+
+/// Each event 30 handed to its creature (`CCCreature::OnAnimEventDeathblowDamage` 0x006A62F0,
+/// `Functions::on_anim_event_deathblow_damage`): the blood effect of a deathblow, played once by render/vfx.
+fn deathblow_damages(
+    mut events: MessageReader<DeathblowDamage>,
+    install: Option<Res<crate::world::level::Install>>,
+    world: Option<ResMut<crate::scripting::ScriptWorld>>,
+    objects: Query<&crate::scripting::ScriptObject>,
+) {
+    let (Some(install), Some(mut world)) = (install, world) else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        let Ok(object) = objects.get(event.entity).map(|o| o.0) else {
+            continue;
+        };
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            paragon_core::on_anim_event_deathblow_damage(f, object, &event.text)
         });
     }
 }

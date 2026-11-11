@@ -6898,6 +6898,7 @@ gog,decision,note
 0x0062f820,not-needed,Telemetry.
 0x0062f9d0,not-needed,"ForScript_GETPARTYSIZE (command 398): no script.ldf declaration, so no compiled script can call it; it counts the party vector at +0x238."
 0x0062fb40,left,"The ForceInventoryRefreshMessage sent after the removal (0x0062FCE0) has no counterpart: the inventory's item list is rebuilt from the party's backpack on every sync while a screen shows it (crates/paragon/src/ui/gui.rs, tree.backpack_items), so nothing waits for the message."
+0x0062fe15,left,"UpdateMemberGuiStats's other per-member refreshes: RefreshCreatureAttributes and RefreshPoolMemberState are ported (properties.rs, creature_update.rs) and run in their own passes, RefreshCommandDisplayStrings and RefreshQueuedAbilities are not-needed (rows 0x006ae550, 0x0071e1d0: the GUI tree reads the live values)."
 0x00630040,replaced,The GUI side: the app's interface tree.
 0x006300b0,replaced,The GUI side: the app's interface tree.
 0x00630240,left,"CCParty::SetHero: left (#2): the row is built from the hero's class (27) and background (37) base values and its race; at SetHero (the new game, the name screen) the hero carries no modifiers on those, so the base and current values agree; the empty dog name (#1) is ported."
@@ -7741,11 +7742,13 @@ gog,decision,note
 0x00696c50,left,"CCObject::OnAnimEventAnimationDone: the pending-deactivation branch (#1) and the death rows' hand-over (#2) are left: Paragon deactivates at the command's end (queue.rs deactivated_at_end) and the dying creature ends in the same dead loop, only the blend into it (a third of a second here, a fifth of the clip's length in the ExecuteEffect step) differs; the dead loop's own start is #169's inference."
 0x00696d20,not-needed,"`CCObject::OnAnimEventGameSpeed`: SetTimeScale from the event's string: the app's game speed (Time relative_speed), wiring listed."
 0x00696f00,not-needed,`CCObject::AddToScene`: puts the model in the scene instance (AnimBase vslot 2) and updates the room: the host's.
+0x00696f64,left,"The reset of an object's visual state (CCObject::ResetVisualState, called only by CCVisualEffect::ResetVisualState 0x007E9910, which is replaced by render/vfx/playing.rs's phase machine): Paragon has no caller of the reset, so the slot 0x8C effect removal, the AnimBase take-out and the room recompute at 0x00696F64 have no caller; an object's room is recomputed by UpdateRoom where it moves."
 0x00696f90,left,"CCObject::SetLocation: #1 (a destination that is no area) is left, Paragon's SetLocation places an object whose location names none on purpose (its comment, 0x006B6BC0), and an invalid area comes only from an invalid location; #2 (a forced remove and re-add in the same area) and #3 (the team vector and ApplyAllEffects(0) at each placement) have no Paragon state: the area lists and teams are derived from the object's area; #4 is structural (where the orientation is written)."
 0x006970c0,not-needed,AttackRecordList::AttackRecordList: makes a two-slot array of null record pointers; the attack record is a struct with two hands.
 0x00697150,not-needed,AttackRecordList::~AttackRecordList: frees the two lazily made records; Rust's Drop does.
 0x00697220,replaced,"AttackRecordList::Get: the record of hand 0 or 1, made on first ask (null past 1); Paragon's creature attack record holds both hands from the start (`Hand` array)."
 0x006972a0,replaced,CastRecordHolder::Get: makes the cast record on first ask; Paragon's cast state is a plain struct made with its creature.
+0x006975c9,left,"FindNearestByTag's found out-parameter: its only caller (ResolveObjectTag 0x007F2D80) passes maxDistance 0.0 and never reads the flag, so no returned id changes."
 0x006978c0,not-needed,`CCObject::RemoveVisualEffects`: StopAllEffectVisuals and VfxManager::RemoveEffectsOfObject: the host's.
 0x006978f0,left,"CCObject::ResumeEffects (SetActive's activating branch 0x00698E22, AbortConversation 0x0068F4E1): ApplyAllEffects replays the apply (0x007A0E30) over every listed effect, which Paragon derives afresh (a visual is drawn while its holder is active, render/vfx/start.rs; the dirty byte 0x0069EB30 has no counterpart because the list is read afresh); the ReplayEffectAnimation then QueueExecuteEffect of the top effect (0x00695F20) is what CCCreature::Update 0x006BE6FF queues the next frame anyway for a valid top effect with no ExecuteEffect (update_execute_effect), so the difference is one frame and an invalid top effect's command; not ported. Not ported either, and not safe to without the scripts' reading: the replay raises APPLY_EFFECT again on every scripted effect and adds the clip length again to a temporary one (0x007A0E30 at 0x007A1103, 0x007A1238)."
 0x00697930,not-needed,`CCObject::UpdateControlledRoom`: sets the area's focus object to the controlled creature's room: the app's world/rooms.rs.
@@ -7773,6 +7776,7 @@ gog,decision,note
 0x0069a080,not-needed,`CCObject::dtor adjustor{32}`: the same thunk.
 0x0069a0c0,not-needed,`CCObject::GetObjectTimer`: returns the pointer +0x248 (null in the constructor); no rule.
 0x0069a100,not-needed,`CCObject::GetModelObject`: the model object pointer: the host's.
+0x0069a440,left,"~CCObject's floaty and effect cleanup: the floaty layer removes the floaties of an owner that is gone in the same frame (ui/floaty.rs markers, remove_owner, the RemoveFloatiesOfOwner 0x0063DD70 equivalent), and render/vfx/playing.rs ends an effect whose owner entity is gone (0x0079EC20). Left: the graceful fade (stopGracefully=1) of an effect bound to a destroyed object, which ends at once here."
 0x0069a6e0,not-needed,`CCObject::QueueAnimationRequest(uint)`: defers an animation until the model is ready: the host's.
 0x0069a740,not-needed,`CCObject::QueueAnimationRequest(int)`: the same for the other queue: the host's.
 0x0069a7a0,not-needed,`CCObject::ApplyShownInRoomFlag`: shows or hides each effect visual by the shown-in-room flag: the host's.
@@ -7835,6 +7839,7 @@ gog,decision,note
 0x0069e3e0,not-needed,SwitchWeaponSetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e420,not-needed,SwitchWeaponSetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e550,replaced,"SetLightSubsetIndex stores the index if the visual accepts it, on each position change; figure_light.rs queries the grid each frame (no cache)."
+0x0069e599,left,"SoundEmitter::StopAllInstances on the creature's emitters when a cut binds it: Paragon's creature voices (audio/creature_sound.rs Voices) are not the emitters at +0x870 and +0x8D0, and a conversation's voice is the dialogue's own; no voice of a creature is kept to be stopped by a bind. Left until the voices map to emitters."
 0x0069e680,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x0069e720,replaced,"CCCreature::EventStringHasPlayHit: a string find for ""|PlayHit"" on a clip event; the app's audio reads its events (audio/creature_sound.rs)"
 0x0069e7b0,replaced,CCCreature::GetHandWeaponSoundMaterial: the hand weapon's sound material: audio/creature_sound.rs materials() reads the same tables
@@ -7884,6 +7889,7 @@ gog,decision,note
 0x0069ffb0,not-needed,CCCreature::SetHighlighted: selection highlight of the model and its placeable; the renderer's
 0x006a00d0,replaced,"CCCreature::SetEquippedItemsEffectsActive: tells each equipped item's model slot 5 or 6 (CCItem::CallVisualSlot5Null, CallVisualSlot6) to show or hide its effects when the creature is shown (SetVisible), placed (SetLocation) or removed (RemoveFromArea); an item's figure is a child of the creature's entity, so Bevy's visibility and despawn carry it. INFERRED (#169): the item model's effect emitters are children too."
 0x006a0190,not-needed,CCCreature::OnOrientationChanged: orientation changed: marks the placement dirty (0x0069EE60)
+0x006a01c0,left,"EnableWeaponTrail on a creature with no model: the core has no model-present notion (INFERRED #169: every creature of the area shown has its model). Only a script naming a creature outside the loaded area meets it, and weapon_trail is read only by the renderer of a drawn model (render/trails.rs)."
 0x006a0480,not-needed,"AttackRecord::GetTarget: the record's target id looked up as an object, none for no record; the core holds the id in Hand::target and looks it up in the World."
 0x006a04a0,replaced,CCCreature::BuildAttackImpactSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006a0590,not-needed,CCCreature::GetSurfaceSoundRow: a nibble of the cell sound byte (+0xB6C); the app reads the surface byte itself (audio/creature_sound.rs surface_byte)
@@ -7893,6 +7899,7 @@ gog,decision,note
 0x006a06b0,not-needed,CCCreature::ReleaseAnimationState: releases the animation state
 0x006a0710,not-needed,CCCreature::ReloadHeldItemModels: unloads the held weapons' models
 0x006a0730,not-needed,CCCreature::ReloadHeldItemModel: resets a held weapon's LODs
+0x006a0aef,left,"Weapon and armour source of SetSoundMaterials: the exe reads the appearance's slots 3, 4 and 0, Paragon the equipped items; INFERRED (#169, not confirmed by a read of the slot writers): the appearance's slots follow the equipment, and both callers (HandleEquipAnimationEvent 0x006A64B0, BuildModel 0x006BDC70) run after an equip, so the two agree at each call."
 0x006a0ce0,replaced,CCCreature::ReserveAreaSlot: a move order's marker takes a slot of the area's pooled visuals; core move_marker.rs AreaSlots holds a serial per creature and the host draws vfx 30000 by it (render/vfx/start.rs).
 0x006a0d40,replaced,CCCreature::ReleaseAreaSlot: releasing the pooled marker is dropping the slot from core move_marker.rs AreaSlots; the host's visual is stopped when its key is no longer wanted.
 0x006a0e10,not-needed,CCCreature::EnableControllerCollision: sets the controller interaction count to 1; the host's
@@ -7971,6 +7978,7 @@ gog,decision,note
 0x006a9030,replaced,"CCCreature::EnsurePartyTactics: makes the creature's PartyTactics lazily (AddToPool 0x0063A020, LoadFromStruct 0x006BE980); CreatureData::tactics exists for every creature"
 0x006a91c0,replaced,"Pathfinding::Path::GetPointCount: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
 0x006a9460,not-needed,CCCreature::RemoveVisualEffects: removes the selection effect and the visual effects; the effects manager's
+0x006a9507,left,"UpdateMapIconPosition's first sight: +0xD10 is set to the position by every CCCreature::SetLocation (MOVAPS at 0x006B6E43) that places a creature in an area, and the constructor (0x006BA749) zeroes it only for one never placed; a listed creature has been placed, so its icon begins at its true position, which is Paragon's None."
 0x006a95d0,replaced,MovementController::GetPathPointCount: Forwards to the movement path's waypoint list: the walker's path and next (walk.rs Walker).
 0x006a9640,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubActionProgress::SubActionProgress)
 0x006a96c0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCreatureAttribute::CCreatureAttribute)
@@ -8127,6 +8135,8 @@ gog,decision,note
 0x006bfb80,not-needed,CCCreature::RegisterHandler_EquipItemMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006bfc00,not-needed,CCCreature::RegisterHandler_SetSoundSetMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006bfc80,replaced,CCCreature::OnAnimEventDeathblowDieMerge: the die-merge clip event plays the killer's death row; as above
+0x006c0eab,left,The hero's saved morph (PlayerChar 0x4236) is already the head morph: savegame.rs:791 embed_morph and creature/character.rs hero_look (embedded_morph) use it for the hero when the save carries one.
+0x006c10e5,left,"BuildAppearanceModel's model kinds: core's Character::Resolve (DAOLib) reads the kind; the hero morph is covered at 0x006C0EAB's row; the kind 4 versus 8 naming is DAOLib's reader, not Paragon's."
 0x006c1310,not-needed,CCCreature::RegisterMessageHandlers: message handler registration; the host routes messages
 0x006c13e0,not-needed,CCCreature::RegisterClass: class registration
 0x006c1e00,not-needed,"CCCreature::LoadAppearance: SetAppearance(a, b, c, d) wrapper; objects appearance_changed"
