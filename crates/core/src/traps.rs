@@ -105,7 +105,7 @@ impl PlaceableCollisions {
 /// `RaisePlaceableCollisionEvent` (0x0074DAA0): the event, queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10,
 /// ev)` (0x0064ACE0) does, to wait for the next drain: type 77, the placeable its creator and target, the creature
 /// object 0, no ints and no vector.
-pub fn raise_collision(world: &mut World, placeable: u32, creature: u32) {
+pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creature: u32) {
     let mut e = EventData::new(PLACEABLE_COLLISION);
     e.target = placeable;
     e.creator = placeable;
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn the_collision_event_is_the_placeables_with_the_creature_as_object_zero() {
         let (mut world, p, hero) = world();
-        raise_collision(&mut world, p, hero);
+        raise_placeable_collision_event(&mut world, p, hero);
         let queued = world.take_last_queued(p, PLACEABLE_COLLISION).expect("queued");
         assert_eq!((queued.event.creator, queued.event.target), (p, p));
         assert_eq!(queued.event.objects, [hero]);

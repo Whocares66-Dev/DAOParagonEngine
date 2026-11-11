@@ -86,7 +86,7 @@ pub(crate) fn update_move_markers(
 ) {
     let now = world.0.interface.game_mode;
     if matches!(now, paragon_core::GameMode::Dialog | paragon_core::GameMode::Cutscene) && *mode != now {
-        markers.0.release_party(&world.0);
+        markers.0.remove_members_area_entries(&world.0);
     }
     *mode = now;
     for id in world.0.ids() {

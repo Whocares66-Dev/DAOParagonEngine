@@ -41,7 +41,7 @@ pub struct NodeUpdate {
 
 /// `ObjectNode::UpdateWorldTransform` (0x0055E9D0) for a node whose actor is of `actor` type (`None`: no actor,
 /// 0x0055E9FC), with `pose_changed` its byte +0x160, which a dynamic actor's update clears (0x0055EA13).
-pub fn update_node(actor: Option<ActorType>, pose_changed: &mut bool) -> NodeUpdate {
+pub fn update_world_transform(actor: Option<ActorType>, pose_changed: &mut bool) -> NodeUpdate {
     let world = match actor {
         None | Some(ActorType::Kinematic | ActorType::Static) => NodeWorld::Composed,
         Some(ActorType::Dynamic) if *pose_changed => {

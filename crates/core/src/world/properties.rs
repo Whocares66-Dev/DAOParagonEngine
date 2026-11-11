@@ -1405,7 +1405,7 @@ mod tests {
         // An item's ability is given by the equipment, not by AddAbility (the command refuses AbilityType 4, 0x00669AB0).
         run(&mut w, 253, vec![O(c), I(90104), I(0)]);
         assert!(!w.get(c).unwrap().abilities.contains(&90104));
-        w.get_mut(c).unwrap().abilities.insert(90104);
+        w.get_mut(c).unwrap().abilities.add_ability(90104);
         {
             let mut f = Functions::new(&mut w);
             f.data = Some(&Passives);
@@ -1455,7 +1455,7 @@ mod tests {
         let c = creature(&mut w);
         // A template's ability (as a placed creature has it before its spawn), synced once:
         // Valor's armour 13 from his items, defense +4 from his shield, as in play.
-        w.get_mut(c).unwrap().abilities.insert(90103);
+        w.get_mut(c).unwrap().abilities.add_ability(90103);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passives);
         f.update_property(c, 11, MODIFIER, 13.0);
@@ -1502,7 +1502,7 @@ mod tests {
         let mut w = World::default();
         let c = creature(&mut w);
         let health = |w: &World, kind| get(&Rows::new(), w.get(c).unwrap(), 7, kind);
-        w.get_mut(c).unwrap().abilities.insert(150001);
+        w.get_mut(c).unwrap().abilities.add_ability(150001);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passives);
         f.sync_passives(c);
@@ -1523,7 +1523,7 @@ mod tests {
         let o = w.get_mut(d).unwrap();
         set(&Rows::new(), o, 7, BASE, 100.0);
         set(&Rows::new(), o, 7, CURRENT, 100.0);
-        o.abilities.insert(150001);
+        o.abilities.add_ability(150001);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passives);
         f.sync_passives(d);

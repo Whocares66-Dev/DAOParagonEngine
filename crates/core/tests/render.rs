@@ -7,7 +7,7 @@ use paragon_core::light_group::{Candidate, Fade, LightGroup};
 use paragon_core::material_instance::{
     DEFAULT_MATERIAL_OBJECT, apply_pass_parameters, instance_draws, material_object_resource, set_material_object,
 };
-use paragon_core::object_node::{ActorType, NodeWorld, update_node};
+use paragon_core::object_node::{ActorType, NodeWorld, update_world_transform};
 use paragon_core::tree_lod::TreeLodFactor;
 
 fn factor(detail: f32) -> TreeLodFactor {
@@ -23,7 +23,7 @@ fn factor(detail: f32) -> TreeLodFactor {
 fn set_camera_and_lod_factor_0x0052e8f0_in_explore_and_combat_is_the_detail_squared() {
     for mode in [GameMode::Explore, GameMode::Combat] {
         let mut lod = factor(1.5);
-        lod.apply_camera(Some(0.2), mode);
+        lod.set_camera_and_lod_factor(Some(0.2), mode);
         assert_eq!(lod.squared, 2.25);
     }
 }
@@ -34,14 +34,14 @@ fn set_camera_and_lod_factor_0x0052e8f0_in_explore_and_combat_is_the_detail_squa
 #[test]
 fn set_camera_and_lod_factor_0x0052e8f0_elsewhere_scales_by_the_capped_fov() {
     let mut lod = factor(1.0);
-    lod.apply_camera(Some(60f32.to_radians()), GameMode::Dialog);
+    lod.set_camera_and_lod_factor(Some(60f32.to_radians()), GameMode::Dialog);
     assert!((lod.squared - 1.0).abs() < 1e-5);
-    lod.apply_camera(Some(30f32.to_radians()), GameMode::Cutscene);
+    lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Cutscene);
     assert!((lod.squared - 4.0).abs() < 1e-4);
-    lod.apply_camera(Some(10f32.to_radians()), GameMode::Cutscene);
+    lod.set_camera_and_lod_factor(Some(10f32.to_radians()), GameMode::Cutscene);
     assert!((lod.squared - 9.0).abs() < 1e-4);
     let mut lod = factor(0.5);
-    lod.apply_camera(Some(30f32.to_radians()), GameMode::Gui);
+    lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Gui);
     assert!((lod.squared - 1.0).abs() < 1e-4);
 }
 
@@ -50,7 +50,7 @@ fn set_camera_and_lod_factor_0x0052e8f0_elsewhere_scales_by_the_capped_fov() {
 #[test]
 fn set_camera_and_lod_factor_0x0052e8f0_a_zero_fov_takes_the_cap() {
     let mut lod = factor(1.0);
-    lod.apply_camera(Some(0.0), GameMode::Dialog);
+    lod.set_camera_and_lod_factor(Some(0.0), GameMode::Dialog);
     assert_eq!(lod.squared, 9.0);
 }
 
@@ -59,7 +59,7 @@ fn set_camera_and_lod_factor_0x0052e8f0_a_zero_fov_takes_the_cap() {
 #[test]
 fn set_camera_and_lod_factor_0x0052e8f0_an_unknown_mode_scales_by_the_fov() {
     let mut lod = factor(1.0);
-    lod.apply_camera(Some(30f32.to_radians()), GameMode::Invalid);
+    lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Invalid);
     assert!((lod.squared - 4.0).abs() < 1e-4);
 }
 
@@ -69,7 +69,7 @@ fn set_camera_and_lod_factor_0x0052e8f0_an_unknown_mode_scales_by_the_fov() {
 fn set_camera_and_lod_factor_0x0052e8f0_without_rendering_is_one() {
     let mut lod = factor(1.5);
     lod.rendering_enabled = false;
-    lod.apply_camera(Some(30f32.to_radians()), GameMode::Cutscene);
+    lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Cutscene);
     assert_eq!(lod.squared, 1.0);
 }
 
@@ -79,16 +79,16 @@ fn set_camera_and_lod_factor_0x0052e8f0_without_rendering_is_one() {
 #[test]
 fn set_camera_and_lod_factor_0x0052e8f0_keeps_the_last_factor_unless_a_camera_is_applied() {
     let mut lod = factor(1.0);
-    lod.apply_camera(Some(30f32.to_radians()), GameMode::Dialog);
+    lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Dialog);
     let held = lod.squared;
     lod.detail = 1.5;
-    lod.apply_camera(None, GameMode::Explore);
+    lod.set_camera_and_lod_factor(None, GameMode::Explore);
     assert_eq!(lod.squared, held);
     lod.capture_movie = true;
-    lod.apply_camera(Some(0.2), GameMode::Explore);
+    lod.set_camera_and_lod_factor(Some(0.2), GameMode::Explore);
     assert_eq!(lod.squared, held);
     lod.capture_movie = false;
-    lod.apply_camera(Some(0.2), GameMode::Explore);
+    lod.set_camera_and_lod_factor(Some(0.2), GameMode::Explore);
     assert_eq!(lod.squared, 2.25);
     assert_eq!(TreeLodFactor::default().squared, 1.0);
 }
@@ -145,11 +145,11 @@ fn apply_pass_parameters_0x004f3340_the_instance_value_wins_over_the_objects() {
 #[test]
 fn update_world_transform_0x0055e9d0_composes_the_world_of_a_node_without_a_dynamic_actor() {
     let mut changed = true;
-    let none = update_node(None, &mut changed);
+    let none = update_world_transform(None, &mut changed);
     assert_eq!((none.world, none.set_actor_pose), (NodeWorld::Composed, false));
-    let kinematic = update_node(Some(ActorType::Kinematic), &mut changed);
+    let kinematic = update_world_transform(Some(ActorType::Kinematic), &mut changed);
     assert_eq!((kinematic.world, kinematic.set_actor_pose), (NodeWorld::Composed, true));
-    let fixed = update_node(Some(ActorType::Static), &mut changed);
+    let fixed = update_world_transform(Some(ActorType::Static), &mut changed);
     assert_eq!((fixed.world, fixed.set_actor_pose), (NodeWorld::Composed, false));
     assert!(changed, "only a dynamic actor's update clears the byte");
 }
@@ -160,11 +160,11 @@ fn update_world_transform_0x0055e9d0_composes_the_world_of_a_node_without_a_dyna
 #[test]
 fn update_world_transform_0x0055e9d0_a_dynamic_actor_drives_the_node_once_per_change() {
     let mut changed = true;
-    let first = update_node(Some(ActorType::Dynamic), &mut changed);
+    let first = update_world_transform(Some(ActorType::Dynamic), &mut changed);
     assert_eq!((first.world, first.set_actor_pose), (NodeWorld::FromActor, false));
     assert!(!changed);
     assert_eq!(
-        update_node(Some(ActorType::Dynamic), &mut changed).world,
+        update_world_transform(Some(ActorType::Dynamic), &mut changed).world,
         NodeWorld::Unchanged
     );
 }
@@ -176,10 +176,10 @@ fn update_world_transform_0x0055e9d0_a_dynamic_actor_drives_the_node_once_per_ch
 #[test]
 fn resolve_visibility_and_draw_0x00467050_a_skipped_frame_applies_no_camera() {
     let mut lod = factor(1.0);
-    lod.apply_camera(Some(30f32.to_radians()), GameMode::Dialog);
+    lod.set_camera_and_lod_factor(Some(30f32.to_radians()), GameMode::Dialog);
     let drawn = lod.squared;
     assert!((drawn - 4.0).abs() < 1e-4);
-    lod.apply_camera(None, GameMode::Dialog);
+    lod.set_camera_and_lod_factor(None, GameMode::Dialog);
     assert_eq!(lod.squared, drawn);
 }
 
@@ -204,7 +204,7 @@ fn ids(group: &LightGroup) -> Vec<usize> {
 #[test]
 fn choose_for_0x00463e40_takes_as_many_from_the_sorted_head_as_score_above_zero() {
     let mut group = LightGroup::new(3);
-    group.choose(&[lamp(0, 1, 5.0), lamp(1, 0, 0.0), lamp(2, 0, 2.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 1, 5.0), lamp(1, 0, 0.0), lamp(2, 0, 2.0)], false, 0.0);
     // Sorted: 2 (v0, 2.0), 1 (v0, 0.0), 0 (v1, 5.0); two score, so two are taken: 2 and 1.
     assert_eq!(ids(&group), [2, 1]);
 }
@@ -214,8 +214,8 @@ fn choose_for_0x00463e40_takes_as_many_from_the_sorted_head_as_score_above_zero(
 #[test]
 fn choose_for_0x00463e40_an_empty_list_clears_the_group_at_once() {
     let mut group = LightGroup::new(3);
-    group.choose(&[lamp(0, 0, 1.0)], false, 0.0);
-    group.choose(&[], false, 0.016);
+    group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+    group.choose_for(&[], false, 0.016);
     assert!(group.slots().is_empty());
 }
 
@@ -223,7 +223,7 @@ fn choose_for_0x00463e40_an_empty_list_clears_the_group_at_once() {
 #[test]
 fn choose_for_0x00463e40_holds_the_group_to_its_capacity() {
     let mut group = LightGroup::new(2);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0), lamp(2, 0, 1.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0), lamp(2, 0, 1.0)], false, 0.0);
     assert_eq!(ids(&group), [0, 1]);
 }
 
@@ -232,8 +232,8 @@ fn choose_for_0x00463e40_holds_the_group_to_its_capacity() {
 #[test]
 fn choose_for_0x00463e40_a_newcomer_into_a_free_slot_appears_at_full_strength() {
     let mut group = LightGroup::new(3);
-    group.choose(&[lamp(0, 0, 3.0)], false, 0.0);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.016);
+    group.choose_for(&[lamp(0, 0, 3.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.016);
     assert!(group.slots().iter().all(|s| s.fade == Fade::Full && s.weight() == 1.0));
 }
 
@@ -244,17 +244,17 @@ fn choose_for_0x00463e40_a_newcomer_into_a_free_slot_appears_at_full_strength() 
 #[test]
 fn choose_for_0x00463e40_a_dropped_light_fades_out_and_its_place_goes_to_a_newcomer_fading_in() {
     let mut group = LightGroup::new(1);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 1.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 1.0)], false, 0.0);
     assert_eq!(ids(&group), [0]);
     // 1 now outscores 0: 0 turns to fade out this call, and 1 finds no free place.
-    group.choose(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.1);
+    group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.1);
     assert_eq!(group.slots().len(), 1);
     assert_eq!(group.slots()[0].fade, Fade::Out);
     // The advance at the start of the next call runs the fade to 0.2 s, still short of a quarter second.
-    group.choose(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.2);
+    group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.2);
     assert_eq!(ids(&group), [0]);
     // Then to 0.4 s: it ends, the place is freed, 1 takes it fading in.
-    group.choose(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.2);
+    group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 3.0)], false, 0.2);
     assert_eq!(ids(&group), [1]);
     assert_eq!(group.slots()[0].fade, Fade::In);
     assert_eq!(group.slots()[0].weight(), 0.0);
@@ -266,13 +266,13 @@ fn choose_for_0x00463e40_a_dropped_light_fades_out_and_its_place_goes_to_a_newco
 #[test]
 fn choose_for_0x00463e40_a_light_chosen_again_while_fading_out_fades_back_in_from_where_it_was() {
     let mut group = LightGroup::new(2);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 0.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 0.0)], false, 0.0);
     assert_eq!(group.slots()[1].fade, Fade::Out);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 0.0)], false, 0.1);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 0.0)], false, 0.1);
     let before = group.slots()[1].weight();
     assert!((before - 0.6).abs() < 1e-5);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
     let slot = group.slots()[1];
     assert_eq!(slot.fade, Fade::In);
     assert!(
@@ -286,8 +286,8 @@ fn choose_for_0x00463e40_a_light_chosen_again_while_fading_out_fades_back_in_fro
 #[test]
 fn choose_for_0x00463e40_a_forced_choice_is_at_once() {
     let mut group = LightGroup::new(2);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
-    group.choose(&[lamp(2, 0, 3.0), lamp(3, 0, 2.0)], true, 0.016);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+    group.choose_for(&[lamp(2, 0, 3.0), lamp(3, 0, 2.0)], true, 0.016);
     assert_eq!(ids(&group), [2, 3]);
     assert!(group.slots().iter().all(|s| s.fade == Fade::Full));
 }
@@ -296,10 +296,10 @@ fn choose_for_0x00463e40_a_forced_choice_is_at_once() {
 #[test]
 fn choose_for_0x00463e40_a_marked_light_clears_the_group() {
     let mut group = LightGroup::new(2);
-    group.choose(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 3.0), lamp(1, 0, 2.0)], false, 0.0);
     let mut marked = lamp(2, 0, 1.0);
     marked.marked = true;
-    group.choose(&[lamp(0, 0, 3.0), marked], false, 0.016);
+    group.choose_for(&[lamp(0, 0, 3.0), marked], false, 0.016);
     assert_eq!(ids(&group), [2, 0]);
     assert!(group.slots().iter().all(|s| s.fade == Fade::Full));
 }
@@ -380,9 +380,9 @@ fn load_0x004f72d0_finds_nothing_when_neither_resource_exists() {
 #[test]
 fn choose_for_0x00463e40_a_lone_candidate_is_taken_when_it_scores() {
     let mut group = LightGroup::new(3);
-    group.choose(&[lamp(0, 0, 0.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 0.0)], false, 0.0);
     assert!(group.slots().is_empty());
-    group.choose(&[lamp(0, 0, 0.5)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 0.5)], false, 0.0);
     assert_eq!(ids(&group), [0]);
 }
 
@@ -402,15 +402,15 @@ fn load_0x004f72d0_a_resource_that_does_not_parse_is_drawn_as_the_default() {
 fn advance_fades_0x0046ad90_a_fade_in_ends_past_a_quarter_second_with_its_time_reset() {
     // One place: its light is dropped, fades out, and the call that ends the fade gives the place to a newcomer fading in.
     let mut group = LightGroup::new(1);
-    group.choose(&[lamp(0, 0, 1.0)], false, 0.0);
-    group.choose(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 1.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.0);
     assert_eq!(group.slots()[0].fade, Fade::Out);
-    group.choose(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.3);
+    group.choose_for(&[lamp(0, 0, 0.0), lamp(1, 0, 1.0)], false, 0.3);
     assert_eq!(ids(&group), [1]);
     assert_eq!(group.slots()[0].fade, Fade::In);
-    assert_eq!(group.advance(false, 0.25), 0);
+    assert_eq!(group.advance_fades(false, 0.25), 0);
     assert_eq!(group.slots()[0].fade, Fade::In);
-    group.advance(false, 0.001);
+    group.advance_fades(false, 0.001);
     assert_eq!((group.slots()[0].fade, group.slots()[0].time), (Fade::Full, 0.0));
 }
 
@@ -420,17 +420,17 @@ fn advance_fades_0x0046ad90_a_fade_in_ends_past_a_quarter_second_with_its_time_r
 #[test]
 fn advance_fades_0x0046ad90_forced_ends_every_fade() {
     let mut group = LightGroup::new(2);
-    group.choose(&[lamp(0, 0, 1.0), lamp(1, 0, 1.0)], false, 0.0);
-    group.choose(&[lamp(0, 0, 1.0), lamp(1, 0, 0.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 1.0)], false, 0.0);
+    group.choose_for(&[lamp(0, 0, 1.0), lamp(1, 0, 0.0)], false, 0.0);
     assert_eq!(group.slots()[1].fade, Fade::Out);
-    assert_eq!(group.advance(true, 0.0), 1);
+    assert_eq!(group.advance_fades(true, 0.0), 1);
     assert_eq!(ids(&group), [0]);
     assert_eq!(group.slots()[0].fade, Fade::Full);
-    assert_eq!(group.advance(true, 5.0), 0);
+    assert_eq!(group.advance_fades(true, 5.0), 0);
 }
 
 /// 0x0046AD90 an empty group has nothing to advance (0x0046AD98, 0x0046ADA2).
 #[test]
 fn advance_fades_0x0046ad90_an_empty_group_frees_nothing() {
-    assert_eq!(LightGroup::new(3).advance(false, 1.0), 0);
+    assert_eq!(LightGroup::new(3).advance_fades(false, 1.0), 0);
 }

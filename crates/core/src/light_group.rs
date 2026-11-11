@@ -52,7 +52,7 @@ impl Slot {
 
     /// `LightSlot::SetFadeState` (0x0046A430): a fade turned the other way runs on from where the first had reached
     /// (the time becomes a quarter second less what it had run, not limited), any other change starts at 0.
-    fn set_fade(&mut self, fade: Fade) {
+    fn set_fade_state(&mut self, fade: Fade) {
         self.time = if matches!((self.fade, fade), (Fade::Out, Fade::In) | (Fade::In, Fade::Out)) {
             FADE_SECONDS - self.time
         } else {
@@ -96,7 +96,7 @@ impl LightGroup {
     /// that is full is left, 0x0046ADF6; a group nothing re-chose is advanced by this alone, 0x0046ADE4); a fade in whose
     /// time is past a quarter second (strictly: 0x0046AE1D), or any when `force` (0x0046AE10), becomes full with its time 0
     /// (0x0046AE2A); a fade out that has, or any when `force`, drops its slot. Returns the number of slots dropped.
-    pub fn advance(&mut self, force: bool, dt: f32) -> usize {
+    pub fn advance_fades(&mut self, force: bool, dt: f32) -> usize {
         let before = self.slots.len();
         self.slots.retain_mut(|slot| {
             if slot.fade == Fade::Full {
@@ -121,7 +121,7 @@ impl LightGroup {
     /// `LightList::ChooseFor` (0x00463E40) over `candidates`, all of the list's lights with their scores for the body,
     /// in the list's order (an exact tie keeps it; the engine's std::sort leaves ties in an order of its own). `force` is
     /// the call's at-once flag, `dt` the frame's time.
-    pub fn choose(&mut self, candidates: &[Candidate], force: bool, dt: f32) {
+    pub fn choose_for(&mut self, candidates: &[Candidate], force: bool, dt: f32) {
         if candidates.is_empty() {
             self.slots.clear();
             return;
@@ -139,7 +139,7 @@ impl LightGroup {
         if marked || force {
             self.slots.clear();
         } else {
-            freed = self.advance(false, dt);
+            freed = self.advance_fades(false, dt);
         }
         for slot in &mut self.slots {
             slot.chosen = false;
@@ -148,7 +148,7 @@ impl LightGroup {
             if let Some(slot) = self.slots.iter_mut().find(|s| s.id == candidate.id) {
                 slot.chosen = true;
                 if slot.fade == Fade::Out {
-                    slot.set_fade(Fade::In);
+                    slot.set_fade_state(Fade::In);
                 }
             } else if self.slots.len() < self.capacity {
                 let fade = freed > 0 && !force && !marked;
@@ -163,11 +163,11 @@ impl LightGroup {
         }
         for slot in &mut self.slots {
             if !slot.chosen && slot.fade != Fade::Out {
-                slot.set_fade(Fade::Out);
+                slot.set_fade_state(Fade::Out);
             }
         }
         if marked || force {
-            self.advance(force, dt);
+            self.advance_fades(force, dt);
         }
     }
 }

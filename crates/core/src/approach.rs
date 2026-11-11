@@ -112,7 +112,7 @@ pub fn clamp_range(most: f32, least: f32) -> (f32, f32) {
     (if most < least { least } else { most }, least)
 }
 
-/// ApproachTargetValid (0x007A59C0) answering false for an existing target: dead and not allowed (flag 13), or in another area
+/// Part of `ApproachTargetValid`: ApproachTargetValid (0x007A59C0) answering false for an existing target: dead and not allowed (flag 13), or in another area
 /// than the walker's (+0x254 differing, 0x007A59F2), or the creature itself with no away distance (float 4). The exe tests it on
 /// every update of the approach.
 pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool, away: f32) -> bool {
@@ -208,7 +208,7 @@ impl Approach {
     }
 
     /// `TickApproachTimer` (0x006A2D10), `ms` the creature's update's milliseconds: the countdown runs while its flag is set.
-    pub fn tick(&mut self, ms: i32) {
+    pub fn tick_approach_timer(&mut self, ms: i32) {
         if self.ticking {
             self.countdown_ms -= ms;
         }
@@ -220,7 +220,7 @@ impl Approach {
     /// (`ObjectTimer` +8, [`World::update_ms`], truncated to the integer the timer holds): `update_ms` is that.
     pub fn tick_in_update(&mut self, world: &World, creature: u32, update_ms: f32) {
         if crate::creature_update::updates_free(world, creature) {
-            self.tick(update_ms as i32);
+            self.tick_approach_timer(update_ms as i32);
         }
     }
 
@@ -373,18 +373,18 @@ mod tests {
         assert_eq!((a.countdown_ms, a.ticking), (1000, true));
         assert!(!a.timed_out());
         for _ in 0..62 {
-            a.tick(16);
+            a.tick_approach_timer(16);
         }
         // 1000 - 62 x 16 = 8: not yet.
         assert!(!a.timed_out());
-        a.tick(8);
+        a.tick_approach_timer(8);
         assert_eq!(a.countdown_ms, 0);
         assert!(a.timed_out(), "0 is under 1");
         assert!(!a.ticking, "and the flag drops with it");
-        a.tick(16);
+        a.tick_approach_timer(16);
         assert_eq!(a.countdown_ms, 0, "a countdown that is out stops counting");
         let mut none = Approach::new(0.0, None);
-        none.tick(5000);
+        none.tick_approach_timer(5000);
         assert!(!none.timed_out());
         let mut idle = Approach::new(0.0, Some(0.5));
         assert!(!idle.timed_out());

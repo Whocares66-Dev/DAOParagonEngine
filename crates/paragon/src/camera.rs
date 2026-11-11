@@ -158,7 +158,7 @@ pub struct CameraShake(paragon_core::camera::CameraShake);
 /// floats (frequency x and y, amplitude x and y: `CameraRig::StartShake` 0x006C2390; which float array they are read from is
 /// INFERRED, the script's); the rig refuses one while another runs. The frame's step is the render clock's
 /// (`CameraRigShake::Update`, 0x006C2440).
-fn shake_camera(
+fn apply_camera_shake(
     mut world: ResMut<crate::scripting::ScriptWorld>,
     mut shake: ResMut<CameraShake>,
     time: Res<Time<Real>>,
@@ -197,7 +197,7 @@ impl Plugin for GameCameraPlugin {
                 (
                     zoom::script_zoom.before(explore::controls),
                     explore::controls,
-                    shake_camera.after(explore::controls),
+                    apply_camera_shake.after(explore::controls),
                 )
                     .in_set(CameraUpdateSet),
             )
@@ -276,7 +276,7 @@ impl Scene<'_> {
 
 /// A numbered input pair as an axis: 1 for the first down, -1 for the second, 0 for both or neither.
 pub(super) fn axis(inputs: &crate::input::Inputs, plus: NumberedInput, minus: NumberedInput) -> f32 {
-    f32::from(i8::from(inputs.down(plus)) - i8::from(inputs.down(minus)))
+    f32::from(i8::from(inputs.is_down(plus)) - i8::from(inputs.is_down(minus)))
 }
 
 /// The first bone of a name under a creature, in any case.

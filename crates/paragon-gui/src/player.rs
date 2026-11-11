@@ -969,11 +969,11 @@ impl Gui {
                 let now = now_of(&observer.path);
                 if observer.last.as_ref() != Some(&now) && observer.due(dt) {
                     observer.last = Some(now.clone());
-                    pending.queue(observer.id, now);
+                    pending.queue_token_value(observer.id, now);
                 }
             }
         }
-        tokens::deliver(&mut pending, |ids, values, pending| {
+        tokens::deliver_tokens(&mut pending, |ids, values, pending| {
             let ids: Vec<Value> = ids.iter().map(|id| Value::Number(*id as f64)).collect();
             let values: Vec<Value> = values.iter().map(|v| Value::String(v.clone())).collect();
             self.set_variable("TokenManager.BatchTokenReplacementCallbackIDs", Value::List(ids));
@@ -993,7 +993,7 @@ impl Gui {
                         let now = now_of(&observer.path);
                         if observer.due(0.0) {
                             observer.last = Some(now.clone());
-                            pending.queue(observer.id, now);
+                            pending.queue_token_value(observer.id, now);
                         }
                     }
                 }

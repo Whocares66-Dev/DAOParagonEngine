@@ -688,7 +688,7 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     }
     r.w.interface.quickbars.insert(hero, bar);
     // The bar is rebuilt each frame by the creature's update (`RefreshIsInParty` 0x006BD4D0): its item instances exist.
-    paragon_core::rebuild_quickbar(&mut r.w, hero);
+    paragon_core::rebuild_movie_quick_slots(&mut r.w, hero);
     let errors = |w: &World| -> Vec<i32> {
         let bar = &w.interface.quickbars[&hero];
         (0..3)
@@ -707,7 +707,7 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     let mut bar = paragon_core::Quickbar::default();
     bar.slots.insert((0, 0), QuickSlot::ability(POTION_ABILITY));
     r.w.interface.quickbars.insert(other, bar);
-    paragon_core::rebuild_quickbar(&mut r.w, other);
+    paragon_core::rebuild_movie_quick_slots(&mut r.w, other);
     r.with(|f| paragon_core::update_quickbar_usable(f, other));
     assert_eq!(r.w.interface.quickbars[&other].error(POTION_ABILITY, ""), -1);
     r.w.interface.selected_char = Some(hero);
@@ -751,7 +751,7 @@ fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_w
     bar.slots.get_mut(&(0, 1)).unwrap().template = "potion1_resref".into();
     r.w.interface.quickbars.insert(hero, bar);
     let cycle = |r: &mut Rig| {
-        paragon_core::rebuild_quickbar(&mut r.w, hero);
+        paragon_core::rebuild_movie_quick_slots(&mut r.w, hero);
         for _ in 0..2 {
             r.with(|f| paragon_core::update_quickbar_usable(f, hero));
         }

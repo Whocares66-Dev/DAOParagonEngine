@@ -58,7 +58,7 @@ pub fn pool_key(name: &str) -> String {
 impl World {
     /// `CCArea::CreatePool` (0x00687410): the pool of the template in the area, `size` slots empty. Refused (false) outside the
     /// loading mode, for a size outside 1 to 50 and for a template that already has a pool there.
-    pub fn open_pool(&mut self, area: u32, name: &str, size: i32) -> bool {
+    pub fn create_pool(&mut self, area: u32, name: &str, size: i32) -> bool {
         let key = pool_key(name);
         if self.interface.game_mode != crate::interface::GameMode::Loading
             || !(1..=50).contains(&size)
@@ -103,8 +103,8 @@ impl World {
         }
     }
 
-    /// `CreaturePoolRef::GetAvailable` (0x0069E310): false for a creature without one.
-    pub fn pool_available(&self, id: u32) -> bool {
+    /// Part of `CreaturePoolRef::GetAvailable`: `CreaturePoolRef::GetAvailable` (0x0069E310): false for a creature without one.
+    pub fn get_pool_available(&self, id: u32) -> bool {
         self.get(id)
             .and_then(|o| o.creature.pool.as_ref())
             .is_some_and(|p| p.available)
@@ -112,7 +112,7 @@ impl World {
 
     /// `CCArea::AddPooledObject` (0x00687360): the creature, through its pool reference's name, joins the area's pool of it (made
     /// empty where the area has none), appended unless already in it. Nothing for a creature with no pool or a nameless one.
-    pub fn add_pooled(&mut self, area: u32, id: u32) {
+    pub fn add_pooled_object(&mut self, area: u32, id: u32) {
         let Some(name) = self
             .get(id)
             .and_then(|o| o.creature.pool.as_ref())

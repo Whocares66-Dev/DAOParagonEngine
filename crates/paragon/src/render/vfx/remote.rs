@@ -62,13 +62,13 @@ pub(crate) fn remote_materials(
                 laid.insert(c.owner, c.entity);
             }
             if e.key.is_some() {
-                top_effect(&list, c.owner, c.priority, &mut laid);
+                select_top_effect_visual(&list, c.owner, c.priority, &mut laid);
             }
         }
         // Its removal's selection (0x007A0150: flag clear) chooses among the others from a baseline of 0.
         if e.removed && !e.remote_removed {
             e.remote_removed = true;
-            top_effect(&list, c.owner, 0, &mut laid);
+            select_top_effect_visual(&list, c.owner, 0, &mut laid);
         }
     }
     let mut wanted: HashMap<Entity, ([Vec4; 2], Handle<Image>)> = HashMap::new();
@@ -171,7 +171,7 @@ fn crust_attached(asset: &EffectAsset) -> bool {
 
 /// `SelectTopEffectVisual` (0x0079F7A0): of the holder's effects, the highest Priority strictly above `baseline`, the
 /// first of equals (`jle` 0x0079F8BD); it lays its material if it has one.
-fn top_effect(list: &[Candidate], owner: Entity, baseline: i32, laid: &mut HashMap<Entity, Entity>) {
+fn select_top_effect_visual(list: &[Candidate], owner: Entity, baseline: i32, laid: &mut HashMap<Entity, Entity>) {
     let mut top: Option<&Candidate> = None;
     let mut best = baseline;
     for c in list.iter().filter(|c| c.owner == owner && c.held) {
@@ -218,19 +218,19 @@ mod tests {
         };
         let list = [candidate(a, 500, true), candidate(b, 500, true), candidate(c, 0, true)];
         let mut laid = HashMap::new();
-        top_effect(&list, owner, 0, &mut laid);
+        select_top_effect_visual(&list, owner, 0, &mut laid);
         assert_eq!(laid.get(&owner), Some(&a));
         // Applied with its own Priority as the baseline, an equal does not replace the one laid.
         laid.insert(owner, b);
-        top_effect(&list, owner, 500, &mut laid);
+        select_top_effect_visual(&list, owner, 500, &mut laid);
         assert_eq!(laid.get(&owner), Some(&b));
         // A Priority of 0 never wins from the baseline of 0.
         let mut alone = HashMap::new();
-        top_effect(&[candidate(c, 0, true)], owner, 0, &mut alone);
+        select_top_effect_visual(&[candidate(c, 0, true)], owner, 0, &mut alone);
         assert!(alone.is_empty());
         // The highest lays nothing without a material, and the one laid stays.
         laid.insert(owner, a);
-        top_effect(
+        select_top_effect_visual(
             &[candidate(a, 100, true), candidate(d, 900, false)],
             owner,
             0,

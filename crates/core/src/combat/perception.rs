@@ -171,7 +171,7 @@ fn own_range(world: &World, id: u32) -> f32 {
     }
 }
 
-/// `CCCreature::IsStillPerceived` (0x006A8D60) with its third argument 0, as `CCParty::CatchUpMembers` (0x006326C0, call
+/// Part of `IsStillPerceived`: `CCCreature::IsStillPerceived` (0x006A8D60) with its third argument 0, as `CCParty::CatchUpMembers` (0x006326C0, call
 /// at 0x0063279B) asks it of a member and the controlled creature: the perceiver (the member) is in the area of `other`
 /// (0x006A8D9C-0x006A8DAE), the perceiver's room sees the other's (`view`, `CRoom::SeesRoom` 0x00A285D0, 0x006A8DC4), the
 /// perceiver is alive (slot 0x1D0, 0x006A8DEB), the other active and alive (0x006A8DFF), the ground distance is under the
@@ -398,7 +398,7 @@ fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>
 /// `Combatant` (+0xBD4) = 1. Used by the pending announcement, `appear`, the stealthed newcomer and `TriggerPerception`.
 /// Its ints are the event's own: int 0 the perceiver's `IsHostileTo(other)` (0x006AFDAE) and int 1 the other's stealth
 /// flag (+0x7F0), both read as it is sent, then the caller's two bytes `a3` and `a4`.
-fn send_appear(world: &mut World, perceiver: u32, other: u32, a3: bool, a4: bool) {
+fn send_perception_appear(world: &mut World, perceiver: u32, other: u32, a3: bool, a4: bool) {
     let combatant = |id: u32| {
         world
             .get(id)
@@ -554,7 +554,7 @@ fn add_perceived(world: &mut World, perceiver: u32, other: u32, skip_insert: boo
             o.creature.perceived.insert(at, other);
         }
     }
-    send_appear(world, perceiver, other, false, false);
+    send_perception_appear(world, perceiver, other, false, false);
     // 0x006B328F: nothing for a missing `other`.
     if crate::party::in_party(world, perceiver)
         && let Some(o) = world.get_mut(other)
@@ -567,7 +567,7 @@ fn add_perceived(world: &mut World, perceiver: u32, other: u32, skip_insert: boo
 /// (`CCCreature::SendPerceptionAppear` `0x006AFCF0`), but `other` is put in `perceiver`'s perceived set (+0xC18) only when it is not a stealthed hostile
 /// (`CCCreature::IsStealthedHostileTo`, `0x006A44D0`: the stealth flag +0x7F0 of the other, the perceiver hostile to it;
 /// DAOLib dev/COMBAT.md, "Perception"). Nothing for one already in the set (`0x006B32A0` answers 0 then).
-pub(crate) fn trigger(world: &mut World, perceiver: u32, other: u32) {
+pub(crate) fn trigger_perception(world: &mut World, perceiver: u32, other: u32) {
     if !(stealthed(world, other) && hostile_to(world, perceiver, other)) {
         return appear(world, perceiver, other);
     }
@@ -742,7 +742,7 @@ fn update(
         .unwrap_or_default();
     for o in pending {
         if world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            send_appear(world, perceiver, o, true, false);
+            send_perception_appear(world, perceiver, o, true, false);
         }
     }
 
@@ -870,7 +870,7 @@ fn update(
             if expired || every {
                 // 0x006B8952 `SendPerceptionAppear(candidate, 0, flag)`: its int 0 the perceiver's hostility to it (true
                 // on this path, 0x006B887A) and int 1 its stealth, as `send_appear` reads them.
-                send_appear(world, perceiver, o, false, every);
+                send_perception_appear(world, perceiver, o, false, every);
             }
             continue;
         }
@@ -1600,7 +1600,7 @@ mod tests {
         let s = survival(&w);
         assert_eq!((s.rank, s.detect), (3, 12));
         assert!((s.range - 60.35).abs() < 0.01);
-        w.get_mut(hero).unwrap().abilities.insert(100_054);
+        w.get_mut(hero).unwrap().abilities.add_ability(100_054);
         refresh_survival(&mut w, Some(&Tables));
         let s = survival(&w);
         assert!(s.appear_every_update && s.range == 71.0 && s.detect == 10_010);

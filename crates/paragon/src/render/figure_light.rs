@@ -152,7 +152,7 @@ pub(crate) fn choose(
     room: Option<i32>,
 ) -> Vec<usize> {
     let mut group = LightGroup::new(STATIC_LIGHTS);
-    group.choose(&candidates(lamps, light_vis, at, size, room), false, 0.0);
+    group.choose_for(&candidates(lamps, light_vis, at, size, room), false, 0.0);
     group.slots().iter().map(|slot| slot.id).collect()
 }
 
@@ -301,11 +301,11 @@ fn light_figures(
         let state = match lit {
             Some(lit) => {
                 let lit = lit.into_inner();
-                lit.statics.choose(&candidates, false, step);
+                lit.statics.choose_for(&candidates, false, step);
                 &*lit
             }
             None => {
-                fresh.statics.choose(&candidates, false, step);
+                fresh.statics.choose_for(&candidates, false, step);
                 &fresh
             }
         };

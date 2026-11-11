@@ -84,7 +84,7 @@ impl Scene {
     }
 
     /// `GoToJournalPRCTab` (0x00707EA0): the PRC tab and its content id; the quest, its completed flag and the codex cleared.
-    pub fn go_to_prc_tab(&mut self, content: String) {
+    pub fn go_to_journal_prc_tab(&mut self, content: String) {
         self.notification_quest.clear();
         self.notification_quest_is_completed = false;
         self.notification_codex.clear();
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(s.notification_quest, "");
         assert!(!s.notification_quest_is_completed);
         assert_eq!(s.notification_codex, "c");
-        s.go_to_prc_tab("id".into());
+        s.go_to_journal_prc_tab("id".into());
         assert_eq!(s.notification_codex, "");
         assert!(s.notification_open_prc_tab);
         assert_eq!(s.notification_content_id, "id");

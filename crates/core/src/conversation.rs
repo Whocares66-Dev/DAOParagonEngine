@@ -157,7 +157,7 @@ pub fn spoken<L: Line>(world: &mut World, once: &mut HashSet<u32>, i: u32, l: &L
 /// `IsLineAvailable` (0x007F0D30): the script condition, the plot condition, not seen in the game for Visibility 2, not used in
 /// this conversation for Visibility 1 and fewer than [`PASS_LIMIT`] lines passed over in a row (`passed`), all evaluated and
 /// ANDed with `&`, none skipped: a failed script still has its plot condition asked, and its plot script run.
-pub fn is_available<L: Line>(
+pub fn is_line_available<L: Line>(
     world: &mut World,
     scripts: &mut dyn Scripts,
     owner: u32,
@@ -341,7 +341,7 @@ pub fn first_available<L: Line>(
 ) -> Option<u32> {
     candidates.iter().copied().find(|&i| {
         line_at(lines, i)
-            .is_some_and(|l| l.is_player() == player && is_available(world, scripts, owner, once, passed, i, l))
+            .is_some_and(|l| l.is_player() == player && is_line_available(world, scripts, owner, once, passed, i, l))
     })
 }
 
@@ -498,7 +498,7 @@ impl BarkClear {
     }
 }
 
-/// `CAmbientDialogManager::Arm` (0x006FF190) for the entry of `owner`, made at `started`:
+/// Part of `CAmbientDialogManager::Arm`: `CAmbientDialogManager::Arm` (0x006FF190) for the entry of `owner`, made at `started`:
 /// - refused while game mode 4 runs and `speaker` is a participant of the dialogue (0x006FF1E4 `GetGameMode`, 0x006FF21E
 ///   `call IsParticipant`, 0x006FF225 `jz`, 0x006FF227 `xor al, al`), `in_dialogue` being that test;
 /// - each other entry (its key not `owner`) that is `speaker`'s ([`bark_of`], 0x006FF305 `call HasParticipant`): one made at
@@ -507,7 +507,7 @@ impl BarkClear {
 /// - then armed only where `near` ([`near_hero`]).
 ///
 /// Answers the request and the indexes into `active` of the entries ended, ascending.
-pub fn request_line(
+pub fn arm_ambient_dialog(
     in_dialogue: bool,
     speaker: u32,
     owner: u32,
@@ -829,7 +829,7 @@ pub fn probe_start<L: Line>(
             .copied()
             .filter(|&i| {
                 line_at(lines, i)
-                    .is_some_and(|r| r.is_player() && is_available(world, scripts, owner, once, *passed, i, r))
+                    .is_some_and(|r| r.is_player() && is_line_available(world, scripts, owner, once, *passed, i, r))
             })
             .collect();
         let offered = offered_replies(&available, false, |i| {
@@ -885,12 +885,18 @@ pub fn leave_dialogue_mode(entered: &mut bool, end: bool) -> LeaveMode {
     }
 }
 
-/// `GameModeDialog::HandleMessage_SelectResponseMessage` (0x0068D050): whether a reply chosen by the GUI (index `idx` of the offered
+/// Part of `GameModeDialog::HandleMessage_SelectResponseMessage`: `GameModeDialog::HandleMessage_SelectResponseMessage` (0x0068D050): whether a reply chosen by the GUI (index `idx` of the offered
 /// ones) is queued (`QueueReply`). Ignored once the mode is finished (+0x2BC) or while the skip lockout (+0x258) runs. A reply
 /// offered with no text (or no line) is not taken this way unless the cut flag (+0x1B4) is set: its "continue" is taken by skip or
 /// by itself. `offered[i]` is the reply's text state (none for a slot of -1, else whether it has text); an index past them is
 /// handed to `QueueReply`, which refuses it.
-pub fn select_response(finished: bool, lockout: f32, cut_flag: bool, offered: &[Option<bool>], idx: usize) -> bool {
+pub fn handle_select_response_message(
+    finished: bool,
+    lockout: f32,
+    cut_flag: bool,
+    offered: &[Option<bool>],
+    idx: usize,
+) -> bool {
     if finished || lockout > 0.0 {
         return false;
     }
@@ -1231,7 +1237,7 @@ mod tests {
             },
             ..L::default()
         };
-        let ok = is_available(&mut world, &mut scripts, 0, &HashSet::new(), 0, 0, &l);
+        let ok = is_line_available(&mut world, &mut scripts, 0, &HashSet::new(), 0, 0, &l);
         assert!(!ok);
         assert_eq!(scripts.ran, ["no"]);
         // The plot was asked too: the same line with its flag set and a passing script is offered.
@@ -1243,9 +1249,17 @@ mod tests {
             },
             ..L::default()
         };
-        assert!(is_available(&mut world, &mut scripts, 0, &HashSet::new(), 0, 0, &l));
+        assert!(is_line_available(
+            &mut world,
+            &mut scripts,
+            0,
+            &HashSet::new(),
+            0,
+            0,
+            &l
+        ));
         // And a conversation that passed over 1000 lines in a row offers nothing more.
-        assert!(!is_available(
+        assert!(!is_line_available(
             &mut world,
             &mut scripts,
             0,
@@ -1470,26 +1484,29 @@ mod tests {
             participants,
             started,
         };
-        assert_eq!(request_line(true, 1, 9, 0.0, &[], true).0, Request::Refused);
+        assert_eq!(arm_ambient_dialog(true, 1, 9, 0.0, &[], true).0, Request::Refused);
         assert_eq!(
-            request_line(false, 1, 9, 1.0, &[bark(1, &[], 1.0)], true).0,
+            arm_ambient_dialog(false, 1, 9, 1.0, &[bark(1, &[], 1.0)], true).0,
             Request::Refused
         );
         assert_eq!(
-            request_line(false, 1, 9, 1.0, &[bark(5, &[1], 0.5), bark(1, &[], 2.0)], true),
+            arm_ambient_dialog(false, 1, 9, 1.0, &[bark(5, &[1], 0.5), bark(1, &[], 2.0)], true),
             (Request::Refused, vec![0]),
             "the older one stays ended"
         );
         assert_eq!(
-            request_line(false, 1, 9, 1.0, &[bark(2, &[], 5.0), bark(1, &[], 0.0)], true),
+            arm_ambient_dialog(false, 1, 9, 1.0, &[bark(2, &[], 5.0), bark(1, &[], 0.0)], true),
             (Request::Plays, vec![1])
         );
         assert_eq!(
-            request_line(false, 1, 1, 0.0, &[bark(1, &[], 5.0)], true).0,
+            arm_ambient_dialog(false, 1, 1, 0.0, &[bark(1, &[], 5.0)], true).0,
             Request::Plays,
             "our own entry"
         );
-        assert_eq!(request_line(false, 1, 9, 0.0, &[], false), (Request::Silent, vec![]));
+        assert_eq!(
+            arm_ambient_dialog(false, 1, 9, 0.0, &[], false),
+            (Request::Silent, vec![])
+        );
     }
 
     /// A bark shows only within 35 m of the hero in the hero's area (Arm 0x006FF190, jump at 0x006FF3CD).
@@ -1788,13 +1805,22 @@ mod tests {
         );
         b.pending = true;
         assert_eq!(bark_tick(&mut b, 0.1, true, None), BarkTick::PlayLine);
-        assert!(!select_response(false, 1.0, false, &[Some(true)], 0), "the lockout");
         assert!(
-            !select_response(false, 0.0, false, &[Some(false)], 0),
+            !handle_select_response_message(false, 1.0, false, &[Some(true)], 0),
+            "the lockout"
+        );
+        assert!(
+            !handle_select_response_message(false, 0.0, false, &[Some(false)], 0),
             "an empty reply is not taken by the GUI"
         );
-        assert!(select_response(false, 0.0, true, &[Some(false)], 0));
-        assert!(select_response(false, 0.0, false, &[Some(true), None], 0));
+        assert!(handle_select_response_message(false, 0.0, true, &[Some(false)], 0));
+        assert!(handle_select_response_message(
+            false,
+            0.0,
+            false,
+            &[Some(true), None],
+            0
+        ));
         assert_eq!(listener_of(None, 5), 5);
         let mut entered = true;
         assert_eq!(leave_dialogue_mode(&mut entered, false), LeaveMode::Abort);

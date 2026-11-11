@@ -95,7 +95,7 @@ impl Envelope {
 
     /// `SoundDuck::OnStart` (0x005B6240): the stopped flag is cleared and the timer zeroed unless it is attacking (0x005B624A); a
     /// release or a finished duck goes to the attack (0x005B6254, 0x005B6258, 0x005B625D), a hold stays a hold.
-    fn restart(&mut self) {
+    fn on_start(&mut self) {
         if self.stage != Stage::Attack {
             self.t = 0.0;
         }
@@ -257,7 +257,7 @@ fn duck(
         // A duck the event already made is restarted by `OnStart`; the orders are made as the instance is.
         let envelopes: Vec<Envelope> = match (event, ducking.running.remove(source)) {
             (_, Some((_, mut old))) if !old.is_empty() => {
-                old.iter_mut().for_each(Envelope::restart);
+                old.iter_mut().for_each(Envelope::on_start);
                 old
             }
             (Some(e), _) => orders(&e).into_iter().map(Envelope::new).collect(),
@@ -319,32 +319,32 @@ mod tests {
         let mut e = Envelope::new(parse("#duck:music,1000,500,1000,-60").unwrap());
         // In the attack: the timer and the level go on.
         e.step(0.5, true);
-        e.restart();
+        e.on_start();
         assert_eq!((e.stage, e.t), (Stage::Attack, 0.5));
         assert!((e.step(0.0, true).unwrap() - 0.5).abs() < 1e-5);
         // In the hold: held at the ducked level, the timer zeroed, not back up to 1.
         e.step(1.0, true);
         assert_eq!(e.stage, Stage::Hold);
         e.step(0.25, true);
-        e.restart();
+        e.on_start();
         assert_eq!((e.stage, e.t), (Stage::Hold, 0.0));
         assert_eq!(e.step(0.0, true), Some(0.0));
         // In the hold after it stopped (the stopped flag set): the flag is cleared, so it holds while the event plays.
         e.step(0.25, false);
         assert_eq!(e.stage, Stage::After);
-        e.restart();
+        e.on_start();
         assert_eq!((e.stage, e.t), (Stage::Hold, 0.0));
         // In the release: the timer is zeroed and the attack begins again.
         e.step(0.0, false);
         e.step(0.6, false);
         assert_eq!(e.stage, Stage::Release);
-        e.restart();
+        e.on_start();
         assert_eq!((e.stage, e.t), (Stage::Attack, 0.0));
         // Finished: the attack again.
         e.step(10.0, false);
         assert_eq!(e.step(10.0, false), None);
         assert_eq!(e.stage, Stage::Finished);
-        e.restart();
+        e.on_start();
         assert_eq!((e.stage, e.t), (Stage::Attack, 0.0));
     }
 

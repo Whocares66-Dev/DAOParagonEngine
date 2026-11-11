@@ -57,7 +57,7 @@ pub fn update_pass(ids: &[u32], mut view: impl FnMut(u32) -> Option<u32>, mut fl
 
 /// `CProjectileManager::RemoveProjectilesStuckInTarget` (0x00679A00): the projectiles that are stuck in `target`, which go
 /// with it.
-pub fn stuck_in(projectiles: &[Managed], target: u32) -> Vec<u32> {
+pub fn remove_projectiles_stuck_in_target(projectiles: &[Managed], target: u32) -> Vec<u32> {
     projectiles
         .iter()
         .filter(|p| p.stuck && p.target == target)
@@ -132,6 +132,6 @@ mod tests {
                 target: 8,
             },
         ];
-        assert_eq!(stuck_in(&all, 9), [1]);
+        assert_eq!(remove_projectiles_stuck_in_target(&all, 9), [1]);
     }
 }

@@ -2012,7 +2012,7 @@ impl Driver {
         }
         if let Some(complete) = self.done {
             let settled = match follower {
-                Some(_) => self.smoother.is_settled(far),
+                Some(_) => self.smoother.is_smoothing_done(far),
                 None => self.smoother.is_settled_unfollowed() || self.calls > 100_000,
             };
             if settled {
@@ -2776,7 +2776,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         // The whole grid is wall: a point on it is unsafe, a point off it is not.
-        assert!(!crate::movement::walk::location_safe(
+        assert!(!crate::movement::walk::is_location_safe(
             &g,
             Vec3::new(2.0, 2.0, 0.0).to_array(),
             &probe
@@ -2787,7 +2787,7 @@ pub(crate) mod tests {
             [3.0, 1000.0, 0.0],
             [-500.0, 2.0, 0.0],
         ] {
-            assert!(crate::movement::walk::location_safe(&g, at, &probe), "{at:?}");
+            assert!(crate::movement::walk::is_location_safe(&g, at, &probe), "{at:?}");
         }
     }
 
@@ -2803,8 +2803,9 @@ pub(crate) mod tests {
         let mut g = make(vec![0u8; 400], 20);
         let at = g.centre(10, 10);
         // Not reachable: the grid's sight from the point would cross the box to any candidate.
-        let search =
-            |g: &WalkGrid, reach: f32| crate::movement::walk::safe_search(g, at.to_array(), reach, 0.5, false, &probe);
+        let search = |g: &WalkGrid, reach: f32| {
+            crate::movement::walk::get_safe_location(g, at.to_array(), reach, 0.5, false, &probe)
+        };
         // The point itself; its z is the ground's, which another test's level may be giving, so the plane alone is compared.
         let SafeSearch::Found(own) = search(&g, 20.0) else {
             panic!("a safe point is found");

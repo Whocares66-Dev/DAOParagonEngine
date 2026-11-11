@@ -160,7 +160,7 @@ pub fn safe_spot_of(
             let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
             Some([found.x, found.y, z])
         }
-        None => match safe_search(grid, at, max_radius, mover.stamp_radius(), reachable, probe) {
+        None => match get_safe_location(grid, at, max_radius, mover.stamp_radius(), reachable, probe) {
             SafeSearch::Found(spot) => Some(spot),
             SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
         },
@@ -180,7 +180,7 @@ const SAFE_SPHERE_RADIUS: f32 = 0.15;
 /// the point as `out`); a grid of no cell size ends it likewise (0x0073E4C1..0x0073E4D1); else the rings
 /// ([`WalkGrid::get_safe_location_with`]), a found ring point's z the ground's (0x0073E75B). `stamp_radius` is the IsFree
 /// radius times two: the path's +4 (0x00A62A90).
-pub fn safe_search(
+pub fn get_safe_location(
     grid: &WalkGrid,
     at: [f32; 3],
     max_radius: f32,
@@ -242,10 +242,10 @@ fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_c
         || !probe.creatures_clear([at[0], at[1]]))
 }
 
-/// `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe` 0x0073DE70, creatureCheck 0): the grid's IsFree at the
+/// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe` 0x0073DE70, creatureCheck 0): the grid's IsFree at the
 /// spot with the path's radius 0.5 halved ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the
 /// level and the probe's controllers.
-pub fn location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::SafeProbe) -> bool {
+pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::SafeProbe) -> bool {
     grid.is_free_with(Vec2::new(at[0], at[1]), probe.half * 0.5, false, false)
         && ray_clear(crate::movement::ground::current().as_ref(), probe, at)
 }
@@ -1006,7 +1006,7 @@ fn walk(
             let factor = if walker.running && performer.is_none_or(|p| !p.in_combat()) {
                 let normal = ground
                     .as_deref()
-                    .and_then(|g| g.probe(at.translation.to_array()))
+                    .and_then(|g| g.ground_height(at.translation.to_array()))
                     .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
                 // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
                 let heading = drive.unwrap_or_else(|| Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2));

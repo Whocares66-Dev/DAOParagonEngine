@@ -245,7 +245,7 @@ const BLEND_CODE_NEAR: f64 = 1.0e-6;
 /// within it of -3.0 (the double at 0x00AFEBB0) over 5 per cent (`mov ecx, 0x5` at 0x0069504C); any other code over 0x14 per
 /// cent. The per cent is `imul ecx, [esp+4]`, then the signed division by a hundred the exe makes as `imul 0x51EB851F;
 /// sar edx, 5` (0x00695015..0x00695029), which truncates toward zero as Rust's does.
-pub fn blend_length_ms(step_ms: i32, code: f32) -> i32 {
+pub fn blend_length(step_ms: i32, code: f32) -> i32 {
     let near = |c: f32| (f64::from(code) - f64::from(c)).abs() <= BLEND_CODE_NEAR;
     // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `Animation::BlendLength` (0x00694FE0).
     let percent = if !near(BLEND_CODE_FIFTH) && near(BLEND_CODE_TWENTIETH) {
@@ -706,16 +706,16 @@ impl LodManager {
     ) -> bool {
         let due = self.countdown.update(dt);
         if due && let Some(list) = candidates(world) {
-            self.rebuild(world, &list, cx);
+            self.rebuild_bands(world, &list, cx);
         }
-        self.classify(world, cx, budget_ms, clock);
+        self.classify_distances_timed(world, cx, budget_ms, clock);
         due
     }
 
     /// `RebuildBands` 0x00618DC0 after its per-band tally: the queues cleared, each object through `UpdateObjectBand`
     /// 0x00618A90, and each queue sorted by distance ascending (`LodLess`: `a.second < b.second`; ties keep the list's order
     /// here, which the exe's introsort leaves unspecified).
-    fn rebuild(&mut self, world: &mut World, list: &[Candidate], cx: PassContext) {
+    fn rebuild_bands(&mut self, world: &mut World, list: &[Candidate], cx: PassContext) {
         for q in &mut self.queues {
             q.clear();
         }
@@ -741,7 +741,13 @@ impl LodManager {
     /// distance and the model's band, then `PutInBand`), the processed ones removed; with a budget the tick count is read
     /// after each entry and the work stops, there and in the queues after it, once more than `budget_ms` have passed since
     /// the call began. What is left waits for the next update.
-    pub fn classify(&mut self, world: &mut World, cx: PassContext, budget_ms: u32, clock: &mut dyn FnMut() -> u64) {
+    pub fn classify_distances_timed(
+        &mut self,
+        world: &mut World,
+        cx: PassContext,
+        budget_ms: u32,
+        clock: &mut dyn FnMut() -> u64,
+    ) {
         let start = clock();
         let mut stopped = false;
         for q in 0..3 {
@@ -930,9 +936,9 @@ mod tests {
     /// `mov ecx, 0x5` at 0x0069504C), in whole milliseconds truncated; any other code is taken as -2.0.
     #[test]
     fn a_blend_code_fades_over_its_share_of_the_step() {
-        assert_eq!(blend_length_ms(1999, BLEND_CODE_FIFTH), 399);
-        assert_eq!(blend_length_ms(1999, BLEND_CODE_TWENTIETH), 99);
-        assert_eq!(blend_length_ms(1999, -7.0), 399);
+        assert_eq!(blend_length(1999, BLEND_CODE_FIFTH), 399);
+        assert_eq!(blend_length(1999, BLEND_CODE_TWENTIETH), 99);
+        assert_eq!(blend_length(1999, -7.0), 399);
     }
 
     /// A creature that has switched to two weapons lands off-hand blows with off-hand rows: the mask follows its weapon style now

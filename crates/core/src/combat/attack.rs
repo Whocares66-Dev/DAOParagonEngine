@@ -1286,7 +1286,7 @@ pub struct SwingTiming {
 /// 0x0069501A `MOV EAX, 0x51eb851f` / `IMUL ECX` / `SAR EDX, 0x5` / `SHR EAX, 0x1f` / `ADD EAX, EDX`: ms x 20 / 100, truncated
 /// toward 0).
 pub fn blend_length_ms(ms: i32) -> i32 {
-    crate::performing::blend_length_ms(ms, crate::performing::BLEND_CODE_FIFTH)
+    crate::performing::blend_length(ms, crate::performing::BLEND_CODE_FIFTH)
 }
 
 /// [`SwingTiming`] for a clip of `length` seconds (none: the creature has none to play) and the scripts' `duration` (none

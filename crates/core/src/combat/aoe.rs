@@ -368,7 +368,7 @@ pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
 /// `CCCreature::RefreshTriggerMembership` (0x006B2F70) at the creature's position: nothing for a creature with no area;
 /// else the regions it stands in ([`regions_at`] over the area's script triggers the host gave, `World::triggers`; none
 /// where it is not active or is dead) diffed with its +0xBA8 ([`enter_regions`]), where either is not empty.
-pub fn refresh_regions(world: &mut World, creature: u32) {
+pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     let Some(c) = world.get(creature) else { return };
     if world.get(c.area).is_none() {
         return;

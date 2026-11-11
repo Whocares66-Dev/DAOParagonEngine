@@ -87,7 +87,7 @@ impl Plugin for FramePlugin {
             crate::render::frame_draw::FrameDrawPlugin,
         ))
         .init_resource::<AreaFrameEffects>()
-        .add_systems(Startup, start)
+        .add_systems(Startup, frame_buffer_effects_startup)
         .add_systems(Update, sync_area)
         .add_systems(
             Update,
@@ -195,7 +195,7 @@ struct Float {
 
 impl Float {
     /// GetValue 0x0045EDB0: the ramp's value while one runs.
-    fn current(&self) -> f32 {
+    fn get_value(&self) -> f32 {
         match self.ramp {
             Some(r) => r.from + (self.value - r.from) * (r.elapsed / r.duration).min(1.0),
             None => self.value,
@@ -249,7 +249,7 @@ impl Instance {
 
     /// SetValue 0x0045ED90, by SetFloatParameter 0x0045E5D0's exact lookup: at once, no clamp, a ramp stopped. A runtime
     /// `Time` is written directly (kind 5 at +0x30, ScreenFade 0x0064C420's and the cut's).
-    fn set(&mut self, name: &str, value: f32) {
+    fn set_value(&mut self, name: &str, value: f32) {
         if let Some(at) = self.float_at(name) {
             self.floats[at] = Float { value, ramp: None };
         } else if name == "Time" {
@@ -271,7 +271,7 @@ impl Instance {
     }
 
     fn get(&self, name: &str) -> f32 {
-        self.float_at(name).map_or(0.0, |at| self.floats[at].current())
+        self.float_at(name).map_or(0.0, |at| self.floats[at].get_value())
     }
 
     /// FBFloat32Resource::BlendFrom 0x0045EDC0 (FrameBufferEffect::BlendFrom 0x0045F8A0 walks the resources): from the other's current value to this one's, where they differ.
@@ -280,7 +280,7 @@ impl Instance {
             let Some(there) = other.float_at(&resource.name) else {
                 continue;
             };
-            let from = other.floats[there].current();
+            let from = other.floats[there].get_value();
             if (from - self.floats[at].value).abs() > RAMP_LEAST {
                 self.floats[at].ramp = Some(Ramp {
                     from,
@@ -727,10 +727,10 @@ impl FrameEffects {
     fn apply_grade(&mut self, grade: Option<&AreaGrade>) {
         let Some(grade) = grade else { return };
         if let Some(matrix) = self.area.iter_mut().find(|i| i.program.id == "da_hsvmatrix") {
-            matrix.set("Brightness", grade.brightness);
-            matrix.set("Contrast", grade.contrast);
-            matrix.set("Hue", grade.hue);
-            matrix.set("Saturation", grade.saturation);
+            matrix.set_value("Brightness", grade.brightness);
+            matrix.set_value("Contrast", grade.contrast);
+            matrix.set_value("Hue", grade.hue);
+            matrix.set_value("Saturation", grade.saturation);
         }
     }
 
@@ -762,7 +762,7 @@ impl FrameEffects {
         if let Some(instance) = self.find_area(effect)
             && instance.float_at(resource).is_some()
         {
-            instance.set(resource, value); // CALL 0x0045ED90 at 0x0065196A
+            instance.set_value(resource, value); // CALL 0x0045ED90 at 0x0065196A
         }
     }
 
@@ -781,21 +781,21 @@ impl FrameEffects {
     /// ScreenFade::SetBlurState 0x0064C420, on the blur behind a full-screen screen: 0 fade in, unless already (enabled
     /// through SetEnabled 0x0045FA10, its Run(0) putting `effect_time` to 0), 1 fade out from the time now, over 1 s
     /// (HSLMatrixFade), 2 off.
-    pub fn set_book_state(&mut self, mode: u8) {
+    pub fn set_blur_state(&mut self, mode: u8) {
         let (on, detail, state) = (self.on, self.detail, self.book_state);
         if let Some(book) = self.book() {
             match mode {
                 0 => {
                     if state != 0 {
                         Self::set_enabled(on, detail, book, true);
-                        book.set("FadeDirection", 0.0);
+                        book.set_value("FadeDirection", 0.0);
                     }
                 }
                 // Mode 1 again while it is the state does nothing but store it (0x0064C48E).
                 1 if state != 1 => {
                     let now = book.time;
-                    book.set("FadeOutStart", now);
-                    book.set("FadeDirection", 1.0);
+                    book.set_value("FadeOutStart", now);
+                    book.set_value("FadeDirection", 1.0);
                 }
                 1 => {}
                 _ => book.enabled = false,
@@ -816,7 +816,7 @@ impl FrameEffects {
                 if let Some(program) = self.program("da_dof") {
                     let mut instance = Instance::new(program, Owner::Dialogue);
                     for (name, value) in parameters {
-                        instance.set(name, *value);
+                        instance.set_value(name, *value);
                     }
                     self.add_last(instance);
                 }
@@ -841,7 +841,7 @@ impl FrameEffects {
             if let Some(instance) = self.last.iter_mut().find(|i| i.owner == owner) {
                 Self::set_enabled(on, detail, instance, effect.enabled);
                 for (name, value) in &effect.floats {
-                    instance.set(name, *value);
+                    instance.set_value(name, *value);
                 }
                 for (name, element, value) in &effect.vectors {
                     if let Some(at) = instance.program.vectors.iter().position(|(n, _)| n == name)
@@ -880,7 +880,7 @@ impl FrameEffects {
             && let Some(book) = self.book()
             && book.time - book.get("FadeOutStart") >= 1.0
         {
-            self.set_book_state(2);
+            self.set_blur_state(2);
         }
     }
 
@@ -888,7 +888,7 @@ impl FrameEffects {
     fn value_of(&self, instance: &Instance, source: &Source, out: &mut Vec<PlannedValue>) {
         let literal = match source {
             Source::Literal(v) => *v,
-            Source::Float(at) => instance.floats[*at].current(),
+            Source::Float(at) => instance.floats[*at].get_value(),
             Source::Vector(at) => {
                 out.extend(instance.vectors[*at].to_array().map(PlannedValue::Literal));
                 return;
@@ -989,10 +989,14 @@ fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option
     }
 }
 
-/// FrameBufferEffects::Startup 0x00458B10 (the default curve, 0x00458CDA) and ScreenFade::CreateEffects 0x0064C630 (the blur
+/// Part of `Renderer::FrameBufferEffects::Startup`: FrameBufferEffects::Startup 0x00458B10 (the default curve, 0x00458CDA) and ScreenFade::CreateEffects 0x0064C630 (the blur
 /// off in the last list, 0x0064C9FE), with the options: detail (0x00458EB0) and EnableFrameBufferEffects (0x00459128). da_init,
 /// the initial effects the start-up would load, is no resource of the game.
-fn start(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
+fn frame_buffer_effects_startup(
+    mut commands: Commands,
+    install: Res<crate::world::level::Install>,
+    mut images: ResMut<Assets<Image>>,
+) {
     let options = crate::ui::options::load();
     let mut effects = FrameEffects {
         install: Some(install.0.clone()),
@@ -1235,7 +1239,7 @@ mod tests {
         let mut i = Instance::new(named("x", 0, 0, false), Owner::Game);
         i.set_from_layout("value", 20.0);
         assert_eq!(i.get("Value"), 20.0);
-        i.set("Value", -3.0);
+        i.set_value("Value", -3.0);
         assert_eq!(i.get("Value"), -3.0);
         let attrs = |list: &[(&str, &str)]| {
             list.iter()
@@ -1254,7 +1258,7 @@ mod tests {
         let p = named("da_bloom", 10, 0, false);
         effects.area = vec![Instance::new(p.clone(), Owner::Game)];
         let mut new = Instance::new(p, Owner::Game);
-        new.set("Value", 2.0);
+        new.set_value("Value", 2.0);
         new.blend_from(&effects.area[0], AREA_BLEND_SECONDS);
         effects.area = vec![new];
         assert_eq!(effects.area[0].get("Value"), 1.0);
@@ -1286,25 +1290,25 @@ mod tests {
         effects.last.push(blur);
         effects.begin_frame(1.0, false);
         assert_eq!(effects.last[0].time, 0.0);
-        effects.set_book_state(0);
+        effects.set_blur_state(0);
         assert!(effects.last[0].enabled);
         effects.begin_frame(0.25, false);
         assert_eq!(effects.last[0].time, 0.25);
-        effects.set_book_state(1);
+        effects.set_blur_state(1);
         assert_eq!(effects.last[0].get("FadeOutStart"), 0.25);
         assert_eq!(effects.last[0].get("FadeDirection"), 1.0);
         // Faded back in while still fading out: SetEnabled(true) on an enabled effect does nothing (0x0045FA3F), so the time
         // goes on (0x0064C434-0x0064C44B: only the direction is put to 0).
-        effects.set_book_state(0);
+        effects.set_blur_state(0);
         assert_eq!(effects.last[0].time, 0.25);
         assert_eq!(effects.last[0].get("FadeDirection"), 0.0);
         // Off (SetEnabled(false), 0x0064C522) and open again: the rising edge's Start event puts the time to 0.
-        effects.set_book_state(2);
+        effects.set_blur_state(2);
         assert!(!effects.last[0].enabled);
-        effects.set_book_state(0);
+        effects.set_blur_state(0);
         assert_eq!(effects.last[0].time, 0.0);
         effects.begin_frame(0.5, false);
-        effects.set_book_state(1);
+        effects.set_blur_state(1);
         effects.begin_frame(0.5, false);
         assert!(effects.last[0].enabled);
         effects.begin_frame(0.5, false);

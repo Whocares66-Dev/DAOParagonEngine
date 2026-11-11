@@ -81,7 +81,7 @@ pub struct AiSlice {
 impl AiSlice {
     /// `LevelList::NextObject` (0x0064AC10): the cursor steps on, wrapping to 0 at the list's length, and gives the creature
     /// there.
-    fn next(&mut self, level: usize, list: &[u32]) -> Option<u32> {
+    fn next_object(&mut self, level: usize, list: &[u32]) -> Option<u32> {
         if list.is_empty() {
             return None;
         }
@@ -169,7 +169,7 @@ impl Walk {
             let level = self.level;
             // 0x0064B0C0: the clock before the creature; the first, or the loading mode, runs whatever it reads.
             if self.first || self.loading || clock() - self.t0 <= self.budget {
-                let o = slice.next(level, &lists[level]);
+                let o = slice.next_object(level, &lists[level]);
                 let wrapped = o.is_some() && o == self.first_obj && !self.first;
                 if self.first {
                     self.first_obj = o;

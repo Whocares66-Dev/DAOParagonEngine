@@ -38,9 +38,9 @@ pub struct ScriptTarget {
 }
 
 impl ScriptTarget {
-    /// `DeliverTargetEvent` (0x0070D8D0): the event for a pick of `target` (an object, or none for the ground) at `point`, made by
+    /// Part of `GameModeExplore::DeliverTargetEvent`: `DeliverTargetEvent` (0x0070D8D0): the event for a pick of `target` (an object, or none for the ground) at `point`, made by
     /// the controlled creature and sent to the receiver.
-    pub fn event(&self, world: &World, target: u32, point: [f32; 3]) -> EventData {
+    pub fn build_target_event(&self, world: &World, target: u32, point: [f32; 3]) -> EventData {
         let mut e = EventData::new(self.event);
         e.creator = crate::party::controlled(world);
         e.target = self.receiver;
@@ -140,7 +140,7 @@ mod tests {
             text: "tag".into(),
             size: 0.0,
         };
-        let e = ask.event(&w, foe, [3.0, 0.0, 0.0]);
+        let e = ask.build_target_event(&w, foe, [3.0, 0.0, 0.0]);
         assert_eq!((e.kind, e.creator, e.target), (1001, hero, area));
         assert_eq!(e.objects, vec![foe]);
         assert_eq!(e.locations[0].position, [3.0, 0.0, 0.0]);
@@ -150,7 +150,7 @@ mod tests {
             text: String::new(),
             ..ask
         };
-        assert!(plain.event(&w, foe, [0.0; 3]).strings.is_empty());
+        assert!(plain.build_target_event(&w, foe, [0.0; 3]).strings.is_empty());
     }
 
     /// Only a member that can level up and has auto level-up on is sent; the rest are left to the player.

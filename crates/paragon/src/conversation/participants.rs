@@ -51,7 +51,7 @@ impl Participants {
     }
 
     /// `AddParticipant` (0x007F19E0).
-    pub fn add(&mut self, id: u32) {
+    pub fn add_participant(&mut self, id: u32) {
         match self.find(id) {
             Some(p) => p.marked = false,
             None => self.0.push(Participant {
@@ -64,8 +64,8 @@ impl Participants {
     }
 
     /// `BindParticipant` (0x007F1E90): whether the creature is to be bound now, which is on its first bind only.
-    pub fn bind(&mut self, id: u32) -> bool {
-        self.add(id);
+    pub fn bind_participant(&mut self, id: u32) -> bool {
+        self.add_participant(id);
         let Some(p) = self.find(id) else { return false };
         p.marked = false;
         !std::mem::replace(&mut p.bound, true)
@@ -173,7 +173,7 @@ pub struct Released {
 
 /// `AddParticipant` (0x007F19E0) as the world sees it: listed, so frozen.
 pub fn admit(world: &mut paragon_core::World, list: &mut Participants, id: u32) {
-    list.add(id);
+    list.add_participant(id);
     world.frozen.insert(id);
 }
 
@@ -315,7 +315,7 @@ mod tests {
         o.state.insert(crate::creature::character::CUT_WORN, 1);
         o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), 1);
         let mut list = Participants::default();
-        assert!(list.bind(c));
+        assert!(list.bind_participant(c));
         let shown = release_effects(&mut world, &mut Bare, &list.release_all(false));
         assert_eq!(shown.len(), 1);
         assert!(!shown[0].1.pause, "handed to its ambient behaviour");
@@ -343,9 +343,9 @@ mod tests {
         let zero = world.add(paragon_core::ObjectType::Creature, "z", "z", 0, [0.0; 3]);
         let mut list = Participants::default();
         for id in [given, none, zero] {
-            list.add(id);
+            list.add_participant(id);
             assert_eq!(list.ambient(id), Some(-1), "the add gives -1");
-            assert!(list.bind(id));
+            assert!(list.bind_participant(id));
             assert_eq!(list.ambient(id), Some(-1), "the bind gives -1");
         }
         list.set_ambient(given, 3);
@@ -370,10 +370,13 @@ mod tests {
     #[test]
     fn a_creature_is_bound_once_through_consecutive_cuts() {
         let mut list = Participants::default();
-        assert!(list.bind(7));
-        assert!(!list.bind(7));
+        assert!(list.bind_participant(7));
+        assert!(!list.bind_participant(7));
         list.mark(7);
-        assert!(!list.bind(7), "bound again by the next cut: no second binding");
+        assert!(
+            !list.bind_participant(7),
+            "bound again by the next cut: no second binding"
+        );
         assert!(list.is_bound(7));
         // Its mark was cleared: nothing is removed.
         assert_eq!(list.remove_marked(), (Vec::new(), Vec::new()));
@@ -384,9 +387,9 @@ mod tests {
     #[test]
     fn a_release_acts_on_a_bound_record_only_and_leaves_it_marked() {
         let mut list = Participants::default();
-        list.add(1);
+        list.add_participant(1);
         assert!(list.release(1).is_none(), "added, never bound");
-        assert!(list.bind(2));
+        assert!(list.bind_participant(2));
         let released = list.release(2).expect("bound");
         assert_eq!(
             released,
@@ -398,7 +401,7 @@ mod tests {
         );
         assert!(list.ids().contains(&2), "released, still listed: still frozen");
         assert!(list.release(2).is_none(), "released once");
-        assert!(list.bind(2), "released, it binds afresh");
+        assert!(list.bind_participant(2), "released, it binds afresh");
     }
 
     /// 0x007F12E0 and 0x007F0870: the marked are released and erased; ReleaseAll(false) releases every bound one.
@@ -406,13 +409,13 @@ mod tests {
     fn a_line_without_a_cut_removes_the_marked_and_releases_all() {
         let mut list = Participants::default();
         for id in [1, 2, 3] {
-            assert!(list.bind(id));
+            assert!(list.bind_participant(id));
         }
         // A line's cut was torn down: actors 1 and 3 marked, and 2 bound again by the next cut (mark cleared).
         list.mark(1);
         list.mark(2);
         list.mark(3);
-        list.add(2);
+        list.add_participant(2);
         let (released, erased) = list.remove_marked();
         assert_eq!(ids(&released), [1, 3]);
         assert_eq!(erased, [1, 3]);
@@ -420,7 +423,7 @@ mod tests {
         assert_eq!(ids(&list.release_all(false)), [2]);
         assert!(list.release_all(false).is_empty());
         // A creature released and erased binds afresh.
-        assert!(list.bind(1));
+        assert!(list.bind_participant(1));
     }
 
     /// 0x007F0960: a StageAtCurrentLocation cut lets go of every participant but the speaker and the player.
@@ -428,7 +431,7 @@ mod tests {
     fn a_stage_at_current_location_cut_keeps_the_speaker_and_the_player() {
         let mut list = Participants::default();
         for id in [10, 11, 12, 13] {
-            list.bind(id);
+            list.bind_participant(id);
         }
         assert_eq!(ids(&list.release_others(11, 13)), [10, 12]);
         assert!(list.is_bound(11) && list.is_bound(13));

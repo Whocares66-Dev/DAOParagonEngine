@@ -101,7 +101,7 @@ fn params(install: &daolib_sys::Index, row: i32) -> Params {
 /// are the physics scene's.
 fn target(ground: &Ground, p: Params, at: Vec3, yaw: f32, limits: (f32, f32), precision: i32) -> (f32, f32) {
     tilt_rules::target(
-        |a| ground.probe(a).map(|h| h.normal),
+        |a| ground.ground_height(a).map(|h| h.normal),
         p,
         at.to_array(),
         yaw,
@@ -138,7 +138,7 @@ fn tilt(
     let mut state_of = |row: i32| {
         *states
             .entry(row)
-            .or_insert_with(|| paragon_core::animation::rows::state_of(&data, row))
+            .or_insert_with(|| paragon_core::animation::rows::get_anim_state(&data, row))
     };
     let frame_dt = time.delta_secs();
     for (mut at, mut body, parent) in &mut bodies {
@@ -160,7 +160,7 @@ fn tilt(
             if let Some(new) = clips.row() {
                 // The animation left is the previous row; a first play leaves none, which has no State to mark by.
                 let old = clips.previous_row().map_or(-1, &mut state_of);
-                body.tilt.played(old, state_of(new));
+                body.tilt.mark_placement_on_state_change(old, state_of(new));
             }
         }
         // `UpdateBodyTilt` is slot 0x160's, behind `ThrottleUpdate` (0x006A5200; creature/update_gate.rs).

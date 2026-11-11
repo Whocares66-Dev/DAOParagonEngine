@@ -48,8 +48,8 @@ impl ItemFilter {
             Self::Armour => mask & 0xC80F0 != 0 || mask == 2,
             // The rings, the amulet, the belt.
             Self::Accessories => mask & 0x1E00 != 0,
-            Self::Other => mask & 0xD9EF7 == 0 && !is_crafting(item),
-            Self::Crafting => is_crafting(item),
+            Self::Other => mask & 0xD9EF7 == 0 && !is_crafting_item(item),
+            Self::Crafting => is_crafting_item(item),
             Self::Plot => item.plot,
             // The trade state (item +0x5C0) is anything but 0: bought from a store or sold to one.
             Self::BuybackSellback => item.store_flag != 0,
@@ -58,7 +58,7 @@ impl ItemFilter {
 }
 
 /// `ItemFilter::IsCraftingItem` (0x0080E090): the tag has `_im_cft` first at its character 3 (string 0xB26568).
-fn is_crafting(item: &ItemView) -> bool {
+fn is_crafting_item(item: &ItemView) -> bool {
     item.tag.get(3..).is_some_and(|t| t.starts_with("_im_cft"))
 }
 

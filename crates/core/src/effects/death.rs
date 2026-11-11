@@ -151,8 +151,8 @@ pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
         .and_then(|e| world.get(e.creator))
         .filter(|o| o.kind == ObjectType::Creature);
     Some((
-        crate::animation::deathblow_attack_row(record(own)),
-        killer.map_or(0, |k| crate::animation::killer_death_row(record(k))),
+        crate::animation::get_deathblow_attack_animation_id(record(own)),
+        killer.map_or(0, |k| crate::animation::get_killer_death_animation(record(k))),
     ))
 }
 
@@ -222,7 +222,7 @@ fn death_step_of(
     let loops = |r: i32| f.animation_loops(creature, r);
     let rows = crate::animation::StateRows {
         // -1 where the row has no State (`GetAnimState`), as `SkipToStateLoop` (0x00696080) compares it.
-        state: &|r| crate::animation::rows::state_of(data, r),
+        state: &|r| crate::animation::rows::get_anim_state(data, r),
         loops: &loops,
         transition_to: &|r| crate::performing::row_transition(data, r),
     };
@@ -259,7 +259,7 @@ pub const SPAWN_DEAD: &str = "CREATURE_SPAWN_DEAD";
 pub const TYPE_SIMULATE_DEATH: i32 = 1045;
 /// `HasSimulateDeath` (0x0079FD80) of an object: a held SimulateDeath effect (type 0x415) not removed. A creature playing dead
 /// has its stamp lifted by `SEffectsHolder_OnDeath` (0x006B3620: `LiftObstacle`, `RefreshTriggerMembership`).
-pub fn plays_dead(o: &crate::world::Object) -> bool {
+pub fn has_simulate_death(o: &crate::world::Object) -> bool {
     o.effects.iter().any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid)
 }
 

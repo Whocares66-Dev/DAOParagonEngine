@@ -303,7 +303,7 @@ pub(crate) fn carry_out_frame(
                 "{now:.2} s: object {} waits for a creature in its way",
                 object.0
             ));
-            walker.stop(true);
+            walker.stop_movement(true);
             let pause = performer.pause;
             transitions.play(&mut player, pause, BLEND).repeat();
         }
@@ -428,7 +428,7 @@ pub(crate) fn carry_out(
                 performer.moving = false;
                 performer.searching = None;
                 performer.goal = None;
-                walker.stop(true);
+                walker.stop_movement(true);
                 walker.turning = None;
                 if world.0.get(object.0).is_some_and(|o| o.current.is_none()) {
                     let pause = performer.pause;
@@ -476,7 +476,7 @@ pub(crate) fn carry_out(
             if world.0.walk_drops.contains(&object.0) {
                 walker.drop_walk();
             } else {
-                walker.stop(true);
+                walker.stop_movement(true);
             }
             // An ability in its place plays its own clips (`use_abilities`: its approach's walk or stand, then its conjure or
             // cast), which may have begun this frame already: a pause here would take the cast clip's place (Wynne's Arcane
@@ -811,7 +811,7 @@ pub(crate) fn carry_out(
                 );
                 match verdict {
                     paragon_core::in_way::Verdict::Done => {
-                        walker.stop(true);
+                        walker.stop_movement(true);
                         performer.band = None;
                         met_controlled = true;
                         trace_lines.push(format!("{now:.2} s: object {} met the controlled creature", object.0));
@@ -847,7 +847,7 @@ pub(crate) fn carry_out(
                 let data = InstallData::new(&install.0, None);
                 let space = paragon_core::per_space_of(Some(&data), appearance);
                 let forward = at.rotation * Vec3::Y;
-                if world.0.keep_out.keep_walker_out(
+                if world.0.keep_out.keep_walker_out_of_conversation(
                     true,
                     Some(performer.blocked.state()),
                     object.0,
@@ -905,7 +905,7 @@ pub(crate) fn carry_out(
                     .using
                     .is_some_and(|(target, spot)| move_update::use_arrived(&world, target, here, spot));
             if in_band {
-                walker.stop(true);
+                walker.stop_movement(true);
             }
             if !in_band && !met_controlled {
                 // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in
@@ -1455,7 +1455,7 @@ pub(crate) fn carry_out(
                 at.translation = Vec3::from_array(l.position);
                 walker.facing = l.facing.to_radians();
                 at.rotation = Quat::from_rotation_z(walker.facing);
-                walker.stop(true);
+                walker.stop_movement(true);
             }
             world.0.complete(object.0, SUCCESSFUL);
             continue;
@@ -1825,7 +1825,7 @@ pub(crate) fn carry_out(
                 with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                     f.carry_attached(object.0);
                 });
-                walker.stop(true);
+                walker.stop_movement(true);
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }

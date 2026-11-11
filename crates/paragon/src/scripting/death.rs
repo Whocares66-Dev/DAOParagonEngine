@@ -220,7 +220,7 @@ pub(super) fn die(
                 let step_seconds = std::time::Duration::from_millis(u64::try_from(step_ms).unwrap_or(0)).as_secs_f32();
                 // The blend codes -2.0 and -3.0 fade over a share of the step (`Animation::BlendLength` 0x00694FE0).
                 let code = |blend: f32| {
-                    let ms = paragon_core::performing::blend_length_ms(step_ms, blend);
+                    let ms = paragon_core::performing::blend_length(step_ms, blend);
                     std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0))
                 };
                 let blend = match play {

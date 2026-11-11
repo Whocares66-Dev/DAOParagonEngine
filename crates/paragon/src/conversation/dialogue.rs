@@ -1111,7 +1111,7 @@ impl Runner<'_> {
 
     /// `IsLineAvailable` (0x007F0D30, `paragon_core::conversation::is_available`).
     fn available(&mut self, once: &HashSet<u32>, i: u32, l: &ConversationLine) -> bool {
-        rules::is_available(
+        rules::is_line_available(
             &mut self.world.0,
             &mut *self.scripts,
             self.owner,
@@ -1721,7 +1721,7 @@ fn bark_line(
         false
     } else {
         let near = near_hero(run.world, speaker);
-        let (request, ended) = rules::request_line(false, speaker, owner, started, others, near);
+        let (request, ended) = rules::arm_ambient_dialog(false, speaker, owner, started, others, near);
         *stopped = ended;
         match request {
             Request::Refused => return BarkLine::Refused,
@@ -2039,7 +2039,9 @@ fn choose(
             })
             .collect();
         let lockout = if playing.lockout.locked() { 1.0 } else { 0.0 };
-        if rules::select_response(false, lockout, continue_text, &texts, index) && index < playing.replies.len() {
+        if rules::handle_select_response_message(false, lockout, continue_text, &texts, index)
+            && index < playing.replies.len()
+        {
             if take.is_none() {
                 take = Some(index);
             } else {

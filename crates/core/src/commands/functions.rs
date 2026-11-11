@@ -602,9 +602,9 @@ impl Functions<'_> {
                 let is_creature =
                     |w: &World, o: u32| w.get(o).is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
                 if is_creature(self.world, creature) {
-                    self.interact(creature, target, true, &ints);
+                    self.interact_with_object(creature, target, true, &ints);
                     if is_creature(self.world, target) {
-                        self.interact(target, creature, false, &ints);
+                        self.interact_with_object(target, creature, false, &ints);
                     }
                 }
             }
@@ -831,7 +831,7 @@ impl Functions<'_> {
     /// them with no new command; else an interaction is queued at its front: object 0 the other party, ints 0
     /// to 2 the id, pose and loops, flag 2 whether it began it, flag 4 bPlayExit, flag 1
     /// bSkipReposition. `ints` are the script's id, pose, loops, bPlayExit, bSkipReposition.
-    fn interact(&mut self, creature: u32, other: u32, initiator: bool, ints: &[i32]) {
+    fn interact_with_object(&mut self, creature: u32, other: u32, initiator: bool, ints: &[i32]) {
         let mut flags = vec![false; 5];
         (flags[1], flags[2], flags[4]) = (ints[4] != 0, initiator, ints[3] != 0);
         let id = self.world.next_command_id();

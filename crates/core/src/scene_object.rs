@@ -66,14 +66,14 @@ pub struct ObjectFlags(pub u32);
 impl ObjectFlags {
     /// `SetFlagBits` (0x00549640): the bits on, and what to do (always asked, as the exe calls it whether or not the word
     /// changed; the answer is then empty).
-    pub fn set_bits(&mut self, mask: u32) -> FlagsChanged {
+    pub fn set_flag_bits(&mut self, mask: u32) -> FlagsChanged {
         let old = self.0;
         self.0 |= mask;
         on_flags_changed(old, self.0)
     }
 
     /// `ClearFlagBits` (0x00549660): the bits off; nothing is asked when the word did not change.
-    pub fn clear_bits(&mut self, mask: u32) -> Option<FlagsChanged> {
+    pub fn clear_flag_bits(&mut self, mask: u32) -> Option<FlagsChanged> {
         let old = self.0;
         self.0 &= !mask;
         (self.0 != old).then(|| on_flags_changed(old, self.0))
@@ -89,13 +89,13 @@ pub struct ObjectTint {
 
 impl ObjectTint {
     /// `SetTintColor` (0x00546920): the colour from the caller, the alpha the object's. Returns the four floats applied.
-    pub fn set_color(&mut self, rgb: [f32; 3]) -> [f32; 4] {
+    pub fn set_tint_color(&mut self, rgb: [f32; 3]) -> [f32; 4] {
         self.rgb = rgb;
         self.applied()
     }
 
     /// `SetTintAlpha` (0x00546970): the alpha from the caller, the colour the object's. Returns the four floats applied.
-    pub fn set_alpha(&mut self, alpha: f32) -> [f32; 4] {
+    pub fn set_tint_alpha(&mut self, alpha: f32) -> [f32; 4] {
         self.alpha = alpha;
         self.applied()
     }
@@ -148,13 +148,13 @@ mod tests {
     #[test]
     fn nodes_follow_the_shown_and_suppressed_flags_only() {
         let mut f = ObjectFlags(0);
-        assert_eq!(f.set_bits(SHOWN).nodes_hidden, Some(false));
-        assert_eq!(f.set_bits(SUPPRESSED).nodes_hidden, Some(true));
-        assert_eq!(f.clear_bits(SUPPRESSED).unwrap().nodes_hidden, Some(false));
-        let other = f.set_bits(0x20);
+        assert_eq!(f.set_flag_bits(SHOWN).nodes_hidden, Some(false));
+        assert_eq!(f.set_flag_bits(SUPPRESSED).nodes_hidden, Some(true));
+        assert_eq!(f.clear_flag_bits(SUPPRESSED).unwrap().nodes_hidden, Some(false));
+        let other = f.set_flag_bits(0x20);
         assert_eq!(other.nodes_hidden, None);
         assert!(!other.sync_proxy);
-        assert!(f.set_bits(PROXY_ONLY).sync_proxy);
+        assert!(f.set_flag_bits(PROXY_ONLY).sync_proxy);
     }
 
     /// Clearing a bit that is not set asks for nothing; setting one that is set asks, and gets an empty answer
@@ -162,8 +162,8 @@ mod tests {
     #[test]
     fn clearing_an_unset_bit_is_silent() {
         let mut f = ObjectFlags(SHOWN);
-        assert_eq!(f.clear_bits(SUPPRESSED), None);
-        let again = f.set_bits(SHOWN);
+        assert_eq!(f.clear_flag_bits(SUPPRESSED), None);
+        let again = f.set_flag_bits(SHOWN);
         assert_eq!(
             again,
             FlagsChanged {
@@ -188,8 +188,8 @@ mod tests {
             rgb: [0.1, 0.2, 0.3],
             alpha: 0.5,
         };
-        assert_eq!(t.set_color([1.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.5]);
-        assert_eq!(t.set_alpha(0.25), [1.0, 0.0, 0.0, 0.25]);
+        assert_eq!(t.set_tint_color([1.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.5]);
+        assert_eq!(t.set_tint_alpha(0.25), [1.0, 0.0, 0.0, 0.25]);
     }
 
     /// The object's bounds hold every mesh node's box, measured from the object's place; nodes with no box are passed over

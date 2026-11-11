@@ -38,7 +38,7 @@ use crate::creature::model_lod::ModelLods;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::DrawnAs;
 use bevy::prelude::*;
-use paragon_core::creature_throttle::{UpdateThrottle, flagged};
+use paragon_core::creature_throttle::{UpdateThrottle, byte_0xcfc_set};
 use paragon_core::{ObjectType, members_in_order};
 use std::collections::HashSet;
 
@@ -118,7 +118,7 @@ pub(crate) fn gate(
             let effect = r.effect();
             drawn_view(effect) || children.iter_descendants(effect).any(drawn_view)
         });
-        let is_flagged = flagged(lods.is_some(), flag_0x20, drawn.map_or(0, |d| d.0), ring_flag);
+        let is_flagged = byte_0xcfc_set(lods.is_some(), flag_0x20, drawn.map_or(0, |d| d.0), ring_flag);
         if is_flagged {
             flags.push(object.0);
         }

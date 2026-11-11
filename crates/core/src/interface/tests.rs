@@ -1324,7 +1324,7 @@ fn atmosphere_colours_clear_abilities_completion() {
     call(&mut w, c, 385, &[O(hero), I(1)]);
     assert_eq!(call(&mut w, c, 384, &[O(hero)]), [I(1)]);
     // CharGen_ClearAbilityList with no tables: no ability's type known, all kept.
-    w.get_mut(c).unwrap().abilities.insert(10500);
+    w.get_mut(c).unwrap().abilities.add_ability(10500);
     call(&mut w, c, 320, &[O(c), I(0)]);
     assert!(w.get(c).unwrap().abilities.contains(&10500));
 }
@@ -1940,21 +1940,27 @@ fn the_leave_lets_the_kept_walkers_go_and_empties_the_box() {
     world.set_game_mode(GameMode::Explore, true);
     world.set_game_mode(GameMode::Dialog, true);
     world.keep_out.around([0.0, 0.0, 0.0], [4.0, 2.0, 0.0]);
-    assert!(world.keep_out.contains([2.0, 1.0]) && world.keep_out.contains([-0.9, 2.9]));
+    assert!(world.keep_out.is_point_in_bounds([2.0, 1.0]) && world.keep_out.is_point_in_bounds([-0.9, 2.9]));
     assert!(
-        !world.keep_out.contains([-1.1, 1.0]),
+        !world.keep_out.is_point_in_bounds([-1.1, 1.0]),
         "a metre wider on each side and no more"
     );
     let mut walker = Blocked::Clear;
-    assert!(
-        world
-            .keep_out
-            .keep_walker_out(true, Some(walker.state()), 7, [-3.0, 1.0], [1.0, 0.0], 1.5)
-    );
+    assert!(world.keep_out.keep_walker_out_of_conversation(
+        true,
+        Some(walker.state()),
+        7,
+        [-3.0, 1.0],
+        [1.0, 0.0],
+        1.5
+    ));
     walker.keep();
     assert_eq!(walker, Blocked::Waiting(i32::MAX));
     world.leave_dialogue();
-    assert!(!world.keep_out.contains([2.0, 1.0]), "the box is gone with the mode");
+    assert!(
+        !world.keep_out.is_point_in_bounds([2.0, 1.0]),
+        "the box is gone with the mode"
+    );
     let released = world.take_released_walkers();
     assert_eq!(released, [7]);
     assert!(world.take_released_walkers().is_empty());

@@ -72,7 +72,7 @@ pub(super) fn stop_left(
     player: Option<&AnimationPlayer>,
 ) -> f32 {
     let tree = tree.or_else(|| clip_tree_of(world, object));
-    crate::movement::transition::stop_travel_left(
+    crate::movement::transition::stop_clip_travel_left(
         install,
         tree.as_ref(),
         performer.is_some_and(|p| p.in_combat()),
@@ -213,7 +213,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
             if begun {
                 held = cx.walker.path.get(cx.walker.next).copied();
             }
-            cx.walker.stop(!begun);
+            cx.walker.stop_movement(!begun);
             cx.blocked.searched();
         }
         if block.restarts {

@@ -58,7 +58,7 @@ fn cccreature_update_terrain_tilt_waits_out_dialog_cutscene_and_no_area() {
 fn cccreature_play_marks_the_tilt_on_a_change_of_state() {
     let marked = |old, new| {
         let mut tilt = Tilt::default();
-        tilt.played(old, new);
+        tilt.mark_placement_on_state_change(old, new);
         tilt.update(GameMode::Explore, true, 1.0, 0.016, || (7.0, 0.0))
             .is_some()
     };

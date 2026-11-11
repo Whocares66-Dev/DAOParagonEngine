@@ -126,7 +126,7 @@ pub(crate) fn statue_party_byte(world: &mut World, id: u32) {
 /// distance from the roam centre (+0xCD0) to the creature is compared with the radius, within it the flag clears, beyond it
 /// and with the flag clear ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before it counts the
 /// update. `ms` is the frame's, which a world with no pass gives.
-pub(crate) fn roam_check(world: &mut World, id: u32, ms: f32) {
+pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     if !updates_free(world, id) {
         return;
     }
@@ -197,7 +197,7 @@ pub(crate) fn raise_update_events(world: &mut World, ms: f32) {
     };
     for id in order {
         statue_party_byte(world, id);
-        roam_check(world, id, ms);
+        check_roam_distance(world, id, ms);
         heartbeat(world, id, ms);
     }
 }
@@ -609,7 +609,7 @@ mod tests {
         crate::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
         crate::ai_slice::run_pass(&mut w, 1000.0, false, &mut |w, id| {
             statue_party_byte(w, id);
-            roam_check(w, id, 1000.0);
+            check_roam_distance(w, id, 1000.0);
             heartbeat(w, id, 1000.0);
         });
         let from: Vec<u32> = w.take_due_events_for_test().iter().map(|e| e.creator).collect();

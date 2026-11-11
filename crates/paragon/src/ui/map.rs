@@ -37,7 +37,7 @@ use std::collections::HashMap;
 
 pub use paragon_core::panels::map::{
     AreaMap, DestinationView, MINIMAP_PERIOD, MINIMAP_RADIUS, MapObject, MapView, NoteView, WorldMapView,
-    camera_orientation, icon_place, map_creatures, rim,
+    camera_orientation, clamp_to_map_radius, map_creatures, update_map_icon_position,
 };
 
 /// A level's map: its layout's rectangle and texture coordinates, its picture's size.
@@ -183,7 +183,7 @@ struct Built {
 /// way it looks), then each listed creature at its icon's place (`UpdateMapIconPosition` over the time since the last build),
 /// the icon's turn 0 inside the rim (the creature's facing is not sent), its id and `GetMinimapFlags`. The minimap's list
 /// puts those past its rim on it (`ClampToMapRadius` about the pivot, 73 for the minimap and 0 for the full map).
-fn build_batch(
+fn update_shared_map_creatures(
     w: &paragon_core::World,
     map: &AreaMap,
     pivot: (f32, f32),
@@ -193,7 +193,7 @@ fn build_batch(
     shown: &mut HashMap<u32, Option<(f32, f32)>>,
 ) -> Built {
     let area = w.get(w.hero()).map(|h| h.area);
-    let (px, py) = map.to_map(pivot.0, pivot.1);
+    let (px, py) = map.world_to_map_position(pivot.0, pivot.1);
     let mut b = Built {
         ids: vec![0],
         positions: vec![px, py, look],
@@ -212,23 +212,23 @@ fn build_batch(
         let in_party = members.contains(&id);
         // +0x4E8 of the creature, its hostility to the controlled creature (as glow.rs and the cursor take it).
         let hostile = !in_party && paragon_core::hostile_to(w, id, controlled);
-        let at = icon_place(
+        let at = update_map_icon_position(
             shown.entry(id).or_default(),
             (o.position[0], o.position[1]),
             dt,
             w.paused(),
         );
-        let (x, y) = map.to_map(at.0, at.1);
+        let (x, y) = map.world_to_map_position(at.0, at.1);
         // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled one.
         let base = paragon_core::minimap_flags(w, id, controlled, hostile);
         // The full map has no rim (radius 0): everything is inside.
-        let ((fx, fy, fh), _) = rim((x, y), (px, py), scale, 0.0);
+        let ((fx, fy, fh), _) = clamp_to_map_radius((x, y), (px, py), scale, 0.0);
         b.ids.push(id as i32);
         b.positions.extend([fx, fy, fh]);
         b.flags.push(base | (1 << 4));
         // The minimap's own: the rim's rule once it has been told its scale (0x0067A370), else everything inside.
         let ((mx, my, mh), inside) = if scale > 0.0 {
-            rim((x, y), (px, py), scale, MINIMAP_RADIUS)
+            clamp_to_map_radius((x, y), (px, py), scale, MINIMAP_RADIUS)
         } else {
             ((x, y, 0.0), true)
         };
@@ -306,7 +306,7 @@ pub fn map_view(
         }
         // The cell the creature stands in as the area becomes the current one, and as it changes.
         if revealed
-            || place.is_some_and(|(x, y)| grid.mark(x, y))
+            || place.is_some_and(|(x, y)| grid.mark_position(x, y))
             || !world.0.interface.explored.contains_key(&tag) && grid.any()
         {
             world.0.interface.explored.insert(tag.clone(), grid.bytes().to_vec());
@@ -414,7 +414,7 @@ pub fn map_view(
     if screens_up || batch.since >= MINIMAP_PERIOD || batch.last.as_ref().is_none_or(|(t, m)| *t != tag || *m != map) {
         let dt = std::mem::take(&mut batch.since);
         batch.last = Some((tag.clone(), map.clone()));
-        batch.built = Some(build_batch(
+        batch.built = Some(update_shared_map_creatures(
             w,
             &map,
             pivot,

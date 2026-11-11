@@ -505,7 +505,7 @@ impl Tree {
 
     /// `IsFullScreenPanelShown` (0x00606DB0): any of its twelve scenes up. The rest (the Escape menu, the options, the
     /// save screen, the party picker...) don't keep the HUD.
-    pub fn full_screen_panel(&self) -> bool {
+    pub fn is_full_screen_panel_shown(&self) -> bool {
         std::iter::once(self.screen)
             .chain(self.pushed.iter().copied())
             .any(|s| crate::ui::scenes::def(s).panel)
@@ -543,7 +543,7 @@ impl Tree {
 
     /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50), which every dialog result sends: the box's +0x1FA cleared, and
     /// PopupLayer off the full-screen stack, which ends the GUI mode if it was the last there.
-    pub fn dialog_box_closed(&mut self) {
+    pub fn handle_message_dialog_box_closed_message(&mut self) {
         self.popup = false;
         self.popup_gui = false;
     }

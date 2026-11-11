@@ -251,7 +251,7 @@ impl Functions<'_> {
                     _ => false,
                 };
                 if seen {
-                    crate::combat::perception::trigger(self.world, a, b);
+                    crate::combat::perception::trigger_perception(self.world, a, b);
                 }
                 m.push(Value::Int(seen.into()));
             }

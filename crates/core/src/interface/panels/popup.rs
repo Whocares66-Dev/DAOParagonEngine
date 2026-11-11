@@ -53,7 +53,7 @@ pub const ATTRIBUTES: [(&str, &str); 23] = [
 ];
 
 /// `ResetPopup` (0x00708C70): every attribute back to its first value.
-pub fn reset(written: &mut std::collections::HashMap<String, String>) {
+pub fn reset_popup(written: &mut std::collections::HashMap<String, String>) {
     for (name, value) in ATTRIBUTES {
         written.insert(format!("GUIPopupLayer.{name}"), value.to_owned());
     }
@@ -79,7 +79,7 @@ mod tests {
         written.insert("GUIPopupLayer.CheckboxText".to_owned(), "Don't ask again".to_owned());
         written.insert("GUIPopupLayer.Checkbox".to_owned(), "1".to_owned());
         written.insert("GUIPopupLayer.ItemStack".to_owned(), "77".to_owned());
-        reset(&mut written);
+        reset_popup(&mut written);
         assert_eq!(written["GUIPopupLayer.CheckboxText"], "");
         assert_eq!(written["GUIPopupLayer.Checkbox"], "0");
         assert_eq!(written["GUIPopupLayer.ItemStack"], "4294967295");

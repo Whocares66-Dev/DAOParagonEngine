@@ -70,7 +70,7 @@ pub fn within_approach_range(
     if crate::combat::attack::ranged_range(f, me).is_some() {
         return None;
     }
-    let (place, radius) = crate::combat::melee_ring::nearest_ring(f, target, o.position)
+    let (place, radius) = crate::combat::melee_ring::nearest_usable_ring(f, target, o.position)
         .unwrap_or((t.position, crate::combat::attack::per_space(f, target)));
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };
     let limit = (extra + radius + crate::combat::attack::per_space(f, me)).powi(2);

@@ -144,9 +144,9 @@ impl PaperdollCamera {
         (Vec3::new(p[0], p[1], p[2]), forward)
     }
 
-    /// `UpdateCamera`'s end in the paperdoll's mode 1 (0x007B38A0): the field of view at once; the first call puts the camera
+    /// Part of `GUI::GUIPaperdoll::UpdateCamera`: `UpdateCamera`'s end in the paperdoll's mode 1 (0x007B38A0): the field of view at once; the first call puts the camera
     /// at its target, a later one begins the blend to it (the current place stays); the pitch is back at `PITCH`.
-    fn retarget(&mut self, target: Target) {
+    fn set_camera_target(&mut self, target: Target) {
         self.pitch = PITCH;
         self.rig.set_fov(FOV, 0.0, 0);
         self.target = Some(target);
@@ -603,7 +603,7 @@ fn camera(
             })
         });
         let target = target_of(stage.mark, stage.preset, head);
-        stage.camera.retarget(target);
+        stage.camera.set_camera_target(target);
     }
     stage.camera.update(time.delta_secs());
     if *rig == crate::camera::CameraRig::Creation {
@@ -662,11 +662,11 @@ mod tests {
     fn the_first_camera_is_put_at_once_and_a_later_one_blends_from_the_current_place() {
         let mut cam = PaperdollCamera::default();
         let body = target_of(mark(), 0, None);
-        cam.retarget(body);
+        cam.set_camera_target(body);
         assert_eq!(cam.view().0, body.place);
         assert!((cam.rig.fov - FOV).abs() < 1e-6);
         let head = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4)));
-        cam.retarget(head);
+        cam.set_camera_target(head);
         assert_eq!(cam.view().0, body.place, "a new preset leaves the camera where it is");
         // Update 0x007B4BB0: the first step's fraction is dt / 4, from the current place.
         cam.update(1.0);
@@ -685,9 +685,9 @@ mod tests {
     #[test]
     fn a_drag_ends_a_blend_and_pitches_the_head_view_within_its_limits() {
         let mut cam = PaperdollCamera::default();
-        cam.retarget(target_of(mark(), 0, None));
+        cam.set_camera_target(target_of(mark(), 0, None));
         let head = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4)));
-        cam.retarget(head);
+        cam.set_camera_target(head);
         cam.update(1.0);
         // In the body preset a drag only ends the blend.
         let mut body = cam.clone();
@@ -705,7 +705,7 @@ mod tests {
         assert!(((place - head.pivot).length() - (head.place - head.pivot).length()).abs() < 1e-3);
         assert!((forward.z - (-60f32).to_radians().sin()).abs() < 1e-3, "{forward}");
         // An UpdateCamera sets the pitch back.
-        cam.retarget(head);
+        cam.set_camera_target(head);
         assert_eq!(cam.pitch, PITCH);
     }
 }

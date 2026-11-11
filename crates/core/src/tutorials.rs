@@ -146,7 +146,7 @@ impl Default for TutorialControl {
     }
 }
 
-/// `TutorialControl::SendEvent(kind, 0)` (0x00693290) where the caller has no script machine to run `genev_tutorial` in at
+/// Part of `TutorialControl::SendEvent`: `TutorialControl::SendEvent(kind, 0)` (0x00693290) where the caller has no script machine to run `genev_tutorial` in at
 /// once (`CCParty::SetSelection`, 0x00636B73-0x00636B8C): past the same gates ([`TutorialControl::send_event`]) and with a
 /// controlled creature to be its object, the event (the mode its int 0) is queued on that creature for `genev_tutorial` at
 /// the world's time, so the script runs at the next drain, not before the call returns: the training step only waits for it.
@@ -186,7 +186,7 @@ impl TutorialControl {
     /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else last
     /// (`0x006F1340`); then the change notice and the popup's open (the host shows `entries` while `enabled`), and only then
     /// the pause test: the entry allows it and `mode` is explore or combat.
-    pub fn add(&mut self, entry: Tutorial, mode: GameMode) {
+    pub fn add_tutorial(&mut self, entry: Tutorial, mode: GameMode) {
         let allows = entry.allow_pausing;
         let at = self
             .entries
@@ -394,13 +394,13 @@ mod tests {
             codex: codex.into(),
             allow_pausing: false,
         };
-        t.add(e("a"), GameMode::Explore);
-        t.add(e("a"), GameMode::Explore);
-        t.add(e("b"), GameMode::Explore);
+        t.add_tutorial(e("a"), GameMode::Explore);
+        t.add_tutorial(e("a"), GameMode::Explore);
+        t.add_tutorial(e("b"), GameMode::Explore);
         let order: Vec<_> = t.entries.iter().map(|e| e.codex.as_str()).collect();
         assert_eq!(order, ["b", "a", "a"]);
         // Not pausing, and not paused in another mode either.
-        t.add(
+        t.add_tutorial(
             Tutorial {
                 allow_pausing: true,
                 ..e("c")

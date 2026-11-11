@@ -113,8 +113,8 @@ pub(crate) fn controlled_look(
         let facing = [-facing.sin(), facing.cos(), 0.0];
         let free_look = inputs
             .as_deref()
-            .is_some_and(|i| i.down(crate::input::NumberedInput::FreeLookMode));
-        offset = controlled_look_offset(view, facing, free_look, camera.tactical());
+            .is_some_and(|i| i.is_down(crate::input::NumberedInput::FreeLookMode));
+        offset = controlled_look_offset(view, facing, free_look, camera.is_tactical_view());
         let globals = figures
             .iter()
             .find(|(of, _)| of.0 == lead_entity)
@@ -135,7 +135,7 @@ pub(crate) fn controlled_look(
             writes.push(now.map_or(Slot2::Clear, Slot2::Set));
         }
     } else if std::mem::take(&mut *was_active) {
-        writes.extend(hover.clear());
+        writes.extend(hover.clear_cursor_look_target());
     }
     *was_active = active;
     let lead_entity = lead.map(|l| l.0);
@@ -449,7 +449,7 @@ pub(crate) fn look_at(
         });
         // The stance switch (0x006A7F30): the eyes and head are off in the combat trees; a loaded shot is the alternate set,
         // which has the body on (`LookAt::Apply` 0x006CA990).
-        look.parts.switches.set_stance(combat);
+        look.parts.switches.set_parts_for_combat(combat);
         let loaded = object.is_some_and(|o| world.0.get(o).is_some_and(|o| o.creature.loaded.look_loaded));
         look.parts.switches.loaded = loaded;
         look.parts.switches.alternate = [false, false, true];
@@ -518,7 +518,7 @@ pub(crate) fn look_at(
         if let Some(object) = object {
             for &(_, enabled) in world.0.look_at_asked.iter().filter(|(who, _)| *who == object) {
                 let look = &mut *look;
-                look.aim.set_updating(enabled, &mut look.parts);
+                look.aim.set_look_at_enabled(enabled, &mut look.parts);
             }
         }
         look.on = look.aim.mode != Mode::Off;
@@ -534,7 +534,7 @@ pub(crate) fn look_at(
             look.glance.multiplier = 1.0;
             look.glance.had = false;
             look.parts.reset();
-            look.parts.set_multiplier(1.0);
+            look.parts.set_turn_speed_multiplier(1.0);
             // ResetToNeutral leaves it on, then ResumeLookAt follows.
             look.on = true;
             resume = true;
@@ -604,7 +604,7 @@ pub(crate) fn look_at(
                     if look.track != Some(track.start) {
                         look.track = Some(track.start);
                         look.glance.multiplier = track.speed;
-                        look.parts.set_multiplier(track.speed);
+                        look.parts.set_turn_speed_multiplier(track.speed);
                     }
                     eyes.map(|e| e.to_array())
                 }
@@ -651,7 +651,7 @@ pub(crate) fn look_at(
                 &globals,
                 &mut world.bypass_change_detection().0.random,
             ) {
-                look.parts.set_multiplier(k);
+                look.parts.set_turn_speed_multiplier(k);
             }
             target
         };
@@ -663,7 +663,7 @@ pub(crate) fn look_at(
                 look.aim.mode = Mode::Automatic;
             }
             look.aim.set_target_position(target);
-            let rotation = look.aim.recompute();
+            let rotation = look.aim.recompute_target_rotation();
             look.parts.apply(rotation, dt);
             // Returning ends in off once the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off until resumed.
             look.aim.finish_apply();

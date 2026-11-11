@@ -312,7 +312,7 @@ impl PortraitRecord {
     /// save gives none) is left as it is; `saved` models the fields as all there or all missing, as daolib-sys's
     /// `SavedPortrait` does (INFERRED: the engine tests each field alone, and a save made by the game has all seven or
     /// none). True where it was written.
-    pub fn save_into(&self, saved: Option<&mut PortraitRecord>) -> bool {
+    pub fn save_portrait_settings_to_player_char(&self, saved: Option<&mut PortraitRecord>) -> bool {
         match saved {
             Some(saved) => {
                 *saved = *self;
@@ -489,7 +489,7 @@ pub fn chr_path(players: &std::path::Path, folder: &str, hero_name: Option<&str>
 /// afresh as a new game makes it (`LoadFromSavegame(NULL)` 0x0069DBB0 with no game loading: `CreateHero(-1, no record,
 /// NULL)` 0x0069D910, whose template `load_template` lays over the new creature, then `RaiseEntryEvents` 0x0069DA70).
 /// Answers the new hero.
-pub fn reset_for_chargen(world: &mut crate::World, load_template: impl FnOnce(&mut crate::World, u32)) -> u32 {
+pub fn reset_for_char_gen(world: &mut crate::World, load_template: impl FnOnce(&mut crate::World, u32)) -> u32 {
     world.reset_play_time();
     let old = world.hero();
     if world.get(old).is_some() {
@@ -818,9 +818,9 @@ mod tests {
             ..PortraitRecord::default()
         };
         let mut theirs = PortraitRecord::default();
-        assert!(mine.save_into(Some(&mut theirs)));
+        assert!(mine.save_portrait_settings_to_player_char(Some(&mut theirs)));
         assert_eq!(theirs, mine);
-        assert!(!mine.save_into(None));
+        assert!(!mine.save_portrait_settings_to_player_char(None));
     }
 
     /// The character file goes in the hero's folder, named by the hero (0x007371C0), or "Hero" where none is found; a name
@@ -876,7 +876,7 @@ mod tests {
         w.map_zoom = 0.5;
         w.legend_visible = true;
         let mut laid_on = None;
-        let hero = reset_for_chargen(&mut w, |_, h| laid_on = Some(h));
+        let hero = reset_for_char_gen(&mut w, |_, h| laid_on = Some(h));
         assert_eq!(laid_on, Some(hero), "the template is laid over the new hero");
         assert_eq!(w.hero(), hero);
         assert_ne!(hero, old, "a new creature, not the old one kept");
@@ -902,7 +902,7 @@ mod tests {
         let mut w = crate::World::default();
         let old = w.hero();
         w.destroy(old);
-        let hero = reset_for_chargen(&mut w, |_, _| {});
+        let hero = reset_for_char_gen(&mut w, |_, _| {});
         assert!(w.get(hero).is_some_and(|_| w.is_hero(hero)));
     }
 
@@ -997,12 +997,12 @@ mod tests {
             heroes: vec![hero("Aeducan"), hero("Surana")],
             ..Default::default()
         };
-        assert!(!v.import_hero(0, 0, false, |_| {}, |_| unreachable!("no saves listed")));
+        assert!(!v.import_hero_from_save(0, 0, false, |_| {}, |_| unreachable!("no saves listed")));
         assert_eq!(v.hero, "Aeducan");
-        assert!(!v.import_hero(5, 0, false, |_| {}, |_| unreachable!("no saves listed")));
+        assert!(!v.import_hero_from_save(5, 0, false, |_| {}, |_| unreachable!("no saves listed")));
         assert_eq!(v.hero, "Aeducan", "an index past the hero list leaves the current hero");
         let mut listed = false;
-        let found = v.import_hero(
+        let found = v.import_hero_from_save(
             1,
             0,
             true,
@@ -1019,8 +1019,8 @@ mod tests {
         assert!(!found, "the import failed");
         assert_eq!(v.hero, "Surana", "the chosen hero is current even so");
         let mut asked = None;
-        assert!(!v.import_hero(1, 3, false, |_| {}, |_| unreachable!("no save 3")));
-        assert!(v.import_hero(
+        assert!(!v.import_hero_from_save(1, 3, false, |_| {}, |_| unreachable!("no save 3")));
+        assert!(v.import_hero_from_save(
             1,
             0,
             false,

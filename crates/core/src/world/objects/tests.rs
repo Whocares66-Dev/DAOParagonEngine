@@ -511,7 +511,7 @@ fn pooled(w: &mut World) -> (u32, u32, u32) {
             );
             w.get_mut(id).unwrap().active = false;
             w.ensure_pool_ref(id, "hurlock.utc");
-            w.add_pooled(area, id);
+            w.add_pooled_object(area, id);
             id
         })
         .collect();
@@ -538,7 +538,7 @@ fn a_pooled_template_is_taken_from_its_pool() {
     assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
     assert!(f.world.get(first).unwrap().active);
     assert_eq!(f.world.get(first).unwrap().position, [3.0, 4.0, 0.0]);
-    assert!(!f.world.pool_available(first));
+    assert!(!f.world.get_pool_available(first));
     // Asked by its resource's name too ("hurlock.utc").
     assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", false), second);
     assert!(
@@ -560,12 +560,12 @@ fn an_exhausted_pool_gives_nothing_and_a_freed_member_is_reused() {
     assert_eq!(f.create_object(32, "hurlock", here(area), "", true), OBJECT_INVALID);
     f.world.set_active(first, false);
     assert!(
-        f.world.pool_available(first),
+        f.world.get_pool_available(first),
         "SetActive(false) frees a pooled creature"
     );
     assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
     // Being active is not being available: the second, active and taken, stays taken.
-    assert!(!f.world.pool_available(second));
+    assert!(!f.world.get_pool_available(second));
 }
 
 /// `SetActive(false)` frees a pooled creature unless its head is gone (the appearance's +0x5D).
@@ -578,8 +578,8 @@ fn a_decapitated_pooled_creature_is_not_freed_by_being_deactivated() {
     w.get_mut(second).unwrap().state.insert("decapitated", 1);
     w.set_active(first, false);
     w.set_active(second, false);
-    assert!(w.pool_available(first));
-    assert!(!w.pool_available(second));
+    assert!(w.get_pool_available(first));
+    assert!(!w.get_pool_available(second));
 }
 
 /// `ResetPooledCreature` (0x006AB900): a taken corpse has its health back (the health handler revives it) and the team it
@@ -629,7 +629,7 @@ fn a_pool_is_opened_empty_and_filled_at_the_load() {
         assert_eq!(o.tag, format!("pool_wolf{i}"));
         assert!(!o.active);
         assert_eq!(o.position, crate::world::pool::PARKING);
-        assert!(f.world.pool_available(*id));
+        assert!(f.world.get_pool_available(*id));
     }
     // Again: no slot is empty, nothing more is made.
     let count = f.world.ids().len();
@@ -652,8 +652,8 @@ fn a_saves_pool_is_restored_with_its_availability() {
         if let Some(available) = available {
             w.set_pool_available(id, available);
         }
-        w.add_pooled(area, id);
-        w.add_pooled(area, id);
+        w.add_pooled_object(area, id);
+        w.add_pooled_object(area, id);
     }
     assert_eq!(
         w.pool(area, "ghoul.utc"),
@@ -691,7 +691,7 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
     f.world.destroy_due();
     let o = f.world.get(first).expect("a pooled creature is not destroyed");
     assert!(!o.active);
-    assert!(f.world.pool_available(first));
+    assert!(f.world.get_pool_available(first));
     assert_eq!(f.world.first_available_pooled(area, "hurlock"), Some(first));
 }
 

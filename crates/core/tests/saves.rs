@@ -70,9 +70,9 @@ fn format_elapsed_time_0x0061fdb0_gives_zero_for_a_count_of_zero_or_less() {
         elapsed: "[hh]:[mm]:[ss]".into(),
         ..Default::default()
     };
-    assert_eq!(dates.elapsed(3725), "1:02:05");
-    assert_eq!(dates.elapsed(0), "0:00:00");
-    assert_eq!(dates.elapsed(-65), "0:00:00");
+    assert_eq!(dates.format_elapsed_time(3725), "1:02:05");
+    assert_eq!(dates.format_elapsed_time(0), "0:00:00");
+    assert_eq!(dates.format_elapsed_time(-65), "0:00:00");
 }
 
 /// `SaveLoadProxy::SetMode` 0x006D1A50 (branches 0x006D1A7A, 0x006D1A86, 0x006D1AA4): the save and load modes list the saves

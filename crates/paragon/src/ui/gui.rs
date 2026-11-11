@@ -306,7 +306,7 @@ impl Plugin for GuiPlugin {
                 (
                     crate::ui::saves::menu_shot,
                     crate::ui::journal::journal_view,
-                    crate::ui::requirements::conditions,
+                    crate::ui::requirements::ask_item_property_conditions,
                     crate::ui::map::map_view,
                     crate::ui::map::script_open,
                     crate::ui::map::travel,
@@ -740,7 +740,7 @@ fn book_blur(
     if up != *was_up {
         *was_up = up;
         // SetShowBookBack's on or off (0x0060B1EF): ScreenFade's mode 0 or 1.
-        effects.set_book_state(u8::from(!up));
+        effects.set_blur_state(u8::from(!up));
     }
 }
 
@@ -793,7 +793,7 @@ fn hud_on_mode_change(
         *last_mode = Some((mode, training));
         t.hud = hud_on_mode(
             mode,
-            t.full_screen_panel(),
+            t.is_full_screen_panel_shown(),
             t.popup_gui || t.popup,
             world.0.interface.loading_kind,
         );
@@ -2045,7 +2045,8 @@ impl Host for Hook {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
                 let (creature, item) = (*n.first()?, *n.get(1)? as u32);
                 let tree = self.tree.lock().unwrap();
-                let can = crate::ui::requirements::can_use(&tree, &self.install, &self.talks, item, creature);
+                let can =
+                    crate::ui::requirements::creature_can_use_item(&tree, &self.install, &self.talks, item, creature);
                 Some(ExternalValue::Bool(can).into())
             }
             // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string.
@@ -2395,7 +2396,7 @@ impl Host for Hook {
                 };
                 let tree = self.tree.lock().unwrap();
                 tree.item(id.round() as u32).map_or(ExternalValue::Undefined, |item| {
-                    ExternalValue::Bool(crate::ui::requirements::ignores(item))
+                    ExternalValue::Bool(crate::ui::requirements::ignore_item_requirements(item))
                 })
             }
             // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, registered by GuiCommands 0x005228E0): module +0x230 as a
@@ -2804,7 +2805,7 @@ fn drive(
                 if movie.name == top.movie() {
                     t.finished = true;
                     drop(t);
-                    finish_scene(movie);
+                    stop_movie(movie);
                 } else if !names_have(&movie_names, top.movie()) {
                     // The screen's movie is not among those played: nothing to tell.
                     t.finished = true;
@@ -2819,7 +2820,7 @@ fn drive(
                 t.finishing.remove(at);
                 if !screen_open(&movie.name, &t) {
                     drop(t);
-                    finish_scene(movie);
+                    stop_movie(movie);
                 }
             }
         }
@@ -2856,7 +2857,7 @@ fn drive(
         if !open || switched {
             if movie.gui.is_some() || movie.started {
                 if movie.started && !movie.finished {
-                    finish_scene(movie);
+                    stop_movie(movie);
                 }
                 movie.finished = false;
                 movie.gui = None;
@@ -3232,7 +3233,7 @@ fn drive(
             gui.invoke(&call.object, &call.method, &args);
         }
         if stopped {
-            finish_scene(movie);
+            stop_movie(movie);
         }
         let Some(gui) = movie.gui.as_mut() else { continue };
         // The external drag's calls into the movies: Tooltips follows the pointer (`Tooltips.StartDragging(x, y)` after a move
@@ -3815,7 +3816,7 @@ fn chargen_message(
         "GUICharGen.CharGenStartAppearanceScene" if tokens.first() == Some(&"1") => {
             // The head saved before is forgotten (`ClearPlayerCharMorph` 0x007FEED0, called at 0x00739E4F); the sliders
             // make it again.
-            crate::creature::character::clear_saved_morph();
+            crate::creature::character::clear_player_char_morph();
             state.preset_at = 0;
             appearance_sliders(state, &mut tree, install, talks);
         }
@@ -3827,7 +3828,7 @@ fn chargen_message(
         // go back to the first preset's values; the figure follows the hero's looks, stage.rs), then `CharGenCreature`
         // published again as the new hero (0x007384CB: the tree's `chargen_creature`, the world's hero each frame).
         "GUICharGen.CharGenResetCreature" => {
-            let hero = paragon_core::chargen::reset_for_chargen(&mut world.0, |w, hero| {
+            let hero = paragon_core::chargen::reset_for_char_gen(&mut world.0, |w, hero| {
                 crate::scripting::hero_template_script(w, install, hero, "default_player");
                 crate::ui::stage::dress_as_default_player(w, install, hero);
             });
@@ -3858,7 +3859,7 @@ fn chargen_message(
                 .and_then(|m| m.attributes.get(&paragon_core::CURRENT_CLASS))
                 .map_or(0, |a| a.1 as i32);
             let play_time = world.0.play_time();
-            let imported = tree.saves.import_hero(
+            let imported = tree.saves.import_hero_from_save(
                 hero,
                 save,
                 refresh,
@@ -4147,7 +4148,7 @@ fn screen_message(
                 });
             }
             if name == "InvokeCallback" {
-                tree.dialog_box_closed();
+                tree.handle_message_dialog_box_closed_message();
             }
         }
         // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
@@ -4207,7 +4208,9 @@ fn screen_message(
             );
         }
         // Every dialog result's (0x0060FB50).
-        "DialogBoxClosed" | "DialogBoxClosedMessage" => tree.0.lock().unwrap().dialog_box_closed(),
+        "DialogBoxClosed" | "DialogBoxClosedMessage" => {
+            tree.0.lock().unwrap().handle_message_dialog_box_closed_message()
+        }
         // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is run at once
         // on the module with the creature as object 0, and sys_chargen applies it. `GUILevelUp::HandleMessage_CharGenStartMessage`
         // 0x00733D10 raises event 0x2C with the message's creature (+4) as object 0 and its int (+8) as int 0, and
@@ -4409,7 +4412,7 @@ fn screen_message(
         // `GoToJournalPRCTab [<content>]` (handler 0x006069C0): 0x00707EA0 opens on the content tab, then the Journal.
         "GoToJournalPRCTab" => {
             let content = args.split_whitespace().next().unwrap_or_default().to_owned();
-            tree.0.lock().unwrap().journal_scene.go_to_prc_tab(content);
+            tree.0.lock().unwrap().journal_scene.go_to_journal_prc_tab(content);
             return screen_message("SetFullScreenGUI Journal", tree, world, install, cache, talks);
         }
         // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
@@ -5141,7 +5144,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 paragon_core::set_quickslot(f, creature, slot, ability, tag, template);
                 // Then the handler's rebuild (0x006A74B0 calls 0x00719AB0) and usable step (0x0071D4A0).
-                paragon_core::rebuild_quickbar(f.world, creature);
+                paragon_core::rebuild_movie_quick_slots(f.world, creature);
                 paragon_core::update_quickbar_usable(f, creature);
             });
         }
@@ -5219,12 +5222,12 @@ fn actions(
                 caster,
                 item,
                 conjuring,
-                inputs.down(crate::input::NumberedInput::ForceSelfTarget),
+                inputs.is_down(crate::input::NumberedInput::ForceSelfTarget),
             );
             // `GameModeGUI::PerformAbility` (0x00718110): in the GUI mode the order goes to the base mode, and where that then
             // aims (`IsInTargetingMode`, the slot it is asked by, 0x64: INFERRED), the screen's selected character is selected
             // and the screens are hidden, back to the world to pick the target.
-            if world.0.interface.game_mode == paragon_core::GameMode::Gui && targeting.aiming() {
+            if world.0.interface.game_mode == paragon_core::GameMode::Gui && targeting.is_in_targeting_mode() {
                 if let Some(selected) = tree.0.lock().unwrap().selected_char {
                     paragon_core::select(&mut world.0, selected, false);
                 }
@@ -5316,7 +5319,7 @@ fn button_up(gui: &mut Gui, held: &mut [bool; 3], double: &mut [bool; 3], id: u8
 /// `StopMovie` 0x00511940 on a movie: the buttons it holds are released at the pointer, then `FinishSceneFromGame` 0x00518CD0
 /// lets the rollovers go (a move to the off-screen point), invokes `_root.FinishSceneFromGame` and marks the movie finished (its
 /// state 1: the manager's moves let it go from then on).
-fn finish_scene(movie: &mut Movie) {
+fn stop_movie(movie: &mut Movie) {
     let mask = pointer::held_mask(movie.held, movie.double);
     let (ups, leave) = pointer::finish_scene(mask);
     let Some(gui) = movie.gui.as_mut() else { return };
@@ -5552,7 +5555,7 @@ mod tests {
         let mut t = Tree::default();
         for s in [Screen::MainMenu, Screen::Options, Screen::SaveLoad, Screen::PartyPicker] {
             t.screen = s;
-            assert!(!t.full_screen_panel(), "{s:?}");
+            assert!(!t.is_full_screen_panel_shown(), "{s:?}");
         }
         for s in [
             Screen::CharacterRecord,
@@ -5569,7 +5572,7 @@ mod tests {
             Screen::Crafting,
         ] {
             t.screen = s;
-            assert!(t.full_screen_panel(), "{s:?}");
+            assert!(t.is_full_screen_panel_shown(), "{s:?}");
         }
     }
 

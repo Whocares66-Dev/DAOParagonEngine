@@ -137,7 +137,7 @@ pub fn perform_actions(
             KeyMessage::Other("ActivateLinearTargetModeMessage" | "ActivateAnalogTargetModeMessage") => {
                 let exists = |id: &u32| world.0.get(*id).is_some();
                 let controlled = Some(paragon_core::controlled(&world.0)).filter(exists);
-                selected.0 = paragon_core::targeting_start(None, selected.0.filter(exists), controlled);
+                selected.0 = paragon_core::get_targeting_start_object_id(None, selected.0.filter(exists), controlled);
                 continue;
             }
             KeyMessage::PerformSecondaryActionUnderCursor => match *under {

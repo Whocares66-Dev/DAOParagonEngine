@@ -49,7 +49,7 @@ impl SoundObjectState {
             return InWorldOrder::MakeEvent;
         }
         // The stop that goes first clears the flag where there was an instance to stop (0x007C1FF0).
-        self.stop();
+        self.stop_sound_object();
         self.has_instance = false;
         InWorldOrder::StopAndDelete
     }
@@ -57,7 +57,7 @@ impl SoundObjectState {
     /// `ForScript_PlaySoundObject` (0x007C20F0): with an event instance, the playing flag (+0x4A1) is set and the event
     /// started (the host's, again if it plays: no check); without one, nothing. Active (+0x4A0) is left as it is, so a
     /// script's play does not save the object as on. Whether the host has an event to start.
-    pub fn play(&mut self) -> bool {
+    pub fn play_sound_object(&mut self) -> bool {
         if self.has_instance {
             self.playing = true;
         }
@@ -67,7 +67,7 @@ impl SoundObjectState {
     /// `ForScript_StopSoundObject` (0x007C1FF0): with an instance, the playing flag cleared and the event stopped; Active
     /// is left set, so the tick ([`Self::ai_update_plays`]) starts an active object again. The flag is a latch: nothing
     /// else clears it, not an event ending or going out of earshot (FMOD's own). Whether the host has an event to stop.
-    pub fn stop(&mut self) -> bool {
+    pub fn stop_sound_object(&mut self) -> bool {
         if self.has_instance {
             self.playing = false;
         }
@@ -82,10 +82,10 @@ impl SoundObjectState {
         }
         self.active = active;
         if active {
-            self.play();
+            self.play_sound_object();
             Some(ActiveOrder::Play)
         } else {
-            self.stop();
+            self.stop_sound_object();
             Some(ActiveOrder::Stop)
         }
     }
@@ -138,13 +138,13 @@ fn decibel_factor(db: f32) -> Option<f32> {
 }
 
 impl EventProperties {
-    /// `CCSoundObject::CreateEventInstance` (0x007C23D0), step 5: only with `MaxDistanceMult` above 0 (a missing field
+    /// Part of `CCSoundObject::CreateEventInstance`: `CCSoundObject::CreateEventInstance` (0x007C23D0), step 5: only with `MaxDistanceMult` above 0 (a missing field
     /// reads 0 and leaves the designer's event). Volume times the decibel factor, pitch added, fades replaced, both
     /// distances times the multiplier, cones replaced and the cone's outside volume times the factor of `ConeVolume`.
     /// `SetEventProperties` writes the minimum distance only when it is above 0, and for a custom rolloff the maximum
     /// as the ratio to the event's own, which is the multiplier ([`Self::max_distance_property`]).
     /// The pannable class (a sounds region's, 0x007C2750) then sets the outside volume to 1: its cone never attenuates.
-    pub fn apply_object(&mut self, f: &SoundObjectFields, pannable: bool) {
+    pub fn apply_object_fields_to_event(&mut self, f: &SoundObjectFields, pannable: bool) {
         if f.max_distance_mult > 0.0 {
             if let Some(k) = decibel_factor(f.volume_db) {
                 self.volume *= k;
@@ -337,7 +337,7 @@ impl ListenerReverb {
 
     /// `~CCTriggerAudioReverb` (0x0079AF50): the id leaves the list and no preset is set, so a listener in a destroyed
     /// region keeps its reverb until the next enter or leave.
-    pub fn destroy(&mut self, region: u32) {
+    pub fn destroy_reverb_region(&mut self, region: u32) {
         self.stack.retain(|&r| r != region);
     }
 }
@@ -373,7 +373,7 @@ impl ReverbGroups {
     }
 
     /// `FindReverbChannelGroupIndex` (0x005C18C0): the first group whose name equals `name` exactly, from group 0.
-    pub fn find(&self, name: &str) -> Option<usize> {
+    pub fn find_reverb_channel_group_index(&self, name: &str) -> Option<usize> {
         self.names.iter().position(|n| n == name)
     }
 
@@ -382,7 +382,7 @@ impl ReverbGroups {
     /// while any other starts the fade (1.0 remaining, the current properties kept as its start). Group 0 and groups
     /// beyond are refused. The host resolves the name to FMOD's properties (`force_generic` its own, else the event
     /// system's preset, else "off") and keeps the start and target.
-    pub fn set_group(&mut self, group: usize, name: &str, time: f32) -> Option<ReverbApply> {
+    pub fn set_reverb_channel_group_preset(&mut self, group: usize, name: &str, time: f32) -> Option<ReverbApply> {
         if group == 0 || group >= REVERB_GROUPS {
             return None;
         }
@@ -398,9 +398,9 @@ impl ReverbGroups {
     }
 
     /// `SetReverbPresets` (0x005C37F0): the three configured names, set on groups 1 to 3 at once.
-    pub fn set_presets(&mut self, names: [String; 3]) {
+    pub fn set_reverb_presets(&mut self, names: [String; 3]) {
         for (i, n) in names.iter().enumerate() {
-            self.set_group(i + 1, n, 0.0);
+            self.set_reverb_channel_group_preset(i + 1, n, 0.0);
         }
         self.configured = names;
     }
@@ -412,19 +412,19 @@ impl ReverbGroups {
     /// `name`, nothing more. Returns whether group 1 was set.
     pub fn set_reverb(&mut self, name: &str, time: f32) -> bool {
         let old = self.names[1].clone();
-        if self.set_group(1, name, time).is_none() {
+        if self.set_reverb_channel_group_preset(1, name, time).is_none() {
             return false;
         }
         let Some(k) = (2..REVERB_GROUPS).find(|&g| self.names[g] == name) else {
             return true;
         };
         if self.configured.contains(&old) {
-            self.set_group(k, &old, -1.0);
+            self.set_reverb_channel_group_preset(k, &old, -1.0);
         } else {
             let mut next = 2;
             for c in self.configured.clone() {
                 if c != name {
-                    self.set_group(next, &c, time);
+                    self.set_reverb_channel_group_preset(next, &c, time);
                     next += 1;
                     if next > 3 {
                         break;
@@ -435,10 +435,10 @@ impl ReverbGroups {
         true
     }
 
-    /// `ReverbChannelGroup_UpdateFade` (0x005C09A0) for every group, each frame: a running fade loses `dt / 0.33`.
+    /// Part of `ReverbChannelGroup_UpdateFade`: `ReverbChannelGroup_UpdateFade` (0x005C09A0) for every group, each frame: a running fade loses `dt / 0.33`.
     /// Returns the groups to send to FMOD this frame and how far each has come (0 at the start, 1 done; the fields
     /// are `start + (target - start) * progress`, see [`blend`]): the whole preset goes every frame of the fade.
-    pub fn update(&mut self, dt: f32) -> Vec<(usize, f32)> {
+    pub fn update_fade(&mut self, dt: f32) -> Vec<(usize, f32)> {
         let mut sent = Vec::new();
         for g in 1..REVERB_GROUPS {
             if self.remaining[g] <= 0.0 {
@@ -489,7 +489,7 @@ pub fn reverb_send(path: &str, event_preset: &str, dry: bool, groups: &ReverbGro
     let group = if event_preset.is_empty() {
         Some(1)
     } else {
-        groups.find(event_preset).or(Some(1))
+        groups.find_reverb_channel_group_index(event_preset).or(Some(1))
     };
     match group {
         Some(g) if (1..=3).contains(&g) => ReverbSend::Instance((g - 1) as u8),
@@ -827,7 +827,7 @@ mod tests {
     #[test]
     fn an_object_changes_its_event_only_with_a_distance_multiplier() {
         let mut untouched = event();
-        untouched.apply_object(
+        untouched.apply_object_fields_to_event(
             &SoundObjectFields {
                 max_distance_mult: 0.0,
                 ..fields()
@@ -837,13 +837,13 @@ mod tests {
         assert_eq!(untouched, event());
 
         let mut e = event();
-        e.apply_object(&fields(), false);
+        e.apply_object_fields_to_event(&fields(), false);
         assert!((e.volume - 0.1).abs() < 1e-6, "-20 dB is a tenth");
         assert_eq!((e.pitch, e.fade_out_ms), (0.5, 34));
         assert_eq!((e.min_distance, e.max_distance), (1.0, 50.0));
         // A louder-than-0 dB value is ignored, and under -60 dB is silent.
         let mut loud = event();
-        loud.apply_object(
+        loud.apply_object_fields_to_event(
             &SoundObjectFields {
                 volume_db: 6.0,
                 ..fields()
@@ -852,7 +852,7 @@ mod tests {
         );
         assert_eq!(loud.volume, 1.0);
         let mut quiet = event();
-        quiet.apply_object(
+        quiet.apply_object_fields_to_event(
             &SoundObjectFields {
                 volume_db: -70.0,
                 ..fields()
@@ -866,7 +866,7 @@ mod tests {
     #[test]
     fn a_sounds_regions_cone_never_attenuates_and_a_custom_rolloff_scales() {
         let mut e = event();
-        e.apply_object(&fields(), true);
+        e.apply_object_fields_to_event(&fields(), true);
         assert_eq!(e.cone_outside_volume, 1.0);
         e.custom_rolloff = true;
         assert_eq!(e.max_distance_property(100.0), 0.5);
@@ -895,17 +895,17 @@ mod tests {
     #[test]
     fn a_scripts_play_and_stop_move_the_playing_flag_and_never_active() {
         let mut s = SoundObjectState::default();
-        assert!(!s.play(), "no instance: nothing");
+        assert!(!s.play_sound_object(), "no instance: nothing");
         assert!(!s.playing);
         s.set_in_world(true);
         s.has_instance = true;
-        assert!(s.play());
+        assert!(s.play_sound_object());
         assert!((s.playing, s.active) == (true, false), "played but not saved as on");
-        assert!(s.stop());
+        assert!(s.stop_sound_object());
         assert!(!s.playing);
         s.set_active(true);
         assert!(s.playing && s.active);
-        s.stop();
+        s.stop_sound_object();
         assert!(
             s.ai_update_plays(GameMode::Explore),
             "an active sound stopped by a script is restarted"
@@ -956,7 +956,7 @@ mod tests {
         assert_eq!(l.leave(1, true, preset, Some("area")).unwrap().preset, "area");
         assert_eq!(l.leave(1, true, preset, None).unwrap().preset, "");
         l.enter(3, "p3", true);
-        l.destroy(3);
+        l.destroy_reverb_region(3);
         assert!(l.regions().is_empty());
     }
 
@@ -965,7 +965,7 @@ mod tests {
     #[test]
     fn the_listeners_preset_never_sits_on_two_groups() {
         let mut g = ReverbGroups::default();
-        g.set_presets(["a".into(), "b".into(), "c".into()]);
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
         assert!(g.set_reverb("b", -1.0));
         assert_eq!((g.name(1), g.name(2)), ("b", "a"));
         // The old name not configured: the others are refilled from the configured names.
@@ -981,13 +981,13 @@ mod tests {
     #[test]
     fn a_reverb_fade_lasts_a_third_of_a_second_and_a_zero_gate_none() {
         let mut g = ReverbGroups::default();
-        assert_eq!(g.set_group(1, "x", 0.0), Some(ReverbApply::Now));
-        assert!(g.update(0.1).is_empty());
-        assert_eq!(g.set_group(1, "y", -1.0), Some(ReverbApply::Fade));
-        assert_eq!(g.set_group(0, "y", 0.0), None);
+        assert_eq!(g.set_reverb_channel_group_preset(1, "x", 0.0), Some(ReverbApply::Now));
+        assert!(g.update_fade(0.1).is_empty());
+        assert_eq!(g.set_reverb_channel_group_preset(1, "y", -1.0), Some(ReverbApply::Fade));
+        assert_eq!(g.set_reverb_channel_group_preset(0, "y", 0.0), None);
         let mut t = 0.0;
         let mut last = 0.0;
-        while let Some(&(_, p)) = g.update(0.1).first() {
+        while let Some(&(_, p)) = g.update_fade(0.1).first() {
             t += 0.1;
             last = p;
         }
@@ -1000,7 +1000,7 @@ mod tests {
     #[test]
     fn an_event_sends_to_exactly_one_reverb_unless_authored_or_dry() {
         let mut g = ReverbGroups::default();
-        g.set_presets(["a".into(), "b".into(), "c".into()]);
+        g.set_reverb_presets(["a".into(), "b".into(), "c".into()]);
         assert_eq!(reverb_send("audio_cat/x", "", false, &g), ReverbSend::Authored);
         assert_eq!(reverb_send("amb/x", "", true, &g), ReverbSend::Dry);
         assert_eq!(reverb_send("amb/x", "", false, &g), ReverbSend::Instance(0));

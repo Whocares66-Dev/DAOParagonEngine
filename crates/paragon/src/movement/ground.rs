@@ -292,7 +292,7 @@ impl Ground {
 
     /// The ground under a point: GroundHeight, the input z where nothing is met.
     pub fn height(&self, at: [f32; 3]) -> f32 {
-        self.probe(at).map_or(at[2], |h| h.point[2])
+        self.ground_height(at).map_or(at[2], |h| h.point[2])
     }
 
     /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).
@@ -300,7 +300,7 @@ impl Ground {
     /// unbounded, mask 0x24 in a chunked area (its hit not Nonwalkable) or 0x02000000; on a miss, ray 2
     /// from z + 100 m down, every hit, the one nearest the input z that is not Nonwalkable. Ray 2 is what
     /// brings a creature put below the ground back onto it (lib-agent-2, #72).
-    pub fn probe(&self, at: [f32; 3]) -> Option<daolib_sys::Hit> {
+    pub fn ground_height(&self, at: [f32; 3]) -> Option<daolib_sys::Hit> {
         let c = self.0.collision.read().ok()?;
         let down = |top: f32| ([at[0], at[1], top], [at[0], at[1], top - REACH]);
         let (from, to) = down(at[2] + LIFT);
@@ -363,7 +363,7 @@ impl Ground {
         slide: &mut controller::Slide,
         dt: f32,
     ) -> controller::Stepped {
-        let normal = self.probe(feet).map_or([0.0, 0.0, 1.0], |h| h.normal);
+        let normal = self.ground_height(feet).map_or([0.0, 0.0, 1.0], |h| h.normal);
         let others: Vec<[f32; 5]> = others
             .iter()
             .map(|(f, k)| [f[0], f[1], f[2] + k.above - k.height * 0.5, k.height, k.radius])
@@ -677,7 +677,7 @@ impl Ground {
             // GroundHeight asked at the end's z + 2 * lift; where it meets nothing the segment ends at the end's own z + lift
             // (0x00685829: found == 0 uses the original to.z, not the raised probe's).
             let mut end = self
-                .probe([b.x, b.y, b.z + WALK_PROBE_RAISE])
+                .ground_height([b.x, b.y, b.z + WALK_PROBE_RAISE])
                 .map_or(b.z, |h| h.point.into_iter().last().unwrap_or(b.z))
                 + LIFT;
             if start < end && clearance < end - start {

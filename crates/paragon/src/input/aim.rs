@@ -152,7 +152,7 @@ pub struct AbilityTargeting {
 impl AbilityTargeting {
     /// `GameModeExplore::IsInTargetingMode` (0x0070B4E0): the targeting attribute, set while an ability or a script's request
     /// waits for its target.
-    pub fn aiming(&self) -> bool {
+    pub fn is_in_targeting_mode(&self) -> bool {
         self.aim.is_some()
     }
 
@@ -413,7 +413,7 @@ fn deliver_target_event(
     target: u32,
     point: Vec3,
 ) {
-    let event = request.event(&world.0, target, point.to_array());
+    let event = request.build_target_event(&world.0, target, point.to_array());
     let receiver = request.receiver;
     if let Err(e) = crate::scripting::event_now(world, install, cache, talks, receiver, event) {
         info!("target event {}: {e}", request.event);
@@ -585,7 +585,7 @@ fn end_checks(
 
 /// `CancelAbilityTargetingMessage` (0x00711AC0): the "Click" and the aim ended.
 pub fn cancel(targeting: &mut AbilityTargeting, sounds: &crate::audio::gamesound::InterfaceSounds) {
-    if targeting.aiming() {
+    if targeting.is_in_targeting_mode() {
         sounds.push(CANCEL_SOUND, "Click");
         targeting.end();
     }
@@ -602,7 +602,7 @@ fn escape(
     let asked = keys
         .read()
         .any(|m| *m == crate::input::KeyMessage::CancelAbilityTargeting);
-    if asked && targeting.aiming() {
+    if asked && targeting.is_in_targeting_mode() {
         cancel(&mut targeting, &sounds);
     }
 }

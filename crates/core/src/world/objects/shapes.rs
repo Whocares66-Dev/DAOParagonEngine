@@ -73,8 +73,8 @@ pub(crate) fn apply_facing(world: &mut crate::world::World, id: u32, d: [f32; 3]
             o.set_facing(facing_along(x, y));
         }
         ObjectType::Placeable => {
-            super::placeables::placeable_turn_to(world, id, facing_along(d[0], d[1]));
-            super::placeables::placeable_turn(world, id, 0.0);
+            super::placeables::placeable_set_facing_angle(world, id, facing_along(d[0], d[1]));
+            super::placeables::placeable_update_turn(world, id, 0.0);
         }
         _ => o.set_facing(facing_along(d[0], d[1])),
     }

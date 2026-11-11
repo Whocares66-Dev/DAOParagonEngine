@@ -29,7 +29,7 @@ pub struct Abilities(Vec<i32>);
 
 impl Abilities {
     /// `AddAbility`'s add (0x0071EAC0 through 0x0076B540): appended when not held; whether it was new.
-    pub fn insert(&mut self, ability: i32) -> bool {
+    pub fn add_ability(&mut self, ability: i32) -> bool {
         if self.0.contains(&ability) {
             return false;
         }
@@ -88,7 +88,7 @@ impl Abilities {
 impl Extend<i32> for Abilities {
     fn extend<I: IntoIterator<Item = i32>>(&mut self, abilities: I) {
         for a in abilities {
-            self.insert(a);
+            self.add_ability(a);
         }
     }
 }
@@ -135,9 +135,9 @@ mod tests {
     fn each_type_keeps_the_order_given() {
         let mut a = Abilities::default();
         for x in [300, 2000, 100, 600, 1000, 200, 7] {
-            assert!(a.insert(x));
+            assert!(a.add_ability(x));
         }
-        assert!(!a.insert(100), "held: not appended again");
+        assert!(!a.add_ability(100), "held: not appended again");
         assert_eq!(
             a.of_type(TALENT, type_of),
             [300, 100, 200, 7],
@@ -149,7 +149,7 @@ mod tests {
         assert!(a.remove(&100) && !a.remove(&100));
         assert_eq!(a.of_type(TALENT, type_of), [300, 200, 7]);
         // Given again, it goes last.
-        a.insert(100);
+        a.add_ability(100);
         assert_eq!(a.of_type(TALENT, type_of), [300, 200, 7, 100]);
         assert_eq!(list_of(None), None);
         assert_eq!(list_of(Some(0)), None);

@@ -1823,7 +1823,7 @@ fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
     let two = held(2, DURATION_TEMPORARY, 0, c, 1);
     let crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
     world.get_mut(c).unwrap().effects = vec![two, crust];
-    world.stop_type_2_visuals_in_area(area);
+    world.clear_type2_effect_visuals_in_area(area);
     let stopped: Vec<_> = world.get(c).unwrap().effects.iter().map(|e| e.visual_stopped).collect();
     assert_eq!(stopped, [true, false]);
 }
@@ -1838,7 +1838,7 @@ fn a_conversations_start_leaves_an_invalid_type_2_effect_alone() {
     let mut stale = held(2, DURATION_TEMPORARY, 0, c, 1);
     stale.invalid = true;
     world.get_mut(c).unwrap().effects = vec![stale];
-    world.stop_type_2_visuals_in_area(area);
+    world.clear_type2_effect_visuals_in_area(area);
     assert!(!world.get(c).unwrap().effects[0].visual_stopped);
 }
 

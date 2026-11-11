@@ -27,7 +27,7 @@ fn hashed(install: &Index, table: i32, row: i32, column: u32) -> Option<f64> {
 }
 
 /// `IgnoreItemRequirements` (0x00713F00): the item carries the property (0x00755E50).
-pub fn ignores(item: &ItemView) -> bool {
+pub fn ignore_item_requirements(item: &ItemView) -> bool {
     item.properties.contains(&paragon_core::IGNORE_REQUIREMENTS)
 }
 
@@ -50,7 +50,7 @@ fn total(member: &Member, property: i32) -> f32 {
 /// `CreatureCanUseItem` (0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0), from what the screens hold: the script crate's
 /// steps ([`paragon_core::Functions`]' `creature_can_use_item`), a restriction's script answered ahead by [`conditions`] (the
 /// exe asks at each call; one not yet asked fails). False for no such item or creature.
-pub fn can_use(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: i64) -> bool {
+pub fn creature_can_use_item(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: i64) -> bool {
     let (Some(item), Some(member)) = (
         tree.item(item),
         tree.members.iter().find(|m| i64::from(m.id) == creature),
@@ -62,10 +62,10 @@ pub fn can_use(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature:
     }
     let data = InstallData::new(install, Some(talks));
     let in_pool = tree.pool.iter().any(|(id, _)| *id == member.id);
-    if !ignores(item) {
+    if !ignore_item_requirements(item) {
         for index in 0..paragon_core::requirement_count(&data, item.base_item) {
             let (property, value) = requirement(&data, item, index, Some(member));
-            if !paragon_core::meets_requirement(total(member, property), value, in_pool) {
+            if !paragon_core::meets_item_requirement(total(member, property), value, in_pool) {
                 return false;
             }
         }
@@ -99,7 +99,7 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
     let member = tree.members.iter().find(|m| i64::from(m.id) == creature);
     let in_pool = member.is_some_and(|m| tree.pool.iter().any(|(id, _)| *id == m.id));
     let mut out = String::new();
-    if !ignores(item) {
+    if !ignore_item_requirements(item) {
         let data = InstallData::new(install, Some(talks));
         let requires = talks.string(REQUIRES).unwrap_or_default();
         for index in 0..paragon_core::requirement_count(&data, item.base_item) {
@@ -107,7 +107,7 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
             if property == 0 {
                 continue;
             }
-            let ok = member.is_none_or(|m| paragon_core::meets_requirement(total(m, property), value, in_pool));
+            let ok = member.is_none_or(|m| paragon_core::meets_item_requirement(total(m, property), value, in_pool));
             let label = install
                 .worksheet_cell_hashed(PROPERTIES, property, 0x1F87_2A59)
                 .ok()
@@ -145,10 +145,10 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
     Some(out)
 }
 
-/// `MeetsItemPropertyCondition` (0x006ACF60) asked ahead for each member and each item a screen shows that has a restriction: the
+/// Part of `CCCreature::MeetsItemPropertyCondition`: `MeetsItemPropertyCondition` (0x006ACF60) asked ahead for each member and each item a screen shows that has a restriction: the
 /// creature's +0xC70 cleared, the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1 the creature,
 /// int 0 the property), and only exactly 1 passes. What was asked is kept until no screen is up.
-pub(crate) fn conditions(
+pub(crate) fn ask_item_property_conditions(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
@@ -216,7 +216,7 @@ mod tests {
             properties,
             ..ItemView::default()
         };
-        assert!(ignores(&item(vec![6000, 10_000])));
-        assert!(!ignores(&item(vec![6000])));
+        assert!(ignore_item_requirements(&item(vec![6000, 10_000])));
+        assert!(!ignore_item_requirements(&item(vec![6000])));
     }
 }

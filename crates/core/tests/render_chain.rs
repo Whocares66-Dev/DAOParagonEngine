@@ -136,13 +136,13 @@ fn request(name: &str) -> Request {
 #[test]
 fn save_queued_0x0045a500_writes_each_request_in_order() {
     let mut queue = Queue::default();
-    queue.queue(request("a.jpg"));
-    queue.queue(request("b.jpg"));
+    queue.queue_screenshot(request("a.jpg"));
+    queue.queue_screenshot(request("b.jpg"));
     assert_eq!(queue.len(), 2);
-    let saves = queue.save_queued::<u32>(None);
+    let saves = queue.save_queued_screenshots::<u32>(None);
     assert_eq!(saves, [Save::Frame(request("a.jpg")), Save::Frame(request("b.jpg"))]);
     assert!(queue.is_empty(), "the queue is cleared after the frame");
-    assert!(queue.save_queued::<u32>(None).is_empty());
+    assert!(queue.save_queued_screenshots::<u32>(None).is_empty());
 }
 
 /// SaveQueuedScreenshots 0x0045A500: a renderer that draws to a texture of its own (slot 0x28 nonzero, 0x0045A56E not taken)
@@ -150,8 +150,8 @@ fn save_queued_0x0045a500_writes_each_request_in_order() {
 #[test]
 fn save_queued_0x0045a500_an_offscreen_renderer_writes_its_own_target() {
     let mut queue = Queue::default();
-    queue.queue(request("portrait.jpg"));
-    let saves = queue.save_queued(Some(&7u32));
+    queue.queue_screenshot(request("portrait.jpg"));
+    let saves = queue.save_queued_screenshots(Some(&7u32));
     assert_eq!(saves, [Save::Surface(7, request("portrait.jpg"))]);
     assert!(queue.is_empty());
 }

@@ -84,7 +84,7 @@ fn game_mode_update_runs_the_module_only_where_the_mode_allows() {
     let mut w = World::default();
     w.party_state.selection = vec![w.hero()];
     w.plot_actions.load_table([(1, 1)]);
-    w.plot_actions.set_cooldown(1, 10.0, 7, 0, 0, "");
+    w.plot_actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
     let left = |w: &World| w.plot_actions.cooldowns[&1].remaining;
     for mode in [GameMode::Loading, GameMode::Gui, GameMode::PartyPicker] {
         w.set_game_mode(mode, true);
@@ -111,11 +111,11 @@ fn game_mode_dialog_leave_answers_every_walker_ever_kept() {
     // state left 4 it is still one entry.
     assert!(
         w.keep_out
-            .keep_walker_out(true, Some(0), 7, [-3.0, 1.0], [1.0, 0.0], 1.5)
+            .keep_walker_out_of_conversation(true, Some(0), 7, [-3.0, 1.0], [1.0, 0.0], 1.5)
     );
     assert!(
         w.keep_out
-            .keep_walker_out(true, Some(0), 7, [-3.0, 1.0], [1.0, 0.0], 1.5)
+            .keep_walker_out_of_conversation(true, Some(0), 7, [-3.0, 1.0], [1.0, 0.0], 1.5)
     );
     w.leave_dialogue();
     assert_eq!(w.take_released_walkers(), [7]);

@@ -294,7 +294,7 @@ impl Walker {
     /// (+0x3C) is steer.rs's own.
     pub fn reset_steering(&mut self) {
         if self.driven {
-            self.stop(true);
+            self.stop_movement(true);
         }
     }
 
@@ -302,7 +302,7 @@ impl Walker {
     /// (StopMovement(true)), `MovementController::RequestStop` (0x00A63AC0): a state 1 or 2 goes to 3, a 4 to 0. A
     /// walk's stop clip is then played by the walk system (`stop_pending`), a standing turn simply ends. Every place that
     /// drops a walk calls this one, so the controller never keeps a state with no path (`Motion::Moving` forever).
-    pub fn stop(&mut self, request_stop: bool) {
+    pub fn stop_movement(&mut self, request_stop: bool) {
         self.path.clear();
         // `MovementPath::Clear` (0x00A62F30) zeroes the search's record with the waypoints.
         self.search = None;
@@ -332,7 +332,7 @@ impl Walker {
     /// is not cut. Its callers read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end
     /// handlers (0x00746D7D, 0x00746DED: a move that did not end in success; the turn's end, 0x00746E10; `World::walk_drops` says which).
     pub fn drop_walk(&mut self) {
-        self.stop(false);
+        self.stop_movement(false);
         self.set_state(crate::movement::transition::Motion::Idle);
         self.stop_pending = false;
         self.speed = 0.0;

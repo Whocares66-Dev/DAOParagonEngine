@@ -1069,7 +1069,7 @@ pub fn capture(
             .collect(),
         // The plot manager's list (PLMR 0x4089, `PlotManager::WriteToSave` 0x0075CE00): the codex's Updated entries
         // (`GetUnreadCodexEntryNames` 0x006F1EE0).
-        unread_codex: world.journal.codex.unread_names(),
+        unread_codex: world.journal.codex.get_unread_codex_entry_names(),
         seen_lines: {
             let mut l: Vec<u32> = world.lines_spoken.iter().copied().collect();
             l.sort_unstable();

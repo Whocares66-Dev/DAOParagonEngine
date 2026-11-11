@@ -201,7 +201,7 @@ impl Alerts {
     /// `AddAbilityAlert(creature, ability, 1)` (0x00629DC0, at 0x00629EEE), from the banner's creature and ability (its
     /// `IntegerArg`); the record was found when the banner was made, so it is taken as present (inferred: the record's +0x68,
     /// which the alert then shows, is the ability's id).
-    pub fn hide_uber(&mut self, mode: GameMode, completed: impl Fn(&str) -> bool) {
+    pub fn hide_uber_alert(&mut self, mode: GameMode, completed: impl Fn(&str) -> bool) {
         let Some(head) = self.uber.pop_front() else { return };
         if head.kind == ALERT_QUEST {
             let done = completed(&head.quest_resref);
@@ -209,7 +209,7 @@ impl Alerts {
         } else if head.kind == ALERT_CODEX {
             self.codex_alert(mode, &head.quest_resref, true);
         } else if head.kind == ALERT_ABILITY {
-            self.ability(head.object, Some(head.amount), true);
+            self.add_ability_alert(head.object, Some(head.amount), true);
         }
         self.notify_uber();
     }
@@ -227,7 +227,7 @@ impl Alerts {
     /// amount added while it is still `New` (not yet played in: gone if the sum is 0), else, once the movie has played it
     /// (`New` 0), is made new again with this amount alone; else a new alert. The list is notified at the end of each way
     /// (0x00629A0F, 0x006299E6, 0x006299CE).
-    pub fn approval(&mut self, follower: u32, name: String, amount: i32) {
+    pub fn add_approval_change(&mut self, follower: u32, name: String, amount: i32) {
         if amount == 0 {
             return;
         }
@@ -294,7 +294,7 @@ impl Alerts {
     /// `Notifications::AddMoney` (0x00629690; the amount is its one argument): nothing in the loading mode; the party's one
     /// type 5 alert (made if none, the list notified as it is added, 0x006296EE), set `New` and its `IntegerArg` to the amount
     /// (it replaces the last, it does not add to it), and the list notified again (0x00629751).
-    pub fn money(&mut self, mode: GameMode, amount: i32) {
+    pub fn add_money(&mut self, mode: GameMode, amount: i32) {
         if mode == GameMode::Loading {
             return;
         }
@@ -313,7 +313,7 @@ impl Alerts {
 
     /// `Notifications::AddTacticsSlotAlert` (0x00629870, no mode test): only when there is no type 6 alert, a new one with
     /// the follower as its `ObjectID` and the number of tactics as its `IntegerArg`, the list notified.
-    pub fn tactics_slot(&mut self, follower: u32, tactics: i32) {
+    pub fn add_tactics_slot_alert(&mut self, follower: u32, tactics: i32) {
         if self.list.iter().any(|a| a.kind == ALERT_TACTICS_SLOT) {
             return;
         }
@@ -325,9 +325,9 @@ impl Alerts {
         self.notify();
     }
 
-    /// `Notifications::AddOfferAlert` (0x00629AB0) and `AddConnectionLostAlert` (0x00629B20) are one rule over two types (9
+    /// Part of `Notifications::AddOfferAlert`: `Notifications::AddOfferAlert` (0x00629AB0) and `AddConnectionLostAlert` (0x00629B20) are one rule over two types (9
     /// and 12): nothing in the loading mode; a new alert of the type if the party has none, the list notified.
-    pub fn plain(&mut self, mode: GameMode, kind: i32) {
+    pub fn add_plain_alert(&mut self, mode: GameMode, kind: i32) {
         if mode == GameMode::Loading || self.list.iter().any(|a| a.kind == kind) {
             return;
         }
@@ -338,7 +338,7 @@ impl Alerts {
     /// `Notifications::AddScreenshotAlert` (0x00629C20): nothing in the loading mode; the party's one type 0 alert (made if
     /// none, `GetOrCreateByType` 0x00629B90) given the text (+0x100), the icon (+0x128) and the flag (+0x170, `WasUber`),
     /// the list notified once.
-    pub fn screenshot(&mut self, mode: GameMode, text: &str, icon: &str, flag: bool) {
+    pub fn add_screenshot_alert(&mut self, mode: GameMode, text: &str, icon: &str, flag: bool) {
         if mode == GameMode::Loading {
             return;
         }
@@ -360,7 +360,7 @@ impl Alerts {
     /// `GuiAbilityRecords` record (0x0062C730) must exist and its category (+0x1B8) not be 12 (`record` is None otherwise, and
     /// nothing happens); the party's one type 7 alert (made if none) is given the record's +0x68 value as `IntegerArg`, the
     /// creature as `ObjectID` and the flag as `WasUber`, and the list notified.
-    pub fn ability(&mut self, creature: u32, record: Option<i32>, flag: bool) {
+    pub fn add_ability_alert(&mut self, creature: u32, record: Option<i32>, flag: bool) {
         let Some(value) = record else { return };
         let at = match self.list.iter().position(|a| a.kind == ALERT_ABILITY) {
             Some(at) => at,
@@ -381,7 +381,14 @@ impl Alerts {
     /// the end of `UberAlerts` (+0x84): `ObjectID` the creature, `IntegerArg` the ability's id, `Portrait` the creature's
     /// portrait (its +0x4C0 string, if the creature exists), `CustomText` the ability's name and `CustomIcon` its icon; the
     /// uber list notified.
-    pub fn uber_ability(&mut self, creature: u32, ability: i32, portrait: Option<&str>, name: &str, icon: &str) {
+    pub fn add_uber_ability_alert(
+        &mut self,
+        creature: u32,
+        ability: i32,
+        portrait: Option<&str>,
+        name: &str,
+        icon: &str,
+    ) {
         self.uber.push_back(AlertView {
             object: creature,
             amount: ability,
@@ -489,9 +496,9 @@ mod tests {
     #[test]
     fn notices_merge_and_alerts_read() {
         let mut alerts = Alerts::default();
-        alerts.approval(7, "Alistair".into(), 5);
-        alerts.approval(9, "Leliana".into(), -2);
-        alerts.approval(7, "Alistair".into(), 3);
+        alerts.add_approval_change(7, "Alistair".into(), 5);
+        alerts.add_approval_change(9, "Leliana".into(), -2);
+        alerts.add_approval_change(7, "Alistair".into(), 3);
         assert_eq!(alerts.list.len(), 2);
         assert_eq!(get(&[], &alerts, &["Alerts", "0", "IntegerArg"]).as_deref(), Some("8"));
         assert_eq!(
@@ -503,12 +510,12 @@ mod tests {
         assert_eq!(get(&[], &alerts, &["Alerts", "1", "New"]).as_deref(), Some("0"));
         assert!(!set(&mut alerts, "Party.QuickbarExpandValue", "0"));
         // Played in (New 0): made new again with this amount alone; still new: the sum, gone at 0.
-        alerts.approval(9, "Leliana".into(), 2);
+        alerts.add_approval_change(9, "Leliana".into(), 2);
         assert_eq!(get(&[], &alerts, &["Alerts", "1", "IntegerArg"]).as_deref(), Some("2"));
-        alerts.approval(9, "Leliana".into(), -2);
+        alerts.add_approval_change(9, "Leliana".into(), -2);
         assert_eq!(alerts.list.len(), 1);
         assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
-        alerts.approval(7, "Alistair".into(), -1);
+        alerts.add_approval_change(7, "Alistair".into(), -1);
         assert_eq!(get(&[], &alerts, &["Alerts", "0", "IntegerArg"]).as_deref(), Some("-1"));
         assert_eq!(get(&[], &alerts, &["Alerts", "0", "New"]).as_deref(), Some("1"));
         alerts.hide(ALERT_APPROVAL);
@@ -561,7 +568,7 @@ mod tests {
     #[test]
     fn a_second_quest_alert_rewrites_the_first_in_place() {
         let mut alerts = Alerts::default();
-        alerts.approval(7, "Alistair".into(), 2);
+        alerts.add_approval_change(7, "Alistair".into(), 2);
         alerts.journal_alert(GameMode::Explore, "q1", "First", false, false);
         let path = |f: &'static str| ["Alerts", "1", f];
         assert_eq!(get(&[], &alerts, &path("Type")).as_deref(), Some("1"));
@@ -601,7 +608,7 @@ mod tests {
         assert!(alerts.list.is_empty());
         alerts.codex_alert(GameMode::Explore, "cod_a", false);
         alerts.uber_codex_alert("cod_b", "Bees");
-        alerts.hide_uber(GameMode::Explore, |_| false);
+        alerts.hide_uber_alert(GameMode::Explore, |_| false);
         assert!(alerts.uber.is_empty());
         assert_eq!(alerts.list.len(), 1);
         let a = &alerts.list[0];
@@ -630,28 +637,28 @@ mod tests {
         assert_eq!(get(&[], &alerts, &["UberAlerts"]), digest);
         assert!(!alerts.uber[0].new);
         // The first played: the second, the same quest, is the head and new; the small alert says "updated".
-        alerts.hide_uber(GameMode::Explore, |_| false);
+        alerts.hide_uber_alert(GameMode::Explore, |_| false);
         assert_ne!(get(&[], &alerts, &["UberAlerts"]), digest);
         assert_eq!(alerts.uber.len(), 2);
         assert!(alerts.uber[0].new);
         let small = &alerts.list[0];
         assert_eq!((small.kind, small.quest_resref.as_str()), (ALERT_QUEST, "q1"));
         assert!(small.was_uber && !small.quest_completed && small.new);
-        alerts.hide_uber(GameMode::Explore, |_| false);
+        alerts.hide_uber_alert(GameMode::Explore, |_| false);
         // A plot completed meanwhile says "completed"; the small alert is the same record.
-        alerts.hide_uber(GameMode::Explore, |r| r == "q2");
+        alerts.hide_uber_alert(GameMode::Explore, |r| r == "q2");
         assert!(alerts.uber.is_empty());
         assert_eq!(alerts.list.len(), 1);
         assert_eq!(alerts.list[0].quest_resref, "q2");
         assert!(alerts.list[0].quest_completed);
         // An empty queue: nothing.
         let digest = get(&[], &alerts, &["UberAlerts"]);
-        alerts.hide_uber(GameMode::Explore, |_| false);
+        alerts.hide_uber_alert(GameMode::Explore, |_| false);
         assert_eq!(get(&[], &alerts, &["UberAlerts"]), digest);
         // In the loading mode the banner still goes, with no small alert.
         alerts.hide(ALERT_QUEST);
         alerts.uber_quest_alert("q4", "Fourth", 0);
-        alerts.hide_uber(GameMode::Loading, |_| false);
+        alerts.hide_uber_alert(GameMode::Loading, |_| false);
         assert!(alerts.uber.is_empty() && alerts.list.is_empty());
     }
 
@@ -659,10 +666,10 @@ mod tests {
     #[test]
     fn money_alert_replaces_amount_and_loading_raises_none() {
         let mut alerts = Alerts::default();
-        alerts.money(GameMode::Loading, 5);
+        alerts.add_money(GameMode::Loading, 5);
         assert!(alerts.list.is_empty());
-        alerts.money(GameMode::Explore, 5);
-        alerts.money(GameMode::Explore, 7);
+        alerts.add_money(GameMode::Explore, 5);
+        alerts.add_money(GameMode::Explore, 7);
         let money: Vec<_> = alerts.list.iter().filter(|a| a.kind == ALERT_MONEY).collect();
         assert_eq!((money.len(), money[0].amount, money[0].new), (1, 7, true));
     }
@@ -672,8 +679,8 @@ mod tests {
     #[test]
     fn an_ability_banner_ends_in_the_small_ability_alert() {
         let mut alerts = Alerts::default();
-        alerts.uber_ability(3, 101, Some("p"), "Name", "icon");
-        alerts.hide_uber(GameMode::Explore, |_| false);
+        alerts.add_uber_ability_alert(3, 101, Some("p"), "Name", "icon");
+        alerts.hide_uber_alert(GameMode::Explore, |_| false);
         assert!(alerts.uber.is_empty());
         let a = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
         assert_eq!((a.object, a.amount, a.was_uber), (3, 101, true));
@@ -684,20 +691,20 @@ mod tests {
     #[test]
     fn one_alert_per_type_except_uber_abilities() {
         let mut alerts = Alerts::default();
-        alerts.tactics_slot(3, 2);
-        alerts.tactics_slot(4, 3);
-        alerts.plain(GameMode::Explore, ALERT_OFFER);
-        alerts.plain(GameMode::Explore, ALERT_OFFER);
-        alerts.ability(3, Some(10), false);
-        alerts.ability(4, Some(11), true);
-        alerts.ability(4, None, true);
+        alerts.add_tactics_slot_alert(3, 2);
+        alerts.add_tactics_slot_alert(4, 3);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        alerts.add_ability_alert(3, Some(10), false);
+        alerts.add_ability_alert(4, Some(11), true);
+        alerts.add_ability_alert(4, None, true);
         assert_eq!(alerts.list.len(), 3);
         let tactics = alerts.list.iter().find(|a| a.kind == ALERT_TACTICS_SLOT).unwrap();
         assert_eq!((tactics.object, tactics.amount), (3, 2));
         let ability = alerts.list.iter().find(|a| a.kind == ALERT_ABILITY).unwrap();
         assert_eq!((ability.object, ability.amount, ability.was_uber), (4, 11, true));
-        alerts.uber_ability(3, 1, None, "A", "i");
-        alerts.uber_ability(3, 2, None, "B", "j");
+        alerts.add_uber_ability_alert(3, 1, None, "A", "i");
+        alerts.add_uber_ability_alert(3, 2, None, "B", "j");
         assert_eq!(alerts.uber.len(), 2);
     }
 }

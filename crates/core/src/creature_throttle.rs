@@ -36,10 +36,10 @@ pub fn gap_secs(lod: i32) -> f32 {
     }
 }
 
-/// `CCCreature::UpdateByte0xCFC` (0x006A42E0): a creature without a model object keeps it clear and nothing else is asked;
+/// Part of `CCCreature::UpdateByte0xCFC`: `CCCreature::UpdateByte0xCFC` (0x006A42E0): a creature without a model object keeps it clear and nothing else is asked;
 /// otherwise it is set when the model object's flag 0x20 (the culler's "visible this frame", DAOLib f0b732a) is (`flag_0x20`), the appearance is the Wisp's, or the selection ring's
 /// effect has that flag (`ring_flag`).
-pub fn flagged(has_model: bool, flag_0x20: bool, apr_base: i32, ring_flag: bool) -> bool {
+pub fn byte_0xcfc_set(has_model: bool, flag_0x20: bool, apr_base: i32, ring_flag: bool) -> bool {
     has_model && (flag_0x20 || apr_base == WISP_ROW || ring_flag)
 }
 
@@ -140,10 +140,10 @@ mod tests {
 
     #[test]
     fn the_flag_needs_a_model_and_then_any_of_three() {
-        assert!(!flagged(false, true, WISP_ROW, true));
-        assert!(flagged(true, true, 0, false));
-        assert!(flagged(true, false, WISP_ROW, false));
-        assert!(flagged(true, false, 0, true));
-        assert!(!flagged(true, false, 0, false));
+        assert!(!byte_0xcfc_set(false, true, WISP_ROW, true));
+        assert!(byte_0xcfc_set(true, true, 0, false));
+        assert!(byte_0xcfc_set(true, false, WISP_ROW, false));
+        assert!(byte_0xcfc_set(true, false, 0, true));
+        assert!(!byte_0xcfc_set(true, false, 0, false));
     }
 }

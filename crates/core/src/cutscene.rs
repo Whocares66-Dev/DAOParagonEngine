@@ -216,7 +216,7 @@ pub fn is_object_bound(records: &[i32], object: i32) -> bool {
 /// `CutscenePlayer::MoveHenchmanActorsToEnd` (0x007D7E00): the actors whose tag starts `HENCHMAN ` go to the end of the list in
 /// their order, and those moved are then put in ascending order of the tenth character of the tag (the number; 0 for a tag no
 /// longer than nine characters), a smaller one swapped to the front of the rest as the exe's double loop does.
-pub fn move_henchmen_to_end(tags: &[String]) -> Vec<usize> {
+pub fn move_henchman_actors_to_end(tags: &[String]) -> Vec<usize> {
     let key = |i: usize| tags[i].encode_utf16().nth(9).unwrap_or(0);
     let (mut order, mut henchmen): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
     for (i, tag) in tags.iter().enumerate() {
@@ -239,7 +239,7 @@ pub fn move_henchmen_to_end(tags: &[String]) -> Vec<usize> {
 
 /// `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0): the actors with a crust parent (+0x508 not -1) go to the end of the list
 /// in their order.
-pub fn move_crust_to_end(has_crust: &[bool]) -> Vec<usize> {
+pub fn move_crust_actors_to_end(has_crust: &[bool]) -> Vec<usize> {
     let (mut order, crust): (Vec<usize>, Vec<usize>) = (0..has_crust.len()).partition(|&i| !has_crust[i]);
     order.extend(crust);
     order
@@ -291,9 +291,9 @@ pub fn actor_dependencies(ids: &[i32], camera_targets: &[Option<i32>], links: &[
 /// that left. `tags[a]` is actor `a`'s mapping tag and `has_crust[a]` whether it has a crust parent; each answer is a list of
 /// the actors' indices.
 pub fn bind_order(tags: &[String], has_crust: &[bool]) -> Vec<usize> {
-    let moved = move_henchmen_to_end(tags);
+    let moved = move_henchman_actors_to_end(tags);
     let crust: Vec<bool> = moved.iter().map(|&a| has_crust[a]).collect();
-    move_crust_to_end(&crust).into_iter().map(|i| moved[i]).collect()
+    move_crust_actors_to_end(&crust).into_iter().map(|i| moved[i]).collect()
 }
 
 /// The order a cut's actors are stepped in: [`sort_actors`] over the bind order, once the binds are done and nothing is pending
@@ -563,7 +563,7 @@ pub struct Extended {
 /// `GetExtendedGadOrientation` (0x007D3A90): the product of the extended entries that are direct (a negative word) and set
 /// ApplyFutureGads (+0x20, 0x007D3B65), each new one on the left: `entry x product` (0x007D3B80). An entry that does not set it
 /// still turns the actor itself (`ApplyExtendedGads`), but not the clips after it.
-pub fn extended_orientation(extended: &[Extended]) -> Quat {
+pub fn get_extended_gad_orientation(extended: &[Extended]) -> Quat {
     extended
         .iter()
         .filter(|e| e.weight.is_none() && e.future)
@@ -672,7 +672,7 @@ impl KeepOut {
     }
 
     /// `IsPointInBounds` (0x0068CCF0): strictly inside the box in xy.
-    pub fn contains(&self, xy: [f32; 2]) -> bool {
+    pub fn is_point_in_bounds(&self, xy: [f32; 2]) -> bool {
         self.min[0] < xy[0] && xy[0] < self.max[0] && self.min[1] < xy[1] && xy[1] < self.max[1]
     }
 
@@ -680,7 +680,7 @@ impl KeepOut {
     /// game mode 4 (`dialogue`), for a creature with a movement record not already in state 4 (`movement_state`); the point
     /// `2 x personal_space` ahead of the walker along its `direction` is looked at, and a walker outside the box with that
     /// point inside it is held (state 4, timer 0x7FFFFFFF) and kept. Answers whether it was held.
-    pub fn keep_walker_out(
+    pub fn keep_walker_out_of_conversation(
         &mut self,
         dialogue: bool,
         movement_state: Option<i32>,
@@ -694,7 +694,7 @@ impl KeepOut {
         }
         let reach = personal_space + personal_space;
         let ahead = [at[0] + reach * direction[0], at[1] + reach * direction[1]];
-        if self.contains(at) || !self.contains(ahead) {
+        if self.is_point_in_bounds(at) || !self.is_point_in_bounds(ahead) {
             return false;
         }
         self.kept.insert(id);
@@ -789,7 +789,7 @@ pub fn snap_to_walkmesh(world: Vec3, snapped: Option<Vec3>, base: Vec3, local: V
 }
 
 /// `Actor::GetStageLocalPosition` (0x007CF640): the world position less the stage's, turned back by the stage's orientation.
-pub fn to_stage_local_position(world: Vec3, stage_position: Vec3, stage_orientation: Quat) -> Vec3 {
+pub fn get_stage_local_position(world: Vec3, stage_position: Vec3, stage_orientation: Quat) -> Vec3 {
     let d = [
         world[0] - stage_position[0],
         world[1] - stage_position[1],
@@ -799,7 +799,7 @@ pub fn to_stage_local_position(world: Vec3, stage_position: Vec3, stage_orientat
 }
 
 /// `Actor::GetStageLocalOrientation` (0x007CF6F0): `conj(stage orientation) x world orientation`.
-pub fn to_stage_local_orientation(world: Quat, stage_orientation: Quat) -> Quat {
+pub fn get_stage_local_orientation(world: Quat, stage_orientation: Quat) -> Quat {
     stage_orientation.conjugate() * world
 }
 
@@ -1128,7 +1128,7 @@ mod tests {
         let mut placed = at(0.0);
         cross_twenty(&mut placed, Quat::IDENTITY, &[direct], &mut Vec::new());
         assert_eq!(placed.unwrap().position, [1.0, 0.0, 0.0]);
-        assert_eq!(extended_orientation(&[direct]), Quat::IDENTITY);
+        assert_eq!(get_extended_gad_orientation(&[direct]), Quat::IDENTITY);
     }
 
     /// The conversation camera's incoming offset fades out over the cut's first three seconds.
@@ -1155,7 +1155,7 @@ mod tests {
         ));
         assert_eq!((keep.min, keep.max), ([9.0, -1.0], [15.0, 3.0]));
         assert!(
-            keep.contains([12.0, 1.0]) && !keep.contains([15.0, 1.0]),
+            keep.is_point_in_bounds([12.0, 1.0]) && !keep.is_point_in_bounds([15.0, 1.0]),
             "strictly inside"
         );
     }
@@ -1171,22 +1171,22 @@ mod tests {
         };
         let toward = [1.0, 0.0];
         assert!(
-            !keep.keep_walker_out(false, Some(0), 1, [-1.0, 5.0], toward, 1.0),
+            !keep.keep_walker_out_of_conversation(false, Some(0), 1, [-1.0, 5.0], toward, 1.0),
             "only in dialogue mode"
         );
         assert!(
-            !keep.keep_walker_out(true, Some(4), 1, [-1.0, 5.0], toward, 1.0),
+            !keep.keep_walker_out_of_conversation(true, Some(4), 1, [-1.0, 5.0], toward, 1.0),
             "already waiting"
         );
         assert!(
-            !keep.keep_walker_out(true, Some(0), 1, [-5.0, 5.0], toward, 1.0),
+            !keep.keep_walker_out_of_conversation(true, Some(0), 1, [-5.0, 5.0], toward, 1.0),
             "the point ahead is still outside"
         );
         assert!(
-            !keep.keep_walker_out(true, Some(0), 1, [5.0, 5.0], toward, 1.0),
+            !keep.keep_walker_out_of_conversation(true, Some(0), 1, [5.0, 5.0], toward, 1.0),
             "already inside"
         );
-        assert!(keep.keep_walker_out(true, Some(0), 7, [-1.5, 5.0], toward, 1.0));
+        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 7, [-1.5, 5.0], toward, 1.0));
         assert_eq!(keep.kept, [7].into());
         let (min, max) = stage_bounds(&[[0.0, 0.0, 0.0], [4.0, 2.0, 1.0]], [10.0, 0.0, 0.0], Quat::IDENTITY).unwrap();
         assert_eq!((min, max), ([9.0, -1.0, -1.0], [15.0, 3.0, 2.0]));
@@ -1213,8 +1213,12 @@ mod tests {
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "z", 9.0), None);
         assert!(is_object_bound(&[3, 9], 9) && !is_object_bound(&[3, 9], 4));
         let tags: Vec<String> = ["HENCHMAN 2", "cam", "HENCHMAN 1", "pc"].map(String::from).to_vec();
-        assert_eq!(move_henchmen_to_end(&tags), [1, 3, 2, 0], "the lower number first");
-        assert_eq!(move_crust_to_end(&[true, false, true, false]), [1, 3, 0, 2]);
+        assert_eq!(
+            move_henchman_actors_to_end(&tags),
+            [1, 3, 2, 0],
+            "the lower number first"
+        );
+        assert_eq!(move_crust_actors_to_end(&[true, false, true, false]), [1, 3, 0, 2]);
         assert_eq!(
             sort_actors(&[vec![1], vec![], vec![0]], &[false; 3]),
             [1, 0, 2],
@@ -1261,7 +1265,7 @@ mod tests {
             [2.0, 0.0, 0.0]
         );
         assert!(undo_applied_gad(&AppliedGad { flag_a: true, ..g }, [3.0; 3], Quat::IDENTITY).is_none());
-        let local = to_stage_local_position([5.0, 0.0, 0.0], [1.0, 0.0, 0.0], Quat::IDENTITY);
+        let local = get_stage_local_position([5.0, 0.0, 0.0], [1.0, 0.0, 0.0], Quat::IDENTITY);
         assert_eq!(local, [4.0, 0.0, 0.0]);
         // A link's offset: the place less the origin's, turned back by the origin's orientation; a link ends at its length.
         let quarter = Quat::from_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_2);

@@ -593,7 +593,7 @@ impl World {
         // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued destroyed by the host.
         let destroyed = self
             .get_mut(object)
-            .map(|o| o.creature.loaded.release())
+            .map(|o| o.creature.loaded.release_look_at_and_projectiles())
             .unwrap_or_default();
         self.command_ends
             .push(crate::end_shared::CommandEnd { object, destroyed });
@@ -615,7 +615,7 @@ impl World {
         // end for a creature, whatever the command ([`World::end_shared_creature`]).
         // DeathblowEnd's (0x00747360): the time scale, the camera's follow and the controller given back, the safe place asked.
         if done.kind == crate::commands::DEATHBLOW {
-            self.deathblow_ended(object, done);
+            self.deathblow_end(object, done);
         }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::effects::death::death_command_ended`).

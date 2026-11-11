@@ -419,7 +419,7 @@ impl SaveView {
     ///   0x006488A0 and `CreateHeroFromChargen` 0x0069DF10, the call at 0x006D19E4, each failing at 0x006D19C5,
     ///   0x006D19D0, 0x006D19EB); `import` answers the folder the imported hero is given (`CreateCharacterFolder` 0x00645FC0 on the save's emptied folder
     ///   name, 0x006D1A00), which becomes the current hero (0x006D1A2C), or none where it failed.
-    pub fn import_hero(
+    pub fn import_hero_from_save(
         &mut self,
         hero: usize,
         save: usize,

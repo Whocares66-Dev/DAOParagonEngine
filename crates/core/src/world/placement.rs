@@ -433,7 +433,7 @@ impl Functions<'_> {
     /// same test `DEATH` destroys it by: `World::physics_released`). Not read: `creature+0xC90` (a "no controller" flag).
     pub fn has_controller(&self, object: u32) -> bool {
         let Some(o) = self.world.get(object) else { return false };
-        if o.kind != ObjectType::Creature || !o.is_active() || crate::effects::death::plays_dead(o) {
+        if o.kind != ObjectType::Creature || !o.is_active() || crate::effects::death::has_simulate_death(o) {
             return false;
         }
         // The script local the gate reads is local int 11, taken as CREATURE_SPAWN_DEAD (INFERRED, #169).

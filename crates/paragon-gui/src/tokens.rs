@@ -26,7 +26,7 @@ pub struct Pending {
 
 impl Pending {
     /// `QueueTokenValue` 0x00519AA0: a value waits for its id; a later one for an id already waiting replaces it.
-    pub fn queue(&mut self, id: i64, value: String) {
+    pub fn queue_token_value(&mut self, id: i64, value: String) {
         match self.ids.iter().position(|i| *i == id) {
             Some(at) => self.values[at] = value,
             None => {
@@ -54,7 +54,7 @@ pub const ROUNDS: usize = LAST_ROUND + 1;
 /// `DeliverTokens` 0x00519B00 past its loading gate ([`crate::pointer::runs_in_load`]): the rounds, each given the ids and values
 /// of its slice and a handle on the pending queue for what the callbacks queue; the queue is empty at the end. Returns how many
 /// values were delivered.
-pub fn deliver(pending: &mut Pending, mut round: impl FnMut(&[i64], &[String], &mut Pending)) -> usize {
+pub fn deliver_tokens(pending: &mut Pending, mut round: impl FnMut(&[i64], &[String], &mut Pending)) -> usize {
     let mut delivered = 0;
     let mut start = 0;
     let mut count = pending.len();

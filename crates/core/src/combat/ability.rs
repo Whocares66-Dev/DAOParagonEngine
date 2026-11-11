@@ -509,14 +509,14 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
 /// 0x0062A300, 0x0062AAB1), its `SourceItem` an item that exists (`GetItemById` 0x005D5870, 0x0062AACC), and the
 /// creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0, returned at 0x0062AAD1). False where any is
 /// missing.
-fn party_can_use_item(f: &mut Functions<'_>, creature: u32, ability: i32, tag: &str) -> bool {
+fn can_use_item(f: &mut Functions<'_>, creature: u32, ability: i32, tag: &str) -> bool {
     let Some(item) = crate::party::item_abilities::instance_of(f.world, creature, ability, tag).map(|i| i.item) else {
         return false;
     };
     if f.world.get(item).is_none_or(|o| o.item.is_none()) {
         return false;
     }
-    f.creature_can_use_item(creature, item)
+    f.can_use_item(creature, item)
 }
 
 /// `CCCreatureStats::CanUseAbility(ability, int* reason, wstring* tag)` (0x0071CE90; DAOLib dev/ABILITIES.md, "Why an
@@ -572,7 +572,7 @@ pub fn can_use_ability(
                 "the caster has no source of that item ability (and tag)".into(),
             ));
         }
-        if crate::interface::quickbar::has_party_data(f.world, caster) && !party_can_use_item(f, caster, ability, tag) {
+        if crate::interface::quickbar::has_party_data(f.world, caster) && !can_use_item(f, caster, ability, tag) {
             return Err(no(FAILED, Some(0), "the caster may not use the ability's item".into()));
         }
     }
@@ -1195,7 +1195,7 @@ mod tests {
         let target = world.add(ObjectType::Creature, "target", "target", area, [10.0, 0.0, 0.0]);
         let o = world.get_mut(caster).unwrap();
         o.script = "mage_core".into();
-        o.abilities.insert(ARCANE_BOLT);
+        o.abilities.add_ability(ARCANE_BOLT);
         // A maximum of 20 and its current filled, as the scripts' spawn leaves them.
         o.properties
             .insert((crate::combat::MANA_STAMINA, crate::combat::BASE), 20.0);
@@ -1398,7 +1398,7 @@ mod tests {
         set(&mut world, 41, crate::world::properties::MODIFIER, 0.0);
         set(&mut world, 41, crate::combat::BASE, 0.0);
         // Pinning Shot without a bow: its own row's condition, 222425; a sword in the main hand is no bow.
-        world.get_mut(caster).unwrap().abilities.insert(PINNING_SHOT);
+        world.get_mut(caster).unwrap().abilities.add_ability(PINNING_SHOT);
         assert_eq!(
             reason(&mut world, PINNING_SHOT, None),
             Err(Some(crate::combat::REASON_RANGED))
@@ -1931,7 +1931,7 @@ mod item_tests {
         });
         world.get_mut(hero).unwrap().inventory.push(item);
         // Outside the party it has no party data, so its item ability is its own list's (`HasAbilitySource` 0x0071C0A0).
-        world.get_mut(hero).unwrap().abilities.insert(POULTICE);
+        world.get_mut(hero).unwrap().abilities.add_ability(POULTICE);
         (world, hero, item)
     }
 

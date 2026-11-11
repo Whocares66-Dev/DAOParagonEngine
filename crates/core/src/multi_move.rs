@@ -70,7 +70,7 @@ impl<P: Default> PathSlots<P> {
 
     /// `MovementController::CreateAlternatePath` (0x00A63240): the alternate made if there is none, and in use, and the
     /// current one. An alternate already there keeps what it holds.
-    pub fn create_alternate(&mut self) {
+    pub fn create_alternate_path(&mut self) {
         self.alternate.get_or_insert_with(P::default);
         self.alternate_in_use = true;
         self.current_is_alternate = true;
@@ -78,19 +78,19 @@ impl<P: Default> PathSlots<P> {
 
     /// `MovementController::SelectPrimaryPath` (0x00A632C0): the primary the current one; the alternate and its in-use byte
     /// are left.
-    pub fn select_primary(&mut self) {
+    pub fn select_primary_path(&mut self) {
         self.current_is_alternate = false;
     }
 
     /// `MovementController::HasAlternatePath` (0x007A23A0): an alternate that is in use.
-    pub fn has_alternate(&self) -> bool {
+    pub fn has_alternate_path(&self) -> bool {
         self.alternate_in_use && self.alternate.is_some()
     }
 
     /// `MovementController::AdoptAlternatePath` (0x00A63210): the alternate becomes the primary and the current one, and the
     /// old primary, freed and made afresh (`MovementPath::Free` 0x00A62880, `Reset` 0x00A62890), the alternate slot, not in use.
     /// With no alternate the exe's pointers go null; here nothing changes.
-    pub fn adopt_alternate(&mut self) {
+    pub fn adopt_alternate_path(&mut self) {
         if let Some(alternate) = self.alternate.take() {
             self.primary = alternate;
             self.alternate = Some(P::default());
@@ -223,9 +223,9 @@ impl MultiMove {
             return 1;
         }
         self.current = next;
-        if walking && mover.slots().has_alternate() {
-            mover.slots().adopt_alternate();
-            mover.slots().select_primary();
+        if walking && mover.slots().has_alternate_path() {
+            mover.slots().adopt_alternate_path();
+            mover.slots().select_primary_path();
             self.searching = self.ahead_ready;
             return 0;
         }
@@ -269,7 +269,7 @@ impl MultiMove {
         self.ahead = ahead;
         self.new_goal = fresh;
         self.searching = ready;
-        mover.slots().create_alternate();
+        mover.slots().create_alternate_path();
         self.ahead_from = self.places[self.current];
         self.goal = self.places[ahead];
         if mover.move_update(self, MOVE_AHEAD) != 0 {
@@ -277,7 +277,7 @@ impl MultiMove {
         }
         self.ahead_ready = self.searching;
         self.searching = false;
-        mover.slots().select_primary();
+        mover.slots().select_primary_path();
         0
     }
 }
@@ -402,14 +402,14 @@ mod tests {
     #[test]
     fn an_adopted_alternate_path_becomes_the_primary() {
         let mut slots = PathSlots::new(vec![1]);
-        slots.create_alternate();
+        slots.create_alternate_path();
         slots.current().push(7);
-        assert!(slots.has_alternate());
-        slots.adopt_alternate();
-        slots.select_primary();
+        assert!(slots.has_alternate_path());
+        slots.adopt_alternate_path();
+        slots.select_primary_path();
         assert_eq!(slots.primary(), &vec![7]);
-        assert!(!slots.has_alternate());
-        slots.create_alternate();
+        assert!(!slots.has_alternate_path());
+        slots.create_alternate_path();
         assert!(
             slots.current().is_empty(),
             "the slot left by the old primary is a fresh path"

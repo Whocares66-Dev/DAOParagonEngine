@@ -84,7 +84,7 @@ fn fx_actor_instance_tick_0x00a0baf0_evaluates_curves_at_the_local_time() {
 /// from `to`, and tells its voice's start again at local time 0.
 #[test]
 fn facial_animation_player_seek_animation_0x00850bb0_plays_on_from_the_animations_start() {
-    let (mut face, at) = Instance::seek(Some((-0.25, 4.0)), 1.5);
+    let (mut face, at) = Instance::seek_animation_instance(Some((-0.25, 4.0)), 1.5);
     assert!((at - 1.25).abs() < 1e-6);
     assert!(face.is_playing());
     assert_eq!(face.tick(7.0, -1.0), Tick::Running);
@@ -95,7 +95,7 @@ fn facial_animation_player_seek_animation_0x00850bb0_plays_on_from_the_animation
 /// PlayAnimAt 0x00A0C370 with no animation (0x00A0C56E to 0x00A0C5AC): the instance is stopped and the pose time is `to`.
 #[test]
 fn facial_animation_player_seek_animation_0x00850bb0_without_the_animation_stops() {
-    let (face, at) = Instance::seek(None, 1.5);
+    let (face, at) = Instance::seek_animation_instance(None, 1.5);
     assert!(!face.is_playing());
     assert_eq!(at, 1.5);
 }

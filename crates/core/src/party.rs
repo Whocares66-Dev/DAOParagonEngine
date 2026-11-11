@@ -904,7 +904,7 @@ fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
 /// (`CClientExoApp::GetControlledCreature` null: before the hero joins, between games), is wholly there whatever was asked, 1;
 /// else 1 for the object asked shown (the byte +0x18D, [`Scene::shown`]) and 0 for one asked hidden. `UpdateFade` 0x00695A90
 /// reads it for each step. (The exe asks the object's creature cast, slot 0x10, which only a creature answers.)
-pub fn fade_target(world: &World, o: u32) -> f32 {
+pub fn get_fade_target_alpha(world: &World, o: u32) -> f32 {
     world.get(o).map_or(1.0, |c| fade_target_of(world, o, c.scene.shown))
 }
 
@@ -925,7 +925,7 @@ fn fade_target_of(world: &World, o: u32, shown: bool) -> f32 {
 /// `game_dt` is the frame's game seconds, which the time away is counted in (a pause spends none out of the scene).
 pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
     for id in world.ids() {
-        let target = fade_target(world, id);
+        let target = get_fade_target_alpha(world, id);
         if let Some(c) = world.object_mut(id) {
             step_fade(&mut c.scene, dt, game_dt, target);
         }
@@ -2302,13 +2302,17 @@ mod tests {
         let here = w.get(hero).unwrap().area;
         let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
         let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
-        assert_eq!(fade_target(&w, a), 1.0);
+        assert_eq!(get_fade_target_alpha(&w, a), 1.0);
         set_visible(&mut w, a, false, 0.0, 0.0);
-        assert_eq!(fade_target(&w, a), 0.0, "controlled: a hidden creature goes to nothing");
+        assert_eq!(
+            get_fade_target_alpha(&w, a),
+            0.0,
+            "controlled: a hidden creature goes to nothing"
+        );
         tick_scene(&mut w, 0.6, 0.6);
         assert!(!in_scene(&w, a));
         w.party_state.selection.clear();
-        assert_eq!(fade_target(&w, a), 1.0);
+        assert_eq!(get_fade_target_alpha(&w, a), 1.0);
         let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
         set_visible(&mut w, b, false, 0.0, 0.0);
         set_visible(&mut w, p, false, 0.0, 0.0);

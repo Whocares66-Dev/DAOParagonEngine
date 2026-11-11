@@ -47,7 +47,7 @@ impl TreeLodFactor {
     /// the game is not rendering (0x0052E9C3), else the detail factor squared in explore and combat (0x0052E9DC,
     /// 0x0052E9E1), else the detail factor times min(3, 1 / (fov / 60 degrees)), squared (0x0052EA0E: the cap holds when
     /// 3 is greater than the value or the comparison is unordered, so a zero fov, whose reciprocal is infinite, is 3, 0x0052E9EF).
-    pub fn apply_camera(&mut self, fov: Option<f32>, mode: GameMode) {
+    pub fn set_camera_and_lod_factor(&mut self, fov: Option<f32>, mode: GameMode) {
         if self.capture_movie {
             return;
         }

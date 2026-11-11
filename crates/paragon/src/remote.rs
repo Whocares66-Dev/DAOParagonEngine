@@ -1258,7 +1258,7 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             if set.get("learn").and_then(Value::as_bool) == Some(true)
                 && let (Some(ability), Some(c)) = (int("ability"), script.0.get_mut(o))
             {
-                c.abilities.insert(ability);
+                c.abilities.add_ability(ability);
             }
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
                 paragon_core::set_quickslot(
@@ -2117,7 +2117,7 @@ fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // `ability`: gives the creature that ability (an abi_base ID), for a test of the screens that list them.
     if let Some(ability) = int("ability") {
         if let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(object) {
-            o.abilities.insert(ability);
+            o.abilities.add_ability(ability);
         }
         return Ok(json!({ "object": object, "ability": ability }));
     }

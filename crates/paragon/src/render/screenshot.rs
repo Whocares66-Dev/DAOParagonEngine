@@ -70,7 +70,7 @@ fn take(mut messages: MessageReader<KeyMessage>, mut screenshots: ResMut<Screens
             warn!("screenshot: {}: {e}", folder.display());
             continue;
         }
-        screenshots.0.queue(Request {
+        screenshots.0.queue_screenshot(Request {
             path,
             format: ImageFormat::Jpg,
         });
@@ -79,7 +79,7 @@ fn take(mut messages: MessageReader<KeyMessage>, mut screenshots: ResMut<Screens
 
 /// `SaveQueuedScreenshots` after the frame: each queued request written, in order, and the queue emptied.
 fn save_queued(mut commands: Commands, mut screenshots: ResMut<Screenshots>) {
-    for save in screenshots.0.save_queued::<Handle<Image>>(None) {
+    for save in screenshots.0.save_queued_screenshots::<Handle<Image>>(None) {
         match save {
             Save::Frame(request) => {
                 info!("screenshot: {}", request.path.display());

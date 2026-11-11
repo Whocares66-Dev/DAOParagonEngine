@@ -102,7 +102,7 @@ pub fn stored(words: &[u32; 4], flag: i32) -> bool {
 }
 
 /// `Plots::SetStoredFlag` (0x0075BC40): the flag's bit set or cleared; a defined flag is not stored.
-fn store(words: &mut [u32; 4], flag: i32, value: bool) {
+fn set_stored_flag(words: &mut [u32; 4], flag: i32, value: bool) {
     if (0..FIRST_DEFINED).contains(&flag) {
         let bit = 1u32 << (flag % 32);
         let word = &mut words[(flag / 32) as usize];
@@ -186,7 +186,7 @@ impl Functions<'_> {
             if value {
                 self.plot_destinations(&key, &assists);
             }
-            store(&mut words, flag, value);
+            set_stored_flag(&mut words, flag, value);
             self.world.set_plot_words(&key, words);
         } else if !data.script.is_empty() {
             self.ask_plot(&data, SET_PLOT, flag, value.into(), false, owner);
@@ -257,7 +257,7 @@ impl Functions<'_> {
         if self.world.interface.tutorials.show {
             let text = data.flag(flag).map_or(u32::MAX, |f| f.journal);
             let mode = self.world.interface.game_mode;
-            self.world.interface.tutorials.add(
+            self.world.interface.tutorials.add_tutorial(
                 crate::tutorials::Tutorial {
                     title: data.name,
                     text,
@@ -1738,13 +1738,13 @@ mod codex_flag_tests {
     fn a_codex_flag_unlocks_its_entry_unread_with_a_banner() {
         let mut w = World::default();
         w.journal.codex = crate::world::codex::Codex::with_groups([5]);
-        w.journal.codex.add_entry(5, "cod_a", 1);
+        w.journal.codex.add_codex_entry(5, "cod_a", 1);
         let mut f = Functions::new(&mut w);
         f.data = Some(&CodexData);
         f.set_plot_flag("cod_a", 2, true, crate::vm::value::OBJECT_INVALID, false);
         let c = &w.journal.codex;
         assert!(!c.groups[0].entries[0].locked);
-        assert_eq!(c.unread_names(), ["cod_a"]);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_a"]);
         assert_eq!(c.pending.len(), 1);
         assert_eq!(c.pending[0].alert, Some(crate::world::codex::CodexAlert::Banner));
     }

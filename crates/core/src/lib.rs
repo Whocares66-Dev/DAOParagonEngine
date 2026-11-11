@@ -113,7 +113,7 @@ pub use combat::attack::{
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown};
 pub use combat::melee_ring::{
     RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
-    refresh_rings as refresh_melee_rings, ring_facing, sweep as sweep_melee_rings, within_band,
+    refresh_melee_ring as refresh_melee_rings, ring_facing, sweep as sweep_melee_rings, within_band,
 };
 pub use combat::modal::{
     AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,
@@ -159,7 +159,7 @@ pub use effects::animation::{
     top_effect,
 };
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
-pub use effects::death::plays_dead;
+pub use effects::death::has_simulate_death;
 pub use effects::death::{
     DeathPlay, SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, death_step, finish_death, killer_rows, play_death,
 };
@@ -189,16 +189,19 @@ pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // calls them.
 pub use interface::explore_actions::{
     ActionHost, KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE, KIND_SELECT, KIND_TALK, KIND_USE,
-    ability_order_head, hostile_target_of_creature, perform_action_on_target, perform_primary_action,
-    perform_secondary_action, perform_use_object, primary_kind, secondary_kind, select_hostile_under_cursor,
+    ability_order_head, get_primary_action_kind, get_secondary_action_kind, hostile_target_of_creature,
+    perform_action_on_target, perform_primary_action, perform_secondary_action, perform_use_object,
+    select_hostile_under_cursor,
 };
 pub use interface::explore_targeting::{ScriptTarget, auto_level_up_party};
 pub use interface::quickbar::{
-    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, rebuild_quickbar, set_quickslot,
+    QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, rebuild_movie_quick_slots, set_quickslot,
     update_quickbar_usable, update_quickbars,
 };
 pub use interface::sound::SoundRequest;
-pub use interface::target_cycle::{Candidate, TARGET_RADIUS, TargetRule, step_sorted_target, targeting_start};
+pub use interface::target_cycle::{
+    Candidate, TARGET_RADIUS, TargetRule, get_targeting_start_object_id, step_sorted_target,
+};
 pub use interface::views;
 pub use interface::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, SavedPinDetails, TrailDef, WorldMap, merge_loaded_maps,
@@ -208,8 +211,8 @@ pub use interface::{
     may_autosave,
 };
 pub use items::can_use::{
-    IGNORE_REQUIREMENTS, RESTRICTION, has_item_ability, item_requirement, item_restriction_answer, meets_requirement,
-    quickbar_locked_out, requirement_count,
+    IGNORE_REQUIREMENTS, RESTRICTION, has_item_ability, item_requirement, item_restriction_answer,
+    meets_item_requirement, quickbar_locked_out, requirement_count,
 };
 pub use items::item_props::landed_blow;
 pub use items::loot::{
@@ -276,17 +279,18 @@ pub use world::creature::{
     set_sound_set, set_weapons_drawn, sound_set, state_key, update_weapon_trees, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
-    appearance_has_turn_attacks, can_bleed, has_paralyze_effect, has_poison_effect, minimap_flags,
-    refresh_shown_in_room, resume_after_cutscene, set_shown_in_room, set_statue, shown_in_room,
-    shows_creature_interactive_effect, suspend_for_cutscene, within_camera_range,
+    appearance_has_turn_attacks, can_bleed, creature_should_show_interactive_effect, has_paralyze_effect,
+    has_poison_effect, minimap_flags, refresh_shown_in_room, resume_after_cutscene, set_is_statue, set_shown_in_room,
+    shown_in_room, suspend_for_cutscene, within_camera_range,
 };
 pub use world::doors;
 pub use world::game::{Data, ObjectTemplate};
 pub use world::interact as use_rules;
 pub use world::objects::placeables::placeable_animation_done;
 pub use world::objects::placeables::{
-    IS_BODY_BAG, action_unless_plot, jump_point_of_placeable, model_top_height, patch_covers, placeable_ai_level,
-    placeable_turn, placeable_turn_to, set_is_body_bag, shows_interactive_effect,
+    IS_BODY_BAG, action_unless_plot, jump_point_of_placeable, model_top_height, patch_covers,
+    placeable_set_facing_angle, placeable_should_show_interactive_effect, placeable_update_ai_level,
+    placeable_update_turn, set_is_body_bag,
 };
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE, get_height};
 pub use world::placement::{

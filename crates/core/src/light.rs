@@ -146,7 +146,7 @@ impl ShadowDirection {
     }
 
     /// `LightManagerDefault::GetShadowDirection` (0x00462290): the stored way with w 1.
-    pub fn get(&self) -> Vec4 {
+    pub fn get_shadow_direction(&self) -> Vec4 {
         [self.direction[0], self.direction[1], self.direction[2], 1.0]
     }
 }
@@ -166,7 +166,7 @@ mod tests {
         let mut s = ShadowDirection::default();
         s.prepare_frame(SceneLayout::Rooms { focus: None });
         s.prepare_frame(rooms([1.0, 0.0, 0.0, 0.0], false));
-        assert_eq!(s.get(), [0.0, 0.0, -1.0, 1.0]);
+        assert_eq!(s.get_shadow_direction(), [0.0, 0.0, -1.0, 1.0]);
     }
 
     #[test]
@@ -176,11 +176,11 @@ mod tests {
         let mut s = ShadowDirection::default();
         s.set_player_position([0.0, 0.0, 0.0, 1.0]);
         s.prepare_frame(rooms([0.0, 0.0, 10.0, 1.0], true));
-        let d = s.get();
+        let d = s.get_shadow_direction();
         assert!(d[0].abs() < 1e-6 && d[1].abs() < 1e-6 && d[2] < -0.9);
         s.set_player_position([5.0, 0.0, 0.0, 1.0]);
         s.prepare_frame(rooms([0.0, 0.0, 10.0, 1.0], true));
-        let d = s.get();
+        let d = s.get_shadow_direction();
         assert!(d[0] > 0.0 && d[2] < 0.0);
     }
 
@@ -188,20 +188,20 @@ mod tests {
     fn a_point_light_moves_its_shadows_as_the_player_moves_and_a_directional_one_does_not() {
         let mut s = ShadowDirection::default();
         s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
-        let fixed = s.get();
+        let fixed = s.get_shadow_direction();
         s.set_player_position([9.0, 9.0, 9.0, 1.0]);
         s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
-        assert_eq!(s.get(), fixed);
+        assert_eq!(s.get_shadow_direction(), fixed);
     }
 
     #[test]
     fn a_room_that_does_not_cast_leaves_the_last_direction() {
         let mut s = ShadowDirection::default();
         s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
-        let before = s.get();
+        let before = s.get_shadow_direction();
         s.prepare_frame(rooms([1.0, 0.0, 0.0, 0.0], false));
         s.prepare_frame(SceneLayout::None);
-        assert_eq!(s.get(), before);
+        assert_eq!(s.get_shadow_direction(), before);
     }
 
     #[test]
@@ -210,7 +210,7 @@ mod tests {
         s.prepare_frame(SceneLayout::Terrain {
             sun_direction: [0.3, 0.4, -0.5, 0.0],
         });
-        assert_eq!(s.get(), [0.3, 0.4, -0.5, 1.0]);
+        assert_eq!(s.get_shadow_direction(), [0.3, 0.4, -0.5, 1.0]);
     }
 
     #[test]

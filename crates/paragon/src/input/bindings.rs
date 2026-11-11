@@ -67,7 +67,7 @@ impl ActionKeys {
                     } else {
                         parse(value)
                     };
-                    keys.take(key);
+                    keys.take_key(key);
                     keys.set(action, slot, key);
                 }
             }
@@ -84,7 +84,7 @@ impl ActionKeys {
     /// set, so the last action given a key is the one that holds it. Its validity for the action is not checked:
     /// Paragon has no key-remap screen and takes only the game's own keys.
     fn set_key(&mut self, action: Action, slot: usize, key: InputWord) {
-        self.take(key);
+        self.take_key(key);
         self.set(action, slot, key);
     }
 
@@ -93,7 +93,7 @@ impl ActionKeys {
     }
 
     /// `TakeKey` (0x00893BA0): the key cleared from every action that holds it.
-    fn take(&mut self, key: InputWord) {
+    fn take_key(&mut self, key: InputWord) {
         if key.is_none() {
             return;
         }
@@ -464,7 +464,7 @@ pub struct Inputs {
 
 impl Inputs {
     /// `IsDown` (0x00892340).
-    pub fn down(&self, input: NumberedInput) -> bool {
+    pub fn is_down(&self, input: NumberedInput) -> bool {
         self.down.contains(&input)
     }
 
@@ -764,7 +764,7 @@ mod tests {
         let mut keys = ActionKeys::default();
         let f1 = InputWord::key(0x3B);
         keys.set(Action::SelectPartyMember1, 0, f1);
-        keys.take(f1);
+        keys.take_key(f1);
         keys.set(Action::ToggleJournal, 0, f1);
         assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
         assert_eq!(keys.get(Action::ToggleJournal, 0), f1);

@@ -349,7 +349,7 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
     let was_packed = owner.inventory.contains(&id);
     owner.inventory.retain(|i| *i != id);
     if was_packed && item.owner == world.party() {
-        crate::party::item_abilities::on_item_removed(world, id, item.ability, tag);
+        crate::party::item_abilities::remove_item_ability_from_members(world, id, item.ability, tag);
     }
     let Some(owner) = world.get_mut(item.owner) else {
         return;

@@ -51,7 +51,7 @@ impl AreaMap {
     /// picture's pixels: x from the left edge over the width of the rectangle, y from the top edge down (the area's Top, +0x52C,
     /// is the one taken off, over Bottom - Top, +0x50C), each times the area's map size (+0x578, +0x57C). INFERRED: that size
     /// is the picture's own pixels (`pixels`, what the movie's `OriginalWidth` is); the writer of those two words is not found.
-    pub fn to_map(&self, x: f32, y: f32) -> (f32, f32) {
+    pub fn world_to_map_position(&self, x: f32, y: f32) -> (f32, f32) {
         (
             (x - self.left) / (self.right - self.left) * self.pixels.0,
             (y - self.top) / (self.bottom - self.top) * self.pixels.1,
@@ -65,7 +65,7 @@ impl AreaMap {
 /// icon's own rotation: a creature's facing is not sent). Else it is put on the rim, `c + (p - c) * radius / distance`, with the
 /// heading `atan2(dy, dx)` in degrees (57.295776) plus 90 for its arrow, and not inside. A radius of 0 or less keeps the place,
 /// inside (the full map passes 0).
-pub fn rim(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32) -> ((f32, f32, f32), bool) {
+pub fn clamp_to_map_radius(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32) -> ((f32, f32, f32), bool) {
     if radius.is_nan() || radius <= 0.0 {
         return ((p.0, p.1, 0.0), true);
     }
@@ -99,7 +99,12 @@ pub fn camera_orientation(yaw: f32) -> f32 {
 /// one (+0x120), so a step does not jump. Past 10 m it snaps. Else it moves toward it by `speed * dt / distance` of the way,
 /// at 10 m/s while the game is paused, else `distance / 10 * 5 + 5` m/s. `dt` is the time since the batch was last built
 /// (`DragonAgeGUISystem` +0x158); a negative one gives the real place.
-pub fn icon_place(shown: &mut Option<(f32, f32)>, actual: (f32, f32), dt: f32, paused: bool) -> (f32, f32) {
+pub fn update_map_icon_position(
+    shown: &mut Option<(f32, f32)>,
+    actual: (f32, f32),
+    dt: f32,
+    paused: bool,
+) -> (f32, f32) {
     // NaN is as a negative.
     if dt.is_nan() || dt < 0.0 {
         return actual;
@@ -272,7 +277,7 @@ mod rim_tests {
     #[test]
     fn a_creature_within_the_radius_and_its_margin_is_where_it_is() {
         // 10 map pixels at 7 screen pixels each is 70, under 73 + 5.
-        let ((x, y, heading), inside) = rim((10.0, 0.0), (0.0, 0.0), 7.0, 73.0);
+        let ((x, y, heading), inside) = clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), 7.0, 73.0);
         assert_eq!(heading, 0.0);
         assert!(inside);
         assert_eq!((x, y), (10.0, 0.0));
@@ -281,19 +286,19 @@ mod rim_tests {
     #[test]
     fn one_beyond_goes_onto_the_rim_with_its_arrows_heading() {
         // 20 map pixels at 7 screen pixels each is 140: put 73 screen pixels out along the line (73 / 7 map pixels), heading atan2 + 90.
-        let ((x, y, heading), inside) = rim((0.0, 20.0), (0.0, 0.0), 7.0, 73.0);
+        let ((x, y, heading), inside) = clamp_to_map_radius((0.0, 20.0), (0.0, 0.0), 7.0, 73.0);
         assert!(!inside);
         assert!(x.abs() < 1e-4 && (y - 73.0 / 7.0).abs() < 1e-4);
         assert!((heading - 180.0).abs() < 1e-3);
         // The margin: 78 px is the first outside.
-        assert!(!rim((78.0, 0.0), (0.0, 0.0), 1.0, 73.0).1);
-        assert!(rim((77.9, 0.0), (0.0, 0.0), 1.0, 73.0).1);
+        assert!(!clamp_to_map_radius((78.0, 0.0), (0.0, 0.0), 1.0, 73.0).1);
+        assert!(clamp_to_map_radius((77.9, 0.0), (0.0, 0.0), 1.0, 73.0).1);
     }
 
     #[test]
     fn no_radius_keeps_everything_inside() {
-        assert!(rim((900.0, 0.0), (0.0, 0.0), 7.0, 0.0).1);
-        assert!(rim((900.0, 0.0), (0.0, 0.0), 7.0, f32::NAN).1);
+        assert!(clamp_to_map_radius((900.0, 0.0), (0.0, 0.0), 7.0, 0.0).1);
+        assert!(clamp_to_map_radius((900.0, 0.0), (0.0, 0.0), 7.0, f32::NAN).1);
     }
 }
 
@@ -373,9 +378,9 @@ mod framing_tests {
     #[test]
     fn the_map_runs_from_the_left_and_down_from_the_top() {
         let m = map();
-        assert_eq!(m.to_map(100.0, 250.0), (0.0, 0.0));
-        assert_eq!(m.to_map(300.0, 50.0), (400.0, 400.0));
-        assert_eq!(m.to_map(200.0, 150.0), (200.0, 200.0));
+        assert_eq!(m.world_to_map_position(100.0, 250.0), (0.0, 0.0));
+        assert_eq!(m.world_to_map_position(300.0, 50.0), (400.0, 400.0));
+        assert_eq!(m.world_to_map_position(200.0, 150.0), (200.0, 200.0));
     }
 
     /// The camera icon turns by the way the camera looks (read in the running game: looking along -x gives 90, along +x -90,
@@ -396,8 +401,8 @@ mod framing_tests {
     /// the picture (south) points down, 180 degrees, and one to the right 90.
     #[test]
     fn the_rims_heading_is_taken_in_the_pictures_pixels() {
-        assert!((rim((0.0, 200.0), (0.0, 0.0), 1.0, 73.0).0.2 - 180.0).abs() < 1e-3);
-        assert!((rim((200.0, 0.0), (0.0, 0.0), 1.0, 73.0).0.2 - 90.0).abs() < 1e-3);
+        assert!((clamp_to_map_radius((0.0, 200.0), (0.0, 0.0), 1.0, 73.0).0.2 - 180.0).abs() < 1e-3);
+        assert!((clamp_to_map_radius((200.0, 0.0), (0.0, 0.0), 1.0, 73.0).0.2 - 90.0).abs() < 1e-3);
     }
 
     /// The icon follows the creature and does not jump: a step of 1 m a tenth of a second at rest moves it a part of the way
@@ -406,20 +411,26 @@ mod framing_tests {
     fn an_icon_follows_the_creature_and_snaps_past_ten_metres() {
         let mut shown = None;
         // First sight: where it is.
-        assert_eq!(icon_place(&mut shown, (0.0, 0.0), 0.1, false), (0.0, 0.0));
-        let (x, y) = icon_place(&mut shown, (1.0, 0.0), 0.1, false);
+        assert_eq!(update_map_icon_position(&mut shown, (0.0, 0.0), 0.1, false), (0.0, 0.0));
+        let (x, y) = update_map_icon_position(&mut shown, (1.0, 0.0), 0.1, false);
         assert!((x - 0.55).abs() < 1e-4 && y == 0.0);
         // Paused: 10 m/s.
         let mut shown = Some((0.0, 0.0));
-        let (x, _) = icon_place(&mut shown, (1.0, 0.0), 0.05, true);
+        let (x, _) = update_map_icon_position(&mut shown, (1.0, 0.0), 0.05, true);
         assert!((x - 0.5).abs() < 1e-4);
         // Over 10 m away: snapped. A long wait arrives, not overshoots.
         let mut shown = Some((0.0, 0.0));
-        assert_eq!(icon_place(&mut shown, (10.5, 0.0), 0.01, false), (10.5, 0.0));
+        assert_eq!(
+            update_map_icon_position(&mut shown, (10.5, 0.0), 0.01, false),
+            (10.5, 0.0)
+        );
         let mut shown = Some((0.0, 0.0));
-        assert_eq!(icon_place(&mut shown, (2.0, 0.0), 5.0, false), (2.0, 0.0));
+        assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 5.0, false), (2.0, 0.0));
         // A negative time shows the real place.
         let mut shown = Some((0.0, 0.0));
-        assert_eq!(icon_place(&mut shown, (3.0, 0.0), -1.0, false), (3.0, 0.0));
+        assert_eq!(
+            update_map_icon_position(&mut shown, (3.0, 0.0), -1.0, false),
+            (3.0, 0.0)
+        );
     }
 }

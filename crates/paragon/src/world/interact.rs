@@ -77,7 +77,7 @@ fn placeable_collisions(
         overlapping = ground.trigger_overlaps(capsule, feet, &wanted);
     }
     for placeable in state.tracker.step(paused, who, moving, &overlapping) {
-        paragon_core::traps::raise_collision(&mut script.0, placeable, who);
+        paragon_core::traps::raise_placeable_collision_event(&mut script.0, placeable, who);
     }
 }
 

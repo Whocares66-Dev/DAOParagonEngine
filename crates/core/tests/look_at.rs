@@ -36,7 +36,7 @@ fn look_at_recompute_target_rotation_0x006ca250_takes_the_reference_on_the_left(
     let d = normalized([0.0, 5.0, 2.0]);
     let wanted = (reference.conjugate() * Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0)).normalize();
     let wrong = (Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0) * reference.conjugate()).normalize();
-    let got = aim.recompute();
+    let got = aim.recompute_target_rotation();
     let (yaw, _, _) = got.to_euler_zxy();
     let (wanted_yaw, _, _) = wanted.to_euler_zxy();
     let (wrong_yaw, _, _) = wrong.to_euler_zxy();
@@ -49,7 +49,7 @@ fn look_at_recompute_target_rotation_0x006ca250_aims_along_unit_x_at_the_eyes() 
     let mut aim = Aim::default();
     aim.mode = Mode::Automatic;
     aim.set_target_position(Some([0.0; 3]));
-    let (yaw, pitch, _) = aim.recompute().to_euler_zxy();
+    let (yaw, pitch, _) = aim.recompute_target_rotation().to_euler_zxy();
     assert!((yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5 && pitch.abs() < 1e-5);
 }
 
@@ -150,7 +150,12 @@ fn look_at_fill_attack_target_slot_0x006cacd0() {
         landed: false,
     };
     world.get_mut(arrow).unwrap().projectile = Some(shot(OBJECT_INVALID));
-    world.get_mut(archer).unwrap().creature.loaded.load(arrow);
+    world
+        .get_mut(archer)
+        .unwrap()
+        .creature
+        .loaded
+        .on_anim_event_projectile_load(arrow);
     let point = attack_slot(&world, archer);
     assert_eq!((point.slot, point.aim.point), (Some(archer), Some([7.0, 7.0, 1.0])));
     world.get_mut(arrow).unwrap().projectile = Some(shot(foe));
@@ -224,7 +229,11 @@ fn look_at_disable_0x006c9e60_sends_an_active_look_at_back_to_neutral() {
     aim.disable();
     assert_eq!(aim.mode, Mode::Returning);
     assert!(aim.is_dirty());
-    assert_eq!(aim.recompute(), Quat::IDENTITY, "a returning aim is neutral");
+    assert_eq!(
+        aim.recompute_target_rotation(),
+        Quat::IDENTITY,
+        "a returning aim is neutral"
+    );
     let mut off = Aim::default();
     off.disable();
     assert_eq!(off.mode, Mode::Off);
@@ -236,7 +245,7 @@ fn look_at_apply_0x006ca990_ends_returning_in_off() {
     let mut aim = Aim::default();
     aim.mode = Mode::Automatic;
     aim.disable();
-    aim.recompute();
+    aim.recompute_target_rotation();
     aim.finish_apply();
     assert_eq!(aim.mode, Mode::Off);
     let mut automatic = Aim::default();

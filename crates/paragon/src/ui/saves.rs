@@ -99,7 +99,7 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
             slot,
             kind,
             area: meta.area,
-            time_played: dates.elapsed(i64::from(meta.seconds)),
+            time_played: dates.format_elapsed_time(i64::from(meta.seconds)),
             last_played: crate::ui::datetime::date_and_time(&dates, meta.saved_at),
             story: String::new(),
             class_id: meta.class_id,
@@ -166,7 +166,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 slot: number,
                 kind,
                 area: meta.area,
-                time_played: dates.elapsed(i64::from(meta.seconds_played)),
+                time_played: dates.format_elapsed_time(i64::from(meta.seconds_played)),
                 last_played: crate::ui::datetime::date_and_time(&dates, modified),
                 // The `.das.met`'s fields as the proxy's readers take them (0x006CF550): its SaveName (0x006CC1D0) and
                 // AreaName (0x006CC130) in the name, the time played formatted (0x006CC040), the story (0x006CC270).
@@ -364,7 +364,7 @@ pub fn refresh(
 /// (`RefreshHeroes(1)` 0x006CFB60, [`heroes`] with the module being played), and, the list left with no hero, the creation
 /// screen's ImportEnabled set to 0 ([`paragon_core::panels::saves::import_enabled_after_refresh`]; the screen's attribute is
 /// the tree's `chargen_import` once the screen is open). The saves' list is not made again.
-fn refresh_for_import(
+fn handle_message_refresh_heroes_for_import_message(
     tree: &crate::ui::gui::SharedTree,
     world: &ScriptWorld,
     install: &daolib_sys::Index,
@@ -409,7 +409,7 @@ pub(crate) fn list_saves(
                 name: talks.string(NEW_SAVE_NAME).unwrap_or_else(|| "New Save".into()),
                 slot: -1,
                 class_id,
-                time_played: crate::ui::datetime::dates(install, talks).elapsed(play_time as i64),
+                time_played: crate::ui::datetime::dates(install, talks).format_elapsed_time(play_time as i64),
                 hero: hero.clone(),
                 own: true,
                 ..Default::default()
@@ -476,7 +476,9 @@ pub fn message(
             }
         }
         "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, false),
-        "SaveLoad.RefreshHeroesForImport" => refresh_for_import(tree, world, install, talks),
+        "SaveLoad.RefreshHeroesForImport" => {
+            handle_message_refresh_heroes_for_import_message(tree, world, install, talks)
+        }
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
         "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
         "SaveLoad.SelectHero" => {
@@ -829,7 +831,7 @@ fn close_screens(world: &mut World) {
     };
     let mut t = tree.0.lock().unwrap();
     t.hide_all();
-    t.dialog_box_closed();
+    t.handle_message_dialog_box_closed_message();
     t.saves.mode = 0;
     t.container = None;
     t.store = None;

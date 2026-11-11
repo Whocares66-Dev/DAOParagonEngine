@@ -240,7 +240,7 @@ fn steer_sun(
     manager
         .0
         .prepare_frame(paragon_core::light::SceneLayout::Rooms { focus });
-    let [x, y, z, _] = manager.0.get();
+    let [x, y, z, _] = manager.0.get_shadow_direction();
     let going = Vec3::new(x, y, z);
     for (mut sun, mut transform) in &mut suns {
         if sun.going != going {

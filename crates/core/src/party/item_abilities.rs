@@ -88,7 +88,7 @@ fn ability_of(world: &World, item: u32) -> Option<(i32, String)> {
 /// the pool.
 pub(crate) fn on_item_added(world: &mut World, item: u32) {
     let to = pool(world);
-    add_to(world, item, &to);
+    add_item_ability_to_members(world, item, &to);
 }
 
 /// `EVENT_TYPE_ABILITY_ACQUIRED` (script.ldf).
@@ -103,7 +103,7 @@ const LOST: i32 = -1;
 /// no delay (`AIMaster::AddEventDeltaTime`), the creature its creator and target, objects 0 the creature and 1 the item
 /// (`Abilities::SetItemObjectForAbility` 0x006A0DA0, which sets object 1 for a type-4 ability), ints 0 `given` and 1 the
 /// ability.
-fn announce(world: &mut World, creature: u32, ability: i32, item: u32, given: i32) {
+fn queue_ability_acquired_event(world: &mut World, creature: u32, ability: i32, item: u32, given: i32) {
     let mut event = crate::vm::events::EventData::new(ABILITY_ACQUIRED);
     event.creator = creature;
     event.target = creature;
@@ -134,7 +134,7 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
     let Some(o) = world.get_mut(creature) else {
         return;
     };
-    let new = o.abilities.insert(ability);
+    let new = o.abilities.add_ability(ability);
     if new && crate::party::in_party(world, creature) {
         crate::combat::perception::refresh_survival(world, None);
     }
@@ -147,7 +147,7 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
         );
     }
     if new {
-        announce(world, creature, ability, item, ACQUIRED);
+        queue_ability_acquired_event(world, creature, ability, item, ACQUIRED);
     }
 }
 
@@ -173,7 +173,7 @@ pub(crate) fn remove_ability(world: &mut World, creature: u32, ability: i32, tag
         return;
     }
     if how == Removal::Whole {
-        announce(world, creature, ability, crate::vm::value::OBJECT_INVALID, LOST);
+        queue_ability_acquired_event(world, creature, ability, crate::vm::value::OBJECT_INVALID, LOST);
         if let Some(o) = world.get_mut(creature) {
             o.abilities.remove(&ability);
         }
@@ -211,7 +211,7 @@ pub(crate) fn remove_ability(world: &mut World, creature: u32, ability: i32, tag
 /// with no hero (0x0062FAA7), or where the hero already has a source of the ability for the item's tag (`HasAbilitySource`
 /// with no item id, 0x0062FACB); else `AddAbility` on each creature of `to` (`CCCreature::AddAbility`, the call at
 /// 0x0062FB25).
-fn add_to(world: &mut World, item: u32, to: &[u32]) {
+fn add_item_ability_to_members(world: &mut World, item: u32, to: &[u32]) {
     let Some((ability, tag)) = ability_of(world, item) else {
         return;
     };
@@ -230,7 +230,7 @@ fn add_to(world: &mut World, item: u32, to: &[u32]) {
 /// (`AddAbility`); with none, the ability is taken from every active member (`RemoveAbility`), the vector kept
 /// ([`Removal::Instance`]) where an item of the ability with another tag is still held
 /// (`FindAbilityItem`'s fallback), else as a whole. The pool's members outside the active party keep theirs.
-pub(crate) fn on_item_removed(world: &mut World, item: u32, ability: i32, tag: &str) {
+pub(crate) fn remove_item_ability_from_members(world: &mut World, item: u32, ability: i32, tag: &str) {
     if !has_item_ability(ability) {
         return;
     }
@@ -398,15 +398,15 @@ mod tests {
         on_item_added(&mut world, a);
         world.get_mut(world.party()).unwrap().inventory.push(b);
         // The first leaves while another of its tag is held: the other takes over, on every active member.
-        on_item_removed(&mut world, a, POULTICE, "pot");
+        remove_item_ability_from_members(&mut world, a, POULTICE, "pot");
         assert_eq!(instance_of(&world, active, POULTICE, "pot").map(|i| i.item), Some(b));
         assert_eq!(instance_of(&world, idle, POULTICE, "pot").map(|i| i.item), Some(a));
         // An item that is not the instance's source changes nothing.
-        on_item_removed(&mut world, a, POULTICE, "pot");
+        remove_item_ability_from_members(&mut world, a, POULTICE, "pot");
         assert_eq!(instance_of(&world, hero, POULTICE, "pot").map(|i| i.item), Some(b));
         // The last one leaving ends it.
         world.get_mut(world.party()).unwrap().inventory.clear();
-        on_item_removed(&mut world, b, POULTICE, "pot");
+        remove_item_ability_from_members(&mut world, b, POULTICE, "pot");
         assert!(instance_of(&world, hero, POULTICE, "pot").is_none());
         assert!(instance_of(&world, active, POULTICE, "pot").is_none());
         assert!(instance_of(&world, idle, POULTICE, "pot").is_some());

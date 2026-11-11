@@ -94,31 +94,41 @@ impl PlotActions {
     }
 
     /// `ArmyControl::FindArmyInfoById` (0x006FCA50): the action of that id in the list, the last if the table repeats one.
-    pub fn find(&self, id: i32) -> Option<usize> {
+    pub fn find_army_info_by_id(&self, id: i32) -> Option<usize> {
         self.table.iter().rposition(|&(i, _)| i == id)
     }
 
     /// `ForScript_GetPlotActionState` (0x006FD020): the action's state, 0 for an id the list lacks.
-    pub fn state_of(&self, id: i32) -> i32 {
-        self.find(id).map_or(0, |_| self.states.get(&id).copied().unwrap_or(0))
+    pub fn get_plot_action_state(&self, id: i32) -> i32 {
+        self.find_army_info_by_id(id)
+            .map_or(0, |_| self.states.get(&id).copied().unwrap_or(0))
     }
 
     /// `ForScript_GetPlotActionCount` (0x006FD080): the action's count, 0 for an id the list lacks.
-    pub fn count_of(&self, id: i32) -> i32 {
-        self.find(id).map_or(0, |_| self.counts.get(&id).copied().unwrap_or(0))
+    pub fn get_plot_action_count(&self, id: i32) -> i32 {
+        self.find_army_info_by_id(id)
+            .map_or(0, |_| self.counts.get(&id).copied().unwrap_or(0))
     }
 
     /// `ForScript_SetPlotActionCount` (0x006FD050): the action's count; nothing for an id the list lacks.
-    pub fn set_count(&mut self, id: i32, count: i32) {
-        if self.find(id).is_some() {
+    pub fn set_plot_action_count(&mut self, id: i32, count: i32) {
+        if self.find_army_info_by_id(id).is_some() {
             self.counts.insert(id, count);
         }
     }
 
-    /// `ForScript_SETPLOTACTIONCOOLDOWN` (0x006FCF40): for an action in the list and a time of 0 or more, the cooldown starts
+    /// Part of `ScriptBackend::ForScript_SETPLOTACTIONCOOLDOWN`: `ForScript_SETPLOTACTIONCOOLDOWN` (0x006FCF40): for an action in the list and a time of 0 or more, the cooldown starts
     /// at that time, 1.0 of it left, with the event to send when it ends. Any other call does nothing.
-    pub fn set_cooldown(&mut self, id: i32, seconds: f32, event: i32, caller: u32, target: u32, script: &str) {
-        if self.find(id).is_some() && seconds >= 0.0 {
+    pub fn set_plot_action_cooldown(
+        &mut self,
+        id: i32,
+        seconds: f32,
+        event: i32,
+        caller: u32,
+        target: u32,
+        script: &str,
+    ) {
+        if self.find_army_info_by_id(id).is_some() && seconds >= 0.0 {
             self.cooldowns.insert(
                 id,
                 Cooldown {
@@ -139,7 +149,7 @@ impl PlotActions {
     /// takes the first empty slot, whatever its set (no test of the set is read there), where the list has any.
     pub fn set_state(&mut self, id: i32, state: i32) {
         // `FindArmyInfoById` (0x006FCA50) finds none for an id the list lacks: nothing is stored.
-        if self.find(id).is_none() {
+        if self.find_army_info_by_id(id).is_none() {
             return;
         }
         let old = self.states.insert(id, state).unwrap_or(0);
@@ -247,10 +257,10 @@ mod tests {
     #[test]
     fn a_cooldown_starts_full_for_a_known_action_only() {
         let mut a = actions();
-        a.set_cooldown(9, 5.0, 7, 0, 0, "");
-        a.set_cooldown(1, -1.0, 7, 0, 0, "");
+        a.set_plot_action_cooldown(9, 5.0, 7, 0, 0, "");
+        a.set_plot_action_cooldown(1, -1.0, 7, 0, 0, "");
         assert!(a.cooldowns.is_empty());
-        a.set_cooldown(1, 5.0, 7, 0, 0, "");
+        a.set_plot_action_cooldown(1, 5.0, 7, 0, 0, "");
         assert_eq!(a.cooldowns[&1].percent, 1.0);
         assert_eq!(a.cooldowns[&1].remaining, 5.0);
     }
@@ -263,7 +273,7 @@ mod tests {
         let hero = w.add(ObjectType::Creature, "hero", "hero", 0, [0.0; 3]);
         w.party_state.selection = vec![hero];
         let mut a = actions();
-        a.set_cooldown(1, 1.0, 7, 0, 0, "");
+        a.set_plot_action_cooldown(1, 1.0, 7, 0, 0, "");
         w.plot_actions = a;
         w.set_paused(true);
         w.update_army_cooldowns(2.0);

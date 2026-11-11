@@ -98,7 +98,7 @@ pub fn refresh(
     tree.approvals = approvals;
     for (follower, amount) in notices {
         info!("gui: approval notice {follower} {amount:+}");
-        tree.alerts.approval(follower, name(follower), amount);
+        tree.alerts.add_approval_change(follower, name(follower), amount);
     }
     if items_received {
         tree.alerts.items_received();
@@ -111,8 +111,10 @@ pub fn refresh(
     let mode = w.interface.game_mode;
     for r in requests {
         match r {
-            paragon_core::AlertRequest::Money(amount) => tree.alerts.money(mode, amount),
-            paragon_core::AlertRequest::TacticsSlots { creature, gained } => tree.alerts.tactics_slot(creature, gained),
+            paragon_core::AlertRequest::Money(amount) => tree.alerts.add_money(mode, amount),
+            paragon_core::AlertRequest::TacticsSlots { creature, gained } => {
+                tree.alerts.add_tactics_slot_alert(creature, gained)
+            }
             paragon_core::AlertRequest::UberNotification { kind, text, icon } => {
                 tree.alerts.uber_notification(kind, &text, &icon);
             }
@@ -128,7 +130,8 @@ pub fn refresh(
                     .and_then(|n| talks.string(n))
                     .unwrap_or_default();
                 let portrait = portraits.0.get(&creature).map(String::as_str);
-                tree.alerts.uber_ability(creature, ability, portrait, &text, &icon);
+                tree.alerts
+                    .add_uber_ability_alert(creature, ability, portrait, &text, &icon);
             }
         }
     }
@@ -169,7 +172,7 @@ pub fn refresh(
 /// place (`Alerts::hide_uber`); `Journal::IsInCompletedPlots` (0x006EBBF0) asked of the world's journal.
 pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::World) {
     let journal = &world.journal;
-    alerts.hide_uber(world.interface.game_mode, |resref| {
+    alerts.hide_uber_alert(world.interface.game_mode, |resref| {
         journal.completed.iter().any(|e| e.resref == resref)
     });
 }

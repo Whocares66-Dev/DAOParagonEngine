@@ -104,7 +104,7 @@ impl GeodesicSphere {
 }
 
 /// `Physics::GetGeodesicSphere` (0x008187E0): the game's table, made once.
-pub fn game_sphere() -> &'static GeodesicSphere {
+pub fn get_geodesic_sphere() -> &'static GeodesicSphere {
     static SPHERE: OnceLock<GeodesicSphere> = OnceLock::new();
     SPHERE.get_or_init(|| GeodesicSphere::new(LEVELS))
 }
@@ -113,7 +113,7 @@ pub fn game_sphere() -> &'static GeodesicSphere {
 pub fn random_direction() -> V3 {
     static SEED: Mutex<u32> = Mutex::new(0);
     let mut seed = SEED.lock().unwrap_or_else(|e| e.into_inner());
-    game_sphere().random_vertex(&mut seed)
+    get_geodesic_sphere().random_vertex(&mut seed)
 }
 
 #[cfg(test)]

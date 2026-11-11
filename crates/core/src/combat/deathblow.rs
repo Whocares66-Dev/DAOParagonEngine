@@ -45,7 +45,7 @@ pub const END_SAFE_REACH: f32 = 5.0;
 const SAME_PLACE: f32 = 1e-4;
 
 /// `CCCreature::AdjustControllerInteractionCount` (0x006A0E30): the count (absent is 1, 0x006BA3A4) up or down by one.
-pub fn adjust_interaction_count(world: &mut World, object: u32, up: bool) {
+pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: bool) {
     if let Some(o) = world.get_mut(object) {
         let count = o.state.get(INTERACTION_COUNT).copied().unwrap_or(1);
         o.state.insert(INTERACTION_COUNT, count + if up { 1 } else { -1 });
@@ -56,7 +56,7 @@ impl World {
     /// DeathblowStart's tail, its cast added (0x00746406-0x0074644D) and run (PlayAnimation's flag 5, 0x007A462F): the
     /// controller's count down, the time scale held and, with a placement, the camera following the attacker.
     pub fn deathblow_begun(&mut self, attacker: u32, placement: i32) {
-        adjust_interaction_count(self, attacker, false);
+        adjust_controller_interaction_count(self, attacker, false);
         self.interface.time_scale.acquire(attacker);
         if placement == 0 {
             return;
@@ -76,12 +76,12 @@ impl World {
 
     /// The cast's clip has run out (PlayAnimation 0x007A467E): the count given back.
     pub fn deathblow_cast_ended(&mut self, attacker: u32) {
-        adjust_interaction_count(self, attacker, true);
+        adjust_controller_interaction_count(self, attacker, true);
     }
 
     /// `Commands::DeathblowEnd` (0x00747360) for whatever ended the command: the follow and the time scale let go, the controller
     /// counted in again, and the safe place asked of the host's search ([`Functions::deathblow_safe_places`]).
-    pub(crate) fn deathblow_ended(&mut self, attacker: u32, done: &CommandData) {
+    pub(crate) fn deathblow_end(&mut self, attacker: u32, done: &CommandData) {
         if done.flags.get(FLAG_FOLLOWED).copied().unwrap_or(false) {
             self.interface.camera_followed.retain(|&c| c != attacker);
         }

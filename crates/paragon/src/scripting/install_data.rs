@@ -320,7 +320,7 @@ impl paragon_core::Data for InstallData<'_> {
     ) -> Option<paragon_core::SafeSearch> {
         // Reachable 1: the callers through here are a safe SetPosition, a jump and GETSAFELOCATION.
         crate::movement::walk::current()
-            .map(|grid| crate::movement::walk::safe_search(&grid, at, max_radius, probe.half, true, probe))
+            .map(|grid| crate::movement::walk::get_safe_location(&grid, at, max_radius, probe.half, true, probe))
     }
 
     fn snap_location(
@@ -336,7 +336,7 @@ impl paragon_core::Data for InstallData<'_> {
     }
 
     fn location_safe(&self, at: [f32; 3], probe: &paragon_core::SafeProbe) -> Option<bool> {
-        crate::movement::walk::current().map(|grid| crate::movement::walk::location_safe(&grid, at, probe))
+        crate::movement::walk::current().map(|grid| crate::movement::walk::is_location_safe(&grid, at, probe))
     }
 
     fn capsule_overlaps(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> Option<bool> {

@@ -76,7 +76,7 @@ impl ClothRandom {
     }
 
     /// `RandomFloatInRange` (0x00586770): `r * 3.0518509e-5` (0x00AF7EB0), lerped between the two.
-    fn range(&mut self, [least, most]: [f32; 2]) -> f32 {
+    fn random_float_in_range(&mut self, [least, most]: [f32; 2]) -> f32 {
         least + (most - least) * self.raw() * 3.051_851e-5
     }
 
@@ -157,7 +157,7 @@ impl GustTrain {
 
     /// `SampleWorldWind` (0x005865F0): the base direction is the level's plus the gust offset, normalised, and the base
     /// strength the level's times the block's.
-    fn sample(&mut self) {
+    fn sample_world_wind(&mut self) {
         let world = Vec3::from_array(self.block.world_direction);
         self.direction = (world + self.offset).normalize_or_zero();
         self.base_strength = self.block.world_strength * self.block.strength;
@@ -171,7 +171,7 @@ impl GustTrain {
         self.left -= dt;
         self.sample_in -= dt;
         if self.sample_in < 0.0 {
-            self.sample();
+            self.sample_world_wind();
             self.sample_in = SAMPLE_INTERVAL;
         }
         if self.left < 0.0 {
@@ -182,11 +182,11 @@ impl GustTrain {
                     channel.set(value);
                 }
                 self.offset = Vec3::ZERO;
-                self.left = random.range(self.block.gust_interval);
+                self.left = random.random_float_in_range(self.block.gust_interval);
                 self.in_gust = false;
             } else {
-                self.extra = random.range(self.block.gust_strength);
-                self.left = random.range(self.block.gust_duration);
+                self.extra = random.random_float_in_range(self.block.gust_strength);
+                self.left = random.random_float_in_range(self.block.gust_duration);
                 // The draws r1, r2, r3 go to z, y, x of the axis ratio's vector.
                 let (r1, r2, r3) = (random.signed(), random.signed(), random.signed());
                 let ratio = Vec3::from_array(self.block.gust_axis_ratio);
@@ -208,7 +208,7 @@ impl GustTrain {
 
     /// `GetWindVector` (0x005865B0): the direction channels each times the strength channel; the direction is not
     /// renormalised after the smoothing.
-    pub fn wind(&self) -> Vec3 {
+    pub fn get_wind_vector(&self) -> Vec3 {
         Vec3::new(self.axes[0].current, self.axes[1].current, self.axes[2].current) * self.strength.current
     }
 }
@@ -457,7 +457,7 @@ fn simulate_cloth(
                 cloth.owed -= STEP;
                 let blow = cloth.wind.as_mut().map_or(Vec3::ZERO, |train| {
                     train.update(STEP, &mut random);
-                    train.wind()
+                    train.get_wind_vector()
                 });
                 let solver = cloth.solver;
                 cloth.sheet.as_mut().expect("sheet").step(STEP, &solver, blow);
@@ -549,7 +549,7 @@ mod tests {
         let mut most = 0.0f32;
         for _ in 0..600 {
             train.update(1.0 / 60.0, &mut random);
-            most = most.max(train.wind().length());
+            most = most.max(train.get_wind_vector().length());
         }
         // The base is the level's strength times the block's, 0: only the gusts move it, and the smoothing keeps them
         // below the gust's own strength.

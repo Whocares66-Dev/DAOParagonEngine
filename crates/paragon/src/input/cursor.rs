@@ -391,40 +391,42 @@ fn choose(
     let request: Option<Request> = if w.interface.game_mode.is_explore_or_combat() {
         // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
         let panning = (mouse.pressed(MouseButton::Middle)
-            && camera.as_ref().is_some_and(|c| c.is_on() && c.tactical()))
+            && camera.as_ref().is_some_and(|c| c.is_on() && c.is_tactical_view()))
         .then(|| camera.as_ref().is_some_and(|c| c.grabbing()));
         let object = matches!(*under, UnderCursor::Object(_));
-        Some(match early(panning, over.over, object, targeting.aiming()) {
-            Early::Name(name) => Request::Name(name.to_owned()),
-            Early::Interface => Request::Interface,
-            Early::Pick => Request::Name(if let Some(aim) = targeting.aim.as_ref() {
-                let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
-                crate::input::aim::cursor_name(w, aim, &under, portrait, mouse.pressed(buttons.select))
-            } else if mouse.pressed(buttons.select) {
-                "standard_pressed".to_owned()
-            } else {
-                match *under {
-                    UnderCursor::Object(id) => {
-                        let secondary = inputs.down(crate::input::NumberedInput::ShowSecondaryInteraction);
-                        let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
-                        let name = object_cursor(w, &install.0, id, secondary, dialog);
-                        if name != STANDARD && mouse.pressed(buttons.act) {
-                            format!("{name}_pressed")
-                        } else {
-                            name
+        Some(
+            match early(panning, over.over, object, targeting.is_in_targeting_mode()) {
+                Early::Name(name) => Request::Name(name.to_owned()),
+                Early::Interface => Request::Interface,
+                Early::Pick => Request::Name(if let Some(aim) = targeting.aim.as_ref() {
+                    let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
+                    crate::input::aim::cursor_name(w, aim, &under, portrait, mouse.pressed(buttons.select))
+                } else if mouse.pressed(buttons.select) {
+                    "standard_pressed".to_owned()
+                } else {
+                    match *under {
+                        UnderCursor::Object(id) => {
+                            let secondary = inputs.is_down(crate::input::NumberedInput::ShowSecondaryInteraction);
+                            let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
+                            let name = object_cursor(w, &install.0, id, secondary, dialog);
+                            if name != STANDARD && mouse.pressed(buttons.act) {
+                                format!("{name}_pressed")
+                            } else {
+                                name
+                            }
                         }
-                    }
-                    UnderCursor::Ground { walkable: true, .. } => {
-                        if orbit.armed() {
-                            "standard_pressed".to_owned()
-                        } else {
-                            STANDARD.to_owned()
+                        UnderCursor::Ground { walkable: true, .. } => {
+                            if orbit.armed() {
+                                "standard_pressed".to_owned()
+                            } else {
+                                STANDARD.to_owned()
+                            }
                         }
+                        _ => "invalid_move".to_owned(),
                     }
-                    _ => "invalid_move".to_owned(),
-                }
-            }),
-        })
+                }),
+            },
+        )
     } else if matches!(
         w.interface.game_mode,
         GameMode::Dialog | GameMode::Cutscene | GameMode::Movie
@@ -489,9 +491,9 @@ fn object_cursor(
             // The kind the click would carry out: the secondary's (0x0070CC50) with Shift held, else the primary's (0x0070CAD0).
             let host = crate::input::controls::ClickHost::new(install, if has_dialog { vec![id] } else { Vec::new() });
             let kind = if secondary {
-                paragon_core::secondary_kind(w, &host, id)
+                paragon_core::get_secondary_action_kind(w, &host, id)
             } else {
-                paragon_core::primary_kind(w, &host, id)
+                paragon_core::get_primary_action_kind(w, &host, id)
             };
             // 0x0070CDA0's switch: 3 "examine" for a statue (+0xC94), else "converse"; "invalid" only for a kind of -1 on a
             // creature outside the party (+0x4F8), which no kind answers today; any other kind, 0 included, "standard". A

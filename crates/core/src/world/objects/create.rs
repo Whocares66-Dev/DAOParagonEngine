@@ -211,7 +211,7 @@ impl Functions<'_> {
     /// a script first changed it: `ReadFields` stores the saved TeamId into +0x3C4 and +0x3C8 alike (0x0069B154; DAOLib
     /// dev/COMBAT.md), so a loaded creature's original team is its team at the load.
     pub(crate) fn reset_pooled_creature(&mut self, id: u32) {
-        if self.world.get(id).is_none_or(|o| o.creature.pool.is_none()) || self.world.pool_available(id) {
+        if self.world.get(id).is_none_or(|o| o.creature.pool.is_none()) || self.world.get_pool_available(id) {
             return;
         }
         for property in [crate::combat::HEALTH, 8] {
@@ -231,7 +231,7 @@ impl Functions<'_> {
     /// the controlled creature's area: the pool opened with its slots empty ([`World::open_pool`]; the creatures come at the
     /// load's step 5, [`Self::create_pool_creatures`]). Answers whether it made one.
     pub fn create_pool(&mut self, area: u32, template: &str, size: i32) -> bool {
-        self.world.get(area).is_some() && self.world.open_pool(area, template, size)
+        self.world.get(area).is_some() && self.world.create_pool(area, template, size)
     }
 
     /// `CCArea::CreatePoolCreatures` (0x00687570, from the area load's step 5, 0x006C9186): for each pool of the area, each

@@ -440,7 +440,7 @@ pub(crate) struct FloatyLayer {
 impl FloatyLayer {
     /// `AddFloaty` (0x0063E530): the next id, the floaty made (`GUIFloatyLayer::CreateFloaty` 0x0063E4A0: the pool of its kind,
     /// 1 to 6, the kind stored at +0x28; any other kind makes none) and its create queued (`Init(1, owner, id)`).
-    fn add(&mut self, owner: u32, kind: Kind) -> u32 {
+    fn add_floaty(&mut self, owner: u32, kind: Kind) -> u32 {
         self.next += 1;
         let id = self.next;
         self.floaties.insert(id, Floaty::new(owner, kind));
@@ -451,7 +451,7 @@ impl FloatyLayer {
 
     /// `RemoveFloaty` (0x0063DD00): hidden whatever it was (0x0063DD48), then destroyed (`ReleaseFloaty`; `Floaty::QueueDestroy`
     /// 0x007647D0 files its id in the destroy batch).
-    fn remove(&mut self, id: u32) {
+    fn remove_floaty(&mut self, id: u32) {
         if self.floaties.remove(&id).is_some() {
             self.batch.hide_ids.push(id);
             self.batch.destroy_ids.push(id);
@@ -467,7 +467,7 @@ impl FloatyLayer {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            self.remove(id);
+            self.remove_floaty(id);
         }
         self.stats.remove(&owner);
         self.arrows.remove(&owner);
@@ -486,7 +486,7 @@ impl FloatyLayer {
     /// 0x0063C320) and for a seventh message (`CountFloatiesOfKind` 0x0063C3F0); else made and set (`SetMessage`
     /// 0x00765120): a hit or a critical hit lives 1.25 s fixed at `at`, an ambient line until removed (sent with 2^31), the
     /// rest their duration and 2 s. `at` is the owner's raised place.
-    pub(crate) fn add_message(
+    pub(crate) fn add_message_floaty(
         &mut self,
         owner: u32,
         text: &str,
@@ -507,7 +507,7 @@ impl FloatyLayer {
         if mine().count() >= MESSAGES_PER_OWNER {
             return None;
         }
-        let id = self.add(owner, Kind::Message);
+        let id = self.add_floaty(owner, Kind::Message);
         let floaty = self.floaties.get_mut(&id)?;
         floaty.style = style;
         let mut sent = duration;
@@ -536,7 +536,7 @@ impl FloatyLayer {
     pub(crate) fn signal_damage(&mut self, damager: u32, hostile: bool) {
         let id = match self.find(damager, Kind::Offscreen) {
             Some(id) => id,
-            None => self.add(damager, Kind::Offscreen),
+            None => self.add_floaty(damager, Kind::Offscreen),
         };
         if hostile && let Some(f) = self.floaties.get_mut(&id) {
             f.lifetime = SIGNAL_SECONDS;
@@ -545,26 +545,26 @@ impl FloatyLayer {
 
     /// `ShowFloatyIcon` (0x0063FCF0): the owner's icon removed, and for a name a new one made with it (`SetIcon`
     /// 0x007651F0): a new id each call.
-    pub(crate) fn show_icon(&mut self, owner: u32, icon: &str) {
+    pub(crate) fn show_floaty_icon(&mut self, owner: u32, icon: &str) {
         if let Some(id) = self.find(owner, Kind::Icon) {
-            self.remove(id);
+            self.remove_floaty(id);
         }
         if !icon.is_empty() {
-            let id = self.add(owner, Kind::Icon);
+            let id = self.add_floaty(owner, Kind::Icon);
             self.batch.icon_ids.push(id);
             self.batch.icon_names.push(icon.to_owned());
         }
     }
 
-    /// `CreateStatsFloaty` / `DestroyStatsFloaty` (0x0069E4F0, 0x0069E520; a placeable's in its 0x0074CA80).
-    fn set_stats(&mut self, owner: u32, on: bool) {
+    /// Part of `CCCreature::CreateStatsFloaty`: `CreateStatsFloaty` / `DestroyStatsFloaty` (0x0069E4F0, 0x0069E520; a placeable's in its 0x0074CA80).
+    fn set_stats_floaty(&mut self, owner: u32, on: bool) {
         match (on, self.stats.get(&owner).copied()) {
             (true, None) => {
-                let id = self.add(owner, Kind::Stats);
+                let id = self.add_floaty(owner, Kind::Stats);
                 self.stats.insert(owner, id);
             }
             (false, Some(id)) => {
-                self.remove(id);
+                self.remove_floaty(id);
                 self.stats.remove(&owner);
             }
             _ => {}
@@ -575,21 +575,21 @@ impl FloatyLayer {
     /// +0xC68, kept till the creature goes (`~CCCreature` 0x006BB4B5).
     fn ensure_bar(&mut self, owner: u32) {
         if !self.bars.contains_key(&owner) {
-            let id = self.add(owner, Kind::ActionBar);
+            let id = self.add_floaty(owner, Kind::ActionBar);
             self.bars.insert(owner, id);
         }
     }
 
-    /// `CreateOffscreenIndicatorFloaty` / `DestroyOffscreenIndicatorFloaty` (0x0069E490, 0x0069E4C0), from `CCParty::Add`
+    /// Part of `CCCreature::CreateOffscreenIndicatorFloaty`: `CreateOffscreenIndicatorFloaty` / `DestroyOffscreenIndicatorFloaty` (0x0069E490, 0x0069E4C0), from `CCParty::Add`
     /// and `Remove`.
-    fn set_arrow(&mut self, owner: u32, on: bool) {
+    fn set_offscreen_indicator_floaty(&mut self, owner: u32, on: bool) {
         match (on, self.arrows.get(&owner).copied()) {
             (true, None) => {
-                let id = self.add(owner, Kind::Offscreen);
+                let id = self.add_floaty(owner, Kind::Offscreen);
                 self.arrows.insert(owner, id);
             }
             (false, Some(id)) => {
-                self.remove(id);
+                self.remove_floaty(id);
                 self.arrows.remove(&owner);
             }
             _ => {}
@@ -715,7 +715,7 @@ impl FloatyLayer {
         }
         self.batch.create_ids = created;
         for id in expired {
-            self.remove(id);
+            self.remove_floaty(id);
         }
         std::mem::take(&mut self.batch)
     }
@@ -787,7 +787,7 @@ impl View {
     /// the eye crosses a side of the view, that crossing projected. The point is the camera's slots 0x34 and 0x30 summed, taken
     /// as a metre along the look (inferred, #169): any point of that ray gives the same crossing, and it gives the
     /// running game's arrow to the pixel (x 1681.3 against 1681, a thug behind the camera at 1.75 m).
-    fn arrow(&self, game: Vec3) -> (i32, i32) {
+    fn get_offscreen_indicator_position(&self, game: Vec3) -> (i32, i32) {
         let at = self.bevy(game);
         let from = self.eye.translation() + *self.eye.forward();
         let point = edge_crossing(from, at, &self.planes).unwrap_or(at);
@@ -913,7 +913,7 @@ impl Scene for Frame<'_> {
         let shows = combat && (!party || self.tactical) && self.in_world(o);
         // The owner's place raised by its height (0x00696152; the fit to the running game's arrow says the same).
         let at = Vec3::from_array(o.position) + Vec3::Z * self.height(o);
-        Some((i32::from(!party), shows, self.view.arrow(at)))
+        Some((i32::from(!party), shows, self.view.get_offscreen_indicator_position(at)))
     }
 }
 
@@ -1019,7 +1019,7 @@ fn update(
         w,
         view: &view,
         mode: w.interface.game_mode,
-        tactical: game_camera.tactical(),
+        tactical: game_camera.is_tactical_view(),
         members,
         controlled,
         area,
@@ -1085,10 +1085,10 @@ fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, request
                     ObjectType::Placeable => STYLE_DESCRIPTION,
                     _ => continue,
                 };
-                let id = layer.add_message(object, &text, style, colour, duration, f.raised(object));
+                let id = layer.add_message_floaty(object, &text, style, colour, duration, f.raised(object));
                 debug!("floaty message {text:?} style {style} on {object}: {id:?}");
             }
-            FloatyRequest::Icon { creature, icon } => layer.show_icon(creature, &icon),
+            FloatyRequest::Icon { creature, icon } => layer.show_floaty_icon(creature, &icon),
             FloatyRequest::Status { text, colour } => layer.batch.status.push((text, colour)),
             FloatyRequest::Damage { damager, target } => {
                 let (Some(d), Some(t)) = (f.w.get(damager), f.w.get(target)) else {
@@ -1176,7 +1176,7 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
                         && to_camera <= PLACEABLE_RANGE
                 }
             };
-            layer.set_stats(id, stats);
+            layer.set_stats_floaty(id, stats);
         }
         // The action bar, past the stats part whatever its answer (0x006A5374).
         if o.kind == ObjectType::Creature && explore && wants_action_bar(&o.progress) {
@@ -1201,7 +1201,7 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
         };
         if layer.plot.get(&id).map(String::as_str) != Some(icon) {
             if !(icon.is_empty() && !layer.plot.contains_key(&id)) {
-                layer.show_icon(id, icon);
+                layer.show_floaty_icon(id, icon);
             }
             layer.plot.insert(id, icon.to_owned());
         }
@@ -1209,10 +1209,10 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
     let joined: Vec<u32> = f.members.clone();
     let left: Vec<u32> = layer.arrows.keys().copied().filter(|m| !joined.contains(m)).collect();
     for m in left {
-        layer.set_arrow(m, false);
+        layer.set_offscreen_indicator_floaty(m, false);
     }
     for m in joined {
-        layer.set_arrow(m, true);
+        layer.set_offscreen_indicator_floaty(m, true);
     }
 }
 
@@ -1227,7 +1227,7 @@ fn bark_lines(
     let gone: Vec<Entity> = layer.barks.keys().copied().filter(|e| !barks.contains(*e)).collect();
     for e in gone {
         if let Some((_, Some(id))) = layer.barks.remove(&e) {
-            layer.remove(id);
+            layer.remove_floaty(id);
         }
     }
     for (entity, bark, text) in barks {
@@ -1236,13 +1236,13 @@ fn bark_lines(
             continue;
         }
         if let Some((_, Some(old))) = layer.barks.remove(&entity) {
-            layer.remove(old);
+            layer.remove_floaty(old);
         }
         let shown = !bark.voiced() || options.subtitles > 1;
         let id = shown
             .then(|| {
                 let speaker = bark.speaker();
-                layer.add_message(speaker, &text.0, STYLE_AMBIENT, WHITE, 0.0, f.raised(speaker))
+                layer.add_message_floaty(speaker, &text.0, STYLE_AMBIENT, WHITE, 0.0, f.raised(speaker))
             })
             .flatten();
         layer.barks.insert(entity, (line, id));
@@ -1326,8 +1326,8 @@ mod tests {
     fn messages_stack_oldest_highest_and_the_layer_sends_only_changes() {
         let mut layer = FloatyLayer::default();
         let scene = Still { shows: true };
-        let a = layer.add_message(7, "12", STYLE_HIT, 0xFF, 0.0, None).unwrap();
-        let b = layer.add_message(7, "Hello", 0, WHITE, 1.0, None).unwrap();
+        let a = layer.add_message_floaty(7, "12", STYLE_HIT, 0xFF, 0.0, None).unwrap();
+        let b = layer.add_message_floaty(7, "Hello", 0, WHITE, 1.0, None).unwrap();
         let first = layer.pass(0.1, &scene);
         assert_eq!(first.create_ids, [a, b]);
         assert_eq!(first.create_symbols, [1, 1]);
@@ -1356,12 +1356,26 @@ mod tests {
     fn an_object_has_six_messages_and_one_description() {
         let mut layer = FloatyLayer::default();
         for i in 0..6 {
-            assert!(layer.add_message(1, &i.to_string(), 0, WHITE, 0.5, None).is_some());
+            assert!(
+                layer
+                    .add_message_floaty(1, &i.to_string(), 0, WHITE, 0.5, None)
+                    .is_some()
+            );
         }
-        assert!(layer.add_message(1, "7", 0, WHITE, 0.5, None).is_none());
-        assert!(layer.add_message(2, "a", STYLE_DESCRIPTION, WHITE, 0.5, None).is_some());
-        assert!(layer.add_message(2, "b", STYLE_DESCRIPTION, WHITE, 0.5, None).is_none());
-        let bark = layer.add_message(3, "Hm.", STYLE_AMBIENT, WHITE, 0.0, None).unwrap();
+        assert!(layer.add_message_floaty(1, "7", 0, WHITE, 0.5, None).is_none());
+        assert!(
+            layer
+                .add_message_floaty(2, "a", STYLE_DESCRIPTION, WHITE, 0.5, None)
+                .is_some()
+        );
+        assert!(
+            layer
+                .add_message_floaty(2, "b", STYLE_DESCRIPTION, WHITE, 0.5, None)
+                .is_none()
+        );
+        let bark = layer
+            .add_message_floaty(3, "Hm.", STYLE_AMBIENT, WHITE, 0.0, None)
+            .unwrap();
         let batch = layer.pass(0.1, &Still { shows: true });
         assert_eq!(batch.message_durations.last(), Some(&AMBIENT_DURATION));
         layer.pass(100.0, &Still { shows: true });
@@ -1394,7 +1408,7 @@ mod tests {
     #[test]
     fn stats_are_sent_on_change_and_hidden_off_screen() {
         let mut layer = FloatyLayer::default();
-        layer.set_stats(4, true);
+        layer.set_stats_floaty(4, true);
         let made = layer.pass(0.1, &Still { shows: true });
         assert_eq!(made.create_symbols, [0]);
         let first = layer.pass(0.1, &Still { shows: true });
@@ -1404,7 +1418,7 @@ mod tests {
         let off = layer.pass(0.1, &Still { shows: false });
         assert!(off.stats_ids.is_empty());
         assert_eq!(off.hide_ids, [layer.stats[&4]]);
-        layer.set_stats(4, false);
+        layer.set_stats_floaty(4, false);
         assert!(layer.floaties.is_empty());
     }
 
@@ -1443,12 +1457,12 @@ mod tests {
     #[test]
     fn an_icon_is_replaced_and_removed() {
         let mut layer = FloatyLayer::default();
-        layer.show_icon(5, "PlotGiver");
+        layer.show_floaty_icon(5, "PlotGiver");
         let first = layer.find(5, Kind::Icon).unwrap();
-        layer.show_icon(5, "PlotGiver");
+        layer.show_floaty_icon(5, "PlotGiver");
         let second = layer.find(5, Kind::Icon).unwrap();
         assert_ne!(first, second);
-        layer.show_icon(5, "");
+        layer.show_floaty_icon(5, "");
         assert_eq!(layer.find(5, Kind::Icon), None);
         let batch = layer.pass(0.1, &Still { shows: true });
         assert_eq!(batch.icon_names, ["PlotGiver", "PlotGiver"]);
@@ -1478,7 +1492,7 @@ mod tests {
     #[test]
     fn a_group_goes_only_when_its_first_list_has_something() {
         let mut layer = FloatyLayer::default();
-        layer.show_icon(5, "PlotGiver");
+        layer.show_floaty_icon(5, "PlotGiver");
         let batch = layer.pass(0.1, &Still { shows: true });
         let paths: Vec<&str> = batch.arrays().into_iter().map(|(p, _)| p).collect();
         assert_eq!(

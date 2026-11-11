@@ -216,8 +216,8 @@ fn doors_of(
         .collect()
 }
 
-/// SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing hidden, +0x608 set.
-fn suspend(vis: &mut RoomVisibility) {
+/// Part of `CCArea::SuspendForCutscene`: SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing hidden, +0x608 set.
+fn suspend_rooms_for_cutscene(vis: &mut RoomVisibility) {
     let rooms: Vec<i32> = vis.sees.keys().copied().collect();
     for room in rooms {
         vis.state.insert(room, IN_VIEW);
@@ -278,7 +278,7 @@ pub(crate) fn update_rooms(
     }
     // A cut suspends the area (the module's head says how): nothing here runs until it is let go.
     if cutscenes.is_some_and(|c| c.playing.is_some()) {
-        suspend(&mut vis);
+        suspend_rooms_for_cutscene(&mut vis);
         return;
     }
     // The party's rooms in its order, each once; a dead member contributes nothing.
@@ -570,7 +570,7 @@ mod tests {
         vis.dark.insert(1, super::SineFade::settled(0.7));
         vis.dark.insert(2, super::SineFade::settled(1.0));
         vis.hidden.insert(9);
-        super::suspend(&mut vis);
+        super::suspend_rooms_for_cutscene(&mut vis);
         for room in [1, 2] {
             assert_eq!(vis.state_of(room), Some(super::IN_VIEW));
             assert_eq!(vis.dark_of(room), 0.0);

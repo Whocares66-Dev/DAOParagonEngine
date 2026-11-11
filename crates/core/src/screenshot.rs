@@ -98,7 +98,7 @@ pub struct Queue(Vec<Request>);
 
 impl Queue {
     /// `Renderer::QueueScreenshot` (0x0045A4F0): the request is pushed on the end.
-    pub fn queue(&mut self, request: Request) {
+    pub fn queue_screenshot(&mut self, request: Request) {
         self.0.push(request);
     }
 
@@ -114,7 +114,7 @@ impl Queue {
     /// surface where it has one (its slot 0x28 is nonzero, 0x0045A56E) and from the frame where it has none; then the queue is
     /// cleared (0x0045A7C1). The element guards of the loop (the queue's pointer and its length against the index, at
     /// 0x0045A541 and 0x0045A551 and each access after) always pass inside it.
-    pub fn save_queued<S: Clone>(&mut self, surface: Option<&S>) -> Vec<Save<S>> {
+    pub fn save_queued_screenshots<S: Clone>(&mut self, surface: Option<&S>) -> Vec<Save<S>> {
         std::mem::take(&mut self.0)
             .into_iter()
             .map(|request| match surface {

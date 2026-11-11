@@ -155,7 +155,7 @@ impl InputModes {
     }
 
     /// `BlockGameMessagesByDefault` (0x0051C390): the group stops every text it does not allow.
-    pub fn bar_other_texts(&mut self, group: GroupId) {
+    pub fn block_game_messages_by_default(&mut self, group: GroupId) {
         self.rules_mut(group).bar_other_texts = true;
     }
 
@@ -290,7 +290,7 @@ mod tests {
         let a = modes.create("InventoryContext");
         assert_eq!(modes.create("InventoryContext"), a);
         modes.allow_text(a, "SelectResponseMessage 3");
-        modes.bar_other_texts(a);
+        modes.block_game_messages_by_default(a);
         modes.push_context(a);
         assert!(modes.allows_text("SelectResponseMessage 3"));
         assert!(!modes.allows_text("SaveGameMessage -1 2"));

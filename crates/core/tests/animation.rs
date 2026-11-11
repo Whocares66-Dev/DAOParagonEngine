@@ -251,8 +251,8 @@ fn ccreature_clear_byte_0x250_resumes_the_look_at_at_every_play() {
 #[test]
 fn animation_requests_start_once_and_end_by_their_timers() {
     let mut r = Requests::default();
-    r.queue(20, false, 1.0);
-    r.queue(21, true, 0.5);
+    r.queue_play_request(20, false, 1.0);
+    r.queue_play_request(21, true, 0.5);
     let steps = r.update(true, 0.1);
     assert_eq!(
         steps,
@@ -266,7 +266,7 @@ fn animation_requests_start_once_and_end_by_their_timers() {
     assert_eq!(r.update(true, 0.1), [RequestStep::Stop { row: 21 }]);
     assert!(r.once.is_empty() && r.held.is_empty());
     // A held request of 150 ms: started, then counted down by the whole milliseconds of each turn, taken off below 0.
-    r.queue(23, true, 1.0);
+    r.queue_play_request(23, true, 1.0);
     r.held[0].mode = 150;
     assert_eq!(r.update(true, 0.1), [RequestStep::Start { row: 23, speed: 1.0 }]);
     assert!(r.update(true, 0.1).is_empty());
@@ -306,12 +306,12 @@ fn ccreature_eyes_local_reads_the_bind_places() {
 /// non-zero state (0x00696080, 0x00696084) and a one-shot effect row goes on along TransitionTo to its loop.
 #[test]
 fn skip_to_state_loop_0x00696060_takes_a_missing_state_as_minus_one() {
-    use paragon_core::animation::rows::state_of;
+    use paragon_core::animation::rows::get_anim_state;
     use paragon_core::animation::{StateRows, skip_to_state_loop};
     let data = Rows(vec![(10, 0, 0, 12), (12, 0, 0, 12), (20, 0, 0, 12)]);
-    assert_eq!(state_of(&data, 10), -1);
+    assert_eq!(get_anim_state(&data, 10), -1);
     let rows = StateRows {
-        state: &|r| state_of(&data, r),
+        state: &|r| get_anim_state(&data, r),
         loops: &|r| r == 12,
         transition_to: &|r| data.m2da_int(0, "TransitionTo", r, "").unwrap_or(0),
     };

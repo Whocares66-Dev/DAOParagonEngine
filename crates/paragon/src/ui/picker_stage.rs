@@ -748,7 +748,7 @@ fn crust(
     mut figures: Query<(Entity, &mut PickerPose)>,
     mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
 ) {
-    use crate::render::vfx::playing::{end, spawn_visual, start_held};
+    use crate::render::vfx::playing::{end, spawn_visual, start_held_effect};
     let Ok(level_root) = roots.single() else { return };
     for (figure, mut pose) in &mut figures {
         let picked = matches!(pose.state, 1 | 7);
@@ -802,7 +802,7 @@ fn crust(
         }
         if let Some(mut effect) = placed {
             if step.start {
-                start_held(&mut effect);
+                start_held_effect(&mut effect);
             }
             let name = Name::new(format!("vfx {} on picker clone {}", pose.row.vfx, pose.id));
             pose.effect = Some(spawn_visual(&mut commands, name, effect));
@@ -813,7 +813,7 @@ fn crust(
             } else if step.start
                 && let Ok(mut effect) = effects.get_mut(e)
             {
-                start_held(&mut effect);
+                start_held_effect(&mut effect);
             }
         }
     }

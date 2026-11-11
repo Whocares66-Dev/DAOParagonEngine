@@ -76,7 +76,7 @@ impl Instance {
         }
     }
 
-    /// `SeekAnimation` (0x00850BB0), the instance's half, for the animation `anim` (its start and end, or none where the group or
+    /// Part of `FacialAnimation::FacialAnimationPlayer::SeekAnimation`: `SeekAnimation` (0x00850BB0), the instance's half, for the animation `anim` (its start and end, or none where the group or
     /// the animation is not found) and the seek's `to`: the answer is the new instance and the time its curves are put at. The
     /// seek stops the player and plays the animation again (`PlayAnimAt` 0x00A0C370 runs `PlayAnim` 0x00A0C0A0 first), which
     /// leaves the instance in state 1 with its clock unset ([`Instance::play`]): its next tick takes the frame's time as the
@@ -84,7 +84,7 @@ impl Instance {
     /// animation's start (0x00850F76 to 0x00850F85; `to` unchanged where it is not found) and `ApplyPose(0, 0, 0, 0)` puts that
     /// pose on the bones, which the same frame's `Update` (0x00850FB0, after the cut's update) puts over. With no animation
     /// `PlayAnimAt` leaves the instance in state 2 (0x00A0C56E to 0x00A0C5AC).
-    pub fn seek(anim: Option<(f32, f32)>, to: f32) -> (Self, f32) {
+    pub fn seek_animation_instance(anim: Option<(f32, f32)>, to: f32) -> (Self, f32) {
         match anim {
             Some((start, end)) => (Self::play(start, end), to + start),
             None => (
@@ -314,7 +314,7 @@ mod tests {
     /// pose is put at `to` plus that start.
     #[test]
     fn a_seek_plays_the_animation_again_from_its_start() {
-        let (mut face, at) = Instance::seek(Some((-0.25, 4.0)), 1.5);
+        let (mut face, at) = Instance::seek_animation_instance(Some((-0.25, 4.0)), 1.5);
         assert!((at - 1.25).abs() < 1e-6);
         assert_eq!(face.tick(3.0, -1.0), Tick::Running);
         assert!((face.local_time() + 0.25).abs() < 1e-6, "the lead again, not `to`");
@@ -323,7 +323,7 @@ mod tests {
             Tick::NotStarted,
             "the voice is told again at local time 0"
         );
-        let (stopped, at) = Instance::seek(None, 1.5);
+        let (stopped, at) = Instance::seek_animation_instance(None, 1.5);
         assert!(!stopped.is_playing() && at == 1.5);
     }
 

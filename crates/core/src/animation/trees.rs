@@ -133,7 +133,7 @@ impl TreeSet {
 
     /// `AnimBase::SwapTreesIfOutOfOrder` (0x00A5E090): where both trees are in the set and `second` is before `first`, the two
     /// change places (each takes the other's slot). Anything else does nothing.
-    pub fn swap_if_out_of_order(&mut self, first: &str, second: &str) {
+    pub fn swap_trees_if_out_of_order(&mut self, first: &str, second: &str) {
         if let (Some(a), Some(b)) = (self.index_of(first), self.index_of(second))
             && b < a
         {
@@ -144,7 +144,7 @@ impl TreeSet {
 
     /// `AnimBase::MoveTreeBefore` (0x00A60980): where both trees are in the set and `tree` is behind `before`, `tree` is taken
     /// out and put in `before`'s place, which goes one behind. Anything else does nothing.
-    pub fn move_before(&mut self, tree: &str, before: &str) {
+    pub fn move_tree_before(&mut self, tree: &str, before: &str) {
         if let (Some(from), Some(to)) = (self.index_of(tree), self.index_of(before))
             && to < from
         {
@@ -281,7 +281,7 @@ impl TreeSet {
             return;
         }
         if on {
-            self.swap_if_out_of_order(&a.combat_model, &a.model);
+            self.swap_trees_if_out_of_order(&a.combat_model, &a.model);
             if !a.ambient.is_empty() {
                 self.move_tree(&a.ambient, LAST);
             }
@@ -289,7 +289,7 @@ impl TreeSet {
                 self.move_tree(tree, 0);
             }
         } else {
-            self.swap_if_out_of_order(&a.model, &a.combat_model);
+            self.swap_trees_if_out_of_order(&a.model, &a.combat_model);
             self.move_tree(&a.model, 0);
             if !a.ambient.is_empty() {
                 self.move_tree(&a.ambient, 0);
@@ -304,11 +304,11 @@ impl TreeSet {
     /// 0x006A5969 and 0x006A5959). The moves are made whichever hand the event is of.
     pub fn update_weapon_trees(&mut self, equip: bool, a: &AppearanceTrees, wield: &WieldTrees) {
         if equip {
-            self.move_before(&wield.tree, &a.combat_model);
-            self.move_before(&wield.overlay, &a.overlay);
+            self.move_tree_before(&wield.tree, &a.combat_model);
+            self.move_tree_before(&wield.overlay, &a.overlay);
         } else {
-            self.move_before(&a.combat_model, &wield.tree);
-            self.move_before(&a.overlay, &wield.overlay);
+            self.move_tree_before(&a.combat_model, &wield.tree);
+            self.move_tree_before(&a.overlay, &wield.overlay);
         }
     }
 }

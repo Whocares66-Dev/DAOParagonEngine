@@ -164,7 +164,7 @@ fn has_ability_source_0x0071c0a0_outside_the_party_is_the_creatures_own_list() {
     let c = creature(&mut w, area);
     assert!(!has_ability_source(&w, c, ITEM, "", None));
     assert_eq!(reason(can_use(&mut w, c, ITEM, "")), Err(Some(REASON_NO_ITEM)));
-    w.get_mut(c).unwrap().abilities.insert(ITEM);
+    w.get_mut(c).unwrap().abilities.add_ability(ITEM);
     assert!(has_ability_source(&w, c, ITEM, "any_tag", None));
     assert_eq!(reason(can_use(&mut w, c, ITEM, "any_tag")), Ok(None));
 }
@@ -177,7 +177,7 @@ fn has_ability_source_0x0071c0a0_an_instance_with_no_item_is_no_source() {
     let c = creature(&mut w, area);
     set_follower_state(&mut w, c, 1);
     assert!(paragon_core::in_pool(&w, c));
-    w.get_mut(c).unwrap().abilities.insert(ITEM);
+    w.get_mut(c).unwrap().abilities.add_ability(ITEM);
     let instance = ItemInstance {
         ability: ITEM,
         tag: "gen_im_potion".into(),
@@ -354,7 +354,7 @@ fn can_use_ability_0x0071ce90_its_tests_in_order() {
 fn use_ability_start_0x00743f50_finds_the_item_before_can_use_ability() {
     let (mut w, area) = world();
     let c = creature(&mut w, area);
-    w.get_mut(c).unwrap().abilities.insert(ITEM);
+    w.get_mut(c).unwrap().abilities.add_ability(ITEM);
     let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
     w.get_mut(c).unwrap().inventory.push(potion);
     let mut f = Functions::new(&mut w);
@@ -375,7 +375,7 @@ fn use_ability_start_0x00743f50_finds_the_item_before_can_use_ability() {
         Ok(potion)
     );
     let alone = creature(f.world, area);
-    f.world.get_mut(alone).unwrap().abilities.insert(ITEM);
+    f.world.get_mut(alone).unwrap().abilities.add_ability(ITEM);
     item(f.world, alone, 1, ITEM, "worn_only", Some(0));
     assert!(check_use_why(&mut f, alone, ITEM, "", OBJECT_INVALID).is_err());
     // No row: no use, whatever CanUseAbility would say.

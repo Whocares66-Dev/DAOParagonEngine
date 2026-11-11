@@ -140,7 +140,7 @@ pub struct Apply {
 /// overlay set, before `CheckModalAbilities` ([`Step::weapon_mode`] for the host's draw or sheathe over the legs).
 /// Hand-off to paragon-agent-2's `RequestPath` port: `MovementPath::LiftObstacle` and `PlaceObstacle` (the walk grid's own
 /// stamps are the host's). The vector 0 write of the position is never read by anything.
-pub fn step(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
+pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
     let live = f.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
     if crate::commands::queue::move_blocked_by_hold_position(f.world, f.data, object) {
         f.world.complete(object, crate::combat::ability::DISABLED);
@@ -268,7 +268,7 @@ mod tests {
         started(&mut world, a);
         let mut f = Functions::new(&mut world);
         // First run: the direction given though the controller is still idle (SetMoving is what makes it move), so no end.
-        let first = step(&mut f, a, Mover::Idle).unwrap();
+        let first = drive(&mut f, a, Mover::Idle).unwrap();
         let apply = first.apply.expect("the first run gives the direction");
         assert!(
             (apply.direction[0] + 1.0).abs() < 1e-5 && apply.direction[1].abs() < 1e-5,
@@ -276,17 +276,17 @@ mod tests {
         );
         assert!(apply.run && !first.ended);
         // Moving: given again each frame; stopping: left alone.
-        assert!(step(&mut f, a, Mover::Moving).unwrap().apply.is_some());
-        assert!(step(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
+        assert!(drive(&mut f, a, Mover::Moving).unwrap().apply.is_some());
+        assert!(drive(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
         // A refresh is taken even while stopping, once.
         let w: &mut World = f.world;
         steer_drive(w, a, 90.0, steer(0.0, false));
         let mut f = Functions::new(&mut world);
-        let refreshed = step(&mut f, a, Mover::Stopping).unwrap();
+        let refreshed = drive(&mut f, a, Mover::Stopping).unwrap();
         assert!((refreshed.apply.unwrap().direction[1] - 1.0).abs() < 1e-5);
-        assert!(step(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
+        assert!(drive(&mut f, a, Mover::Stopping).unwrap().apply.is_none());
         // Idle ends it with success.
-        let last = step(&mut f, a, Mover::Idle).unwrap();
+        let last = drive(&mut f, a, Mover::Idle).unwrap();
         assert!(last.ended);
         assert!(world.finished(a));
     }
@@ -303,9 +303,9 @@ mod tests {
         steer_drive(&mut w, c, 0.0, steer(0.0, true));
         started(&mut w, c);
         let mut f = Functions::new(&mut w);
-        let first = step(&mut f, c, Mover::Idle).expect("a drive");
+        let first = drive(&mut f, c, Mover::Idle).expect("a drive");
         assert_eq!(first.weapon_mode, Some(2), "out of combat, no template draw: sheathe");
-        let second = step(&mut f, c, Mover::Moving).expect("a drive");
+        let second = drive(&mut f, c, Mover::Moving).expect("a drive");
         assert_eq!(second.weapon_mode, None, "only the first run");
     }
 

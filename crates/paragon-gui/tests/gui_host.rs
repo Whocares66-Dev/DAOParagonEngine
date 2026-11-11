@@ -226,12 +226,12 @@ fn deliver_all_tokens_0x00511ca0_gate() {
 fn deliver_tokens_0x00519b00_rounds() {
     // 0x00519B6B: nothing pending, nothing delivered, the callback never runs.
     let mut pending = Pending::default();
-    assert_eq!(tokens::deliver(&mut pending, |_, _, _| panic!("no round")), 0);
+    assert_eq!(tokens::deliver_tokens(&mut pending, |_, _, _| panic!("no round")), 0);
     // A round that queues nothing is the only round.
-    pending.queue(1, "a".into());
-    pending.queue(2, "b".into());
+    pending.queue_token_value(1, "a".into());
+    pending.queue_token_value(2, "b".into());
     let mut seen: Vec<Vec<i64>> = Vec::new();
-    let n = tokens::deliver(&mut pending, |ids, values, _| {
+    let n = tokens::deliver_tokens(&mut pending, |ids, values, _| {
         assert_eq!(values.len(), ids.len());
         seen.push(ids.to_vec());
     });
@@ -239,22 +239,22 @@ fn deliver_tokens_0x00519b00_rounds() {
     assert!(pending.is_empty(), "the queue is emptied at the end");
     // 0x00519D85: callbacks that queue new ids get another round, with the new ids only; a value for an id already pending
     // replaces it and grows nothing.
-    pending.queue(1, "a".into());
+    pending.queue_token_value(1, "a".into());
     let mut seen: Vec<Vec<i64>> = Vec::new();
-    let n = tokens::deliver(&mut pending, |ids, _, pending| {
+    let n = tokens::deliver_tokens(&mut pending, |ids, _, pending| {
         seen.push(ids.to_vec());
         if seen.len() == 1 {
-            pending.queue(1, "again".into());
-            pending.queue(5, "e".into());
+            pending.queue_token_value(1, "again".into());
+            pending.queue_token_value(5, "e".into());
         }
     });
     assert_eq!((n, seen), (2, vec![vec![1], vec![5]]));
     // 0x00519D7B: a callback that queues a new id every time ends at 11 rounds.
-    pending.queue(100, "x".into());
+    pending.queue_token_value(100, "x".into());
     let mut rounds = 0;
-    tokens::deliver(&mut pending, |_, _, pending| {
+    tokens::deliver_tokens(&mut pending, |_, _, pending| {
         rounds += 1;
-        pending.queue(100 + rounds, "x".into());
+        pending.queue_token_value(100 + rounds, "x".into());
     });
     assert_eq!(rounds, 11);
 }

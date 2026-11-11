@@ -186,7 +186,7 @@ impl Functions<'_> {
             && let Some(ability) = o.item.as_ref().map(|i| i.ability)
         {
             let tag = o.tag.clone();
-            crate::party::item_abilities::on_item_removed(self.world, item, ability, &tag);
+            crate::party::item_abilities::remove_item_ability_from_members(self.world, item, ability, &tag);
         }
         // A launcher taken off destroys its set's made ammunition (`Equipment` slot 22, 0x00797E20).
         if let Some(set) = set
@@ -290,7 +290,7 @@ impl Functions<'_> {
                     i.droppable = entry.droppable;
                     i.stealable = entry.stealable;
                 }
-                if self.can_equip_in_slot(creature, item, entry.slot, true) != EQUIP_OK
+                if self.can_equip_item_in_slot(creature, item, entry.slot, true) != EQUIP_OK
                     || !self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, item, entry.slot, entry.set))
                 {
                     if self.merge_onto_stacks(creature, item) {
@@ -809,7 +809,7 @@ impl Functions<'_> {
             self.put_in(to, item);
         }
         self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
-        self.placeable_item_added(to);
+        self.placeable_on_item_added(to);
         // The party's OnItemAdded marks the item newly acquired unless the flags hold 0x40 (0x006313A0; ITEMS.md). A
         // merged item is gone, so the mark is on the placed ones only [I].
         if !consumed

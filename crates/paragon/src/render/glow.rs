@@ -206,7 +206,7 @@ fn set_tint_color(tint: Vec4, colour: Vec3) -> Vec4 {
         rgb: tint.truncate().to_array(),
         alpha: tint.w,
     };
-    Vec4::from_array(t.set_color(colour.to_array()))
+    Vec4::from_array(t.set_tint_color(colour.to_array()))
 }
 
 /// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.

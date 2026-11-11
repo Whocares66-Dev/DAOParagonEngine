@@ -4,7 +4,7 @@
 //! messages (`CharGenResetCreature` 0x00738410, `UpdateHeroAppearance` 0x00738550, `ImportHero` 0x007386B0) hold no rule of
 //! their own: what they do is what the core functions they call do, pinned here at the handler's call.
 
-use paragon_core::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_chargen};
+use paragon_core::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
 use paragon_core::views::{HeroEntry, SaveEntry, SaveView};
 use paragon_core::{ObjectType, World, party_members, restore_follower_state};
 
@@ -27,7 +27,7 @@ fn reset_play_time_0x0069d2b0_starts_a_new_game_at_zero() {
     let mut w = World::default();
     w.tick(90.0);
     assert!(w.play_time() >= 90.0, "the time played counts");
-    reset_for_chargen(&mut w, |_, _| {});
+    reset_for_char_gen(&mut w, |_, _| {});
     assert_eq!(w.play_time() as i32, 0);
 }
 
@@ -52,7 +52,7 @@ fn reset_for_chargen_0x0069e120_leaves_only_a_fresh_hero() {
     w.legend_visible = true;
 
     let mut laid_on = None;
-    let hero = reset_for_chargen(&mut w, |_, h| laid_on = Some(h));
+    let hero = reset_for_char_gen(&mut w, |_, h| laid_on = Some(h));
 
     assert_eq!(laid_on, Some(hero), "the new hero's template is laid over it");
     assert_eq!(w.hero(), hero);
@@ -75,7 +75,7 @@ fn reset_for_chargen_0x0069e141_without_a_hero_still_makes_one() {
     let mut w = World::default();
     let old = w.hero();
     w.destroy(old);
-    let hero = reset_for_chargen(&mut w, |_, _| {});
+    let hero = reset_for_char_gen(&mut w, |_, _| {});
     assert!(w.get(hero).is_some() && w.is_hero(hero));
 }
 
@@ -84,8 +84,8 @@ fn reset_for_chargen_0x0069e141_without_a_hero_still_makes_one() {
 #[test]
 fn char_gen_reset_creature_0x00738410_twice_leaves_one_hero() {
     let mut w = World::default();
-    let first = reset_for_chargen(&mut w, |_, _| {});
-    let second = reset_for_chargen(&mut w, |_, _| {});
+    let first = reset_for_char_gen(&mut w, |_, _| {});
+    let second = reset_for_char_gen(&mut w, |_, _| {});
     assert!(w.get(first).is_none(), "the first reset's hero is replaced");
     assert_eq!(w.hero(), second);
     assert_eq!(party_members(&w), [second]);
@@ -179,13 +179,13 @@ fn import_hero_from_save_0x006d1850_takes_the_chosen_hero_and_save() {
         heroes: vec![hero("Aeducan"), hero("Surana")],
         ..Default::default()
     };
-    assert!(!v.import_hero(0, 0, false, |_| {}, |_| unreachable!("no saves listed")));
+    assert!(!v.import_hero_from_save(0, 0, false, |_| {}, |_| unreachable!("no saves listed")));
     assert_eq!(v.hero, "Aeducan");
-    assert!(!v.import_hero(5, 0, false, |_| {}, |_| unreachable!("no saves listed")));
+    assert!(!v.import_hero_from_save(5, 0, false, |_| {}, |_| unreachable!("no saves listed")));
     assert_eq!(v.hero, "Aeducan", "an index past the hero list leaves the current hero");
 
     let mut listed = false;
-    let found = v.import_hero(
+    let found = v.import_hero_from_save(
         1,
         0,
         true,
@@ -203,11 +203,11 @@ fn import_hero_from_save_0x006d1850_takes_the_chosen_hero_and_save() {
     assert_eq!(v.hero, "Surana", "the chosen hero is current even so");
 
     assert!(
-        !v.import_hero(1, 3, false, |_| {}, |_| unreachable!("no save 3")),
+        !v.import_hero_from_save(1, 3, false, |_| {}, |_| unreachable!("no save 3")),
         "an index past the saves loads nothing"
     );
     let mut asked = None;
-    assert!(v.import_hero(
+    assert!(v.import_hero_from_save(
         1,
         0,
         false,

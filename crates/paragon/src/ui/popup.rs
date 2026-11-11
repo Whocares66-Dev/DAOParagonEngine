@@ -48,7 +48,7 @@ use bevy::prelude::*;
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
 
-pub(crate) use paragon_core::panels::popup::{gate, needs_gui_mode, reset, shows_pending, unset};
+pub(crate) use paragon_core::panels::popup::{gate, needs_gui_mode, reset_popup, shows_pending, unset};
 /// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
 /// by the popup movie, which takes the pointer and the keys until a button is pressed.
 pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<Install>, talks: Res<Talks>) {
@@ -93,7 +93,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         i64::from(p.owner)
     };
     let w = &mut t.written;
-    reset(w);
+    reset_popup(w);
     let mut set = |path: &str, value: String| {
         w.insert(format!("GUIPopupLayer.{path}"), value);
     };
@@ -142,7 +142,7 @@ pub(crate) fn message(
     let input = {
         let mut t = tree.0.lock().unwrap();
         // The handler (0x007098C0) sends DialogBoxClosedMessage.
-        t.dialog_box_closed();
+        t.handle_message_dialog_box_closed_message();
         t.written.get("GUIPopupLayer.InputText").cloned().unwrap_or_default()
     };
     let (Some(&kind), Some(&button)) = (n.first(), n.get(1)) else {

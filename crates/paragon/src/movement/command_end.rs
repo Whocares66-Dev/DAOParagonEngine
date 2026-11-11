@@ -27,7 +27,7 @@ pub(crate) fn apply_ends_of(
     }
     world.command_ends.retain(|e| e.object != object);
     if paragon_core::end_shared::end_movement(walker.driven).stop {
-        walker.stop(true);
+        walker.stop_movement(true);
         walker.move_target = None;
     }
     if let Some(motion) = motion {
@@ -48,7 +48,7 @@ pub(crate) fn apply_command_ends(
     for (entity, object, mut walker, motion) in &mut creatures {
         if ends.iter().any(|e| e.object == object.0) {
             if paragon_core::end_shared::end_movement(walker.driven).stop {
-                walker.stop(true);
+                walker.stop_movement(true);
                 walker.move_target = None;
             }
             if let Some(mut motion) = motion {

@@ -86,7 +86,7 @@ impl Randoms {
 
     /// `RandomBelow(n)` (0x0053DF70): the shared stream's next 15 bits modulo `n` (a roll of 100 for the look-at's glance). `n` of
     /// 0 is a divide fault in the exe; here 0, with no draw.
-    pub fn shared_below(&mut self, n: u32) -> u32 {
+    pub fn random_below(&mut self, n: u32) -> u32 {
         if n == 0 {
             return 0;
         }
@@ -95,7 +95,7 @@ impl Randoms {
     }
 
     /// `RandomUnitFloat()` (0x0053DEF0): the shared stream's next 15 bits times 1/32767 (the double at 0x00AF7EB0), 0 to 1.
-    pub fn shared_unit(&mut self) -> f32 {
+    pub fn random_unit_float(&mut self) -> f32 {
         self.shared = self.shared.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
         (f64::from((self.shared >> 16) & 0x7FFF) * (1.0 / 32767.0)) as f32
     }
@@ -194,13 +194,13 @@ mod tests {
     #[test]
     fn the_shared_and_look_at_streams_are_their_own() {
         let mut r = Randoms::default();
-        assert_eq!(r.shared_below(100000), 38);
-        assert_eq!(r.shared_below(100000), 7719);
+        assert_eq!(r.random_below(100000), 38);
+        assert_eq!(r.random_below(100000), 7719);
         let mut fresh = Randoms::default();
         assert_eq!(fresh.look_at_unit(), 38.0 / 32767.0);
-        assert_eq!(fresh.shared_unit(), 38.0 / 32767.0);
-        assert_eq!(fresh.shared_unit(), 7719.0 / 32767.0);
-        assert_eq!(fresh.shared_below(0), 0);
+        assert_eq!(fresh.random_unit_float(), 38.0 / 32767.0);
+        assert_eq!(fresh.random_unit_float(), 7719.0 / 32767.0);
+        assert_eq!(fresh.random_below(0), 0);
     }
 
     /// `Random(n)` stays within 0 to n-1 and covers it, whatever the seed (a launch seeds from entropy).

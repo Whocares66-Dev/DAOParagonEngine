@@ -80,16 +80,16 @@ fn the_tree_list_moves_0x00a60980() {
         set.add(t);
     }
     let order = |set: &TreeSet| set.names().map(str::to_owned).collect::<Vec<_>>();
-    set.swap_if_out_of_order("d", "a");
+    set.swap_trees_if_out_of_order("d", "a");
     assert_eq!(order(&set), ["d", "b", "c", "a"]);
-    set.swap_if_out_of_order("d", "a");
+    set.swap_trees_if_out_of_order("d", "a");
     assert_eq!(order(&set), ["d", "b", "c", "a"], "already in order");
-    set.move_before("a", "b");
+    set.move_tree_before("a", "b");
     assert_eq!(order(&set), ["d", "a", "b", "c"]);
-    set.move_before("a", "c");
+    set.move_tree_before("a", "c");
     assert_eq!(order(&set), ["d", "a", "b", "c"], "a is already before c");
-    set.move_before("zz", "b");
-    set.move_before("b", "zz");
+    set.move_tree_before("zz", "b");
+    set.move_tree_before("b", "zz");
     assert_eq!(order(&set), ["d", "a", "b", "c"]);
 }
 
@@ -165,9 +165,9 @@ fn set_weapon_state_overlay_path_trees_0x007a502e() {
 fn set_combat_trees_sets_the_look_at_bytes_0x006a7fca() {
     let mut s = Switches::default();
     s.primary[2] = true;
-    s.set_stance(true);
+    s.set_parts_for_combat(true);
     assert_eq!(s.primary, [false, false, false]);
-    s.set_stance(false);
+    s.set_parts_for_combat(false);
     assert_eq!(s.primary, [true, true, false]);
 }
 

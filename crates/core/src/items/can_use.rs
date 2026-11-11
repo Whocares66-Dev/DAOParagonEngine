@@ -71,7 +71,7 @@ pub fn item_requirement(
 
 /// `CCCreature::MeetsItemRequirement` (0x006ACEB0): enforced only on a creature of its party's pool, which passes with a value
 /// below 1e-6 or at least the requirement.
-pub fn meets_requirement(total: f32, value: f32, in_pool: bool) -> bool {
+pub fn meets_item_requirement(total: f32, value: f32, in_pool: bool) -> bool {
     !in_pool || total < 1e-6 || value <= total
 }
 
@@ -155,7 +155,7 @@ impl Functions<'_> {
     /// `CCCreature::ForScript_CanUseItem` (0x006AE8B0), its steps in order: no creature or no item, or a damaged item, fails; an
     /// item with an ability under a locked quickbar; the base item's requirements unless the item ignores them; each
     /// restriction's script, which fails on a 0 (0x006AEB4C).
-    pub(crate) fn creature_can_use_item(&mut self, creature: u32, item: u32) -> bool {
+    pub(crate) fn can_use_item(&mut self, creature: u32, item: u32) -> bool {
         if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
             return false;
         }
@@ -183,7 +183,7 @@ impl Functions<'_> {
                 let total = |p: i32| if p == 1 { strength } else { magic };
                 let (property, value) = item_requirement(d, base, material, index, Some((&has, &total)));
                 let total = self.property(creature, property, TOTAL).unwrap_or(0.0);
-                if !meets_requirement(total, value, in_pool) {
+                if !meets_item_requirement(total, value, in_pool) {
                     return false;
                 }
             }
@@ -296,10 +296,10 @@ mod tests {
 
     #[test]
     fn a_requirement_binds_only_the_pool() {
-        assert!(meets_requirement(5.0, 12.0, false));
-        assert!(meets_requirement(0.0, 12.0, true));
-        assert!(!meets_requirement(11.9, 12.0, true));
-        assert!(meets_requirement(12.0, 12.0, true));
+        assert!(meets_item_requirement(5.0, 12.0, false));
+        assert!(meets_item_requirement(0.0, 12.0, true));
+        assert!(!meets_item_requirement(11.9, 12.0, true));
+        assert!(meets_item_requirement(12.0, 12.0, true));
     }
 
     #[test]

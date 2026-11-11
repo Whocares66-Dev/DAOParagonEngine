@@ -158,7 +158,7 @@ impl OcclusionState {
     /// is not tested and snaps at its next test (0x005B730A, 0x005B72F9, 0x005B7306); at its start it is. A ray of no
     /// length (0.05 or less, 0x005B7370) gives occlusion 0; else the roll against `s_testPercent` (0x005B7385) lets the
     /// ray be cast or not.
-    pub fn test(&mut self, at_start: bool, i: &TestInputs) -> Verdict {
+    pub fn test_occlusion(&mut self, at_start: bool, i: &TestInputs) -> Verdict {
         if at_start && f64::from(i.max) * START_REACH < f64::from(i.start_distance) {
             return Verdict::Return;
         }
@@ -180,7 +180,7 @@ impl OcclusionState {
     pub fn store(&mut self, direct: f32) {
         self.target = direct;
         if self.snap {
-            self.smooth(-1.0);
+            self.smooth_occlusion(-1.0);
             self.snap = false;
         }
     }
@@ -192,7 +192,7 @@ impl OcclusionState {
     /// is the target (0x005B6F2D). Then the reverb part (0x005B6F33: +0x30 = +0x28, `SetOcclusion`) runs; the reverb
     /// occlusion is 0 on every path that writes it (0x005B7370, `Query`'s flag), so it has nothing to apply here and the
     /// voice takes the direct value alone.
-    pub fn smooth(&mut self, dt: f32) {
+    pub fn smooth_occlusion(&mut self, dt: f32) {
         if self.applied == self.target {
             return;
         }
@@ -284,7 +284,7 @@ fn occlude(
     let dt = time.delta_secs();
     let mode = world.0.interface.game_mode;
     mixer.each_spatial(&volumes, |spec: &Spatial, state: &mut OcclusionState, gain: f32| {
-        state.smooth(dt);
+        state.smooth_occlusion(dt);
         let at_start = state.take_start();
         // DisableSoundOcclusion is no option of Paragon's: the manager's switch is on. The voice is spatial.
         if !passes_gates(true, spec.occludable, mode, true) {
@@ -300,7 +300,7 @@ fn occlude(
             // `rand() % 100` (0x005B7378, 0x005B737D), the draw spread over 0 to the modulus.
             roll: (crate::audio::soundbank::rand() * ROLL_MODULUS as f32) as i32,
         };
-        let direct = match state.test(at_start, &inputs) {
+        let direct = match state.test_occlusion(at_start, &inputs) {
             Verdict::Return => return,
             Verdict::Clear => 0.0,
             Verdict::Query => {
@@ -379,16 +379,16 @@ mod tests {
         assert_eq!(s.applied(), 0.8, "the first test snaps");
         s.store(0.0);
         assert_eq!(s.applied(), 0.8, "a test after it only sets the target");
-        s.smooth(0.25);
+        s.smooth_occlusion(0.25);
         assert!((s.applied() - 0.5).abs() < 1e-6);
-        s.smooth(1.0);
+        s.smooth_occlusion(1.0);
         assert_eq!(s.applied(), 0.0, "no overshoot");
-        s.smooth(1.0);
+        s.smooth_occlusion(1.0);
         assert_eq!(s.applied(), 0.0, "at the target nothing moves");
         s.store(1.0);
-        s.smooth(0.25);
+        s.smooth_occlusion(0.25);
         assert!((s.applied() - 0.3).abs() < 1e-6, "rising");
-        s.smooth(0.0);
+        s.smooth_occlusion(0.0);
         assert_eq!(s.applied(), 1.0, "no time snaps");
     }
 
@@ -400,14 +400,14 @@ mod tests {
             start_distance: 25.5,
             ..inputs()
         };
-        assert_eq!(s.test(true, &far), Verdict::Return);
+        assert_eq!(s.test_occlusion(true, &far), Verdict::Return);
         let edge = TestInputs {
             start_distance: 25.0,
             ..inputs()
         };
-        assert_eq!(s.test(true, &edge), Verdict::Query);
+        assert_eq!(s.test_occlusion(true, &edge), Verdict::Query);
         // Later frames have no reach test (0x005B7261: not at the start goes on).
-        assert_eq!(s.test(false, &far), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &far), Verdict::Query);
     }
 
     // 0x005B72F9, 0x005B7306 and 0x005B730A: an inaudible sound is not tested later unless fully occluded, and then it snaps;
@@ -421,11 +421,11 @@ mod tests {
             ..inputs()
         };
         assert_eq!(
-            s.test(true, &quiet),
+            s.test_occlusion(true, &quiet),
             Verdict::Query,
             "0x005B730A: at the start it goes on"
         );
-        assert_eq!(s.test(false, &quiet), Verdict::Return);
+        assert_eq!(s.test_occlusion(false, &quiet), Verdict::Return);
         // The snap flag is set, so the next test's answer lands at once.
         s.store(0.9);
         assert_eq!(s.applied(), 0.9);
@@ -434,9 +434,9 @@ mod tests {
             occlusion: 1.0,
             ..quiet
         };
-        assert_eq!(s.test(false, &shut), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &shut), Verdict::Query);
         // 0x005B72F9: an audible one is tested.
-        assert_eq!(s.test(false, &inputs()), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &inputs()), Verdict::Query);
         // The stored target is not what is compared: a target of 1.0 with the applied value below it is still skipped.
         let mut t = OcclusionState::default();
         t.store(0.2);
@@ -446,7 +446,7 @@ mod tests {
             occlusion: t.applied(),
             ..inputs()
         };
-        assert_eq!(t.test(false, &gliding), Verdict::Return);
+        assert_eq!(t.test_occlusion(false, &gliding), Verdict::Return);
     }
 
     // 0x005B7370 and 0x005B7385: a ray of 0.05 or less is occlusion 0 with no cast; else the roll against s_testPercent
@@ -458,17 +458,17 @@ mod tests {
             ray_length: 0.05,
             ..inputs()
         };
-        assert_eq!(s.test(false, &near), Verdict::Clear);
+        assert_eq!(s.test_occlusion(false, &near), Verdict::Clear);
         let past = TestInputs {
             ray_length: 0.051,
             ..inputs()
         };
-        assert_eq!(s.test(false, &past), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &past), Verdict::Query);
         let rolled_99 = TestInputs { roll: 99, ..inputs() };
-        assert_eq!(s.test(false, &rolled_99), Verdict::Query);
+        assert_eq!(s.test_occlusion(false, &rolled_99), Verdict::Query);
         let over = TestInputs { roll: 101, ..inputs() };
         assert_eq!(
-            s.test(false, &over),
+            s.test_occlusion(false, &over),
             Verdict::Return,
             "a roll above s_testPercent is not cast for"
         );

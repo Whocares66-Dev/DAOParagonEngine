@@ -314,7 +314,7 @@ impl Wind {
     }
 
     /// `GetWindMatrix` 0x00A56380: the matrix `index`, 16 floats (four rows of four), none past the count.
-    pub fn matrix(&self, index: usize) -> Option<&[f32; 16]> {
+    pub fn get_wind_matrix(&self, index: usize) -> Option<&[f32; 16]> {
         self.matrices.get(index)
     }
 
@@ -348,16 +348,16 @@ mod tests {
         let area = AreaWind::from_values(&[0.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
         let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
         wind.advance(1.0, &mut no_rand);
-        assert_eq!(wind.matrix(5).map(|m| m[15]), Some(1.0));
-        assert!(wind.matrix(6).is_none());
+        assert_eq!(wind.get_wind_matrix(5).map(|m| m[15]), Some(1.0));
+        assert!(wind.get_wind_matrix(6).is_none());
         let many = WindParameters {
             matrices: 40,
             ..WindParameters::text_defaults(&area)
         };
-        assert!(Wind::new(many, [0.0, 1.0, 0.0]).matrix(6).is_some());
+        assert!(Wind::new(many, [0.0, 1.0, 0.0]).get_wind_matrix(6).is_some());
         assert!(
             Wind::new(WindParameters::text_defaults(&area), [0.0; 3])
-                .matrix(0)
+                .get_wind_matrix(0)
                 .is_some()
         );
     }
@@ -425,7 +425,7 @@ mod tests {
         let dll = [
             0.9867, -0.0063, -0.1622, -0.0083, 0.996, -0.0887, 0.1621, 0.0889, 0.9828,
         ];
-        let mine = wind.matrix(0).unwrap();
+        let mine = wind.get_wind_matrix(0).unwrap();
         for (n, want) in dll.iter().enumerate() {
             let got = mine[n / 3 * 4 + n % 3];
             assert!(

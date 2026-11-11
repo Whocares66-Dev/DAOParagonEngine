@@ -145,7 +145,7 @@ pub struct LoadedShots {
 impl LoadedShots {
     /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60) once a projectile was made: queued, and the look-at's loaded set
     /// on.
-    pub fn load(&mut self, projectile: u32) {
+    pub fn on_anim_event_projectile_load(&mut self, projectile: u32) {
         self.queue.push(projectile);
         self.look_loaded = true;
     }
@@ -160,7 +160,7 @@ impl LoadedShots {
     /// `Commands::ReleaseLookAtAndProjectiles` (0x00745D70): the byte cleared, and the queue's first half popped (the loop
     /// re-reads the shrinking size against a rising count, addr-lib-agent's second read: [`release_count`]); the ids are the
     /// projectiles `CProjectileManager::RemoveProjectile` (0x00679B90) destroys: no impact, no ammunition, no script event.
-    pub fn release(&mut self) -> Vec<u32> {
+    pub fn release_look_at_and_projectiles(&mut self) -> Vec<u32> {
         self.look_loaded = false;
         let n = release_count(self.queue.len());
         self.queue.drain(..n).collect()
@@ -324,17 +324,17 @@ mod tests {
     #[test]
     fn a_shot_loaded_and_not_launched_is_destroyed_at_the_commands_end() {
         let mut s = LoadedShots::default();
-        s.load(7);
+        s.on_anim_event_projectile_load(7);
         assert!(s.look_loaded);
         assert_eq!(s.launched(), Some(7));
         assert!(!s.look_loaded && s.queue.is_empty());
-        s.load(8);
-        assert_eq!(s.release(), [8]);
+        s.on_anim_event_projectile_load(8);
+        assert_eq!(s.release_look_at_and_projectiles(), [8]);
         assert!(!s.look_loaded && s.queue.is_empty());
         // Two queued: the oldest is destroyed, the other stays (the exe's quirk).
-        s.load(1);
-        s.load(2);
-        assert_eq!(s.release(), [1]);
+        s.on_anim_event_projectile_load(1);
+        s.on_anim_event_projectile_load(2);
+        assert_eq!(s.release_look_at_and_projectiles(), [1]);
         assert_eq!(s.queue, [2]);
         assert_eq!(LoadedShots::default().launched(), None);
     }
@@ -344,7 +344,12 @@ mod tests {
     fn a_creatures_command_end_reaches_the_host_with_its_unlaunched_projectiles() {
         let mut world = crate::World::default();
         let hero = world.hero();
-        world.get_mut(hero).unwrap().creature.loaded.load(42);
+        world
+            .get_mut(hero)
+            .unwrap()
+            .creature
+            .loaded
+            .on_anim_event_projectile_load(42);
         world.end_shared_creature(hero, &crate::commands::CommandData::default());
         assert_eq!(
             world.command_ends,

@@ -86,7 +86,7 @@ pub(super) fn controls(
     }
     // `CameraControllerBase::ReadInput` (0x007EDC60, 0x007EE460) puts the rig's trail back to the rigid yaw while an orbit drag
     // is latched or the controller's slot 2 (`IsTacticalCamera` 0x0076EF50, the view flag) holds.
-    if orbit.latched || game.tactical() {
+    if orbit.latched || game.is_tactical_view() {
         game.trail.clear();
     }
     let dt = time.delta_secs().max(1e-4);
@@ -101,8 +101,8 @@ pub(super) fn controls(
     let wheel: f32 = zooms
         .read()
         .map(|m| match m {
-            KeyMessage::CameraZoomIn => wheel_notch(1.0, inputs.down(NumberedInput::ControlCameraZoomIn)),
-            KeyMessage::CameraZoomOut => wheel_notch(-1.0, inputs.down(NumberedInput::ControlCameraZoomIn)),
+            KeyMessage::CameraZoomIn => wheel_notch(1.0, inputs.is_down(NumberedInput::ControlCameraZoomIn)),
+            KeyMessage::CameraZoomOut => wheel_notch(-1.0, inputs.is_down(NumberedInput::ControlCameraZoomIn)),
             _ => 0.0,
         })
         .sum();
@@ -125,10 +125,10 @@ pub(super) fn controls(
     // A and D while no drag is on and the mouse turns nothing (0x007EE26D-0x007EE3F9): the turn's rate itself, at once
     // 0.1 and growing 3 a second to 1, A's negative (the view turned left).
     // Tested A first, `if A .. else if D`: with both down A wins.
-    let turning = if inputs.down(NumberedInput::MoveCameraLeft) {
+    let turning = if inputs.is_down(NumberedInput::MoveCameraLeft) {
         -1.0
     } else {
-        f32::from(u8::from(inputs.down(NumberedInput::MoveCameraRight)))
+        f32::from(u8::from(inputs.is_down(NumberedInput::MoveCameraRight)))
     };
     if let Some(turn) = game.key_turn(turning, orbit.latched, dialogue.is_playing(), rate_x, dt) {
         rate_x = turn;
@@ -139,9 +139,9 @@ pub(super) fn controls(
     if mouse_options.invert_y {
         rate_y = -rate_y;
     }
-    if inputs.down(NumberedInput::ControlCameraIncreasePitch) {
+    if inputs.is_down(NumberedInput::ControlCameraIncreasePitch) {
         rate_y += TILT_KEY_RATE;
-    } else if inputs.down(NumberedInput::ControlCameraDecreasePitch) {
+    } else if inputs.is_down(NumberedInput::ControlCameraDecreasePitch) {
         rate_y -= TILT_KEY_RATE;
     }
     game.orbit_frame(rate_x, rate_y, dt);
@@ -310,7 +310,7 @@ pub(crate) fn place(
             // `Camera::target_switched`.
             CameraTarget::Switched { from } => game.target_switched(from.into(), live.into()),
             // `SnapToTarget` (0x0076FCE0).
-            CameraTarget::Snap => game.target_snapped(),
+            CameraTarget::Snap => game.snap_to_target(),
             // Reset behind the creature when it is new (an area entered), `Camera::target_entered`.
             CameraTarget::Entered => {
                 game.target_entered(at.rotation.to_euler(EulerRot::ZYX).0, tall);
@@ -333,7 +333,7 @@ pub(crate) fn place(
     game.room_level = cutoff.rooms();
     let t = game.toward_tactical();
     let s = game.scene();
-    let height = game.pivot_height();
+    let height = game.get_pivot_offset();
     let radius = s * CLOSE_RADIUS + (1.0 - s) * FAR_RADIUS;
     let pitch = game.pitch;
     // `UpdateFieldOfView` (0x0076F120): 60 in the close view, blended to 42.5 in the band by the view blend.

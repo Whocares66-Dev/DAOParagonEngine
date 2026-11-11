@@ -78,7 +78,7 @@ pub fn step_sorted_target(candidates: &[Candidate], rule: TargetRule, current: O
 /// `GameModeExplore::GetTargetingStartObjectId` (0x0070C7D0): the object a targeting mode starts from. The pending
 /// target (`+0xBC`) if it is still there, selectable (slot 0x19C) and alive; else the selected target; else, with none,
 /// the controlled creature; else none.
-pub fn targeting_start(
+pub fn get_targeting_start_object_id(
     pending_alive_selectable: Option<u32>,
     selected: Option<u32>,
     controlled: Option<u32>,

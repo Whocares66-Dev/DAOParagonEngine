@@ -685,14 +685,14 @@ fn rotate_gad_delta(ctx: &Ctx, a: usize, acted: &Acted, delta: Vec3) -> Vec3 {
     {
         delta = (ctx.stage.1.inverse() * own) * delta;
     }
-    extended_orientation(&acted.extended) * delta
+    get_extended_gad_orientation(&acted.extended) * delta
 }
 
 /// `GetExtendedGadOrientation` (0x007D3A90): the product of the extended entries that are direct (a negative word) and set
 /// ApplyFutureGads (+0x20, 0x007D3B65), each new one on the left: `entry x product` (`Quaternion::Multiply(out, entry, product)`,
 /// 0x007D3B80). An entry that does not set it still turns the actor itself (`ApplyExtendedGads`), but not the clips after it.
-fn extended_orientation(extended: &[Extended]) -> Quat {
-    from_core(rules::extended_orientation(
+fn get_extended_gad_orientation(extended: &[Extended]) -> Quat {
+    from_core(rules::get_extended_gad_orientation(
         &extended.iter().map(core_extended).collect::<Vec<_>>(),
     ))
 }
@@ -918,8 +918,8 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
             if rules::link_attached(x.start, x.stop, t - x.start) {
                 let offset = x.link_use_offset.then(|| {
                     let world = acted.position.unwrap_or(Vec3::ZERO);
-                    let local = rules::to_stage_local_position(world.to_array(), s.to_array(), core_quat(q));
-                    let turn = rules::to_stage_local_orientation(
+                    let local = rules::get_stage_local_position(world.to_array(), s.to_array(), core_quat(q));
+                    let turn = rules::get_stage_local_orientation(
                         core_quat(acted.orientation.unwrap_or(Quat::IDENTITY)),
                         core_quat(q),
                     );
@@ -1778,7 +1778,7 @@ fn bind(
             // first time only (BindParticipant 0x007F1E90); BindLookAt (0x007F2460) direct for a script's. A participant is
             // frozen while it is listed (participants.rs), so only a script's cut's actor is given its update back at its
             // release.
-            let first = participants.as_deref_mut().is_none_or(|p| p.bind(object));
+            let first = participants.as_deref_mut().is_none_or(|p| p.bind_participant(object));
             // A participant's first bind ends its barks before the bind (`Clear(id, 0, 0)` at 0x007F1EBA), the ambient
             // manager's (`World::bark_clears`, taken by dialogue.rs in the same frame).
             if first && participants.is_some() {
@@ -3001,7 +3001,7 @@ fn advance(
                 if let Some(mut face) = e.get_mut::<crate::creature::face::FacePlay>()
                     && face.is_cut()
                 {
-                    face.seek(&install, &name, i32::from(head_move), to);
+                    face.seek_animation(&install, &name, i32::from(head_move), to);
                 }
             });
         }
@@ -3929,17 +3929,17 @@ mod tests {
         let v = Vec3::X;
         let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-5;
         // Yaw then roll: roll x yaw, so yaw turns x to y, then roll turns y to z.
-        assert!(close(extended_orientation(&[yaw, roll]) * v, Vec3::Z));
+        assert!(close(get_extended_gad_orientation(&[yaw, roll]) * v, Vec3::Z));
         // Roll then yaw: yaw x roll: roll leaves x, then yaw turns it to y.
-        assert!(close(extended_orientation(&[roll, yaw]) * v, Vec3::Y));
+        assert!(close(get_extended_gad_orientation(&[roll, yaw]) * v, Vec3::Y));
         // An entry without ApplyFutureGads, or a blend one, is left out of the product.
         let yaw_without = Extended { future: false, ..yaw };
-        assert!(close(extended_orientation(&[yaw_without, roll]) * v, Vec3::X));
+        assert!(close(get_extended_gad_orientation(&[yaw_without, roll]) * v, Vec3::X));
         let blended = Extended {
             weight: Some(0.5),
             ..yaw
         };
-        assert!(close(extended_orientation(&[blended]) * v, Vec3::X));
+        assert!(close(get_extended_gad_orientation(&[blended]) * v, Vec3::X));
     }
 
     /// A turn clip that does not set ApplyFutureGads turns the actor but not the next clip's travel (OWNER's `mh.dg_tn_90_r`).

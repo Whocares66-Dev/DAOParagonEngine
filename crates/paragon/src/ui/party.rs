@@ -249,10 +249,10 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
             let picker = t.picker.as_ref().unwrap();
             let offered = paragon_core::screens::picker_offered(&world.0, &picker.order);
             paragon_core::screens::picker_submit(&mut world.0, &offered, &picker.chosen);
-            begin_exit(&mut t);
+            handle_message_exit_party_picker_message(&mut t);
         }
         // Escape raises no event at all (DAOLib PARTY.md:403).
-        "ExitPartyPickerMessage" => begin_exit(&mut t),
+        "ExitPartyPickerMessage" => handle_message_exit_party_picker_message(&mut t),
         _ => return false,
     }
     true
@@ -261,7 +261,7 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
 /// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene 0x22 shown (its byte cleared, OnShow 0x007281C0), the
 /// closing flag set and its wait begun (+0xD4 = 0); the mode finishes in [`close_step`]. No test of the state: a second exit
 /// shows the scene again and begins the wait again.
-fn begin_exit(t: &mut crate::ui::tree::Tree) {
+fn handle_message_exit_party_picker_message(t: &mut crate::ui::tree::Tree) {
     if !t.up(Screen::FadeToBlackLoading) {
         t.pushed.push(Screen::FadeToBlackLoading);
     }

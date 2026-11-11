@@ -671,7 +671,7 @@ impl Functions<'_> {
                 }
             }
             if command == 642 {
-                set_statue(self.world, o, v != 0);
+                set_is_statue(self.world, o, v != 0);
             }
             // SetCombatState (0x006AE0A0) runs UpdateAILevel.
             if command == 525 {
@@ -771,7 +771,7 @@ impl Functions<'_> {
                 if !allowed || !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
                     return Ok(());
                 }
-                let added = self.world.get_mut(o).is_some_and(|c| c.abilities.insert(ability));
+                let added = self.world.get_mut(o).is_some_and(|c| c.abilities.add_ability(ability));
                 // The third argument set and the creature in the party's pool (`CCParty::IsInPartyPool`):
                 // `Notifications::AddUberAbilityAlert(creature, type, ability)` (0x006291C0), the banner of an ability given.
                 if uber && crate::party::in_pool(self.world, o) {
@@ -985,7 +985,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 /// Its animation is then paused and its speed set to 0, and back to 1 when it is made a creature again; that is the host's
 /// (the creature's `statue` state is what it reads). The update's statue block, which a statue skips, is
 /// [`crate::creature_update::updates_free`]. Nothing for a thing that is not a creature.
-pub fn set_statue(world: &mut crate::world::World, o: u32, statue: bool) {
+pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
     if statue && world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
         world.clear_all_commands_hard(o);
     }
@@ -1098,9 +1098,9 @@ pub fn within_camera_range(world: &crate::world::World, creature: u32, object_in
     object_in_range && world.get(creature).is_some_and(|o| o.creature.seen_by_party)
 }
 
-/// `CCCreature::ShouldShowInteractiveEffect` (0x006BA840): a dead creature (slot 0x1D0 answers 1) that is interactive (+0x42C) and has
+/// Part of `CCCreature::ShouldShowInteractiveEffect`: `CCCreature::ShouldShowInteractiveEffect` (0x006BA840): a dead creature (slot 0x1D0 answers 1) that is interactive (+0x42C) and has
 /// something to loot (`HasLootableItems` 0x006A90D0, [`crate::combat::body_bag`]) shows the interactive sparkle.
-pub fn shows_creature_interactive_effect(world: &crate::world::World, creature: u32) -> bool {
+pub fn creature_should_show_interactive_effect(world: &crate::world::World, creature: u32) -> bool {
     let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
         return false;
     };
@@ -1445,13 +1445,16 @@ mod tests {
         assert!(super::within_camera_range(&w, other, true));
         assert!(!super::within_camera_range(&w, other, false));
         // Only a dead creature with something to loot sparkles, while it is interactive.
-        assert!(!super::shows_creature_interactive_effect(&w, other));
+        assert!(!super::creature_should_show_interactive_effect(&w, other));
         w.set_dead_for_test(other, true);
-        assert!(!super::shows_creature_interactive_effect(&w, other), "nothing to loot");
+        assert!(
+            !super::creature_should_show_interactive_effect(&w, other),
+            "nothing to loot"
+        );
         w.set_money(other, 5);
-        assert!(super::shows_creature_interactive_effect(&w, other));
+        assert!(super::creature_should_show_interactive_effect(&w, other));
         w.get_mut(other).unwrap().state.insert("interactive", 0);
-        assert!(!super::shows_creature_interactive_effect(&w, other));
+        assert!(!super::creature_should_show_interactive_effect(&w, other));
     }
 }
 

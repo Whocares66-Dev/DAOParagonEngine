@@ -109,7 +109,7 @@ impl Rig {
     /// The hero's instance of the potion ability (`item` its source item, OBJECT_INVALID for none), the ability in its type-4
     /// vector as `AddAbility` (0x0071EAC0) left it, and a queued use of it.
     fn hold_instance(&mut self, tag: &str, item: u32) {
-        self.w.get_mut(self.hero).unwrap().abilities.insert(POTION);
+        self.w.get_mut(self.hero).unwrap().abilities.add_ability(POTION);
         self.w.party_state.item_abilities.insert(
             self.hero,
             vec![ItemInstance {

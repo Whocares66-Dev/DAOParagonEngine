@@ -651,7 +651,7 @@ mod tests {
         world.get_mut(hero).unwrap().area = area;
         crate::party::set_selection(&mut world, hero);
         world.interface.game_mode = crate::interface::GameMode::Loading;
-        assert!(world.open_pool(area, "arl101cr_undead.utc", 4));
+        assert!(world.create_pool(area, "arl101cr_undead.utc", 4));
         for kind in [38, 39] {
             let mut e = EventData::new(kind);
             e.target = area;

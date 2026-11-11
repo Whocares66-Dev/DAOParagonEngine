@@ -58,7 +58,7 @@ fn turned(v: [f32; 2], degrees: f32) -> [f32; 2] {
 /// `GdaTables::ComputeSyncPlacement` (0x005CA860): the spot, the partner's position plus Distance times its direction turned
 /// by -AngleTarg, and the facing vector, that direction turned by 180 - AngleATK. `direction` is the partner's +0x130
 /// (its orientation vector, a unit vector in the ground plane here). The spot keeps the partner's height.
-pub fn compute_placement(row: &SyncPlacement, position: [f32; 3], direction: [f32; 2]) -> ([f32; 3], [f32; 2]) {
+pub fn compute_sync_placement(row: &SyncPlacement, position: [f32; 3], direction: [f32; 2]) -> ([f32; 3], [f32; 2]) {
     let to = turned(direction, -row.angle_targ);
     let spot = [
         position[0] + row.distance * to[0],
@@ -96,7 +96,7 @@ pub fn reposition(
     let Some((row, position, direction)) = row else {
         return Reposition::Approach;
     };
-    let (spot, facing) = compute_placement(&row, position, direction);
+    let (spot, facing) = compute_sync_placement(&row, position, direction);
     if (spot[0] - creature[0]).hypot(spot[1] - creature[1]) <= per_space {
         Reposition::Nothing
     } else {
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn the_spot_is_distance_along_the_direction_and_the_facing_opposite() {
         // The shipped rows have both angles 0 (Sitting: 1.37).
-        let (spot, facing) = compute_placement(&row(1.37, 0.0, 0.0), [10.0, 20.0, 1.0], [0.0, 1.0]);
+        let (spot, facing) = compute_sync_placement(&row(1.37, 0.0, 0.0), [10.0, 20.0, 1.0], [0.0, 1.0]);
         assert!(near([spot[0], spot[1]], [10.0, 21.37]));
         assert_eq!(spot[2], 1.0);
         assert!(near(facing, [0.0, -1.0]));
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn the_angles_turn_the_direction_by_minus_targ_and_180_minus_atk() {
         // AngleTarg 90 turns the direction -90 degrees (clockwise): +y becomes +x.
-        let (spot, facing) = compute_placement(&row(2.0, 90.0, 90.0), [0.0, 0.0, 0.0], [0.0, 1.0]);
+        let (spot, facing) = compute_sync_placement(&row(2.0, 90.0, 90.0), [0.0, 0.0, 0.0], [0.0, 1.0]);
         assert!(near([spot[0], spot[1]], [2.0, 0.0]));
         // 180 - 90 = 90 counter-clockwise: +y becomes -x.
         assert!(near(facing, [-1.0, 0.0]));

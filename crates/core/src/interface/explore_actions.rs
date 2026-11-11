@@ -84,7 +84,7 @@ enum Which {
 /// A creature: the controlled one 0. A member of the party 3 (talk, to swap control) while the controlled creature's combat
 /// word is 0, else -1. Another not stealthed (+0x7F0 clear; a stealthed one 0): a corpse 8 where it has a lootable bag, else 0; a hostile 4; one with a
 /// conversation 3 (not in combat); else 0. An item 7. A placeable 8 when it is active and either action it offers is not 0.
-pub fn primary_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
+pub fn get_primary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
     kind(world, host, object, Which::Primary)
 }
 
@@ -92,7 +92,7 @@ pub fn primary_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
 ///
 /// A creature: a member of the party -1; a corpse 8 where it has a body bag (lootable or not), else 0; then as the primary.
 /// A placeable: active and with an Action1 not 0 gives 8, or 4 (an attack) when that action is 4, Destroy.
-pub fn secondary_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
+pub fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
     kind(world, host, object, Which::Secondary)
 }
 
@@ -222,14 +222,14 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
 
 /// `PerformPrimaryActionOnTargetUnderCursor` (0x007132B0): the primary kind of the cursor's object, carried out.
 pub fn perform_primary_action(f: &mut Functions<'_>, host: &dyn ActionHost, target: u32) {
-    let kind = primary_kind(f.world, host, target);
+    let kind = get_primary_action_kind(f.world, host, target);
     perform_action_on_target(f, target, kind, false);
 }
 
 /// `PerformSecondaryActionOnTargetUnderCursor` (0x00713300) and `PerformSecondaryActionOnTarget` (0x00713390): the secondary
 /// kind of the object, carried out with the secondary action of a placeable.
 pub fn perform_secondary_action(f: &mut Functions<'_>, host: &dyn ActionHost, target: u32) {
-    let kind = secondary_kind(f.world, host, target);
+    let kind = get_secondary_action_kind(f.world, host, target);
     perform_action_on_target(f, target, kind, true);
 }
 
@@ -447,12 +447,12 @@ mod tests {
         recache(&mut w);
         let friend = creature(&mut w, "friend", hero_group);
         let host = Host { talkers: vec![friend] };
-        assert_eq!(primary_kind(&w, &host, foe), KIND_ATTACK);
-        assert_eq!(primary_kind(&w, &host, friend), KIND_TALK);
-        assert_eq!(primary_kind(&w, &host, hero), KIND_NONE);
+        assert_eq!(get_primary_action_kind(&w, &host, foe), KIND_ATTACK);
+        assert_eq!(get_primary_action_kind(&w, &host, friend), KIND_TALK);
+        assert_eq!(get_primary_action_kind(&w, &host, hero), KIND_NONE);
         // Nobody to talk to in a fight.
         w.interface.game_mode = super::super::GameMode::Combat;
-        assert_eq!(primary_kind(&w, &host, friend), KIND_NONE);
+        assert_eq!(get_primary_action_kind(&w, &host, friend), KIND_NONE);
     }
 
     /// A member of the party is never a target of the secondary action, and the primary one is a talk (a swap of control)
@@ -463,10 +463,10 @@ mod tests {
         let member = creature(&mut w, "member", 0);
         crate::party::set_follower_state(&mut w, member, 1);
         let h = host();
-        assert_eq!(primary_kind(&w, &h, member), KIND_TALK);
-        assert_eq!(secondary_kind(&w, &h, member), KIND_INVALID);
+        assert_eq!(get_primary_action_kind(&w, &h, member), KIND_TALK);
+        assert_eq!(get_secondary_action_kind(&w, &h, member), KIND_INVALID);
         w.get_mut(hero).unwrap().state.insert("combat_state", 1);
-        assert_eq!(primary_kind(&w, &h, member), KIND_INVALID);
+        assert_eq!(get_primary_action_kind(&w, &h, member), KIND_INVALID);
     }
 
     /// An attack order reaches every selected member, clears what each was doing, and marks the target at once.
@@ -539,8 +539,8 @@ mod tests {
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
-        assert_eq!(primary_kind(&w, &host(), foe), KIND_NONE);
-        assert_eq!(secondary_kind(&w, &host(), foe), KIND_ATTACK);
+        assert_eq!(get_primary_action_kind(&w, &host(), foe), KIND_NONE);
+        assert_eq!(get_secondary_action_kind(&w, &host(), foe), KIND_ATTACK);
     }
 
     /// The order's events run at once on the ordered creature's script, as `CCObject::RunEventScript` (0x00698960) runs them:

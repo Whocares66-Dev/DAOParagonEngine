@@ -186,11 +186,11 @@ const TURNING: &str = "turning";
 pub const TURN_RATE: &str = "turn_rate_bits";
 
 impl Functions<'_> {
-    /// `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below 1 a placeable with no items is made not interactive
+    /// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below 1 a placeable with no items is made not interactive
     /// (`SetObjectInteractive(0)`), and one whose type is removed when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken
     /// out and its collision off, which the host reads from the health ([`crate::world::doors::patch_lost_dead`]); then the health is
     /// stored. Anything not a placeable keeps the plain value.
-    pub(super) fn set_placeable_health(&mut self, o: u32, health: i32) {
+    pub(super) fn set_placeable_current_health(&mut self, o: u32, health: i32) {
         let Some(p) = self.world.get_mut(o) else { return };
         if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
             p.state.insert("interactive", 0);
@@ -198,10 +198,10 @@ impl Functions<'_> {
         p.state.insert("health", health);
     }
 
-    /// `CCPlaceable::OnItemAdded` (0x0074BE00): after `ItemPossessor::OnItemAdded` (0x00763390: the item's holder noted, INVENTORY_ADDED
+    /// Part of `CCPlaceable::OnItemAdded`: `CCPlaceable::OnItemAdded` (0x0074BE00): after `ItemPossessor::OnItemAdded` (0x00763390: the item's holder noted, INVENTORY_ADDED
     /// raised, both the caller's `inventory_event`) the placeable is made interactive again (`SetObjectInteractive(1)`), so a
     /// container that went quiet empty answers to a use once it holds something. Nothing for any other possessor.
-    pub(crate) fn placeable_item_added(&mut self, to: u32) {
+    pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
         // An absent flag already reads as interactive (world::interact::interactive), so only a set one is written over.
         if let Some(flag) = self
             .world
@@ -219,10 +219,10 @@ pub fn is_inventory_empty(p: &crate::world::Object) -> bool {
     p.inventory.is_empty()
 }
 
-/// `CCPlaceable::ShouldShowInteractiveEffect` (0x0074E940): an interactive placeable that holds items and whose primary action
+/// Part of `CCPlaceable::ShouldShowInteractiveEffect`: `CCPlaceable::ShouldShowInteractiveEffect` (0x0074E940): an interactive placeable that holds items and whose primary action
 /// (`GetAction(0)`, slot 0x100) is 3 or 0xB shows the interactive sparkle (`FinishLoad` 0x007528D0 adds it, or removes the innate
 /// effects, by this). Anything else does not.
-pub fn shows_interactive_effect(
+pub fn placeable_should_show_interactive_effect(
     world: &crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
     o: u32,
@@ -235,19 +235,19 @@ pub fn shows_interactive_effect(
         && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
 }
 
-/// `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; [`placeable_turn`]
+/// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; [`placeable_turn`]
 /// does the turning each update.
-pub fn placeable_turn_to(world: &mut crate::world::World, o: u32, angle: f32) {
+pub fn placeable_set_facing_angle(world: &mut crate::world::World, o: u32, angle: f32) {
     if let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) {
         p.state.insert(TURN_TARGET, angle.to_bits() as i32);
         p.state.insert(TURNING, 1);
     }
 }
 
-/// `CCPlaceable::UpdateTurn` (0x0074CE50, run from its update): while turning, the angle left to the target, wrapped to
+/// Part of `CCPlaceable::UpdateTurn`: `CCPlaceable::UpdateTurn` (0x0074CE50, run from its update): while turning, the angle left to the target, wrapped to
 /// -180..180, at or under 1e-6 or with no turn rate ends the turn on the target itself; else the placeable turns by the rate times
 /// `dt`, no further than that angle left, the nearer way. The facing is set (`SetOrientation`) on every update that is turning.
-pub fn placeable_turn(world: &mut crate::world::World, o: u32, dt: f32) {
+pub fn placeable_update_turn(world: &mut crate::world::World, o: u32, dt: f32) {
     let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
@@ -305,10 +305,10 @@ pub fn jump_point_of_placeable(
     Some((spot, face))
 }
 
-/// `CCPlaceable::UpdateAILevel` (0x0074D840): a placeable that exists and whose model holder answers its slot 0x6C (`has_model`:
+/// Part of `CCPlaceable::UpdateAILevel`: `CCPlaceable::UpdateAILevel` (0x0074D840): a placeable that exists and whose model holder answers its slot 0x6C (`has_model`:
 /// INFERRED to be that the model is loaded) is at level 0, or 1 if it is alive and in the area the controlled creature is in; any
 /// other is -1.
-pub fn placeable_ai_level(has_model: bool, dead: bool, in_controlled_area: bool) -> i32 {
+pub fn placeable_update_ai_level(has_model: bool, dead: bool, in_controlled_area: bool) -> i32 {
     match (has_model, !dead && in_controlled_area) {
         (false, _) => -1,
         (true, false) => 0,
@@ -378,13 +378,13 @@ mod rules {
         let mut w = World::default();
         let p = placeable(&mut w);
         let mut f = Functions::new(&mut w);
-        f.set_placeable_health(p, 0);
+        f.set_placeable_current_health(p, 0);
         assert_eq!(f.world.get(p).unwrap().state["interactive"], 0);
-        f.placeable_item_added(p);
+        f.placeable_on_item_added(p);
         assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
         // With items, death leaves it usable.
         f.world.get_mut(p).unwrap().inventory.push(99);
-        f.set_placeable_health(p, -3);
+        f.set_placeable_current_health(p, -3);
         assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
         assert_eq!(f.world.health_of(p), -3);
     }
@@ -396,14 +396,14 @@ mod rules {
         let p = placeable(&mut w);
         w.get_mut(p).unwrap().set_facing(350.0);
         w.get_mut(p).unwrap().state.insert(TURN_RATE, 90.0f32.to_bits() as i32);
-        placeable_turn_to(&mut w, p, 20.0);
-        placeable_turn(&mut w, p, 0.1);
+        placeable_set_facing_angle(&mut w, p, 20.0);
+        placeable_update_turn(&mut w, p, 0.1);
         assert!(
             (w.get(p).unwrap().facing() + 1.0).abs() < 1e-3,
             "9 degrees the near way, across north"
         );
         for _ in 0..10 {
-            placeable_turn(&mut w, p, 0.1);
+            placeable_update_turn(&mut w, p, 0.1);
         }
         assert!((w.get(p).unwrap().facing() - 20.0).abs() < 1e-3);
         assert_eq!(w.get(p).unwrap().state[TURNING], 0);
@@ -414,8 +414,8 @@ mod rules {
     fn a_placeable_with_no_turn_rate_takes_its_angle_at_once() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        placeable_turn_to(&mut w, p, 135.0);
-        placeable_turn(&mut w, p, 0.016);
+        placeable_set_facing_angle(&mut w, p, 135.0);
+        placeable_update_turn(&mut w, p, 0.016);
         assert!((w.get(p).unwrap().facing() - 135.0).abs() < 1e-3);
     }
 
@@ -452,19 +452,19 @@ mod rules {
     fn the_sparkle_needs_a_container_with_items() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        assert!(!shows_interactive_effect(&w, None, p), "no items");
+        assert!(!placeable_should_show_interactive_effect(&w, None, p), "no items");
         w.get_mut(p).unwrap().inventory.push(1);
         assert!(
-            !shows_interactive_effect(&w, None, p),
+            !placeable_should_show_interactive_effect(&w, None, p),
             "no action row: the host's table says none"
         );
     }
 
     #[test]
     fn a_placeable_with_no_model_has_no_ai_level_and_a_live_one_in_the_controlled_area_has_one() {
-        assert_eq!(placeable_ai_level(false, false, true), -1);
-        assert_eq!(placeable_ai_level(true, false, true), 1);
-        assert_eq!(placeable_ai_level(true, true, true), 0);
+        assert_eq!(placeable_update_ai_level(false, false, true), -1);
+        assert_eq!(placeable_update_ai_level(true, false, true), 1);
+        assert_eq!(placeable_update_ai_level(true, true, true), 0);
     }
 
     /// A container's panel plays its type's open sound, when the type names one (0x0074C2B0).

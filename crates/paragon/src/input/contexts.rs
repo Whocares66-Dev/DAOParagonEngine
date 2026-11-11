@@ -116,7 +116,7 @@ pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) 
             }
             ContextCommand::BlockByDefault(name) => {
                 if let Some(g) = modes.named(&name) {
-                    modes.bar_other_texts(g);
+                    modes.block_game_messages_by_default(g);
                 }
             }
         }
@@ -258,7 +258,7 @@ pub fn cursor(
     } else if drag.dragging() {
         Group::DragSelectMode
     } else if over.over && object.is_none() {
-        if targeting.aiming() {
+        if targeting.is_in_targeting_mode() {
             Group::TargetingModeOverGUI
         } else {
             Group::CursorOverGUI

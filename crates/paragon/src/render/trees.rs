@@ -1083,7 +1083,7 @@ fn apply_tree_camera(
     let mode = world
         .as_ref()
         .map_or(paragon_core::GameMode::Invalid, |w| w.0.interface.game_mode);
-    factor.apply_camera(fov, mode);
+    factor.set_camera_and_lod_factor(fov, mode);
 }
 
 /// A tree's parts, with what each is drawn from.

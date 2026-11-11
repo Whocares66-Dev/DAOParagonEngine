@@ -91,9 +91,9 @@ pub(crate) fn message(
             // item that does not stack changes hands one by one.
             let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 if name == "Store.BuyItem" {
-                    paragon_core::store::buy_message(f, store, who, item, count)
+                    paragon_core::store::handle_message_buy_item_message(f, store, who, item, count)
                 } else {
-                    paragon_core::store::sell_message(f, store, item, count)
+                    paragon_core::store::handle_message_sell_item_message(f, store, item, count)
                 }
             });
             match done {

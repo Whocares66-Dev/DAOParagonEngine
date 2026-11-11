@@ -195,7 +195,7 @@ pub fn update_cursor(
     mut under: ResMut<UnderCursor>,
 ) {
     *countdown -= time.delta_secs();
-    if *countdown >= 0.0 && !targeting.aiming() {
+    if *countdown >= 0.0 && !targeting.is_in_targeting_mode() {
         return;
     }
     *countdown = 1.0 / 15.0;
@@ -257,7 +257,7 @@ pub fn update_cursor(
 /// `GameModeExplore::CanMoveTo` (0x0070C840) for the pick's ground record: the record is ground (kind 1) and its walkable byte
 /// (+0x18) set, the party and a controlled creature with its area and movement exist, and `CCArea::IsLocationSafe`
 /// (0x0073DE70, creatureCheck 0) passes for the controlled creature's movement: the grid's IsFree at the point
-/// ([`crate::movement::walk::location_safe`], the mover's radius half its movement parameters' +4) and the ray across its
+/// ([`crate::movement::walk::is_location_safe`], the mover's radius half its movement parameters' +4) and the ray across its
 /// footprint over the level's shapes and the other creatures' controllers. A level with no walk grid has no IsFree to fail.
 fn can_move_to(
     walkable_byte: bool,
@@ -266,7 +266,7 @@ fn can_move_to(
     probe: &paragon_core::SafeProbe,
     grid: Option<&crate::movement::walkgrid::WalkGrid>,
 ) -> bool {
-    walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::location_safe(g, at, probe))
+    walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::is_location_safe(g, at, probe))
 }
 
 /// The act button: its press arms, its travel latches the orbit, its release acts on what is under the cursor
@@ -310,7 +310,7 @@ fn act_button(
             orbit.latched = true;
         } else {
             // In the tactical view the mouse's y adds nothing (ReadInput asks `IsTacticalView` 0x0076EF10 at 0x007EDEBF).
-            let tactical = camera.as_ref().is_some_and(|c| c.tactical());
+            let tactical = camera.as_ref().is_some_and(|c| c.is_tactical_view());
             let y = if tactical { 0.0 } else { motion.delta.y.round() };
             orbit.travel += motion.delta.x.round() + y;
             orbit.latched = orbit.travel.abs() > ORBIT_LATCH;
@@ -330,7 +330,7 @@ fn act_button(
     // While an ability is aimed, the targeting contexts bind the act button's release to the cancel (0x006E68BD), over
     // the interface too; the camera's look (`CursorLookMode`) is a context of its own, chosen first (0x00710120), so a
     // release that ends a look does not cancel.
-    if aiming.aiming() {
+    if aiming.is_in_targeting_mode() {
         if !was_latched {
             crate::input::aim::cancel(&mut aiming, &sounds);
         }
@@ -903,7 +903,7 @@ fn act_on(
     talkers: Vec<u32>,
 ) {
     let host = ClickHost::new(install, talkers);
-    let kind = paragon_core::primary_kind(&world.0, &host, target);
+    let kind = paragon_core::get_primary_action_kind(&world.0, &host, target);
     info!(
         "primary action {kind} on {}",
         world.0.get(target).map_or("?", |o| o.tag.as_str())
@@ -933,7 +933,7 @@ pub use paragon_core::{KIND_ATTACK, KIND_TALK, KIND_USE};
 /// the target's conversation.
 pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, target: u32, has_dialog: bool) -> i32 {
     let host = ClickHost::new(install, if has_dialog { vec![target] } else { Vec::new() });
-    paragon_core::primary_kind(w, &host, target)
+    paragon_core::get_primary_action_kind(w, &host, target)
 }
 
 /// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
@@ -1018,13 +1018,13 @@ pub(crate) fn drag_box(
     let (x, y) = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
     let cursor = pointer.physical().map(|_| IVec2::new(x, y));
     // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450, to 0x007124D9).
-    let held = inputs.down(crate::input::NumberedInput::DragSelect)
-        || inputs.down(crate::input::NumberedInput::InclusiveDragSelect);
+    let held = inputs.is_down(crate::input::NumberedInput::DragSelect)
+        || inputs.is_down(crate::input::NumberedInput::InclusiveDragSelect);
     // The targeting contexts bind no drag (0x00710120 chooses them while an ability is aimed). DELIBERATE DEVIATION from the
     // exe: it takes the start on the first frame the input is down with no start; here the start is taken at the press
     // edge (`just_pressed`), because a press the interface took (#253, reset below) must not start a drag on the next frame
     // while the button stays down.
-    if held && mouse.just_pressed(buttons.select) && !gui.0 && !aiming.aiming() {
+    if held && mouse.just_pressed(buttons.select) && !gui.0 && !aiming.is_in_targeting_mode() {
         *drag = DragBox {
             from: cursor,
             ..DragBox::default()
@@ -1062,7 +1062,7 @@ pub(crate) fn drag_box(
                     })
                     .collect();
                 // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
-                let inclusive = inputs.down(crate::input::tables::NumberedInput::InclusiveDragSelect);
+                let inclusive = inputs.is_down(crate::input::tables::NumberedInput::InclusiveDragSelect);
                 taken = paragon_core::rebuild_drag_selection(w, |m| inside.contains(&m), inclusive);
             }
             drag.taken = taken;

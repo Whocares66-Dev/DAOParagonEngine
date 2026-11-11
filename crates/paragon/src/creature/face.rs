@@ -139,7 +139,7 @@ impl FacePlay {
     /// the instance stopped (0x00850BB0's early return, `PlayAnimAt` 0x00A0C56E). The pose at `to` plus the animation's start,
     /// which `ApplyPose(0, 0, 0, 0)` puts on the bones, is over-written in the same frame by the face's own update (the cut's
     /// update runs before the scene's tick, ANIMATION.md "Order in a frame"), so it is not drawn.
-    pub fn seek(&mut self, install: &Index, name: &str, level: i32, to: f32) {
+    pub fn seek_animation(&mut self, install: &Index, name: &str, level: i32, to: f32) {
         let name = name.strip_suffix(".fxe").unwrap_or(name);
         let found = (!name.is_empty())
             .then(|| set_of(install, name).and_then(|set| set.find(name).map(|anim| (set, anim))))
@@ -147,7 +147,7 @@ impl FacePlay {
         let times = found
             .as_ref()
             .map(|(set, anim)| (set.anim_start(*anim), set.anim_end(*anim)));
-        (self.instance, _) = Instance::seek(times, to);
+        (self.instance, _) = Instance::seek_animation_instance(times, to);
         if let Some((set, anim)) = found {
             self.end = set.anim_end(anim);
             self.set = set;

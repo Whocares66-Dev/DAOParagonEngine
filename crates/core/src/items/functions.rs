@@ -522,7 +522,7 @@ impl Functions<'_> {
             812 => {
                 let creature = m.pop_object()?;
                 let item = m.pop_object()?;
-                let can = self.creature_can_use_item(creature, item);
+                let can = self.can_use_item(creature, item);
                 m.push(Value::Int(i32::from(can)));
             }
             _ => unreachable!("arity() lists only these"),

@@ -19,7 +19,7 @@ pub const MOVEMENT_INDICATOR: i32 = 30000;
 /// `CCCreature::GetMoveToLocationTarget` (0x006AD9A0): the place of the creature's last queued move to a location (command
 /// type 0x14), the queue walked from its newest back, else the command under way if it is one; true only where that command
 /// is the player's (flag 6, `FLAG_PLAYER`).
-pub fn move_target(world: &World, creature: u32) -> Option<[f32; 3]> {
+pub fn get_move_to_location_target(world: &World, creature: u32) -> Option<[f32; 3]> {
     let o = world.get(creature)?;
     let command = o
         .commands
@@ -53,7 +53,7 @@ impl AreaSlots {
         let wanted = (crate::party::in_party(world, creature)
             && crate::party::controlled(world) == creature
             && !world.creature_dead(creature))
-        .then(|| move_target(world, creature))
+        .then(|| get_move_to_location_target(world, creature))
         .flatten();
         let Some(at) = wanted else {
             self.held.remove(&creature);
@@ -70,15 +70,15 @@ impl AreaSlots {
     }
 
     /// `CCCreature::ReleaseAreaSlot` (0x006A0D40): the creature's slot let go.
-    pub fn release(&mut self, creature: u32) {
+    pub fn release_area_slot(&mut self, creature: u32) {
         self.held.remove(&creature);
     }
 
     /// `CCParty::RemoveMembersAreaEntries` (0x006300B0): the slot of each member of the active party let go.
-    pub fn release_party(&mut self, world: &World) {
+    pub fn remove_members_area_entries(&mut self, world: &World) {
         for id in world.ids() {
             if crate::party::in_party(world, id) {
-                self.release(id);
+                self.release_area_slot(id);
             }
         }
     }
@@ -126,7 +126,7 @@ mod tests {
         let moved = slots.update(&w, hero).unwrap();
         assert_ne!(moved.serial, first.serial);
         // Dialogue mode's enter lets a member's slot go (`RemoveMembersAreaEntries` 0x006300B0); its next update reserves anew.
-        slots.release_party(&w);
+        slots.remove_members_area_entries(&w);
         assert_ne!(slots.update(&w, hero).unwrap().serial, moved.serial);
         w.get_mut(hero).unwrap().commands.clear();
         assert_eq!(slots.update(&w, hero), None);

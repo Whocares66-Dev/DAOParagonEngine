@@ -119,7 +119,7 @@ pub fn queued_commands(combat_trees: bool, row: i32) -> Vec<CommandData> {
 
 /// `PickPauseTwitchAnimation` (0x006A01E0): in the explore, combat and GUI modes (0, 1 and 3) row 640 + `rand() % 5`, the
 /// C runtime's draw taken only then; 0 in any other mode, with no draw.
-pub fn pick_pause_twitch(mode: GameMode, random: &mut crate::random::Randoms) -> i32 {
+pub fn pick_pause_twitch_animation(mode: GameMode, random: &mut crate::random::Randoms) -> i32 {
     if picks_twitch(mode) {
         // 0x006A01E0: `rand() % 5 + 0x280`.
         TWITCH_FIRST + (random.crt_rand() % 5) as i32
@@ -231,7 +231,7 @@ pub fn update(
         && crate::world::creature::recheck_weapons_drawn(world, object, false) == crate::world::creature::Recheck::Same
         && !drawn
     {
-        let row = pick_pause_twitch(party.mode, &mut world.random);
+        let row = pick_pause_twitch_animation(party.mode, &mut world.random);
         for command in queued_commands(frame.combat_trees, row) {
             world.add_command(object, command);
         }
@@ -323,7 +323,7 @@ mod tests {
     fn a_twitch_is_queued_in_its_modes_after_the_unarmed_exit_where_the_combat_trees_are_on() {
         let mut random = crate::random::Randoms::default();
         for _ in 0..40 {
-            let q = queued_commands(false, pick_pause_twitch(GameMode::Explore, &mut random));
+            let q = queued_commands(false, pick_pause_twitch_animation(GameMode::Explore, &mut random));
             assert_eq!(q.len(), 1);
             assert!((640..645).contains(&q[0].ints[0]));
             assert!(q[0].flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
@@ -332,7 +332,7 @@ mod tests {
         let q = queued_commands(true, TWITCH_FIRST + 3);
         assert_eq!(q.iter().map(|c| c.ints[0]).collect::<Vec<_>>(), [UNARMED_EXIT, 643]);
         for mode in [GameMode::Dead, GameMode::Dialog, GameMode::Cutscene, GameMode::Invalid] {
-            assert!(queued_commands(false, pick_pause_twitch(mode, &mut random)).is_empty());
+            assert!(queued_commands(false, pick_pause_twitch_animation(mode, &mut random)).is_empty());
         }
     }
 

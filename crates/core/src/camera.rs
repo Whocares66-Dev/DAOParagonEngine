@@ -492,7 +492,7 @@ pub struct ZoomInput {
 impl Camera {
     /// `IsTacticalView` (0x0076EF10): the view flag (+0x90), set as the eased zoom falls under [`CLOSE_VIEW_ZOOM`] at the
     /// view's switch ([`view_switch`]) and clear again from above it.
-    pub fn tactical(&self) -> bool {
+    pub fn is_tactical_view(&self) -> bool {
         self.tactical_view
     }
 
@@ -589,7 +589,7 @@ impl Camera {
         if self.room_level {
             return true;
         }
-        let pivot = add(focus, [0.0, 0.0, self.pivot_height()]);
+        let pivot = add(focus, [0.0, 0.0, self.get_pivot_offset()]);
         let place = add(pivot, scale(orbit_direction(self.yaw, self.pitch), FAR_RADIUS));
         let radius = if wide { WIDE_SCALE * PULL_RADIUS } else { PULL_RADIUS };
         scene.sphere_clear(place, radius, PULL_MASK) && (!wide || scene.ray_clear(place, pivot, TACTICAL_RAY_MASK))
@@ -606,7 +606,7 @@ impl Camera {
 
     /// `GetPivotOffset` (explore 0x0076F640 over the base's 0x007EDC40): the pivot's height over the focus, the switch's ramp
     /// while it runs else the camera's, blended toward [`TACTICAL_HEIGHT`] in the band.
-    pub fn pivot_height(&self) -> f32 {
+    pub fn get_pivot_offset(&self) -> f32 {
         let base = if self.height_ramp.is_some() {
             self.ramped
         } else {
@@ -617,7 +617,7 @@ impl Camera {
 
     /// `GetNormalizedZoom` (0x007EE7D0 over `NormalizeZoom` 0x007EE770 and `GetZoomRange` 0x007EE750): the setting itself, not
     /// the scene's eased zoom, from 0 tactical to 1 close.
-    pub fn normalized_setting(&self) -> f32 {
+    pub fn get_normalized_zoom(&self) -> f32 {
         (self.setting + 1.0) / 2.0
     }
 
@@ -696,7 +696,7 @@ impl Camera {
     /// height (+0x2C), or with an ease running from the ramp's value (+0x19C), toward the camera's height as it eases.
     /// With an ease running and the new creature beyond 15 m, the ease and its ramp stop; with none, nothing starts.
     pub fn target_switched(&mut self, from: [f32; 3], live: [f32; 3]) {
-        if self.tactical()
+        if self.is_tactical_view()
             && let Some(focus) = self.focus
         {
             let off = sub(focus, live);
@@ -723,7 +723,7 @@ impl Camera {
 
     /// `SnapToTarget` (0x0076FCE0): the focus at the creature at once, the pan zeroed (0x0076EC00). A running ease and its
     /// height ramp go on: the snap doesn't touch them.
-    pub fn target_snapped(&mut self) {
+    pub fn snap_to_target(&mut self) {
         self.clear_pan();
     }
 
@@ -748,7 +748,7 @@ impl Camera {
         let forward = [-facing.sin(), facing.cos()];
         self.yaw = (-forward[1]).atan2(-forward[0]);
         // `SetPitchFromZoom` (0x0076F550, the reset's 0x00770FFD): from the setting's normalised zoom, not the eased one.
-        let s = self.normalized_setting();
+        let s = self.get_normalized_zoom();
         self.pitch = (TACTICAL_PITCH + (self.close_pitch - TACTICAL_PITCH) * s).to_radians();
         self.clear_pan();
         self.target_was = None;
@@ -810,7 +810,7 @@ impl Camera {
     /// to the pivot (the orientation +0x90 tested), and the trees' capsules (0x1000) not in Paragon's scene.
     pub fn pull_in(&mut self, ground: Option<&dyn Sweeps>, raw: [f32; 3], pivot: [f32; 3], dt: f32) -> [f32; 3] {
         let dt = dt.min(MANAGER_STEP);
-        let close = !self.tactical();
+        let close = !self.is_tactical_view();
         let band = !close && self.scene() > 0.0;
         let dir = normalize_or(sub(pivot, raw), [1.0, 0.0, 0.0]);
         // The scene's mode 3 (`UpdateCollisionMode` 0x0076F0B0: the zoom all the way out in a level that is not of rooms)
@@ -986,13 +986,13 @@ impl View {
             && pixel[1] < self.size[1] - margin[1]
     }
 
-    /// `KeepInView` (0x00770BB0), whether the view holds still as the creature moves by `moved` this frame (the pan taking it
+    /// Part of `CameraControllerExplore::KeepInView`: `KeepInView` (0x00770BB0), whether the view holds still as the creature moves by `moved` this frame (the pan taking it
     /// up), else follows. It holds where a member's attack target hostile to the creature is on the screen inside 33% of the
     /// width and height (`IsHostileTargetInCentre` 0x00770A10) and every selected member inside a quarter of the width if the
     /// creature moved along the camera's right, of the height if along its forward. Otherwise (the first test failing, or the
     /// second) it holds only where the creature is off the screen.
     /// The test of a move along an axis is its dot being non-zero, as `Vector3::ProjectOnto` (0x0076EA20) being non-zero.
-    pub fn keeps_still(&self, focus: [f32; 2], moved: [f32; 2], watched: &Watched) -> bool {
+    pub fn keeps_in_view(&self, focus: [f32; 2], moved: [f32; 2], watched: &Watched) -> bool {
         let view = self.camera(focus);
         let margins = |fraction: f32| [(self.size[0] * fraction).trunc(), (self.size[1] * fraction).trunc()];
         let hostile = margins(HOSTILE_MARGIN);
@@ -1119,7 +1119,7 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
                 game.grab = None;
             }
         } else {
-            if view.keeps_still(last, moved, watched) {
+            if view.keeps_in_view(last, moved, watched) {
                 game.pan = [game.pan[0] + moved[0], game.pan[1] + moved[1]];
             }
             let to_last = [last[0] - at[0], last[1] - at[1]];
@@ -1343,7 +1343,7 @@ mod tests {
         cam.target_switched([6.0, 0.0, 0.0], [8.0, 0.0, 0.0]);
         assert_eq!(cam.height_ramp.map(|r| r.0), Some(half));
         // A snap neither stops the ease nor the ramp.
-        cam.target_snapped();
+        cam.snap_to_target();
         assert!(cam.easing.is_some() && cam.height_ramp.is_some());
         // At its end the pivot is the camera's height and the ramp is done.
         let end = cam.step_height_ramp(1.0);

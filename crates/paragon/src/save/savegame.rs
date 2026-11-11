@@ -401,7 +401,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if let Some(available) = *pool_available {
             f.world.set_pool_available(id, available);
         }
-        f.world.add_pooled(area, id);
+        f.world.add_pooled_object(area, id);
     }
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(c.active);

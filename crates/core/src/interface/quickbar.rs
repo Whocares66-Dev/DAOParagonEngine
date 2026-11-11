@@ -148,7 +148,7 @@ pub fn quickslot_usable(
 /// slot's resref (+0x20, the template of its item) is not empty (`CResRef::IsNotEmpty` 0x0062E750), makes it
 /// (`CreateAbilityInstance`). So an item slot without a template never gets an instance, and the reasons published for it
 /// (`PublishQuickslotReasons`) reach nothing.
-pub fn rebuild_quickbar(world: &mut crate::world::World, o: u32) {
+pub fn rebuild_movie_quick_slots(world: &mut crate::world::World, o: u32) {
     let Some(bar) = world.interface.quickbars.get_mut(&o).filter(|b| b.dirty) else {
         return;
     };
@@ -182,7 +182,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
         return;
     }
     let cursor = f.world.interface.quickbar_cursor.get(&o).copied().unwrap_or(0);
-    refresh_quickslots(f, o, Some(cursor));
+    refresh_quickslot_usable(f, o, Some(cursor));
     let count = f
         .world
         .interface
@@ -211,7 +211,7 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
     for o in members {
         if f.world.get(o).is_some() {
             // The creature's own update runs the rebuild each frame (`RefreshIsInParty` 0x006BD4D0, 0x006BD6BE).
-            rebuild_quickbar(f.world, o);
+            rebuild_movie_quick_slots(f.world, o);
             update_quickbar_usable(f, o);
         }
     }
@@ -221,7 +221,7 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
 /// at that position) asked `CanUseAbility` with its ability and tag, a reason of -1 before the ask; the reason kept
 /// (+0x64) and the record marked changed where it differs from the one kept before (+0x68). Whether it may be used is not
 /// kept: the reason is what is shown.
-fn refresh_quickslots(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
+fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
     let Some(keys) = f.world.interface.quickbars.get(&o).map(Quickbar::current_slots) else {
         return;
     };
@@ -263,7 +263,7 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
         return;
     };
     if bar.current_slots().iter().any(|k| bar.slots[k].changed) {
-        refresh_quickslots(f, o, None);
+        refresh_quickslot_usable(f, o, None);
     }
     let Some(bar) = f.world.interface.quickbars.get_mut(&o) else {
         return;

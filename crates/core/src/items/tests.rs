@@ -1603,21 +1603,21 @@ fn a_slot_takes_an_item_by_the_reasons_of_can_equip_item_in_slot() {
     let other = made(&mut w, 2);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_INVALID, true), EQUIP_NO);
-    assert_eq!(f.can_equip_in_slot(c, heavy, 4, true), EQUIP_NO);
-    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_OK);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_INVALID, true), EQUIP_NO);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, 4, true), EQUIP_NO);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_OK);
     assert_eq!(
-        f.can_equip_in_slot(c, heavy, SLOT_OFFHAND, true),
+        f.can_equip_item_in_slot(c, heavy, SLOT_OFFHAND, true),
         EQUIP_OK,
         "not in the pool"
     );
     crate::party::set_follower_state(f.world, c, 1);
-    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_OFFHAND, true), EQUIP_UNUSABLE);
-    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_OK);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_OFFHAND, true), EQUIP_UNUSABLE);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_OK);
     // Whatever is in the slot must be removable.
     assert!(f.equip(c, other, SLOT_MAIN, -1));
     f.item_mut(other).unwrap().irremovable = true;
-    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_NO);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_NO);
 }
 
 #[test]
@@ -2283,14 +2283,14 @@ fn an_item_choosing_its_slot_takes_the_first_fitting_one_and_passes_irremovables
     let (a, b, two) = (made(&mut w, 300), made(&mut w, 300), made(&mut w, 301));
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert_eq!(f.find_equip_slot(c, a, -1), Some(SLOT_MAIN));
+    assert_eq!(f.find_location_for(c, a, -1), Some(SLOT_MAIN));
     assert!(f.equip(c, a, SLOT_INVALID, -1));
     // The main hand holds a removable item: it is still the first slot that fits.
-    assert_eq!(f.find_equip_slot(c, b, -1), Some(SLOT_MAIN));
+    assert_eq!(f.find_location_for(c, b, -1), Some(SLOT_MAIN));
     f.item_mut(a).unwrap().irremovable = true;
-    assert_eq!(f.find_equip_slot(c, b, -1), Some(SLOT_OFFHAND));
+    assert_eq!(f.find_location_for(c, b, -1), Some(SLOT_OFFHAND));
     assert!(f.equip(c, b, SLOT_INVALID, -1));
-    assert_eq!(f.find_equip_slot(c, two, -1), None, "the main hand is irremovable");
+    assert_eq!(f.find_location_for(c, two, -1), None, "the main hand is irremovable");
 }
 
 /// `CCCreature::OnItemRemoved` (0x006A2FA0): the holder's override of the base call that raises INVENTORY_REMOVED sets the

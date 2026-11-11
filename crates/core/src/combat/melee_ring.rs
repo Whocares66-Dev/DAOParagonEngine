@@ -148,7 +148,7 @@ impl Ring {
     }
 
     /// `MeleeRing::ReleaseClaim` `0x007CC000`: every place the attacker claims (and its margin, `0x007CB1C0` inferred) goes free.
-    fn release(&mut self, attacker: u32) {
+    fn release_claim(&mut self, attacker: u32) {
         for h in self.claim.iter_mut().chain(self.margin.iter_mut()) {
             if *h == attacker {
                 *h = OBJECT_INVALID;
@@ -249,7 +249,7 @@ impl Rings {
         for (t, rings) in &mut self.by_target {
             if target.is_none_or(|x| x == *t) {
                 for ring in rings {
-                    ring.release(attacker);
+                    ring.release_claim(attacker);
                 }
             }
         }
@@ -384,12 +384,12 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> [f32; 3
     if t.kind == crate::world::ObjectType::Placeable {
         return crate::combat::attack::placeable_strike_point(t);
     }
-    nearest_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
+    nearest_usable_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
 }
 
 /// `MeleeRings::NearestUsableRing` (0x007CC1A0) as [`striking_point`] takes it: the centre of the nearest usable ring of
 /// `target` from `from` and its radius, none where no ring is usable.
-pub fn nearest_ring(f: &Functions<'_>, target: u32, from: [f32; 3]) -> Option<([f32; 3], f32)> {
+pub fn nearest_usable_ring(f: &Functions<'_>, target: u32, from: [f32; 3]) -> Option<([f32; 3], f32)> {
     let mut best: Option<(f32, [f32; 3], f32)> = None;
     for g in ring_geoms(f, target) {
         let mut span = g.data.end - g.data.start;
@@ -788,7 +788,7 @@ fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
 /// the statue block, so an owner whose update does not run this frame (its turn in the time slice, `World_Update`
 /// 0x0064B010; a statue, a non-combatant, one in no AI level list) keeps its rings as they were. One owner, at its turn in
 /// the world pass: the bodies are where the updates before it this frame left them.
-pub fn refresh_rings(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'_>) {
+pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'_>) {
     if !f.world.melee.by_target.contains_key(&owner) || !crate::creature_update::updates_free(f.world, owner) {
         return;
     }
@@ -853,7 +853,7 @@ pub(crate) fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
     let mut owners: Vec<u32> = f.world.melee.by_target.keys().copied().collect();
     owners.sort_unstable();
     for owner in owners {
-        refresh_rings(f, owner, walls);
+        refresh_melee_ring(f, owner, walls);
     }
 }
 

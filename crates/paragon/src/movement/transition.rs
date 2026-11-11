@@ -65,7 +65,7 @@ pub fn stop_row(named: i32) -> Option<i32> {
 /// the one the chooser names ([`stop_row`], `GetTransitionClipId` 0x00A69BA0), at its start, else, while the controller
 /// stops (state 3), the clip it holds at its own time (the player's); a creature in combat plays no transition clip (the
 /// combat trees' `Transition` node is empty), and one with no animation player (`player` none) has no anim controller.
-pub fn stop_travel_left(
+pub fn stop_clip_travel_left(
     install: &Index,
     tree: Option<&ClipTree>,
     in_combat: bool,

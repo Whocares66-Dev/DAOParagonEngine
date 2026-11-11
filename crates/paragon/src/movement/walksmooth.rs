@@ -274,7 +274,7 @@ impl Smoother {
     /// `IsSmoothingDone` (0x00A4C4A0) of a done path: the far-goal byte `far` set, or the window's start W.30 and the corner
     /// pass's W.3C both at the last point. The corner pass moves W.3C on only within 5 points of the follower (0x00A4BA70),
     /// so a walker's path is settled once it has walked near its end.
-    pub fn is_settled(&self, far: bool) -> bool {
+    pub fn is_smoothing_done(&self, far: bool) -> bool {
         !self.enabled || far || (self.tail >= self.len() - 1 && self.settled >= self.len() - 1)
     }
 
@@ -639,9 +639,12 @@ mod tests {
             s.follow(0);
             s.step(&g, slice, true, false);
         }
-        assert!(!s.is_settled(false), "a walker at the start holds the passes near it");
+        assert!(
+            !s.is_smoothing_done(false),
+            "a walker at the start holds the passes near it"
+        );
         let mut slice = 200;
-        while !s.is_settled(false) {
+        while !s.is_smoothing_done(false) {
             slice += 1;
             assert!(slice < 1000, "never settles: {:?}", s.points);
             s.follow(s.points.len() - 1);

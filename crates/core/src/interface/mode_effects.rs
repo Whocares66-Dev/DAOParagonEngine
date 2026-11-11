@@ -483,7 +483,7 @@ const COLOR_FADE_RATE: f32 = 0.5;
 impl ColorFade {
     /// `FadeEffects::SetColorFade` (0x0064C5A0): the value kept; the effect joins the screen's list when it leaves 0 and leaves it
     /// at 0 (the host reads [`Self::shown`]).
-    pub fn set(&mut self, value: f32) {
+    pub fn set_color_fade(&mut self, value: f32) {
         self.value = value;
     }
 
@@ -509,7 +509,7 @@ impl ColorFade {
                 value = 0.0;
                 self.fading = false;
             }
-            self.set(value);
+            self.set_color_fade(value);
         }
     }
 }
@@ -675,7 +675,7 @@ mod tests {
         let mut fade = ColorFade::default();
         fade.explore_update(1.0);
         assert!(!fade.shown());
-        fade.set(0.9);
+        fade.set_color_fade(0.9);
         for _ in 0..4 {
             fade.explore_update(0.5);
         }
@@ -686,7 +686,7 @@ mod tests {
             fade.explore_update(0.5);
         }
         assert!(!fade.shown(), "gone once its 2 s more have run");
-        fade.set(0.5);
+        fade.set_color_fade(0.5);
         fade.explore_update(0.1);
         assert_eq!(fade.value, 0.5, "a new fade holds again from its start");
     }

@@ -25,7 +25,7 @@ pub struct SoundSetBags {
 impl SoundSetBags {
     /// `PickRandomSoundSetEntry` (0x005B8890): a line of the bag by `rand() % size`, taken out of it (the rest keep their
     /// order) and kept as the last played. No bag, or an empty one (dropped here, as the exe erases it): `None`.
-    pub fn pick(&mut self, randoms: &mut Randoms, set: &str, entry: i32) -> Option<i32> {
+    pub fn pick_random_sound_set_entry(&mut self, randoms: &mut Randoms, set: &str, entry: i32) -> Option<i32> {
         let key = (set.to_owned(), entry);
         let bag = self.bags.get_mut(&key)?;
         if bag.is_empty() {
@@ -40,7 +40,7 @@ impl SoundSetBags {
 
     /// `AddSoundSetEntries` (0x005B8970): where the entry has no bag, a new one of `lines` but the last played. An entry
     /// that has a bag is left as it is.
-    pub fn refill(&mut self, set: &str, entry: i32, lines: &[i32]) {
+    pub fn add_sound_set_entries(&mut self, set: &str, entry: i32, lines: &[i32]) {
         let key = (set.to_owned(), entry);
         if self.bags.contains_key(&key) {
             return;
@@ -88,7 +88,7 @@ pub fn choose_line(
     let first = (*tables.lines.first()?)?;
     let mut line = first;
     if tables.count >= 2 {
-        line = bags.pick(randoms, set, entry).unwrap_or(-1);
+        line = bags.pick_random_sound_set_entry(randoms, set, entry).unwrap_or(-1);
         if line < 1 {
             let present: Vec<i32> = tables
                 .lines
@@ -98,8 +98,8 @@ pub fn choose_line(
                 .copied()
                 .collect();
             if present.len() == tables.count as usize {
-                bags.refill(set, entry, &present);
-                line = bags.pick(randoms, set, entry).unwrap_or(-1);
+                bags.add_sound_set_entries(set, entry, &present);
+                line = bags.pick_random_sound_set_entry(randoms, set, entry).unwrap_or(-1);
             }
         }
     }
@@ -122,7 +122,7 @@ pub fn choose_line(
     } else if p <= 0.0 {
         return None;
     }
-    let roll = (randoms.shared_below(100) + 1) as f32 / 100.0;
+    let roll = (randoms.random_below(100) + 1) as f32 / 100.0;
     (roll <= p).then_some(line)
 }
 

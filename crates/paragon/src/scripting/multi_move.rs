@@ -102,7 +102,7 @@ impl Host<'_, '_> {
                 // `s_reactToBlockersInCombat` is 1, as in the image).
                 slot.blocked.searched();
                 if !begun {
-                    self.body.walker.stop(true);
+                    self.body.walker.stop_movement(true);
                 }
             }
             // Without flag 3, `MovementPath::Cancel` 0x00A62960 acts only on a path whose +0x18 is 2, which nothing sets: the
@@ -144,7 +144,7 @@ impl Host<'_, '_> {
                     slot.path.clear();
                     slot.next = 0;
                     slot.search = None;
-                    self.body.walker.stop(true);
+                    self.body.walker.stop_movement(true);
                     return -4;
                 }
                 // 6: flag 4 set, `HoldAtWaypoint` and `StopMovement(false)`: the slot's path cleared, -9.
@@ -223,7 +223,7 @@ impl Host<'_, '_> {
         slot.path.clear();
         slot.next = 0;
         slot.search = None;
-        self.body.walker.stop(true);
+        self.body.walker.stop_movement(true);
     }
 }
 

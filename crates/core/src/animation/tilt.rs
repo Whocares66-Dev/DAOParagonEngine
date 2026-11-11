@@ -155,9 +155,9 @@ impl Tilt {
         self.at_once = at_once;
     }
 
-    /// `CCCreature::Play` (0x006AA7E0) of an animation the creature has: the mark (0x006AA884, no snap) when the animation it
+    /// Part of `CCCreature::Play`: `CCCreature::Play` (0x006AA7E0) of an animation the creature has: the mark (0x006AA884, no snap) when the animation it
     /// leaves has `State` 1 or a `State` other than the new one's (`GetAnimState`, [`super::rows::state_of`]).
-    pub fn played(&mut self, old_state: i32, new_state: i32) {
+    pub fn mark_placement_on_state_change(&mut self, old_state: i32, new_state: i32) {
         if old_state == super::rows::STATE_LYING || old_state != new_state {
             self.mark_placement_dirty(false);
         }

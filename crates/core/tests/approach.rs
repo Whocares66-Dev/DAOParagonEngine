@@ -112,7 +112,7 @@ fn move_update_gives_up_the_sight_only_at_the_personal_spaces() {
 fn a_walking_approach_has_no_end_but_its_arrival() {
     let mut approach = Approach::new(0.0, None);
     for _ in 0..10_000 {
-        approach.tick(16);
+        approach.tick_approach_timer(16);
     }
     assert!(!approach.timed_out(), "no float 5, no timeout");
 

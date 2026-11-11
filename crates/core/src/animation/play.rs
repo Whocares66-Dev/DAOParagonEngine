@@ -44,9 +44,9 @@ pub struct Requests {
 }
 
 impl Requests {
-    /// `CCObject::Play`'s queueing (0x0069B3D0 at 0x0069B453): a looping row to the held queue with mode -1, any other to the
+    /// Part of `CCObject::Play`: `CCObject::Play`'s queueing (0x0069B3D0 at 0x0069B453): a looping row to the held queue with mode -1, any other to the
     /// once-queue with mode 0.
-    pub fn queue(&mut self, row: i32, looping: bool, speed: f32) {
+    pub fn queue_play_request(&mut self, row: i32, looping: bool, speed: f32) {
         let request = |mode| Request {
             row,
             mode,
@@ -151,7 +151,7 @@ pub fn play(
     let mut blend = blend;
     // The float 0x00AFF63C is -2.0 (0x0069B413); the fade is made from the step length at 0x0069B416.
     if blend <= -2.0 {
-        let fade = crate::performing::blend_length_ms((animation.step_ms)(row), blend);
+        let fade = crate::performing::blend_length((animation.step_ms)(row), blend);
         // The rate is the double 0x00AEBC00 (1000.0) over the fade's milliseconds.
         blend = 1000.0 / fade as f32;
     }
@@ -161,7 +161,7 @@ pub fn play(
             .animation_requests
             .entry(object)
             .or_default()
-            .queue(row, looping, speed);
+            .queue_play_request(row, looping, speed);
         return None;
     }
     let creature = world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);

@@ -177,8 +177,8 @@ pub fn message(message: &str, world: &mut ScriptWorld) -> bool {
     let journal = &mut world.0.journal;
     match name {
         "Journal.SetActiveQuest" => journal.set_active_plot(args.trim()),
-        "Journal.MarkCodexAsRead" => journal.codex.mark_read(args.trim()),
-        "Journal.MarkAllCodexAsRead" => journal.codex.mark_all_read(),
+        "Journal.MarkCodexAsRead" => journal.codex.handle_message_mark_codex_as_read_message(args.trim()),
+        "Journal.MarkAllCodexAsRead" => journal.codex.handle_mark_all_codex_as_read_message(),
         _ => return false,
     }
     true

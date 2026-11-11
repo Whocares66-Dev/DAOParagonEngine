@@ -466,7 +466,7 @@ impl Functions<'_> {
     /// or the item is two-handed and the off hand's is; `EQUIP_UNUSABLE` (2) where the creature cannot use the item
     /// (`CanUseItem`, 0x006AE8B0), or a heavy one-hander is for the off hand of a member of the party pool without
     /// the ability 3036 (0xBDC); else `EQUIP_OK` (1). Where bitm_base is not at hand, any slot takes the item.
-    pub(crate) fn can_equip_in_slot(&mut self, creature: u32, item: u32, slot: i32, check_use: bool) -> u8 {
+    pub(crate) fn can_equip_item_in_slot(&mut self, creature: u32, item: u32, slot: i32, check_use: bool) -> u8 {
         if slot == SLOT_INVALID || !(0..32).contains(&slot) {
             return EQUIP_NO;
         }
@@ -486,7 +486,7 @@ impl Functions<'_> {
         if irremovable(self, slot) || (self.two_handed(item) && irremovable(self, SLOT_OFFHAND)) {
             return EQUIP_NO;
         }
-        if check_use && !self.creature_can_use_item(creature, item) {
+        if check_use && !self.can_use_item(creature, item) {
             return EQUIP_UNUSABLE;
         }
         if self.heavy_one_handed(item)
@@ -507,7 +507,7 @@ impl Functions<'_> {
     /// item +0x630) and that `CanEquipItemInSlot` (0x006AF630, without the use test) takes; an irremovable item in the main
     /// hand that is two-handed also shuts the off hand, so the search goes on at slot 2. None where no slot fits (the exe's
     /// slot 255 and set -1).
-    pub(crate) fn find_equip_slot(&mut self, creature: u32, item: u32, set: i32) -> Option<i32> {
+    pub(crate) fn find_location_for(&mut self, creature: u32, item: u32, set: i32) -> Option<i32> {
         let mut slot = 0;
         while slot < EQUIPMENT_SLOTS {
             match in_slot(self.world, creature, slot, set) {
@@ -518,7 +518,7 @@ impl Functions<'_> {
                     }
                 }
                 _ => {
-                    if self.can_equip_in_slot(creature, item, slot, false) == EQUIP_OK {
+                    if self.can_equip_item_in_slot(creature, item, slot, false) == EQUIP_OK {
                         return Some(slot);
                     }
                 }
@@ -688,7 +688,7 @@ impl Functions<'_> {
         let active = active_set(self.world, creature);
         let slot = if slot == SLOT_INVALID {
             // The item chooses its slot (`MoveItem`'s 0x00762C40 through `Equipment::FindLocationFor` 0x00797EC0).
-            self.find_equip_slot(creature, item, set)?
+            self.find_location_for(creature, item, set)?
         } else {
             // Where bitm_base is not at hand, any slot takes it.
             if mask.is_some_and(|m| !(0..32).contains(&slot) || m & (1 << slot) == 0) {
@@ -704,7 +704,7 @@ impl Functions<'_> {
         // before the item moves, unless the global flags hold 0x100 (the wrappers' bypass); `CCCreature::Equip` 0x006BC7F0
         // does not set it, so the inventory screen and EquipItem refuse an item the creature cannot use.
         if self.world.inventory_flags & NO_WRAPPER_CHECK == 0
-            && self.can_equip_in_slot(creature, item, slot, true) != EQUIP_OK
+            && self.can_equip_item_in_slot(creature, item, slot, true) != EQUIP_OK
         {
             return None;
         }

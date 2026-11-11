@@ -212,13 +212,13 @@ fn abilities_available_counted_removed_and_conditioned() {
     assert_eq!(avail(&mut w2, 113), [I(0)], "its prerequisite 110 is not had");
     w2.get_mut(t).unwrap().abilities.extend([110, 111]);
     assert_eq!(avail(&mut w2, 113), [I(1)], "no combat training in its GUI type");
-    w2.get_mut(t).unwrap().abilities.insert(100_100);
+    w2.get_mut(t).unwrap().abilities.add_ability(100_100);
     assert_eq!(avail(&mut w2, 110), [I(1)], "rank 1");
     assert_eq!(avail(&mut w2, 111), [I(0)], "depth 2 with rank 1");
-    w2.get_mut(t).unwrap().abilities.insert(100_101);
+    w2.get_mut(t).unwrap().abilities.add_ability(100_101);
     assert_eq!(avail(&mut w2, 111), [I(1)], "rank 2");
     assert_eq!(avail(&mut w2, 112), [I(0)], "depth 3 with rank 2");
-    w2.get_mut(t).unwrap().abilities.insert(100_102);
+    w2.get_mut(t).unwrap().abilities.add_ability(100_102);
     assert_eq!(avail(&mut w2, 112), [I(1)], "rank 3");
     // The appearance group (0x100): Condition_AppGroup & the appearance row's group, non-zero.
     let group = |w: &mut World| call_abi(w, 819, &[O(t), I(114), I(0x100)]);
@@ -506,7 +506,7 @@ fn a_cooldown_is_kept_only_for_an_ability_the_creature_has() {
     let s = |t: &str| Value::String(Arc::from(t));
     call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
     assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(0.0)]);
-    w.get_mut(c).unwrap().abilities.insert(10);
+    w.get_mut(c).unwrap().abilities.add_ability(10);
     call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
     assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(6.0)]);
 }
@@ -516,7 +516,7 @@ fn cooldowns_expire() {
     let mut w = World::default();
     let c = creature(&mut w);
     let s = |t: &str| Value::String(Arc::from(t));
-    w.get_mut(c).unwrap().abilities.insert(10);
+    w.get_mut(c).unwrap().abilities.add_ability(10);
     call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
     assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(6.0)]);
     // Another item's is its own.
@@ -886,16 +886,16 @@ fn set_tactic_entry_validity() {
     assert_eq!(set(&mut w, 3, 10, 19, 0), 0);
     // Use Ability with no ability, or only one not shown in tactics: refused.
     assert_eq!(set(&mut w, 1, 10, 4, 50), 0);
-    w.get_mut(c).unwrap().abilities.insert(52);
+    w.get_mut(c).unwrap().abilities.add_ability(52);
     assert_eq!(set(&mut w, 1, 10, 4, 52), 0);
     // One shown: taken, whatever the parameter (not compared) and whatever the base condition's FilterAOE
     // (condition 20's base 4 filters, but the flag 1 is passed: row 1 has no filter).
-    w.get_mut(c).unwrap().abilities.insert(50);
+    w.get_mut(c).unwrap().abilities.add_ability(50);
     assert_eq!(set(&mut w, 1, 10, 4, 999), 4);
     assert_eq!(set(&mut w, 3, 20, 4, 50), 4);
     // A mode: with no mode refused, with one taken.
     assert_eq!(set(&mut w, 1, 10, 5, 0), 0);
-    w.get_mut(c).unwrap().abilities.insert(51);
+    w.get_mut(c).unwrap().abilities.add_ability(51);
     assert_eq!(set(&mut w, 1, 10, 5, 0), 5);
     // Use Item: the party's inventory holds an enemy-target item; taken for Enemy, refused for Self.
     assert_eq!(set(&mut w, 3, 10, 7, -1), 0);

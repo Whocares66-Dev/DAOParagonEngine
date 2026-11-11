@@ -44,7 +44,7 @@ pub fn event_time_ms(events: impl IntoIterator<Item = (u32, f64)>, id: u32) -> O
 /// weapon-set record (`CCCombatData` +0x1C, [`crate::world::creature::WEAPON_RECORD`], read by 0x00616C20): one weapon with or
 /// without a shield (ids 0 and 1, the records 0x00C38C40 and 0x00C38C7C) 0x150, two-handed (2, 0x00C38CB8) 0x151, dual (3,
 /// 0x00C38CF4) 0x152; any other record, none, 0.
-pub fn deathblow_attack_row(record: i32) -> i32 {
+pub fn get_deathblow_attack_animation_id(record: i32) -> i32 {
     match record {
         0 | 1 => 0x150,
         // The two-handed record's id 2 (set by 0x00AD3100) and the dual's 3 (0x00AD31A0), whose rows are 0x151 and 0x152.
@@ -57,8 +57,8 @@ pub fn deathblow_attack_row(record: i32) -> i32 {
 
 /// `CCCreature::GetKillerDeathAnimation` (0x006BF8A0) for a killer with this weapon-set record: 0x16C, 0x16D or 0x16E as
 /// [`deathblow_attack_row`]'s 0x150 to 0x152; 0 for any other record (the exe's EDI cleared at 0x006BF8D2).
-pub fn killer_death_row(record: i32) -> i32 {
-    match deathblow_attack_row(record) {
+pub fn get_killer_death_animation(record: i32) -> i32 {
+    match get_deathblow_attack_animation_id(record) {
         0 => 0,
         row => row + 0x1C,
     }

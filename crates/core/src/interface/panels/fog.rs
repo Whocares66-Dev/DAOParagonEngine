@@ -95,7 +95,7 @@ impl Grid {
 
     /// `MarkPosition` (0x007C9D20): the cell of a place is set when it is not the last one marked, by `ExploredAreaMap::MarkCell`
     /// (0x007C99C0: `bits[idx >> 3] |= 1 << (idx & 7)` for a cell inside the grid). True where a bit changed.
-    pub fn mark(&mut self, x: f32, y: f32) -> bool {
+    pub fn mark_position(&mut self, x: f32, y: f32) -> bool {
         let cell = self.cell(x, y);
         if self.last == Some(cell) {
             return false;
@@ -275,28 +275,28 @@ mod tests {
     #[test]
     fn a_cell_is_marked_once_as_it_changes() {
         let mut g = forest();
-        assert!(g.mark(100.0, 100.0));
+        assert!(g.mark_position(100.0, 100.0));
         // The same cell again: nothing, whatever the bits.
-        assert!(!g.mark(100.5, 100.5));
-        assert!(g.mark(110.0, 100.0));
+        assert!(!g.mark_position(100.5, 100.5));
+        assert!(g.mark_position(110.0, 100.0));
         // Back to the first: the bit is already set.
-        assert!(!g.mark(100.0, 100.0));
+        assert!(!g.mark_position(100.0, 100.0));
         assert_eq!(g.bytes().iter().map(|b| b.count_ones()).sum::<u32>(), 2);
         // The top and right edges are outside the grid.
-        assert!(!g.mark(255.8165, 249.1079));
-        assert!(!g.mark(1000.0, 1000.0));
+        assert!(!g.mark_position(255.8165, 249.1079));
+        assert!(!g.mark_position(1000.0, 1000.0));
     }
 
     #[test]
     fn a_save_is_taken_only_at_its_size_and_linked_ones_are_or_ed() {
         let mut g = forest();
         let mut other = forest();
-        other.mark(50.0, 60.0);
+        other.mark_position(50.0, 60.0);
         assert!(!g.load(&[1, 2, 3]));
         assert!(g.load(other.bytes()));
         assert!(g.is_set(g.cell(50.0, 60.0)));
         let mut third = forest();
-        third.mark(200.0, 200.0);
+        third.mark_position(200.0, 200.0);
         assert!(g.merge(third.bytes()));
         assert!(g.is_set(g.cell(50.0, 60.0)) && g.is_set(g.cell(200.0, 200.0)));
         assert!(!g.merge(&[0]));
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn an_object_shows_within_34_m_of_an_explored_cell() {
         let mut g = forest();
-        g.mark(100.0, 100.0);
+        g.mark_position(100.0, 100.0);
         assert!(g.near(100.0, 100.0, SEEN));
         assert!(g.near(120.0, 100.0, SEEN));
         assert!(!g.near(160.0, 100.0, SEEN));
@@ -342,7 +342,7 @@ mod tests {
     fn the_mask_is_clear_where_nothing_was_explored_and_filled_at_a_cell() {
         let mut g = forest();
         assert!(g.mask(&[255; 16], 4, 4).iter().all(|b| *b == 0));
-        g.mark(100.0, 100.0);
+        g.mark_position(100.0, 100.0);
         let mask = g.mask(&[255; 16], 4, 4);
         assert!(mask.chunks(4).any(|p| p[3] == 255));
         assert!(mask.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));

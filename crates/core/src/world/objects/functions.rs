@@ -175,7 +175,7 @@ impl Functions<'_> {
             if key == PLACEABLE_STATE {
                 self.set_placeable_state(o, v);
             } else if key == "health" {
-                self.set_placeable_health(o, v);
+                self.set_placeable_current_health(o, v);
             } else if let Some(o) = self.world.get_mut(o) {
                 o.state.insert(key, v);
             }
@@ -932,20 +932,20 @@ impl Functions<'_> {
             797 => {
                 let id = m.pop_int()?;
                 self.plot_action_table();
-                m.push(Value::Int(self.world.plot_actions.state_of(id)));
+                m.push(Value::Int(self.world.plot_actions.get_plot_action_state(id)));
             }
             // SetPlotActionCount 0x00665A50 (ForScript_SetPlotActionCount 0x006FD050: only an action in the list)
             798 => {
                 let id = m.pop_int()?;
                 let count = m.pop_int()?;
                 self.plot_action_table();
-                self.world.plot_actions.set_count(id, count);
+                self.world.plot_actions.set_plot_action_count(id, count);
             }
             // GetPlotActionCount 0x00665AB0 (ForScript_GetPlotActionCount 0x006FD080)
             799 => {
                 let id = m.pop_int()?;
                 self.plot_action_table();
-                m.push(Value::Int(self.world.plot_actions.count_of(id)));
+                m.push(Value::Int(self.world.plot_actions.get_plot_action_count(id)));
             }
             // SetPlotActionSet 0x006658E0: handler (DAOLib dev/script_commands)
             810 => {
@@ -968,7 +968,7 @@ impl Functions<'_> {
                 let caller = m.caller;
                 self.world
                     .plot_actions
-                    .set_cooldown(id, seconds, event, caller, target, &script);
+                    .set_plot_action_cooldown(id, seconds, event, caller, target, &script);
             }
             // Plots, by their files (plots.rs).
             381 => {
@@ -1240,7 +1240,7 @@ impl World {
             // `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so `IsInTrigger` and `IsInAOE` read it
             // before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are refreshed in the call").
             if self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-                crate::combat::aoe::refresh_regions(self, o);
+                crate::combat::aoe::refresh_trigger_membership(self, o);
             }
         }
         if !active && !kept {
@@ -1283,7 +1283,7 @@ impl World {
         }
     }
 
-    /// `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0; its matcher is `TypeIs` [`TYPE_2_EFFECT`]), run by dialogue mode's enter (0x0068FE40) and the cutscene's:
+    /// Part of `GameModes::ClearType2EffectVisualsInArea`: `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0; its matcher is `TypeIs` [`TYPE_2_EFFECT`]), run by dialogue mode's enter (0x0068FE40) and the cutscene's:
     /// each object of the area that its slot 0x94 (`ShouldShowInteractiveEffect`) answers for has the visuals of
     /// its valid type 2 effects stopped (`StopEffectVisualsMatching` with `TypeIs 2` and `InvalidWordIs`; the callback keeps
     /// the effect), as the death effect stops a creature's crust: marked stopped, so the host draws
@@ -1291,7 +1291,7 @@ impl World {
     /// one keeps its effects' visuals. Only a creature answers the interactive-effect test here; every other class is stopped. The exe's list is the area's +0x690, here the objects
     /// whose area is this one (the same set unless an object's area field and that list differ, which nothing makes), in the
     /// module's current area (`CurrentArea` 0x005FE470, the caller's: [`crate::party::selection::current_area`]).
-    pub(crate) fn stop_type_2_visuals_in_area(&mut self, area: u32) {
+    pub(crate) fn clear_type2_effect_visuals_in_area(&mut self, area: u32) {
         let ids: Vec<u32> = self
             .objects
             .iter()
@@ -1300,7 +1300,7 @@ impl World {
             .collect();
         for id in ids {
             if self.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
-                && !crate::world::creature::shows_creature_interactive_effect(self, id)
+                && !crate::world::creature::creature_should_show_interactive_effect(self, id)
             {
                 continue;
             }

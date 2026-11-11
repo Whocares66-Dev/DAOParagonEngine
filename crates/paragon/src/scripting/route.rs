@@ -217,7 +217,7 @@ pub(super) fn step_search(
         if !request_stop {
             held = body.walker.path.get(body.walker.next).copied();
         }
-        body.walker.stop(request_stop);
+        body.walker.stop_movement(request_stop);
         body.performer.blocked.searched();
         if !matches!(search.then, Then::Repath) {
             body.performer.stall.restart();

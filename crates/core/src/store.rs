@@ -293,7 +293,7 @@ fn same_group(f: &Functions<'_>, holder: u32, item: u32) -> Vec<u32> {
 /// start) and sells one of each item of the item's stacking group until `n` are sold, the walk ending with true even if the
 /// group held fewer; a refusal ends it at once (the exe's false; here the refusal, for the host's interface), the items sold
 /// before it staying sold. An item that is not there is `NotHeld`.
-pub fn sell_message(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<(), Refused> {
+pub fn handle_message_sell_item_message(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<(), Refused> {
     let holder = f.item(item).map(|i| i.owner).ok_or(Refused::NotHeld)?;
     if n < 2 || f.stacks(item) {
         return sell(f, store, item, n).map(drop);
@@ -313,7 +313,13 @@ pub fn sell_message(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Res
 /// list: one `BuyItem` of `n` for a count of one or an item that stacks, else one of each item of the item's stacking group
 /// until `n` are bought; an item of the group that is infinite is bought one at a time, `n` less those bought already, the
 /// walk ending there. A refusal ends it (the exe's false; here the refusal).
-pub fn buy_message(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> Result<(), Refused> {
+pub fn handle_message_buy_item_message(
+    f: &mut Functions<'_>,
+    store: u32,
+    buyer: u32,
+    item: u32,
+    n: i32,
+) -> Result<(), Refused> {
     if f.item(item).is_none() {
         return Err(Refused::NotHeld);
     }
@@ -662,19 +668,25 @@ mod tests {
             s.world.get_mut(i).unwrap().item.as_mut().unwrap().props.stacking_group = 7.0;
         }
         let first = s.world_first(store);
-        assert!(s.with(|f| buy_message(f, store, hero, first, 2)).is_ok());
+        assert!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, first, 2))
+                .is_ok()
+        );
         assert_eq!(s.held(hero).len(), 2);
         assert_eq!(s.held(store).len(), 1);
         // Asked for more than the group holds: what there is, and the walk ends well.
         let rest = s.world_first(store);
-        assert!(s.with(|f| buy_message(f, store, hero, rest, 5)).is_ok());
+        assert!(
+            s.with(|f| handle_message_buy_item_message(f, store, hero, rest, 5))
+                .is_ok()
+        );
         assert_eq!(s.held(hero).len(), 3);
         // Sold back, two of the three.
         let mine = s.world_first(hero);
         for i in s.world.backpack(hero).to_vec() {
             s.world.get_mut(i).unwrap().item.as_mut().unwrap().props.stacking_group = 9.0;
         }
-        assert!(s.with(|f| sell_message(f, store, mine, 2)).is_ok());
+        assert!(s.with(|f| handle_message_sell_item_message(f, store, mine, 2)).is_ok());
         assert_eq!((s.held(hero).len(), s.held(store).len()), (1, 2));
     }
 

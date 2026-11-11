@@ -63,17 +63,17 @@ impl TimeScale {
         }
         self.holders.retain(|&c| c != creature);
         if self.holders.is_empty() {
-            self.set(1.0, 0.0, None);
+            self.set_time_scale(1.0, 0.0, None);
         }
     }
 
     /// `ResetTimeScale` (0x005D8E50).
-    pub fn reset(&mut self) {
-        self.set(1.0, 0.0, None);
+    pub fn reset_time_scale(&mut self) {
+        self.set_time_scale(1.0, 0.0, None);
     }
 
     /// `SetTimeScale` (0x005D81C0): `by` is the creature asking, `None` for the engine's own (-1).
-    pub fn set(&mut self, scale: f32, ramp: f32, by: Option<u32>) {
+    pub fn set_time_scale(&mut self, scale: f32, ramp: f32, by: Option<u32>) {
         if by.is_some_and(|c| !self.holders.contains(&c)) {
             return;
         }
@@ -90,7 +90,7 @@ impl TimeScale {
     pub fn animation_event(&mut self, text: &str, creature: u32) {
         let value = text.trim().parse::<f32>().unwrap_or(0.0);
         if value > 0.0 {
-            self.set(value, EVENT_RAMP, Some(creature));
+            self.set_time_scale(value, EVENT_RAMP, Some(creature));
         }
     }
 
@@ -159,7 +159,7 @@ mod tests {
     fn the_ramp_eases_to_the_asked_scale() {
         let mut s = TimeScale::default();
         s.acquire(1);
-        s.set(0.5, 0.1, Some(1));
+        s.set_time_scale(0.5, 0.1, Some(1));
         assert_eq!(s.current(), 1.0);
         s.advance(0.05);
         assert!((s.current() - 0.75).abs() < 1e-5);

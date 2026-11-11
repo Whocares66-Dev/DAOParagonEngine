@@ -159,7 +159,7 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
     let journal = &mut world.journal;
     for p in all(install) {
         if types.contains(&p.entry_type) {
-            codex.add_entry(p.entry_type, &p.resref, p.name);
+            codex.add_codex_entry(p.entry_type, &p.resref, p.name);
         } else if p.entry_type == 14 && !journal.groups.iter().any(|g| g.eq_ignore_ascii_case(&p.resref)) {
             journal.groups.push(p.resref.clone());
         }
@@ -169,7 +169,7 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
     if !journal.groups.iter().any(String::is_empty) {
         journal.groups.push(String::new());
     }
-    codex.sort();
+    codex.sort_codex_entries();
     journal.codex = codex;
 }
 

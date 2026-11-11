@@ -307,7 +307,7 @@ pub(crate) fn set_weapon_state(
             .contains_key(&paragon_core::performing::overlay_row(wanted));
         // The `PlayOverlayAnimation` call (0x007A5013, 3.0 blend, not forced) is the clip's play.
         if has_clip {
-            play_overlay(world, performer, player, object, wanted, now);
+            play_overlay_animation(world, performer, player, object, wanted, now);
         }
         if let Some(on) = paragon_core::performing::overlay_path_trees(has_clip, in_combat, wanted) {
             performer.stance_wanted = on;
@@ -332,7 +332,7 @@ pub(crate) fn overlay_stance(
     drawn: bool,
     now: f32,
 ) {
-    if play_overlay(world, performer, player, object, drawn, now) {
+    if play_overlay_animation(world, performer, player, object, drawn, now) {
         if drawn {
             performer.stance_wanted = true;
         }
@@ -345,7 +345,7 @@ pub(crate) fn overlay_stance(
 /// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only where the
 /// weapons are not as asked, the creature has the clip and its own layer has no weight yet (0x00696B99; the other row's clip
 /// does not matter). Whether the clip was played.
-fn play_overlay(
+fn play_overlay_animation(
     world: &paragon_core::World,
     performer: &mut Performer,
     player: &mut AnimationPlayer,
@@ -462,12 +462,12 @@ pub(super) fn additive_animations(
             // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x006593A6).
             if performer
                 .last_row
-                .is_some_and(|r| paragon_core::animation::rows::state_of(data, r) == 1)
+                .is_some_and(|r| paragon_core::animation::rows::get_anim_state(data, r) == 1)
             {
                 continue;
             }
             // CCObject::PlayOverlayAnimation (0x00696B50) plays only a row of State 1 or 2, and, unforced, one whose weight is 0.
-            if !matches!(paragon_core::animation::rows::state_of(data, *row), 1 | 2) {
+            if !matches!(paragon_core::animation::rows::get_anim_state(data, *row), 1 | 2) {
                 continue;
             }
             if !*force
@@ -792,7 +792,7 @@ pub(super) fn deathblow(
                 command,
                 until: now + cast_len,
             });
-            c.4.stop(true);
+            c.4.stop_movement(true);
             c.4.speed = 0.0;
             c.4.running = false;
             c.3.play(&mut c.2, cast_node, BLEND);
@@ -901,7 +901,7 @@ pub(crate) fn state_zero(performer: &mut Performer, walker: &mut crate::world::l
 /// [`hard_stop`] on the performer and walker alone; the caller ends the clip's root motion (`RootMotion` taken off).
 pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
     performer.moving = false;
-    walker.stop(false);
+    walker.stop_movement(false);
     walker.set_state(crate::movement::transition::Motion::Idle);
     walker.held = None;
     walker.stop_row = 0;
@@ -1181,7 +1181,7 @@ pub(super) fn play_rows(
         // `HasAnimation`), and the chain of lengths its step (`AnimationStepLength`) sums where the fade is a code.
         let own = load(&mut performer, row);
         let replacement = if own.is_none() {
-            let r = paragon_core::animation::rows::replacement_of(&data, row & 0xffff);
+            let r = paragon_core::animation::rows::get_anim_replacement(&data, row & 0xffff);
             load(&mut performer, r).map(|c| (r, c))
         } else {
             None

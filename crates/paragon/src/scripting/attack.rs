@@ -345,7 +345,7 @@ impl Attacking<'_> {
                 if !shot.held
                     && let Some(o) = self.world.0.get_mut(object)
                 {
-                    o.creature.loaded.load(shot.key);
+                    o.creature.loaded.on_anim_event_projectile_load(shot.key);
                 }
                 // The load's end (`CProjectileManager::StartProjectile` 0x00679B10): the hook it will stick to, by the attack's
                 // result (`PickTargetHook` 0x006797D0, the C runtime's rand). An attack has no cast record's hook.
@@ -642,7 +642,7 @@ impl Attacking<'_> {
         }
         // In reach: stop (`StopMovement`, so the controller leaves state 1 and the turn below can begin from idle), turn to
         // face the target, and let the scripts resolve the blow.
-        body.walker.stop(true);
+        body.walker.stop_movement(true);
         // `CSSubActionHandler::AttackPrepare` (the attack's `CommandStep`, 0x007A6150, read 2026-11-06), once: the target gone or
         // dead fails -7 (tested above), then `SetWeaponState(attacker, 1, overlay 0)` (0x007A4F90): weapons not drawn get the
         // standing draw (sub-action 48 put in front, `DrawOrSheathe` 0x007A26E0, done at once where the overlay's draw is under
@@ -667,7 +667,7 @@ impl Attacking<'_> {
                 paragon_core::turn_attack_wanted(f, object, target)
             })
         {
-            self.turn_attack(object, target, body);
+            self.attack_pending_turn(object, target, body);
             return;
         }
         // The turn's goal (TurnToObject, sub-action 39, 0x007A69E0, `turn_goal`): the target's position for a ranged weapon,
@@ -799,7 +799,7 @@ impl Attacking<'_> {
     /// the clip's AttackImpact events, as a swing's; no reach, elevation or sight is tested, and the command's forced result is
     /// not passed to it. The sub-action's time is the row's `AnimationStepLength` (0x006957A0, `PlayAnimation` 0x007A4390 with
     /// flags 3 and 4 clear: the clip and what it runs on into up to the first loop, `paragon_core::animation::animation_step_length`).
-    fn turn_attack(&mut self, object: u32, target: u32, body: &mut Body<'_>) {
+    fn attack_pending_turn(&mut self, object: u32, target: u32, body: &mut Body<'_>) {
         let now = self.now;
         let turned = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_core::attack_pending_turn(f, object, target)
@@ -1275,7 +1275,7 @@ impl Body<'_> {
     /// its pause playing where it was already standing; a walker that was moving goes to state 3 and the walk system plays its
     /// stop clip and then hands to the pause.
     pub(super) fn stand(&mut self) {
-        self.walker.stop(!self.walker.driven);
+        self.walker.stop_movement(!self.walker.driven);
         if self.walker.motion == crate::movement::transition::Motion::Idle {
             let pause = self.performer.pause;
             self.transitions.play(self.player, pause, BLEND).repeat();

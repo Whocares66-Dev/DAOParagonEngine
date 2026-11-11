@@ -2107,7 +2107,7 @@ impl World {
         if matches!(mode, GameMode::Dialog | GameMode::Cutscene)
             && let Some(area) = crate::party::selection::current_area(self)
         {
-            self.stop_type_2_visuals_in_area(area);
+            self.clear_type2_effect_visuals_in_area(area);
         }
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.

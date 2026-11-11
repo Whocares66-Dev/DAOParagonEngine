@@ -9,18 +9,18 @@ use crate::world::game::Data;
 pub const STATE_LYING: i32 = 1;
 
 /// `GdaTables::GetAnimState` (0x005CA710): the row's `State` (column 0xE991BD51), -1 where the row or the cell is missing.
-pub fn state_of(data: &dyn Data, row: i32) -> i32 {
+pub fn get_anim_state(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(TABLE_ANIMATIONS, "State", row, "").unwrap_or(-1)
 }
 
 /// Whether a creature playing this row lies down: the tilt then allows its lying limits (0x006A7520 tests the current
 /// animation's `GetAnimState` == 1).
 pub fn is_lying(data: &dyn Data, row: i32) -> bool {
-    state_of(data, row) == STATE_LYING
+    get_anim_state(data, row) == STATE_LYING
 }
 
 /// `GdaTables::GetAnimReplacement` (0x005CA6E0): the row's `Replacement` (column 0xC47761F2), 0 where none.
-pub fn replacement_of(data: &dyn Data, row: i32) -> i32 {
+pub fn get_anim_replacement(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(TABLE_ANIMATIONS, "Replacement", row, "").unwrap_or(0)
 }
 
@@ -43,7 +43,7 @@ pub fn play_target(data: &dyn Data, row: i32, is_creature: bool, has: impl Fn(i3
     if !is_creature {
         return None;
     }
-    let replacement = replacement_of(data, row & 0xffff);
+    let replacement = get_anim_replacement(data, row & 0xffff);
     has(replacement).then_some(replacement)
 }
 
@@ -76,7 +76,7 @@ mod tests {
     fn a_row_with_state_one_lies_and_a_row_with_none_does_not() {
         assert!(is_lying(&Rows, 250));
         assert!(!is_lying(&Rows, 1));
-        assert_eq!(state_of(&Rows, 999), -1);
+        assert_eq!(get_anim_state(&Rows, 999), -1);
     }
 
     /// A creature without a row plays its replacement once, never the replacement's own; a missing name is empty.
