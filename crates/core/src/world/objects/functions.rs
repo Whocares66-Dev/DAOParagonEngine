@@ -340,7 +340,9 @@ impl Functions<'_> {
                 let team = m.pop_int()?;
                 let kind = m.pop_int()?;
                 let wanted = (kind > 0).then(|| 1 << kind.ilog2());
-                let mut ids: Vec<(i32, u32)> = if team == -1 {
+                // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without one.
+                let area = crate::party::selection::current_area(self.world);
+                let mut ids: Vec<(i32, u32)> = if team == -1 || area.is_none() {
                     Vec::new()
                 } else {
                     self.world
@@ -348,7 +350,9 @@ impl Functions<'_> {
                         .into_iter()
                         .filter_map(|id| {
                             let o = self.world.get(id)?;
-                            (Some(o.kind.bit()) == wanted && o.state.get("team").copied().unwrap_or(-1) == team)
+                            (Some(o.kind.bit()) == wanted
+                                && Some(o.area) == area
+                                && o.state.get("team").copied().unwrap_or(-1) == team)
                                 .then(|| (o.state.get("team_seq").copied().unwrap_or(0), id))
                         })
                         .collect()
@@ -440,6 +444,7 @@ impl Functions<'_> {
                 let made = self.create_object(kind, &template, l, &script, active, no_perm_death); // CALL 0x00687830 at 0x00669705
                 m.push(Value::Object(made));
             }
+            // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional (vm/functions.rs).
             707 => {
                 let area = m.pop_object()?;
                 let tag = m.pop_string()?;

@@ -420,7 +420,8 @@ impl Functions<'_> {
                 if c.kind != 0 {
                     match (command, value, usize::try_from(index)) {
                         (547, Value::Float(_), Err(_)) => c.floats.clear(),
-                        (551, Value::Object(_), Err(_)) => return Err("a negative command index".into()),
+                        // 0x0066F03D: CDataArrays::SetObject resizes the objects to index + 1 (0 for -1) and loses the value.
+                        (551, Value::Object(_), Err(_)) => c.objects.clear(),
                         (547, Value::Float(v), Ok(i)) => put(&mut c.floats, i, 0.0, v),
                         (551, Value::Object(v), Ok(i)) => put(&mut c.objects, i, OBJECT_INVALID, v),
                         (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
@@ -568,8 +569,12 @@ impl Functions<'_> {
             }
             // CommandDeathBlow 0x0066E860: handler (DAOLib dev/script_commands)
             246 => {
-                let target = m.pop_object()?;
+                let mut target = m.pop_object()?;
                 let death = m.pop_int()?;
+                // A third argument is an object that replaces the target (`0066E8DF CMP argc,2 / JLE`).
+                if args > DEATHBLOW_DECLARED_ARGUMENTS {
+                    target = m.pop_object()?;
+                }
                 let v = self.keep_command(CommandData {
                     kind: DEATHBLOW,
                     ints: vec![death],
@@ -861,12 +866,17 @@ impl Functions<'_> {
     }
 }
 
+/// The arguments script.ldf declares for CommandDeathBlow (0x0066E860): the target and the death flag.
+const DEATHBLOW_DECLARED_ARGUMENTS: u8 = 2;
+
 /// The arguments a command function may be given beyond script.ldf's count, popped by its exe handler only when
 /// the call's count says so: CommandFly's int (0x0066F5C0 pops it `if (1 < paramCount)`), which the shipped
 /// scripts were compiled with (rules_core, ai_main_h_2's creature scripts: 82 calls; script census).
 pub(crate) fn undeclared_arguments(command: u16) -> u8 {
     match command {
         811 => 1,
+        // CommandDeathBlow's optional replacing target object (0x0066E8DF).
+        246 => 1,
         _ => 0,
     }
 }

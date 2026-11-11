@@ -641,6 +641,7 @@ fn ability_lists_by_type_and_cooldown() {
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().abilities.extend([10, 20, 30]);
+    w.interface.quickbars.insert(c, Default::default()); // party data, or GetStats is 0 (0x00673144)
     let list = |w: &mut World, kind: i32, cooling: i32| {
         let script = Arc::new(Script::assemble(
             "test",
@@ -675,6 +676,7 @@ fn ability_list_keeps_each_types_order() {
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().abilities.extend([21, 12, 20, 10, 11]);
+    w.interface.quickbars.insert(c, Default::default()); // party data, or GetStats is 0 (0x00673144)
     let list = |w: &mut World, kind: i32, cooling: i32| {
         let script = Arc::new(Script::assemble(
             "test",

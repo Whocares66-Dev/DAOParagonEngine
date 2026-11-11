@@ -937,14 +937,15 @@ impl Functions<'_> {
                 // outward from the location, only the id and type-bit tests (inactive objects count), by 3-D squared distance.
                 let l = self.pop_location(m)?;
                 let kind = m.pop_int()?;
-                let count = m.pop_int()?;
+                // A count of 0 or less is 1 (0x006716AB), and the ids are cut to it (0x00671845).
+                let count = m.pop_int()?.max(1) as usize;
                 let sorted = area_by_x(self.world, l.area);
                 let world = &*self.world;
                 let found = crate::area_index::nearest_objects(
                     &sorted,
                     l.position,
                     kind as u32,
-                    count.max(0) as usize,
+                    count,
                     |id| {
                         world.get(id).map(|o| crate::area_index::Spatial {
                             kind: o.kind.bit().trailing_zeros() as u8 + 1,
@@ -953,7 +954,10 @@ impl Functions<'_> {
                     },
                     |id| world.get(id).map(|o| o.position[0]),
                 );
-                m.push(Value::Array(0x43, found.into_iter().map(Value::Object).collect()));
+                m.push(Value::Array(
+                    0x43,
+                    found.into_iter().take(count).map(Value::Object).collect(),
+                ));
             }
             669 => {
                 // ResetReaction (0x0065BBE0, reaction.md): SetReactionOverride's (471, any object,

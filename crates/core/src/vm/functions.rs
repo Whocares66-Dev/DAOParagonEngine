@@ -295,6 +295,16 @@ pub fn arity_of(command: u16) -> Option<u8> {
 
 /// script command 379, RemoveItemsByTag (0x006660C0).
 const COMMAND_REMOVE_ITEMS_BY_TAG: u16 = 379;
+/// script command 808, GetTeam (0x0066E570).
+const COMMAND_GETTEAM: u16 = 808;
+/// OBJECT_TYPE_CREATURE as a script's mask: the exe's default type 6 (0x0066E5D6) is floor(log2(32)) + 1.
+const OBJECT_TYPE_CREATURE_MASK: i32 = 32;
+/// script command 205, GetCreaturesInMeleeRing (0x006712F0).
+const COMMAND_GETCREATURESINMELEERING: u16 = 205;
+/// script command 180, GetItemsInInventory (0x00672410).
+const COMMAND_GETITEMSININVENTORY: u16 = 180;
+/// script command 707 = 0x2C3, GetObjectsInArea (0x00672CC0).
+const COMMAND_GETOBJECTSINAREA: u16 = 707;
 /// script command 843, BeginTrainingStep (0x00663760).
 const BEGIN_TRAINING_STEP: u16 = 843;
 /// script command 848, HighlightGuiElement (0x00663D30).
@@ -357,6 +367,15 @@ impl Host for Functions<'_> {
             // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`0066A106
             // CMP argc,1 / JLE`), else 0.
             CHARGEN_CLEAR_ABILITY_LIST if args <= 1 => Some(Value::Int(0)),
+            // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`), else it
+            // stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
+            COMMAND_GETTEAM if args <= 1 => Some(Value::Int(OBJECT_TYPE_CREATURE_MASK)),
+            // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`006713A1`), else 0.
+            COMMAND_GETCREATURESINMELEERING if args <= 4 => Some(Value::Int(0)),
+            // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone (`006724F7`), else 0.
+            COMMAND_GETITEMSININVENTORY if args <= 4 => Some(Value::Int(0)),
+            // GetObjectsInArea 707 (0x00672CC0, command 0x2C3): the tag is popped for more than 1 argument alone (`00672D3A`), else empty.
+            COMMAND_GETOBJECTSINAREA if args <= 1 => Some(Value::String(Arc::from(""))),
             _ => None,
         };
         let args = if let Some(default) = default {

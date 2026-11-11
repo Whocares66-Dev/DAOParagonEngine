@@ -14,6 +14,9 @@ use crate::world::properties::{BASE, CURRENT, TOTAL};
 /// visual radius (about 60m)").
 const VISUAL_RADIUS: f32 = 60.0;
 
+/// The hostile flag of GetCreaturesInMeleeRing that filters: exactly 1 (`0067143E CMP [ESP+0x20],1`).
+const HOSTILE_ONLY_FLAG: i32 = 1;
+
 /// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the
 /// constant at 0x00B0839C.
 const WEAPON_DEFAULT: f32 = -0.1;
@@ -296,7 +299,8 @@ impl Functions<'_> {
                 let owner = m.pop_object()?;
                 let start = m.pop_float()?;
                 let end = m.pop_float()?;
-                let hostile_only = m.pop_int()? != 0;
+                // The filter runs for exactly 1 (`0067143E CMP [ESP+0x20],1 / JNZ`), not any nonzero flag.
+                let hostile_only = m.pop_int()? == HOSTILE_ONLY_FLAG;
                 let ring = m.pop_int()?;
                 let found =
                     crate::combat::melee_ring::creatures_in_ring(self.world, owner, start, end, hostile_only, ring)
@@ -352,31 +356,33 @@ impl Functions<'_> {
                 let data = self.data;
                 let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
                 let now = self.world.now;
-                let found: Vec<i32> =
-                    self.world
-                        .get(o)
-                        .filter(|c| c.kind == ObjectType::Creature)
-                        .map_or(Vec::new(), |c| {
-                            let mut found = match kind {
-                                0 => c.abilities.talents_spells_skills(type_of),
-                                1..=3 => c.abilities.of_type(kind, type_of),
-                                _ => Vec::new(),
+                let found: Vec<i32> = self
+                    .world
+                    .get(o)
+                    .filter(|c| c.kind == ObjectType::Creature)
+                    // GetStats is 0 without the party data (stats+0x1B4), and no list is built (0x00673144).
+                    .filter(|_| crate::interface::quickbar::has_party_data(self.world, o))
+                    .map_or(Vec::new(), |c| {
+                        let mut found = match kind {
+                            0 => c.abilities.talents_spells_skills(type_of),
+                            1..=3 => c.abilities.of_type(kind, type_of),
+                            _ => Vec::new(),
+                        };
+                        if cooling {
+                            let left = |a: i32| {
+                                c.creature
+                                    .cooldowns
+                                    .get(&(a, String::new()))
+                                    .map_or(0.0, |&end| end - now)
                             };
-                            if cooling {
-                                let left = |a: i32| {
-                                    c.creature
-                                        .cooldowns
-                                        .get(&(a, String::new()))
-                                        .map_or(0.0, |&end| end - now)
-                                };
-                                for i in (0..found.len()).rev() {
-                                    if left(found[i]) <= 0.0 {
-                                        found.swap_remove(i);
-                                    }
+                            for i in (0..found.len()).rev() {
+                                if left(found[i]) <= 0.0 {
+                                    found.swap_remove(i);
                                 }
                             }
-                            found
-                        });
+                        }
+                        found
+                    });
                 m.push(Value::Array(INTS, found.into_iter().map(Value::Int).collect()));
             }
             610 => {
