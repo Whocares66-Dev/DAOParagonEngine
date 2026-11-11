@@ -263,7 +263,7 @@ pub(in crate::scripting) fn effect_poses(
             let from_lent = playing.is_some_and(|r| performer.borrowed_clips.contains_key(&r));
             performer.borrowed = None;
             performer.borrowed_clips.clear();
-            if let Some(row) = paragon_core::performing::lent_tree_replay(playing, from_lent, looping)
+            if let Some(row) = paragon_core::performing::lent_tree_replay(playing, from_lent, looping) // 0x006B93B1
                 && let Some((node, length)) = load_row(
                     &install.0,
                     &mut graphs,
@@ -277,6 +277,7 @@ pub(in crate::scripting) fn effect_poses(
             {
                 let fade = Duration::from_millis(
                     u64::try_from(paragon_core::performing::blend_length(
+                        // 0x006B5C70
                         (length * paragon_core::ai_slice::MS_PER_SECOND) as i32,
                         paragon_core::performing::BLEND_CODE_FIFTH,
                     ))
@@ -410,6 +411,7 @@ pub(in crate::scripting) fn effect_poses(
                 ) {
                     let repeat = looping(animation);
                     let lengths = paragon_core::performing::death_chain_lengths(&data, animation, |r| {
+                        // 0x007A4D5F
                         load_row(
                             &install.0,
                             &mut graphs,
@@ -423,6 +425,7 @@ pub(in crate::scripting) fn effect_poses(
                         .map(|c| c.1)
                     });
                     let step_seconds = clip_step_seconds(
+                        // 0x007A72E8
                         &install.0, &data, tree, &performer, &world.0, object.0, animation, &lengths,
                     );
                     // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290, its

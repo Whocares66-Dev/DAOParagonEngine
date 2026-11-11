@@ -1335,7 +1335,7 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     // A load reads no saved active list: `CCParty::Load` (0x00637D50) loads each creature of the saved list, whose
     // `LoadFromStruct` (0x006BE980) calls `SetFollowerState` (0x0063B9A0) and so `CCParty::Add` (0x00637560), the rank rule.
     // A member the save restores is in the active party as `CCParty::Add` leaves one (0x00637760).
-    if in_party(world, o)
+    if in_party(world, o) // 0x006A8B06: RestoreState's add
         && let Some(c) = world.get_mut(o)
     {
         c.lod_class = crate::world::LOD_CLASS_PARTY;
