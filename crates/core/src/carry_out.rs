@@ -181,23 +181,19 @@ pub fn talk_waits(world: &World, target: u32, started: &mut bool) -> Result<bool
 /// EVENT_TYPE_DIALOGUE (18) run on a creature's or placeable's script, as a start-conversation
 /// command's sub-action 12 runs it on its second step (0x007A3700; [`talk_waits`] is the first): its creator the speaker,
 /// resource 0 the dialog named; the command done with success. A target dead by now fails the command (-1) and says nothing.
-/// INFERRED: the event queued for this tick where the exe runs the script at once (`RunEventScript`).
-pub fn speak_to(world: &mut World, target: u32, speaker: u32, file: String) {
-    if world.get(target).is_none() || world.is_dead(target) {
-        world.complete(speaker, crate::FAILED);
+/// The event runs at once on the target's script (`CCObject::RunEventScript`, the call at 0x007A37DA), before the command
+/// is answered done, as [`crate::Functions::run_event_script`] does.
+pub fn speak_to(f: &mut crate::Functions<'_>, target: u32, speaker: u32, file: String) {
+    if f.world.get(target).is_none() || f.world.is_dead(target) {
+        f.world.complete(speaker, crate::FAILED);
         return;
     }
     let mut e = EventData::new(18);
     e.target = target;
     e.creator = speaker;
     e.resources = vec![file];
-    let at = world.now;
-    world.queue(Queued {
-        at,
-        event: e,
-        script: None,
-    });
-    world.complete(speaker, SUCCESSFUL);
+    f.run_event_script(target, e);
+    f.world.complete(speaker, SUCCESSFUL);
 }
 
 /// `s_flyMaxDistance` (0x00C0F6AC, a float in the exe's data: 30.0): the furthest `Fly` (sub-action 47) goes.
@@ -316,18 +312,26 @@ pub enum TreeChange {
     Apply { kind: i32, name: String, flag: bool },
 }
 
-/// `RemoveTemporaryTrees`: for a creature, flag 0 removes the temporary trees and otherwise the tree named is applied; any other
-/// owner nothing. INFERRED: its answer (the code leaves no value in the result register), taken as done, 1.
-pub fn animation_trees(creature: bool, kind: i32, name: &str, remove: bool, flag: bool) -> Option<TreeChange> {
-    creature.then(|| {
-        if remove {
-            TreeChange::RemoveTemporary
-        } else {
-            TreeChange::Apply {
-                kind,
-                name: name.to_owned(),
-                flag,
-            }
+/// `RemoveTemporaryTrees` (0x007A2110): for a creature, flag 0 removes the trees (`RemoveTemporaryAnimationTrees`) and otherwise the tree named is
+/// applied, and the sub-action answers done (1, `MOV EAX,1` at 0x007A21DD); any other owner has nothing done and the
+/// sub-action fails (-1, `OR EAX,-1` at 0x007A2157).
+pub fn remove_temporary_trees(
+    creature: bool,
+    kind: i32,
+    name: &str,
+    remove: bool,
+    flag: bool,
+) -> Result<TreeChange, i32> {
+    if !creature {
+        return Err(crate::FAILED);
+    }
+    Ok(if remove {
+        TreeChange::RemoveTemporary
+    } else {
+        TreeChange::Apply {
+            kind,
+            name: name.to_owned(),
+            flag,
         }
     })
 }

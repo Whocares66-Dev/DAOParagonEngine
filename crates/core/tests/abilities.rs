@@ -1040,3 +1040,36 @@ fn raise_projectile_launched_0x006afa40_pops_the_queue_and_raises_no_event_for_n
     assert!(!w.get(caster).unwrap().creature.loaded.look_loaded);
     assert_eq!(w.get(caster).unwrap().creature.loaded.queue, [71]);
 }
+
+/// The use's sub-action 8 (0x007A7440): the item is object 1 of the cast's events only for an item ability (`AbilityType` 4,
+/// 0x007A757B); a spell used with an item set leaves it invalid.
+#[test]
+fn use_ability_0x007a7440_object_1_is_the_item_only_for_an_item_ability() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area);
+    let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
+    let mut scripts = core();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Rows);
+    f.scripts = Some(&mut scripts);
+    cast_impact(&mut f, c, SPELL, c, potion, [0.0; 3], &[]);
+    let queued = w.next_due().expect("queued");
+    assert_eq!(queued.event.objects[1], OBJECT_INVALID);
+}
+
+/// 0x007A747A: a use by an object that is not a creature fails -3 (`COMMAND_FAILED_INVALID_DATA`); the exe asks no health of
+/// the creature, so a dead one goes on.
+#[test]
+fn use_ability_0x007a7440_a_non_creature_fails_invalid_data_and_a_dead_creature_goes_on() {
+    let (mut w, area) = world();
+    let door = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let c = creature(&mut w, area);
+    common::set_health(&mut w, c, 0.0);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Rows);
+    assert_eq!(
+        cast_start(&mut f, door, SPELL, c, OBJECT_INVALID, [0.0; 3]),
+        Err(paragon_core::INVALID_DATA)
+    );
+    assert_eq!(cast_start(&mut f, c, SPELL, c, OBJECT_INVALID, [0.0; 3]), Ok(()));
+}

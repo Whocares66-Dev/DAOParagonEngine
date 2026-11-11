@@ -1137,3 +1137,12 @@ fn remove_items_by_tag_0x006b3410_returns_only_the_equipment_move_when_the_backp
     assert!(r.w.get(packed).is_some(), "and destroyed by no one");
     assert!(r.w.get(worn).is_none(), "the equipment's move is destroyed");
 }
+
+/// `Equipment::SwitchToSet` (0x007977D0, 0x0079780C): a set at or past the set count (two) changes nothing.
+#[test]
+fn switch_to_set_0x007977d0_ignores_a_set_past_the_count() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, [0.0; 3]);
+    call(&mut w, c, 273, &[O(c), I(5)]);
+    assert_eq!(w.get(c).unwrap().state.get("weapon_set").copied().unwrap_or(0), 0);
+}

@@ -72,6 +72,11 @@ pub fn apply(
     if world.0.interface.show_gore != show_gore {
         world.0.interface.show_gore = show_gore;
     }
+    // LootShimmer (ClientOptions +0x1D8+0xC): off, a type 2 effect starts no visual (0x007A01CD).
+    let loot_shimmer = t.options.get(&["GameOptions", "LootShimmer"]).as_deref() != Some("0");
+    if world.0.interface.loot_shimmer != loot_shimmer {
+        world.0.interface.loot_shimmer = loot_shimmer;
+    }
     let want = Volumes::from_options(&t.options);
     if *volumes != want {
         *volumes = want;

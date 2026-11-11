@@ -337,6 +337,10 @@ pub struct Interface {
     /// 0x0065D5D0's helper 0x00838210): with it off the creature's gore level answers 0.0, to the scripts and to the model's
     /// threshold alike. The host sets it from its options; on by default, as the game's.
     pub show_gore: bool,
+    /// The loot shimmer option (`GameOptions.LootShimmer`, the ClientOptions byte at +0x1D8+0xC, read at 0x007A01CD by
+    /// `EffectsManager::ApplyEffectType2` 0x007A01A0): with it off a type 2 effect starts no visual. The host sets it from
+    /// its options; on by default.
+    pub loot_shimmer: bool,
     /// The graphics detail option (`VideoOptions.GraphicsDetailLevel`, the ClientOptions attribute at +0x4F0 that
     /// `GetGraphicsDetailLevel`, 0x00654CE0, answers; DAOLib dev/script_commands/actionsys.md), which the host sets from its
     /// options. `_EffectDOT` (effect_dot2_h.nss:154) puts a damage over time's crust (fire's 10) in its EFFECT_INTEGER_VFX
@@ -577,6 +581,7 @@ impl Default for Interface {
             camera_zoom: None,
             game_difficulty: 1,
             show_gore: true,
+            loot_shimmer: true,
             graphics_detail_level: 3,
             start_chargen: None,
             chargen_import_enabled: false,

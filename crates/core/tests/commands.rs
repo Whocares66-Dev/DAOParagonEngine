@@ -221,3 +221,53 @@ fn set_is_statue_ends_a_static_command_under_way_0x0069f4b3() {
     assert!(w.get(c).unwrap().current.is_none());
     assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
 }
+
+/// `EffectsManager::ApplyEffectType2` (0x007A01A0, 0x007A01CD): the type 2 effect's visual starts only with the LootShimmer
+/// option on; engine int 0 is written either way.
+#[test]
+fn apply_effect_type_2_0x007a01a0_starts_its_visual_only_with_loot_shimmer_on() {
+    use paragon_core::Value::{Engine as E, Float, Int, Object};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let shown = |w: &mut World, on: bool| {
+        w.interface.loot_shimmer = on;
+        let id = w.keep(paragon_core::EngineData::Effect(paragon_core::EffectData {
+            kind: 2,
+            ints: vec![77],
+            ..Default::default()
+        }));
+        let effect = E(paragon_core::Engine { kind: 0x13, id });
+        call(
+            w,
+            hero,
+            597,
+            &[Int(1), effect, Object(c), Float(0.0), Object(hero), Int(0)],
+        );
+        let e = w
+            .get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .rev()
+            .find(|e| e.kind == 2)
+            .unwrap()
+            .clone();
+        assert_eq!(e.engine.ints.first(), Some(&0x47B));
+        e.engine.ints.get(2).copied().unwrap_or(0)
+    };
+    assert_eq!(shown(&mut w, false), 0);
+    assert_eq!(shown(&mut w, true), 77);
+}
+
+/// `CSSubActionHandler::RemoveTemporaryTrees` (0x007A2110): a creature owner is done (1, 0x007A21DD) with its tree change; any
+/// other owner fails the sub-action (-1, 0x007A2157).
+#[test]
+fn remove_temporary_trees_0x007a2110_answers_failed_without_a_creature() {
+    use paragon_core::carry_out::{TreeChange, remove_temporary_trees};
+    assert_eq!(remove_temporary_trees(false, 1, "t", true, false), Err(-1));
+    assert_eq!(
+        remove_temporary_trees(true, 1, "t", true, false),
+        Ok(TreeChange::RemoveTemporary)
+    );
+}

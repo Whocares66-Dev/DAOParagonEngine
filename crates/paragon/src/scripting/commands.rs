@@ -381,7 +381,10 @@ pub(crate) fn carry_out(
                 .and_then(|o| o.current.as_ref())
                 .is_some_and(|c| c.kind == START_CONVERSATION)
             {
-                speak_to(&mut world.0, target, object.0, file);
+                // RunEventScript at once on the target (0x007A37DA), as the dialogue's own deliveries run it.
+                crate::scripting::with_world_functions(&mut world.0, &install.0, &mut cache, talks.as_deref(), |f| {
+                    speak_to(f, target, object.0, file)
+                });
             }
             continue;
         }

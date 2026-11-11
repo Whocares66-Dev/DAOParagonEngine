@@ -445,9 +445,11 @@ impl Functions<'_> {
         }
         let row = e.ints.first().copied().unwrap_or(0);
         let (mut a, tag) = AoeData::shaped(self.data, row);
-        a.creator = match self.world.object(e.creator) {
-            Some(_) => e.creator,
-            None => OBJECT_INVALID,
+        // The effect's creator stays when no object has that id (a destroyed caster); only one found that is not a CCObject
+        // (an area, slot 0x18 answering 0) is reset to -1 (`ApplyAreaOfEffect` 0x007A04BA).
+        a.creator = match self.world.get(e.creator) {
+            Some(o) if !o.kind.is_object() => OBJECT_INVALID,
+            _ => e.creator,
         };
         a.stationary = at_location;
         a.ability = e.ability;

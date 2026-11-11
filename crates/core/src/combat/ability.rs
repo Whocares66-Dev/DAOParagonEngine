@@ -843,8 +843,13 @@ pub fn cast_start(
     item: u32,
     point: [f32; 3],
 ) -> Result<(), i32> {
-    if f.world.get(caster).is_none() || f.world.creature_dead(caster) {
-        return Err(FAILED);
+    // No creature (the object's slot 0x10 answers none): -3, `COMMAND_FAILED_INVALID_DATA` (0x007A747A). The exe asks no
+    // health of it.
+    if f.world
+        .get(caster)
+        .is_none_or(|o| o.kind != crate::world::ObjectType::Creature)
+    {
+        return Err(crate::commands::INVALID_DATA);
     }
     let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
     if crate::effects::effects_flags(f.world, f.data, caster) & disabled_mask(row.ability_type) != 0 {
@@ -861,7 +866,13 @@ pub fn cast_start(
     e.creator = caster;
     e.target = caster;
     e.ints = vec![ability];
-    e.objects = vec![caster, item, target];
+    // Object 1 is the item only for an item ability (`AbilityType` 4, 0x007A757B), else invalid.
+    let item_object = if row.ability_type == ITEM_TYPE {
+        item
+    } else {
+        OBJECT_INVALID
+    };
+    e.objects = vec![caster, item_object, target];
     e.locations = vec![location_of(f.world, caster, target, point)];
     if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
         f.log
@@ -928,12 +939,14 @@ pub fn cast_impact(
 ) {
     // Int 1 from the caster's cast record, as SetAbilityResult filled it (combat.rs's CastRecord; 0 for no creature).
     let result = f.world.get(caster).map_or(0, |o| o.creature.cast.resistance);
-    let e = impact_event(f.world, caster, ability, target, item, point, more, result);
     let item_ability = f
         .data
         .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
         .unwrap_or(0)
         == ITEM_TYPE;
+    // Object 1 of the event is the item only for an item ability (0x007A757B's test, `AbilityType` 4), else invalid.
+    let item_object = if item_ability { item } else { OBJECT_INVALID };
+    let e = impact_event(f.world, caster, ability, target, item_object, point, more, result);
     if !(item_ability && crate::party::in_party(f.world, caster)) || f.scripts.is_none() {
         queue_impact(f.world, caster, e);
         if item_ability && crate::party::in_party(f.world, caster) {
@@ -1564,15 +1577,6 @@ mod tests {
         // Object 0 the caster alone (0x006AFB07).
         // An object the event does not set reads as the array's default.
         assert_eq!(objects(&world, caster), [caster, u32::MAX, u32::MAX]);
-        // A dead caster casts nothing.
-        world.set_dead_for_test(caster, true);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
-        assert_eq!(
-            cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
-            Err(FAILED)
-        );
     }
 
     /// An effect's clip with N impact events raises hits 1..N to ability_core, as the vanilla log of #262 has

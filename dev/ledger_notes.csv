@@ -11507,6 +11507,7 @@ gog,decision,note
 0x00797660,replaced,"Equipment::RemoveItemWhereHeld: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x00797700,replaced,"Equipment::Save: SavegameEquipmentActiveSet and the item list; written by native/save_write.inc (activeSet, SyncItems with each item's slot and weapon set)."
 0x007977b0,replaced,"Equipment::GetSetCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
+0x007979eb,left,"Equipment::SwitchToSet: left: CCCreature::Equip (0x006BC7F0) refusing an item of the set being switched in; Paragon's phase 2 puts back items that phase 1 or the save took from slots of this creature, which it equipped, so none is refused until the set's storage can hold an item the creature cannot use (a script's AddItemToSet is not in the code read)."
 0x00797b80,replaced,"Equipment::ContainsItem: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x00797c80,replaced,"Equipment::FindItemLocation: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 0x00798040,not-needed,C++ destructor: Rust drops the value. (DirtyFlaggable::~DirtyFlaggable)
@@ -11675,6 +11676,7 @@ gog,decision,note
 0x0079f110,not-needed,EffectsManager::MarkStaticsInitialized: Plain constructor or flag of a record; Rust initializes the struct.
 0x0079f120,not-needed,EffectsManager constructor and destructor: two arrays made empty and freed; Rust drops them.
 0x0079f140,not-needed,EffectsManager constructor and destructor: two arrays made empty and freed; Rust drops them.
+0x0079f1d0,left,"EffectsHolder::TryStartEffectAnimation: left: Paragon starts no sync animation clip in core (the clip start, holder slot 0x70, is the host's); the strict > priority test and the IsNotDeathblowing gate (0x006953C0) decide only whether the host starts a clip, and sync.rs refusal() already refuses a sync effect when the top effect's priority is not lower, before the apply goes on; a modelled start needs the host's clip request, done with the animation port."
 0x0079f1e0,not-needed,EffectsHolder::AddEffectListField defines the save template's field; daolib-sys writes SavegameEffectList through DAOLib's writer
 0x0079f1f0,not-needed,EffectsHolder::HasEffectListField tests the save struct for 16623; the reader is DAOLib's
 0x0079f200,replaced,"SEffectsHolder::WriteToSave forwards to the list's writer; saved_effects in crates/core/src/effects/holder.rs, written by crates/paragon/src/save/capture.rs"
@@ -11686,6 +11688,8 @@ gog,decision,note
 0x0079f480,not-needed,The singleton accessor of the effects manager: the manager's rules are methods on Functions (effects/manager.rs).
 0x0079f6c0,replaced,"SEffectsHolder::HasEffectOfType: has_effect_of_type in crates/core/src/effects/holder.rs, used by animate_effect"
 0x0079fa70,left,"EffectsManager::FitDurationToVisual: left: the flag-set path is for an instant effect that is not a type-4 visual; those visuals are played once by the host (instant_visuals) and never held, so there is no held visual to remove from the holder."
+0x0079fc67,left,"EffectsManager::StartEffectVisual: left: ShouldStartEffectVisual (0x007C4A60) refuses only an INSTANT effect (+0x28 == 1) whose holder's slot 0x64 answers above 2; apply.rs drops every instant effect before visual_row is asked (the host plays an instant visual once), so a held visual is never refused by it and the answer of slot 0x64 is not read."
+0x0079fcd5,left,EffectsManager::StartEffectVisual: left: the exe's write of engine int 2 = 0 on a refusal is seen only by a script reading EFFECT_INTEGER_VFX of an effect whose visual was not made; visual_row is a read filter and no shipped script reads the integer back after the apply (they write it before).
 0x0079fd00,replaced,"SEffectsHolder::StartHeldVisualEffect restarts a held effect's visual by id; the host draws held visuals from the effect list (EffectData::visual_row, crates/paragon/src/render/vfx/start.rs)"
 0x007a00a0,left,"EffectsManager::ApplyVisualEffect: left: an innate type-4 visual on a holder with a top death effect, the already-made check on a replay and the LOD refusal concern only visuals the host draws on a dead holder or a far model (band 3, beyond about 29 m of the camera); none is seen."
 0x007a0200,replaced,A visual's stop is the host's (render/vfx/playing.rs); the core marks visual_stopped and drops the effect.
@@ -11714,6 +11718,7 @@ gog,decision,note
 0x007a2650,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
 0x007a2990,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
 0x007a2a50,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
+0x007a3761,left,"CSSubActionHandler::Talk: left: the exe has no check beyond flag 0 and Paragon's second step runs only while the command is still START_CONVERSATION; a sub-action cannot outlive its command in the exe (the command's clear drops its sub-actions), so the checks agree."
 0x007a48b0,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
 0x007a49e0,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
 0x007a4af0,not-needed,"Sub-actions nothing adds (types 3, 19, 20, 44 to 46 have no creator)."
@@ -11722,6 +11727,7 @@ gog,decision,note
 0x007a68f0,not-needed,No creator in the exe or scripts (sub-actions made only by engine commands with no creator found); reversible if one turns up.
 0x007a6c10,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
 0x007a73f0,not-needed,SubActionPool::ReleaseAll gives every pooled SubAction record back and empties the pool; sub-actions are plain values dropped with their command here.
+0x007a779b,left,"CSSubActionHandler::UseAbility: left: IsActivePartyMember (0x006A2CE0) is CCParty::IsInParty, the active list; crate::party::in_party is that same test (active or locked-active, not a non-party follower), so the two games agree."
 0x007a7840,not-needed,C++ destructor: Rust drops the value. (SubActionPool::~SubActionPool)
 0x007a98c0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubActionPool::SubActionPool)
 0x007aaa50,replaced,CombatAnimPicker::CombatAnimPicker builds the table and the empty map of each attacker's last pick; the performer's swing_pick keeps that memory.

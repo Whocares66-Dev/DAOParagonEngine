@@ -348,3 +348,33 @@ mod aoe {
         assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
     }
 }
+
+/// `EffectsManager::ApplyAreaOfEffect` (0x007A0230, 0x007A04BA): the effect's creator stays on the area of effect when no
+/// object has that id (a caster since destroyed); only a creator found that is not a CCObject (an area) is reset to -1.
+#[test]
+fn apply_area_of_effect_0x007a0230_keeps_a_creator_no_object_has() {
+    use paragon_core::Value::{Engine as E, Float, Int, Object};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let apply = |w: &mut World, creator: u32| {
+        let id = w.keep(paragon_core::EngineData::Effect(paragon_core::EffectData {
+            kind: 5,
+            creator,
+            ..Default::default()
+        }));
+        let effect = E(paragon_core::Engine { kind: 0x13, id });
+        call(
+            w,
+            hero,
+            597,
+            &[Int(1), effect, Object(c), Float(0.0), Object(creator), Int(0)],
+        );
+        let ids = w.ids();
+        ids.into_iter()
+            .find_map(|i| w.get(i).and_then(|o| o.aoe.as_ref()).map(|a| a.creator))
+            .expect("an area of effect was made")
+    };
+    let gone = 0x7ffe_0001;
+    assert_eq!(apply(&mut w, gone), gone, "no such object: the id stays");
+}

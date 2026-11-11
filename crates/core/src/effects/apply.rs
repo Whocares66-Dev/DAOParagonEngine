@@ -243,7 +243,10 @@ impl Functions<'_> {
         // here, before the effect is listed; type 2's (0x007A01A0) sets engine int 0 and starts its visual as type 4's does.
         if e.kind == TYPE_2 {
             put(&mut e.engine.ints, 0, 0, TYPE_2_ENGINE_INT);
-            start_visual(e, target);
+            // The LootShimmer option's byte, zero at 0x007A01CD: the handler answers 0 and starts no visual.
+            if self.world.interface.loot_shimmer {
+                start_visual(e, target);
+            }
         }
         if self.world.apply_native_numbers(target, e) == 1 {
             e.invalid = true;

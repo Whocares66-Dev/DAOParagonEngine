@@ -16,6 +16,9 @@ pub(crate) const EQUIP_UNUSABLE: u8 = 2;
 const HEAVY_OFF_HAND_ABILITY: i32 = 3036;
 /// The slots an `Equipment` adds (0x00798C60 loops 0 to 0x14).
 const EQUIPMENT_SLOTS: i32 = 20;
+/// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch to
+/// one not below it returns at once (`SwitchToSet` 0x0079780C).
+const WEAPON_SET_COUNT: i32 = 2;
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -881,7 +884,7 @@ impl Functions<'_> {
 
     fn switch_sets(&mut self, creature: u32, next: i32) {
         let now = active_set(self.world, creature);
-        if now == next || self.world.get(creature).is_none() {
+        if !(0..WEAPON_SET_COUNT).contains(&next) || now == next || self.world.get(creature).is_none() {
             return;
         }
         for slot in WEAPON_SLOTS {
