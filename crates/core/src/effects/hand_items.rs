@@ -114,9 +114,8 @@ pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32
 /// party, the hand items get the stealth effect while the stealth int (+0x7F0) is nonzero (`ApplyHandItemStealth`, 0x006BC446)
 /// and lose it when it is zero (`ClearHandItemStealth`, 0x006BC459), and the byte is cleared. Outside the party the exe applies
 /// the shown-in-room flag to the creature's effect visuals (`ApplyShownInRoomFlag`, 0x006BC495), which Paragon's visuals read
-/// from the creature itself ([`crate::world::creature::set_shown_in_room`]), and clears the byte only when the effects
-/// holder's owner chain gives an object with +0x1BC set (0x006BC46C to 0x006BC491, not read further: INFERRED, #169); here the
-/// byte is cleared.
+/// from the creature itself ([`crate::world::creature::set_shown_in_room`]), and clears the byte when the effects holder's owner
+/// chain gives an object with +0x1BC set (0x006BC46C to 0x006BC491); Paragon clears it for every creature outside the party.
 pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
     let Some(o) = f.world.get(creature) else { return };
     if !o.creature.timers.stealth_dirty {
