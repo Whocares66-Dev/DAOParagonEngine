@@ -8629,6 +8629,7 @@ gog,decision,note
 0x006f1cf0,left,"Journal::AddEntry: left (#2): the description, area tag and offer id a saved bare entry keeps belong to the save's QEST reading (paragon-agent-2's); #1 (Updated stays false) is ported."
 0x006f1df0,left,"Journal::AddPlotGroup: left: membership answers are the same (a plot of entry type 14 is a group); the groups' Name, expanded flags and Priority are served to the journal movie from views.rs and are bound to the save's GROU list, which is the save work of paragon-agent-2."
 0x006f1fe0,left,"Journal::RebuildPlotGivers: left: Paragon marks the same givers (the flag SetPlotGiver sets, in the player's area, active); only the list order, a kind other than creature or placeable and the no-controlled-creature area -1 differ, none reached by shipped plot givers."
+0x006f20e0,left,"Journal::RebuildPlotDestinations: ported the root plot, first-GUID tooltip, first-match stop, exact compare and empty-name match (panels::map::destination_tip); left: the gate on the party PlotManager (Paragon's journal always exists, the area is the controlled creature's, so the player test is the same) and the +0x259 mark on every tagged object (the map draws by tag membership, nothing visible differs)."
 0x006f2b50,not-needed,CodexEntry::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006f2b60,not-needed,CodexEntry::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006f2b70,not-needed,CodexEntry::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
@@ -15404,4 +15405,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x006f20e0,left,"Journal::RebuildPlotDestinations: ported the root plot, first-GUID tooltip, first-match stop, exact compare and empty-name match (panels::map::destination_tip); left: the gate on the party PlotManager (Paragon's journal always exists, the area is the controlled creature's, so the player test is the same) and the +0x259 mark on every tagged object (the map draws by tag membership, nothing visible differs)."
