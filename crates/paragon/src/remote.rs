@@ -937,10 +937,10 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
-        paragon_core::select(script, o, false);
+        paragon_core::select(&mut paragon_core::Functions::new(script), o, false);
     }
     if let Some(o) = add {
-        paragon_core::select(script, o, true);
+        paragon_core::select(&mut paragon_core::Functions::new(script), o, true);
     }
     if param(&params, "all").and_then(Value::as_bool).unwrap_or(false) {
         paragon_core::select_all(script);
