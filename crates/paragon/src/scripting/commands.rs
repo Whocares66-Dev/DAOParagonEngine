@@ -462,6 +462,7 @@ pub(crate) fn carry_out(
             || performer.searching.is_some())
             && current.is_some_and(|c| c.is_none_or(|k| k == USE_ABILITY))
         {
+            let animating = performer.animation.is_some();
             performer.moving = false;
             performer.until = None;
             performer.animation = None;
@@ -483,7 +484,19 @@ pub(crate) fn carry_out(
             // An ability in its place plays its own clips (`use_abilities`: its approach's walk or stand, then its conjure or
             // cast), which may have begun this frame already: a pause here would take the cast clip's place (Wynne's Arcane
             // Bolt ordered over her AI's Wait played Cast Direct end 290 and never Cast Direct 246).
-            if current == Some(None) {
+            // A cleared PlayAnimation stops no clip (`Commands::PlayAnimationEnd` 0x00746E80): its clip runs out.
+            if current == Some(None) && animating {
+                let row = performer
+                    .current_row(transitions.main())
+                    .unwrap_or(crate::creature::clipset::PAUSE_ROW);
+                super::performer::let_clip_run_out(
+                    &performer,
+                    &mut transitions,
+                    &player,
+                    &InstallData::new(&install.0, None),
+                    row,
+                );
+            } else if current == Some(None) {
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, BLEND).repeat();
             }
@@ -1914,6 +1927,12 @@ pub(crate) fn carry_out(
                 continue;
             }
             performer.kept = None;
+            // The tree change a kind 0 or 1 carries is sub-action 5 at the front: carried out before the clip plays.
+            if let Some((order, true)) = paragon_core::performing::animation_tree_order(&command)
+                && let Some(o) = world.0.get_mut(object.0)
+            {
+                o.creature.tree_orders.push(order);
+            }
             performer.animation = Some(PlayingAnimation::new(&command));
             let mut body = Body {
                 performer: &mut performer,

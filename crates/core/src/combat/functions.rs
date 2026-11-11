@@ -769,6 +769,8 @@ impl Functions<'_> {
                     }
                     let before = c.appearance;
                     c.appearance = if id == -1 { original } else { row };
+                    // `CCCreature::SetAppearance` files the creature under LOD class 1 (0x006C1551).
+                    c.lod_class = crate::world::LOD_CLASS_LEFT;
                     let changed = c.appearance != before;
                     // 0x006C1400 sets the animation player up again, which works the weapon style out (items.rs).
                     self.appearance_changed(o);

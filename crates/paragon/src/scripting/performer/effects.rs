@@ -52,9 +52,13 @@ pub(in crate::scripting) fn end_replaced_motion(commands: &mut Commands, entity:
 /// `ApplyAnimationPlacement` (0x007A3370, from `PlayClipTimed` 0x007A4D50: the end time `max(101, ftol(percentage x the
 /// clip's ms))`, [`paragon_core::sync::end_ms`]) and its output stepped by the movement controller, so walls stop it
 /// (creature/root_motion.rs). A clip with none (the loops) moves nobody, and a root motion of the pose before is over.
-/// INFERRED (#169): the root motion's place starts at the holder's (its Reset is unread), the clip's translation scale
-/// (+0x34) and rate (+0x30) are 1 for an effect's clip, `AnimationStepLength` (0x006957A0) is the clip's length, and byte
-/// +0x6A (a lerp with no gob track) is never set for an effect.
+/// The root motion starts at the holder's place and facing as the clip is played (`AnimBase::PlayAnimationById` 0x00A5E670 hands
+/// `RootMotion::Start` 0x00A65BD0 the object's current position and orientation); Start sets both scales (+0x34, +0x38) to 1.0
+/// and the rate (+0x30) to the play call's speed, 1.0 for an effect's clip (`PlayClipTimed`'s call); `RootMotion::Reset` (0x00A65CF0) leaves
+/// the place alone. `seconds` is the clip's step length (`clip_step_seconds`). Byte +0x6A (an update with no clip) is cleared when
+/// an effect is applied (`SEffectsHolder_OnSyncEffectApplied` 0x006B9237) and set only by `StartRootMotionLunge` (0x006A3C86) and
+/// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own start; the
+/// removal of the replaced motion here ends a lunge's with it.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::scripting) fn start_motion(
     commands: &mut Commands,
@@ -83,6 +87,42 @@ pub(in crate::scripting) fn start_motion(
     );
     debug!("object's clip row {row} has a gob track: root motion from {from:.2}, lerp end {end} ms");
     commands.entity(entity).insert(motion);
+}
+
+/// The length `PlayClipTimed` (0x007A4D50) times an effect's one-shot by: `AnimationStepLength` of its row (0x006957A0),
+/// the clip and what its `TransitionTo`s lead on to up to the first loop (core's `animation_step_length`), the
+/// placement's end time (`ApplyAnimationPlacement` 0x007A3370) and the step's duration. `lengths` are the chain's clip lengths
+/// (`paragon_core::performing::death_chain_lengths`).
+fn clip_step_seconds(
+    install: &daolib_sys::Index,
+    data: &InstallData,
+    tree: &crate::world::level::ClipTree,
+    performer: &Performer,
+    world: &paragon_core::World,
+    object: u32,
+    row: i32,
+    lengths: &std::collections::HashMap<i32, i32>,
+) -> f32 {
+    let event_ms = |r: i32, id: i32| {
+        (r == row)
+            .then(|| {
+                row_file(install, tree, performer, row)
+                    .and_then(|(file, _)| super::clip_event_ms(install, &file, id as u32))
+            })
+            .flatten()
+    };
+    let ms = crate::creature::anim::animation_step_length(
+        &crate::creature::anim::StepRows {
+            length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
+            has_node: &|r| lengths.contains_key(&r),
+            loops: &|r| paragon_core::performing::row_type_loops(data, r),
+            transition_to: &|r| paragon_core::performing::row_transition(data, r),
+            event_ms: &event_ms,
+            killer: paragon_core::killer_rows(world, object),
+        },
+        row,
+    );
+    Duration::from_millis(u64::try_from(ms).unwrap_or(0)).as_secs_f32()
 }
 
 /// A clip's ability impacts (its `.evt`'s event 7, "Ability Cast Impact"), as the swings' and the casts' events are
@@ -215,6 +255,33 @@ pub(in crate::scripting) fn effect_poses(
         // from it.
         let top = top_effect(&world.0, object.0); // CALL FillCastRecordFromEffect at 0x007AB171
         let shown = performer.pose.as_ref().map(|p| (p.kind, p.row, p.step_end, p.ending));
+        // The effect is removed: the lent tree goes (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330 at 0x006B93B1: `ApplyAnimationTree`
+        // kind 2 with the partner's tree name, whatever the pose is doing), and a clip playing from it is played again, its row
+        // if it loops, else the pause, at blend -2.0 (kind 2's tail, 0x006B5C69 to 0x006B5C77).
+        if top.is_none() && performer.borrowed.is_some() {
+            let playing = transitions.row();
+            let from_lent = playing.is_some_and(|r| performer.borrowed_clips.contains_key(&r));
+            performer.borrowed = None;
+            performer.borrowed_clips.clear();
+            if let Some(row) = paragon_core::performing::lent_tree_replay(playing, from_lent, looping)
+                && let Some((node, length)) = load_row(
+                    &install.0,
+                    &mut graphs,
+                    &mut clip_assets,
+                    graph,
+                    rest,
+                    tree,
+                    &mut performer,
+                    row,
+                )
+            {
+                let fade = Duration::from_secs_f32((length * 0.2).max(0.05));
+                let play = transitions.play(&mut player, node, fade);
+                if looping(row) {
+                    play.repeat();
+                }
+            }
+        }
         match (top, shown) {
             // The same effect still tops: a one-shot's step ends and its TransitionTo takes over.
             (Some((kind, ..)), Some((shown, row, Some(end), None))) if kind == shown && now >= end => {
@@ -282,11 +349,12 @@ pub(in crate::scripting) fn effect_poses(
                     paragon_core::effect_shown(&mut world.0, object.0, ability, partner);
                 }
                 performer.pose = None;
-                // The effect's creator, another creature, lends its override tree (`CCCreature::vfunction29` 0x006B9170:
-                // `0x006A51C0` answers the name, the appearance record's OverrideTree 0xD56E6E09 at +0x60 of the cache entry
-                // `AppearanceCache::AppearanceEntry` 0x007483E0, and `0x006B5B30`(1, name, 0) loads it with slot 0x8C into
-                // this creature's trees, once per effect: the effect's flag 1). Released at the effect's end,
-                // `vfunction30` 0x006B9330 [inferred: that moment, the end clip needs the tree to the end].
+                // The effect's creator, another creature, lends its override tree: sub-action 51 (`ExecuteEffect` 0x007AAC10, a
+                // creature other than the holder, once per effect: the effect's flag 1) and `CCCreature::vfunction29` 0x006B9170
+                // answer the name with `GetSyncTreeName` (0x006A51C0: the appearance record's OverrideTree 0xD56E6E09 at +0x60 of
+                // the cache entry `AppearanceCache::AppearanceEntry` 0x007483E0) and `ApplyAnimationTree` (0x006B5B30) kind 1 loads
+                // it into this creature's trees at position 0. It is released when the effect is removed, below
+                // (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330).
                 let lent = (creator != object.0)
                     .then(|| {
                         bodies.iter().find(|(o, _)| o.0 == creator).and_then(|(_, t)| {
@@ -335,6 +403,22 @@ pub(in crate::scripting) fn effect_poses(
                     animation,
                 ) {
                     let repeat = looping(animation);
+                    let lengths = paragon_core::performing::death_chain_lengths(&data, animation, |r| {
+                        load_row(
+                            &install.0,
+                            &mut graphs,
+                            &mut clip_assets,
+                            graph,
+                            rest,
+                            tree,
+                            &mut performer,
+                            r,
+                        )
+                        .map(|c| c.1)
+                    });
+                    let step_seconds = clip_step_seconds(
+                        &install.0, &data, tree, &performer, &world.0, object.0, animation, &lengths,
+                    );
                     // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290, its
                     // effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): its partner's facing is the root
                     // motion's target yaw (0x00695750), and its place is the root-motion
@@ -377,7 +461,7 @@ pub(in crate::scripting) fn effect_poses(
                         tree,
                         &performer,
                         animation,
-                        length,
+                        step_seconds,
                         at.translation,
                         walker.facing,
                         placed,
@@ -471,10 +555,6 @@ pub(in crate::scripting) fn effect_poses(
         // Sub-action 51 answers 1 with no effect left to show and its end clip played (0x007AB5D8-0x007AB7F0: no type
         // shown, or 0x007A5E80's step out, or a loop's end crossfaded at once); the command, with no sub-action left, ends
         // in success at the next step (StepCommands' head, `end_finished_command`).
-        if performer.pose.is_none() {
-            performer.borrowed = None;
-            performer.borrowed_clips.clear();
-        }
         let shows = shows_an_effect(&world.0, object.0); // 0x007AACB7
         if performer.pose.is_none() && !shows {
             end_execute_effect(&mut world.0, object.0, now, &mut trace_lines);

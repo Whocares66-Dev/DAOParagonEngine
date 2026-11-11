@@ -369,6 +369,12 @@ impl Journal {
     }
 }
 
+/// The LOD class a `CCObject` is constructed with (+0x240, 0x00699AB2), and the two it is later given: a member of the party or the
+/// non-party followers (0x00637760, 0x00634352), and a former one or one given an appearance (0x0063791A, 0x00631E80, 0x006C1551).
+pub const LOD_CLASS_CONSTRUCTED: i32 = 2;
+pub const LOD_CLASS_PARTY: i32 = 0;
+pub const LOD_CLASS_LEFT: i32 = 1;
+
 /// One of the game's objects.
 #[derive(Clone, Debug)]
 pub struct Object {
@@ -432,6 +438,11 @@ pub struct Object {
     pub command_result: i32,
     /// Its row of apr_base (a creature's appearance), 0 for none.
     pub appearance: i32,
+    /// Its LOD class (`CCObject` +0x240, which `LodManager::UpdateObjectBand` 0x00618A90 files its distances under): 2 as
+    /// constructed (0x00699AB2, [`LOD_CLASS_CONSTRUCTED`]), 0 once in the party or the non-party followers (`CCParty::Add`
+    /// 0x00637760, `AddNonPartyFollower` 0x00634352), 1 once removed from either (`CCParty::Remove` 0x0063791A,
+    /// `RemoveNonPartyFollower` 0x00631E80) or given an appearance (`CCCreature::SetAppearance` 0x006C1551).
+    pub lod_class: i32,
     /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
     /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
     pub scene: crate::party::Scene,
@@ -1252,6 +1263,7 @@ impl World {
                 previous: None,
                 command_result: 0,
                 appearance: 0,
+                lod_class: LOD_CLASS_CONSTRUCTED,
                 scene: Default::default(),
                 state: HashMap::new(),
                 roam: None,

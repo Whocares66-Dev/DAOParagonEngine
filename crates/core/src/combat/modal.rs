@@ -10,7 +10,7 @@
 //!   an ability whose abi_base `BlendTree` (0x70F463FA) is not empty has its blend tree taken off: a play-animation
 //!   sub-action 0x89 queued when the creature has no current command (`GetCurrentCommandType` 0x0073C600 is 0), else
 //!   `ApplyAnimationTree(2, tree, 0)` at once. Switching a mode on (`SetModalAbilityGUI` 0x0071DA90) queues 0x88 for it
-//!   (when the held weapons allow), off 0x89. Both are kept as [`BlendTreeChange`] for the host to play.
+//!   (when the held weapons allow), off 0x89: a PlayAnimation command ([`Functions::queue_blend_tree`]) whose tree change the host carries out.
 //! - **The check** (`0x0071DEE0` on the creature's stats, `(auto_cancel, ability, shapechange)`): each of the stats'
 //!   active modal abilities (the stats' (creature +0x7C4) modal list, the vector at stats +0xF8 that
 //!   IsModalAbilityActive and Engine_SetModalAbilityGUI share; walked by index, its size read again each step) is
@@ -51,20 +51,24 @@ const BLEND_TREE: &str = "BlendTree";
 const TABLE_ITEMS: i32 = 6;
 const ITEM_ALLOWS_TREE: i32 = 0x074D_C804;
 
-/// A blend tree a modal ability asked the creature to have put on or taken off, which the host plays.
+/// The play-animation rows a mode's blend tree is queued under (`Engine_SetModalAbilityGUI` 0x0071DA90: on at 0x0071DC6C, off at
+/// 0x0071DBFB), `modalenter` and `modalexit` in the animations table.
+pub const ANIM_MODAL_ENTER: i32 = 0x88;
+pub const ANIM_MODAL_EXIT: i32 = 0x89;
+/// The kind (`ApplyAnimationTree`'s, the command's data int 1) of the off change (0x0071DC07).
+const TREE_KIND_OFF: i32 = crate::animation::trees::REMOVE;
+
+/// The index of the tree kind in a mode's play-animation command's ints: `[animation, nLoops, play next, blend in, next, lead,
+/// kind]` (`PlayingAnimation::new` reads the first six; the exe's data int 1, `QueuePlayAnimation` 0x0073D150, is the seventh here).
+pub const TREE_KIND_INT: usize = 6;
+
+/// A blend tree taken off a creature at once (`ApplyAnimationTree(creature, 2, tree, 0)`, the switch-off of a creature under a
+/// command, 0x006B9970); the host applies it. A tree put on or off through the queue is the play-animation command of
+/// [`Functions::queue_blend_tree`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendTreeChange {
     /// abi_base's `BlendTree` of the ability.
     pub tree: String,
-    /// On (sub-action 0x88) or off (0x89).
-    pub on: bool,
-    /// Queued as a play-animation sub-action (after what the creature does); else applied at once
-    /// (`ApplyAnimationTree(creature, 2, tree, 0)`, the switch-off of a creature under a command).
-    pub queued: bool,
-    /// The on change's `quiet` argument (`Engine_SetModalAbilityGUI` 0x0071DA90's third): the queued 0x88 sub-action carries
-    /// `quiet == 0` as its second value (0x0071DC47), so a save load's (quiet 1) carries 0 and a script's 1. Off changes carry
-    /// the fixed 2 (0x89) and are never quiet.
-    pub quiet: bool,
 }
 
 /// What the interface is told of a modal ability (`CCCreatureStats::SetAbilityGuiAttribute` 0x00719A40(ability, value):
@@ -126,16 +130,48 @@ impl Functions<'_> {
         // After the event: the blend tree off, queued when the creature has no command at the head of its list (0x0073C600
         // answering 0 only for an empty list, 0x0073C60A: a queued one counts as its current), else applied at once.
         let queued = crate::commands::current_command_type(self.world, creature) == 0;
-        if let Some(tree) = self.blend_tree(ability)
-            && let Some(o) = self.world.get_mut(creature)
-        {
-            o.creature.blend_tree_changes.push(BlendTreeChange {
-                tree,
-                on: false,
-                queued,
-                quiet: false,
-            });
+        if let Some(tree) = self.blend_tree(ability) {
+            if queued {
+                self.queue_blend_tree(creature, tree, false, false);
+            } else if let Some(o) = self.world.get_mut(creature) {
+                o.creature.blend_tree_changes.push(BlendTreeChange { tree });
+            }
         }
+    }
+
+    /// A mode's blend tree queued as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: a PlayAnimation command (type 14) of row
+    /// 0x88 (on) or 0x89 (off) carrying the tree's name and the `ApplyAnimationTree` kind, at the front of the creature's queue and
+    /// static (`QueuePlayAnimation` 0x0073D150 with front 1 and static 1, 0x0071DC81 and 0x0071DC16), with the add behaviour
+    /// commands.gda gives its type for the on change (-1, 0x0071DC81) and none for the off (0). The kind is 2 for off (0x0071DC07)
+    /// and `quiet == 0` for on (0x0071DC78: 1, the tree put first in the creature's list, for a script's call, 0, last, for a
+    /// save load's). `PlayAnimationStart` (0x00744870) queues sub-action 37 for the row and then sub-action 5 (0x007A2110) for
+    /// the tree, which the host applies when the animation is done.
+    pub(crate) fn queue_blend_tree(&mut self, creature: u32, tree: String, on: bool, quiet: bool) {
+        let (row, kind, behaviour) = if on {
+            (
+                ANIM_MODAL_ENTER,
+                if quiet {
+                    crate::animation::trees::APPLY
+                } else {
+                    crate::animation::trees::APPLY_FIRST
+                },
+                -1,
+            )
+        } else {
+            (ANIM_MODAL_EXIT, TREE_KIND_OFF, 0)
+        };
+        let mut ints = vec![0; TREE_KIND_INT + 1];
+        ints[0] = row;
+        ints[3] = 1; // blend in: the block's int 7 is 0 (0x0071DC74), which the constructor reads as TRUE
+        ints[TREE_KIND_INT] = kind;
+        let command = crate::commands::CommandData {
+            kind: crate::commands::PLAY_ANIMATION,
+            ints,
+            strings: vec![tree],
+            is_static: true,
+            ..Default::default()
+        };
+        crate::commands::queue::queue_new_command(self, creature, command, behaviour, true);
     }
 
     /// An ability's abi_base `BlendTree`, none where empty.
@@ -180,13 +216,9 @@ impl Functions<'_> {
             return;
         }
         if let Some(tree) = tree.filter(|_| hands_allow) {
-            o.creature.blend_tree_changes.push(BlendTreeChange {
-                tree,
-                on,
-                queued: true,
-                quiet,
-            });
+            self.queue_blend_tree(creature, tree, on, quiet);
         }
+        let Some(o) = self.world.get_mut(creature) else { return };
         match o.creature.ability_gui.iter_mut().find(|g| g.ability == ability) {
             Some(g) => g.value = value,
             None => o.creature.ability_gui.push(AbilityGuiAttribute { ability, value }),
@@ -612,29 +644,34 @@ mod tests {
         f.data = Some(&Rows);
         f.set_modal_ability(c, BEAR, true, false);
         f.set_modal_ability(c, OTHER, true, false);
-        let tree = |on, queued| BlendTreeChange {
-            tree: "bear_tree".into(),
-            on,
-            queued,
-            quiet: false,
-        };
-        assert_eq!(
-            std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes),
-            [tree(true, true)]
-        );
+        let tree = |kind| (kind, "bear_tree".to_owned());
+        // A script's switch-on is kind 1 (the tree first), the off kind 2.
+        assert_eq!(asked_trees(&mut world, c), [tree(1)]);
         order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
-        assert_eq!(
-            std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes),
-            [tree(false, true), tree(false, true)]
-        );
+        assert_eq!(asked_trees(&mut world, c), [tree(2), tree(2)]);
+        assert!(world.get(c).unwrap().creature.blend_tree_changes.is_empty());
         world.get_mut(c).unwrap().creature.modal.push(BEAR);
         world.add_command(c, use_ability(PLAIN, c));
         world.start_next(c);
         order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        assert_eq!(asked_trees(&mut world, c), [tree(2)]);
         assert_eq!(
             world.get(c).unwrap().creature.blend_tree_changes,
-            [tree(false, true), tree(false, false)]
+            [BlendTreeChange {
+                tree: "bear_tree".into()
+            }]
         );
+    }
+
+    /// The trees the PlayAnimation commands queued on `c` carry, as `(kind, name)`, the queue emptied.
+    fn asked_trees(world: &mut World, c: u32) -> Vec<(i32, String)> {
+        std::mem::take(&mut world.get_mut(c).unwrap().commands)
+            .into_iter()
+            .filter_map(|command| match crate::performing::animation_tree_order(&command) {
+                Some((crate::world::properties::TreeOrder::Apply { kind, name }, _)) => Some((kind, name)),
+                _ => None,
+            })
+            .collect()
     }
 
     fn hold(world: &mut World, c: u32, slot: i32, base_item: i32) {
@@ -655,9 +692,8 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.data = Some(&Rows);
         f.set_modal_ability(c, BEAR, true, true);
-        let changes = std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes);
-        assert_eq!(changes.len(), 1);
-        assert!(changes[0].on && changes[0].quiet);
+        // The kind is 0 (the tree last in the list) for a quiet call, not the script's 1.
+        assert_eq!(asked_trees(&mut world, c), [(0, "bear_tree".to_owned())]);
     }
 
     #[test]
@@ -670,7 +706,7 @@ mod tests {
             let mut f = Functions::new(world);
             f.data = Some(&Rows);
             f.set_modal_ability(c, ability, on, false);
-            std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes).len()
+            asked_trees(world, c).len()
         };
         // Twice on is one request, twice off is one.
         assert_eq!([toggle(&mut world, BEAR, true), toggle(&mut world, BEAR, true)], [1, 0]);

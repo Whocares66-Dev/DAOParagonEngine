@@ -883,37 +883,45 @@ pub fn scene_fade_needs_write(alpha: f32, last: Option<f32>) -> bool {
     !(alpha >= 1.0 && last.is_none() || last == Some(alpha))
 }
 
-/// The blend trees a creature's sustained modes asked for (`BlendTreeChange`), those due now, as `(tree, kind)` in order, the
-/// kind the `ApplyAnimationTree` (0x006B5B30) kind: the play-animation command a mode's change queues (`Engine_SetModalAbilityGUI`
-/// 0x0071DA90 through `QueuePlayAnimation` 0x0073D150) carries the kind as its data int 1, 2 for the off change's row 0x89
-/// (0x0071DC07) and `quiet == 0` for the on change's row 0x88 (0x0071DC78: 1 puts the tree first in the creature's list, 0, a
-/// quiet one's, last); `PlayAnimationStart` (0x00744870) hands it to sub-action 5 (0x007A2110), which applies it. A direct
-/// switch-off is kind 2 (`ApplyAnimationTree(creature, 2, tree, 0)`, 0x006B9970's tail). The
-/// exe queues a play-animation sub-action (0x88 on, 0x89 off) when the change is queued, which runs after the commands before
-/// it, so a queued change waits until the creature has no command under way or queued (inferred, #169: the sub-action's
-/// own record is unread), with the changes after it; a direct one is applied at once.
+/// The blend trees a creature's switched-off modes are to lose at once (`BlendTreeChange`), as `(tree, kind)`: kind 2, the
+/// `ApplyAnimationTree(creature, 2, tree, 0)` of the switch-off of a creature under a command (0x006B9970). A mode's tree put on
+/// or off through the queue is a play-animation command instead (`Functions::queue_blend_tree`, 0x0073D150).
 pub fn due_blend_tree_changes(o: &mut Object) -> Vec<(String, i32)> {
-    if o.creature.blend_tree_changes.is_empty() {
-        return Vec::new();
+    std::mem::take(&mut o.creature.blend_tree_changes)
+        .into_iter()
+        .map(|change| (change.tree, crate::animation::trees::REMOVE))
+        .collect()
+}
+
+/// What the release of an effect's lent tree plays again (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, `ApplyAnimationTree` kind 2,
+/// 0x006B5C3F to 0x006B5C77): where the clip playing is of that tree, its row if it loops, else the pause, at blend -2.0, none
+/// where it is not.
+pub fn lent_tree_replay(playing: Option<i32>, from_lent_tree: bool, loops: impl Fn(i32) -> bool) -> Option<i32> {
+    from_lent_tree.then(|| playing.filter(|&row| loops(row)).unwrap_or(PAUSE_ROW))
+}
+
+/// The tree change a PlayAnimation command carries (`Commands::PlayAnimationStart` 0x00744870): where its data has a tree name (string
+/// 0 not empty) and the kind (int 1, [`crate::combat::modal::TREE_KIND_INT`] here) is 0,
+/// 1 or 2, sub-action 5 (0x007A2110, `ApplyAnimationTree(kind, name)`) is added, at the front of the sub-actions for kind 0 and 1
+/// (the clip then plays with the tree on) and at the back for kind 2 (the tree comes off when the clip is done); any other kind
+/// adds none. The order, and whether it is carried out as the command starts (else when its animation is done).
+pub fn animation_tree_order(
+    command: &crate::commands::CommandData,
+) -> Option<(crate::world::properties::TreeOrder, bool)> {
+    if command.kind != crate::commands::PLAY_ANIMATION {
+        return None;
     }
-    let idle = o.current.is_none() && o.commands.is_empty();
-    let mut due = Vec::new();
-    let mut changes = std::mem::take(&mut o.creature.blend_tree_changes).into_iter();
-    for change in changes.by_ref() {
-        if change.queued && !idle {
-            // Not yet: it and the changes after it wait their turn.
-            o.creature.blend_tree_changes.push(change);
-            break;
-        }
-        let kind = match (change.on, change.quiet) {
-            (false, _) => crate::animation::trees::REMOVE,
-            (true, true) => crate::animation::trees::APPLY,
-            (true, false) => crate::animation::trees::APPLY_FIRST,
-        };
-        due.push((change.tree, kind));
-    }
-    o.creature.blend_tree_changes.extend(changes);
-    due
+    let name = command.strings.first().filter(|n| !n.is_empty())?;
+    let kind = *command.ints.get(crate::combat::modal::TREE_KIND_INT)?;
+    matches!(kind, 0..=2).then(|| {
+        (
+            crate::world::properties::TreeOrder::Apply {
+                kind,
+                name: name.clone(),
+            },
+            kind != crate::animation::trees::REMOVE,
+        )
+    })
 }
 
 /// The animation trees a creature's abilities asked for (`CreatureData::tree_orders`: `ApplyAnimationTree(kind, name, 0)` 0x006B5B30 from

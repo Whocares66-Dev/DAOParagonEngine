@@ -5,7 +5,7 @@
 
 use paragon_core::TreeOrder;
 use paragon_core::animation::trees::{
-    APPLY, AppearanceTrees, REMOVE, TreeSet, WIELD_BODY_OVERLAY_BLEND, WieldModel, WieldTrees,
+    APPLY, APPLY_FIRST, AppearanceTrees, REMOVE, TreeSet, WIELD_BODY_OVERLAY_BLEND, WieldModel, WieldTrees,
     add_weapon_animation_trees, apply_wield_model_trees, built_trees, choose_weapon_set_record,
     refresh_weapon_style_trees, weapon_set_trees,
 };
@@ -445,31 +445,55 @@ fn is_combat_humanoid_finds_the_name_with_its_case_0x0069f0d2() {
     assert!(!named("").is_combat_humanoid());
 }
 
-/// A mode's blend tree as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: the play-animation command's data int 1 is the
-/// `ApplyAnimationTree` kind (`QueuePlayAnimation` 0x0073D150, then sub-action 5, 0x007A2110): 2 for the off change's row 0x89
-/// (0x0071DC07), `quiet == 0` for the on change's row 0x88 (0x0071DC78), so a script's switch-on puts the tree first (1) and a
-/// save load's (quiet) last (0).
+/// A mode's blend tree as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: a PlayAnimation command (`QueuePlayAnimation`
+/// 0x0073D150) of row 0x88 or 0x89 at the front of the queue, static, whose tree change `PlayAnimationStart` (0x00744870) makes
+/// sub-action 5 (0x007A2110): the kind is 2 for the off change (0x0071DC07) and `quiet == 0` for the on change (0x0071DC78), so a
+/// script's switch-on puts the tree first (1, carried out as the command starts: sub-action 5 linked at the front) and a save
+/// load's (quiet) last (0, likewise), and the off comes off when the animation is done (linked at the back).
 #[test]
-fn set_modal_ability_gui_0x0071da90_queues_the_kind_of_its_blend_tree() {
-    use paragon_core::BlendTreeChange;
-    use paragon_core::animation::trees::{APPLY_FIRST, REMOVE};
+fn set_modal_ability_gui_0x0071da90_queues_a_play_animation_that_carries_the_tree_kind() {
+    use paragon_core::performing::animation_tree_order;
+    const ABILITIES: i32 = 1;
+    const MODE: i32 = 17010;
+    let mut cells = Cells::default();
+    cells.put(ABILITIES, MODE, "BlendTree", "mode");
     let mut w = World::default();
-    let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
-    let change = |on, quiet| BlendTreeChange {
-        tree: "mode".into(),
-        on,
-        queued: false,
-        quiet,
-    };
-    w.get_mut(c).unwrap().creature.blend_tree_changes =
-        vec![change(true, false), change(true, true), change(false, false)];
-    let due = paragon_core::performing::due_blend_tree_changes(w.get_mut(c).unwrap());
-    assert_eq!(
-        due,
-        [
-            ("mode".to_owned(), APPLY_FIRST),
-            ("mode".to_owned(), APPLY),
-            ("mode".to_owned(), REMOVE)
-        ]
+    let module = w.module();
+    let c = w.add(ObjectType::Creature, "c", "c", module, [0.0; 3]);
+    let mut f = paragon_core::Functions::new(&mut w);
+    f.data = Some(&cells);
+    f.set_modal_ability(c, MODE, true, false);
+    f.set_modal_ability(c, MODE, false, false);
+    f.set_modal_ability(c, MODE, true, true);
+    let queued: Vec<_> = w.get(c).unwrap().commands.iter().cloned().collect();
+    assert!(
+        queued
+            .iter()
+            .all(|command| command.is_static && command.kind == paragon_core::PLAY_ANIMATION)
     );
+    let order = |at: usize| animation_tree_order(&queued[at]).unwrap();
+    // Each is put at the front, so the last asked is the first of the queue.
+    let tree = |kind| TreeOrder::Apply {
+        kind,
+        name: "mode".into(),
+    };
+    assert_eq!(order(2), (tree(APPLY_FIRST), true));
+    assert_eq!(order(0), (tree(APPLY), true));
+    assert_eq!(order(1), (tree(REMOVE), false));
+    assert_eq!(
+        [queued[0].ints[0], queued[1].ints[0], queued[2].ints[0]],
+        [0x88, 0x89, 0x88]
+    );
+}
+
+/// The release of an effect's lent tree (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, `ApplyAnimationTree` kind 2): a clip
+/// playing from the tree is played again, its row if it loops, else the pause (row 1); one of the creature's own is left.
+#[test]
+fn on_sync_effect_removed_0x006b9330_replays_a_clip_of_the_lent_tree() {
+    use paragon_core::performing::lent_tree_replay;
+    let loops = |row: i32| row == 2054;
+    assert_eq!(lent_tree_replay(Some(2054), true, loops), Some(2054));
+    assert_eq!(lent_tree_replay(Some(2019), true, loops), Some(1));
+    assert_eq!(lent_tree_replay(None, true, loops), Some(1));
+    assert_eq!(lent_tree_replay(Some(2054), false, loops), None);
 }

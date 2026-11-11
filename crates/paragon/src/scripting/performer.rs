@@ -925,15 +925,15 @@ fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> bool {
 /// What the script world asked of a creature's animation set, in order: the trees its abilities hold, its wielded items's and
 /// its weapon set's (`creature.tree_orders`, as `ApplyAnimationTree` 0x006B5B30 is called by `AddAbility`, `RemoveAbility`,
 /// `OnItemEquipped` and `OnItemUnequipped`), the moves `UpdateWeaponTrees` 0x006A56B0 makes at a draw and a sheathe, and the blend
-/// trees its sustained modes asked for (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`: on is kind 1 or 0, off kind
-/// 2, as the play-animation command of row 0x88 or 0x89 carries them, `due_blend_tree_changes`). The set's effect is
+/// trees its switched-off modes lose at once (`creature.blend_tree_changes`, `paragon_core::BlendTreeChange`: kind 2,
+/// `due_blend_tree_changes`). The set's effect is
 /// `TreeSet::apply`, which also says when the removed tree was the playing clip's: that clip is played again (kind 2's tail,
 /// `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else the pause, by a [`PlayRow`] (the playing row is
 /// `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head of kind 2: [`Performer::current_row`]).
 ///
-/// The exe queues a play-animation sub-action when a mode's change is queued, which runs after the commands before it, so a queued
-/// change waits here until the creature has no command under way or queued (inferred, #169); a direct one, and an ability's, is
-/// applied at once. A creature with no figure has nothing to show and its orders are dropped.
+/// A mode's change through the queue is a PlayAnimation command of the creature's own (`Functions::queue_blend_tree`, 0x0073D150), whose
+/// tree order is carried out as it starts or ends (`paragon_core::performing::animation_tree_order`); a direct one, and an
+/// ability's, is applied at once. A creature with no figure has nothing to show and its orders are dropped.
 pub(super) fn apply_mode_trees(
     install: Option<Res<crate::world::level::Install>>,
     mut world: ResMut<ScriptWorld>,
@@ -1695,12 +1695,9 @@ pub(super) fn lod_bands(
         .iter()
         .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
         .collect();
-    // Class 0 is the active party's and the non-party followers' (`AddNonPartyFollower` 0x006342E0 makes it 0).
-    let mut party = paragon_core::party_members(&world.0);
-    party.extend(world.0.party_state.non_party.iter().copied());
     // `RebuildBands` over the list of scene-controlled objects (0x00618DC0): each creature's and placeable's `BandDistance`
-    // from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240: 0 for the party, the constructor's 2 else; the
-    // 1 a removed member or an appearance change leaves is not tracked, INFERRED, and it only orders the queues).
+    // from the point `eye` (`UpdateOrigin` 0x006170B0) and LOD class (+0x240, `Object::lod_class`: 0 for the party and the non-party
+    // followers, 1 once removed from either or given an appearance, the constructor's 2 else).
     let mut gather = |w: &paragon_core::World, eye: Vec3| -> Option<Vec<Candidate>> {
         let mut list = Vec::new();
         for id in w.ids() {
@@ -1746,7 +1743,7 @@ pub(super) fn lod_bands(
                 } else {
                     distance
                 },
-                class: if party.contains(&id) { 0 } else { 2 },
+                class: usize::try_from(o.lod_class).unwrap_or(0),
             });
         }
         Some(list)
@@ -2235,8 +2232,11 @@ pub(crate) fn load_row(
 
 /// One step of a creature's PlayAnimation under way (paragon_core's PlayingAnimation, the exe's
 /// sub-action 37): the clip it asks for played, looping, and its next step timed; or the command
-/// ended with its status. A COMMAND_LOOPING end leaves the loop playing (the exe's end handler does
-/// not stop it, inferred); any other end goes back to the pause. Whether it ended.
+/// ended with its status. No end stops a clip: `Commands::PlayAnimationEnd` (0x00746E80, with `EndShared` 0x00746900) plays
+/// nothing whatever the status, and the sub-action answers 1 with nothing played where a looping clip's time is out with no
+/// next clip asked for (0x007A4390, phase 1, `bVar1` clear), as COMMAND_LOOPING does at once for a count of -1. A looping
+/// clip goes on until the next play (an ambient script's next action plays at once, ANIMATION.md); a one-shot is let run
+/// out ([`let_clip_run_out`]). Whether it ended.
 pub(super) fn step_animation(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -2299,6 +2299,16 @@ pub(super) fn step_animation(
             false
         }
         AnimationStep::End { status, play, blend } => {
+            // A kind 2 tree change is sub-action 5 at the back: carried out once the clip is done, not for a command that failed.
+            if status == SUCCESSFUL
+                && let Some(o) = world.get_mut(object)
+                && let Some((order, false)) = o
+                    .current
+                    .as_ref()
+                    .and_then(paragon_core::performing::animation_tree_order)
+            {
+                o.creature.tree_orders.push(order);
+            }
             world.complete(object, status);
             trace_lines.push(format!("{now:.2} s: object {object} completes its animation, {status}"));
             if trace {
@@ -2310,31 +2320,43 @@ pub(super) fn step_animation(
                     _ = body.transitions.play(body.player, node, fade(blend, play)).repeat()
                 }
                 _ if status == LOOPING => {}
-                _ => {
-                    // The step's clip hands on to its TransitionTo when it is done (0x00696C50, at 3.0), to the first
-                    // loop, the pause where there is none; one that loops has no end, and goes to the pause at once.
-                    let pause = body.performer.pause;
-                    let ends = body
-                        .transitions
-                        .main()
-                        .and_then(|m| body.player.animation(m))
-                        .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never);
-                    if ends {
-                        let clips = &body.performer.clips;
-                        body.transitions.follow(
-                            play.unwrap_or(PAUSE_ROW),
-                            pause,
-                            |r| row_transition(&data, r),
-                            |r| row_loops(&data, r),
-                            |r| clips.get(&r).map(|c| c.0),
-                        );
-                    } else {
-                        body.transitions.play(body.player, pause, BLEND).repeat();
-                    }
-                }
+                _ => let_clip_run_out(
+                    body.performer,
+                    body.transitions,
+                    body.player,
+                    &data,
+                    play.unwrap_or(PAUSE_ROW),
+                ),
             }
             true
         }
+    }
+}
+
+/// What a command's end leaves of its clip, as the exe does: nothing is stopped (`Commands::PlayAnimationEnd` 0x00746E80 plays
+/// nothing; `CCObject::OnAnimEventAnimationDone` 0x00696C50 returns at once for a looping clip). A looping clip goes on playing; a
+/// one-shot runs to its end and hands on to its TransitionTo, the first loop, the pause where there is none (the Done event's
+/// handler, 3.0 blend).
+pub(crate) fn let_clip_run_out(
+    performer: &Performer,
+    transitions: &mut ClipSet,
+    player: &AnimationPlayer,
+    data: &InstallData,
+    row: i32,
+) {
+    let ends = transitions
+        .main()
+        .and_then(|m| player.animation(m))
+        .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never);
+    if ends {
+        let clips = &performer.clips;
+        transitions.follow(
+            row,
+            performer.pause,
+            |r| row_transition(data, r),
+            |r| row_loops(data, r),
+            |r| clips.get(&r).map(|c| c.0),
+        );
     }
 }
 

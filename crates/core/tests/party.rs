@@ -899,3 +899,24 @@ fn ccparty_load_0x00637d50_joins_by_adds_rank_not_the_saved_order() {
     let at = |o| members.iter().position(|m| *m == o).unwrap();
     assert!(at(early) < at(late));
 }
+
+/// The LOD class (`CCObject` +0x240, what `LodManager::UpdateObjectBand` 0x00618A90 files a distance under) is 2 as constructed
+/// (0x00699AB2), 0 once a non-party follower (`AddNonPartyFollower` 0x00634352) or a party member (`CCParty::Add` 0x00637760), and
+/// 1 once removed from either (`RemoveNonPartyFollower` 0x00631E80, `CCParty::Remove` 0x0063791A).
+#[test]
+fn lod_class_0x00618a90_follows_the_party_and_follower_lists() {
+    use paragon_core::{LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY};
+    let (mut w, members) = party_of(1, [1.0, 0.0, 0.0]);
+    let hero = w.hero();
+    let area = w.get(hero).unwrap().area;
+    let class = |w: &paragon_core::World, o: u32| w.get(o).unwrap().lod_class;
+    assert_eq!(class(&w, members[0]), LOD_CLASS_PARTY, "CCParty::Add");
+    call(&mut w, hero, 397, &[O(members[0])]);
+    assert_eq!(class(&w, members[0]), LOD_CLASS_LEFT, "CCParty::Remove");
+    let dog = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+    assert_eq!(class(&w, dog), LOD_CLASS_CONSTRUCTED);
+    call(&mut w, hero, 351, &[O(dog)]);
+    assert_eq!(class(&w, dog), LOD_CLASS_PARTY, "AddNonPartyFollower");
+    call(&mut w, hero, 352, &[O(dog)]);
+    assert_eq!(class(&w, dog), LOD_CLASS_LEFT, "RemoveNonPartyFollower");
+}

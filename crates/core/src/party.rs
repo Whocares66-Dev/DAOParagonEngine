@@ -1301,6 +1301,9 @@ pub fn add_non_party_follower(world: &mut World, o: u32) -> bool {
     let added = creature && !in_pool && !list.contains(&o);
     if added {
         list.push(o);
+        if let Some(c) = world.get_mut(o) {
+            c.lod_class = crate::world::LOD_CLASS_PARTY; // 0x00634352
+        }
         update_ai_level(world, o); // 0x00634347
         let active = world.get(o).is_some_and(|c| c.is_active()); // IsActive, 0x00634360
         if !active {
@@ -1331,6 +1334,12 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     crate::interface::quickbar::ensure_party_data(world, o); // 0x0063A11C, reached from 0x006BEAA1
     // A load reads no saved active list: `CCParty::Load` (0x00637D50) loads each creature of the saved list, whose
     // `LoadFromStruct` (0x006BE980) calls `SetFollowerState` (0x0063B9A0) and so `CCParty::Add` (0x00637560), the rank rule.
+    // A member the save restores is in the active party as `CCParty::Add` leaves one (0x00637760).
+    if in_party(world, o)
+        && let Some(c) = world.get_mut(o)
+    {
+        c.lod_class = crate::world::LOD_CLASS_PARTY;
+    }
     note_joined(world, o);
 }
 
@@ -1667,6 +1676,15 @@ impl Functions<'_> {
         // The party's tracking is worked out again by the add to the active party (0x006377AD, in 0x00637560) and by
         // the removal (0x00637990, in 0x006377E0): the two of 0x00631F30's six callers that are here (perception.rs).
         if was_member != in_party(self.world, o) {
+            // `CCParty::Add` files the creature under class 0 (0x00637760), `Remove` under 1 (0x0063791A).
+            let class = if in_party(self.world, o) {
+                crate::world::LOD_CLASS_PARTY
+            } else {
+                crate::world::LOD_CLASS_LEFT
+            };
+            if let Some(c) = self.world.get_mut(o) {
+                c.lod_class = class;
+            }
             self.refresh_survival();
         }
         // The party code runs UpdateAILevel (0x006378F8, 0x006342E0, 0x00631E00).
@@ -1979,6 +1997,9 @@ impl Functions<'_> {
                 let list = &mut self.world.party_state.non_party;
                 if let Some(at) = list.iter().position(|&f| f == o) {
                     list.remove(at);
+                    if let Some(c) = self.world.get_mut(o) {
+                        c.lod_class = crate::world::LOD_CLASS_LEFT; // 0x00631E80
+                    }
                     update_ai_level(self.world, o); // slot 0x154, 0x00631E60
                 }
             }

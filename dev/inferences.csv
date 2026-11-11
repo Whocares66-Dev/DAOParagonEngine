@@ -276,11 +276,6 @@ unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (
 0x006957A0,crates/paragon/src/scripting/interact.rs,"here: the clips are timed by their own length (`AnimationStepLength`, 0x006957A0, is the clip and what",seed
 0x007A9BD0,crates/paragon/src/scripting/multi_move.rs,queued for this tick where the exe runs the script,seed
 0x007A935F,crates/paragon/src/scripting/multi_move.rs,the path's next waypoint after a fresh,seed
-0x006A56B0,crates/paragon/src/scripting/performer.rs,"a direct one, and an ability's, is",seed
-0x006170B0,crates/paragon/src/scripting/performer.rs,and it only orders the queues).,seed
-unknown,crates/paragon/src/scripting/performer.rs,any other end goes back to the pause. Whether it ended.,seed
-0x006B9330,crates/paragon/src/scripting/performer/effects.rs,"that moment, the end clip needs the tree to the end].",seed
-0x006957A0,crates/paragon/src/scripting/performer/effects.rs,"the root motion's place starts at the holder's (its Reset is unread), the clip's translation scale",seed
 0x006F5750,crates/paragon/src/scripting/plots.rs,"the plot map's order, here [`all`]'s; the sort makes the codex's own order whatever it is.",seed
 0x007A92F8,crates/paragon/src/scripting/route.rs,as there).,seed
 0x006A9430,crates/paragon/src/scripting/route.rs,the flag-3 stop 0x006A9430 leaves the,seed
