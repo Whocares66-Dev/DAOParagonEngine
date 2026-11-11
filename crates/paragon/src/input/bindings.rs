@@ -33,7 +33,7 @@ impl ActionKeys {
         let mut keys = Self::default();
         // The defaults (0x006E9510).
         for (action, key, slot) in DEFAULT_KEYS {
-            keys.set(*action, *slot, *key);
+            keys.set_key(*action, *slot, *key);
         }
         // keymap.gda (0x006EA9F0): the label less its last two characters is the action, `_0` or `_1` the slot. The
         // language's column is `en-us`'s, the one Paragon plays in (the exe falls back to it for a language without).
@@ -50,7 +50,7 @@ impl ActionKeys {
             }
             let text = cell("en-us").unwrap_or_default();
             if let Some((action, slot)) = action_slot(&label) {
-                keys.set(action, slot, parse(&text));
+                keys.set_key(action, slot, parse(&text));
             }
         }
         // KeyBindings.ini (0x00895580): each key present taken from any other action, then set; the hidden actions
@@ -78,6 +78,14 @@ impl ActionKeys {
     /// The action's key in a slot (0 the primary, 1 the secondary).
     pub fn get(&self, action: Action, slot: usize) -> InputWord {
         self.0.get(&action).map_or(InputWord::NONE, |k| k[slot])
+    }
+
+    /// A key bound as the game's SetKey binds it, without its report: taken from every action that holds it, then
+    /// set, so the last action given a key is the one that holds it. Its validity for the action is not checked:
+    /// Paragon has no key-remap screen and takes only the game's own keys.
+    fn set_key(&mut self, action: Action, slot: usize, key: InputWord) {
+        self.take(key);
+        self.set(action, slot, key);
     }
 
     fn set(&mut self, action: Action, slot: usize, key: InputWord) {
@@ -758,6 +766,16 @@ mod tests {
         keys.set(Action::SelectPartyMember1, 0, f1);
         keys.take(f1);
         keys.set(Action::ToggleJournal, 0, f1);
+        assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
+        assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
+    }
+
+    #[test]
+    fn a_default_key_is_taken_from_the_action_that_held_it() {
+        let mut keys = ActionKeys::default();
+        let f1 = InputWord::key(0x3B);
+        keys.set_key(Action::SelectPartyMember1, 0, f1);
+        keys.set_key(Action::ToggleJournal, 0, f1);
         assert_eq!(keys.get(Action::SelectPartyMember1, 0), InputWord::NONE);
         assert_eq!(keys.get(Action::ToggleJournal, 0), f1);
     }

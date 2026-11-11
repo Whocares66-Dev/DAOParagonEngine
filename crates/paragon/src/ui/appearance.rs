@@ -424,6 +424,30 @@ const HEAD_FILE_BASE: &str = "hm_pcc_b01.mor";
 /// holds it.
 const HERO_MORPH_NAME: &str = "Head_Morph";
 
+/// One slider target set as SetSliderTargetWeight (0x00807F10) sets it, with keep false: the mesh's base target
+/// (UH_UEM_BASa_0 for a UEM_ target, UH_ULM_BASa_0 for ULM_, else UH_UHM_BASa_0: the mesh argument 1, 2, 0 of
+/// 0x00807F9D to 0x00807FE1) takes the target's old weight back (the add at 0x00807FC6), then minus the new weight
+/// (the add at 0x00808001), and the target is set (0x00808024).
+fn slider_target(p: &mut HeadPreset, name: &str, weight: f32) {
+    let base = match name.get(..4) {
+        Some(m) if m.eq_ignore_ascii_case("UEM_") => "UH_UEM_BASa_0",
+        Some(m) if m.eq_ignore_ascii_case("ULM_") => "UH_ULM_BASa_0",
+        _ => "UH_UHM_BASa_0",
+    };
+    let weight_of = |p: &mut HeadPreset, name: &str| {
+        p.models()
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map_or(0.0, |(_, w)| *w)
+    };
+    let old = weight_of(p, name);
+    let held = weight_of(p, base);
+    p.set_model(base, held + old);
+    let held = weight_of(p, base);
+    p.set_model(base, held - weight);
+    p.set_model(name, weight);
+}
+
 /// The head the editor makes (CommandCreateMorph's copy of it, 0x00809980), composed by core, and the same head as the
 /// morph file the engine keeps in the hero and its saves.
 pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), String> {
@@ -450,38 +474,39 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), Strin
         }
     };
     let entry = |kind: &str, at: f32| entry_of(config, kind, rg, at);
-    // The sliders' own targets out (0x0080AB30), then weighed from the values (0x00808510).
+    // The sliders' own targets out (0x0080AB30), then weighed from the values (0x00808510), each through
+    // SetSliderTargetWeight (0x00807F10), which keeps the mesh's base target at minus the sum of the targets.
     let shapes = &EYE_SHAPES[usize::from(rg.min(5))];
     let noses = NOSE_SHAPES[usize::from(rg.min(5))];
     for (_, negative, positive) in &PAIRS {
         for name in negative.iter().chain(positive.iter()) {
-            p.set_model(name, 0.0);
+            slider_target(&mut p, name, 0.0);
         }
     }
     for (face, lashes, _) in shapes {
-        p.set_model(face, 0.0);
-        p.set_model(lashes, 0.0);
+        slider_target(&mut p, face, 0.0);
+        slider_target(&mut p, lashes, 0.0);
     }
     for (face, _) in noses {
-        p.set_model(face, 0.0);
+        slider_target(&mut p, face, 0.0);
     }
     for (id, negative, positive) in &PAIRS {
         let Some(w) = stored(*id) else { continue };
         for name in *negative {
-            p.set_model(name, (-w).max(0.0));
+            slider_target(&mut p, name, (-w).max(0.0));
         }
         for name in *positive {
-            p.set_model(name, w.max(0.0));
+            slider_target(&mut p, name, w.max(0.0));
         }
     }
     let shape = stored(0xA).unwrap_or(0.0).round() as usize;
     if let Some((face, lashes, w)) = shape.checked_sub(1).and_then(|i| shapes.get(i)) {
-        p.set_model(face, *w);
-        p.set_model(lashes, *w);
+        slider_target(&mut p, face, *w);
+        slider_target(&mut p, lashes, *w);
     }
     let nose = stored(0x1E).unwrap_or(0.0).round() as usize;
     if let Some((face, w)) = nose.checked_sub(1).and_then(|i| noses.get(i)) {
-        p.set_model(face, *w);
+        slider_target(&mut p, face, *w);
     }
     // The list sliders the movie moved, by their setters (DAOLib dev/CHARGEN.md, "Choices and colours").
     let face = "FaceM1";
