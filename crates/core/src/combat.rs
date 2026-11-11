@@ -39,7 +39,7 @@ const MANA_STAM_DEPLETED: i32 = 64;
 
 /// The int[] and object[] type bytes.
 const INTS: u8 = 0x40;
-const OBJECTS: u8 = 0x43;
+pub(crate) const OBJECTS: u8 = 0x43;
 
 /// A creature's cast record as `SetAbilityResult` fills it (the exe's 0x50-byte record behind
 /// creature+0xB54: DAOLib dev/script_commands/spells_combat.md).

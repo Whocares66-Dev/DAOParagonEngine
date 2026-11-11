@@ -14,9 +14,6 @@
 //! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
 
 use crate::interface::GameMode;
-
-/// The ScriptArray type of an object array, built by GetNearestObjects 0x00671510 (the ids pushed with StackPushArray).
-const OBJECT_ARRAY: u8 = 0x43;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::Value;
@@ -957,9 +954,9 @@ impl Functions<'_> {
                     },
                     |id| world.get(id).map(|o| o.position[0]),
                 );
-                // StackPushArray called at 0x00671900
                 m.push(Value::Array(
-                    OBJECT_ARRAY,
+                    // (StackPushArray called at 0x00671900)
+                    crate::combat::OBJECTS,
                     found.into_iter().take(count).map(Value::Object).collect(),
                 ));
             }
