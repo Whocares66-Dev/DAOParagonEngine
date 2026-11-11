@@ -416,6 +416,7 @@ pub mod ffi {
 
     unsafe extern "C" {
         pub fn dl_last_error() -> *const c_char;
+        pub fn dl_selftest_read_error() -> i32;
 
         pub fn dl_index_build(game: *const c_char, documents: *const c_char, cache: *const c_char) -> *mut Index;
         pub fn dl_index_build_copies(
@@ -1713,6 +1714,18 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl Error {
+    /// What the shim's sentence begins with when core threw `ReadError` (DAOLib b2f1c21): a file that is there but
+    /// whose open or read failed, which the shim catches at its entry points and names in `dl_last_error`.
+    pub const READ_ERROR_PREFIX: &'static str = "read error: ";
+
+    /// Whether this is such a file that could not be read, as against one that is not there or does not parse. A caller
+    /// treating a failed read as "absent" would hide it (an item's .uti unread leaves the creature without its armour).
+    pub fn is_read_error(&self) -> bool {
+        self.0.starts_with(Self::READ_ERROR_PREFIX)
+    }
+}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -6373,6 +6386,28 @@ impl MorphConfig {
             .map(|(_, _, names)| names.as_slice())
             .filter(|names| !names.is_empty())
             .unwrap_or(if kind == "beards" { &[] } else { &NONE })
+    }
+}
+
+#[cfg(test)]
+mod read_error_tests {
+    use super::{Error, ffi, last_error};
+
+    /// The shim's catch: a `ReadError` thrown inside an entry point's guard comes back as a failure, not an abort, and
+    /// its text is told from a missing file's.
+    #[test]
+    fn a_read_error_thrown_in_the_shim_is_caught_and_told_apart() {
+        assert_eq!(unsafe { ffi::dl_selftest_read_error() }, 0);
+        let error = last_error();
+        assert!(error.is_read_error(), "{error}");
+        assert!(error.0.contains("selftest.uti"), "{error}");
+    }
+
+    #[test]
+    fn only_the_read_errors_prefix_makes_one() {
+        assert!(Error(format!("{}cannot open x.uti", Error::READ_ERROR_PREFIX)).is_read_error());
+        assert!(!Error("no readable copy of x.uti".into()).is_read_error());
+        assert!(!Error("no table apr_base.gda".into()).is_read_error());
     }
 }
 

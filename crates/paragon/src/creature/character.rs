@@ -142,15 +142,38 @@ pub fn lod_file(install: &Index, at_lod0: &str, lod: usize) -> String {
 pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
     let bytes = install
         .read(&format!("{utc}.utc"))
-        .map_err(|e| format!("{utc}.utc: {e}"))?;
-    let resolved = Resolved::resolve(install, &bytes).map_err(|e| format!("{utc}: {e}"))?;
+        .map_err(|e| loud(&e, format!("{utc}.utc: {e}")))?;
+    let resolved = Resolved::resolve(install, &bytes).map_err(|e| loud(&e, format!("{utc}: {e}")))?;
     Ok(parts_of(install, &resolved))
+}
+
+/// Whether a creature's template is in the install, for a caller that assembles it if so. A template that is there
+/// but could not be read (core's `ReadError`) is not absent: it is logged as an error and counts as present, so the
+/// assembly that follows fails with it rather than the creature being drawn without its look.
+pub fn has_template(install: &Index, utc: &str) -> bool {
+    match install.read(&format!("{utc}.utc")) {
+        Ok(_) => true,
+        Err(e) if e.is_read_error() => {
+            bevy::log::error!("{utc}.utc: {e}");
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// The message of a failed assembly, logged as an error when it is a file that could not be read (`ReadError`): the
+/// creature then has no look at all, never a quietly partial one (an item's .uti unread left a hero without his armour).
+fn loud(error: &daolib_sys::Error, message: String) -> String {
+    if error.is_read_error() {
+        bevy::log::error!("{message}");
+    }
+    message
 }
 
 /// The models a creature is drawn with from its template's fields as the scripts left them (the
 /// hero after character creation).
 pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, String> {
-    let resolved = Resolved::resolve_look(install, look).map_err(|e| format!("{look:?}: {e}"))?;
+    let resolved = Resolved::resolve_look(install, look).map_err(|e| loud(&e, format!("{look:?}: {e}")))?;
     Ok(parts_of(install, &resolved))
 }
 

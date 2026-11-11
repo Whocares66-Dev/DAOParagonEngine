@@ -105,8 +105,12 @@ extern "C"
     typedef struct dl_row dl_row;
     typedef struct dl_morph_config dl_morph_config;
 
-    // The last failure on this thread, as a sentence.
+    // The last failure on this thread, as a sentence. One that is a file there but unreadable (core's ReadError,
+    // never a missing file) begins "read error: " and names the file and the system's error.
     const char *dl_last_error(void);
+
+    // Throws core's ReadError inside the shim's guard, for the tests: returns 0 with the "read error: " sentence.
+    int dl_selftest_read_error(void);
 
     // -- The install: every copy of every resource, in the game's order (core's install::Index).
 

@@ -646,9 +646,7 @@ fn prepare_creature(install: &Index, file: &str, look: Option<&daolib_sys::Look>
     let _phase = daolib_sys::profile::phase("prepare creature");
     let parts = match look {
         Some(look) => Some(crate::creature::character::assemble_look(install, look)),
-        None => install
-            .read(&format!("{file}.utc"))
-            .is_ok()
+        None => crate::creature::character::has_template(install, file)
             .then(|| crate::creature::character::assemble(install, file)),
     };
     let mut names: Vec<String> = match &parts {
@@ -6017,7 +6015,7 @@ fn spawn_creature(
         Some(parts) => parts,
         None => match look {
             Some(look) => Some(crate::creature::character::assemble_look(install, look)),
-            None => install.read(&format!("{file}.utc")).is_ok().then(|| {
+            None => crate::creature::character::has_template(install, file).then(|| {
                 let _phase = daolib_sys::profile::phase("character::assemble");
                 crate::creature::character::assemble(install, file)
             }),

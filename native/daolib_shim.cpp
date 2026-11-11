@@ -46,6 +46,7 @@
 #include "dao/core/HeadPreset.h"
 #include "dao/core/Grid.h"
 #include "dao/core/Install.h"
+#include "dao/core/ReadError.h"
 #include "dao/core/Ldf.h"
 #include "dao/core/Level.h"
 #include "dao/core/MaterialDefinition.h"
@@ -152,11 +153,20 @@ struct Parsed
     }
 };
 
+// What dl_last_error begins with when core threw ReadError (daolib_shim.h says so).
+constexpr const char *kReadErrorPrefix = "read error: ";
+
 template <class F> auto Guard(F &&body) -> decltype(body())
 {
     try
     {
         return body();
+    }
+    catch (const core::ReadError &e)
+    {
+        // A file that is there but cannot be read (DAOLib b2f1c21), never a missing file: the text begins with
+        // kReadErrorPrefix, by which daolib-sys tells it (Error::is_read_error).
+        Fail(std::string(kReadErrorPrefix) + e.what());
     }
     catch (const std::exception &e)
     {
@@ -1105,6 +1115,11 @@ extern "C"
     const char *dl_last_error(void)
     {
         return lastError.c_str();
+    }
+
+    int dl_selftest_read_error(void)
+    {
+        return Guard([&]() -> int { throw core::ReadError("cannot open selftest.uti: system error 5"); });
     }
 
     // -- The install
@@ -4636,9 +4651,10 @@ const core::anb::Tree *TreeNamed(const dl_index *index, std::string name)
     const std::scoped_lock held(index->treesLock);
     if (const auto found = index->trees.find(name); found != index->trees.end())
         return found->second ? &*found->second : nullptr;
-    auto &slot = index->trees[name];
     const auto *copies = index->index->Find(name);
+    // Read may throw ReadError: the slot is made after it, so a failed read is asked for again, not kept as absent.
     const auto bytes = copies && !copies->empty() ? index->index->Read(copies->front()) : std::nullopt;
+    auto &slot = index->trees[name];
     if (bytes)
         if (const auto file = core::gff4::File::Parse(*bytes))
             slot = core::anb::TreeOf(*file);
