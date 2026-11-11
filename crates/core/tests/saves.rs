@@ -88,3 +88,34 @@ fn set_mode_0x006d1a50_refreshes_for_save_and_load_clears_for_zero_and_ignores_t
     assert_eq!(mode_effect(-1), ModeEffect::Nothing);
     assert!(story_listed(2) && !story_listed(1) && !story_listed(0));
 }
+
+/// `AIMaster::WriteEventQueue` (0x0064A9D0) writes each event of the queue whatever its type, and `CAIEvent::ReadFromSave`
+/// (0x0079BF60) reads the five fields without a case on the id: a plain event of an id the world does not run is kept, with its
+/// caller and target, in the order read, until it falls due.
+#[test]
+fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
+    let mut w = paragon_core::World::default();
+    for (id, caller, target, at) in [(6, 1, 2, 5.0), (17, 3, 4, 6.0), (0x10, 5, 6, 7.0), (99, 7, 8, 8.0)] {
+        assert!(w.restore_plain_event(id, caller, target, at));
+    }
+    assert!(
+        w.restore_plain_event(0xB, 9, 10, 9.0),
+        "a destroy is the object's own, not kept here"
+    );
+    let queued = |w: &paragon_core::World| {
+        w.pending_events()
+            .into_iter()
+            .map(|(to, q)| (q.event.kind, q.event.creator, to, q.at))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        queued(&w),
+        [(6, 1, 2, 5.0), (17, 3, 4, 6.0), (0x10, 5, 6, 7.0), (99, 7, 8, 8.0)],
+        "in the order read"
+    );
+    w.now = 6.5;
+    w.stack_uses_due();
+    let ids: Vec<_> = queued(&w).iter().map(|e| e.0).collect();
+    assert_eq!(ids, [0x10, 99], "due ones are delivered and freed");
+    assert!(w.next_due().is_none(), "a plain event is handed to no script");
+}

@@ -1294,11 +1294,15 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     }
 }
 
-/// The events waiting in the world's queue as the save keeps them (`AIMaster::Save`, 0x0064A9D0): each a script event
-/// (handler id 10) due at a day and milliseconds of the world timer, as far on from it as it is from now, then each pending
-/// destroy (`DestroyObject`'s plain event 0xB, from the object to itself: 0x00696A60), the objects' by id and then those
+/// The script event, the one type whose save struct is `ESCR` (`CAIEvent::GetSaveStructType` 0x0079BDF0 answers EBAS for every other):
+/// the type `CCObject::EventHandler` (0x00698A50) runs a script for (its compare with 0xA).
+const SCRIPT_EVENT: i32 = 10;
+
+/// The events waiting in the world's queue as the save keeps them (`AIMaster::Save`, 0x0064A9D0), in its order: each a
+/// script event (handler id 10) or a plain event of a loaded save (any id, no data), due at a day and milliseconds of the
+/// world timer, as far on from it as it is from now, with each pending destroy merged in by its due moment (`DestroyObject`'s plain event 0xB, from the object to itself: 0x00696A60), the objects' by id and then those
 /// of objects not in the world (`World::restored_destroys`). A destroy the handler refused (`destroy_at` never) has no
-/// event left. The engine's other plain events have no counterpart here.
+/// event left. `WriteEventQueue` writes every event of the queue, whatever its type.
 pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
     let mut destroys: Vec<(u32, f64)> = world
         .ids()
@@ -1323,6 +1327,18 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
     let script = world.pending_events().into_iter().map(|(to, q)| {
         let e = &q.event;
         let (day, time) = world.timer_after((q.at - world.now).max(0.0));
+        if e.plain {
+            return SavedEvent {
+                // `CAIEvent::GetSaveStructType` (0x0079BDF0): ESCR for event type 10, EBAS for every other.
+                kind: String::from(if e.kind == SCRIPT_EVENT { "ESCR" } else { "EBAS" }),
+                day,
+                time,
+                caller: e.creator,
+                target: to,
+                id: e.kind,
+                script: None,
+            };
+        }
         SavedEvent {
             kind: "ESCR".into(),
             day,
@@ -1347,7 +1363,23 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
             }),
         }
     });
-    script.chain(destroys.into_iter().chain(absent).map(destroy)).collect()
+    // The engine's list is time-ordered (`AIMaster::AddEventDeltaTime` 0x0064ACE0 inserts by due time, `AddEventNow` behind those
+    // due with it): the queue's own order is kept, and the destroys, which are the objects' `destroy_at` and carry no
+    // sequence, are merged in by their due moment, behind the queue's events due with them. Among the destroys due together
+    // the order is not recoverable (by id here), and a destroy's place among the others shows only in the saved bytes.
+    let moment = |e: &SavedEvent| (e.day, e.time);
+    let mut others: Vec<SavedEvent> = destroys.into_iter().chain(absent).map(destroy).collect();
+    others.sort_by_key(moment);
+    let mut others = others.into_iter().peekable();
+    let mut out = Vec::new();
+    for s in script {
+        while others.peek().is_some_and(|o| moment(o) < moment(&s)) {
+            out.extend(others.next());
+        }
+        out.push(s);
+    }
+    out.extend(others);
+    out
 }
 
 /// Writes a save as JSON.
@@ -1590,6 +1622,9 @@ pub fn remember_played(load: &str) {
         bevy::log::warn!("last played: {e}");
     }
 }
+
+#[cfg(test)]
+mod plain_events_tests;
 
 #[cfg(test)]
 mod tests {

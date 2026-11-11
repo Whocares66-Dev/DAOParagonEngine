@@ -1165,8 +1165,8 @@ const LOCATION_EVENT: i32 = 0x18;
 /// comes due with its target still absent, as the engine's ProcessEvent drops it (0x0064A9B5;
 /// DAOLib dev/LOAD_EVENTS.md).
 ///
-/// A plain entry (`EBAS`: ids 6, 7, 11, 12, 13, 16 and 27, read by 0x0079BF60 from its five fields) is an engine event
-/// with no data, delivered to its target's `EventHandler` (`AIMaster::ProcessEvent` 0x0064A8C0, slot 0xC8):
+/// A plain entry (`EBAS`: ids 6, 7, 11, 12, 13, 16 and 27 are the ones seen, read by 0x0079BF60 from its five fields, whatever
+/// the id) is an engine event with no data, delivered to its target's `EventHandler` (`AIMaster::ProcessEvent` 0x0064A8C0, slot 0xC8):
 /// [`paragon_core::World::restore_plain_event`] says what each comes to (27 the creature's handler takes to the net layer at
 /// 0x006A25D6 and nothing more; the placeable's handler 0x0074D030 and the item's
 /// 0x00753B10 pass 6, 7, 12 and 13 by too, the item's using one of its stack up on 16 ([`paragon_core::World::stack_uses_due`]); the area's 0x0067F180 and the module's 0x005FF850 run a script only for an
@@ -1184,6 +1184,7 @@ pub fn restore_events(world: &mut World, save: &Save) {
         let Some(s) = &e.script else {
             if world.restore_plain_event(
                 e.id,
+                e.caller,
                 e.target,
                 world.now + due_ms.max(0) as f64 / f64::from(paragon_core::MS_PER_SECOND),
             ) {
@@ -2102,7 +2103,9 @@ mod tests {
             id: 10,
             script,
         };
-        save.events = vec![event(2_002_500, script(81)), event(2_001_000, None)];
+        // (An ESCR entry always has its script: `CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR for type 10 only, and a
+        // plain event of any other id is now kept, not dropped.)
+        save.events = vec![event(2_002_500, script(81))];
         let mut world = World::default();
         world.now = 50.0;
         restore_events(&mut world, &save);

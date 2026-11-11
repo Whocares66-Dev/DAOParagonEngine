@@ -792,8 +792,6 @@ pub struct World {
     pub restored_destroys: HashMap<u32, f64>,
     /// A save's engine events 24 ([`World::restore_location_event`]), in the order read, each with when it is due.
     restored_locations: Vec<LocationEvent>,
-    /// A save's engine events 0x10 ([`World::restore_plain_event`]): when due and to whom, in the order read.
-    restored_stack_uses: Vec<(f64, u32)>,
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
@@ -967,7 +965,6 @@ impl Default for World {
             bark_clears: Vec::new(),
             restored_destroys: HashMap::new(),
             restored_locations: Vec::new(),
-            restored_stack_uses: Vec::new(),
             registrations: 0,
             pools: Vec::new(),
             pools_due: false,
@@ -1139,35 +1136,60 @@ impl World {
     /// game holds. 16 (0x10) is the item's: `CCItem::EventHandler` (0x00753B10, `param_1 == 0x10` at its head) uses one of
     /// its stack up, or destroys it below 2 ([`World::stack_uses_due`]); the creature's handler passes 16 on (0x006A2633 is
     /// taken) and `CCObject::EventHandler` ends without a case for it, so for any other target it comes to nothing. Those
-    /// are put back as nothing. Answers false for an id it does not put back.
-    pub fn restore_plain_event(&mut self, id: i32, target: u32, at: f64) -> bool {
-        match id {
-            0xB => {
-                self.restore_destroy(target, at);
-                true
-            }
-            0x10 => {
-                self.restored_stack_uses.push((at, target));
-                true
-            }
-            6 | 7 | 12 | 13 | 0x1B => true,
-            _ => false,
+    /// are put back as nothing.
+    ///
+    /// Every id is kept: `AIMaster::WriteEventQueue` (0x0064A9D0) writes each event of the queue whatever its type, and
+    /// `CAIEvent::ReadBaseFromSave` (0x0079BF60) reads its five fields without looking at the id (the data pointer it clears,
+    /// so a plain event reaches its handler with no data). An id this world does not model (anything but 0xB and 0x10) is
+    /// queued as it was read, so that the next save writes it again until it falls due; it was dropped
+    /// on load before. Always answers true.
+    ///
+    /// What those do when due, from the handlers' readings, with no data: `CCObject::EventHandler` (0x00698A50) returns at
+    /// once for 1 and 0x1C (0x00698A63, 0x00698A8F), 8 and 0x13 (0x00698BBB) and 0xE (0x00698B8E), and for every id it has no
+    /// case for (`!= 2` at 0x00698BA4), which covers 6, 7, 12 and 13; the area's (0x0067F180) and the module's
+    /// (0x005FF850) do nothing with null data. The base handler's cases for 2, 3, 4, 5, 10 and 0x1D (slots 0xFC, 0xB0 and 0xB8, the
+    /// effect calls and the scripts) and the creature's 0x18 are reached by a plain event; this world does not carry
+    /// them out for a plain event, which nothing seen queues without data.
+    ///
+    /// `caller` is the event's caller (`CAIEvent` +0x14, the save's `caller`), which the next save writes again. Every id but
+    /// the destroy (0xB, the object's own `destroy_at`) goes into the queue, as the list read
+    /// back is ([`World::queue_restored`], which `GameModeLoading::UpdateGameLoad` calls at 0x006C820E), marked [`EventData::plain`]: it is never handed to a script, and is freed when due
+    /// ([`World::stack_uses_due`]).
+    pub fn restore_plain_event(&mut self, id: i32, caller: u32, target: u32, at: f64) -> bool {
+        if id == 0xB {
+            self.restore_destroy(target, at);
+        } else {
+            let mut event = crate::vm::events::EventData::new(id);
+            event.creator = caller;
+            event.target = target;
+            event.plain = true;
+            // As `AIMaster::Load` (0x0064AAD0) appends each event it reads (`AIEventList::PushBack`, the call at 0x0064ABD9).
+            self.queue_restored(
+                target,
+                Queued {
+                    at,
+                    event,
+                    script: None,
+                },
+            );
         }
+        true
     }
 
-    /// The engine events 0x10 due by now, in the order they were read (`CCItem::EventHandler` 0x00753B10): an item that is in
+    /// The plain events due by now, taken off the queue in its order (`AIMaster::ProcessEvent` 0x0064A8C0 delivers and frees
+    /// each): the 0x10 ones are `CCItem::EventHandler`'s (0x00753B10): an item that is in
     /// the world loses one of its stack ([`crate::vm::functions::Functions::consume_one`], the stack set through the slot
     /// 0x1CC, 0x00752BA0), or, below 2, is taken from its holder and destroyed (slot 0x198, 0x00752C90). A target that is not
     /// there is dropped, as `AIMaster::ProcessEvent` drops an event no object answers (0x0064A9B5), and one that is not an
-    /// item gets the base handler's nothing.
+    /// item gets the base handler's nothing. The others do nothing here (see [`World::restore_plain_event`]).
     pub fn stack_uses_due(&mut self) {
         let now = self.now;
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.restored_stack_uses)
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
             .into_iter()
-            .partition(|(at, _)| *at <= now);
-        self.restored_stack_uses = kept;
-        for (_, target) in due {
-            if self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
+            .partition(|(_, q, _)| q.event.plain && q.at <= now);
+        self.queue = kept;
+        for (target, q, _) in due {
+            if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
                 crate::vm::functions::Functions::new(self).consume_one(target);
             }
         }
@@ -2451,7 +2473,7 @@ impl World {
     /// to run at once rather than wait for the next drain (`events::end_finished_command`).
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
         let i = self.queue.iter().rposition(|(t, ..)| *t == to)?;
-        (self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
+        (!self.queue[i].1.event.plain && self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
     }
 
     /// `queue_delayed` to `to` whatever the event's target: an area of effect's ENTER and EXIT, whose target is the
@@ -2567,7 +2589,9 @@ impl World {
 
     /// Whether an event of this kind waits in the queue (a load ends its game mode when its last event has run).
     pub fn has_queued(&self, kind: i32) -> bool {
-        self.queue.iter().any(|(_, q, _)| q.event.kind == kind)
+        self.queue
+            .iter()
+            .any(|(_, q, _)| !q.event.plain && q.event.kind == kind)
     }
 
     /// How many events wait.

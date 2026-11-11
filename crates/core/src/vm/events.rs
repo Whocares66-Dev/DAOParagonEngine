@@ -29,6 +29,9 @@ pub struct EventData {
     /// Its effects: an APPLY_EFFECT or REMOVE_EFFECT event's effect is effect 0
     /// (`GetCurrentEffect`, effects.rs).
     pub effects: Vec<crate::effects::EffectData>,
+    /// A plain engine event (`EBAS`, no data) a save held: `kind` is its id, `creator` its caller. It runs no script
+    /// (`World::restore_plain_event`).
+    pub plain: bool,
 }
 
 impl EventData {

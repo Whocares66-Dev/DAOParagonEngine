@@ -650,16 +650,18 @@ fn event_handler_0x006a25c0_event_27_changes_nothing_and_the_hero_is_not_destroy
     let (mut w, area) = world();
     let c = creature(&mut w, area);
     let now = w.now;
-    assert!(w.restore_plain_event(0x1B, c, now));
+    assert!(w.restore_plain_event(0x1B, c, c, now));
     assert!(w.next_due().is_none());
     assert!(w.get(c).is_some());
     let hero = w.hero();
-    assert!(w.restore_plain_event(0xB, hero, now));
-    assert!(w.restore_plain_event(0xB, c, now));
+    assert!(w.restore_plain_event(0xB, hero, hero, now));
+    assert!(w.restore_plain_event(0xB, c, c, now));
     assert!(w.next_due().is_none());
     assert!(w.get(hero).is_some(), "the hero's destroy is dropped");
     assert!(w.get(c).is_none(), "another's is carried out");
-    assert!(!w.restore_plain_event(17, c, now));
+    // Any other id is kept as data (`WriteEventQueue` 0x0064A9D0 writes every type) and does nothing.
+    assert!(w.restore_plain_event(17, c, c, now));
+    assert!(w.next_due().is_none());
 }
 
 /// The approach the builder queues (`Commands::UseAbilityStart` 0x00743F50): Range != 0 (0x0074427B) goes within reach of an
@@ -733,9 +735,9 @@ fn event_handler_0x006a25c0_event_16_uses_up_an_items_stack_and_changes_a_creatu
     let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
     w.get_mut(potion).unwrap().item.as_mut().unwrap().stack = 2;
     let now = w.now;
-    assert!(w.restore_plain_event(16, potion, now + 1.0));
-    assert!(w.restore_plain_event(16, potion, now + 2.0));
-    assert!(w.restore_plain_event(16, c, now + 1.0));
+    assert!(w.restore_plain_event(16, potion, potion, now + 1.0));
+    assert!(w.restore_plain_event(16, potion, potion, now + 2.0));
+    assert!(w.restore_plain_event(16, c, c, now + 1.0));
     assert!(w.next_due().is_none());
     assert_eq!(w.get(potion).unwrap().item.as_ref().unwrap().stack, 2, "not due yet");
     w.now += 1.0;
