@@ -7381,6 +7381,9 @@ gog,decision,note
 0x0066bba0,left,"GetName: #3 a failed pop is met only by a script compiled against another argument list than script.ldf's, which no shipped script is; the VM's stack error ends the call either way."
 0x0066c580,not-needed,"ScriptCommand::UploadScreenshot: gated on the online service being signed in, which a GOG install never is."
 0x0066c770,left,"ScriptBackend::ForScript_GetCreaturePropertyType: the fourth class (type 4, Derived) has no properties.gda row in the shipped data (properties.rs: no row is DERIVED), and the creature's, second (1000-1999) and party (2000+) stores are built from those same rows for every creature, so the type by row gives the stores' answer for every id a script can name."
+0x0066d796,left,"GetPRCEnabled with an empty uid: the exe compares the uid with every record's name (std::operator== 0x004C0DE0); no add-in record has an empty UID, so the answer is 0 as Paragon's."
+0x0066d7ec,left,"GetPRCEnabled's record flags (+0x15D, +0x15E/+0x15F, +0x175/+0x176): the add-in manager's records are not read by Paragon; Index::Whole (installed, enabled in AddIns.xml, archives readable) stands for them, differing only for an add-in installed but with unreadable archives."
+0x0066d8a2,left,"GetPRCEnabled's authorisation bytes (+0x175, +0x176): see 0x0066D7EC; Paragon reads local plain-file add-in dumps and has no online entitlement state."
 0x0066dd20,replaced,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
 0x0066de30,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x0066df50,replaced,ScriptCommand::VectorBackOrDefault: a std::vector accessor template; Rust slices replace it.
@@ -8090,6 +8093,7 @@ gog,decision,note
 0x006bd4a0,not-needed,CCCreature::Clone: Clone
 0x006bd4b0,not-needed,CCCreature::`scalar deleting destructor': scalar deleting destructor (or its adjustor thunk); Rust drops
 0x006bd700,not-needed,CCCreature::ApplyHeadMorph: applies the head morph; the faces' bakes (paragon-convert) replace it
+0x006be49a,left,"CCCreature::HandleMessage_SetSoundSetMessage's store of +0x988: the message is made only by the GUI's text factory (0x00607D30 -> 0x006063A0) and its GUI handler (0x0060B9C0) is what Paragon runs (gui.rs GUI.SetSoundSet); no path was found that delivers it to a creature, and CharGenSelectAppearanceAndSoundSet's SetSoundSet (default 1) stores +0x988 for the hero's choice."
 0x006bf9f0,replaced,"ECBase::ECString::AssignInt: String helper; Rust's str/String, parse and format replace it."
 0x006bfae0,replaced,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetTextInto: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006bfb00,replaced,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
@@ -8161,6 +8165,8 @@ gog,decision,note
 0x006c61e0,not-needed,copy constructor: Clone derives
 0x006c6310,not-needed,GameModeLoadingData::`scalar deleting destructor': Scalar-deleting destructor.
 0x006c6330,not-needed,destructor: Rust drops the mode
+0x006c6492,left,"GameModeLoading::SetLoadKind kinds 4 and 5: the scene (Loading 0x0E or LightLoading 0x21) is chosen by the host's `LoadScreen.next`, set by world/transition.rs from the list test the exe's area-list steps make (state 5 when the area is in the list in memory, state 4 when another list is swapped in, 0x006C7080; core transition::same_list), which is what takes the exe to kind 5 or 4. The host raises no kind 4 or 5 itself (begin_loading is only 2, 3 and 7), so the choice by kind and the choice by the list test give the same screen for every request a player or script can make."
+0x006c64cf,left,"GameModeLoading::SetLoadKind kind 7: no SetScreen unless the world map is the screen. Paragon's black backdrop for a kind-7 request stands for the scene the same load's first state raises in its first update (kinds 4 or 5, 0x006C7080); the engine's first update follows the request in the same frame, so no frame of the exe shows the old area with no scene, and the backdrop is under the movie that replaces it (ui/loadscreen.rs)."
 0x006c6a61,left,"SaveLoadProxy::Write: left for the slot's old contents deleted first (0x006C6A61): the .das writer replaces the slot, setting the old folder aside until the new one is in place (savewrite.rs, Target::replace), so no stale file survives and a failure leaves the slot as it was; the JSON writer writes whole files."
 0x006c6c19,left,"GameModeLoading::Worker #3: left: UploadCharacterInfo and ExportStorySoFar feed the online service and a Story.xml beside the save; no shipped script or save reads either, and the .das writer's own files are complete without them."
 0x006c6d00,not-needed,virtual clone of the mode object: Rust Clone
@@ -10225,7 +10231,7 @@ gog,decision,note
 0x00752b80,not-needed,`CCObject::ReleaseAnimation`: releases the animation set: the host's.
 0x00752bd0,replaced,"CCItem::SetUnique: Setter of the Unique attribute (+0x610), called by the template load; ItemData.unique (items.rs, ItemData::of)."
 0x00752c70,replaced,"CCItem::GetBaseItemType: The cached bitm_base Type (+0x6E0); Paragon reads the Type column where it needs it (items.rs hands_of, items/equipment.rs)."
-0x00752CD0,left,"CCItem::HandleMessage_RepairItemMessage: ported as repair_item_gui although GUI::RepairItemMessage::Create 0x00607BD0 has no caller (only the by-name registration at 0x006130EF): the shipped game never posts it, so the handler runs only if a movie or plugin names the message"
+0x00752cd0,left,"CCItem::HandleMessage_RepairItemMessage: ported as repair_item_gui although GUI::RepairItemMessage::Create 0x00607BD0 has no caller (only the by-name registration at 0x006130EF): the shipped game never posts it, so the handler runs only if a movie or plugin names the message"
 0x00752dc0,not-needed,"CCItem::StaticClassInfo: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 0x00752e20,replaced,"CCItem::SetDescription: Sets the item's description text from the template; the description is read from the .uti by the host's item view (ui/gui.rs, interface/views.rs ItemView)."
 0x00753030,replaced,CCItem::GetArea: The item's area is its holder's (the holder looked up by +0x4E8); items/inventory.rs put_in gives a held item its holder's area.
@@ -12109,6 +12115,7 @@ gog,decision,note
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
 0x007e4780,not-needed,CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule
 0x007e4da0,left,"CCAreaOfEffectObject::SetAreaEffectId: left: every label of the persistent table (96) is alphanumeric and underscore and under 64 characters, so the sanitising changes no tag."
+0x007e5742,left,"RemoveFromArea's +0x254 = -1 is CCObject's area id (CCObject::GetArea 0x00695CD0 reads it, SetLocation 0x00696FE8 writes it, RemoveFromArea 0x00697079 clears it), not a separate field: destroy_area_of_effect removes the object at once and join_area sets its area in the same call, so nothing reads the -1 between."
 0x007e5770,not-needed,CCAreaOfEffectObject destructor: memory and the state buffers
 0x007e58e0,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 112): memory
 0x007e58f0,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 52): memory
@@ -12116,6 +12123,7 @@ gog,decision,note
 0x007e5910,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 56): memory
 0x007e5920,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 32): memory
 0x007e5930,not-needed,CCAreaOfEffectObject scalar deleting destructor: memory
+0x007e64ba,left,"OnPositionChanged's gate +0x254 != -1 is CCObject's area id (the sweep read it as the effect id): the only move path, carry_attached, scans after join_area has put the area of effect in the creature's area (the o.area == area test), so the area is never -1 there."
 0x007e6630,replaced,"SaveSchema::MakeAOE1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x007e6860,not-needed,"Stops the effect attached to a projectile at its arrival; Paragon attaches none (a spell's projectile has none, render/arrows.rs), the ITEM_CRUST effect of an attack's arrow being unread."
 0x007e6880,replaced,Sets the model's orientation; render/arrows.rs orients the arrow's entity.
@@ -15363,11 +15371,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x006c6492,left,"GameModeLoading::SetLoadKind kinds 4 and 5: the scene (Loading 0x0E or LightLoading 0x21) is chosen by the host's `LoadScreen.next`, set by world/transition.rs from the list test the exe's area-list steps make (state 5 when the area is in the list in memory, state 4 when another list is swapped in, 0x006C7080; core transition::same_list), which is what takes the exe to kind 5 or 4. The host raises no kind 4 or 5 itself (begin_loading is only 2, 3 and 7), so the choice by kind and the choice by the list test give the same screen for every request a player or script can make."
-0x006c64cf,left,"GameModeLoading::SetLoadKind kind 7: no SetScreen unless the world map is the screen. Paragon's black backdrop for a kind-7 request stands for the scene the same load's first state raises in its first update (kinds 4 or 5, 0x006C7080); the engine's first update follows the request in the same frame, so no frame of the exe shows the old area with no scene, and the backdrop is under the movie that replaces it (ui/loadscreen.rs)."
-0x007e5742,left,"RemoveFromArea's +0x254 = -1 is CCObject's area id (CCObject::GetArea 0x00695CD0 reads it, SetLocation 0x00696FE8 writes it, RemoveFromArea 0x00697079 clears it), not a separate field: destroy_area_of_effect removes the object at once and join_area sets its area in the same call, so nothing reads the -1 between."
-0x007e64ba,left,"OnPositionChanged's gate +0x254 != -1 is CCObject's area id (the sweep read it as the effect id): the only move path, carry_attached, scans after join_area has put the area of effect in the creature's area (the o.area == area test), so the area is never -1 there."
-0x006be49a,left,"CCCreature::HandleMessage_SetSoundSetMessage's store of +0x988: the message is made only by the GUI's text factory (0x00607D30 -> 0x006063A0) and its GUI handler (0x0060B9C0) is what Paragon runs (gui.rs GUI.SetSoundSet); no path was found that delivers it to a creature, and CharGenSelectAppearanceAndSoundSet's SetSoundSet (default 1) stores +0x988 for the hero's choice."
-0x0066d7ec,left,"GetPRCEnabled's record flags (+0x15D, +0x15E/+0x15F, +0x175/+0x176): the add-in manager's records are not read by Paragon; Index::Whole (installed, enabled in AddIns.xml, archives readable) stands for them, differing only for an add-in installed but with unreadable archives."
-0x0066d796,left,"GetPRCEnabled with an empty uid: the exe compares the uid with every record's name (std::operator== 0x004C0DE0); no add-in record has an empty UID, so the answer is 0 as Paragon's."
-0x0066d8a2,left,"GetPRCEnabled's authorisation bytes (+0x175, +0x176): see 0x0066D7EC; Paragon reads local plain-file add-in dumps and has no online entitlement state."

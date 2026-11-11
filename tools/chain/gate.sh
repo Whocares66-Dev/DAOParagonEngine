@@ -10,12 +10,20 @@
 # each commit onto a fresh origin/master; a dev/ledger_notes.csv conflict is merged (chain.py notes), any other skips
 # the commit (SKIPPED: rebase it and push again). Each commit keeps its own message.
 #
-# Config: GATE_WORKTREE (a worktree of this repository the gate owns), DAOLIB_DIR (the DAOLib checkout to build with),
-# GATE_QUEUE (the queue file).
+# Config: GATE_WORKTREE (a worktree of this repository the gate owns), GATE_QUEUE (the queue file). DAOLib is the one
+# native/daolib.rev pins (crates/daolib-sys/build.rs makes its worktree): a DAOLIB_DIR override is refused here, in the
+# gate and in a porter's check alike, so what is checked is what is built.
 CHAIN=${GATE_CHAIN:-$(cd "$(dirname "$0")" && pwd)}
 GATE_WORKTREE=${GATE_WORKTREE:-C:/project/DAOParagonEngine-vfx}
 GATE_QUEUE=${GATE_QUEUE:-C:/project/scratch/gate-queue.txt}
-export DAOLIB_DIR=${DAOLIB_DIR:-'C:\project\DAOLib-gate'}
+[ -n "$DAOLIB_DIR" ] && echo "DAOLIB_DIR=$DAOLIB_DIR ignored: the checks build the DAOLib native/daolib.rev pins"
+unset DAOLIB_DIR
+DAOLIB_REPO=${DAOLIB_REPO:-C:/project/DAOLib-paragon}
+pin_pushed() {  # the pin is on DAOLib's pushed master, so nobody pins a commit only their machine has
+    local pin; pin=$(tr -d '[:space:]' < native/daolib.rev)
+    git -C "$DAOLIB_REPO" fetch -q origin "+refs/remotes/origin/master:refs/remotes/daolib-pushed/master" 2>/dev/null
+    git -C "$DAOLIB_REPO" merge-base --is-ancestor "$pin" refs/remotes/daolib-pushed/master
+}
 fetch() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin; }
 fail=0
 say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -41,6 +49,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     echo "patch: $(grep -c '^diff --git' "$log/patch.diff") files, against $base"
     inferences_added "$base"
     cargo fmt --all -- --check > "$log/fmt.log" 2>&1; say "fmt" $?
+    pin_pushed; say "DAOLib pin $(tr -d '[:space:]' < native/daolib.rev | cut -c1-8) on DAOLib's pushed master" $?
     python "$CHAIN/removed_citations.py" "$log/patch.diff" > "$log/removed.log" 2>&1
     rc=$?; say "no citation removed" $rc
     [ $rc = 0 ] || head -8 "$log/removed.log"

@@ -1,8 +1,7 @@
 # By hand: .\tools\test_build_job.ps1  -- checks tools/env.ps1's job object (a killed build pwsh takes its children along,
-# and a build sharing sccache with it still finishes). Scratch target dirs under %TEMP%; DAOLIB_DIR as the build uses.
+# and a build sharing sccache with it still finishes). Scratch target dirs under %TEMP%: DAOLib as native/daolib.rev pins it.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$env:DAOLIB_DIR = if ($env:DAOLIB_DIR) { $env:DAOLIB_DIR } else { 'C:\project\DAOLib-paragon' }
 $names = 'cargo', 'rustc', 'cl', 'link'
 
 function Start-Build($dir, $pkg, $noSccache) {
