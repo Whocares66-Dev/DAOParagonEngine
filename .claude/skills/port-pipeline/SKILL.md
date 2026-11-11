@@ -41,7 +41,7 @@ A porter is a Sonnet subagent. Start one with its tag and build dir (at most 3 a
 > 4. **Test it:** one test per rule, in crates/core/tests/, through the public API, named for the exe function.
 > 5. **Check it:** `bash tools/chain/gate.sh check <worktree> <build dir>`. If a check fails and you can't fix it honestly, stop and say why. Never change code just to make a check pass.
 >
-> Work in your own worktree from a fetched origin/master. Commit there, but never push, and don't build the app. Report `READY <hash>` or `BLOCKED <reason>`, what you ported, what you left and why, and the check results.
+> Work in your own worktree from a fetched origin/master. Commit there, but never push. The check builds the app too (its three feature sets and its tests), in your build dir. Report `READY <hash>` or `BLOCKED <reason>`, what you ported, what you left and why, and the check results.
 
 A porter's mistake becomes a check, in lint.py, check_readings.py or gate.sh, each with a test, never a new line in the brief. Use Opus only after Sonnet has failed at the same work.
 

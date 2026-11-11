@@ -59,6 +59,15 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     pwsh -NoProfile -Command ".\\tools\\build.ps1 test -p paragon-core" > "$log/core-tests.log" 2>&1
     rc=$?; say "core tests" $rc
     [ $rc = 0 ] || grep -E 'FAILED|panicked' "$log/core-tests.log" | head -10
+    # A porter's check (FIX=1) builds what the gate builds: the app in its three feature sets and its tests (the user:
+    # "If the problem is that an individual batch is broken then do have the Porter do a build to check"). Five of one
+    # night's six failed gate builds were a batch broken alone in a build or test the core-only check never ran. The gate
+    # does this step itself, so only the porter's check runs it here.
+    if [ "$FIX" = 1 ] && [ $fail = 0 ] && [ -n "$(git diff --name-only "$base" -- crates)" ]; then
+        pwsh -NoProfile -Command '. ./tools/env.ps1; cargo check -p paragon --no-default-features --all-targets 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo check -p paragon --features remote --all-targets 2>&1; if ($LASTEXITCODE) { exit 1 }; cargo test -p paragon 2>&1' > "$log/app.log" 2>&1
+        rc=$?; say "app (three feature sets, tests)" $rc
+        [ $rc = 0 ] || sed 's/\x1b\[[0-9;]*m//g' "$log/app.log" | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
+    fi
 }
 
 builds_needed() {  # <base>: the changed files that can alter a build, one a line; none: no cargo build is needed
