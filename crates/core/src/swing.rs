@@ -396,7 +396,7 @@ pub fn past_aim_cone(facing: f32, to: [f32; 3]) -> bool {
 
 /// One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410; DAOLib dev/ABILITIES.md, "The aim"):
 /// the status it fails with, none while it goes on. A dead target -7; no line of sight or past the cone -1. A target
-/// that has gone does not fail: the aim goes on at `point`, the sub-action's vector 0 (`CDataArrays::GetVector` 0x00A59F10
+/// that has gone does not fail: the aim goes on at `point`, the sub-action's vector 0 (`CDataArrays::GetVector`
 /// answers the zero vector where there is none, and `QueueAimFireIfSeen` 0x007A4DD0 stores the zero vector it is given by
 /// `ShotPending` 0x007A6490, a shooter's attack), so with none the point is the origin and is tested like any other.
 /// The line of sight is `sees`, asked only of a target that exists; of a point (`Combat::LineOfSightToPoint` 0x0067C700, called
@@ -618,7 +618,7 @@ mod tests {
             |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true, |_| true);
         assert_eq!(failure(&world, target, None, 0.0), None);
         assert_eq!(failure(&world, target, None, std::f32::consts::PI), Some(crate::FAILED));
-        // No such object: the point, or with none the origin (`GetVector` 0x00A59F10's zero vector), which the stand-in sees.
+        // No such object: the point, or with none the origin (`GetVector`'s zero vector), which the stand-in sees.
         let gone = crate::OBJECT_INVALID;
         assert_eq!(failure(&world, gone, None, 0.0), None);
         assert_eq!(failure(&world, gone, None, std::f32::consts::PI), Some(crate::FAILED));

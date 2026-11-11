@@ -310,7 +310,7 @@ fn aim_wait_0x007a2410_fails_an_unseen_point() {
     assert_eq!(unseen, Some(FAILED));
 }
 
-/// `CSSubActionHandler::AimWait` (0x007A2410) with no object and no point kept: `CDataArrays::GetVector` (0x00A59F10) answers
+/// `CSSubActionHandler::AimWait` (0x007A2410) with no object and no point kept: `CDataArrays::GetVector` answers
 /// the zero vector, which `ShotPending` (0x007A6490) gives an attack's aim, so the line of sight is asked of the origin (not
 /// skipped), from the shooter, both ends raised 1.8.
 #[test]
