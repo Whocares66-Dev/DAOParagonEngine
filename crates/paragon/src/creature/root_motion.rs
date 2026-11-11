@@ -334,6 +334,7 @@ fn apply(
             commands.entity(entity).remove::<RootMotion>();
         }
         let (place, facing) = motion.at(t);
+        // MoveTo's call of UpdateController 0x006BBC93, and SetActive's of CreatePhysicsController 0x006B5ECD.
         let plain = object.is_some_and(|o| {
             paragon_core::movement::plain_placed(
                 &mut script.bypass_change_detection().0,
