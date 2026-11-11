@@ -1932,7 +1932,9 @@ impl World {
         self.take_mode_request_with(&mut |_| {});
     }
 
-    /// [`Self::take_mode_request`], `leave` run inside the old mode's leave where the take switches the mode.
+    /// [`Self::take_mode_request`], `leave` run inside the old mode's leave where the take switches the mode: the controller's
+    /// update makes the switch (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` at 0x00641F9A) once the mode is
+    /// finished.
     fn take_mode_request_with(&mut self, leave: &mut dyn FnMut(&mut World)) {
         loop {
             let Some(request) = self.interface.mode_requests.pop_front() else {
@@ -1967,7 +1969,8 @@ impl World {
         }
     }
 
-    /// The second `TakeRequest` of a switch whose first request came from the base slot (0x00641DB7, 0x00641DC6, 0x00641DE9):
+    /// The second `TakeRequest` of a switch whose first request came from the base slot (0x00641DB7, 0x00641DC6, the CALL to
+    /// `TakeRequest` 0x00640C60 at 0x00641DE9):
     /// after the old mode's leave, a request that the leave put on the stack (a conversation's end action loading a cut)
     /// replaces the base request. The take is the same one (0x00640C60): the oldest on the stack, a request for the mode
     /// being left unforced dropped, a cut with no player refused, a conversation accepted by the host before the enter. It
@@ -2032,7 +2035,7 @@ impl World {
     }
 
     /// [`Self::switch_game_mode_with`] for a request the take made, `from_base` where it came from the base slot rather than
-    /// the stack (`GameModeController::SwitchMode` 0x00641D30).
+    /// the stack (`GameModeController::SwitchMode` 0x00641D30; its second take is the CALL at 0x00641DE9).
     fn switch_taken(&mut self, mode: GameMode, force: bool, leave: &mut dyn FnMut(&mut World), from_base: bool) {
         let old = self.interface.game_mode;
         if old == mode && !force {
@@ -2060,8 +2063,8 @@ impl World {
             }
         }
         self.interface.game_mode = mode;
-        // `ClearRequests` (0x00641700) at the pregame mode's enter and at the loading mode's unless its kind is 3
-        // (0x00641E8B, 0x00641EA0, 0x00641EA7).
+        // The switch (0x00641D30) clears the waiting requests at the pregame mode's enter (0x00641EA7) and at the loading
+        // mode's unless its kind is 3 (0x00641EA0).
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != 3) {
             self.interface.mode_requests.clear();
         }
