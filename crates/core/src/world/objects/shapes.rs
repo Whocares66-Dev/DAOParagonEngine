@@ -55,10 +55,16 @@ pub(super) fn facing_along(x: f32, y: f32) -> f32 {
 ///   (0x00A63999) and so turns nothing, which no caller here gives (theirs are unit). The turn over frames (state 4) is the
 ///   host's walker's, which takes the facing when the object is placed (#169);
 /// - any other active object takes the angle along it (`Vector::ToAngle`, then slot 0x78): a placeable turns to it
-///   (`CCPlaceable::SetFacingAngle` 0x0074BB10; its turn's step is taken here at once, which with the constructor's turn rate
-///   0 ends where the exe's next update does, #169), anything else is set to it (`CCObject::SetFacing(float)` 0x00699EB0),
+///   (`CCPlaceable::SetFacingAngle` 0x0074BB10; its turn's first step is taken here with no time, which with a turn rate of 0
+///   (every row but Ballista 2's) ends where the exe's next update does; [`super::placeables::placeable_update_turn`] goes on
+///   each frame), anything else is set to it (`CCObject::SetFacing(float)` 0x00699EB0),
 ///   north for a vertical `d`.
-pub(crate) fn apply_facing(world: &mut crate::world::World, id: u32, d: [f32; 3]) {
+pub(crate) fn apply_facing(
+    world: &mut crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    id: u32,
+    d: [f32; 3],
+) {
     let Some(o) = world.get_mut(id) else { return };
     if !o.is_active() {
         o.orientation = d;
@@ -74,7 +80,7 @@ pub(crate) fn apply_facing(world: &mut crate::world::World, id: u32, d: [f32; 3]
         }
         ObjectType::Placeable => {
             super::placeables::placeable_set_facing_angle(world, id, facing_along(d[0], d[1]));
-            super::placeables::placeable_update_turn(world, id, 0.0);
+            super::placeables::placeable_update_turn(world, data, id, 0.0);
         }
         _ => o.set_facing(facing_along(d[0], d[1])),
     }

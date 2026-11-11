@@ -114,10 +114,10 @@ pub struct TutorialControl {
     pub paused: bool,
     /// The client option `ShowTutorials` (on at first; the host sets it from its options).
     pub show: bool,
-    /// The training step the control waits on (+0x88; 0 for none), the event type it waits for (+0x9C) and the one event
-    /// (+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0); no `TutorialControl` function but the
-    /// constructor (0x00693A7A, 0x00693A97, 0x00693A9D) and its copy (0x00693D9D) stores them, so who sets them is outside the
-    /// class (INFERRED: 0x00693A7A, the training tutorials of the script).
+    /// The training step the control waits on (+0x88, the attribute at +0x8C; 0 for none), the event type it waits for (+0x9C) and the one event
+    /// (+0xA0, by identity; None for any) that counts. 0 from the constructor (0x006939E0 at 0x00693A7A, 0x00693A97, 0x00693A9D); the
+    /// script command BeginTrainingStep stores them (`ForScript_BeginTrainingStep` 0x00693190: +0x9C at 0x00693198, +0xA0 at
+    /// 0x006931A7, the step through the attribute's setter at 0x006931B8), and the copy (0x00693D10) carries them.
     pub waiting: Option<Waiting>,
     /// A consume asked the game unpaused (`SetPaused(0)`, [`Self::consume_in`]'s answer): the host's to do, and to clear.
     pub unpause: bool,

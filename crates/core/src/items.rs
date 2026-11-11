@@ -579,7 +579,8 @@ pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiI
 /// `CCItem::HandleMessage_RepairItemMessage` (0x00752CD0): the item is no longer damaged (its attribute +0x5E0, the field saved
 /// as Damaged, set 0 through the attribute's vtable +0x54) and the interface plays row 0x4D, "Click". The message is
 /// `GUI::RepairItemMessage`, whose `Create` 0x00607BD0 has no caller but the by-name registration (0x006130EF, from
-/// `DragonAgeGUISystem` 0x00613B40) and DAOLib has no sender (INFERRED: 0x006130EF, a movie or a plugin posts it by name).
+/// `DragonAgeGUISystem` 0x00613B40): nothing in the exe's code posts it, so the shipped game never sends it. The handler is
+/// ported for the by-name path alone (ledger: left).
 pub fn repair_item_gui(f: &mut Functions<'_>, item: u32) -> GuiItemMove {
     let Some(data) = f.world.get_mut(item).and_then(|o| o.item.as_mut()) else {
         return GuiItemMove::default();

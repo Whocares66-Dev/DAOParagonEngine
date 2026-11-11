@@ -8,7 +8,7 @@ mod common;
 use std::sync::Arc;
 
 use common::{call, creature, world};
-use paragon_core::{Functions, Machine, Op, Script, Value, ring_facing};
+use paragon_core::{Data, Functions, Machine, ObjectType, Op, Script, Value, placeable_update_turn, ring_facing};
 
 const GET_FACING: u16 = 17;
 const SET_FACING_POSITION: u16 = 23;
@@ -243,4 +243,54 @@ fn save_to_struct_0x00697ee0_writes_a_placeables_model_turn() {
     let turned = Quat::from_xyzw(x, y, z, q);
     assert!((turned.yaw() + 70.0).abs() < 1e-3, "the new yaw: {}", turned.yaw());
     assert!((turned.pitch() - 10.0).abs() < 1e-3 && (turned.roll() - 20.0).abs() < 1e-3);
+}
+
+/// `placeable_types` with one row's `TurnRate` (hash 0x5F75A070, read by `CCPlaceable::ReadFields` 0x00750370 at 0x007508BF).
+struct Turner(f32);
+
+impl Data for Turner {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+        (table == 93 && column == "TurnRate").then_some(self.0)
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `ScriptBackend::SetFacing` (0x00655170) on an active placeable gives it `CCPlaceable::SetFacingAngle` (0x0074BB10), and
+/// `CCPlaceable::UpdateTurn` (0x0074CE50, from `UpdateRoomVisibility` 0x0074D8C0 at 0x0074DA28) turns it each update at its
+/// placeable_types TurnRate (Ballista 2's 20 degrees a second): not at once, never past the angle. A type with no rate takes
+/// the angle at once (0x0074CEF2).
+#[test]
+fn set_facing_turns_a_placeable_over_time_at_its_turn_rate() {
+    for (rate, after_one_second) in [(20.0, 20.0), (0.0, 90.0)] {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let data = Turner(rate);
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Float(90.0)),
+                Op::Const(Value::Object(p)),
+                Op::Action { command: 18, args: 3 },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.caller = p;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        machine.run(&script, &mut f).unwrap();
+        placeable_update_turn(&mut w, Some(&data), p, 1.0);
+        let turned = w.get(p).unwrap().facing();
+        assert!((turned - after_one_second).abs() < 1e-3, "rate {rate}: {turned}");
+        for _ in 0..10 {
+            placeable_update_turn(&mut w, Some(&data), p, 1.0);
+        }
+        assert!((w.get(p).unwrap().facing() - 90.0).abs() < 1e-3, "rate {rate}");
+    }
 }

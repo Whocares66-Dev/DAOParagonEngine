@@ -625,7 +625,7 @@ impl Functions<'_> {
                 // object is east; then the facing apply.
                 if let Some(at) = self.world.get(o).map(|o| o.position) {
                     let d = crate::angle::normalized(std::array::from_fn(|i| p[i] - at[i]));
-                    apply_facing(self.world, o, d);
+                    apply_facing(self.world, self.data, o, d);
                 }
                 self.world.place(o);
             }
@@ -642,7 +642,7 @@ impl Functions<'_> {
                     if !toward {
                         d = d.map(|c| -c);
                     }
-                    apply_facing(self.world, o, d);
+                    apply_facing(self.world, self.data, o, d);
                 }
                 self.world.place(o);
             }

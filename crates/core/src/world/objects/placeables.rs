@@ -272,10 +272,6 @@ pub const IS_BODY_BAG: &str = "is_body_bag";
 const TURN_TARGET: &str = "turn_target_bits";
 /// Whether it is turning (+0x6E0).
 const TURNING: &str = "turning";
-/// Its turn rate in degrees a second (+0x63C), as bits. The constructor's is 0 (`InitFields` 0x0074EA90 zeroes it): a placeable
-/// told to turn with none takes its angle at once.
-pub const TURN_RATE: &str = "turn_rate_bits";
-
 impl Functions<'_> {
     /// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below 1 a placeable with no items is made not interactive
     /// (`SetObjectInteractive(0)`), and one whose type is removed when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken
@@ -335,10 +331,24 @@ pub fn placeable_set_facing_angle(world: &mut crate::world::World, o: u32, angle
     }
 }
 
+/// A placeable's turn rate in degrees a second (+0x63C): the constructor's 0 (`InitFields` 0x0074EA90 at 0x0074EC7C), replaced when
+/// `ReadFields` (0x00750370, at 0x007508BF) finds the cell: `placeable_types` (table 93) `TurnRate` (hash 0x5F75A070, a float) at the
+/// row of the placeable's Appearance (+0x4F0). Only the core's Ballista 2 row gives one (20); a placeable told to turn with none
+/// takes its angle at once.
+pub(crate) fn turn_rate(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
+    data.and_then(|d| d.m2da_float(93, "TurnRate", appearance, ""))
+        .unwrap_or(0.0)
+}
+
 /// Part of `CCPlaceable::UpdateTurn`: `CCPlaceable::UpdateTurn` (0x0074CE50, run from its update): while turning, the angle left to the target, wrapped to
 /// -180..180, at or under 1e-6 or with no turn rate ends the turn on the target itself; else the placeable turns by the rate times
 /// `dt`, no further than that angle left, the nearer way. The facing is set (`SetOrientation`) on every update that is turning.
-pub fn placeable_update_turn(world: &mut crate::world::World, o: u32, dt: f32) {
+pub fn placeable_update_turn(
+    world: &mut crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    o: u32,
+    dt: f32,
+) {
     let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
@@ -346,7 +356,7 @@ pub fn placeable_update_turn(world: &mut crate::world::World, o: u32, dt: f32) {
         return;
     }
     let target = f32::from_bits(p.state.get(TURN_TARGET).copied().unwrap_or(0) as u32);
-    let rate = f32::from_bits(p.state.get(TURN_RATE).copied().unwrap_or(0) as u32);
+    let rate = turn_rate(data, p.appearance);
     // Angle::Wrap(x, -180, 180) (`Angle::Wrap` 0x004EDD70 from `CCPlaceable::UpdateTurn` 0x0074CE50): into [-180, 180).
     let left = (target - p.facing() + 180.0).rem_euclid(360.0) - 180.0;
     let at = if left.abs() <= 1e-6 || rate <= 0.0 {
@@ -481,21 +491,35 @@ mod rules {
         assert_eq!(f.world.health_of(p), -3);
     }
 
+    /// The `placeable_types` TurnRate cell of every row, a float (`ReadFields` 0x00750370 reads it by hash 0x5F75A070).
+    struct TurnRate(f32);
+    impl crate::world::game::Data for TurnRate {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            (table == 93 && column == "TurnRate").then_some(self.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
     /// A placeable turns toward its target at its rate, the short way round, and never past it (0x0074CE50).
     #[test]
     fn a_turning_placeable_takes_the_short_way_and_stops_on_its_target() {
         let mut w = World::default();
         let p = placeable(&mut w);
         w.get_mut(p).unwrap().set_facing(350.0);
-        w.get_mut(p).unwrap().state.insert(TURN_RATE, 90.0f32.to_bits() as i32);
+        let data = TurnRate(90.0);
         placeable_set_facing_angle(&mut w, p, 20.0);
-        placeable_update_turn(&mut w, p, 0.1);
+        placeable_update_turn(&mut w, Some(&data), p, 0.1);
         assert!(
             (w.get(p).unwrap().facing() + 1.0).abs() < 1e-3,
             "9 degrees the near way, across north"
         );
         for _ in 0..10 {
-            placeable_update_turn(&mut w, p, 0.1);
+            placeable_update_turn(&mut w, Some(&data), p, 0.1);
         }
         assert!((w.get(p).unwrap().facing() - 20.0).abs() < 1e-3);
         assert_eq!(w.get(p).unwrap().state[TURNING], 0);
@@ -507,7 +531,7 @@ mod rules {
         let mut w = World::default();
         let p = placeable(&mut w);
         placeable_set_facing_angle(&mut w, p, 135.0);
-        placeable_update_turn(&mut w, p, 0.016);
+        placeable_update_turn(&mut w, None, p, 0.016);
         assert!((w.get(p).unwrap().facing() - 135.0).abs() < 1e-3);
     }
 

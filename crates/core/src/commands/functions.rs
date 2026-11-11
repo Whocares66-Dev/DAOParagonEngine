@@ -128,11 +128,11 @@ impl Functions<'_> {
                 // object not active stores it, an active placeable is given the angle to turn to (its slot 0x78,
                 // `CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). The turn rate (+0x63C) is
                 // the placeable_types row's TurnRate (`ReadFields` 0x00750370 at 0x007508BF; the constructor's 0, `InitFields`
-                // 0x0074EC7C): with it 0 or less the update ends on the angle (0x0074CEF2), which the step taken here at once
-                // is. Departure: the install's one nonzero row, Ballista 2 (TurnRate 20), turns over time in the exe and at
-                // once here. Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
+                // 0x0074EC7C; `turn_rate`): with it 0 or less the update ends on the angle (0x0074CEF2), which this call with no time is; with
+                // more (Ballista 2's 20) it turns on each frame's update (`object_update`).
+                // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
                 let (s, c) = angle.to_radians().sin_cos();
-                crate::world::objects::shapes::apply_facing(self.world, object, [-s, c, 0.0]);
+                crate::world::objects::shapes::apply_facing(self.world, self.data, object, [-s, c, 0.0]);
                 self.world.place(object);
             }
             // GetPosition 0x00655400: handler (DAOLib dev/script_commands)

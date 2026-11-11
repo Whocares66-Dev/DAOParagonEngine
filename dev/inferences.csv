@@ -81,7 +81,6 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x00717100,crates/core/src/interface/views.rs,that the book's going hides it with the back.,seed
 0x00700A90,crates/core/src/interface/worldmap.rs,"(the exe's module's current area; its tag compared, inferred).",seed
 0x007006F0,crates/core/src/interface/worldmap.rs,the loader was not read). The host gives their definitions (`MapDef`; a reader of the,seed
-0x00752CD0,crates/core/src/items.rs,"0x006130EF, a movie or a plugin posts it by name).",runtime-state: who posts GUI.RepairItemMessage (Create 0x00607BD0 has no caller); eluvian game_events.RepairItemMessage while the repair is used
 0x00A66570,crates/core/src/items.rs,"0x0075473A, it",runtime-state: whether the inventory movie reads the item data tree's width and height; eluvian gui.item_data_tree
 0x0069EB60,crates/core/src/movement.rs,"`+0x1AC` (CCObject's vfunction 80,",seed
 0x00B270E8,crates/core/src/movement.rs,and,seed
@@ -104,7 +103,6 @@ unknown,crates/core/src/interface/game_mode.rs,from which modes,seed
 0x005D6C40,crates/core/src/screens.rs,the script's name for type 62.,seed
 0x005B8970,crates/core/src/sound_set.rs,"0x005B89AF, which projects the manager holds is not told us by the host, so a set's bags here are never let go, and every",runtime-state: which sound projects the manager holds; eluvian state.sound_manager_projects (SoundManager +0x94)
 0x00819420,crates/core/src/traps.rs,the physics scene's trigger reports stand for a per-frame overlap test between the creature's capsule,external: PhysXLoader.dll!NxCreatePhysicsSDK
-0x006939E0,crates/core/src/tutorials.rs,"0x00693A7A, the training tutorials of the script).","runtime-state: who stores TutorialControl +0x88, +0x9C and +0xA0 (only the constructor and copy do among its functions); eluvian state.tutorial_control during the training"
 0x006BAFE0,crates/core/src/world.rs,`CCCreature::~CCCreature` 0x006BAFE0 touches no other creature's rings and,seed
 0x0066BE50,crates/core/src/world.rs,and a paralysis,seed
 0x00751FB0,crates/core/src/world.rs,every creature and placeable the save writes has its model (those of the area shown do).,seed
