@@ -719,11 +719,26 @@ impl Gui {
 
     /// Whether a visible shape of the movie is under the point, in the viewport's coordinates: the view's `HitTest(x, y, 3)` that
     /// `MoviesUnderPoint` (0x00515560) asks of each movie. The mouse is not moved to ask.
-    pub fn hit_test(&mut self, x: i32, y: i32, size: (u32, u32)) -> bool {
-        // The stage is the viewport divided by the view's scale factor.
-        let factor = view_scale(size);
-        let at = |v: i32| Value::Number(f64::from(v) / factor);
-        matches!(self.call_bridge(bridge::HIT, vec![at(x), at(y)]), Value::Bool(true))
+    pub fn hit_test(&mut self, x: i32, y: i32) -> bool {
+        let (sx, sy) = self.viewport_to_stage(f64::from(x), f64::from(y));
+        matches!(
+            self.call_bridge(bridge::HIT, vec![Value::Number(sx), Value::Number(sy)]),
+            Value::Bool(true)
+        )
+    }
+
+    /// A viewport point in the stage's pixels. `GFxMovieRoot::HitTest` (vtable +0xA4, 0x00950870) maps the viewport point it
+    /// is given through the view's own viewport transform (scale +0x70, +0x74, offset +0x78, +0x7C: 0x0095087E to
+    /// 0x00950896) before it tests the levels, as a mouse event's point is mapped. Ruffle's is the stage's view matrix: the
+    /// view's scale and, the view being NoScale and centred, the offset of a movie whose own frame is not the viewport's.
+    pub fn viewport_to_stage(&mut self, x: f64, y: f64) -> (f64, f64) {
+        let inverse = self
+            .player
+            .lock()
+            .unwrap()
+            .mutate_with_update_context(|context| context.stage.inverse_view_matrix());
+        let stage = inverse * ruffle_core::swf::Point::from_pixels(x, y);
+        (stage.x.to_pixels(), stage.y.to_pixels())
     }
 
     /// A key event of `SendKeysAndText` (0x00514C90), as the player takes it: the mapped code's key goes down or up, and a key that
@@ -1253,5 +1268,68 @@ mod observer_tests {
         assert!(o.due(0.6));
         assert_eq!(o.waited, 0.0);
         assert!(!o.due(0.6));
+    }
+}
+
+#[cfg(test)]
+mod hit_tests {
+    use super::*;
+
+    /// An empty movie whose own frame is `w` by `h` pixels: the header, the frame rectangle (16 bits a field), a ShowFrame and
+    /// the End.
+    fn empty_swf(w: u32, h: u32) -> Vec<u8> {
+        const BITS: u32 = 16;
+        const TWIPS: u32 = 20;
+        let mut bits: Vec<bool> = (0..5).rev().map(|i| BITS >> i & 1 == 1).collect();
+        for v in [0, w * TWIPS, 0, h * TWIPS] {
+            bits.extend((0..BITS).rev().map(|i| v >> i & 1 == 1));
+        }
+        let mut swf = b"FWS\x08\0\0\0\0".to_vec();
+        swf.extend(bits.chunks(8).map(|c| {
+            c.iter()
+                .enumerate()
+                .fold(0u8, |b, (i, &on)| b | u8::from(on) << (7 - i))
+        }));
+        swf.extend_from_slice(&[0, 30, 1, 0]); // 30 frames a second, one frame
+        swf.extend_from_slice(&[0x40, 0x00, 0, 0]); // ShowFrame (1), End (0)
+        let len = swf.len() as u32;
+        swf[4..8].copy_from_slice(&len.to_le_bytes());
+        swf
+    }
+
+    fn gui(own: (u32, u32), view: (u32, u32)) -> Gui {
+        let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+            width: view.0,
+            height: view.1,
+            scale_factor: view_scale(view),
+        });
+        Gui::new(
+            Box::new(renderer),
+            &empty_swf(own.0, own.1),
+            "test",
+            view,
+            Box::new(|_| None),
+            None,
+            &[],
+        )
+        .unwrap()
+    }
+
+    /// The hit test's point is the viewport's mapped through the view (`GFxMovieRoot::HitTest` 0x00950870), as a mouse event's
+    /// is: a 1024 by 768 movie in a 1920 by 1200 view is centred, so the viewport's (448, 216) is the stage's corner and the
+    /// tutorial box's arrow at (1891, 905) is the stage's (1443, 689) (#447: the raw point missed every movie's shapes).
+    #[test]
+    fn a_viewport_point_is_the_centred_stage_point() {
+        let mut g = gui((1024, 768), (1920, 1200));
+        assert_eq!(g.viewport_to_stage(448.0, 216.0), (0.0, 0.0));
+        assert_eq!(g.viewport_to_stage(1891.0, 905.0), (1443.0, 689.0));
+    }
+
+    /// Under 1024 by 768 the view's scale makes the stage 1024 by 768 (`view_scale`): the viewport's middle is the stage's.
+    #[test]
+    fn a_small_view_scales_its_point() {
+        let mut g = gui((1024, 768), (800, 600));
+        assert_eq!(g.viewport_to_stage(400.0, 300.0), (512.0, 384.0));
+        assert_eq!(g.viewport_to_stage(0.0, 0.0), (0.0, 0.0));
     }
 }

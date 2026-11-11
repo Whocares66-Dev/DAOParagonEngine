@@ -2755,7 +2755,7 @@ fn drive(
             .enumerate()
             .filter_map(|(i, m)| {
                 let gui = m.gui.as_mut().filter(|g| active[i] && g.is_ready())?;
-                gui.hit_test(x as i32, y as i32, view).then_some(i)
+                gui.hit_test(x as i32, y as i32).then_some(i)
             })
             .collect(),
         None => Vec::new(),
