@@ -104,6 +104,7 @@ fn set_position_refreshes_the_trigger_set_inside_the_call_0x006b610a() {
 #[test]
 fn a_death_and_a_revive_refresh_the_trigger_set_in_the_call_0x006b367d() {
     let (mut w, trigger, c) = plate([0.5, 0.0, 0.0]);
+    w.get_mut(c).unwrap().active = false;
     // Active where it stands: the set is found (0x006B2FF2 not taken, 0x006B302F: an event was raised, the set stored).
     call(
         &mut w,
