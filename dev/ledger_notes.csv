@@ -7248,6 +7248,8 @@ gog,decision,note
 0x0064caf0,not-needed,GameMode::StaticClassInfo: Class-info singleton.
 0x0064cd20,replaced,"GameModePregame::Update: the start menu is ui/; its once-only flag waits for the core rim files, which Paragon reads at start"
 0x0064cf30,replaced,"GameModePregame::Leave: Frees the popup, stops the movie player and, when a load has begun, shows the HUD and hides the start menu; ui/gui.rs moves from the start menu to the HUD on the mode's change."
+0x0064d06c,left,"ShowCreditsMessage (0x0064D050) #2: the scene-0x3e lookup (vslot 0x60 of the GUI system) is null only before the GUI system has the credits scene; Paragon always has the credits screen, so the skip is never taken."
+0x0064d0a2,left,"ShowCreditsMessage (0x0064D050) #1: the entries list of RefreshCreditEntries (0x0064D7A0) is the base `dao` entry plus one per add-in whose credits resource exists; Paragon lists `dao` alone because the shim exposes only `Index::whole(uid)`, no enumeration of AddIns.xml records and their localized titles (AddInRecord::GetLocalizedText), and the start menu shows no add-in credits entries; entry n beyond 0 needs that shim call (DAOLib `AddIns.h` ReadAddIns has the records) and the menu list that shows them."
 0x0064d0f0,not-needed,"GameModePregame::RegisterHandler_ShowCreditsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0064d180,not-needed,"GameModePregameData::FreeContents: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0064d1b0,not-needed,destructor: Rust drops the mode
@@ -7404,12 +7406,24 @@ gog,decision,note
 0x00662f12,left,"ScriptCommand::GETMAXLEVEL #1: the party object exists in every running module a script can meet, and its field (+0xC4) is set once by the party's constructor from properties.gda's Max and the experience table (DAOLib inventory.md), tables nothing changes in play, so the interface's recomputation answers the same; no script runs with no party."
 0x00664840,not-needed,ScriptCommand::REQUESTTARGET: begins script targeting in the explore game mode (GameModeExplore::BeginScriptTargeting) from a command not in script.ldf; no shipped script calls it and the targeting screen is the host's.
 0x006658b0,not-needed,ScriptCommand::ShowAllCodexEntries: a debug command no shipped script calls.
+0x00666147,left,"RemoveItemsByTag (0x006660C0) #2: a failed pop returns 0xFFFFFD81 in the exe, and in Paragon the pop fails the script by `?`; the script ends either way, so no player or shipped script can tell the two apart."
+0x0066658d,left,"IsMoving: left: the movement controller's state (+0xB20) lives in the app's walk, not in the script world, which only knows the command under way; a host query for it is a separate port."
+0x006666d5,left,"GetFollowerWouldBeLocation: left: the free-cell cleanup needs the host's walk grid, which the script machine lacks; the location holds a facing and a 3-vector orientation, not the creature's 16-byte quaternion (+0x130)."
+0x00666725,left,"GetFollowerWouldBeLocation: left: the free-cell cleanup needs the host's walk grid, which the script machine lacks; the location holds a facing and a 3-vector orientation, not the creature's 16-byte quaternion (+0x130)."
+0x006667be,left,"SetZoomLevel: ported NaN (0x006667CC). Left: the null explore controller (0x006667BE): the value is kept pending and taken only when the controller exists, which no script can tell apart from the exe dropping it before a controller is made."
+0x00666b57,left,"GetPlayTime: left: the per-call truncation differs by at most one second and only the clock's first reading decides it; the -1 for no client app never happens in Paragon."
 0x00666cb0,not-needed,ScriptCommand::OpenJournalPRCTab: opens the DLC store tab; there is no store and no shipped script calls it.
 0x00666e70,replaced,"ByteArray::Resize: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00666ee0,replaced,"ECBase::ECDynArray<Command*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00666f10,not-needed,Builds the script debugger's text for an engine structure; Paragon has no script debugger.
+0x00668910,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
+0x006689c7,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
+0x00668b85,left,"GetObjectProperty: left: HasDeathEffect's top-effect and flag-3 test is not ported here; the effect list's top is not modelled for it."
+0x0066902c,left,"ToString: left: Paragon's world holds no object that is not CCObject-derived with a tag, so the OBJECT_INVALID branch cannot be reached."
+0x00669228,left,"FloatToString: left: NaN, infinity and above 1e17 are not printed by the scripts' data, and the CRT's large-value digits are unverified."
 0x00669de0,not-needed,ClusterEntry::ClusterEntry: constructor of a render clustering record (fixed arrays and a byte buffer); the renderer is Bevy's.
 0x00669e60,not-needed,ClusterEntry::~ClusterEntry: destructor of a render clustering record; Rust's Drop.
+0x0066a141,left,"CharGen_ClearAbilityList: ported the argument count (0x0066A106). Left: RemoveAbility's side effects (0x0066A141) need per-type ability vectors Paragon does not keep."
 0x0066c580,not-needed,"ScriptCommand::UploadScreenshot: gated on the online service being signed in, which a GOG install never is."
 0x0066c770,left,"ScriptBackend::ForScript_GetCreaturePropertyType: the fourth class (type 4, Derived) has no properties.gda row in the shipped data (properties.rs: no row is DERIVED), and the creature's, second (1000-1999) and party (2000+) stores are built from those same rows for every creature, so the type by row gives the stores' answer for every id a script can name."
 0x0066dd20,replaced,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
@@ -15460,14 +15474,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0066658d,left,"IsMoving: left: the movement controller's state (+0xB20) lives in the app's walk, not in the script world, which only knows the command under way; a host query for it is a separate port."
-0x006666d5,left,"GetFollowerWouldBeLocation: left: the free-cell cleanup needs the host's walk grid, which the script machine lacks; the location holds a facing and a 3-vector orientation, not the creature's 16-byte quaternion (+0x130)."
-0x00666725,left,"GetFollowerWouldBeLocation: left: the free-cell cleanup needs the host's walk grid, which the script machine lacks; the location holds a facing and a 3-vector orientation, not the creature's 16-byte quaternion (+0x130)."
-0x00666b57,left,"GetPlayTime: left: the per-call truncation differs by at most one second and only the clock's first reading decides it; the -1 for no client app never happens in Paragon."
-0x006689c7,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
-0x00668910,left,"LogTrace: left: only a log line differs (channel prefix, ECLog channel 0x14 gating); no script, save or player reads it."
-0x00668b85,left,"GetObjectProperty: left: HasDeathEffect's top-effect and flag-3 test is not ported here; the effect list's top is not modelled for it."
-0x0066902c,left,"ToString: left: Paragon's world holds no object that is not CCObject-derived with a tag, so the OBJECT_INVALID branch cannot be reached."
-0x00669228,left,"FloatToString: left: NaN, infinity and above 1e17 are not printed by the scripts' data, and the CRT's large-value digits are unverified."
-0x0066a141,left,"CharGen_ClearAbilityList: ported the argument count (0x0066A106). Left: RemoveAbility's side effects (0x0066A141) need per-type ability vectors Paragon does not keep."
-0x006667be,left,"SetZoomLevel: ported NaN (0x006667CC). Left: the null explore controller (0x006667BE): the value is kept pending and taken only when the controller exists, which no script can tell apart from the exe dropping it before a controller is made."
