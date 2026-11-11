@@ -134,12 +134,32 @@ impl RootHold {
 
 /// The loaded shot of a shooter: its queue of projectiles made at "Projectile Load" and not yet launched (the object's list at
 /// +0x158) and the look-at's byte +0x0E.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedShots {
     /// Projectile ids, the oldest first.
     pub queue: Vec<u32>,
+    /// The look-at's alternate part set (+0x0B..+0x0D: eyes, head, body) that `LookAt::Apply` uses while the shot is loaded: as
+    /// `InitState` makes it (0x006C9F80) until the projectile load writes [`LOADED_LOOK_PARTS`] there.
+    pub look_parts: [bool; 3],
     /// The look-at's loaded-shot set (parts: eyes 0, head 0, body 1) is the one `LookAt::Apply` uses (0x006CA990).
     pub look_loaded: bool,
+}
+
+/// The look-at's alternate parts the projectile load sets: bytes +0x0B, +0x0C and +0x0D := 0, 0, 1 (eyes and head off, body on), the
+/// stores at 0x006B72DD of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60).
+pub const LOADED_LOOK_PARTS: [bool; 3] = [false, false, true];
+
+/// The alternate set `InitState` (0x006C9F80) makes: eyes and head on, the body off.
+const INITIAL_LOOK_PARTS: [bool; 3] = [true, true, false];
+
+impl Default for LoadedShots {
+    fn default() -> Self {
+        Self {
+            queue: Vec::new(),
+            look_parts: INITIAL_LOOK_PARTS,
+            look_loaded: false,
+        }
+    }
 }
 
 impl LoadedShots {
@@ -147,6 +167,8 @@ impl LoadedShots {
     /// on.
     pub fn on_anim_event_projectile_load(&mut self, projectile: u32) {
         self.queue.push(projectile);
+        // 0x006B72DD: +0x0B..+0x0D := 0, 0, 1, then +0x0E := 1.
+        self.look_parts = LOADED_LOOK_PARTS;
         self.look_loaded = true;
     }
 

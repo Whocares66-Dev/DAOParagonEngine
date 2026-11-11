@@ -153,7 +153,7 @@ pub(crate) use creature_update::raise_update_events;
 pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED};
 pub use creature_update::{
     Rustle, ambient_branch, ambient_idle_row, effect_input_groups, movement_sound_gait, party_byte,
-    should_play_movement_sound,
+    refresh_hand_item_stealth, should_play_movement_sound,
 };
 pub use effects::animation::{
     DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, begin_execute_effect, effect_start_row,
@@ -177,7 +177,7 @@ pub use effects::{
     common_effect_flags, effect_counter, effects_flags, hold_inactive_effects, on_anim_event_deathblow_damage,
     remove_visual_effects, restore_effect_counter, start_held_visual_effect,
 };
-pub use end_shared::{CommandEnd, LoadedShots, RootHold};
+pub use end_shared::{CommandEnd, LOADED_LOOK_PARTS, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};
 pub use interface::gui::{GUI_OPENED, gui_closed, gui_opened};
 pub use interface::levelup::{
@@ -187,6 +187,7 @@ pub use interface::levelup::{
 };
 pub use interface::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad, failed_popup};
 pub use interface::panels;
+pub use party::is_pickable;
 pub use party::restore_state;
 // The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.
 pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};

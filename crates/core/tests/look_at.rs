@@ -296,3 +296,13 @@ fn part_look_at_controller_update_snaps_when_the_step_passes_a_right_angle() {
     snapped.apply(target, 10.0);
     assert!((snapped.head.angles().0.to_degrees().abs() - 30.0).abs() < 0.5);
 }
+
+/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, 0x006B72DD: the look-at's +0x0B..+0x0D become 0, 0, 1 and +0x0E 1.
+#[test]
+fn on_anim_event_projectile_load_sets_the_loaded_look_at_parts() {
+    let mut shots = paragon_core::LoadedShots::default();
+    assert_eq!(shots.look_parts, [true, true, false]);
+    shots.on_anim_event_projectile_load(1);
+    assert_eq!(shots.look_parts, paragon_core::LOADED_LOOK_PARTS);
+    assert!(shots.look_loaded);
+}

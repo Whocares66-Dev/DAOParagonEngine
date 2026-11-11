@@ -42,6 +42,8 @@ pub struct UpdateTimers {
     pub ambient_ms: f32,
     /// The party byte (+0xC95, [`party_byte`]), as the statue block last made it.
     pub party_byte: bool,
+    /// The hand items' stealth refresh is due (+0x7F8): set by `SetStealthEnabled`, cleared by [`refresh_hand_item_stealth`].
+    pub stealth_dirty: bool,
 }
 
 /// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
@@ -678,5 +680,14 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("follower_state", 1);
         raise_update_events(&mut w, 16.0);
         assert!(!party_byte(&w, c), "a statue's byte is not made again");
+    }
+}
+
+/// `CCCreature::RefreshHandItemStealth` (0x006BC420) for one creature, as the client update runs it (`RefreshIsInParty`
+/// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute): see
+/// [`crate::vm::functions::Functions::refresh_hand_item_stealth`].
+pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
+    if updates_combatant(world, id) {
+        crate::vm::functions::Functions::new(world).refresh_hand_item_stealth(id);
     }
 }

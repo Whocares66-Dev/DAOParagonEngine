@@ -189,3 +189,20 @@ fn get_perceived_creature_list_0x006b3330_answers_nothing_for_a_filter_other_tha
     assert_eq!(count(&mut w, 2), 0);
     assert_eq!(count(&mut w, -1), 0);
 }
+
+/// `CCCreature::QueuePerceivedOfGroup` 0x006B8470: the pending list takes an id by `push_back` (0x006B84CF) with no check for
+/// one already there, so two changes of the groups' hostility before the creature's update announce it twice.
+#[test]
+fn queue_perceived_of_group_pushes_without_a_contains_check() {
+    let (mut w, me, foe) = member_and_foe([5.0, 0.0, 0.0]);
+    perceive(&mut w);
+    events(&mut w);
+    call(&mut w, me, 467, &[I(0), I(1), I(0)]);
+    call(&mut w, me, 467, &[I(0), I(1), I(1)]);
+    perceive(&mut w);
+    let appears = events(&mut w)
+        .into_iter()
+        .filter(|e| e.0 == me && e.1 == APPEAR && e.2 == foe)
+        .count();
+    assert_eq!(appears, 2);
+}

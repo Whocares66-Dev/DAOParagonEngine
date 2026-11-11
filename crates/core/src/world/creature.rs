@@ -759,7 +759,7 @@ impl Functions<'_> {
             }
             if changed {
                 match command {
-                    758 => self.stealth_changed(o, v != 0),
+                    758 => self.stealth_changed(o),
                     _ => self.ghost_changed(o, v != 0),
                 }
             }

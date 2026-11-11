@@ -164,3 +164,21 @@ fn set_visible_0x006aa890_files_each_change_for_the_throttle() {
     paragon_core::set_visible(&mut w, c, true, 0.0, 0.0);
     assert_eq!(w.visible_changed, [(c, false), (c, true)]);
 }
+
+/// `CCCreature::RefreshHandItemStealth` 0x006BC420: nothing happens until the client update runs it (the dirty byte +0x7F8 is
+/// all `SetStealthEnabled` sets), and the in-party byte read then picks the branch (0x006BC439): a party creature's hand item
+/// takes the stealth effect at that tick, and the byte is cleared (0x006BC450).
+#[test]
+fn refresh_hand_item_stealth_runs_at_the_update_not_at_the_change() {
+    let (mut w, area) = common::world();
+    let hero = w.hero();
+    let item = w.add(paragon_core::ObjectType::Item, "i", "i", area, [0.0; 3]);
+    w.get_mut(hero).unwrap().equipped.insert(0, item);
+    w.get_mut(hero).unwrap().state.insert("follower_state", 1);
+    w.get_mut(hero).unwrap().active = true;
+    common::call(&mut w, hero, 758, &[paragon_core::Value::Object(hero), paragon_core::Value::Int(1)]);
+    assert!(w.get(item).unwrap().effects.is_empty(), "the change itself touches no item");
+    paragon_core::refresh_hand_item_stealth(&mut w, hero);
+    assert_eq!(w.get(item).unwrap().effects.len(), 1);
+    assert!(!w.get(hero).unwrap().creature.timers.stealth_dirty);
+}

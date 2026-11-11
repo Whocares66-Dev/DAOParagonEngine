@@ -822,3 +822,20 @@ fn toggle_full_party_select_0x00636e40_compares_sizes() {
     select_all(&mut w);
     assert_eq!(selection(&w), before, "3 selected != 2 living: no collapse");
 }
+
+/// `CCCreature::IsPickable` 0x006BA810: `(+0x42C && !stealth +0x7F0) || in-party +0x4F8` (0x006BA822 to 0x006BA82F).
+#[test]
+fn is_pickable_lets_a_party_member_through_stealth_and_non_interactive() {
+    let (mut w, area) = world();
+    let foe = creature(&mut w, area, 1, [0.0; 3]);
+    let member = creature(&mut w, area, 0, [1.0; 3]);
+    w.get_mut(member).unwrap().state.insert("follower_state", 1);
+    assert!(paragon_core::is_pickable(&w, foe));
+    for o in [foe, member] {
+        w.get_mut(o).unwrap().state.insert("stealth", 1);
+    }
+    assert!(!paragon_core::is_pickable(&w, foe));
+    assert!(paragon_core::is_pickable(&w, member));
+    w.get_mut(member).unwrap().state.insert("interactive", 0);
+    assert!(paragon_core::is_pickable(&w, member));
+}

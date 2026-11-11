@@ -450,9 +450,12 @@ pub(crate) fn look_at(
         // The stance switch (0x006A7F30): the eyes and head are off in the combat trees; a loaded shot is the alternate set,
         // which has the body on (`LookAt::Apply` 0x006CA990).
         look.parts.switches.set_parts_for_combat(combat);
-        let loaded = object.is_some_and(|o| world.0.get(o).is_some_and(|o| o.creature.loaded.look_loaded));
-        look.parts.switches.loaded = loaded;
-        look.parts.switches.alternate = [false, false, true];
+        let shots = object.and_then(|o| world.0.get(o)).map(|o| &o.creature.loaded);
+        look.parts.switches.loaded = shots.is_some_and(|s| s.look_loaded);
+        // The alternate set the projectile load wrote (0x006B72DD).
+        if let Some(shots) = shots {
+            look.parts.switches.alternate = shots.look_parts;
+        }
         // ResumeLookAt (0x006A0040): the animation's DisableLookAt puts the look-at to neutral and off
         // (ResetToNeutralNoRestart 0x006CAB40); otherwise it goes on (CCreatureAnimController::Resume 0x006CAB00, which
         // does nothing in mode 1 or 2). Run where the engine runs it: a command's end (EndShared 0x00746900), the end of a

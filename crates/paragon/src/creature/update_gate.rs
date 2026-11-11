@@ -164,6 +164,8 @@ pub(crate) fn gate(
             if paragon_core::refresh_shown_in_room(&mut world.0, object.0, darkness) {
                 gate.wake();
             }
+            // The hand items' stealth refresh, later in the same update (the CALL at 0x006BD6E3).
+            paragon_core::refresh_hand_item_stealth(&mut world.0, object.0);
         }
     }
     world.0.slice.set_flagged(flags);

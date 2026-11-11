@@ -840,7 +840,7 @@ fn pick(
 ///   `GameModeExplore::ValidTarget`) not ported; else picked by its body when slot 0x194 (+0x42C) answers, else
 ///   nothing at all. The engine passes over the one creature selected when the camera's view flag (0x0076EF50,
 ///   ctl+0x90 == 1) is clear, outside targeting; INFERRED (#169): here the controlled creature is always left out
-///   (`creature_bodies`), and +0x4F8 is taken as clear;
+///   (`creature_bodies`);
 /// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
 ///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
 ///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `PLACEABLE_TRANSITION`, kept in the
@@ -880,10 +880,9 @@ fn object_verdict(
     let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
     match o.kind {
         paragon_core::ObjectType::Creature => {
-            let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
+            // Slot 0x190 is `CCCreature::IsPickable` 0x006BA810, its +0x4F8 fallback (0x006BA822) included.
             let passed = id == controlled
-                || !interactive
-                || stealth
+                || !paragon_core::is_pickable(w, id)
                 || (w.creature_dead(id) && crate::scripting::install_data::lootable_body_bag(w, install, id).is_none());
             if passed { Verdict::Skip } else { Verdict::Take }
         }

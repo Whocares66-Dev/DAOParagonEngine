@@ -215,6 +215,16 @@ pub(crate) fn in_party(world: &World, o: u32) -> bool {
     matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE) && !non_party(world, o)
 }
 
+/// `CCCreature::IsPickable` (0x006BA810, the creature's slot 0x190): its interactive byte (+0x42C) with no stealth (+0x7F0), or
+/// else the cached in-party byte (+0x4F8, [`in_party`]): a stealthed or non-interactive party member is still pickable
+/// (the second test, 0x006BA822 to 0x006BA82F).
+pub fn is_pickable(world: &World, o: u32) -> bool {
+    let Some(obj) = world.get(o) else { return false };
+    let interactive = obj.state.get("interactive").copied().unwrap_or(1) != 0;
+    let stealth = obj.state.get("stealth").copied().unwrap_or(0) != 0;
+    (interactive && !stealth) || in_party(world, o)
+}
+
 /// Whether a creature is one of the non-party followers (`AddNonPartyFollower`, party +0x260).
 fn non_party(world: &World, o: u32) -> bool {
     world.party_state.non_party.contains(&o)
