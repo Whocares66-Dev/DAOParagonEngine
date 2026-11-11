@@ -4468,6 +4468,7 @@ gog,decision,note
 0x0057bdd0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0057bdf0,replaced,Vector3::NormalizedPair: two vectors normalized with rsqrtps: glam's normalize (the estimate's error is far below a pixel)
 0x0057bec0,replaced,Vector3::Normalized: glam's Vec3 and Mat4 transform_point3 do this
+0x0057c271,left,"SpriteParticle::Update: the falloff's FastSqrtNoRefine (0x0053CA20) and rcpss differ from exact arithmetic by about 1e-3 of the pull's strength, which moves a particle a fraction of a millimetre a step toward its target: no picture, script or save shows it."
 0x0057c4f0,not-needed,"Vector3::UnitZ: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Function-local static accessor."
 0x0057cb20,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
 0x0057cb80,replaced,"GraphicsStructures::ObjectNodeVFXMesh::Construct: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
@@ -7168,6 +7169,7 @@ gog,decision,note
 0x00648b30,replaced,World::CurrentScene: The current area's physics scene handle: the world's one collision scene (movement/ground.rs) answers rays.
 0x00648bd0,left,"World::CollectRayHits: the exe's call has no front-face filter, and none is needed in it: whether PhysX reports a back face is inside the scene's raycastAllShapes, and the same scene query (0x0082E830) is the one vanilla's cursor ray uses, which was observed to meet none of the faces of a volume the camera is inside (movement/ground.rs `cursor_hits`), so the sound ray's front-face cast is the same query's behaviour; the INFERRED on it stays on #169."
 0x00648fc0,replaced,"World::RaycastObjectIds: Ray test returning object ids: ground.rs's ray query and the cursor classifier (input/controls.rs, 0x00648B70) give the objects a ray meets."
+0x006492fb,left,"World::SweepCapsuleNearest: the NaN test over the point and normal is in DAOLib's PickedCentre (the shim's call), and PhysX never reports a NaN for a capsule sweep of finite points; no record with a NaN in y, z of the point or normal arises."
 0x00649990,not-needed,ClientAIMaster::DiscardDelayedPayload: deletes a kind-1 delayed event's script state when the client queue drops it (ClientAIMaster::Update 0x0064A3FA); Rust drops the payload.
 0x00649a40,not-needed,"ClientAIMaster::~ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00649b30,not-needed,"ClientAIMaster::ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -10016,6 +10018,7 @@ gog,decision,note
 0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
 0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
 0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
+0x0073f1dd,left,"CCArea::ObjectsNearCreature: the party-only byte (param_3) is 0 at both exe callers of CreaturesInTheWay (0x007A3810's PUSH 0x0 at 0x007A389F, CreaturesInTheWayInCombat's at 0x007A90F7), which hands it down at 0x0073F2EE; no path of the game sets it."
 0x0073f5c0,replaced,"Inventory::SameKey: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x0073f5e0,replaced,"Inventory::GetItemByIndex: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 0x0073f640,replaced,"Inventory::CanRemove: True for a plot item or copper, else the location's CanRemove, which is true for any item (no override of 0x007612B0): the exe never refuses a removal here, nor does items/inventory.rs."
@@ -12152,6 +12155,7 @@ gog,decision,note
 0x007e8b30,not-needed,Allocates a projectile cache entry; the M2DA reads need none.
 0x007e8ba0,not-needed,C++ destructor: Rust drops the value. (ProjectileCache::ProjectileEntry::~ProjectileEntry)
 0x007e8bf0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ProjectileCache::ProjectileEntry::`scalar deleting destructor')
+0x007e8fe4,left,"CProjectile::SweepCollision: the ids removed before the impact are the hit list, +0x4C0 (the target, already dropped in creatures_crossed) and +0x4BC (the caster): a script projectile has no caster (-1, DAOLib objects.md), which no creature id equals."
 0x007e9840,not-needed,"Stub::FreeBuffer_0xC: Entry point, folded stub or thunk."
 0x007e9860,replaced,render/vfx/playing.rs: the VisualEffect component's fields and spawn_visual
 0x007e9910,replaced,"render/vfx/playing.rs: the phase machine's start (phase, time and weight reset in spawn_visual and next_phase)"
@@ -12978,6 +12982,7 @@ gog,decision,note
 0x0082deb0,replaced,"PhysX 5: PxScene::raycast (PxHitFlag, PxQueryFilterData/PxQueryFilterCallback); Collision::cast (dl_collision_cast; PxGeometryQuery::raycast in Raycast), collision.rs, native/physx_queries.cpp"
 0x0082e1c0,replaced,"PhysX 5: PxScene::raycast (PxHitFlag, PxQueryFilterData/PxQueryFilterCallback); Collision::cast (dl_collision_cast; PxGeometryQuery::raycast in Raycast), collision.rs, native/physx_queries.cpp"
 0x0082e620,replaced,"PhysX 5: PxScene::raycast (PxHitFlag, PxQueryFilterData/PxQueryFilterCallback); Collision::cast (dl_collision_cast; PxGeometryQuery::raycast in Raycast), collision.rs, native/physx_queries.cpp"
+0x0082e913,left,"PhysicsScene::RaycastAllRay: the exe's maxDist is FLT_MAX (0x00AF0D18); Paragon's cursor ray is a segment REACH (100000 m, ground.rs) long, the cursor ray being a segment between two points; no level is a tenth of that deep."
 0x0082f0d0,replaced,"PhysX 5: PxScene::overlap (PxSphereGeometry/PxCapsuleGeometry/PxBoxGeometry, PxOverlapCallback); Collision::overlaps_capsule / prop_trigger_overlaps, collision.rs; Overlaps(Geometry, Geometry), native/physx_queries.cpp"
 0x0082fa20,replaced,"PhysX 5: PxScene::sweep (PxCapsuleGeometry/PxBoxGeometry, PxSweepCallback); Collision::sweep_first / sweep_capsule / sweep_static, collision.rs (PxGeometryQuery::sweep in Cast), native/physx_queries.cpp"
 0x0082ff70,not-needed,"NxStream over a growable buffer for cooking and loading the SDK's blobs; PhysX 5: PxOutputStream/PxInputStream (PxDefaultMemoryOutputStream); Mesh::Mesh cooks in memory with PxCreateTriangleMesh, native/physx_queries.cpp"
@@ -15376,9 +15381,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0057c271,left,"SpriteParticle::Update: the falloff's FastSqrtNoRefine (0x0053CA20) and rcpss differ from exact arithmetic by about 1e-3 of the pull's strength, which moves a particle a fraction of a millimetre a step toward its target: no picture, script or save shows it."
-0x0073f1dd,left,"CCArea::ObjectsNearCreature: the party-only byte (param_3) is 0 at both exe callers of CreaturesInTheWay (0x007A3810's PUSH 0x0 at 0x007A389F, CreaturesInTheWayInCombat's at 0x007A90F7), which hands it down at 0x0073F2EE; no path of the game sets it."
-0x007e8d87,left,"CProjectile::SweepCollision: the side rays at plus and minus the width (+0x470) need a width over 0.1, and a projectile a script fires (the only kind Paragon makes: effects/projectiles.rs) is made with width 0 (its constructor, 0x007E8410; DAOLib objects.md); no shipped script sets another."
-0x007e8fe4,left,"CProjectile::SweepCollision: the ids removed before the impact are the hit list, +0x4C0 (the target, already dropped in creatures_crossed) and +0x4BC (the caster): a script projectile has no caster (-1, DAOLib objects.md), which no creature id equals."
-0x006492fb,left,"World::SweepCapsuleNearest: the NaN test over the point and normal is in DAOLib's PickedCentre (the shim's call), and PhysX never reports a NaN for a capsule sweep of finite points; no record with a NaN in y, z of the point or normal arises."
-0x0082e913,left,"PhysicsScene::RaycastAllRay: the exe's maxDist is FLT_MAX (0x00AF0D18); Paragon's cursor ray is a segment REACH (100000 m, ground.rs) long, the cursor ray being a segment between two points; no level is a tenth of that deep."
