@@ -45,6 +45,9 @@ pub(crate) fn object_delta(game: &Time<Virtual>, real: &Time<Real>, real_clock: 
 pub struct VisualEffect {
     pub(crate) asset: Arc<EffectAsset>,
     pub(crate) phase: usize,
+    /// The presimulation's time as the effect is added to the scene: its asset's (0x00548320), or 2 s on the paperdoll's
+    /// figure (`CopyEquipmentToPaperCreature` 0x007B8CCF calls each emitter's Update(1, 2.0)).
+    pub(crate) presimulate: f32,
     pub(crate) time: f32,
     /// Its phase's clip's weight, from 0 at the blend rate (0x007E9950).
     pub(crate) weight: f32,

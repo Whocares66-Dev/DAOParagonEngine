@@ -2960,6 +2960,7 @@ gog,decision,note
 0x0051b790,not-needed,GuiFSCommand::PlayMovie: PlayMovie posts a PlayMovieMessage that opens a Flash movie by name: no shipped movie calls it.
 0x0051b840,not-needed,"GuiFSCommand::HideGuiScene: HideGuiScene (close a screen by name): the movies do not call it, they set `_root.WaitingToBeStopped`, which ui/loadscreen.rs and save/saving.rs poll."
 0x0051c120,not-needed,"GuiFSCommand::BlockGameStatesByDefault: The input groups' game-state allow and bar by input name (EnableGameState, BlockGameState, BlockGameStatesByDefault, InputNameTable): no shipped movie calls them; the movies' message gates are input/contexts.rs."
+0x0051c580,left,"Gui_Get2DACellAsString: left for now: a float cell reads '1.5' where the game writes '1.500000' (%f) and a type-less cell cannot be told apart: daolib-sys's Cell carries no column type, a hand-off to lib-agent (the shim's worksheet cell would carry the type); the movies that read floats parse them."
 0x0051c660,not-needed,"GuiExternal::SendTelemetryInfo: SendTelemetryInfo, the online telemetry call."
 0x0051c890,not-needed,PlayMovieMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0051c8c0,not-needed,PlayMovieMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -3608,7 +3609,9 @@ gog,decision,note
 0x00541ae0,not-needed,"constructor, copy or assignment: plumbing"
 0x00541bd0,not-needed,"constructors of emitter, age-map key, splat and point-light blueprint objects, zeroing and defaulting fields; the values are read from the files (core's emitter and layout readers) and held as plain Rust data"
 0x00541e00,replaced,render/vfx/emitter.rs: EmitterSim::new
+0x005420f0,ported,"ObjectNodeEmitter::BindToPhysicsShapes: ported: render/vfx/start.rs binds every shape whose allow-emitter-spawn flag is set, whatever its kind (0x00542166)."
 0x005422d0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x00542440,left,"ObjectNodeEmitter::UpdateMotionFrames: left: modes 4 and 5 are the toolset's InheritFromParentToolsetHack and InheritFromObjectBaseToolsetHack (ParseParticleInheritance 0x00596B80) and take the first attach dependency's node (ResolveAttachPose 0x005422D0, UpdateParentTransform 0x00540300, whose predicate slot 0x18 and dependency array +0x1F8 have no counterpart in Paragon's entity tree); mode 3's chain root is the effect root in Paragon's tree."
 0x00542610,replaced,"PhysX 5: PxGeometry (PxBoxGeometry/PxSphereGeometry/PxCapsuleGeometry/PxTriangleMeshGeometry) + PxShape + PxTransform, built from a .phy; core reads the .phy (daolib-sys physics_shapes, collision.rs add_prop); ControllerScene::Add via PrimitiveOf, native/physx_queries.cpp"
 0x00542630,replaced,RemoteMaterial::GetChannelField: the field for channel ids 0x21 to 0x23 of a remote material; the remote-material player is render/vfx/remote.rs
 0x00542660,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
@@ -3894,6 +3897,7 @@ gog,decision,note
 0x00553fd0,replaced,"PhysX 5: PxRigidDynamic with PxSphereGeometry; contact via PxSimulationEventCallback::onContact; render/vfx/emitter/step.rs sweeps the particle, Collision::sweep_first, collision.rs"
 0x00553ff0,not-needed,"Plumbing, destructor of a physics sprite particle or its array; PhysX 5: PxRigidDynamic per particle; the emitter step sweeps particles itself (render/vfx/emitter/step.rs)"
 0x00554050,replaced,"PhysX 5: PxRigidDynamic with PxSphereGeometry; contact via PxSimulationEventCallback::onContact; render/vfx/emitter/step.rs sweeps the particle, Collision::sweep_first, collision.rs"
+0x00554080,left,"PhysicsSpriteParticle::CreatePhysicsActor: left: emitter+0x358 (the gravity multiplier) is only compared with 0 by Create (0x0081AD50, its parameter named kinematicTest), which calls PhysX actor slot 0x164(1) at <= 0; the DLL's slot is not in the database, so Paragon's multiplier on the world's -9.8 stays (the INFERRED in render/vfx/emitter/step.rs, #169)."
 0x00554430,not-needed,"plumbing: a constructor, destructor or scalar-deleting destructor of a D3D9-era graphics or material object; Bevy owns its objects"
 0x00554440,not-needed,memory-footprint accounting for the engine's resource tracker; Bevy and wgpu own GPU memory
 0x00554470,not-needed,"D3D9 texture object plumbing (lock/unlock, system-memory copies, rect read/write, bind to stage); Paragon converts textures once into Bevy Images (crates/convert) and wgpu binds them"
@@ -4130,6 +4134,7 @@ gog,decision,note
 0x005603b0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x00560490,replaced,a mesh spawn volume's triangle by index: render/vfx/emitter/birth.rs sample_volume
 0x005604d0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
+0x005607c0,ported,"EvaluateAgeMap: ported for an empty map (the all-zero default key, 0x00560930; render/vfx/emitter/fill.rs age_map); left for the stored inverse span: the loader computes it as 1/(b - a) for every key the game ships, so the same results."
 0x005613d0,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x00561960,not-needed,destructor: Rust ownership
 0x00561980,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
@@ -6152,6 +6157,10 @@ gog,decision,note
 0x0060ad80,not-needed,PlaySoundSetEntryMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0060adf0,not-needed,PlaySoundSetEntryMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0060ae60,replaced,"GUI::DragonAgeGUISystem::Initialize: DragonAgeGUISystem::Initialize (the base, the tactics and item commands, scene 0x12 cached): the command match, and the start menu opened by the front end (ui/gui.rs)."
+0x0060b200,left,"GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode: left: the chargen branch creates the hero's save folder and sets the finished flag; Paragon makes the folder when it first saves (savewrite.rs), with the same contents."
+0x0060b260,left,"GUI::DragonAgeGUISystem::HandleMessage_SetFullScreenGUIMessage: left: an unknown scene name popping every screen, and the world map refused with the map already up, are reached by no shipped script or key."
+0x0060b2e0,left,GUI::DragonAgeGUISystem::HandleMessage_HideFullScreenGUIMessage: left: its chargen side is FinishFullScreenGUIForMode's (see 0x0060b200).
+0x0060b300,left,"GUI::DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage: left: the exe requests game mode 3 at once and the mode controller queues it behind a dialog or cutscene (InsertRequest); ui/crafting.rs waits for the same moment, so the screen opens when the mode would."
 0x0060b3c0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideCraftingGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
 0x0060b4d0,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_GoToStoreMessage: GoToForgotPassword, GoToStore and GoToOnlineProfile open a web page (the online token appended): online store and account features."
 0x0060b6f0,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_GoToOnlineProfileMessage: GoToForgotPassword, GoToStore and GoToOnlineProfile open a web page (the online token appended): online store and account features."
@@ -6182,6 +6191,8 @@ gog,decision,note
 0x0060c4a0,not-needed,"GUI::InvokeCallbackMessage::Clone: Class registration, RTTI and clone plumbing of a SmartObject or message class: Rust's types."
 0x0060c510,not-needed,GUI::InvokeCallbackMessage::`scalar deleting destructor': Destructor or deleting-destructor thunk: Rust drops it.
 0x0060c530,replaced,"GUI::DragonAgeGUISystem::HandleMessage_ShowInventoryGUIMessage: ShowInventoryGUIMessage with a container (the container's object under the token 'Container', the scene's flags, then Inventory full-screen): core's interface (ShowContainerGUIMessage, 0x0064DC00) sets the container and ui/gui.rs opens the inventory over it."
+0x0060c830,left,"GUI::DragonAgeGUISystem::SetSelectedChar: left: the quickbar's usable step, its rebuild and the attribute refresh it runs at once, Paragon runs in its next update (a frame later, the same values); the usable step's cursor only spreads that work over frames."
+0x0060c890,left,GUI::DragonAgeGUISystem::SelectDefaultCharacter: left: the summon-effect redirect (GetSummonEffectObject) is for a controlled creature in mode 3 holding one summon effect and the +0x604 flag; no shipped play reaches it (none read).
 0x0060c920,not-needed,"GUI::DragonAgeGUISystem::IsMovieOnStage: Developer helpers that call MovieUtils.PrintHierarchy, IsMovieOnStage and CallFunctionOnMovie on a movie by name (vtable slots only, no caller)."
 0x0060c990,not-needed,"GUI::DragonAgeGUISystem::CallFunctionOnMovie: Developer helpers that call MovieUtils.PrintHierarchy, IsMovieOnStage and CallFunctionOnMovie on a movie by name (vtable slots only, no caller)."
 0x0060cb10,not-needed,DragonAgeGUISystem::RegisterHandler_SetFullScreenGUIMessage: files a member-function handler in the message registry; Paragon dispatches the GUI's messages by a match (ui/gui.rs).
@@ -6228,6 +6239,7 @@ gog,decision,note
 0x0060ea40,not-needed,GUI::HighlightInfo::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x0060ebd0,not-needed,"GUI::DragonAgeGUISystem::Unload: DragonAgeGUISystem::Unload (close the quickbar, highlights off, flush the scene cache) at a module unload: the front end's teardown drops the interface."
 0x0060ebf0,replaced,GUI::DragonAgeGUISystem::InvokeOnScene: InvokeOnScene (a function on the scene's movie with the trimmed argument): the Invoke queue by movie name (ui/gui.rs).
+0x0060ee60,left,"GUI::DragonAgeGUISystem::SelectAdjacentCharacter: left: the party's +0x100 list (INFERRED empty, #169) and -1 entries of the walk list are skipped by the exe; Paragon's member lists hold ids only, so a -1 cannot be landed on."
 0x0060f0d0,replaced,"ECBase::ECDynArray<unsigned int>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0060f130,replaced,GUI::DragonAgeGUISystem::RegisterHandler_InvokeCallbackMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060f6e0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_PopGUIScreenMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
@@ -8983,6 +8995,7 @@ gog,decision,note
 0x0071ff40,not-needed,ShowItemExamineMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0071ff60,replaced,ShowItemExamineMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x0071ffa0,not-needed,ShowItemExamineMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00720010,left,"GUI::GUIItemExamine::HandleMessage_ShowItemExamineMessage: left: a second push of the scene already up leaves a duplicate that a hide by name removes with the rest (Tree::pushed's retain), so no stack depth is seen; a missing token is malformed script input."
 0x00720080,not-needed,"GUI::GUIItemExamine::~GUIItemExamine: C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00720120,not-needed,"GUI::GUIItemExamine::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00720130,not-needed,"GUI::GUIItemExamine::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
@@ -11373,6 +11386,7 @@ gog,decision,note
 0x0079eaa0,replaced,render/vfx/playing.rs: the effect's own clip step fires its events; no manager dispatch
 0x0079eae0,not-needed,drops a handle from the manager's list
 0x0079eb00,replaced,render/vfx/playing.rs: the effect's own clip step fires its events; no manager dispatch
+0x0079ec20,left,"VfxManager::RemoveEffectsOfObject: left: an effect ends with its owner's entity (render/vfx/playing.rs advance_effects) and a crust effect off its target is detached at once (start.rs, 0x0079DF10); the graceful stop CCObject::~CCObject asks for has no caller in Paragon that outlives the entity."
 0x0079ed10,replaced,"LoadVFXTask::Run: effect loading and placement run as Bevy asset loading and a spawn system (render/vfx.rs), not as threaded tasks"
 0x0079ed50,replaced,"FinalizeVFXTask::Run: effect loading and placement run as Bevy asset loading and a spawn system (render/vfx.rs), not as threaded tasks"
 0x0079edc0,replaced,render/vfx/start.rs: spawn_effect with a LocationAnchor
@@ -11590,6 +11604,7 @@ gog,decision,note
 0x007b8600,replaced,"GUIPaperdoll::RefreshPaperCreature: The paper creature's life (Refresh, SetCreature, the create-creature and apply-morph commands, teardown, mode): the figure is made, dressed from the hero's look, put at the char_chargen mark, held in its pause and removed by ui/stage.rs keep_figure and ui/paperdoll.rs. Not carried: the creature cache by race and class, the pose and portrait settings handed to a new figure, the head swapped in place, local variable 11, level-of-detail mask 0xE."
 0x007b8870,replaced,"GUIPaperdoll::RefreshSourceCreature: Refresh(hero) on an equipment change or a manual refresh; keep_figure remakes the figure whenever the hero's look, equipment included, differs (ui/stage.rs). The pose is not carried over to the new figure (the engine syncs it from the old one when noPoseSync is false)."
 0x007b8880,replaced,"GUIPaperdoll::HandleMessage_EquipmentChangedMessage: Refresh(hero) on an equipment change or a manual refresh; keep_figure remakes the figure whenever the hero's look, equipment included, differs (ui/stage.rs). The pose is not carried over to the new figure (the engine syncs it from the old one when noPoseSync is false)."
+0x007b8950,ported,GUI::CopyEquipmentToPaperCreature: ported: the figure's copied emitters not born on physics shapes are presimulated for 2 s (0x007B8CCF; render/vfx/start.rs PAPERDOLL_PRESIMULATE); left: the attached and ownership filter of DuplicateAttachedEffects (0x007B8B3F): every effect Paragon holds on the hero is on the hero's own nodes.
 0x007b8d10,replaced,"GUIPaperdoll::Teardown: The paper creature's life (Refresh, SetCreature, the create-creature and apply-morph commands, teardown, mode): the figure is made, dressed from the hero's look, put at the char_chargen mark, held in its pause and removed by ui/stage.rs keep_figure and ui/paperdoll.rs. Not carried: the creature cache by race and class, the pose and portrait settings handed to a new figure, the head swapped in place, local variable 11, level-of-detail mask 0xE."
 0x007bae00,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x007baf70,not-needed,GUIPaperdoll::RegisterHandler_EquipmentChangedMessage: Registers a message handler in the paperdoll's table; Paragon routes the movie's Paperdoll.* messages straight to Stage::message (ui/stage.rs).
@@ -12265,6 +12280,7 @@ gog,decision,note
 0x00805d00,replaced,"GUIPaperdoll::SetLipColor: A list or colour slider's setter (tint slot, part, texture or mask component by the slider's entry): ui/appearance.rs::compose applies each by DAOLib dev/CHARGEN.md's table, 'Choices and colours', and the head is made from the preset and the sliders moved."
 0x00807d10,replaced,"GUIPaperdoll::SetMorphTargetWeight: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
 0x00807f10,replaced,"GUIPaperdoll::SetSliderTargetWeight: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
+0x00809980,left,"GUI::GUIPaperdoll::BuildMorphRecipe: left: the readings of SetSliderTargetWeight (0x00807F10, keep=false) disagree on what it does to the base target (doubles it, or adds the old weight back); not ported until read again; the intensity of the nonempty make-up colours is likewise open."
 0x00809d50,replaced,"GUIPaperdoll::BuildAndApplyHeadMorph: Synchronous head build (0x00809980 on a fresh recipe, loaded as Head_Morph and applied); ui/appearance.rs::compose and creature::character::make_head."
 0x0080ab80,replaced,GUIPaperdoll::LoadHeadPresetByName: Loads a head preset file by name after the GFF V4.0 magic check; ui/appearance.rs::preset and daolib-sys HeadPreset::parse.
 0x0080ad80,replaced,"GUIPaperdoll::SetHeadPreset: The Preset slider's setter (loads the preset, reads the sliders back); gui.rs appearance_head on slider 0x28 and appearance_sliders."
@@ -14646,6 +14662,7 @@ gog,decision,note
 0x00a54b70,replaced,"Pathfinding::NodeWordTable::NodeWordRef: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
 0x00a54ea0,not-needed,Pathfinding::FineSearch::FineSearch: Constructor: fields start as the Rust type's defaults.
 0x00a55220,replaced,"Pathfinding::FineSearch::HeapPush: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a55820,left,"GUI::GUIScene::OnShow: left for the world-visible switch (bit 0, 0x00A55869): a full-screen scene's movie covers the frame, so the world behind it is not seen (not checked scene by scene); and for bit 8's book back (0x00A558D4): Paragon's book back is driven by views.rs from the screen shown; the Click is ported."
 0x00a559e0,not-needed,GUI::GUIScene::~GUIScene: Destructor or deleting-destructor thunk: Rust drops it.
 0x00a55c80,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a55cb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"

@@ -75,7 +75,8 @@ pub(crate) struct Eye {
 pub(crate) fn age_map(keys: &[daolib_sys::AgeKey], t: f32) -> (Vec4, f32, f32) {
     let value = |k: &daolib_sys::AgeKey| (Vec4::from_array(k.colour), k.scale_x, k.scale_y);
     let Some(first) = keys.first() else {
-        return (Vec4::ONE, 1.0, 1.0);
+        // An empty map reads the game's all-zero default key (0x00560930, s_default 0x00C31BC4): clear and no size.
+        return (Vec4::ZERO, 0.0, 0.0);
     };
     if t <= first.life_elapsed {
         return value(first);
@@ -359,6 +360,12 @@ mod tests {
         assert!((age_map(&keys, 0.05).0.w - 0.5).abs() < 1e-5);
         assert!((age_map(&keys, 0.55).1 - 0.38).abs() < 1e-5);
         assert_eq!(age_map(&keys, 2.0).1, 0.2);
+    }
+
+    /// An emitter with no age keys reads the game's all-zero default key (EvaluateAgeMap 0x005607C0): clear, no size.
+    #[test]
+    fn an_empty_age_map_is_the_zero_key() {
+        assert_eq!(age_map(&[], 0.5), (Vec4::ZERO, 0.0, 0.0));
     }
 
     /// The budget: over the pool, the next frame's share falls, at least a quad each; a refusal past its end.

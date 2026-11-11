@@ -493,15 +493,12 @@ pub(crate) fn simulate_emitters(
             });
             // A mesh emitter has no visibility, emit-bit or opacity gate on its update, so it ages and spawns culled or faded
             // (0x00583F80), and its presimulation has no minimum step.
-            if sim.previous.is_none()
-                && asset.effect.presimulate_time > 0.0
-                && (chunky || !emitter.update_only_when_visible)
-            {
+            if sim.previous.is_none() && effect.presimulate > 0.0 && (chunky || !emitter.update_only_when_visible) {
                 // The presimulation, as the effect is added to the scene (0x00548320): its
                 // emitters run max(1, trunc(T / 0.0666)) steps of 0.0666 s where they are,
                 // with the blueprint's values, emitting, no clip and no vertices; an emitter
                 // updated only when seen is not run (not yet seen then).
-                let whole = (asset.effect.presimulate_time / PRESIMULATE_STEP) as u32;
+                let whole = (effect.presimulate / PRESIMULATE_STEP) as u32;
                 let steps = if chunky { whole } else { whole.max(1) };
                 for _ in 0..steps {
                     step_emitter(

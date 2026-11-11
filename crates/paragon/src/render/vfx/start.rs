@@ -131,7 +131,8 @@ fn bind_shapes(
             let key = shape.node.to_ascii_lowercase();
             let Some(&node) = nodes.get(&key) else { continue };
             let list = own.entry(key).or_default();
-            if shape.allow_emitter_spawn && shape.kind != daolib_sys::ShapeKind::Other {
+            // Any shape whose allow-emitter-spawn flag is set is bound, whatever its kind (BindToPhysicsShapes, 0x00542166).
+            if shape.allow_emitter_spawn {
                 let q = shape.rotation;
                 let local = Affine3A::from_rotation_translation(
                     Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize(),
@@ -566,10 +567,13 @@ pub struct PaperEffects(pub Vec<i64>);
 #[derive(Component)]
 pub(crate) struct PaperEffectsStarted;
 
+/// The time the paperdoll's copied effects' emitters are presimulated (the 2.0f given slot 0x88 at 0x007B8CCF).
+const PAPERDOLL_PRESIMULATE: f32 = 2.0;
+
 /// Starts the effects the paperdoll's figure wears, once, each held on the figure (`DuplicateAttachedEffects` copies
 /// them to the figure as they play on the hero). The copies' emitters born on the owner's physics shapes
-/// (attachment 1) are hidden (the second loop of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`); the exe calls
-/// the other emitters' slot +0x88 with (1, 0x00AE1998), whose effect was not read (inferred: none drawn differently).
+/// (attachment 1) are hidden (the second loop of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`); the other emitters
+/// are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_paperdoll_effects(
     mut commands: Commands,
@@ -632,6 +636,8 @@ pub(crate) fn start_paperdoll_effects(
             effect.emitters = kept;
             effect.bones = hook_bones(&effect.asset, &owner_hooks, &physics.parents, &physics.names);
             effect.held = true;
+            // Each emitter not born on the owner's physics shapes starts presimulated for 2 s (0x007B8CCF: slot 0x88(1, 2.0)).
+            effect.presimulate = PAPERDOLL_PRESIMULATE;
             if effect.asset.phases[DURATION].is_some() {
                 effect.phase = DURATION;
             }
@@ -810,6 +816,7 @@ pub(crate) fn spawn_effect(
         }
     }
     let mut effect = VisualEffect {
+        presimulate: asset.effect.presimulate_time,
         asset,
         phase: 0,
         time: 0.0,

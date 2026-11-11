@@ -168,7 +168,11 @@ impl WeaponTrail {
 /// A vector made unit (0x004EDE50): (1, 0, 0) for one whose squared length is not past 1e-6 (the constant at 0x00AF264C),
 /// a length of 0.001 and under.
 fn unit(v: Vec3) -> Vec3 {
-    if v.length_squared() > 1e-6 { v.normalize() } else { Vec3::X }
+    if v.length_squared() > 1e-6 {
+        v.normalize()
+    } else {
+        Vec3::X
+    }
 }
 
 /// A weapon trail's ribbon, drawn under the level's root in its space: the trail it is of.
