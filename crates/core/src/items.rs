@@ -643,7 +643,14 @@ pub fn destroy_item(f: &mut Functions<'_>, item: u32) {
 
 /// `CCCreature::HandleMessage_DropItemMessage` (0x006A72E0) on the creature the screen shows: the item destroyed
 /// ([`destroy_item`]), then the creature's quickbar step (`UpdateQuickbarUsable` 0x0071D4A0).
+///
+/// An id that is no item (`GetItemById` answering 0, 0x006A732A) is neither destroyed nor answered done. The removal itself
+/// cannot refuse for an item that exists: `CanRemoveChecked` passes any non-null item (`ItemLocation::CanRemove`
+/// answers `item != 0`), and `ForScript_RemoveItem` (0x00762100) answers success for one with no holder.
 pub fn drop_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
+    if f.item(item).is_none() {
+        return GuiItemMove::default();
+    }
     destroy_item(f, item);
     crate::interface::quickbar::update_quickbar_usable(f, creature);
     GuiItemMove {

@@ -46,7 +46,12 @@ const COIN_BAG_MODEL: &str = "plc_bagcoin03_0";
 pub struct Loot {
     pub moved: Vec<u32>,
     pub failed: bool,
+    /// The `sound_gui` row the interface plays (`PlayGUISound(row, "Click")`), where the take plays one.
+    pub sound_row: Option<i32>,
 }
+
+/// The `sound_gui` row `CCCreature::HandleMessage_AcquireItemMessage` plays, "Click" (`PlayGUISound(0x12, "Click")` at 0x006A7164).
+pub const ACQUIRE_ITEM_CLICK: i32 = 0x12;
 
 /// `SelectedChar.AcquireAllItems <container>` (`CCCreature::HandleMessage` 0x006A1FD0 to
 /// `ForScript_MoveAllItems` 0x00763570): every item of the container, in its list order (no droppable,
@@ -85,8 +90,13 @@ pub fn create_items_in(f: &mut Functions<'_>, owner: u32, resref: &str, count: i
 /// `SelectedChar.AcquireItem <item>` (`CCCreature::HandleMessage` 0x006A70E0): one item, from whatever holds
 /// it, into the receiver's backpack. The flags 0x424 are or'd in at 0x006A7184 (restored at 0x006A729B), so the
 /// events are delivered at once. The exe's rollback of what a failed move had moved (0x00762FB0) has nothing to undo for one item.
+///
+/// The "Click" (row [`ACQUIRE_ITEM_CLICK`], 0x006A7164) plays whenever the item exists, before the move; no item, no sound.
 pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
-    f.with_flags(CREATURE_TAKE, |f| take_one(f, receiver, item))
+    let sound_row = f.item(item).is_some().then_some(ACQUIRE_ITEM_CLICK);
+    let mut loot = f.with_flags(CREATURE_TAKE, |f| take_one(f, receiver, item));
+    loot.sound_row = sound_row;
+    loot
 }
 
 /// `Container.AcquireItem <item>` (`CCPlaceable::HandleMessage` 0x0074FCC0): one item, a pack item dropped on
@@ -376,16 +386,17 @@ mod tests {
             loot,
             Loot {
                 moved: vec![b, a],
-                failed: false
+                failed: false,
+                ..Default::default()
             }
         );
         assert_eq!(s.world.get(hero).unwrap().inventory, [a, b]);
         assert!(s.world.get(chest).unwrap().inventory.is_empty());
-        // Per item REMOVED (7) to the chest, then ADDED (6) to the hero, each at once: the sword already
-        // out of the chest, and already in the hero's pack, as the event runs.
+        // Per item REMOVED (7) to the chest, each at once with the sword already out of the chest; no ADDED (6) to the hero,
+        // who is outside the party (`CCCreature::OnItemAdded` 0x006A2EE0).
         let digits = |l: &String| l.chars().filter(char::is_ascii_digit).collect::<String>();
         let seen: Vec<String> = log.iter().map(digits).collect();
-        assert_eq!(seen, ["7", "1", "6", "1", "7", "0", "6", "2"], "{log:?}");
+        assert_eq!(seen, ["7", "1", "7", "0"], "{log:?}");
     }
 
     #[test]
@@ -409,7 +420,8 @@ mod tests {
             loot,
             Loot {
                 moved: vec![],
-                failed: true
+                failed: true,
+                ..Default::default()
             }
         );
         assert_eq!(s.world.get(chest).unwrap().inventory, [sword]);
@@ -490,7 +502,8 @@ mod tests {
             loot,
             Loot {
                 moved: vec![arrows, vial, copper],
-                failed: true
+                failed: true,
+                ..Default::default()
             }
         );
         assert_eq!(s.stack(stack), 15);
@@ -536,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn created_copper_onto_a_creature_outside_the_pool_stays_a_stack_and_raises_added() {
+    fn created_copper_onto_a_creature_outside_the_pool_stays_a_stack_and_raises_no_added() {
         let mut s = scene();
         let hero = s.hero;
         let queued = s.world.queue_len();
@@ -544,7 +557,8 @@ mod tests {
         assert_eq!(s.world.backpack(hero), [id]);
         assert_eq!(s.stack(id), 250);
         assert!(s.world.get(hero).unwrap().state.get("money").is_none_or(|&m| m == 0));
-        assert_eq!(s.world.queue_len(), queued + 1);
+        // The creature is outside the party: no INVENTORY_ADDED (`CCCreature::OnItemAdded` 0x006A2EE0).
+        assert_eq!(s.world.queue_len(), queued);
     }
 
     #[test]
@@ -586,12 +600,12 @@ mod tests {
         assert!(s.world.get(id).is_none());
         assert_eq!(s.world.get(hero).unwrap().recipes, [3]);
         assert!(s.world.recipes.is_empty(), "not the party's");
-        // A plot recipe (+0x2C4 set) goes to the plot items before the recipe test: an item, the event raised.
+        // A plot recipe (+0x2C4 set) goes to the plot items before the recipe test: an item.
         let queued = s.world.queue_len();
         let plot = s.give(hero, "recipe_plot", 1);
         assert_eq!(s.world.backpack(hero), [plot]);
         assert_eq!(s.world.get(hero).unwrap().recipes, [3]);
-        assert_eq!(s.world.queue_len(), queued + 1);
+        assert_eq!(s.world.queue_len(), queued, "outside the party: no event");
     }
 
     /// `CCItem::CanStack` (0x00755CB0) has no identity test: a stack under its maximum says yes to itself, and the walk of
@@ -721,7 +735,8 @@ mod tests {
             loot,
             Loot {
                 moved: vec![b],
-                failed: false
+                failed: false,
+                sound_row: Some(ACQUIRE_ITEM_CLICK),
             }
         );
         assert_eq!(s.world.get(hero).unwrap().inventory, [b]);
@@ -731,7 +746,8 @@ mod tests {
             loot,
             Loot {
                 moved: vec![b],
-                failed: false
+                failed: false,
+                ..Default::default()
             }
         );
         // b goes back before a, the sword alike (`FindLocationFor` 0x007CA5E0).

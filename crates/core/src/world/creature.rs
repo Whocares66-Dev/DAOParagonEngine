@@ -1104,7 +1104,8 @@ pub fn minimap_flags(world: &crate::world::World, creature: u32, controlled: u32
         | (i32::from(creature == controlled) << 3)
 }
 
-/// Whether a holder's removal of an item tells the holder INVENTORY_REMOVED. `CCCreature::OnItemRemoved` (0x006A2FA0, the
+/// Whether a holder's adding or removing an item tells the holder INVENTORY_ADDED or INVENTORY_REMOVED (the add's slot 7,
+/// `CCCreature::OnItemAdded` 0x006A2EE0, does the same as the removal's). `CCCreature::OnItemRemoved` (0x006A2FA0, the
 /// holder's override of `ItemPossessor::OnItemRemoved` 0x007633C0, which `ItemLocation::Remove` 0x007619E0 calls on the owner
 /// and which raises the event, 0x00763240) sets the item flag 0x2 (no inventory events) for the base call when the party
 /// exists and the creature is not in it: a creature outside the active party, a companion left at camp too, is told nothing
@@ -1192,9 +1193,13 @@ pub fn resume_after_cutscene(world: &mut crate::world::World, area: u32) {
 }
 
 /// `CCCreature::IsWithinCameraRange` (0x006A3E80): the object's own test (`CCObject::IsWithinCameraRange`, the camera's, which the
-/// host answers as `object_in_range`) and the party's, here the byte +0xB80 ([`crate::combat::CreatureData::seen_by_party`]).
+/// host answers as `object_in_range`), then the client's party (`GetParty` 0x006A2CC0 answering 0 returns false, the JZ at
+/// 0x006A3E99; a world whose party object is gone), and the party's sight, here the byte +0xB80
+/// ([`crate::combat::CreatureData::seen_by_party`]).
 pub fn within_camera_range(world: &crate::world::World, creature: u32, object_in_range: bool) -> bool {
-    object_in_range && world.get(creature).is_some_and(|o| o.creature.seen_by_party)
+    object_in_range
+        && world.get(world.party()).is_some()
+        && world.get(creature).is_some_and(|o| o.creature.seen_by_party)
 }
 
 /// Part of `CCCreature::ShouldShowInteractiveEffect`: `CCCreature::ShouldShowInteractiveEffect` (0x006BA840): a dead creature (slot 0x1D0 answers 1) that is interactive (+0x42C) and has

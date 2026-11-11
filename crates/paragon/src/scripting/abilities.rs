@@ -1467,7 +1467,7 @@ impl Abilities<'_> {
                     // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
                     paragon_core::shot_fired(f, object);
                 }
-                paragon_core::projectile_launched(f, object, ability, target, state.item, point)
+                paragon_core::projectile_launched(f, object, ability, target, point) // slot 55's call, 0x00694F3A
             });
             // The launch hands the caster's cast record on to the projectile and resets the caster's (0x006B6F60).
             let result = paragon_core::launch_record(&mut self.world.0, object).resistance;

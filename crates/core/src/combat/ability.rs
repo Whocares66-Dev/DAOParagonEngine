@@ -871,24 +871,35 @@ pub fn cast_start(
 }
 
 /// The projectile's launch (the creature's vtable entry 55, `0x006AFA40`, `CCCreature::RaiseProjectileLaunched`; not
-/// 0x006AFA50: DAOLib dev/ABILITIES.md): `EVENT_TYPE_ABILITY_PROJECTILE_
-/// LAUNCHED` run at once on the caster with `ability_core`, object 0 the caster, int 0 the ability,
-/// location 0 the projectile's target point (inferred: the engine's vector 0 is the record's dwords from +0x10). `ability_core` sets a projectile ability's
-/// cooldown here.
-pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, item: u32, point: [f32; 3]) {
-    let mut e = EventData::new(PROJECTILE_LAUNCHED);
-    e.creator = caster;
-    e.target = caster;
-    e.ints = vec![ability];
-    // ability_core reads this event's object 1 as the target and object 2 as the item (its non-impact
-    // layout, ability_core.nss:50): the item is the cooldown's tag (`Ability_SetCooldown`) and a spell has none, so a
-    // cooldown is never kept under the target's tag, which the AI's `GetRemainingCooldown(self, ability)` never sees.
-    e.objects = vec![caster, target, item];
-    e.locations = vec![location_of(f.world, caster, target, point)];
-    if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
-        f.log
-            .push(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
+/// 0x006AFA50: DAOLib dev/ABILITIES.md), for a launch with a cast record: the look-at's loaded byte cleared (0x006AFA6F),
+/// then, the projectile there (0x006AFA8F) and its record's ability non-zero (0x006AFAAA), `EVENT_TYPE_ABILITY_PROJECTILE_
+/// LAUNCHED` run at once on the caster with `ability_core`: creator the caster, object 0 the caster and no other (only
+/// `SetObject(0)`, `SetInteger(0)` and `SetVector(0)` are called, 0x006AFB07: a script reading object 1 or 2 gets none),
+/// int 0 the ability, location 0 the projectile's target point (the engine's vector 0 is the record's dwords
+/// from +0x10, 0x006AFB07 `SetVector(0)`). `ability_core` sets a projectile ability's cooldown here. It ends by popping the loaded queue
+/// (`CCObject::RaiseProjectileLaunched`, [`crate::end_shared::LoadedShots::launched`]), whose oldest id it answers. A weapon
+/// shot's launch has a record with no ability (0), so it raises no event and is only that clear and pop, which the attack
+/// does itself.
+pub fn projectile_launched(
+    f: &mut Functions<'_>,
+    caster: u32,
+    ability: i32,
+    target: u32,
+    point: [f32; 3],
+) -> Option<u32> {
+    if ability != 0 {
+        let mut e = EventData::new(PROJECTILE_LAUNCHED);
+        e.creator = caster;
+        e.target = caster;
+        e.ints = vec![ability];
+        e.objects = vec![caster];
+        e.locations = vec![location_of(f.world, caster, target, point)];
+        if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
+            f.log
+                .push(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
+        }
     }
+    f.world.get_mut(caster).and_then(|o| o.creature.loaded.launched())
 }
 
 /// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at
@@ -1548,10 +1559,11 @@ mod tests {
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
         f.world.get_mut(caster).unwrap().locals.ints.clear();
-        projectile_launched(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]);
+        projectile_launched(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]);
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
-        // Object 1 the target, object 2 (the item the cooldown is tagged with) none.
-        assert_eq!(objects(&world, caster), [caster, target, OBJECT_INVALID]);
+        // Object 0 the caster alone (0x006AFB07).
+        // An object the event does not set reads as the array's default.
+        assert_eq!(objects(&world, caster), [caster, u32::MAX, u32::MAX]);
         // A dead caster casts nothing.
         world.set_dead_for_test(caster, true);
         let mut f = Functions::new(&mut world);
@@ -2043,8 +2055,8 @@ mod item_tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&ItemRows);
-        projectile_launched(&mut f, hero, POULTICE, hero, item, [0.0; 3]);
-        assert_eq!(objects(&world), [hero, hero, item]);
+        projectile_launched(&mut f, hero, POULTICE, hero, [0.0; 3]);
+        assert_eq!(objects(&world), [hero, u32::MAX, u32::MAX]);
         world.now = 1.0;
         let mut f = Functions::new(&mut world);
         f.data = Some(&ItemRows);

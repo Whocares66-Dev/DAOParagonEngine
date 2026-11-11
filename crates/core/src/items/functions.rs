@@ -309,6 +309,11 @@ impl Functions<'_> {
                 // met; -1 is all): the backpack's first; the
                 // equipment's only for an n given (not -1) the backpack did not fill. Each taken
                 // as RemoveItem takes it.
+                //
+                // `CCCreature::RemoveItemsByTag` (0x006B3410): the backpack's `RemoveByTag` takes its matches out of
+                // the backpack into one move; where it gave fewer than `n`, the equipment's gives the rest into a second, and
+                // only the second is returned (0x006B34CF): the command destroys what it is returned, so the items taken from
+                // the backpack in that case are out of it and destroyed by no one (0x006B350F drops the first move).
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
                 let mut n = m.pop_int()?;
@@ -321,7 +326,21 @@ impl Functions<'_> {
                 };
                 let backpack = exact(self, OPTION_BACKPACK);
                 let equipment = exact(self, OPTION_EQUIPPED);
-                for (item, worn) in backpack
+                let in_backpack: i32 = backpack
+                    .iter()
+                    .filter(|&&i| !self.is_made(i))
+                    .map(|&i| self.item(i).map_or(0, |i| i.stack))
+                    .sum();
+                let short = !all && in_backpack < n;
+                if short {
+                    let taken: Vec<u32> = backpack.iter().copied().filter(|&i| !self.is_made(i)).collect();
+                    for item in taken {
+                        self.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
+                    }
+                    n -= in_backpack;
+                }
+                let destroyed = if short { Vec::new() } else { backpack };
+                for (item, worn) in destroyed
                     .into_iter()
                     .map(|i| (i, false))
                     .chain(equipment.into_iter().map(|i| (i, true)))

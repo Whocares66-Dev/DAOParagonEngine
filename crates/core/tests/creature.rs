@@ -3,7 +3,7 @@
 
 mod common;
 
-use paragon_core::{ObjectType, World, refresh_shown_in_room, set_shown_in_room, shown_in_room};
+use paragon_core::{ObjectType, World, refresh_shown_in_room, set_shown_in_room, shown_in_room, within_camera_range};
 
 fn creature(w: &mut World) -> u32 {
     w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3])
@@ -133,4 +133,34 @@ fn ut_get_nearest_object_by_tag_0x0066db20_breaks_a_tie_by_the_x_sorted_walk() {
     assert!(lower < upper);
     let found = common::call(&mut w, hero, 360, &[O(hero), S(std::sync::Arc::from("t")), I(0)]);
     assert_eq!(found, [O(upper)]);
+}
+
+/// CCCreature::IsWithinCameraRange 0x006A3E80: the camera test, then GetParty (0x006A2CC0) answering 0 returns false (JZ at
+/// 0x006A3E99), then the party's sight byte +0xB80.
+#[test]
+fn is_within_camera_range_0x006a3e80_needs_the_camera_a_party_and_its_sight() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(!within_camera_range(&w, c, true), "not seen by the party");
+    w.get_mut(c).unwrap().creature.seen_by_party = true;
+    assert!(within_camera_range(&w, c, true));
+    assert!(!within_camera_range(&w, c, false));
+    let party = w.party();
+    w.destroy(party);
+    assert!(!within_camera_range(&w, c, true), "no party");
+}
+
+/// CCCreature::SetVisible 0x006AA890: only a change of the visible byte does anything (the return at the top), and a change stores
+/// the throttle's accumulator for the host (the wake-up -1.0 on a show, `FLD` 0x006AA8B4, 0.0 on a hide, `FLDZ` 0x006AA8AA) in the order made.
+#[test]
+fn set_visible_0x006aa890_files_each_change_for_the_throttle() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    paragon_core::set_visible(&mut w, c, true, 0.0, 0.0);
+    w.visible_changed.clear();
+    paragon_core::set_visible(&mut w, c, true, 0.0, 0.0);
+    assert!(w.visible_changed.is_empty(), "as asked already");
+    paragon_core::set_visible(&mut w, c, false, 0.0, 0.0);
+    paragon_core::set_visible(&mut w, c, true, 0.0, 0.0);
+    assert_eq!(w.visible_changed, [(c, false), (c, true)]);
 }

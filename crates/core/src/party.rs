@@ -812,6 +812,24 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
         scene.settled = !shown;
     }
     world.track_visible(o);
+    if is_creature(world, o) {
+        creature_visible_changed(world, o, shown);
+    }
+}
+
+/// What `CCCreature::SetVisible` (0x006AA890) does after the object's own `SetVisible` (0x0069A950), for a change of the visible
+/// byte (the early return for an argument equal to it is [`set_visible`]'s): the update throttle's accumulator (+0xD00) stored,
+/// the wake-up value -1.0 on a show (`FLD` 0x006AA8B4) and 0.0 on a hide (`FLDZ` 0x006AA8AA), stored at 0x006AA8BC, the host's to apply as it holds the
+/// throttle ([`World::visible_changed`]; the byte +0xCFC a hide clears, 0x006AA8AC, is made again by the host's pass each
+/// frame before the throttle reads it, as `UpdateByte0xCFC` does), then slot 0x154, `UpdateAILevel` (the call at 0x006AA8CA, the level
+/// that depends on being shown, [`update_ai_level`]). Its other calls are the host's: `UpdateCoarseSelectionActor`
+/// (0x006A6FF0, called at 0x006AA8CE, the capsule posed from the creature's state each frame, input/controls.rs), `RefreshControllerInteraction`
+/// (called at 0x006AA8DB, the physics controller's) and the byte +0xAA4 (the movement controller's +0x74, "drawn", which the host
+/// reads from the scene as `turn_toward_update` does); `SetEquippedItemsEffectsActive` (called at 0x006AA8D6) is the effects
+/// model's (ledger).
+fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
+    world.visible_changed.push((o, shown));
+    update_ai_level(world, o);
 }
 
 /// `CCObject::SetVisibilityTarget` (0x00695C00): the fade's target alone (the byte +0x18D, [`Scene::shown`]), which the next

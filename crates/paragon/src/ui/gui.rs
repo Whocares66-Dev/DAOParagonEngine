@@ -5111,6 +5111,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
             paragon_core::acquire_item(f, to, id)
         });
+        tree.0.lock().unwrap().gui_sounds.extend(loot.sound_row);
         flash_if_full(tree, loot.failed);
     } else if let Some(id) = message
         .strip_prefix("Container.AcquireItem ")

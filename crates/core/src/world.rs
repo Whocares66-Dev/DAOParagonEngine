@@ -793,6 +793,10 @@ pub struct World {
     /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::suspend_for_cutscene`]), since the
     /// host last took them: it wakes their update throttles (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     pub shown_on: Vec<u32>,
+    /// The creatures whose visible byte changed ([`crate::party::set_visible`], `CCCreature::SetVisible` 0x006AA890), in order,
+    /// with what it changed to, since the host last took them: it stores their update throttles' wake-up value for a show and 0
+    /// for a hide (+0xD00, [`crate::creature_throttle::UpdateThrottle`]).
+    pub visible_changed: Vec<(u32, bool)>,
     /// The creatures whose location was set ([`crate::Functions::set_location`]: `CCCreature::SetLocation` 0x006B6BC0, which the
     /// script's SetLocation, CreateObject and JumpToLocation go through) since the host last took them: it places their
     /// selection ring again (0x006B6DE3).
@@ -1076,6 +1080,7 @@ impl Default for World {
             visible_order: Vec::new(),
             placed: Vec::new(),
             shown_on: Vec::new(),
+            visible_changed: Vec::new(),
             located: Vec::new(),
             cutscene: None,
             cutscene_replacements: Vec::new(),

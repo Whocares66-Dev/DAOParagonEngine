@@ -1015,3 +1015,28 @@ fn remove_from_party_pool_0x0063b8b0_a_creature_leaving_the_pool_loses_its_party
     set_follower_state(&mut w, active, 1);
     assert!(has_ability_source(&w, active, ITEM, "potion_a", Some(potion)));
 }
+
+/// `CCCreature::RaiseProjectileLaunched` (0x006AFA40): the look-at's loaded byte is cleared (0x006AFA6F) and the oldest loaded
+/// projectile popped by `CCObject::RaiseProjectileLaunched` whatever the record's ability; an ability of 0 raises no event
+/// (the gate at 0x006AFAAA), so a weapon shot's launch queues nothing for the script.
+#[test]
+fn raise_projectile_launched_0x006afa40_pops_the_queue_and_raises_no_event_for_no_ability() {
+    let (mut w, area) = world();
+    let caster = creature(&mut w, area);
+    w.get_mut(caster)
+        .unwrap()
+        .creature
+        .loaded
+        .on_anim_event_projectile_load(70);
+    w.get_mut(caster)
+        .unwrap()
+        .creature
+        .loaded
+        .on_anim_event_projectile_load(71);
+    let queued = w.queue_len();
+    let popped = paragon_core::projectile_launched(&mut Functions::new(&mut w), caster, 0, OBJECT_INVALID, [0.0; 3]);
+    assert_eq!(popped, Some(70));
+    assert_eq!(w.queue_len(), queued, "no event for ability 0");
+    assert!(!w.get(caster).unwrap().creature.loaded.look_loaded);
+    assert_eq!(w.get(caster).unwrap().creature.loaded.queue, [71]);
+}

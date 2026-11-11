@@ -795,17 +795,27 @@ impl Functions<'_> {
         else {
             return;
         };
-        let mut attached: Vec<u32> = self
-            .world
-            .ids()
-            .into_iter()
-            .filter(|&id| {
-                self.world
-                    .get(id)
-                    .and_then(|o| o.aoe.as_ref())
-                    .is_some_and(|a| a.owner == creature)
-            })
-            .collect();
+        // `CCCreature::ReattachAreasOfEffect` (0x006B3070): the regions the place is in are gathered, and the attached
+        // areas of effect carried, only for an area that is there (0x006B30F6), a creature that is active (slot 0x6C,
+        // 0x006B3114) and not dead (slot 0x1D0, 0x006B3131); the carrying also not for one in a conversation
+        // (`IsInConversation` 0x006A2960, 0x006B3150). `regions_at` is empty for one not active or dead.
+        let carries = self.world.get(area).is_some() && !self.world.creature_dead(creature);
+        let carries = carries && self.world.get(creature).is_some_and(|c| c.active);
+        let had = self.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty());
+        let mut attached: Vec<u32> = if carries && !enter_withheld(self.world, creature) {
+            self.world
+                .ids()
+                .into_iter()
+                .filter(|&id| {
+                    self.world
+                        .get(id)
+                        .and_then(|o| o.aoe.as_ref())
+                        .is_some_and(|a| a.owner == creature)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         attached.sort_unstable();
         for aoe in attached {
             self.join_area(aoe, area, at);
@@ -822,6 +832,19 @@ impl Functions<'_> {
             }
             list_in(self.world, creature, aoe, true);
             scan_area_of_effect(self.world, aoe, None, None);
+        }
+        // Then, when the old set was not empty or the gather found any (0x006B31AB), the set diffed with the old
+        // (`UpdateTriggerSet`, [`enter_regions`]: ENTER and EXIT now, the set stored where one was raised, 0x006B31C2).
+        // The gather is made here, after the carrying, not before it as the exe does: `regions` also holds the listing of
+        // the creature's own areas of effect (+0xB98 in the exe, a list apart from the trigger set +0xBA8), and a set
+        // gathered while they still stand where they were would have the creature leave them.
+        let set = if carries {
+            regions_at(self.world, creature)
+        } else {
+            Vec::new()
+        };
+        if had || !set.is_empty() {
+            enter_regions(self.world, creature, set);
         }
     }
 }

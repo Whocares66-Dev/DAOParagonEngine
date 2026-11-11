@@ -123,7 +123,7 @@ impl Functions<'_> {
             return;
         };
         let want = self.base_column(main, "Ammo").unwrap_or(0);
-        if want <= 0 {
+        if want == 0 {
             return;
         }
         if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set) {
@@ -197,25 +197,36 @@ impl Functions<'_> {
         self.item(item).is_some_and(|i| i.made)
     }
 
-    /// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only): a real ammunition item
-    /// with a `Projectile` loses one and is deleted when its stack runs out (made ammunition is skipped, `0x00762100`),
-    /// then, with RANGEDAMMO empty, ammunition is made.
+    /// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only), `CCCreature::ConsumeAmmunition` (0x006A6740): only a real (not made, `+0x5D0` 0x006A6761)
+    /// ammunition item in RANGEDAMMO with a `Projectile` (column `0x15032bb`, nonzero, 0x006A67D6) is touched: one is taken
+    /// (`ForScript_RemoveItem` count 1, the removed item deleted on success, 0x006A6810) and, only if RANGEDAMMO is then
+    /// empty (0x006A6821) and the launcher in the main hand has an `Ammo` item, ammunition is made
+    /// (`MakeAmmunition`). With the slot empty, holding made ammunition or an item with no `Projectile` nothing happens.
     pub(crate) fn shot_fired(&mut self, creature: u32) {
         let set = active_set(self.world, creature);
-        if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
-            && !self.is_made(ammo)
-            && self.base_column(ammo, "Projectile").unwrap_or(0) > 0
+        let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set) else {
+            return;
+        };
+        if self.is_made(ammo) || self.base_column(ammo, "Projectile").unwrap_or(0) == 0 {
+            return;
+        }
+        let left = self.item(ammo).map_or(0, |i| i.stack) - 1;
+        if left > 0 {
+            if let Some(i) = self.item_mut(ammo) {
+                i.stack = left;
+            }
+        } else {
+            self.remove_and_destroy(ammo);
+        }
+        // The launcher in the main hand and its `Ammo` column (`0xe6203b7e`), as `default_ammo` reads them.
+        if in_slot(self.world, creature, SLOT_RANGEDAMMO, set).is_none()
+            && let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set)
         {
-            let left = self.item(ammo).map_or(0, |i| i.stack) - 1;
-            if left > 0 {
-                if let Some(i) = self.item_mut(ammo) {
-                    i.stack = left;
-                }
-            } else {
-                self.remove_and_destroy(ammo);
+            let want = self.base_column(main, "Ammo").unwrap_or(0);
+            if want != 0 {
+                self.make_ammunition(want, main, creature, set);
             }
         }
-        self.default_ammo(creature, set);
     }
 
     /// The made ammunition of a creature's weapon set destroyed (`CCCreature::DestroyMadeAmmo` 0x006A5CD0): out of its slot,
@@ -473,20 +484,23 @@ impl Functions<'_> {
     }
 
     /// `CCCreature::CanEquipItemInSlot` (0x006AF630; DAOLib dev/ITEMS.md), the test of the equipment's `CanAdd`
-    /// (0x007970D0) and of a template's `Equip_ItemList` (`LoadEquipItemList` 0x006BCD40): `EQUIP_NO` (0) where the slot
-    /// is 255 or not in the item's `EquippableSlots`, or what is in that slot of the live (active) set is irremovable,
-    /// or the item is two-handed and the off hand's is; `EQUIP_UNUSABLE` (2) where the creature cannot use the item
-    /// (`CanUseItem`, 0x006AE8B0), or a heavy one-hander is for the off hand of a member of the party pool without
-    /// the ability 3036 (0xBDC); else `EQUIP_OK` (1). Where bitm_base is not at hand, any slot takes the item.
-    pub(crate) fn can_equip_item_in_slot(&mut self, creature: u32, item: u32, slot: i32, check_use: bool) -> u8 {
-        if slot == SLOT_INVALID || !(0..32).contains(&slot) {
+    /// (0x007970D0), of `FindLocationFor` (0x00797EC0) and of a template's `Equip_ItemList` (`LoadEquipItemList`
+    /// 0x006BCD40): `EQUIP_NO` (0) where the slot is 255 or its bit (`1 << (slot & 31)`, the shift taking the slot's low
+    /// five bits, 0x006AF660) is not in the item's `EquippableSlots` (a missing column reads as 0, 0x006AF664: no slot takes
+    /// the item), or what is in that slot of the live (active) set is irremovable, or the item is two-handed and the off
+    /// hand's is; `EQUIP_UNUSABLE` (2) where the creature cannot use the item (`CanUseItem`, 0x006AE8B0, always asked,
+    /// 0x006AF6D3), or a heavy one-hander is for the off hand of a member of the party pool without the ability 3036
+    /// (0xBDC); else `EQUIP_OK` (1). Where no tables are at hand (a world driven without any), any slot takes the item.
+    pub(crate) fn can_equip_item_in_slot(&mut self, creature: u32, item: u32, slot: i32) -> u8 {
+        if slot == SLOT_INVALID {
             return EQUIP_NO;
         }
-        if self
-            .base_column(item, "EquippableSlots")
-            .is_some_and(|mask| mask & (1 << slot) == 0)
-        {
-            return EQUIP_NO;
+        if self.data.is_some() {
+            let mask = self.base_column(item, "EquippableSlots").unwrap_or(0);
+            // `SHL EDX, CL` (0x006AF660) takes the low five bits of the count, as `wrapping_shl` does.
+            if (mask as u32) & 1u32.wrapping_shl(slot as u32) == 0 {
+                return EQUIP_NO;
+            }
         }
         let irremovable = |f: &Self, slot: i32| {
             f.world
@@ -498,7 +512,7 @@ impl Functions<'_> {
         if irremovable(self, slot) || (self.two_handed(item) && irremovable(self, SLOT_OFFHAND)) {
             return EQUIP_NO;
         }
-        if check_use && !self.can_use_item(creature, item) {
+        if !self.can_use_item(creature, item) {
             return EQUIP_UNUSABLE;
         }
         if self.heavy_one_handed(item)
@@ -516,7 +530,7 @@ impl Functions<'_> {
 
     /// `Equipment::FindLocationFor` (0x00797EC0): the slot an item chooses for itself, the first of the equipment's
     /// `EQUIPMENT_SLOTS` (20, added by the constructor 0x00798C60) that is empty or holds a removable item (the byte at
-    /// item +0x630) and that `CanEquipItemInSlot` (0x006AF630, without the use test) takes; an irremovable item in the main
+    /// item +0x630) and that `CanEquipItemInSlot` (0x006AF630, use test and all, 0x00797EC0's call) takes; an irremovable item in the main
     /// hand that is two-handed also shuts the off hand, so the search goes on at slot 2. None where no slot fits (the exe's
     /// slot 255 and set -1).
     pub(crate) fn find_location_for(&mut self, creature: u32, item: u32, set: i32) -> Option<i32> {
@@ -530,7 +544,7 @@ impl Functions<'_> {
                     }
                 }
                 _ => {
-                    if self.can_equip_item_in_slot(creature, item, slot, false) == EQUIP_OK {
+                    if self.can_equip_item_in_slot(creature, item, slot) == EQUIP_OK {
                         return Some(slot);
                     }
                 }
@@ -716,7 +730,7 @@ impl Functions<'_> {
         // before the item moves, unless the global flags hold 0x100 (the wrappers' bypass); `CCCreature::Equip` 0x006BC7F0
         // does not set it, so the inventory screen and EquipItem refuse an item the creature cannot use.
         if self.world.inventory_flags & NO_WRAPPER_CHECK == 0
-            && self.can_equip_item_in_slot(creature, item, slot, true) != EQUIP_OK
+            && self.can_equip_item_in_slot(creature, item, slot) != EQUIP_OK
         {
             return None;
         }

@@ -130,13 +130,6 @@ const NAMES: [&str; 69] = [
 /// The interface's own cursor (`GUISystem` +0x104, "standard" from its constructor, 0x00524379).
 const STANDARD: &str = "standard";
 
-/// HIDDEN_ROGUE: the ability 0x006A8860 asks for (0xFB4) before a lock may be picked.
-const HIDDEN_ROGUE: i32 = 4020;
-/// The lock level under which it may be picked (0x006A8860: +0x5E0 < 10000).
-const LOCK_LIMIT: i32 = 10000;
-/// `placeable_interactions`' Unlock row, the one action 0x006A8860 can refuse.
-const ACTION_UNLOCK: i32 = 3;
-
 /// The loaded cursors by their lower-case names (Windows' file names are not case-sensitive), and the name last set.
 #[derive(Resource, Default)]
 struct Cursors {
@@ -375,10 +368,12 @@ fn choose(
     orbit: Res<crate::input::controls::Orbit>,
     camera: Option<Res<crate::camera::GameCamera>>,
     install: Res<crate::world::level::Install>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     targeting: Res<crate::input::aim::AbilityTargeting>,
 ) {
-    let w = &world.0;
+    // `CanPerformPlaceableAction` (0x006A8860) rewrites the hovered placeable's label texts as the pointer asks, which nothing
+    // else watches: it is not a change of the world.
+    let w = &mut world.bypass_change_detection().0;
     // What the mode gives `GUISystem::SetCursor` (None: nothing this frame).
     if !matches!(
         w.interface.game_mode,
@@ -476,7 +471,7 @@ fn choose(
 /// 0x0070CDA0's name for an object under the cursor: a creature's by the click's kind, an interactive placeable's by its
 /// action's row of `placeable_interactions`, else "standard" (the "_pressed" is the caller's).
 fn object_cursor(
-    w: &paragon_core::World,
+    w: &mut paragon_core::World,
     install: &daolib_sys::Index,
     id: u32,
     secondary: bool,
@@ -503,11 +498,19 @@ fn object_cursor(
                 return STANDARD.to_owned();
             }
             let action = crate::world::interact::placeable_action_of(install, o, u8::from(secondary));
-            let column = if secondary || can_do(w, o, action) {
-                "CursorID"
-            } else {
-                "Disabledcursorid"
-            };
+            // With the secondary key held the mode never asks (0x0070CDA0 reads the secondary action and takes the enabled column);
+            // else the controlled creature's `CanPerformPlaceableAction` (0x006A8860), which also refreshes the labels.
+            let data = crate::scripting::install_data::InstallData::new(install, None);
+            let controlled = paragon_core::controlled(w);
+            let enabled = secondary
+                || paragon_core::can_perform_placeable_action(
+                    w,
+                    Some(&data as &dyn paragon_core::Data),
+                    controlled,
+                    id,
+                    action,
+                );
+            let column = if enabled { "CursorID" } else { "Disabledcursorid" };
             install
                 .table_cell("placeable_interactions.gda", action, column)
                 .ok()
@@ -516,29 +519,6 @@ fn object_cursor(
         }
         _ => STANDARD.to_owned(),
     }
-}
-
-/// 0x006A8860 (the controlled creature, the placeable): false only for an Unlock the creature can neither pick (no
-/// key needed, the lock under 10000, HIDDEN_ROGUE known) nor open with the key in its backpack.
-fn can_do(w: &paragon_core::World, placeable: &paragon_core::Object, action: i32) -> bool {
-    if action != ACTION_UNLOCK {
-        return true;
-    }
-    let state = |k: &str| placeable.state.get(k).copied().unwrap_or(0);
-    let controlled = paragon_core::controlled(w);
-    let Some(creature) = w.get(controlled) else {
-        return false;
-    };
-    if state("key_required") == 0 && state("pick_lock_level") < LOCK_LIMIT && creature.abilities.contains(&HIDDEN_ROGUE)
-    {
-        return true;
-    }
-    let Some(key) = placeable.strings.get("key_tag").filter(|k| !k.is_empty()) else {
-        return false;
-    };
-    w.backpack(controlled)
-        .iter()
-        .any(|i| w.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(key)))
 }
 
 #[cfg(test)]

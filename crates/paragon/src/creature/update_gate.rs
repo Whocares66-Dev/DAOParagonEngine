@@ -79,6 +79,11 @@ impl UpdateGate {
     pub fn wake(&mut self) {
         self.throttle.wake();
     }
+
+    /// `CCCreature::SetVisible`'s store (0x006AA890): the wake-up value for a show, 0.0 for a hide.
+    pub fn set_visible(&mut self, shown: bool) {
+        self.throttle.set_visible(shown);
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -104,6 +109,8 @@ pub(crate) fn gate(
     let dt = time.delta_secs();
     // A cut's suspension or release turned these on (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     let turned_on = std::mem::take(&mut world.0.shown_on);
+    // `CCCreature::SetVisible` (0x006AA890) stores the throttle's accumulator on every change of the visible byte.
+    let visible_changed = std::mem::take(&mut world.0.visible_changed);
     let party: HashSet<u32> = members_in_order(&world.0).into_iter().collect();
     let mut flags = Vec::new();
     let mut pass = Vec::new();
@@ -128,6 +135,9 @@ pub(crate) fn gate(
         };
         if turned_on.contains(&object.0) {
             gate.wake();
+        }
+        for &(_, shown) in visible_changed.iter().filter(|(id, _)| *id == object.0) {
+            gate.set_visible(shown); // the store, 0x006AA8BC
         }
         let listed = paragon_core::client_listed(&world.0, object.0);
         // `SetVisible(true)` stores the throttle's wake-up value (0x006A5200): the first update back runs at once.

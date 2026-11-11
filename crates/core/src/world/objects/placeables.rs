@@ -87,6 +87,51 @@ fn row_of(
     data?.placeable_state(p.appearance, state)
 }
 
+/// HIDDEN_ROGUE, the ability `CCCreature::CanPerformPlaceableAction` (0x006A8860) asks for (0xFB4 = 4020) before a lock may be picked.
+const HIDDEN_ROGUE: i32 = 0xFB4;
+/// The lock level under which it may be picked (0x006A8860: placeable +0x5E0, signed, below 10000).
+const PICK_LOCK_LIMIT: i32 = 10_000;
+/// `placeable_interactions`' Unlock row (3), the one primary action 0x006A8860 tests (`CMP AX, 3`).
+const ACTION_UNLOCK: i32 = 3;
+
+/// `CCCreature::CanPerformPlaceableAction` (0x006A8860), what the pointer asks of the placeable under it (`GameModeExplore::
+/// GetObjectCursorName` 0x0070CDA0, the controlled `creature`): `action` is the placeable's primary action (`GetAction` 0).
+/// Any action but Unlock is enabled; an Unlock is enabled when the placeable needs no key (+0x5E4 clear) and its lock is
+/// under 10000 and the creature has HIDDEN_ROGUE, else when the key tagged as the placeable's (+0x574) is in the creature's
+/// backpack (`FindByTag` with the tag as it stands, an empty one too). It always ends with `RefreshActionLabels(enabled)`
+/// (0x006A88E2), so the placeable's two label texts take the disabled variants while it cannot be done.
+pub fn can_perform_placeable_action(
+    world: &mut crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    creature: u32,
+    placeable: u32,
+    action: i32,
+) -> bool {
+    let enabled = placeable_action_enabled(world, creature, placeable, action);
+    let mut f = Functions::new(world);
+    f.data = data;
+    f.refresh_action_labels(placeable, enabled);
+    enabled
+}
+
+fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeable: u32, action: i32) -> bool {
+    if action != ACTION_UNLOCK {
+        return true;
+    }
+    let (Some(p), Some(c)) = (world.get(placeable), world.get(creature)) else {
+        return false;
+    };
+    let state = |k: &str| p.state.get(k).copied().unwrap_or(0);
+    if state("key_required") == 0 && state("pick_lock_level") < PICK_LOCK_LIMIT && c.abilities.contains(&HIDDEN_ROGUE) {
+        return true;
+    }
+    let key = p.strings.get("key_tag").map_or("", |k| k.as_str());
+    world
+        .backpack(creature)
+        .iter()
+        .any(|i| world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(key)))
+}
+
 /// Read and not ported (INFERRED, #169): `CCPlaceable::RefreshActionLabels` 0x0074C760 fills the placeable's two action label texts
 /// (+0x488, +0x4BC) from placeable_interactions' (table 100) StrRef, or DisabledStrRef and Label where the cursor's rule disables the
 /// action; Paragon draws no action text, the cursor being the table's CursorID (input/cursor.rs). `CCPlaceable::

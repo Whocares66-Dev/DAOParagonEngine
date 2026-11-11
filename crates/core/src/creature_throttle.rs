@@ -62,6 +62,12 @@ impl UpdateThrottle {
         self.accumulated = WAKE;
     }
 
+    /// `CCCreature::SetVisible` (0x006AA890) on a change of the visible byte: the accumulator is stored as the wake-up value on a
+    /// show (`FLD` 0x006AA8B4) and as 0.0 on a hide (`FLDZ` 0x006AA8AA, the time gathered so far dropped), at 0x006AA8BC.
+    pub fn set_visible(&mut self, shown: bool) {
+        self.accumulated = if shown { WAKE } else { 0.0 };
+    }
+
     /// One frame of `ThrottleUpdate` for a frame of `dt` seconds: the time the update runs with, or `None` when it is throttled.
     /// `flagged` is +0xCFC, `in_party` the creature's party byte (+0x504), `lod` `GetModelLodLevel`'s answer.
     pub fn gate(&mut self, dt: f32, flagged: bool, in_party: bool, lod: i32) -> Option<f32> {

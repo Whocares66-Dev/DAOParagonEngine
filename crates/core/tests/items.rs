@@ -90,6 +90,8 @@ impl Rows {
             r.ints.insert((6, "StackSize", base), stack);
             r.ints.insert((6, "Ammo", base), ammo);
         }
+        // The bolt is spent by a shot (`Projectile`, column 0x15032bb).
+        r.ints.insert((6, "Projectile", STAFF_BOLT), 1);
         r.ints.insert((1, "AbilityType", POTION_ABILITY), 4);
         r
     }
@@ -813,7 +815,14 @@ fn refresh_wielded_weapons_0x006a6640_an_ammunition_equip_keeps_a_drawn_hand() {
     paragon_core::equip_animation_event(r.w.get_mut(c).unwrap(), 3);
     assert!(r.unequip(c, bolt), "the made bolt destroyed, slot 2 emptied");
     r.with(|f| paragon_core::shot_fired(f, c));
-    assert!(r.slot(c, 2).is_some_and(|b| r.made(b)), "a bolt made again");
+    assert_eq!(r.slot(c, 2), None, "nothing is made with RANGEDAMMO empty (0x006A678E)");
+    let real = r.item(STAFF_BOLT);
+    assert!(r.equip(c, real, 2));
+    r.with(|f| paragon_core::shot_fired(f, c));
+    assert!(
+        r.slot(c, 2).is_some_and(|b| r.made(b)),
+        "a bolt made again once the real one is spent"
+    );
     let o = r.w.get(c).unwrap();
     assert!(paragon_core::hand_drawn(o, true), "the main hand stays drawn");
     assert!(paragon_core::weapons_drawn(o));
@@ -1010,4 +1019,121 @@ fn set_item_stack_size_0x0066a8a0_does_nothing_for_the_same_size() {
     assert_eq!(stack(&r.w, arrows), Some(99), "0066a90c: at most StackSize");
     r.call(c, 301, &[O(arrows), I(-4)]);
     assert!(r.w.get(arrows).is_none(), "0066a95a: a clamped size of 0 destroys it");
+}
+
+/// `CCCreature::OnItemAdded` (0x006A2EE0, slot 7 of the possessor): an item added to a creature outside the party, or with
+/// no party, raises no INVENTORY_ADDED (the OR of 2 into the flags at 0x006A2F32, which `RaiseInventoryAddedEvent`
+/// 0x00763100 tests at 0x00763123); a party member's is told.
+#[test]
+fn on_item_added_0x006a2ee0_tells_only_a_party_member() {
+    const INVENTORY_ADDED: i32 = 6;
+    let mut r = Rig::new();
+    let hero = r.w.hero();
+    let stranger = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    r.rows.templates.insert(
+        "sword".into(),
+        ItemTemplate {
+            base_item: SWORD,
+            stack: 1,
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    // CreateItemOnObject (212) into the backpack.
+    let told = |r: &mut Rig, to: u32| {
+        r.call(to, 212, &[text("sword"), O(to), I(1), text(""), I(0), I(1)]);
+        events(&mut r.w).into_iter().filter(|e| e.1 == INVENTORY_ADDED).count()
+    };
+    assert!(told(&mut r, hero) > 0, "a party member is told");
+    assert_eq!(told(&mut r, stranger), 0, "a creature outside the party is not");
+}
+
+/// `CCCreature::ConsumeAmmunition` (0x006A6740): made ammunition (0x006A67A1) and an item with no `Projectile` (0x006A67D6)
+/// are left alone, and ammunition is made only after a real one was spent and the slot is empty (0x006A6821), never over a
+/// stack with items left.
+#[test]
+fn consume_ammunition_0x006a6740_makes_ammunition_only_after_a_spent_real_one() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let bow = r.item(BOW);
+    assert!(r.equip(c, bow, 0));
+    let made = r.slot(c, 2).unwrap();
+    r.with(|f| paragon_core::shot_fired(f, c));
+    assert_eq!(r.slot(c, 2), Some(made), "made ammunition is not spent");
+    assert!(r.unequip(c, made));
+    r.with(|f| paragon_core::shot_fired(f, c));
+    assert_eq!(r.slot(c, 2), None, "an empty slot is left empty");
+    let bolts = r.item(BOLTS);
+    assert!(r.equip(c, bolts, 2));
+    r.with(|f| paragon_core::shot_fired(f, c));
+    assert_eq!(r.slot(c, 2), Some(bolts), "no Projectile, no change");
+}
+
+/// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): the "Click" (GUI sound row 0x12, 0x006A7164) plays whenever the
+/// item exists, before the move; an id that is no item plays nothing.
+#[test]
+fn acquire_item_0x006a70e0_plays_the_click_for_an_item_that_exists() {
+    let mut r = Rig::new();
+    let hero = r.w.hero();
+    let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, [0.0; 3]);
+    let sword = r.item(SWORD);
+    r.w.get_mut(sword).unwrap().item.as_mut().unwrap().owner = chest;
+    r.w.get_mut(chest).unwrap().inventory.push(sword);
+    let loot = r.with(|f| paragon_core::acquire_item(f, hero, sword));
+    assert_eq!(loot.sound_row, Some(0x12));
+    let none = r.with(|f| paragon_core::acquire_item(f, hero, 99_999));
+    assert_eq!(none.sound_row, None);
+}
+
+/// `CCCreature::HandleMessage_DropItemMessage` (0x006A72E0): an id that is no item (`GetItemById` 0, 0x006A732A) is not
+/// answered done; an item is destroyed and answered done.
+#[test]
+fn drop_item_0x006a72e0_destroys_an_item_and_refuses_an_id_that_is_none() {
+    let mut r = Rig::new();
+    let hero = r.w.hero();
+    let sword = r.item(SWORD);
+    assert!(!r.with(|f| paragon_core::drop_item_gui(f, hero, 99_999)).done);
+    assert!(r.with(|f| paragon_core::drop_item_gui(f, hero, sword)).done);
+    assert!(r.w.get(sword).is_none());
+}
+
+/// `CCCreature::CanEquipItemInSlot` (0x006AF630): a base item with no `EquippableSlots` cell reads as mask 0, so no slot takes
+/// it (0x006AF664); a damaged item the creature cannot use is refused whichever slot is asked, `FindLocationFor`'s search
+/// included (the use test is always made, 0x006AF6D3).
+#[test]
+fn can_equip_item_in_slot_0x006af630_refuses_a_missing_column_and_an_unusable_item() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let columnless = r.item(777);
+    assert!(!r.equip(c, columnless, 0));
+    assert!(!r.equip(c, columnless, 255));
+    let sword = r.item(SWORD);
+    r.w.get_mut(sword).unwrap().item.as_mut().unwrap().damaged = true;
+    assert!(!r.equip(c, sword, 255));
+    assert!(!r.equip(c, sword, 0));
+    r.w.get_mut(sword).unwrap().item.as_mut().unwrap().damaged = false;
+    assert!(r.equip(c, sword, 255));
+}
+
+/// `CCCreature::RemoveItemsByTag` (0x006B3410): where the backpack gave fewer than `n`, the equipment's move alone is returned
+/// (0x006B34CF) and so alone destroyed by the command: the items taken out of the backpack are destroyed by no one
+/// (0x006B350F drops the first move). Enough in the backpack, and they are destroyed.
+#[test]
+fn remove_items_by_tag_0x006b3410_returns_only_the_equipment_move_when_the_backpack_is_short() {
+    let mut r = Rig::new();
+    let c = creature(&mut r.w, r.area, 0, [0.0; 3]);
+    let worn = r.item(SWORD);
+    assert!(r.equip(c, worn, 0));
+    let packed = r.item(SWORD);
+    assert!(r.unequip(c, packed), "into the backpack");
+    assert_eq!(r.slot(c, 0), Some(worn));
+    assert_eq!(r.call(c, 379, &[O(c), S("i".into()), I(1)]), []);
+    assert!(r.w.get(packed).is_none(), "enough in the backpack: destroyed");
+    assert!(r.w.get(worn).is_some());
+    let packed = r.item(SWORD);
+    assert!(r.unequip(c, packed));
+    assert_eq!(r.call(c, 379, &[O(c), S("i".into()), I(2)]), []);
+    assert!(r.w.backpack(c).is_empty(), "taken out of the backpack");
+    assert!(r.w.get(packed).is_some(), "and destroyed by no one");
+    assert!(r.w.get(worn).is_none(), "the equipment's move is destroyed");
 }

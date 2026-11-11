@@ -320,13 +320,14 @@ fn created_equipped_and_unequipped() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    // CreateItemOnObject("boots.uti", c): into the backpack, INVENTORY_ADDED queued.
+    // CreateItemOnObject("boots.uti", c): into the backpack.
     let boots = call(&mut w, &data, c, 212, &[s("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
     let [O(boots)] = boots[..] else { panic!("{boots:?}") };
     assert_eq!(w.get(c).unwrap().inventory, [boots]);
     assert_eq!(w.get(boots).unwrap().kind, ObjectType::Item);
     assert_eq!(w.get(boots).unwrap().tag, "boots");
-    assert_eq!(w.waiting(), 1);
+    // A creature outside the party is told nothing of it (`CCCreature::OnItemAdded` 0x006A2EE0).
+    assert_eq!(w.waiting(), 0);
     // Not a chest: refused. In its slot (255 lets it choose): 0.75 × leather's 1.2 armour.
     assert_eq!(call(&mut w, &data, c, 392, &[O(c), O(boots), I(4), I(-1)]), [I(0)]);
     assert_eq!(call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]), [I(1)]);
@@ -383,7 +384,7 @@ fn an_item_visual_effect_waits_on_an_item_of_the_other_weapon_set() {
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     let stored = made(&mut w, 2);
-    let worn = made(&mut w, 3);
+    let worn = made(&mut w, 2);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     assert!(f.equip(c, stored, SLOT_MAIN, 1));
@@ -1626,21 +1627,26 @@ fn a_slot_takes_an_item_by_the_reasons_of_can_equip_item_in_slot() {
     let other = made(&mut w, 2);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_INVALID, true), EQUIP_NO);
-    assert_eq!(f.can_equip_item_in_slot(c, heavy, 4, true), EQUIP_NO);
-    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_OK);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_INVALID), EQUIP_NO);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, 4,), EQUIP_NO);
+    // A slot's bit is `1 << (slot & 31)` (0x006AF660): 32 is slot 0's; and a base item with no column takes no slot (0x006AF664).
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, 32), EQUIP_OK);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, 36), EQUIP_NO);
+    let columnless = made(f.world, 3);
+    assert_eq!(f.can_equip_item_in_slot(c, columnless, SLOT_MAIN), EQUIP_NO);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN,), EQUIP_OK);
     assert_eq!(
-        f.can_equip_item_in_slot(c, heavy, SLOT_OFFHAND, true),
+        f.can_equip_item_in_slot(c, heavy, SLOT_OFFHAND),
         EQUIP_OK,
         "not in the pool"
     );
     crate::party::set_follower_state(f.world, c, 1);
-    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_OFFHAND, true), EQUIP_UNUSABLE);
-    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_OK);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_OFFHAND,), EQUIP_UNUSABLE);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN,), EQUIP_OK);
     // Whatever is in the slot must be removable.
     assert!(f.equip(c, other, SLOT_MAIN, -1));
     f.item_mut(other).unwrap().irremovable = true;
-    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_NO);
+    assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN,), EQUIP_NO);
 }
 
 #[test]
