@@ -18,6 +18,31 @@ pub struct AreaMap {
     pub pixels: (f32, f32),
 }
 
+/// The tooltip and active mark of a plot destination's pins (`Journal::RebuildPlotDestinations` 0x006F20E0): `root` gives a
+/// GUID's root plot (`PlotManager::GetRootPlotResRef` 0x0075F160 and `GetRootPlotName` 0x0075EE60: its name string and resref,
+/// u32::MAX and "" where it has none). Index 0 sets the tooltip to its root's name text whether or not a plot is found
+/// (0x006F22B6); then the first GUID whose root resref equals the active plot's name, exactly (`std::operator==`, 0x006F2332;
+/// an empty name matches a GUID with no root, as the exe's strings do) takes the tooltip and the active mark, and the walk
+/// stops there (0x006F2339).
+pub fn destination_tip(
+    guids: &[String],
+    active_plot: &str,
+    root: &dyn Fn(&str) -> (u32, String),
+    text: &dyn Fn(u32) -> String,
+) -> (String, bool) {
+    let mut tooltip = String::new();
+    for (i, guid) in guids.iter().enumerate() {
+        let (name, resref) = root(guid);
+        if i == 0 {
+            tooltip = text(name);
+        }
+        if resref == active_plot {
+            return (text(name), true);
+        }
+    }
+    (tooltip, false)
+}
+
 /// The minimap's rim radius (the float 0x00B03724, passed for the Minimap scene by 0x00610D50; the full map passes 0).
 pub const MINIMAP_RADIUS: f32 = 73.0;
 

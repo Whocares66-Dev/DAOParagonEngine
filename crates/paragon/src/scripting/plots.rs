@@ -43,6 +43,13 @@ fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
                 continue;
             }
         };
+        // `PlotManager::LoadPlotResources` (0x0075DB80, 0x0075DEC1): a plot whose key the map holds already is taken again only
+        // by the resource named for it, its resref and ".plo" (no case); any other copy is skipped.
+        if plots.contains_key(&plot.guid.to_ascii_lowercase())
+            && !name.eq_ignore_ascii_case(&format!("{}.plo", plot.resref))
+        {
+            continue;
+        }
         let data = Arc::new(PlotData {
             guid: plot.guid.clone(),
             resref: plot.resref.clone(),
@@ -156,6 +163,11 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
         } else if p.entry_type == 14 && !journal.groups.iter().any(|g| g.eq_ignore_ascii_case(&p.resref)) {
             journal.groups.push(p.resref.clone());
         }
+    }
+    // After the last resource, `AddPlotGroup("", LocString 0x557F7)` (0x0075E281): the group with no name, so that a
+    // CompletePlotGroup of "" is a group too. (Its name text, not kept by the journal, is not stored.)
+    if !journal.groups.iter().any(String::is_empty) {
+        journal.groups.push(String::new());
     }
     codex.sort();
     journal.codex = codex;

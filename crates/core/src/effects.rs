@@ -252,7 +252,7 @@ pub fn restore_effect_counter(world: &mut World, next: i32) {
 
 /// An effect's creator as Prepare (0x0065C760) and ApplyEffectVisualEffect (0x0079F410) store it: an area of effect
 /// stands for its own creator (+0x4AC; effect_access.md), anything else as given.
-fn creator_of(world: &World, creator: u32) -> u32 {
+pub(crate) fn creator_of(world: &World, creator: u32) -> u32 {
     world
         .get(creator)
         .and_then(|o| o.aoe.as_ref())

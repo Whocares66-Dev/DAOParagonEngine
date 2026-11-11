@@ -4407,11 +4407,16 @@ fn lod_masks(install: &Index, model: &str, files: Vec<(String, Vec<Entity>)>) ->
 /// A creature's size as its appearance object keeps it (CAppearance +0x68, 0x007484A0 and 0x007484E0): the diagonal
 /// sqrt((2 r)^2 + h^2) of its apr_base row's PerSpace r and Height h, Height_F for a woman (0x00748A40: the columns by
 /// their names' hashes: CRC-32 of the UTF-16 names; the female column where the appearance's byte +0x50 is 2, taken to
-/// be its gender [I]); 0 where the row has neither.
+/// be its gender [I]); 0.6 and 1.8 where the row lacks a cell (0x00748A40's presets).
 pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
-    let number = |column: &str| install.table_number("apr_base.gda", appearance, column).unwrap_or(0.0) as f32;
-    let radius = number("PerSpace");
-    let height = number(if gender == 2 { "Height_F" } else { "Height" });
+    // 0x00748A40 presets 0.6 and 1.8 (0x3F19999A, 0x3FE66666); CRules::GetFloat leaves them where the cell is not found.
+    let number = |column: &str, default: f32| {
+        install
+            .table_number("apr_base.gda", appearance, column)
+            .map_or(default, |v| v as f32)
+    };
+    let radius = number("PerSpace", 0.6); // 0x00748A40: the preset 0x3F19999A
+    let height = number(if gender == 2 { "Height_F" } else { "Height" }, 1.8); // 0x00748A40: the preset 0x3FE66666
     ((2.0 * radius).powi(2) + height.powi(2)).sqrt()
 }
 

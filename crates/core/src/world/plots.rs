@@ -34,6 +34,24 @@ const PLOT_TYPES: i32 = 108;
 /// script called would never end; script.ldf warns of it).
 const DEPTH: u32 = 16;
 
+/// [`Functions::root_plot`] over any finder of plots (the host's, `PlotManager::FindPlot`): what the journal's map pins read
+/// (`Journal::RebuildPlotDestinations` 0x006F20E0 calls 0x0075F160 and 0x0075EE60 for each GUID).
+pub fn root_plot_of(find: &dyn Fn(&str) -> Option<Arc<PlotData>>, plot: &str) -> (u32, String) {
+    let (mut name, mut resref) = (u32::MAX, String::new());
+    let mut current = find(plot);
+    for _ in 0..64 {
+        let Some(p) = current else { break };
+        // 0x0075EE60: a plot group (type 14) gives no name and no resref.
+        if p.entry_type != 14 {
+            name = p.name;
+            resref = p.resref.clone();
+        }
+        // No parent is no plot to find (`FindPlot` of an empty name finds none).
+        current = Some(&p.parent).filter(|n| !n.is_empty()).and_then(|n| find(n));
+    }
+    (name, resref)
+}
+
 /// A plot as its file has it (core's plot::Plot, through the host).
 #[derive(Clone, Debug, Default)]
 pub struct PlotData {
@@ -118,9 +136,14 @@ impl Functions<'_> {
         match data {
             // `PlotManager::GetPlotFlag` (0x0075EA60) runs the script with the value 0 and the old value 0, for either kind (`0075ebbd
             // PUSH 0x0 / PUSH 0x0 / ... / PUSH 0x1c / ... / CALL 0x0075bea0`, and `0075ecd0` the same for a defined flag).
-            Some(data) if defined || call_script => {
-                let answer = self.ask_plot(&data, GET_PLOT, flag, 0, false, owner);
-                if defined { answer } else { current }
+            // The script is asked only where the plot has one (0x0075EC4B: a defined flag of a plot with none is false, a stored
+            // one is read as kept); `RunPlotScript` itself has no such guard (0x0075BEA0).
+            Some(data) if defined => !data.script.is_empty() && self.ask_plot(&data, GET_PLOT, flag, 0, false, owner),
+            Some(data) if call_script => {
+                if !data.script.is_empty() {
+                    self.ask_plot(&data, GET_PLOT, flag, 0, false, owner);
+                }
+                current
             }
             _ => current,
         }
@@ -154,7 +177,8 @@ impl Functions<'_> {
         // The old value comes from the call at 0x0075F93F (stored at 0x0075F947), before the script runs.
         let old = stored(&words, flag);
         if !defined {
-            if call_script {
+            // Only a plot with a script is told (0x0075FA03 and its test of the script's first character).
+            if call_script && !data.script.is_empty() {
                 self.ask_plot(&data, SET_PLOT, flag, value.into(), old, owner);
                 // The script may have set flags of its own plot meanwhile.
                 words = self.world.plot_words(&key, data.stored);
@@ -164,7 +188,7 @@ impl Functions<'_> {
             }
             store(&mut words, flag, value);
             self.world.set_plot_words(&key, words);
-        } else {
+        } else if !data.script.is_empty() {
             self.ask_plot(&data, SET_PLOT, flag, value.into(), false, owner);
         }
         if value {
@@ -518,48 +542,62 @@ impl Functions<'_> {
         }
     }
 
-    /// Journal::CompletePlot (0x006F5380): a listed entry is marked completed; it and the entries whose parent names it move
-    /// from PlotList to CompletedPlots. A plot not listed is not found and nothing happens.
+    /// Journal::CompletePlot (0x006F5380): a listed entry (found by its resref exactly, `FindEntryIndexByResRef` 0x006EBA40) is
+    /// marked completed (+0x138). Only an entry with no parent of its own goes on (0x006F541B: a sub-plot is marked and
+    /// nothing else, no move, no active-plot clear and no event): every entry of PlotList whose parent chain (each parent
+    /// looked up in PlotList, to the last one listed, 0x006F548B) ends at an entry named `resref` (no case, 0x006F54C2: the plot
+    /// itself and all its descendants, at any depth) moves from PlotList to CompletedPlots in list order, its updated flag
+    /// cleared. The active plot (+0xD8, an entry) is cleared only if it is the completed entry itself (0x006F5654), not one
+    /// of its descendants. A plot not listed is not found and nothing happens.
     ///
     /// `fire_event` is the exe's second argument: the event 98 is queued only with it (SetPlotFlag passes 1, 0x00760101;
-    /// `CompletePlotGroup` passes its own).
+    /// `CompletePlotGroup` passes its own), once, after the move (0x006F5688).
     pub(crate) fn complete_plot(&mut self, resref: &str, fire_event: bool) {
-        // The event's string 0 is the entry's name text (`LocString::GetText(entry+0x80)`, the name `AddEntry` was given), made
-        // the resref where it is empty (`SetPlotFlag` fills an empty text with the resref before `AddEntry`).
-        let name = self
-            .world
-            .journal
-            .active
-            .iter()
-            .find(|e| e.resref.eq_ignore_ascii_case(resref))
-            .and_then(|e| e.title)
-            .map(|t| self.text_of(t))
-            .filter(|n| !n.is_empty());
         let journal = &mut self.world.journal;
-        let Some(at) = journal
-            .active
-            .iter()
-            .position(|e| e.resref.eq_ignore_ascii_case(resref))
-        else {
+        let Some(at) = journal.active.iter().position(|e| e.resref == resref) else {
             return;
         };
         journal.active[at].completed = true;
-        // The plot and the entries whose parent (+0xE8) names it move from PlotList to CompletedPlots, with no condition on
-        // the plot's own parent (lib-agent batch 09, two readings, 0x006F5380).
+        if !journal.active[at].parent.is_empty() {
+            return;
+        }
+        // The event's string 0 is the entry's name text (`LocString::GetText(entry+0x80)`, 0x006F570C: no fallback; the
+        // text `SetPlotFlag` gave `AddEntry` was already filled with the resref where it was empty).
+        let title = journal.active[at].title;
         let resref = journal.active[at].resref.clone();
+        // The chain's root: `FindEntryIndexByResRef` of the parent, repeated while it finds one. (The exe has no bound; one
+        // is kept so a list that names itself a parent can't hang the walk.)
+        let root_of = |list: &[crate::world::JournalEntry], mut e: usize| {
+            for _ in 0..list.len() {
+                match list.iter().position(|p| p.resref == list[e].parent) {
+                    Some(p) => e = p,
+                    None => break,
+                }
+            }
+            e
+        };
+        let moving: Vec<bool> = (0..journal.active.len())
+            .map(|i| {
+                journal.active[root_of(&journal.active, i)]
+                    .resref
+                    .eq_ignore_ascii_case(&resref)
+            })
+            .collect();
         let (finished, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.active)
             .into_iter()
-            .partition(|e| e.resref == resref || e.parent.eq_ignore_ascii_case(&resref));
-        journal.active = rest;
-        // The moved entries' updated flag (+0x170) is cleared; the active plot (+0xD8) is cleared if it was one of them.
-        if finished.iter().any(|e| e.resref.eq_ignore_ascii_case(&journal.marked)) {
+            .zip(moving)
+            .partition(|(_, m)| *m);
+        journal.active = rest.into_iter().map(|(e, _)| e).collect();
+        // The moved entries' updated flag (+0x170) is cleared.
+        if journal.marked == resref {
             journal.marked.clear();
         }
-        journal.completed.extend(finished.into_iter().map(|mut e| {
+        journal.completed.extend(finished.into_iter().map(|(mut e, _)| {
             e.completed = true;
             e.updated = false;
             e
         }));
+        let name = title.map(|t| self.text_of(t)).unwrap_or_default();
         if !fire_event {
             return;
         }
@@ -570,7 +608,7 @@ impl Functions<'_> {
         let mut e = EventData::new(PLOT_COMPLETED);
         e.creator = module;
         e.target = module;
-        e.strings = vec![name.unwrap_or_else(|| resref.to_owned())];
+        e.strings = vec![name];
         let at = self.world.now;
         self.world.queue_delayed_to(
             module,
@@ -594,18 +632,7 @@ impl Functions<'_> {
     /// such plot's; none (u32::MAX, "") where every plot on the way is a group or the plot is unknown. The exe has no
     /// bound on the walk; one is kept here so a plot file that names itself its parent can't hang it.
     pub fn root_plot(&self, plot: &str) -> (u32, String) {
-        let (mut name, mut resref) = (u32::MAX, String::new());
-        let mut current = self.plot(plot);
-        for _ in 0..64 {
-            let Some(p) = current else { break };
-            if p.entry_type != 14 {
-                name = p.name;
-                resref = p.resref.clone();
-            }
-            // No parent is no plot to find (`FindPlot` of an empty name finds none).
-            current = Some(&p.parent).filter(|n| !n.is_empty()).and_then(|n| self.plot(n));
-        }
-        (name, resref)
+        root_plot_of(&|n: &str| self.plot(n), plot)
     }
 
     /// `Journal::CompletePlotGroup` (0x006F5DA0): every entry of the active list (a copy of it is walked, as completing moves
@@ -630,11 +657,8 @@ impl Functions<'_> {
     /// string 0 the GUID and 1 the resref; int 1 the flag, 2 the new value, 3 the old, 4 whether
     /// it is defined, 5 the plot's entry type; object 0 the owner. Its answer: what it returns,
     /// not 0, nothing returned counting as true. With no hero nothing runs and the answer is
-    /// true. Plot scripts asking one another are stopped at a depth the engine doesn't have.
+    /// true; its callers ask only a plot that has a script. Plot scripts asking one another are stopped at a depth the engine doesn't have.
     fn ask_plot(&mut self, plot: &PlotData, kind: i32, flag: i32, value: i32, old: bool, owner: u32) -> bool {
-        if plot.script.is_empty() {
-            return false;
-        }
         if self.world.plot_depth >= DEPTH {
             self.log
                 .push(format!("plot {}: flag {flag} asked {DEPTH} deep, not run", plot.resref));
@@ -932,24 +956,24 @@ mod tests {
             set(&mut w, "sub", 1);
             assert_eq!(w.interface.quest_notices, [notice("sub", false)]);
             assert!(w.interface.quest_banners.is_empty());
-            // CompletePlot moves the plot and its parts to CompletedPlots, whether or not it has a quest parent.
-            assert!(w.journal.completed.iter().any(|e| e.resref == "sub" && e.completed));
-            assert_eq!(w.journal.active.len(), 1);
+            // CompletePlot (0x006F541B) only marks an entry that has a parent completed: it stays in PlotList.
+            assert!(w.journal.completed.is_empty());
+            assert!(w.journal.active.iter().any(|e| e.resref == "sub" && e.completed));
+            assert!(w.journal.active.iter().any(|e| e.resref == "top1")); // 0x006F541B: the sub-plot moved nothing
             w.interface.quest_notices.clear();
             set(&mut w, "top1", 1);
             assert_eq!(w.interface.quest_notices, [notice("top1", true)]);
             assert!(w.journal.active.is_empty());
             assert_eq!(w.journal.completed.len(), 2);
             // CompletePlot raises EVENT_TYPE_PLOT_COMPLETED (98) with the entry's name text (0x006F5380: `LocString::GetText`
-            // of the entry's name, not its resref), for the sub-quest and for the quest.
+            // of the entry's name, not its resref), once and for the quest only (0x006F541B).
             let events: Vec<_> = w
                 .queue
                 .iter()
                 .filter(|q| q.1.event.kind == PLOT_COMPLETED)
                 .map(|q| q.1.event.strings.clone())
                 .collect();
-            // An entry with no name text gets its resref.
-            assert_eq!(events, [["sub"], ["Quest name"]]);
+            assert_eq!(events, [["Quest name"]]);
         }
 
         /// An ending flag of a plot not in PlotList (and with no text to file it by): no alert; CompletePlot finds nothing.
@@ -1530,6 +1554,42 @@ mod journal_tests {
         );
         assert_eq!(w.journal.completed.len(), 2);
         assert!(w.queue.is_empty());
+    }
+
+    /// `Journal::CompletePlot` (0x006F5380): the descendants at any depth move with the plot (0x006F548B, the chain climbed to its
+    /// root), the resref found exactly (0x006EBA40), the active plot cleared only if it is the completed entry itself
+    /// (0x006F5654), and a sub-plot only marked (0x006F541B).
+    #[test]
+    fn complete_plot_moves_every_descendant_and_clears_only_its_own_active_mark() {
+        let child = |r: &str, p: &str| JournalEntry {
+            resref: r.into(),
+            parent: p.into(),
+            ..Default::default()
+        };
+        let mut w = World::default();
+        w.journal.active = vec![entry("q", ""), child("a", "q"), child("b", "a"), entry("other", "")];
+        w.journal.marked = "b".into();
+        let mut f = Functions::new(&mut w);
+        f.complete_plot("Q", false);
+        assert!(
+            w.journal.completed.is_empty(),
+            "0x006EBA40: a resref of another case finds nothing"
+        );
+        let mut f = Functions::new(&mut w);
+        f.complete_plot("q", false);
+        let left: Vec<_> = w.journal.active.iter().map(|e| e.resref.as_str()).collect();
+        assert_eq!(left, ["other"]);
+        let moved: Vec<_> = w.journal.completed.iter().map(|e| e.resref.as_str()).collect();
+        assert_eq!(moved, ["q", "a", "b"]);
+        assert_eq!(
+            w.journal.marked, "b",
+            "the active plot was a descendant, not the plot itself"
+        );
+        w.journal.active.push(entry("z", ""));
+        w.journal.marked = "z".into();
+        let mut f = Functions::new(&mut w);
+        f.complete_plot("z", false);
+        assert!(w.journal.marked.is_empty());
     }
 
     /// A plot removed from the journal leaves every list, and a missing one reports so (RemovePlot 0x006EF5E0).

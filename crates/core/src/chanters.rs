@@ -93,7 +93,8 @@ impl Functions<'_> {
             };
             let named =
                 |list: &[crate::world::JournalEntry]| list.iter().any(|e| e.resref.eq_ignore_ascii_case(&plot_ref));
-            if named(&self.world.journal.completed) {
+            // `Journal::IsInCompletedPlots` (0x006EBBF0, its compare at 0x006EBC4C): `std::operator==`, exact.
+            if self.world.journal.completed.iter().any(|e| e.resref == plot_ref) {
                 continue;
             }
             let Some(plot) = self.plot(&plot_ref) else { continue };

@@ -128,14 +128,19 @@ fn cell_int(install: &Index, table: &str, row: i32, column: &str) -> Option<i32>
     install.table_number(table, row, column).ok().map(|v| v as i32)
 }
 
+/// The worksheet `CAppearance::EquipmentVariationTable` (0x00748550) answers for a slot with no variation or no base item.
+const DEFAULT_VARIATION_SHEET: i32 = 0x50;
+
 /// A slot's item's variation row's SoundMatType (CAppearance::GetSlotSoundMatType 0x007485D0 over
 /// EquipmentVariationTable 0x00748550): the row of the worksheet bitm_base's Variation_Worksheet names for the base item;
-/// none for no variation (a byte of 0xFF) or a base item without a worksheet.
+/// no variation or no base item reads table 0x50's row; none for a base item without a worksheet.
 fn chest_variation_sound(install: &Index, base_item: i32, variation: i32) -> Option<i32> {
-    if variation & 0xFF == 0xFF || base_item < 0 {
-        return None;
-    }
-    let sheet = cell_int(install, "bitm_base.gda", base_item, "Variation_Worksheet")?;
+    // 0x007485A9: no variation (a byte of 0xFF) or no base item (0xFFFF) is the default table 0x50, not none.
+    let sheet = if variation as i8 == -1 || base_item as i16 == -1 {
+        DEFAULT_VARIATION_SHEET
+    } else {
+        cell_int(install, "bitm_base.gda", base_item, "Variation_Worksheet")?
+    };
     install
         .worksheet_cell(sheet, variation, "SoundMatType")
         .ok()

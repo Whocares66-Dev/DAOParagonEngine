@@ -831,8 +831,8 @@ impl Frame<'_> {
                 self.install
                     .table_number("apr_base.gda", o.appearance, column)
                     .ok()
+                    // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.
                     .map(|h| h as f32)
-                    .filter(|h| *h > 0.0)
             });
         row.or(o.creature.head).unwrap_or(NO_HEAD)
     }

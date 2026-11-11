@@ -109,7 +109,7 @@ pub struct CreatureData {
     pub threat: Vec<(u32, f32, f32)>,
     /// When each ability's cooldown ends (the world's time), by ability and its item's tag.
     pub cooldowns: HashMap<(i32, String), f64>,
-    /// Its perception list, in the order perceived (perception.rs, `TriggerPerception`).
+    /// Its perception set (+0xC18, a `std::set<uint>`): ascending object ids, no duplicate (perception.rs, `TriggerPerception`).
     pub perceived: Vec<u32>,
     /// Where its model's crust nodes are, by `MMHNodeCrustHookID`, in the order the model has them (the first of an
     /// id is the node the engine finds, `0x00547D20`), in the game's space: the animated nodes' world positions as

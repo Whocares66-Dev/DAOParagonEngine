@@ -591,20 +591,12 @@ fn pins(
             }
         }
         for (tag, guids) in &w.interface.plot_destinations {
-            let (mut tooltip, mut active) = (String::new(), false);
-            for (i, guid) in guids.iter().enumerate() {
-                let Some(plot) = crate::scripting::plots::plot(install, guid) else {
-                    continue;
-                };
-                let name = talks.string(plot.name).unwrap_or_default();
-                if i == 0 {
-                    tooltip = name.clone();
-                }
-                if !w.journal.marked.is_empty() && plot.resref.eq_ignore_ascii_case(&w.journal.marked) {
-                    tooltip = name;
-                    active = true;
-                }
-            }
+            let (tooltip, active) = paragon_core::panels::map::destination_tip(
+                guids,
+                &w.journal.marked,
+                &|guid| paragon_core::root_plot_of(&|n| crate::scripting::plots::plot(install, n), guid),
+                &|name| talks.string(name).unwrap_or_default(),
+            );
             for id in w.tagged(tag) {
                 if w.get(id).is_some_and(|o| o.area == area && o.is_active())
                     && let Some(mut object) = object(id, names)

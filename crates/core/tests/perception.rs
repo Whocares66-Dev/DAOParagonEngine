@@ -71,6 +71,21 @@ fn update_perception_loses_several_in_ascending_id() {
     assert_eq!(lost, [low, high]);
 }
 
+/// `AddPerceived` 0x006B3240 puts the id in a `std::set<uint>`: ascending, whatever the order perceived in.
+#[test]
+fn add_perceived_keeps_the_set_in_ascending_id() {
+    let (mut w, area) = world();
+    let me = creature(&mut w, area, 0, [0.0; 3]);
+    let low = creature(&mut w, area, 0, [70.0, 0.0, 0.0]);
+    let high = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+    perceive(&mut w);
+    assert_eq!(w.get(me).unwrap().creature.perceived, [high]);
+    w.get_mut(low).unwrap().position = [6.0, 0.0, 0.0];
+    perceive(&mut w);
+    let set = &w.get(me).unwrap().creature.perceived;
+    assert!(set.contains(&low) && set.windows(2).all(|p| p[0] < p[1]));
+}
+
 /// `UpdatePerception` 0x006B8BCA: DISAPPEAR's int 0 is `IsHostileTo` of the lost one as it is then, 0 for a creature that no
 /// longer exists (0x006B8B4F: the id resolves to none; `IsCreatureHostile` 0x0064B900 answers 0 for a null one).
 #[test]

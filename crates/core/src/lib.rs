@@ -293,7 +293,7 @@ pub use world::placement::{
     Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, SafeSearch, segment_clear_of_creatures,
 };
 pub use world::plots::stored as plot_stored;
-pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
+pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT, root_plot_of};
 pub use world::properties::TreeOrder;
 pub use world::properties::{
     health_of, load_property_rows, party_properties_saved, property, property_ids, property_kind, regenerate_one,

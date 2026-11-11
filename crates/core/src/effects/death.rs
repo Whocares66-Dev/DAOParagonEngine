@@ -145,7 +145,9 @@ pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
     let killer = own
         .effects
         .iter()
-        .find(|e| e.kind == TYPE_DEATH && !e.invalid)
+        // CollectEffects is called with skip = 1 (0x006BF91A): no invalid-word matcher, only TypeIs(7), so an invalid
+        // death effect is the first one too.
+        .find(|e| e.kind == TYPE_DEATH)
         .and_then(|e| world.get(e.creator))
         .filter(|o| o.kind == ObjectType::Creature);
     Some((

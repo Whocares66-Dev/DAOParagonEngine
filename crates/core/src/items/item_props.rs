@@ -117,12 +117,12 @@ impl Functions<'_> {
         ids
     }
 
-    /// The effect a passive property puts on its wearer (0x00759190): none for a row with no `Effect` or one that
-    /// is not IPType 1. Its creator is the outer item (the one worn), its duration type 4; `ScalingVector` ("Float0" or "Float1") names the
+    /// The effect a passive property puts on its wearer (0x00759190): none for a row with no `Effect` (zero: any other value,
+    /// a negative one too, builds it, 0x007592C7) or one that is not IPType 1. Its creator is the outer item (the one worn), its duration type 4; `ScalingVector` ("Float0" or "Float1") names the
     /// float the power multiplies, any other leaves them as the table has them.
     fn property_effect(&mut self, creator: u32, id: i32, power: i32) -> Option<EffectData> {
         let kind = self.property_int(id, "Effect");
-        if self.property_int(id, "IPType") != IP_PASSIVE || kind <= 0 {
+        if self.property_int(id, "IPType") != IP_PASSIVE || kind == 0 {
             return None;
         }
         let scaling = self
@@ -152,15 +152,18 @@ impl Functions<'_> {
         };
         match self.property_int(id, "IPType") {
             IP_PASSIVE => {
-                if let Some(e) = self.property_effect(outer, id, power) {
-                    let effect_id = e.id;
-                    if let Some(i) = self.item_mut(item) {
-                        let n = i.props.properties.len();
-                        if i.props.property_effects.len() < n {
-                            i.props.property_effects.resize(n, -1);
-                        }
-                        i.props.property_effects[at] = effect_id;
+                // The effect's id, or -1 where the row makes none (0x007594BC, reached from the Effect == 0 jump at 0x007592C7
+                // too), goes to SetPropertyEffectId: a stale id from an earlier application is overwritten.
+                let effect = self.property_effect(outer, id, power);
+                let effect_id = effect.as_ref().map_or(-1, |e| e.id);
+                if let Some(i) = self.item_mut(item) {
+                    let n = i.props.properties.len();
+                    if i.props.property_effects.len() < n {
+                        i.props.property_effects.resize(n, -1);
                     }
+                    i.props.property_effects[at] = effect_id;
+                }
+                if let Some(e) = effect {
                     self.apply_effect(wearer, e);
                 }
                 self.apply_passive_property_vfx(item, outer, at, id);

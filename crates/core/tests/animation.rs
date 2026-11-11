@@ -114,6 +114,12 @@ fn animation_step_length_killer_rows_follow_the_death_effect() {
     assert_eq!(paragon_core::killer_rows(&w, victim), Some((0x150, 0x16C)));
     w.get_mut(killer).unwrap().state.insert("weapon_record", -1);
     assert_eq!(paragon_core::killer_rows(&w, victim), Some((0x150, 0)));
+    // 0x006BF931: no invalid-word filter, so an invalid death effect's creator still gives the row.
+    w.get_mut(killer).unwrap().state.insert("weapon_record", 1);
+    for e in &mut w.get_mut(victim).unwrap().effects {
+        e.invalid = true;
+    }
+    assert_eq!(paragon_core::killer_rows(&w, victim), Some((0x150, 0x16C)));
     w.get_mut(victim).unwrap().effects.clear();
     assert_eq!(paragon_core::killer_rows(&w, victim), Some((0x150, 0)));
     let door = w.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
