@@ -8,10 +8,13 @@
    exe call site: an instruction address cited on that line, or in the doc comment of the fn enclosing it, whose function
    has a reconciled reading. A port of a function is not enough: the path that reaches it has to be read too. Test code
    (crates/*/tests/, `#[cfg(test)]` and `#[test]` items, tests.rs) and a fn's calls to its own exe function's port are
-   exempt. A name that more than one fn in crates/ defines is ambiguous and is not followed.
+   exempt. Which lines call a ported fn is rust-analyzer's answer (references of the fn's definition, so a name that
+   several fns share, a method, a re-export and a macro's argument all resolve); the text only picks which ported fns to
+   ask about. rust-analyzer indexes <git dir>'s files, which must be head's; when it cannot start, index or answer the
+   check exits 2 with the reason, and never falls back to matching names.
 
 Usage: check_readings.py <git dir> <base> <head> [--list out.txt]. base and head are revs or trees (`git write-tree`).
-Exit 1 lists the misses; the --list file gets one per line: an address, or
+Exit 1 lists the misses, exit 2 a rust-analyzer failure; the --list file gets one per line: an address, or
 `CALLSITE <file>:<line> <called fn> (<exe addr>): <why>`. $CHAIN_CACHE places the readings, $ADDRLIB_CSV the address library."""
 import bisect
 import csv
@@ -23,6 +26,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import extras  # noqa: E402
+from ra_client import RustAnalyzer  # noqa: E402
 
 ADDR = re.compile(r"0x00([4-9A-Fa-f][0-9A-Fa-f]{5})\b")
 FN = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+\"[^\"]*\")\s+)*fn\s+(\w+)")
@@ -153,23 +157,18 @@ def test_lines(lines):
 
 
 def ported_fns(repo, head, starts):
-    """fn name -> the exe functions its doc comment cites, for each uniquely named fn in head's crates/ whose doc cites an
-    address; and the file lines read, for the call sites' enclosing fns."""
-    names = {}
-    for line in git(repo, "grep", "-h", "-o", "-E", r"fn\s+\w+", head, "--", "crates").splitlines():
-        m = re.match(r"fn\s+(\w+)", line.split(":", 1)[-1])
-        if m:
-            names[m.group(1)] = names.get(m.group(1), 0) + 1
+    """Each fn in head's crates/ whose doc comment cites an address, as (name, file, 0-based line of its `fn`, the exe
+    functions the doc cites), and the file lines read."""
     files = {f.split(":", 1)[-1] for f in git(repo, "grep", "-l", "-E", r"///.*0x00[4-9A-Fa-f][0-9A-Fa-f]{5}", head, "--", "crates").splitlines()
              if f.endswith(".rs")}
-    ported = {}
+    ported = []
     for path, lines in sorted(read_files(repo, head, files).items()):
         for i, line in enumerate(lines):
             m = FN.match(line)
-            if m and names.get(m.group(2)) == 1:
+            if m:
                 funcs = containing(addrs_in("\n".join(doc_above(lines, i))), starts)
                 if funcs:
-                    ported[m.group(2)] = funcs
+                    ported.append((m.group(2), path, i, funcs))
     return ported
 
 
@@ -187,46 +186,88 @@ def enclosing(lines, idx):
     return None, []
 
 
+class RaFailure(Exception):
+    pass
+
+
+def is_call(text, utf16_char, name):
+    """Whether the reference to `name` at that UTF-16 column of the line is called: followed by `(` or a turbofish.
+    A fn passed as a value (a system registered with Bevy, `.after(sync_area)`) calls nothing."""
+    col = len(text.encode("utf-16-le")[:utf16_char * 2].decode("utf-16-le"))
+    return re.match(r"\s*(\(|::\s*<)", text[col + len(name):]) is not None
+
+
+def call_sites(repo, ported, added):
+    """(file, 0-based line, ported fn index) for each reference rust-analyzer resolves to a ported fn on a line `added`
+    lists (a set of (file, 0-based line)). One rust-analyzer session, started only when some ported fn's name is on an
+    added line. A reference on a `use` line imports the name and calls nothing."""
+    words = set()
+    for (path, n), text in added.items():
+        words |= set(re.findall(r"\w+", text))
+    wanted = [k for k, p in enumerate(ported) if p[0] in words]
+    if not wanted:
+        return []
+    out = []
+    try:
+        with RustAnalyzer(repo) as ra:
+            for k in wanted:
+                name, path, i, _ = ported[k]
+                pos = ra.fn_position(path, name, near_line=i)
+                if pos is None:
+                    raise RaFailure("no `fn %s` at %s:%d" % (name, path, i + 1))
+                refs = ra.references(path, pos[0], pos[1], declaration=True)
+                if (path, pos[0], pos[1]) not in refs:
+                    raise RaFailure("rust-analyzer does not know `fn %s` at %s:%d (is %s a Cargo workspace?)" % (name, path, i + 1, repo))
+                for rpath, rline, rchar in refs:
+                    if (rpath, rline) in added and (rpath, rline, rchar) != (path, pos[0], pos[1]) \
+                            and is_call(added[(rpath, rline)], rchar, name):
+                        out.append((rpath, rline, k))
+    except RaFailure:
+        raise
+    except Exception as e:  # a timeout, a crash, an LSP error, a missing toolchain
+        raise RaFailure("%s: %s" % (type(e).__name__, e))
+    return sorted(set(out))
+
+
 def call_site_misses(repo, base, head, starts):
     ported = ported_fns(repo, head, starts)
     if not ported:
         return []
-    call = re.compile(r"(?<![A-Za-z0-9_])(%s)\s*\(" % "|".join(map(re.escape, sorted(ported))))
-    cache, misses = {}, []
+    added = {}
     for path, n, text in added_lines(repo, base, head, ["crates"]):
-        if not path.endswith(".rs"):
-            continue
         code = re.sub(r"//.*", "", text)
         # An attribute (#[derive(Clone)], #[cfg(test)]) names a macro or a cfg, never a call.
-        if is_test_path(path) or text.lstrip().startswith(("//", "#[", "#![")) or not call.search(code):
+        if path.endswith(".rs") and not is_test_path(path) and not text.lstrip().startswith(("//", "#[", "#![")) and code.strip():
+            added[(path, n - 1)] = code
+    cache, misses = {}, []
+    for path, idx, k in call_sites(repo, ported, added):
+        text = added[(path, idx)]
+        if re.match(r"\s*(pub(\([^)]*\))?\s+)?use\b", text):
             continue
         if path not in cache:
             lines = read_file(repo, head, path)
             cache[path] = (lines, test_lines(lines))
         lines, tests = cache[path]
-        if n - 1 >= len(lines) or (n - 1) in tests:
+        if idx >= len(lines) or idx in tests:
             continue
-        outer, doc = enclosing(lines, n - 1)
-        for m in call.finditer(code):
-            name = m.group(1)
-            if FN.match(text) and FN.match(text).group(2) == name:
-                continue  # the definition itself
-            if name == outer:
-                continue
-            own = ported[name]
-            if own & containing(addrs_in("\n".join(doc)), starts):
-                continue  # a fn of the same exe function's port
-            cs = addrs_in(text) | addrs_in("\n".join(doc))
-            # An address cited on the call line itself is its call site even inside the port's own exe function: where
-            # the exe inlines a function into its caller, the inlined body is all the call there is (GetPlotSummary in
-            # its command handler 0x006640B0). Addresses from the doc above still exclude the port's own function.
-            sites = (containing(cs, starts) - own) | containing(addrs_in(text), starts)
-            where = "%s:%d %s (%s)" % (path, n, name, ",".join(sorted(own)))
-            if not sites:
-                misses.append("CALLSITE %s: no exe call site cited" % where)
-            elif not any(ok_at(s) for s in sites):
-                misses.append("CALLSITE %s: call site %s in %s has no reconciled reading" % (
-                    where, ",".join(sorted(cs)), ",".join(sorted(sites))))
+        name, _, _, own = ported[k]
+        outer, doc = enclosing(lines, idx)
+        if name == outer:
+            continue
+        if own & containing(addrs_in("\n".join(doc)), starts):
+            continue  # a fn of the same exe function's port
+        n = idx + 1
+        cs = addrs_in(lines[idx]) | addrs_in("\n".join(doc))
+        # An address cited on the call line itself is its call site even inside the port's own exe function: where
+        # the exe inlines a function into its caller, the inlined body is all the call there is (GetPlotSummary in
+        # its command handler 0x006640B0). Addresses from the doc above still exclude the port's own function.
+        sites = (containing(cs, starts) - own) | containing(addrs_in(lines[idx]), starts)
+        where = "%s:%d %s (%s)" % (path, n, name, ",".join(sorted(own)))
+        if not sites:
+            misses.append("CALLSITE %s: no exe call site cited" % where)
+        elif not any(ok_at(s) for s in sites):
+            misses.append("CALLSITE %s: call site %s in %s has no reconciled reading" % (
+                where, ",".join(sorted(cs)), ",".join(sorted(sites))))
     return misses
 
 
@@ -239,7 +280,11 @@ def main():
         cited |= addrs_in(text)
     new = sorted(containing(cited, starts))  # every function a commit writes about, new to the code or not
     missing = [a for a in new if not ok_at(a)]
-    sites = call_site_misses(repo, base, head, starts)
+    try:
+        sites = call_site_misses(repo, base, head, starts)
+    except RaFailure as e:
+        print("readings check: rust-analyzer failed, the call sites are unchecked: %s" % e)
+        sys.exit(2)
     print("readings check: %d exe functions the commit cites, %d without the driver's reconciled reading; %d call sites without one"
           % (len(new), len(missing), len(sites)))
     if out:
