@@ -17,6 +17,7 @@ import subprocess
 import sys
 
 import check_readings as cr
+import portfiles
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
@@ -373,24 +374,49 @@ def cmd_take(a):
         # function whose direct caller or callee another tag holds is not handed out: two porters did one bark clear
         # and one party-leader reorder that way (2026-11-10).
         others = {int(f, 16) for f, t in q.items() if t["tag"] != a.tag}
-        picked, near = [], set(others)
-        for f in free:
-            if len(mine) + len(picked) >= a.count:
-                break
-            linked = call_graph(f)
-            if linked & near:
-                continue
-            picked.append(f)
+        near = set(others)
+        # A batch shares source files: the located Rust file groups the functions, whole groups first (portfiles.py).
+        cites = portfiles.citation_index(REPO)
+        nodes_all = load_state(a.run)["nodes"]
+        files = {}
+
+        def read(path):
+            if path not in files:
+                files[path] = cr.read_file(REPO, "origin/master", path)
+            return files[path]
+
+        locs = {f: portfiles.locate(int(f, 16), cites, read) or portfiles.from_reading(nodes_all[f].get("answer"))
+                for f in free}
+        picked = portfiles.order_for_take(free, locs, a.count, len(mine), ok=lambda f: not (call_graph(f) & near))
         take = mine + picked
         for f in take:
             q[f] = {"tag": a.tag, "run": os.path.basename(a.run.rstrip("\\/")), "at": q.get(f, {}).get("at", now)}
         queue_save(q)
     subprocess.run([sys.executable, os.path.join(HERE, "chain.py"), "spec", a.run], capture_output=True)  # every taken function has its spec
     path = os.path.join(a.run, "take-%s.txt" % a.tag)
+    write_port_files(a.run, take, cites, read)
     with open(path, "w", encoding="utf-8") as f:
         for fn in take:
             f.write("".join("%s\n" % i for i in by_fn[fn]))
-    print("%s: %d functions, %d differences in %s" % (a.tag, len(take), sum(len(by_fn[f]) for f in take), path))
+        f.write("".join("port file: %s\n" % os.path.join(a.run, "port", "%s.md" % fn) for fn in take))
+    print("%s: %d functions, %d differences in %s; port files in %s" % (
+        a.tag, len(take), sum(len(by_fn[f]) for f in take), path, os.path.join(a.run, "port")))
+
+
+def write_port_files(run, take, cites, read):
+    """<run>/port/<addr>.md for each taken function (portfiles.render)."""
+    state = load_state(run)
+    out = os.path.join(run, "port")
+    os.makedirs(out, exist_ok=True)
+    for fn in take:
+        node = state["nodes"][fn]
+        p = os.path.join(FACTS, "0x%08X.json" % int(fn, 16))
+        facts = json.load(open(p, encoding="utf-8"))["value"] if os.path.exists(p) else None
+        loc = portfiles.locate(int(fn, 16), cites, read)
+        text = portfiles.render(fn, node.get("name"), node.get("answer"), loc, facts, REPO, FACTS, cites, read,
+                                os.path.join(run, "spec", "%s.md" % fn), os.path.basename(run.rstrip("\\/")))
+        with open(os.path.join(out, "%s.md" % fn), "w", encoding="utf-8") as f:
+            f.write(text)
 
 
 def unmerged(tag):
