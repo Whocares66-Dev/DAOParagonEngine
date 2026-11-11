@@ -395,6 +395,21 @@ impl Nearest {
     }
 }
 
+/// Part of the nearest-object script commands: the ids of an area's objects in the order of its list sorted by x
+/// (CCArea +0x690, which those queries walk); equal x keep the world's id order. Core has no area type (an area is an
+/// id the world's objects carry), so the list is built from the world here, beside the commands that read it.
+fn area_by_x(world: &crate::World, area: u32) -> Vec<u32> {
+    let mut sorted: Vec<(f32, u32)> = world
+        .ids()
+        .into_iter()
+        .filter_map(|id| world.get(id))
+        .filter(|o| o.area == area)
+        .map(|o| (o.position[0], o.id))
+        .collect();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    sorted.into_iter().map(|(_, id)| id).collect()
+}
+
 impl Functions<'_> {
     /// The GetNearestObject* search (ScriptBackend::GetNearestObjects 0x006849C0 and its filter
     /// 0x0067FEC0; lib-agent-2's reading, 2026-10-18, lib-agent-2-nearest.md): the objects of the
@@ -445,7 +460,7 @@ impl Functions<'_> {
         // the source first at distance 0 with include_self when it passes the filter, then the list walked outward in the
         // order +1, -1, +2, -2 ... from the source's index. An id already held is skipped, an id the world no longer has is
         // skipped, and an object that fails the filter is skipped without a stop test.
-        let sorted = self.area_by_x(area);
+        let sorted = area_by_x(self.world, area);
         let Some(start) = sorted.iter().position(|&id| id == from) else {
             return Vec::new();
         };
@@ -507,20 +522,6 @@ impl Functions<'_> {
             .collect()
     }
 
-    /// The ids of an area's objects in the order of its list sorted by x (CCArea +0x690, which the nearest-object queries
-    /// walk): equal x keep the world's id order.
-    fn area_by_x(&self, area: u32) -> Vec<u32> {
-        let mut sorted: Vec<(f32, u32)> = self
-            .world
-            .ids()
-            .into_iter()
-            .filter_map(|id| self.world.get(id))
-            .filter(|o| o.area == area)
-            .map(|o| (o.position[0], o.id))
-            .collect();
-        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-        sorted.into_iter().map(|(_, id)| id).collect()
-    }
 
     /// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record
     /// (`GuiAbilityRecords::Find` 0x0062C730: here an abi_base row) exists and its GUIType (+0x1B8) is not 12; the record's
@@ -913,7 +914,7 @@ impl Functions<'_> {
                 let l = self.pop_location(m)?;
                 let kind = m.pop_int()?;
                 let count = m.pop_int()?;
-                let sorted = self.area_by_x(l.area);
+                let sorted = area_by_x(self.world, l.area);
                 let world = &*self.world;
                 let found = crate::area_index::nearest_objects(
                     &sorted,
