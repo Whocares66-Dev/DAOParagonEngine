@@ -19,8 +19,8 @@ pub mod save;
 pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit, TreeActor, TreeObject};
 mod sound;
 pub use sound::{
-    AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter,
-    FevReverb, Fsb, FsbSample, MusicRegion,
+    AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevGroupProperty, FevInstance, FevLayer,
+    FevParameter, FevPropertyValue, FevReverb, Fsb, FsbSample, MusicRegion,
 };
 mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
@@ -5505,7 +5505,7 @@ impl Area {
 
 /// A GFF3 file, its fields by a path of labels ("Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef"). The
 /// templates with a typed view in core (`Creature`, `Item`, `Placeable`, `Store`, `Trigger`) are read through them;
-/// this is the comparison tests' generic reading, and no Paragon code calls it.
+/// this is the comparison tests' generic reading, and the worn items' body tints are read through it (creature/character.rs).
 impl Gff3 {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let _phase = profile::phase("core Gff3::parse");

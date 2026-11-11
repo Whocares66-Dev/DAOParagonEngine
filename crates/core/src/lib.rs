@@ -244,9 +244,9 @@ pub use party::selection::{
     set_selection_list, take_money_changed,
 };
 pub use party::{
-    BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, add_non_party_follower, ai_level, away as scene_away, band, band_of,
-    client_listed, controlled, creature_show_distance, deselect, draw_alpha, drawn, in_camp, in_pool, in_scene,
-    join_new_game, leader, members as party_members, members_in_order, on_death, party_ai, party_bar,
+    BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, SELECTION_CLICK, add_non_party_follower, ai_level, away as scene_away,
+    band, band_of, client_listed, controlled, creature_show_distance, deselect, draw_alpha, drawn, in_camp, in_pool,
+    in_scene, join_new_game, leader, members as party_members, members_in_order, on_death, party_ai, party_bar,
     pool as party_pool, restore_follower_state, restore_selected, scene_alpha, select, select_all, select_next,
     selection, set_ai_level, set_band, set_follower_state, set_party_ai, set_selection, set_visible, shown_at,
     tick_scene, update_ai_level, update_all_ai_levels, updated as ai_updated,
@@ -275,8 +275,9 @@ pub use interface::mode_effects;
 pub use combat::{HEALTH, MANA_STAMINA};
 pub use world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
 pub use world::creature::{
-    DEFAULT_SOUND_SET, DrawnHand, Recheck, SOUND_SET, TEMPLATE_DRAWN, WEAPON_RECORD, equip_animation_event, hand_drawn,
-    load_sound_set, recheck_instant, recheck_weapons_drawn, refresh_wielded_weapons, restore_immortal, set_immortal,
+    DEFAULT_SOUND_SET, DrawnHand, IGNORES_2DA_PROBABILITIES, Recheck, SOUND_SET, TEMPLATE_DRAWN, WEAPON_RECORD,
+    equip_animation_event, hand_drawn, ignores_2da_probabilities, load_sound_set, recheck_instant,
+    recheck_weapons_drawn, refresh_wielded_weapons, restore_immortal, set_ignores_2da_probabilities, set_immortal,
     set_sound_set, set_weapons_drawn, sound_set, state_key, update_weapon_trees, weapon_style, weapons_drawn,
 };
 pub use world::creature::{

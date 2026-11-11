@@ -2657,6 +2657,22 @@ extern "C"
     const char *dl_fev_entry_bank(const dl_fev *fev, uint32_t definition, uint32_t entry);
     const char *dl_fev_entry_file(const dl_fev *fev, uint32_t definition, uint32_t entry);
 
+    // The user properties of the project's top-level event groups (core's fev::Group::properties), in file order: a
+    // project's group "VO" carries Disable2DAProbabilities for a creature's sound set (SoundManager::LoadSoundSet
+    // 0x005B80B0 asking CContentBank_FMOD::GetGroupProperty). `type` is core's Property::type (0 integer,
+    // 1 float, 2 string); the strings stay valid until the project is freed.
+    typedef struct dl_fev_group_property_info
+    {
+        const char *group;
+        const char *name;
+        uint32_t type;
+        int32_t integer;
+        float real;
+        const char *text;
+    } dl_fev_group_property_info;
+    uint32_t dl_fev_group_property_count(const dl_fev *fev);
+    int dl_fev_group_property(const dl_fev *fev, uint32_t at, dl_fev_group_property_info *out);
+
     // The reverb presets of master_reverb.fev (core's fev::Reverb), in file order: the name and the
     // fourteen values (room, roomHF, roomRolloff, decayTime, decayHFRatio, reflections, reflectDelay, reverb,
     // reverbDelay, diffusion, density, hfReference, roomLF, lfReference) as ints in `i` and floats in `f`.

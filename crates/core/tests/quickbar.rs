@@ -60,7 +60,7 @@ impl Rig {
     fn new() -> Self {
         let (mut w, _) = world();
         let hero = w.hero();
-        paragon_core::set_selection(&mut w, hero);
+        paragon_core::set_selection(&mut w, hero, false);
         w.interface.quickbars.insert(hero, Quickbar::default());
         let module = w.module();
         let ops = vec![

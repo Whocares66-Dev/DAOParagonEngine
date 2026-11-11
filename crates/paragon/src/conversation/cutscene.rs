@@ -165,6 +165,7 @@ impl Plugin for CutscenePlugin {
                     drive_gore,
                     hold_replies,
                     show_subtitle,
+                    set_fog_override,
                 )
                     .chain()
                     .before(crate::conversation::dialogue::DialogueUpdate),
@@ -193,6 +194,30 @@ impl Plugin for CutscenePlugin {
                     drive_frame_effects,
                 ),
             );
+    }
+}
+
+/// The fog the cut has on the atmosphere (the latest SetFog's, none once it is gone), given to the renderer as the call it
+/// is in the exe: `ActionSetFog::Update` calls `Graphics::SetFogOverride` (0x005389B0) with its record and
+/// `Reset` with none. The cut keeps the latest as its own state, so the call is made where that changes.
+fn set_fog_override(
+    cutscenes: Res<Cutscenes>,
+    mut sent: Local<Option<crate::render::render_path::FogRecord>>,
+    mut out: MessageWriter<crate::render::render_path::SetFogOverride>,
+) {
+    let now = cutscenes
+        .playing
+        .as_ref()
+        .and_then(|p| p.fog)
+        .map(|f| crate::render::render_path::FogRecord {
+            colour: Vec3::from_array(f.color),
+            intensity: f.intensity,
+            cap: f.cap,
+            zenith: f.zenith,
+        });
+    if now != *sent {
+        *sent = now;
+        out.write(crate::render::render_path::SetFogOverride(now));
     }
 }
 
@@ -280,8 +305,7 @@ pub struct Playing {
     /// The actor the last MakeActiveCamera named (the player's +0x1D8).
     camera_id: Option<u32>,
     /// The fog the latest SetFog (46) put on the atmosphere's global override (0x005389B0), none where its flag is clear or
-    /// before one; gone with the cut (its Reset passes none, 0x007CD3F0). Nothing in the renderer takes it yet.
-    #[allow(dead_code)]
+    /// before one; gone with the cut (its Reset passes none, 0x007CD3F0). [`set_fog_override`] gives each change to the renderer.
     fog: Option<daolib_sys::CutFog>,
     /// The movies (APBM) and spoken lines (ASLN) started, by actor and action, and those started since the
     /// host took them: a movie's request, a line's voice bank and string reference.

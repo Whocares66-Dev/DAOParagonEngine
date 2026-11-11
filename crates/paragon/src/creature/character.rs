@@ -171,10 +171,36 @@ fn loud(error: &daolib_sys::Error, message: String) -> String {
 }
 
 /// The models a creature is drawn with from its template's fields as the scripts left them (the
-/// hero after character creation).
+/// hero after character creation). The appearance's slots are set from the worn items (`SetSlotFromItem`, as `OnItemEquipped`
+/// calls it, 0x006C1801) and cleared as an item leaves (`ClearInventorySlot`, as `ClearUnmaskedSlots` calls it, 0x007CD1D7).
 pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, String> {
+    let look = &set_slot_from_item(install, look);
     let resolved = Resolved::resolve_look(install, look).map_err(|e| loud(&e, format!("{look:?}: {e}")))?;
     Ok(parts_of(install, &resolved))
+}
+
+/// The look with its body tint as the worn items leave it: a worn item whose template has a `BodyTintMask` gives the creature its
+/// `BodyTint` and mask (`CAppearance::SetSlotFromItem` 0x00748DA0 at 0x00748E2C, fields +0x4B4 and +0x4B8 read from the item's
+/// GFF at 0x00B1BB00 and 0x00B1BAF4), and the creature's own return when it is taken off (`ClearInventorySlot` 0x007489C0 at
+/// 0x00748A1B): here the look's own are kept for it and the items' put over them (core's `body_tint_with_items`). An item
+/// that cannot be read has none.
+fn set_slot_from_item(install: &Index, look: &Look) -> Look {
+    let mut slots: Vec<&LookItem> = look.equipment.iter().collect();
+    slots.sort_by_key(|item| item.slot);
+    let tints = slots
+        .into_iter()
+        .filter(|item| !item.template.is_empty())
+        .filter_map(|item| {
+            let file = daolib_sys::Gff3::parse(&install.read(&format!("{}.uti", item.template)).ok()?).ok()?;
+            Some((file.int("BodyTint")? as i32, file.int("BodyTintMask")? as i32))
+        });
+    let (body_tint, body_tint_mask) =
+        paragon_core::animation::character::body_tint_with_items((look.body_tint, look.body_tint_mask), tints);
+    Look {
+        body_tint,
+        body_tint_mask,
+        ..look.clone()
+    }
 }
 
 /// The state of a creature a cut's actor has bound: that actor's CutsceneActorInventory (DAOLib dev/CUTSCENES.md, "The

@@ -222,7 +222,7 @@ impl Ambience {
     pub fn stop(&mut self, tag: &str) -> Vec<VoiceId> {
         let mut voices = Vec::new();
         self.each(tag, |s| {
-            s.stop_sound_object();
+            s.stop();
         });
         for o in self
             .objects
@@ -452,7 +452,7 @@ fn play_sounds(
                 cone_outside_volume: 1.0,
                 custom_rolloff: false,
             };
-            props.apply_object_fields_to_event(&fields(&o.sound), o.region.is_some());
+            props.apply_object(&fields(&o.sound), o.region.is_some());
             let gain = r.part.gain * props.volume;
             let pitch = props.pitch;
             let fade_in = props.fade_in_ms as f32 / 1000.0;
@@ -502,7 +502,7 @@ fn listener_reverb(
         state.area_preset = area.reverb_preset.clone();
         state.groups.set_reverb(&area.reverb_preset, 0.0);
     }
-    state.fading = state.groups.update_fade(time.delta_secs());
+    state.fading = state.groups.update(time.delta_secs());
     let (Some(area), Ok(p)) = (&shown.0, player.single()) else {
         return;
     };

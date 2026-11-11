@@ -652,7 +652,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        crate::party::set_selection(&mut world, hero);
+        crate::party::set_selection(&mut world, hero, false);
         world.interface.game_mode = crate::interface::GameMode::Loading;
         assert!(world.create_pool(area, "arl101cr_undead.utc", 4));
         for kind in [38, 39] {
@@ -683,7 +683,7 @@ mod tests {
         for o in [hero, follower] {
             world.get_mut(o).unwrap().area = area;
         }
-        crate::party::set_selection(&mut world, follower);
+        crate::party::set_selection(&mut world, follower, false);
         assert!(queue_controlled_exit(&mut world));
         let queued = world.next_due().expect("an EXIT");
         assert_eq!(

@@ -434,10 +434,10 @@ fn set_selection_0x006368f0_resets_the_catch_up_and_answers_for_a_found_creature
     let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
     let hero = w.hero();
     w.party_state.catch_up.insert(members[0], 1.0);
-    assert!(paragon_core::set_selection(&mut w, members[0]));
+    assert!(paragon_core::set_selection(&mut w, members[0], false));
     assert!(w.party_state.catch_up.is_empty());
     assert!(
-        !paragon_core::set_selection(&mut w, u32::MAX),
+        !paragon_core::set_selection(&mut w, u32::MAX, false),
         "not a creature: selection cleared, answer 0"
     );
     assert!(selection(&w).is_empty());
@@ -515,13 +515,13 @@ fn set_selection_0x006368f0_sends_the_training_mode_its_select_another_event() {
         event: None,
     });
     let hero = w.hero();
-    paragon_core::set_selection(&mut w, hero);
+    paragon_core::set_selection(&mut w, hero, false);
     assert_eq!(
         common::events(&mut w).iter().filter(|e| e.1 == 0x424).count(),
         0,
         "the leader is not another character"
     );
-    paragon_core::set_selection(&mut w, other);
+    paragon_core::set_selection(&mut w, other, false);
     let sent = common::events(&mut w);
     assert_eq!(
         sent.iter()
@@ -688,4 +688,31 @@ fn select_0x00639e50_runs_on_select_inside_the_call() {
     f.scripts = Some(&mut table);
     assert!(paragon_core::select(&mut f, member, false));
     assert_eq!(w.get(member).unwrap().locals.ints.get("picked").copied(), Some(1));
+}
+
+/// `CCParty::SetSelection` 0x006368F0: a click's select (`Select` 0x00639E50) and a cycle
+/// (`CycleSelection` 0x00636CD0) that take a creature play `PlayGUISound(0x2B, "Click")`; a selection that is already just
+/// that creature, and a Shift's append (`AppendToSelection`), play none.
+#[test]
+fn set_selection_0x006368f0_clicks_when_the_selection_took_a_creature() {
+    use paragon_core::{SELECTION_CLICK, SoundRequest};
+    let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+    let click = SoundRequest::Gui {
+        row: SELECTION_CLICK,
+        column: "Click",
+    };
+    assert_eq!(SELECTION_CLICK, 0x2B);
+    paragon_core::select(&mut w, members[0], false);
+    assert_eq!(w.interface.sounds, vec![click.clone()]);
+    // Already just it: no second click.
+    w.interface.sounds.clear();
+    paragon_core::select(&mut w, members[0], false);
+    assert!(w.interface.sounds.is_empty());
+    // The cycle takes the hero: a click.
+    paragon_core::select_next(&mut w, 1);
+    assert_eq!(w.interface.sounds, vec![click]);
+    // Shift appends, with no SetSelection.
+    w.interface.sounds.clear();
+    paragon_core::select(&mut w, members[0], true);
+    assert!(w.interface.sounds.is_empty());
 }

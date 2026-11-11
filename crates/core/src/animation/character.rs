@@ -21,6 +21,20 @@ pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
     inventory & bit != 0
 }
 
+/// An item's body tint over a creature's (`CAppearance::SetSlotFromItem` 0x00748DA0 at 0x00748E2C: the item's `BodyTintMask` field,
+/// +0x4B4, read at 0x00B1BB00, nonzero; then the appearance's BodyTint, +0x20, is the item's `BodyTint` (+0x4B8, through the appearance's BodyTint setter)
+/// and its mask, +0x10, the item's, through the mask's setter). The items are the worn ones in slot order, each of the appearance's slots
+/// set in turn, so the last with a mask wins. `ClearInventorySlot` (0x007489C0 at 0x00748A1B) gives both back from the saved
+/// originals (+0x24, +0x14) when the item taken off has the mask, which is the creature's own `own` here, as the appearance is
+/// drawn from what is worn and the creature's own values (the one painted item a creature wears, the mabari's war paint, `gen_im_spc_dog_pnt_p01`
+/// to `p12`; 13 of the 1275 readable item templates have a mask).
+/// `items` are each worn item's (BodyTint, BodyTintMask); the answer is the (tint, mask) to draw.
+pub fn body_tint_with_items(own: (i32, i32), items: impl IntoIterator<Item = (i32, i32)>) -> (i32, i32) {
+    items
+        .into_iter()
+        .fold(own, |drawn, item| if item.1 != 0 { item } else { drawn })
+}
+
 /// The mesh nodes a model's chest slot is drawn by, in the order the exe tries them: `<chest>` is the first of these the model has
 /// (`s_chestNodeNames`, three 28-byte names; ApplyMaterialOverrides 0x00A5DEC0, RemoveEquipmentPart, MML 0x006B7400).
 pub const CHEST_NODES: [&str; 3] = ["ArmorM1", "RobeM1", "ClothesM1"];

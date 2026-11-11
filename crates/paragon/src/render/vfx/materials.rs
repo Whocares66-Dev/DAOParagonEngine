@@ -481,12 +481,18 @@ pub(crate) struct VfxAssets<'w> {
 /// A new area's fog in every VFX material read.
 pub(crate) fn fog_to_materials(
     look: Res<AreaLook>,
+    over: Res<crate::render::render_path::FogOverride>,
     library: Res<EffectLibrary>,
     mut materials: ResMut<Assets<DaoVfx>>,
 ) {
-    if !look.is_changed() {
+    if !look.is_changed() && !over.is_changed() {
         return;
     }
+    // The fog in force: a cutscene's override over the area's (render_path.rs).
+    let look = AreaLook {
+        fog: look.fog_now(&over),
+        ..*look
+    };
     for material in library.materials.values().flatten() {
         let VfxMaterial::Sprite(handle) = material else {
             continue;

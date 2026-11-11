@@ -142,7 +142,7 @@ pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
     crate::creature_update::statue_party_byte(f.world, id);
     crate::combat::threat::threat_update(f, id, ms);
-    crate::creature_update::check_roam_distance(f.world, id, ms);
+    crate::creature_update::roam_check(f.world, id, ms);
     f.world.clear_target_if_gone(id);
     crate::world::properties::regenerate_one(f, id, crate::ai_slice::secs_of_ms(ms));
     let ring_clear = |c: [f32; 2], r: f32| host.ring_clear(c, r);

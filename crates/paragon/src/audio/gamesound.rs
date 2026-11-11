@@ -170,6 +170,7 @@ fn stop_started(mixer: &mut Mixer, started: &Started, event: &str) {
 /// string of line i; the voice is `<set>/VO/<strref>_m`. Answers the set and the line's string reference.
 fn sound_set_line(
     install: &daolib_sys::Index,
+    bank: &crate::audio::soundbank::SoundBank,
     world: &mut paragon_core::World,
     bags: &mut paragon_core::sound_set::SoundSetBags,
     creature: u32,
@@ -180,6 +181,11 @@ fn sound_set_line(
     let set = paragon_core::sound_set(world, creature).trim().to_ascii_lowercase();
     if set.is_empty() {
         return None;
+    }
+    // SetSoundSet (0x006BD0E0) raises the creature's flag (+0x969) when the set's project says so, at the load
+    // (0x006BD1EB), and never lowers it: raised here at the creature's first bark from a project that does.
+    if load_sound_set(bank, &set) {
+        paragon_core::set_ignores_2da_probabilities(world, creature);
     }
     let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
     let strid = |row: i32| {
@@ -192,8 +198,7 @@ fn sound_set_line(
         count,
         lines: (0..count.max(0)).map(|i| strid(entry * 100 + i)).collect(),
         override_probability: probability,
-        // INFERRED: the set's project property `Disable2DAProbabilities` (creature +0x969) is not read.
-        ignores_probabilities: false,
+        ignores_probabilities: paragon_core::ignores_2da_probabilities(world, creature),
         type_probability: install
             .table_number("ss_types.gda", entry, "Probability")
             .ok()
@@ -208,6 +213,21 @@ fn sound_set_line(
     };
     let strref = paragon_core::sound_set::choose_line(bags, &mut world.random, &set, entry, &tables)?;
     Some((set, strref as u32))
+}
+
+/// The group of a sound set's project whose properties `SetSoundSet` reads, and the property (0x00B10670 is the name's
+/// string; DAOLib dev/AUDIO.md, "0x006BD0E0 in full").
+const VOICE_GROUP: &str = "VO";
+const DISABLE_2DA_PROBABILITIES: &str = "Disable2DAProbabilities";
+
+/// Whether a sound set's project has its `VO` group's `Disable2DAProbabilities` at 1, as `SoundManager::LoadSoundSet`
+/// (0x005B80B0, the project found by name) gives it through `CContentBank_FMOD::GetGroupProperty` and
+/// `SetSoundSet` tests it (0x006BD1EB: not 1, skip). A project that is not loaded or has no such property answers
+/// false, as LoadSoundSet does (it returns before writing the value).
+fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool {
+    bank.project(set)
+        .and_then(|fev| fev.get_group_property(VOICE_GROUP, DISABLE_2DA_PROBABILITIES))
+        == Some(1)
 }
 
 /// The events a script started, by their paths, for StopSound.
@@ -327,7 +347,8 @@ fn cutscene_sounds(
     }
 }
 
-/// What the scripts asked of the sound since the last frame.
+/// What the scripts asked of the sound since the last frame. A sound set's line is `ForScript_PlaySoundSet`'s (0x006B5740), as
+/// `ScriptCommand::PLAYSOUNDSET` calls it (0x006625D3) and the party picker's select does (0x007660F2).
 #[allow(clippy::too_many_arguments)]
 fn script_requests(
     mut world: ResMut<ScriptWorld>,
@@ -344,6 +365,7 @@ fn script_requests(
     mut ambience: ResMut<crate::audio::ambience::Ambience>,
     mut ducking: ResMut<crate::audio::ducking::DuckingVoices>,
     mut bags: Local<paragon_core::sound_set::SoundSetBags>,
+    interface: Res<InterfaceSounds>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
     started.0.retain(|(_, v)| mixer.alive(*v));
@@ -352,6 +374,8 @@ fn script_requests(
     }
     for request in std::mem::take(&mut world.0.interface.sounds) {
         match request {
+            // `PlayGUISound` (the party's selection's Click, 0x006368F0): the interface sounds play it (`interface_sounds`).
+            SoundRequest::Gui { row, column } => interface.push(row, column),
             SoundRequest::Play { event, position, .. } => {
                 let Some(e) = mixer.bank.event(&event) else {
                     debug!("PlaySound: no event {event}");
@@ -430,9 +454,15 @@ fn script_requests(
                     continue;
                 }
                 let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
-                let Some((set, strref)) =
-                    sound_set_line(&install.0, &mut world.0, &mut bags, creature, entry, probability)
-                else {
+                let Some((set, strref)) = sound_set_line(
+                    &install.0,
+                    &mixer.bank,
+                    &mut world.0,
+                    &mut bags,
+                    creature,
+                    entry,
+                    probability,
+                ) else {
                     debug!("sound set: object {creature} entry {entry}: no line");
                     continue;
                 };

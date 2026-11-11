@@ -374,6 +374,26 @@ pub fn sound_set(world: &crate::world::World, creature: u32) -> &str {
         .map_or("", String::as_str)
 }
 
+/// A creature's Disable2DAProbabilities flag (+0x969, a byte): the set's project says so (its group `VO`'s property of that
+/// name is 1) when `SetSoundSet` 0x006BD0E0 loads it (0x006BD1EB: `mov [esi+0x969], 1`), and nothing clears it, not even a
+/// set that is changed. While it stands, every bark of the creature plays (`EntryTables::ignores_probabilities`). It is
+/// kept in the creature's `state`, set by the host's audio, which is the one that reads the project.
+pub const IGNORES_2DA_PROBABILITIES: &str = "ignores_2da_probabilities";
+
+/// The creature's flag is raised (0x006BD1EB); nothing for a thing that is not a creature.
+pub fn set_ignores_2da_probabilities(world: &mut crate::world::World, creature: u32) {
+    if let Some(x) = world.object_mut(creature).filter(|x| x.kind == ObjectType::Creature) {
+        x.state.insert(IGNORES_2DA_PROBABILITIES, 1);
+    }
+}
+
+/// Whether the creature's Disable2DAProbabilities flag (+0x969) is raised.
+pub fn ignores_2da_probabilities(world: &crate::world::World, creature: u32) -> bool {
+    world
+        .get(creature)
+        .is_some_and(|x| x.state.get(IGNORES_2DA_PROBABILITIES).copied().unwrap_or(0) != 0)
+}
+
 /// What a GetNearestObject* asks for (the shared handler ScriptCommand::GetNearestObjects 0x00671510 serves 127 and 433
 /// to 436) besides the type and the flags: a tag (435; empty for the
 /// rest), a group (436; -1, any, for the rest) and whether only hostile objects count (127, an

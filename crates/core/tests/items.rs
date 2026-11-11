@@ -250,7 +250,7 @@ impl Rig {
     /// The hero, the controlled creature, in a training mode whose step waits for `kind` (and the one event `event`).
     fn training(&mut self, kind: i32, event: Option<u64>) -> u32 {
         let hero = self.w.hero();
-        paragon_core::set_selection(&mut self.w, hero);
+        paragon_core::set_selection(&mut self.w, hero, false);
         self.w.interface.training_mode = 2;
         self.w.interface.tutorials.waiting = Some(paragon_core::tutorials::Waiting { step: 1, kind, event });
         hero
@@ -678,7 +678,7 @@ fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
 fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
     let mut r = Rig::new();
     let hero = r.w.hero();
-    paragon_core::set_selection(&mut r.w, hero);
+    paragon_core::set_selection(&mut r.w, hero, false);
     let mut bar = paragon_core::Quickbar::default();
     for n in 0..3 {
         let mut slot = QuickSlot::ability(POTION_ABILITY);
@@ -741,7 +741,7 @@ fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
 fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_with_a_resref_while_dirty() {
     let mut r = Rig::new();
     let hero = r.w.hero();
-    paragon_core::set_selection(&mut r.w, hero);
+    paragon_core::set_selection(&mut r.w, hero, false);
     let mut bar = paragon_core::Quickbar::default();
     for n in 0..2 {
         let mut slot = QuickSlot::ability(POTION_ABILITY);

@@ -120,3 +120,19 @@ fn event_category_set_paused_reaches_the_children() {
     assert_eq!(parent_category("ambient"), None);
     assert!(!category_is_paused("ambient", |c| c == "vfxambient"));
 }
+
+/// SetSoundSet 0x006BD0E0 at 0x006BD1EB: a project with `Disable2DAProbabilities` at 1 raises the creature's flag (+0x969),
+/// and nothing lowers it, though its set is changed; a thing that is not a creature has none.
+#[test]
+fn set_sound_set_disable_2da_probabilities_flag_is_raised_and_stays() {
+    use paragon_core::{World, ignores_2da_probabilities, set_ignores_2da_probabilities, set_sound_set};
+    let mut world = World::default();
+    let hero = world.hero();
+    assert!(!ignores_2da_probabilities(&world, hero));
+    set_sound_set(&mut world, hero, "ss_pc_mhuman_wise", false);
+    set_ignores_2da_probabilities(&mut world, hero);
+    assert!(ignores_2da_probabilities(&world, hero));
+    set_sound_set(&mut world, hero, "ss_pc_default", false);
+    assert!(ignores_2da_probabilities(&world, hero));
+    assert!(!ignores_2da_probabilities(&world, 999_999));
+}

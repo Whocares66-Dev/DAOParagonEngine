@@ -8,6 +8,10 @@ use crate::world::ObjectType;
 /// queued in `Interface::sounds` in the order made; the host takes them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SoundRequest {
+    /// `PlayGUISound(row, column)` (`GUI::GUIManager::PlayGUISound`, called with the row and "Click" by `CCParty::SetSelection`
+    /// 0x006368F0, row 0x2B (the push at 0x006368F0's click branch), when its selection took a creature and its click argument is 1): a row of
+    /// `sound_gui` and a column, which the host's interface sounds play as a movie's `PlayGUISound` is.
+    Gui { row: i32, column: &'static str },
     /// PlaySound (0x0065CEB0): an FMOD event path started once at the position its object had at
     /// the call (it does not follow the object); an unknown event fails silently.
     Play {

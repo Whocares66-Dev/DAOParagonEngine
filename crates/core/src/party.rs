@@ -376,7 +376,7 @@ pub fn in_camp(world: &World) -> bool {
 pub fn join_new_game(world: &mut World) {
     let hero = world.hero();
     world.party_state.leader = hero;
-    set_selection(world, hero);
+    set_selection(world, hero, false);
 }
 
 /// A load's restore of the selected character (0x00638560, from 0x006C8276 after the party is
@@ -389,7 +389,7 @@ pub fn restore_selected(world: &mut World, saved: u32, leader: u32) {
     // SetPartyLeader (0x00637EDD), which orders the active list by it.
     set_leader(world, leader);
     if saved != OBJECT_INVALID {
-        set_selection(world, saved);
+        set_selection(world, saved, false);
     }
 }
 
@@ -964,9 +964,12 @@ pub fn away(world: &World, o: u32) -> f64 {
     world.get(o).map_or(0.0, |c| c.scene.away())
 }
 
-/// The selection made one creature (CCParty::SetSelection 0x006368F0): false where it already is
-/// just that. Control passes to it, each AI level given; no command is cleared, no event raised.
-pub fn set_selection(world: &mut World, o: u32) -> bool {
+/// The selection made one creature (`CCParty::SetSelection` 0x006368F0): false where it already is just that. Control passes
+/// to it, each AI level given; no command is cleared, no event raised. With `click` (the callers `CycleSelection` 0x00636CD0, its
+/// call at 0x00636DFB, and `Select` 0x00639E50, its call at 0x00639F02, pass 1) and the id's creature found, the Click is played
+/// (`PlayGUISound(`[`SELECTION_CLICK`]`, "Click")`, 0x00636B9D: the found byte is 1 and the click argument is 1; a selection
+/// that was already just that creature returns before it, 0x00636A41), asked of the host as the scripts' sounds are.
+pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     if world.party_state.selection == [o] {
         return false;
     }
@@ -987,8 +990,18 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
     // The follow's catch-up is reset (`PartyFollow::ResetCatchUp`, at 0x00636B91), whatever the id.
     world.party_state.catch_up.clear();
     // 1 only where the id's creature was found (0x00636A9F): -1 or a non-creature clears the selection and answers 0.
-    is_creature(world, o)
+    let found = is_creature(world, o);
+    if found && click {
+        world.interface.sounds.push(crate::interface::sound::SoundRequest::Gui {
+            row: SELECTION_CLICK,
+            column: "Click",
+        });
+    }
+    found
 }
+
+/// The interface sound row `SetSelection` (0x006368F0) plays: `PlayGUISound(0x2B, "Click")`.
+pub const SELECTION_CLICK: i32 = 0x2B;
 
 /// `EVENT_TYPE_TRAINING_SELECT_CHARACTER`'s number (1060): what a selection other than the leader's sends the training mode.
 const SELECTED_ANOTHER: i32 = 0x424;
@@ -1027,7 +1040,7 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
     world.interface.level_up_notices.push((o, false));
     if was_controlled {
         let first = members_in_order(world).first().copied().unwrap_or(OBJECT_INVALID);
-        set_selection(world, first);
+        set_selection(world, first, false);
     } else {
         world.party_state.selection.retain(|&p| p != o);
         world.party_state.selection_changed = true;
@@ -1056,7 +1069,7 @@ pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) ->
         world.party_state.selection_changed = true;
         return true;
     }
-    if set_selection(world, o) {
+    if set_selection(world, o, true) {
         let mut event = crate::vm::events::EventData::new(ON_SELECT);
         event.creator = o;
         event.target = o;
@@ -1140,7 +1153,7 @@ pub fn select_next(world: &mut World, step: i32) {
         .map(|i| party[(at + step * i).rem_euclid(n) as usize])
         .find(|&o| o == controlled || selectable(world, o))
     {
-        set_selection(world, next);
+        set_selection(world, next, true);
     }
 }
 
@@ -1154,7 +1167,7 @@ pub fn select_all(world: &mut World) {
     let mut s = selection(world);
     if living.iter().all(|o| s.contains(o)) {
         if let Some(&first) = s.first() {
-            set_selection(world, first);
+            set_selection(world, first, false); // ToggleFullPartySelect's call, 0x00636F0D
         }
         return;
     }
@@ -1540,7 +1553,7 @@ impl Functions<'_> {
                 // 0x006376c0 / ... / CALL 0x006368f0`, the list's count 1 after the add).
                 if members(self.world) == [o] {
                     self.world.party_state.leader = o;
-                    set_selection(self.world, o);
+                    set_selection(self.world, o, false);
                 }
             }
         }
@@ -1669,7 +1682,7 @@ impl Functions<'_> {
                 if is_creature(self.world, o) {
                     self.set_state(o, "controllable", 1);
                     if !self.world.creature_dead(o) {
-                        set_selection(self.world, o);
+                        set_selection(self.world, o, false); // SetPrimaryControlled's call, 0x006610C2
                     }
                 }
             }
@@ -1711,7 +1724,7 @@ impl Functions<'_> {
                             .into_iter()
                             .find(|&p| selectable(self.world, p))
                         {
-                            set_selection(self.world, first); // 0x00636CA6
+                            set_selection(self.world, first, true); // 0x00636CA6, SelectFirstControllable's SetSelection(id, 1, 1)
                         }
                     }
                 }

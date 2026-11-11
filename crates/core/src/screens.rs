@@ -656,7 +656,7 @@ mod tests {
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let a = w.add(crate::world::ObjectType::Creature, "a", "", here, [0.0; 3]);
-        assert!(crate::party::set_selection(&mut w, a));
+        assert!(crate::party::set_selection(&mut w, a, false));
         let e = module_presave_event(&w).expect("a controlled creature");
         assert_eq!((e.kind, e.creator, e.target), (MODULE_PRESAVE, a, w.module()));
     }

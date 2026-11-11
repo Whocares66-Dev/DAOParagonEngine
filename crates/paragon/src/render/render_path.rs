@@ -16,6 +16,8 @@ impl Plugin for RenderPathPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AreaLight>()
             .init_resource::<AreaLook>()
+            .init_resource::<FogOverride>()
+            .add_message::<SetFogOverride>()
             // The area's ambient light is given by the vanilla shader itself, so Bevy's own is only for the stand-in
             // materials.
             .insert_resource(GlobalAmbientLight {
@@ -23,7 +25,7 @@ impl Plugin for RenderPathPlugin {
                 brightness: 0.3,
                 affects_lightmapped_meshes: false,
             })
-            .add_systems(Update, (apply_materials, set_up_cameras));
+            .add_systems(Update, (apply_materials, set_up_cameras, update_sky));
     }
 }
 
@@ -54,6 +56,101 @@ pub struct AreaLook {
     pub water_sky: crate::render::material::DaoSkyParams,
     /// mml_vWaterFogParams: x the density, y the least kept.
     pub water_fog: Vec4,
+}
+
+/// A fog the atmosphere is given over the area's own: the record `Graphics::SetFogOverride` (0x005389B0) copies into its
+/// globals (colour at 0x00C318B0, intensity 0x00C318C0, cap 0x00C318C4, zenith 0x00C318C8), a cutscene's SetFog action's
+/// (`ActionSetFog::Update` passes it, `Reset` passes none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FogRecord {
+    pub colour: Vec3,
+    pub intensity: f32,
+    pub cap: f32,
+    /// In degrees, as the area's AtmoFogZenith is (`AtmosphereSky::Recompute` turns it to radians, x 0.01745328).
+    pub zenith: f32,
+}
+
+/// The fog override asked for, or none (`SetFogOverride`'s null): what a cutscene gives (conversation/cutscene.rs).
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct SetFogOverride(pub Option<FogRecord>);
+
+/// The atmosphere's fog override (flag 0x00C31882 and the record): while one stands, `UpdateSky` (0x00538FA0 at 0x00538FFC)
+/// puts it over the area's atmosphere each frame and recomputes, so the area's own fog does not show.
+#[derive(Resource, Default, Debug)]
+pub struct FogOverride(pub Option<FogRecord>);
+
+impl AreaLook {
+    /// The fog in force: the override's where one stands, else the area's own (colour, intensity, cap).
+    pub fn fog_now(&self, over: &FogOverride) -> Option<(Vec3, f32, f32)> {
+        over.0.map(|f| (f.colour, f.intensity, f.cap)).or(self.fog)
+    }
+}
+
+/// Takes the fog in force to the materials that were made with the area's (`UpdateSky` applies it to the atmosphere every
+/// frame; the materials here carry it as their constants, set as they are made, so a change is written to them): when a
+/// cutscene gives or ends an override, or a new area's look comes. The static, terrain, vista and tree materials take it whole
+/// (mml_vFogParams: colour and the intensity squared, one less the cap, the flag), the sky dome's its colour, cap and
+/// zenith, a character's only where it was made fogged (a portrait's scene has none: portrait.rs), the VFX materials' as
+/// `fog_to_materials` has them. Materials made while an override stands have the area's own until the next change.
+#[allow(clippy::too_many_arguments)]
+fn update_sky(
+    mut asked: MessageReader<SetFogOverride>,
+    mut over: ResMut<FogOverride>,
+    look: Res<AreaLook>,
+    mut statics: ResMut<Assets<DaoStatic>>,
+    mut terrains: ResMut<Assets<crate::render::material::DaoTerrain>>,
+    mut vistas: ResMut<Assets<crate::render::material::DaoVista>>,
+    mut trees: ResMut<Assets<crate::render::material::DaoTree>>,
+    mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    mut skies: ResMut<Assets<crate::render::material::DaoSky>>,
+) {
+    // A new area's look matters only while an override stands (the materials are made with the area's own otherwise).
+    let mut changed = look.is_changed() && over.0.is_some();
+    for SetFogOverride(record) in asked.read() {
+        if over.0 != *record {
+            over.0 = *record;
+            changed = true;
+        }
+    }
+    if !changed {
+        return;
+    }
+    let fog = look.fog_now(&over);
+    // The constants the level's shaders take (the spawn's own: level.rs, `self.look.fog`): the colour and the intensity
+    // squared, one less the cap, the flag; none: the made-without default.
+    let (colour, cap_less, flag) = match fog {
+        Some((colour, intensity, cap)) => (colour.extend(intensity * intensity), 1.0 - cap, 1.0),
+        None => (Vec4::ZERO, 0.0, 0.0),
+    };
+    macro_rules! level_fog {
+        ($assets:expr, $only_fogged:expr) => {
+            for (_, m) in $assets.iter_mut() {
+                if !$only_fogged || m.params.fog.y > 0.0 {
+                    m.params.fog_colour = colour;
+                    m.params.fog.x = cap_less;
+                    m.params.fog.y = flag;
+                }
+            }
+        };
+    }
+    level_fog!(statics, false);
+    level_fog!(terrains, false);
+    level_fog!(vistas, false);
+    level_fog!(trees, false);
+    // A character's only where it was made fogged: a portrait's scene has none (portrait.rs), and a material made in a level
+    // without fog is not told from it.
+    level_fog!(characters, true);
+    // The sky dome: its colour (alpha 1), one less the cap and the zenith in radians (`sky_params`).
+    if let Some((colour, _, cap)) = fog {
+        let zenith = over
+            .0
+            .map_or_else(|| look.sky.map_or(0.0, |s| s.fog.z), |f| f.zenith.to_radians());
+        for (_, m) in skies.iter_mut() {
+            m.params.fog_colour = colour.extend(1.0);
+            m.params.fog.x = 1.0 - cap;
+            m.params.fog.z = zenith;
+        }
+    }
 }
 
 /// A mesh's vanilla material: the game's shader where its family is ported, a stand-in otherwise.

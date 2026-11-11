@@ -329,3 +329,20 @@ fn on_anim_event_deathblow_damage_0x006a62f0_paints_the_blood_effect() {
     let rows: Vec<_> = w.instant_visuals.iter().map(|(o, e)| (*o, e.ints[0])).collect();
     assert_eq!(rows, [(c, 0x3F7), (c, 12)]);
 }
+
+/// CAppearance::SetSlotFromItem 0x00748DA0 (0x00748E2C) and ClearInventorySlot 0x007489C0 (0x00748A1B): an item with a body tint
+/// mask gives the appearance its tint and mask, the last such item worn winning; with it taken off the creature's own come back.
+#[test]
+fn clear_inventory_slot_body_tint_restore() {
+    use paragon_core::animation::character::body_tint_with_items;
+    let own = (3, 2);
+    // No item, or items without a mask (an armour): the creature's own.
+    assert_eq!(body_tint_with_items(own, []), own);
+    assert_eq!(body_tint_with_items(own, [(9, 0), (8, 0)]), own);
+    // War paint (gen_im_spc_dog_pnt_p01: BodyTint 52, BodyTintMask 7) over it, whatever else is worn.
+    assert_eq!(body_tint_with_items(own, [(0, 0), (52, 7)]), (52, 7));
+    // Two with masks: the later slot's.
+    assert_eq!(body_tint_with_items(own, [(52, 7), (55, 11)]), (55, 11));
+    // Taken off: the items worn are none of them painted, so the own tint again.
+    assert_eq!(body_tint_with_items(own, [(0, 0)]), own);
+}

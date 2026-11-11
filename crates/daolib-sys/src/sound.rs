@@ -112,6 +112,16 @@ mod ffi {
     }
 
     #[repr(C)]
+    pub struct dl_fev_group_property_info {
+        pub group: *const c_char,
+        pub name: *const c_char,
+        pub kind: u32,
+        pub integer: i32,
+        pub real: f32,
+        pub text: *const c_char,
+    }
+
+    #[repr(C)]
     #[derive(Default)]
     pub struct dl_fev_entry_info {
         pub kind: u32,
@@ -205,6 +215,8 @@ mod ffi {
         pub fn dl_fev_definition_count(fev: *const Fev) -> u32;
         pub fn dl_fev_definition(fev: *const Fev, at: u32, out: *mut dl_fev_definition_info) -> i32;
         pub fn dl_fev_definition_name(fev: *const Fev, at: u32) -> *const c_char;
+        pub fn dl_fev_group_property_count(fev: *const Fev) -> u32;
+        pub fn dl_fev_group_property(fev: *const Fev, at: u32, out: *mut dl_fev_group_property_info) -> i32;
         pub fn dl_fev_entry(fev: *const Fev, definition: u32, entry: u32, out: *mut dl_fev_entry_info) -> i32;
         pub fn dl_fev_entry_bank(fev: *const Fev, definition: u32, entry: u32) -> *const c_char;
         pub fn dl_fev_entry_file(fev: *const Fev, definition: u32, entry: u32) -> *const c_char;
@@ -480,6 +492,24 @@ pub struct Fev {
     pub definitions: Vec<FevDefinition>,
     /// The reverb presets (`master_reverb.fev` alone has any).
     pub reverbs: Vec<FevReverb>,
+    /// The user properties of the project's top-level groups, in file order (core's `fev::Group::properties`).
+    pub group_properties: Vec<FevGroupProperty>,
+}
+
+/// A user property of a project's top-level event group: the group's name, the property's, and its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FevGroupProperty {
+    pub group: String,
+    pub name: String,
+    pub value: FevPropertyValue,
+}
+
+/// A user property's value, of the three types core's `fev::Property` has.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FevPropertyValue {
+    Integer(i32),
+    Float(f32),
+    Text(String),
 }
 
 /// A reverb preset of `master_reverb.fev`, as the file has it: levels in millibels, times in seconds, diffusion and
@@ -659,15 +689,52 @@ impl Fev {
                 })
             })
             .collect();
+        let group_properties = (0..unsafe { ffi::dl_fev_group_property_count(raw) })
+            .filter_map(|i| {
+                let mut p = ffi::dl_fev_group_property_info {
+                    group: std::ptr::null(),
+                    name: std::ptr::null(),
+                    kind: 0,
+                    integer: 0,
+                    real: 0.0,
+                    text: std::ptr::null(),
+                };
+                (unsafe { ffi::dl_fev_group_property(raw, i, &mut p) } != 0).then(|| FevGroupProperty {
+                    group: text(p.group),
+                    name: text(p.name),
+                    value: match p.kind {
+                        0 => FevPropertyValue::Integer(p.integer),
+                        1 => FevPropertyValue::Float(p.real),
+                        _ => FevPropertyValue::Text(text(p.text)),
+                    },
+                })
+            })
+            .collect();
         let fev = Self {
             name: text(unsafe { ffi::dl_fev_name(raw) }),
             banks,
             events,
             definitions,
             reverbs,
+            group_properties,
         };
         unsafe { ffi::dl_fev_free(raw) };
         Ok(fev)
+    }
+
+    /// A top-level group's integer property (`CContentBank_FMOD::GetGroupProperty`: `getGroup` by name, then
+    /// the property's value as a 32-bit word, which a float property gives as its bits); None if the group or the
+    /// property is not there, or the property is a string.
+    pub fn get_group_property(&self, group: &str, name: &str) -> Option<i32> {
+        let p = self
+            .group_properties
+            .iter()
+            .find(|p| p.group == group && p.name == name)?;
+        match p.value {
+            FevPropertyValue::Integer(v) => Some(v),
+            FevPropertyValue::Float(v) => Some(v.to_bits() as i32),
+            FevPropertyValue::Text(_) => None,
+        }
     }
 
     /// The event at a path (the project's name, groups, the event's), in any case.

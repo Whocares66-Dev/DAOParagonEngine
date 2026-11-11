@@ -845,7 +845,7 @@ mod tests {
         assert_eq!(slot_of(&w, f[2], hero), Some(2));
         assert_eq!(slot_of(&w, mouse, hero), Some(3));
         // Another in control: the hero at the head takes its place.
-        set_selection(&mut w, f[1]);
+        set_selection(&mut w, f[1], false);
         assert_eq!(slot_of(&w, hero, f[1]), Some(1));
         assert_eq!(slot_of(&w, f[0], f[1]), Some(0));
         assert_eq!(slot_of(&w, f[2], f[1]), Some(2));
@@ -1009,7 +1009,7 @@ mod tests {
             );
         }
         w.start_next(hero);
-        set_selection(&mut w, hero);
+        set_selection(&mut w, hero, false);
         group_move(&mut commands(&mut w), [0.0, 30.0, 0.0], true, None);
         let o = w.get(hero).unwrap();
         assert!(o.current.is_none());
