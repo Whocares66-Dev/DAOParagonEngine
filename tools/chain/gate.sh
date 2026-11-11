@@ -51,6 +51,9 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     python "$CHAIN/check_receivers.py" . "$base" "$(git write-tree)" --list "$log/receivers.txt" > "$log/receivers.log" 2>&1
     rc=$?; say "receivers ($(head -1 "$log/receivers.log"))" $rc
     [ $rc = 0 ] || sed -n 2,15p "$log/receivers.log"
+    python "$CHAIN/check_test_files.py" . "$base" "$(git write-tree)" --list "$log/test-files.txt" > "$log/test-files.log" 2>&1
+    rc=$?; say "test files ($(head -1 "$log/test-files.log"))" $rc
+    [ $rc = 0 ] || sed -n 2,15p "$log/test-files.log"
     fi
     # The checks above take seconds; a failure there never costs the build below.
     if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
