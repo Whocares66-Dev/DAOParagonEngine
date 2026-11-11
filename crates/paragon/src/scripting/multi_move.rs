@@ -175,7 +175,11 @@ impl Host<'_, '_> {
                     if self.body.walker.motion != crate::movement::transition::Motion::Moving {
                         let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
                         let flag = command.is_some_and(run_flag);
-                        self.body.walker.running = runs(flag, fighting(&self.world.0, self.object), &points);
+                        // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
+                        // 0x0073EA80), the goal the search's.
+                        let (start, goal) = (points[0].to_array(), goal.to_array());
+                        self.body.walker.running =
+                            runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
                         self.body
                             .performer
                             .begin_move(self.body.walker, self.body.player, self.body.transitions);

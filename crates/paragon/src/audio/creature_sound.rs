@@ -703,7 +703,7 @@ fn clip_sounds(
             14 => {
                 // `BuildFootDownSoundKey` (0x006AAAA0) builds no key for the controlled creature of appearance 12 while its
                 // gait is up (0x006AAB15); the sound is not played.
-                if paragon_core::foot_down_sound_refused(
+                if !paragon_core::build_foot_down_sound_key(
                     controlled,
                     w.get(so.0).map_or(0, |o| o.appearance),
                     state.gait,

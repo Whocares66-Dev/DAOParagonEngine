@@ -276,7 +276,10 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                     approach.growing = true;
                 }
                 if walked {
-                    cx.walker.running = runs(flag, fighting(cx.world, cx.object), &path);
+                    // The walk's own start and requested goal, `IsLongPath`'s first test (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in
+                    // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
+                    let (start, goal) = (path[0].to_array(), goal.extend(0.0).to_array());
+                    cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
                 }
                 started = Some(Started {
                     first: approach.goal.is_none(),

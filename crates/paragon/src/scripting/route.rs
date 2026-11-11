@@ -302,7 +302,9 @@ pub(super) fn step_search(
                 } else {
                     // #277: run or walk decided again on the new path (INFERRED: the flag-3 stop 0x006A9430 leaves the
                     // controller not moving, so the move update's SetMoving runs again, 0x007A9370).
-                    walker.running = runs(flag, fighting, &points);
+                    // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
+                    // 0x0073EA80): the search's goal, not the path's last waypoint.
+                    walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
                     walker.path = points;
                     walker.next = 1;
                     // A new path starts the standing count again (0x007A9130).
@@ -315,7 +317,7 @@ pub(super) fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
-            walker.running = runs(flag, fighting, &points);
+            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
@@ -334,7 +336,7 @@ pub(super) fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
-            walker.running = runs(flag, fighting, &points);
+            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
@@ -346,7 +348,7 @@ pub(super) fn step_search(
         Then::Talk { target, file } => {
             // #277: decided on the path to the goal; the band, not a cut path, stops the walk (the engine's goal,
             // MovementPath +0x30, is the chooser's).
-            walker.running = runs(flag, fighting, &points);
+            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
             if points.len() < 2 {
                 begin_talk(&mut world.0, performer, target, object, file);
                 return;
@@ -360,7 +362,7 @@ pub(super) fn step_search(
         }
         Then::Object { deadline } => {
             // #277: decided on the path to the goal; the band stops the walk.
-            walker.running = runs(flag, fighting, &points);
+            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
             if points.len() < 2 {
                 world.0.complete(object, SUCCESSFUL);
                 return;
@@ -374,7 +376,7 @@ pub(super) fn step_search(
             performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Interact => {
-            walker.running = runs(flag, fighting, &points);
+            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
             // Debug: the path's end against the spot (#376, the 0.25 m question).
             debug!(
                 "interaction path: object {object} from {:?}, goal {:?}, path end {:?}, {} points",
@@ -400,7 +402,7 @@ pub(super) fn step_search(
                 walker.path.clear();
                 walker.next = 0;
             } else {
-                walker.running = runs(flag, fighting, &points);
+                walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
                 walker.path = points;
                 walker.next = 1;
                 performer.stall.restart();
@@ -414,7 +416,7 @@ pub(super) fn step_search(
                 return;
             }
             // #277: a search afresh (state 2's forced flag 3) decides again, as a retarget does (INFERRED, as there).
-            walker.running = runs(flag, fighting, &points);
+            walker.running = runs(flag, fighting, points[0].to_array(), search.goal.to_array(), &points);
             walker.path = points;
             walker.next = 1;
             performer.begin_move(walker, body.player, body.transitions);

@@ -1703,7 +1703,10 @@ pub(crate) fn carry_out(
             });
             match path {
                 Some(path) if path.len() >= 2 => {
-                    walker.running = runs(run_flag(&command), fighting(&world.0, object.0), &path);
+                    // The path is the whole walk here, its start the creature's place and its goal the away goal (`SetStart` 0x00A62990,
+                    // `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80).
+                    let (start, goal) = (path[0].to_array(), path[path.len() - 1].to_array());
+                    walker.running = runs(run_flag(&command), fighting(&world.0, object.0), start, goal, &path);
                     // Away from the target: the away goal is vector 1, float 2 = float 0 - float 1 (0x007A99E5's twin, 0x007AA2B5).
                     performer.band = path
                         .last()
