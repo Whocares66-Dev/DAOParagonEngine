@@ -1328,10 +1328,12 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     }
     renew_follower_entry(world, o);
     note_pooled(world, o);
-    // A pool member a save puts back has the party data it was saved with (its quick bars, read by `LoadQuickbars`
-    // 0x0062C554), the saved bars replacing these where the host has them; made as `EnsurePartyData` (0x0071CCD0) makes it.
-    crate::interface::quickbar::ensure_party_data(world, o); // CALL 0x0071CCD0 at 0x0063A11C, the join's
-    // In the order the save lists its pool (inferred: the saved order of the list at +0x244 is taken for the joins').
+    // A pool member's load puts its follower state back through `ScriptBackend::SetFollowerState` (0x0063B9A0: CALL at 0x006BEAA1 in
+    // `CCCreature::LoadFromStruct`, and at 0x006A8B46 in `CCreature::RestoreState`), which joins the pool through `AddToPool`
+    // (CALLs at 0x0063B9D9 and 0x0063BA00), whose `EnsurePartyData` (CALL 0x0071CCD0 at 0x0063A11C) makes the data before
+    // the stats' load gives it its saved bars (`LoadQuickbars` 0x0062C3D0, CALL at 0x0071EEE2, only where the data exists).
+    crate::interface::quickbar::ensure_party_data(world, o); // 0x0063A11C, reached from 0x006BEAA1
+    // The pool's order is that of the joins (`AddToPool` appends); here, the order the host restores the members in.
     note_joined(world, o, false);
 }
 
