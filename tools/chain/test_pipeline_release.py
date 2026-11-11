@@ -97,5 +97,17 @@ class Release(unittest.TestCase):
         self.assertEqual(pipeline.queue_load()[FN]["tag"], "b")
 
 
+class CodeCitations(unittest.TestCase):
+    """A difference is ported by a citation in code, never by one inside a test."""
+
+    def test_only_code_lines_count(self):
+        src = ["pub fn f() {}  // 0x00500000", "#[cfg(test)]", "mod tests {", "    // 0x00600000", "}",
+               "pub fn g() {}  // 0x00700000"]
+        added = [("crates/core/src/a.rs", n + 1, t) for n, t in enumerate(src)]
+        added.append(("crates/core/tests/b.rs", 1, "// 0x00800000"))
+        got = pipeline.code_citations(added, {"crates/core/src/a.rs": src})
+        self.assertEqual(got, {0x00500000, 0x00700000})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,8 +24,9 @@ def test_files(repo, rev):
 
 def check(repo, base, head):
     new = sorted(test_files(repo, head) - test_files(repo, base))
-    return ["TESTFILE %s: a port's tests go in the `#[cfg(test)] mod tests` of the source file it changes, not a new "
-            "file under %s" % (path, TESTS) for path in new]
+    return ["TESTFILE %s: a port's tests go in the `#[cfg(test)] mod tests` of the source file it changes, and a rule "
+            "crossing subsystems in the existing %s file for that feature; if no file there fits, report it (BLOCKED) "
+            "rather than add a file or drop the integration test" % (path, TESTS) for path in new]
 
 
 def main():

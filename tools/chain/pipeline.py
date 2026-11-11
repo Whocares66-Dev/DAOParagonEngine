@@ -55,6 +55,17 @@ def confirmed_of(run):
     return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
 
 
+def code_citations(added, files):
+    """The exe addresses cited on added lines of code: `added` is (path, 1-based line, text) and `files` path -> its
+    lines. A line in a test file, or inside a #[test] or #[cfg(test)] item of a source file, ports nothing."""
+    s = set()
+    tests = {p: cr.test_lines(ls) for p, ls in files.items()}
+    for path, n, line in added:
+        if path.endswith(".rs") and not cr.is_test_path(path) and n - 1 not in tests.get(path, ()):
+            s |= {int(x, 16) for x in cr.addrs_in(line)}
+    return s
+
+
 def states(run):
     """id -> (state, why) for each behavioural difference of the run, against origin/master (fetched).
 
@@ -66,11 +77,9 @@ def states(run):
 
     def cited(commit):
         if commit not in cited_since:
-            s = set()
-            for path, _, line in cr.added_lines(REPO, commit, "origin/master", ["crates"]):
-                if path.endswith(".rs") and not cr.is_test_path(path):
-                    s |= {int(x, 16) for x in cr.addrs_in(line)}
-            cited_since[commit] = s
+            added = cr.added_lines(REPO, commit, "origin/master", ["crates"])
+            paths = {a[0] for a in added if a[0].endswith(".rs")}
+            cited_since[commit] = code_citations(added, cr.read_files(REPO, "origin/master", paths))
         return cited_since[commit]
 
     left = {}

@@ -43,8 +43,9 @@ class CheckTestFiles(unittest.TestCase):
 
     def test_a_new_file_under_tests_is_refused(self):
         m = self.misses("crates/core/tests/crafting.rs")
-        self.assertEqual(m, ["TESTFILE crates/core/tests/crafting.rs: a port's tests go in the `#[cfg(test)] mod tests` "
-                             "of the source file it changes, not a new file under crates/core/tests/"])
+        self.assertEqual(len(m), 1)
+        self.assertIn("crates/core/tests/crafting.rs: a port's tests go in the `#[cfg(test)] mod tests`", m[0])
+        self.assertIn("report it (BLOCKED)", m[0], "a cross-subsystem rule with no file is reported, not dropped")
 
     def test_a_new_file_in_a_subfolder_is_refused(self):
         self.assertEqual(len(self.misses("crates/core/tests/world/pool.rs")), 1)

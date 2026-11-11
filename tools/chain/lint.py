@@ -77,21 +77,19 @@ def files(patch, all_ext=False):
             comments = []
 
 
-def test_start(tree, f):
-    """The first line of a file's #[cfg(test)] module in the patched tree, if the tree is given."""
+def test_region(tree, f):
+    """The 1-based lines of a file's `#[test]` and `#[cfg(test)]` items in the patched tree, each from its attribute to
+    its closing brace (check_readings.test_lines), so code after a test module, or below a test-only item, is still
+    linted; None when no tree is given."""
     if not tree:
         return None
     path = os.path.join(tree, f)
     if not os.path.isfile(path):
-        return None
+        return set()
+    sys.path.insert(0, HERE)
+    import check_readings
     lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
-    for i, l in enumerate(lines):
-        if l.strip().startswith("#[cfg(test)]"):
-            # The module, not a test-only function: the next item that is not an attribute or a comment is `mod`.
-            nxt = next((x.strip() for x in lines[i + 1:] if x.strip() and not x.strip().startswith(("#[", "//"))), "")
-            if nxt.startswith(("mod ", "pub mod ", "pub(crate) mod ")):
-                return i + 1
-    return None
+    return {i + 1 for i in check_readings.test_lines(lines)}
 
 
 def value(lit):
@@ -220,9 +218,9 @@ def items(patch, all_lines, tree):
     starts, item = {}, None
     for f, n, added, text, above, in_test in files(patch):
         if f not in starts:
-            starts[f] = test_start(tree, f)
-        if starts[f] is not None and n >= starts[f]:
-            in_test = True
+            starts[f] = test_region(tree, f)
+        if starts[f] is not None:  # the tree says exactly which lines are test code; the diff's guess is dropped
+            in_test = "/tests/" in f or f.endswith("tests.rs") or n in starts[f]
         code = text.split("//")[0]
         if item and item["file"] == f and item["depth"] > 0:
             item["lines"].append((n, added, text))

@@ -84,5 +84,30 @@ class NamedSources(unittest.TestCase):
         self.assertEqual(const_kinds("The table's column 5.", "5"), ["NUMBER"])
 
 
+class TestRegion(unittest.TestCase):
+    """The lint's test code is the #[test] and #[cfg(test)] items, brace to brace, in the patched tree."""
+
+    def kinds_in(self, source):
+        lines = source.split("\n")
+        diff = ("diff --git a/crates/x/src/lib.rs b/crates/x/src/lib.rs\n--- a/crates/x/src/lib.rs\n"
+                "+++ b/crates/x/src/lib.rs\n@@ -0,0 +1,%d @@\n" % len(lines)) + "".join("+%s\n" % l for l in lines)
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "crates", "x", "src"))
+            with open(os.path.join(d, "crates", "x", "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(source + "\n")
+            p = os.path.join(d, "p.diff")
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(diff)
+            return [(n, k) for _, n, k, _ in lint.lint(p, tree=d, ghidra=False)]
+
+    def test_code_after_a_test_module_is_linted(self):
+        src = "#[cfg(test)]\nmod tests {\n    fn t() -> u16 { 82 }\n}\n\npub fn f(c: u16) -> bool {\n    c == 82\n}"
+        self.assertEqual(self.kinds_in(src), [(7, "NUMBER")])
+
+    def test_code_below_a_test_only_item_is_linted(self):
+        src = "#[cfg(test)]\nfn helper() -> u16 { 82 }\n\npub fn f(c: u16) -> bool {\n    c == 82\n}"
+        self.assertEqual(self.kinds_in(src), [(5, "NUMBER")])
+
+
 if __name__ == "__main__":
     unittest.main()
