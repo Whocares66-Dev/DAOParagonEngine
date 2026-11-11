@@ -328,6 +328,8 @@ pub struct Tree {
     pub popup_gui: bool,
     /// The HUD's scenes, as the last mode change or the Escape menu's show left them.
     pub hud: Hud,
+    /// Whether the HUD's down scenes were closed (`CloseHud` 0x00606CF0), not hidden (`HideHud`): their movies dropped.
+    pub hud_closed: bool,
     /// A tutorial's training mode is under way (the tutorial control's +0x88, `SetTrainingMode` 0x00692E90): the mode change's
     /// HUD in explore and combat hides the alerts (scene 0x2C).
     pub training: bool,
@@ -741,8 +743,8 @@ impl Tree {
                     ["LastClickedPinIndex"] => Some("-1".into()),
                     // A `MapObject*` attribute (WorldMap+0x78, 0x00702175). Unset it reads 0, which disables the movie's
                     // toggle button (`ToggleMapButton_mc_init`); set it is a node with no number of its own (as Eluvian
-                    // reads it in Denerim), null to the movie. `inferred`: the pointer attribute's text (slot 11, `GetTextInto`
-                    // 0x006BFAE0, the pointer as an integer: "0" unset) is not what the movie was seen to read once it is set.
+                    // reads it in Denerim), null to the movie. `inferred`: the pointer attribute's text (`GetTextInto` 0x006BFAE0, slot 11,
+                    // the pointer as an integer: "0" unset) is not what the movie was seen to read once it is set.
                     ["SecondaryMap"] => w.other.is_none().then(|| "0".into()),
                     ["SecondaryMap", "Type"] => w.other.map(|k| k.to_string()),
                     ["PrimaryMap", tail @ ..] => match tail {
@@ -969,7 +971,7 @@ impl Tree {
                 // GUICharGen's CharCreatorRunning (the bool attribute at +0xD8, registered at 0x0073B67F): made false by the
                 // constructor (0x0073B50B) and written by nothing else: GUICharGen's own code reaches +0xD8 only in its
                 // constructors and destructor, and no function but that constructor and DebugOptions' (0x006F8A80, its
-                // `CharCreatorCharGen` option) names the token, so false in the game, as the running game answers in a new game.
+                // `CharCreatorCharGen` option, 0x006F9304) names the token, so false in the game, as the running game answers in a new game.
                 // The movie then offers Quick Play and Play, which ask the
                 // difficulty and end creation (CharGen.PromptDifficulty), where true gave Done and Exit.
                 ["CharCreatorRunning"] => Some("0".into()),
@@ -1534,7 +1536,7 @@ impl Tree {
         }
         // A list member of the creation's and the level-up's pages (`CharGenCreature.Stats.SkillChains.<n>`, the token each
         // BookAbilityIcon observes, which then reads its `.DisplayState` and the points left again): told when the list is
-        // made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains). INFERRED:
+        // made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains 0x00719A90). INFERRED:
         // that the list `AbilityChains::Find` 0x0062E9C0 empties and walks again (it ends with the list's own notice, slot
         // 0x24, at 0x0062EA45) tells every member's observer, as the engine's tree tells a parent of its children; `get`
         // answers nothing for the member itself.

@@ -496,17 +496,8 @@ pub enum Hud {
     /// NavBar, ArmyControl, Minimap, Portraits and Quickbar shown, FloatyLayer and Notifications hidden: the GUI mode over a
     /// full-screen panel or a box, creation over a panel, a save's load.
     Panel,
-    /// All seven hidden, their movies kept (`HideHud` 0x00606D50, `HideScene` of each): the GUI mode with neither a panel nor a box.
+    /// All seven down (`HideHud` 0x00606D50 or `CloseHud` 0x00606CF0).
     Down,
-    /// All seven closed, their movies dropped (`CloseHud` 0x00606CF0, `CloseScene` of each, slot 0x38): any other mode.
-    Closed,
-}
-
-impl Hud {
-    /// Whether the HUD's quickbar, portraits, minimap, navbar and army control are not shown (hidden or closed).
-    pub fn is_down(self) -> bool {
-        matches!(self, Hud::Down | Hud::Closed)
-    }
 }
 
 /// A call the engine makes into a movie: `object.method` on the movie named, with its arguments.

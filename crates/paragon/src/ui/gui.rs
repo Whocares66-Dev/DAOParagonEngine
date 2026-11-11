@@ -685,8 +685,8 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
                 && tree.hud == Hud::Up
                 && !(tree.training && matches!(tree.game_mode, GameMode::Explore | GameMode::Combat))
         }
-        "quickbar" | "portraits" | "minimap" | "navbar" => tree.front_end == 2 && !tree.hud.is_down(),
-        "armycontrol" => tree.game_mode != GameMode::Dead && !tree.hud.is_down(),
+        "quickbar" | "portraits" | "minimap" | "navbar" => tree.front_end == 2 && tree.hud != Hud::Down,
+        "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
         // Not in dialogue mode either (the same list), nor in a cutscene: the mode switch (OnGameModeChanged 0x0060BC60) sends
         // any mode but explore, combat, the GUI, creation, loading and the party picker's to slot 0x70, `CloseHud` (0x00606CF0,
         // vtable 0x00B03574), which closes the seven main-interface scenes, the alerts (0x2C) and the floaty layer (0x2F) among them.
@@ -695,8 +695,16 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
     }
 }
 
+/// commands.gda, the table (0x5E) `Command::GetDisplayName` 0x00744A80 reads a command's DisplayInGUI, StrRef and Icon from
+/// (`CRules::GetBool(0x5e, type, 0x749a882a)` at 0x00744AD0).
+const COMMANDS_TABLE: i32 = 0x5E;
+
+/// guitypes, the table (0x6F) whose CombatTraining `GuiAbilityRecords::Find` 0x0062C730 reads for an ability's GUIType
+/// (`CRules::GetBool(0x6f, type, 0x9c01305e)`).
+const GUI_TYPES_TABLE: i32 = 0x6F;
+
 /// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
-/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`Hud::Closed`]), the
+/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`hud_closed_on_mode`]), the
 /// conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and `HideScene(4)`, 0x00610860, 0x00610870) and the
 /// slideshow's (0x30, 0x00610880). The tooltips' layer (0x2D) is up the whole game, never closed: no function of the
 /// exe calls a scene's show, hide or close with 0x2D (every decompile searched).
@@ -772,9 +780,14 @@ fn hud_on_mode(mode: GameMode, panel: bool, popup: bool, loading_kind: i32) -> H
         GameMode::Gui | GameMode::CharGen if panel => Hud::Panel,
         GameMode::Gui if popup => Hud::Panel,
         GameMode::Loading if loading_kind == 3 => Hud::Panel,
-        GameMode::Gui => Hud::Down,
-        _ => Hud::Closed,
+        _ => Hud::Down,
     }
+}
+
+/// Whether the mode switch's down HUD was closed, not hidden: the GUI mode with neither a panel nor a box hides it (`HideHud`),
+/// any other mode closes it (`CloseHud` 0x00606CF0, `CloseScene` of each of the seven by slot 0x38: their movies are dropped).
+fn hud_closed_on_mode(mode: GameMode, hud: Hud) -> bool {
+    hud == Hud::Down && mode != GameMode::Gui
 }
 
 /// The mode switch's HUD (`hud_on_mode`), asked when the mode changes, and when the training mode does (`SetTrainingMode`
@@ -799,10 +812,12 @@ fn hud_on_mode_change(
             t.popup_gui || t.popup,
             world.0.interface.loading_kind,
         );
+        t.hud_closed = hud_closed_on_mode(mode, t.hud);
     }
     let menu = t.up(Screen::MainMenu);
     if menu && !*menu_was_up {
         t.hud = Hud::Down;
+        t.hud_closed = false;
     }
     *menu_was_up = menu;
 }
@@ -1358,24 +1373,29 @@ fn refresh_tree(
                 .and_then(|c| c.text().map(str::to_owned))
                 .unwrap_or_default()
         };
-        let named = |table: i32, row: i32, column: &str| {
-            match cell(table, row, column).and_then(|c| c.number()).map(|n| n as u32) {
-                Some(n) if n != 0 => talks.string(n).unwrap_or_default(),
-                _ => format!("?({})", text(table, row, "Label")),
-            }
+        let named = |table: i32, row: i32, column: &str| match cell(table, row, column)
+            .and_then(|c| c.number())
+            .map(|n| n as u32)
+        {
+            Some(n) if n != 0 => talks.string(n).unwrap_or_default(),
+            _ => format!("?({})", text(table, row, "Label")),
         };
-        if cell(94, c.kind, "DisplayInGUI").and_then(|c| c.number()) != Some(1.0) {
+        if cell(COMMANDS_TABLE, c.kind, "DisplayInGUI").and_then(|c| c.number()) != Some(1.0) {
             return Default::default();
         }
         if c.kind == paragon_core::USE_ABILITY {
             let ability = c.ints.first().copied().unwrap_or(0);
-            let icon = match c.objects.get(1).and_then(|&i| item_view(w, &install.0, &talks, items, i)) {
+            let icon = match c
+                .objects
+                .get(1)
+                .and_then(|&i| item_view(w, &install.0, &talks, items, i))
+            {
                 Some(item) => item.icon,
                 None => text(1, ability, "Icon"),
             };
             return (named(1, ability, "NameStrRef"), icon);
         }
-        (named(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
+        (named(COMMANDS_TABLE, c.kind, "StrRef"), text(COMMANDS_TABLE, c.kind, "Icon"))
     };
     // The bar `CCParty::RebuildBar` builds (0x00635B60), called at 0x0063623B by `SetPartyLeader` and at 0x006373B5 by `OnSelectionChanged`.
     let bar = paragon_core::party_bar(w); // 0x0063623B, 0x006373B5
@@ -1432,7 +1452,7 @@ fn refresh_tree(
             race: o.state.get("race").copied().unwrap_or(0),
             gender: o.state.get("gender").copied().unwrap_or(1),
             // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
-            // The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B5297), which `SetCombatState`
+            // The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B4DB4, named at 0x006B5297), which `SetCombatState`
             // (0x006AE0A0) sets to `state == 1` (0x006AE0D7 to 0x006AE0E9) with the state's own write.
             in_combat: o.state.get("combat_state").copied() == Some(1),
             ability_upkeep_cost: o.creature.ability_upkeep_cost,
@@ -2094,7 +2114,7 @@ impl Host for Hook {
                         && cell(1, id, "GUIType")
                             .ok()
                             .and_then(|c| c.number())
-                            .is_some_and(|gui_type| cell(111, gui_type as i32, "CombatTraining").is_ok())
+                            .is_some_and(|gui_type| cell(GUI_TYPES_TABLE, gui_type as i32, "CombatTraining").is_ok())
                 }))
                 .into(),
             ),
@@ -2888,8 +2908,9 @@ fn drive(
         };
         let switched = movie.name == "abilities" && movie.started && movie.shown_for != screen_now;
         // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
-        let hud_closed = MAIN_INTERFACE.contains(&movie.name.as_str()) && tree.0.lock().unwrap().hud == Hud::Closed;
-        if !open && !switched && !hud_closed && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some() {
+        let hud_closed = MAIN_INTERFACE.contains(&movie.name.as_str()) && tree.0.lock().unwrap().hud_closed;
+        if !open && !switched && !hud_closed && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some()
+        {
             if !movie.hid {
                 movie.hid = true;
                 movie.held = [false; 3];
@@ -4326,9 +4347,9 @@ fn screen_message(
         // In camp (`IsInCamp` 0x0062F250, the controlled area's AREA_PARTY_CAMP) the walk is the party's pool (+0x244), else the
         // active party's (+0x234).
         //
-        // INFERRED (#169): the party's +0x100 list of ids skipped, taken as empty: its writer, `CCParty::RebuildBar` (call at
-        // 0x00635F2E), fills it from the bar members' SummonedCreatureID (+0x614; 0x006BBCB0 sets it at 0x006BBED3 from a lone
-        // matching effect's object 1, else -1), and that effect is not modelled.
+        // INFERRED (#169): the party's +0x100 list of ids is taken as empty; `CCParty::RebuildBar` writes it (call at 0x00635F2E)
+        // from the bar members' SummonedCreatureID (+0x614; 0x006BBCB0 sets it at 0x006BBED3 from a lone matching effect's
+        // object 1, else -1), and that effect is not modelled.
         "SelectNextCharacterMessage"
         | "SelectPreviousCharacterMessage"
         | "SelectNextCharacter"
@@ -4357,7 +4378,7 @@ fn screen_message(
         }
         // `RepairItemMessage` (CCItem's handler 0x00752CD0): the click (`PlayGUISound` row 0x4D, "Click") and the item's
         // slot 0x54 called with 0. A text reaches it through the text registry (`RegisterText` 0x006130A0), as a movie's
-        // `SendMessage` does; no code of the exe sends it (the handler has no callers, DAOLib dev/TODO.md), so no
+        // `SendMessage` does; no code of the exe sends it (the handler has no callers, DAOLib's dev notes), so no
         // shipped movie is known to (ledger_notes.csv).
         "RepairItem" | "RepairItemMessage" => {
             let Some(&item) = n.first() else { return true };
@@ -4709,7 +4730,7 @@ fn run_chargen(
 /// `QuickLoad`'s `LoadGameMessage -1 2`, `SwapWeaponSets`' `InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet`
 /// and `HideMainInterface`'s `ToggleMainInterfaceMessage`.
 ///
-/// INFERRED (#169), until the interface pushes its own contexts (the gate's slot 1): a popup, a pushed screen, the
+/// INFERRED (#169), until the interface pushes its own contexts (`PushContext` 0x005205A0): a popup, a pushed screen, the
 /// Escape menu and the world map's travel keep the screens' keys from opening another, as the movies' contexts would.
 /// (A movie's `PushContext` fscommand, 0x005205A0, pushes its context on the input stack, 0x00890CA0: which messages
 /// a pushed context lets through is the movie's own `EnableGameMessage` and `BlockGameMessage` calls.)
@@ -5601,12 +5622,16 @@ mod tests {
         assert_eq!(hud_on_mode(GameMode::Gui, false, false, 0), Hud::Down);
         // A box keeps it in the GUI mode only; creation needs a panel.
         assert_eq!(hud_on_mode(GameMode::Gui, false, true, 0), Hud::Panel);
-        assert_eq!(hud_on_mode(GameMode::CharGen, false, true, 0), Hud::Closed);
+        assert_eq!(hud_on_mode(GameMode::CharGen, false, true, 0), Hud::Down);
         assert_eq!(hud_on_mode(GameMode::CharGen, true, false, 0), Hud::Panel);
         // A save's load keeps it, an area's closes it; so does any other mode.
         assert_eq!(hud_on_mode(GameMode::Loading, false, false, 3), Hud::Panel);
-        assert_eq!(hud_on_mode(GameMode::Loading, false, false, 7), Hud::Closed);
-        assert_eq!(hud_on_mode(GameMode::Dialog, false, false, 0), Hud::Closed);
+        assert_eq!(hud_on_mode(GameMode::Loading, false, false, 7), Hud::Down);
+        assert_eq!(hud_on_mode(GameMode::Dialog, false, false, 0), Hud::Down);
+        // The GUI mode's down HUD is hidden (`HideHud`), every other mode's closed (`CloseHud`).
+        assert!(!hud_closed_on_mode(GameMode::Gui, Hud::Down));
+        assert!(hud_closed_on_mode(GameMode::Dialog, Hud::Down));
+        assert!(!hud_closed_on_mode(GameMode::Explore, Hud::Up));
     }
 
     /// A script's cutscene, like a conversation, closes the HUD (OnGameModeChanged 0x0060BC60 → CloseHud 0x00606CF0): no
