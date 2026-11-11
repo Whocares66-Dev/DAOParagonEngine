@@ -296,6 +296,13 @@ pub fn effect_input_groups(flags: i32) -> (bool, bool) {
     (flags & 0x80 != 0, flags & 0x01 != 0)
 }
 
+/// The draw's modulus (`MOV ECX, 0x64` at 0x006A565B before the `IDIV`).
+const RUSTLE_DRAWS: u32 = 100;
+/// The double 0.004 at 0x00B0F838 that scales the draw (`FMUL` at 0x006A5676).
+const RUSTLE_STEP: f64 = 0.004;
+/// The double 0.8 at 0x00B0F830 added to it (`FADD` at 0x006A567C).
+const RUSTLE_BASE: f64 = 0.8;
+
 /// A creature's vegetation rustle state (`CCCreature::PlayVegetationSound` 0x006A5510): where it last rustled (+0x9F0) and the
 /// squared distance past which it rustles again (+0xA00). `CCCreature::InitMembers` (0x006B42CA to 0x006B42F9) begins them at
 /// the origin and 1.0, so the first step in vegetation far from the origin rustles.
@@ -323,7 +330,9 @@ impl Rustle {
     /// - A row of 0 or less (0x006A55DA) ends the call with the place and the threshold as they were: on bare ground the
     ///   next step asks again, and the first one in vegetation rustles.
     pub fn due(&self, position: [f32; 3], row: i32) -> bool {
-        let squared: f32 = (0..3).map(|k| (position[k] - self.last[k]).powi(2)).sum(); // 0x006A55C9
+        let squared: f32 = (0..3)
+            .map(|k| (position[k] - self.last[k]) * (position[k] - self.last[k]))
+            .sum(); // 0x006A55C9
         squared > self.threshold && row > 0
     }
 
@@ -331,7 +340,7 @@ impl Rustle {
     /// threshold drawn from the C runtime's `rand() % 100` (`draw`, the shared stream, `crt_rand`) as `0.8 + 0.004 * n`.
     pub fn rustled(&mut self, position: [f32; 3], draw: u32) {
         self.last = position;
-        self.threshold = (f64::from(draw % 100) * 0.004 + 0.8) as f32; // 0x006A5655
+        self.threshold = (f64::from(draw % RUSTLE_DRAWS) * RUSTLE_STEP + RUSTLE_BASE) as f32;
     }
 }
 

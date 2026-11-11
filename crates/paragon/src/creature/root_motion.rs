@@ -343,7 +343,7 @@ fn apply(
             // body (cir230ar_tower_level_4, placed dead at (-1.6, -3.4)) lay at z 0.8 to 1.3 and a metre off on the table,
             // where the game keeps it at its placement. A corpse killed in a fight is a plain placement from its die clip's event
             // 0x23 (`controller_off`, scripting/death.rs: `disable_controller_collision` sets +0x420, 0x006A0E02). One placed
-            // dead builds no capsule (0x006B1ED0 returns early for a dead creature) and `plain_placed` takes it as plainly placed.
+            // dead builds no capsule (`CreatePhysicsController` returns early for a dead creature) and `plain_placed` takes it as plainly placed.
             (true, g, Some(object), walker)
                 if script.0.creature_dead(object.0) && plain_placed(&script.0, object.0) =>
             {

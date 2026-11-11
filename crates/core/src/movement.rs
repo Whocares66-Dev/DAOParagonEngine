@@ -381,7 +381,7 @@ pub const INTERACTION_COUNT: &str = "interaction_count";
 pub const MANUAL_PLACEMENT: &str = "manual_placement";
 
 /// `CCCreature::DisableControllerCollision` (0x006A0DF0), from the animation event 0x23 (`OnAnimationEvent` 0x006C0BF0, a death
-/// clip's) and from `Fly` (0x007A2B60): `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
+/// clip's) and from the `Fly` sub-action: `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
 /// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E02, [`MANUAL_PLACEMENT`]).
 /// The animation base's byte +0xEA, also set to 1, is the host's model's. Nothing for an object that is no creature.
 pub fn disable_controller_collision(world: &mut crate::world::World, creature: u32) {

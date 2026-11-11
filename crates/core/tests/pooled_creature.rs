@@ -1,5 +1,5 @@
 //! A pooled creature taken for a created object (`CCCreature::ResetPooledCreature` 0x006AB900, from `CCArea::CreateObject`
-//! 0x00687830 and the CREATEOBJECT handler 0x00669550).
+//! and the CREATEOBJECT handler).
 
 mod common;
 
@@ -34,7 +34,7 @@ fn here(area: u32) -> Location {
 }
 
 /// The reset's end (0x006ABA30) is slot 0xB0, `Play(1, 1.0, -1.0, 1)`, whatever the reset did: each run asks the host for the
-/// idle row on the creature (a pooled creature's creation runs the reset twice, 0x00687830 and 0x00669550).
+/// idle row on the creature (a pooled creature's creation runs the reset twice, in `CCArea::CreateObject` and in the CREATEOBJECT handler).
 #[test]
 fn reset_pooled_creature_plays_the_idle_row_0x006aba30() {
     let (mut w, area, id) = pooled_world();
