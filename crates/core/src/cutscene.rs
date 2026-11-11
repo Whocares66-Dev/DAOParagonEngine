@@ -1429,7 +1429,7 @@ pub struct PitchPlaces {
 
 /// `ApplyLookAtPitch` (0x007DE220) for a camera at `position` turned `orientation` (the stage-placed pose, a LookingAtType of 2): the
 /// new (position, orientation). With d the camera's z less A's, the z becomes `z + d * (heightA / 1.75) - d + groundDeltaA`
-/// (0x007DE35C..0x007DE387). The pitch is `atan(vertical / horizontal)`: the vertical part `heightB - 1.75 + groundDeltaB` less
+/// (0x007DE35C..0x007DE387, the z's sum at 0x007DE3B5). The pitch is `atan(vertical / horizontal)`: the vertical part `heightB - 1.75 + groundDeltaB` less
 /// that lift (0x007DE3AF..0x007DE3C1), the horizontal the x and y length of B less the camera's old position projected on the
 /// camera's forward (`Vector3::ProjectOnto`, the z taken as 0, 0x007DE3D1); the camera's turn is multiplied on the left
 /// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434).

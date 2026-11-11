@@ -586,7 +586,7 @@ const SNAP_NEAR_RANGE: f32 = 2.0;
 const SNAP_FAR_RANGE: f32 = 100_000.0;
 
 /// `Actor::SnapToWalkmesh` (0x007DA4F0): the place with its z the highest accepted hit of the physics scene's ray down from 2.0
-/// above it (`TraceGroundHeight` 0x007D8EB0, `trace` here), else from 100000.0 above; none where neither ray meets anything
+/// above it (the first `TraceGroundHeight` at 0x007DA503, the second from 100000.0 after it; `TraceGroundHeight` 0x007D8EB0, `trace` here), else from 100000.0 above; none where neither ray meets anything
 /// accepted, and the place is then left as it is.
 fn snap_to_walkmesh(place: Vec3, trace: impl Fn([f32; 3], f32) -> Option<f32>) -> Option<Vec3> {
     [SNAP_NEAR_RANGE, SNAP_FAR_RANGE]
@@ -671,10 +671,10 @@ struct JumpPose {
 }
 
 /// `Actor::Advance` (0x007DA1E0) at one time: every action in the actor's list in the file's order, each entered from the
-/// category of the one before it (`UpdateBetweenCategories` 0x007D8610, before the liveness test, so a live action or not), the
+/// category of the one before it (`UpdateBetweenCategories` 0x007D8610, called at 0x007DA354 before the liveness test, so a live action or not), the
 /// live ones (start - 1e-4 <= t <= stop + 1e-4) updated with their local time (slot 1), and one last crossing to 0x7FFFFFFF after
 /// the list (0x007DA314). `play_all` is the step's flag: clear (a seek), it leaves out the actions that answer true to slot 0x18
-/// (0x007DA40F, [`rules::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, subtitle,
+/// (the flag's nonzero test at 0x007DA3DF, the slot's call at 0x007DA40F, [`rules::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, subtitle,
 /// visibility or weapons are updated here: sounds, voices, movies, faces and head tracking are begun by `start_actions`, and an
 /// animation's clips are the host's (`weights`). `positions` are every actor's place as the step has it (for a camera target).
 fn advance(
@@ -832,7 +832,7 @@ fn cross_twenty(ctx: &Ctx, acted: &mut Acted) {
 ///
 /// An actor with a camera target (+0x80) is turned toward it first (0x007D8740..0x007D87F0): the unit vector to the target's place
 /// in the stage's frame gives its yaw and pitch, its roll kept from its own stage-local turn, and that is its turn (`SetStageLocalOrientation`,
-/// [`rules::camera_target_turn`]), before the offset below turns it further. An actor with no place yet (no action has put it
+/// [`rules::camera_target_turn`]), before the offset below turns it further (the offset's multiply is after the re-aim's store, 0x007D8811). An actor with no place yet (no action has put it
 /// anywhere) is left as it is.
 ///
 /// Then for the active camera actor of a line's cut (0x007D8816..0x007D8904): the conversation's offset (+0x80) becomes the
@@ -1291,7 +1291,7 @@ impl Playing {
                         });
                     }
                 } else if x.text != u32::MAX && !x.vo_bank.is_empty() && !x.no_vo_in_game {
-                    // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) plays no voice.
+                    // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7, its nonzero byte skipping the project load, the event and the face at 0x007DC2E3) plays no voice.
                     // Its speaker, whose face moves with the line (face.rs): the actor's bound creature.
                     self.voice_requests
                         .push((x.vo_bank.clone(), x.text, self.actors[a].object));
@@ -1638,6 +1638,7 @@ impl StageView<'_> {
     /// [`rules::find_actor_jumped_to_place_at`]): the actor with a JumpToPlace (25) action of this tag begun by `time` that
     /// stops the latest. This only gathers the stage's actors for it.
     fn jumped_to(&self, tag: &str, time: f32) -> Option<usize> {
+        // `ApplyLookAtHeight` takes each place's actor so (the call at 0x007DE095).
         let jumps: Vec<Vec<(&str, f32, f32)>> = self
             .order
             .iter()
@@ -1673,7 +1674,7 @@ impl StageView<'_> {
             .map_or(0.0, |snapped| snapped.z - at.z)
     }
 
-    /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12): type 2 pitches toward the place it looks at
+    /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12; `ApplyLookAtPitch`'s call at 0x007DEC25): type 2 pitches toward the place it looks at
     /// (`ApplyLookAtPitch` 0x007DE220, [`rules::apply_look_at_pitch`], with LookingFrom as A and LookingAt as B, 0x007DEAF0's two
     /// strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060, [`rules::apply_look_at_height`], an actor's height less 1.75 at 0x007DE0BE: the primary place, then
     /// each secondary split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread)), anything
@@ -1749,7 +1750,7 @@ impl StageView<'_> {
 /// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_core::controlled_exits_area`).
 ///
 /// `CutscenePlayer::SetStageByTag` (0x007D2AA0): `None` is its false, after which the cut's stage resource (.stg) is not bound
-/// (the find of the type 3 resource and the store to +0xC0 are on the success path alone, 0x007D2BBC) and the cut's places and
+/// (the find of the type 3 resource, 0x007D2C16, and the store to +0xC0 are on the success path alone, 0x007D2BBC) and the cut's places and
 /// cameras have no file to resolve against.
 fn set_stage_by_tag(
     line: &ConversationLine,
