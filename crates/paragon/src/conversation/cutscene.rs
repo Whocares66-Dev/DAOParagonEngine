@@ -874,7 +874,8 @@ fn cross_fifty(ctx: &Ctx, a: usize, t: f32, positions: &[Option<Vec3>], acted: &
     }
 }
 
-/// An action's Update at a time.
+/// An action's Update at a time. A JumpToCamera's (`ActionJumpToCamera::Update` 0x007DF2F0) places the stage camera
+/// through [`StageView::place_stage_camera`] (its CALL of `PlaceStageCamera` at 0x007DF458).
 fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, player: &mut PlayerState) {
     let actor = &ctx.cut.actors[a];
     let x = &actor.actions[n];
@@ -960,7 +961,6 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                         ground: ground.as_ref(),
                     };
                     let (position, orientation) = view.place_stage_camera(
-                        // ActionJumpToCamera::Update 0x007DF2F0, CALL at 0x007DF458
                         camera,
                         x.start,
                         s + q * Vec3::from_array(camera.position),
