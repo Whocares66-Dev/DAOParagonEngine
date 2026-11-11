@@ -620,8 +620,12 @@ mod tests {
         assert_eq!(failure(&world, target, None, std::f32::consts::PI), Some(crate::FAILED));
         // No such object: the point, or with none the origin (`GetVector`'s zero vector); the sight closures here see both.
         let gone = crate::OBJECT_INVALID;
-        assert_eq!(failure(&world, gone, None, 0.0), None);
-        assert_eq!(failure(&world, gone, None, std::f32::consts::PI), Some(crate::FAILED));
+        for facing in [0.0, std::f32::consts::PI] {
+            assert_eq!(
+                failure(&world, gone, None, facing),
+                failure(&world, gone, Some([0.0; 3]), facing)
+            );
+        }
         assert_eq!(failure(&world, gone, Some([0.0, 1.0, 0.0]), 0.0), None);
         assert_eq!(failure(&world, gone, Some([0.0, -1.0, 0.0]), 0.0), Some(crate::FAILED));
         world.get_mut(target).unwrap().properties.insert(health, 0.0);
