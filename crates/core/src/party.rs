@@ -214,7 +214,7 @@ pub fn follower_state(world: &World, o: u32) -> i32 {
     }
 }
 
-/// Whether a creature is in the player's party: active in it (the hero too, by its follower state). A non-party follower
+/// Whether a creature is in the player's party (`CCParty::IsInParty` 0x00631830): active in it (the hero too, by its follower state). A non-party follower
 /// (party +0x260) given ACTIVE is in the pool only: `CCParty::Add` (0x00637560) refuses it the active list.
 pub(crate) fn in_party(world: &World, o: u32) -> bool {
     matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE) && !non_party(world, o)

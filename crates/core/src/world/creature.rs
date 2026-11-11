@@ -910,7 +910,8 @@ impl Functions<'_> {
                         // 0x00669AB0 calls RemoveAbility (0x0071EF00, at 0x00669BA2), which works the party's tracking out again
                         // (`CCParty::UpdateSurvival`, 0x0071F002) only for a held ability, past the mode test (0x0071EF66: the
                         // script's mode is 3) and only for a creature in the party (`IsInParty`, tested at 0x0071EFF6).
-                        if crate::party::in_party(self.world, o) { // CALL 0x00631830 (`CCParty::IsInParty`) at 0x0071EFEF
+                        if crate::party::in_party(self.world, o) {
+                            // CALL 0x00631830 (`CCParty::IsInParty`) at 0x0071EFEF
                             self.refresh_survival();
                         }
                         crate::interface::quickbar::remove_quickslots_for(self.world, o, ability, None);
