@@ -1673,8 +1673,8 @@ impl StageView<'_> {
     }
 
     /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12): type 2 pitches toward the place it looks at
-    /// (`ApplyLookAtPitch` 0x007DE220, [`rules::look_at_pitch`], with LookingFrom as A and LookingAt as B, 0x007DEAF0's two
-    /// strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060, [`rules::look_at_lift`], an actor's height less 1.75 at 0x007DE0BE: the primary place, then
+    /// (`ApplyLookAtPitch` 0x007DE220, [`rules::apply_look_at_pitch`], with LookingFrom as A and LookingAt as B, 0x007DEAF0's two
+    /// strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060, [`rules::apply_look_at_height`], an actor's height less 1.75 at 0x007DE0BE: the primary place, then
     /// each secondary split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread)), anything
     /// else nothing. `time` is the action's start (+0x4), at which the actors are looked for. The pose is what the stage put:
     /// its position and orientation.
@@ -1689,7 +1689,7 @@ impl StageView<'_> {
                 let (Some(height_b), Some(height_a)) = (height_of(b), height_of(a)) else {
                     return (position, orientation);
                 };
-                let (position, turn) = rules::look_at_pitch(
+                let (position, turn) = rules::apply_look_at_pitch(
                     position.to_array(),
                     core_quat(orientation),
                     &rules::PitchPlaces {
