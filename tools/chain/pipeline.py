@@ -197,7 +197,10 @@ def cmd_confirm(a):
     A difference gone from the new comparison is confirmed; one still there goes back to open, named."""
     chain = sys.modules["__main__"]
     state, st = states(a.run)
-    funcs = sorted({i.split("#")[0] for i, (s, _) in st.items() if s == "ported"})
+    # --open also re-compares the open differences: a later batch may have fixed one without citing it (11 of scr-8's
+    # 11 were already right on master), and a difference gone at master is confirmed, never handed to a porter.
+    kinds = ("ported", "open") if a.open else ("ported",)
+    funcs = sorted({i.split("#")[0] for i, (s, _) in st.items() if s in kinds})
     if not funcs:
         print("nothing ported to confirm")
         return
@@ -234,10 +237,12 @@ def cmd_confirm(a):
         mine = {i: d for i, (f, d) in known.items() if f == fn}
         blocks = {chain.block_of(facts, d["vanilla_address"]) for d in mine.values()}
         for i, d in mine.items():
-            if st.get(i, ("",))[0] != "ported":
+            was = st.get(i, ("",))[0]
+            if was not in kinds:
                 continue
             if chain.block_of(facts, d["vanilla_address"]) in now:
-                back.append(i)
+                if was == "ported":  # still there after a port: open again; an open one simply stays open
+                    back.append(i)
             else:
                 confirmed[i] = commit[:10]
         for b, d in now.items():
@@ -423,5 +428,7 @@ def add_commands(sp):
     f = sp.add_parser("confirm", help="the ported differences' functions compared again at master")
     f.add_argument("run")
     f.add_argument("--workers", type=int, default=1)
+    f.add_argument("--open", action="store_true", help="also re-compare the open differences' functions: those gone at "
+                   "master are confirmed (fixed by a later batch without a citation)")
     return {"open": cmd_open, "calls": cmd_calls, "notes": cmd_notes, "confirm": cmd_confirm, "take": cmd_take,
             "release": cmd_release}
