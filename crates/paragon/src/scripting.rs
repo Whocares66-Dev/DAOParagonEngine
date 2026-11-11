@@ -111,6 +111,8 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                         _ => {}
                     }
                 }
+                // The campaign's variables are the module's declaration: none has been set yet.
+                m.locals.mark_all_declared();
                 declared = m.locals.clone();
             }
             world.declared_vars.insert(module, declared);

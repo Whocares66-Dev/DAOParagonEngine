@@ -178,18 +178,30 @@ fn locals_of(vars: &[Var]) -> Locals {
             VarValue::Object(o) => _ = l.objects.insert(v.name.clone(), *o),
             VarValue::Resource(r) => _ = l.resources.insert(v.name.clone(), r.clone()),
         }
+        // The loaders (0x00705E90, 0x007053D0) store each variable as a setter does: the changed byte set, so the next
+        // save writes it again (`Vars::insert`).
     }
     l
 }
 
 /// Variables set over an object's (the template's, the area's): the save's win.
-fn set_vars(over: &mut Locals, vars: &[Var]) {
+pub(crate) fn set_vars(over: &mut Locals, vars: &[Var]) {
     let saved = locals_of(vars);
-    over.ints.extend(saved.ints);
-    over.floats.extend(saved.floats);
-    over.strings.extend(saved.strings);
-    over.objects.extend(saved.objects);
-    over.resources.extend(saved.resources);
+    for (k, v) in &saved.ints {
+        over.ints.insert(k.clone(), *v);
+    }
+    for (k, v) in &saved.floats {
+        over.floats.insert(k.clone(), *v);
+    }
+    for (k, v) in &saved.strings {
+        over.strings.insert(k.clone(), v.clone());
+    }
+    for (k, v) in &saved.objects {
+        over.objects.insert(k.clone(), *v);
+    }
+    for (k, v) in &saved.resources {
+        over.resources.insert(k.clone(), v.clone());
+    }
 }
 
 /// The arrays of a saved effect no script command reads, kept to be written back whole: none

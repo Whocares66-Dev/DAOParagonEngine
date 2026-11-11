@@ -600,7 +600,7 @@ impl Host for Functions<'_> {
                 });
             }
             // SetLocalInt 0x00656120, SetLocalFloat 0x00656420, SetLocalString 0x00656750, SetLocalObject 0x00656A50: handler (DAOLib dev/script_commands)
-            64 | 67 | 70 | 73 => {
+            SET_LOCAL_INT | SET_LOCAL_FLOAT | SET_LOCAL_STRING | SET_LOCAL_OBJECT => {
                 // ForScript_SetLocalInt (0x00703DB0), Float (0x00703DF0), String (0x00703E30), Object (0x00703E70): the
                 // handler asks for no creation (`create` 0), so a name the object's template did not declare under this
                 // type is left alone (DAOLib dev/script_commands/vars.md). That holds where the host says its objects'
@@ -611,11 +611,15 @@ impl Host for Functions<'_> {
                 let value = m.pop()?;
                 if let Some(o) = self.world.get_mut(object) {
                     let l = &mut o.locals;
+                    // The setters' flag argument is 1 (0x0065685C): the variable's changed byte is set, which every
+                    // write through `Vars` does.
                     match (command, value) {
-                        (64, Value::Int(v)) => store(&mut l.ints, name, v, declared_first),
-                        (67, Value::Float(v)) => store(&mut l.floats, name, v, declared_first),
-                        (70, Value::String(v)) => store(&mut l.strings, name, v.to_string(), declared_first),
-                        (73, Value::Object(v)) => store(&mut l.objects, name, v, declared_first),
+                        (SET_LOCAL_INT, Value::Int(v)) => store(&mut l.ints, name, v, declared_first),
+                        (SET_LOCAL_FLOAT, Value::Float(v)) => store(&mut l.floats, name, v, declared_first),
+                        (SET_LOCAL_STRING, Value::String(v)) => {
+                            store(&mut l.strings, name, v.to_string(), declared_first)
+                        }
+                        (SET_LOCAL_OBJECT, Value::Object(v)) => store(&mut l.objects, name, v, declared_first),
                         (_, v) => return Err(format!("SetLocal ({command}) given {v:?}")),
                     }
                 }
@@ -889,11 +893,45 @@ fn text(s: impl Into<Arc<str>>) -> Value {
     Value::String(s.into())
 }
 
+/// SetLocalInt, script command 64 (handler 0x00656120).
+const SET_LOCAL_INT: u16 = 64;
+/// SetLocalFloat, script command 67 (handler 0x00656420).
+const SET_LOCAL_FLOAT: u16 = 67;
+/// SetLocalString, script command 70 (handler 0x00656750).
+const SET_LOCAL_STRING: u16 = 70;
+/// SetLocalObject, script command 73 (handler 0x00656A50).
+const SET_LOCAL_OBJECT: u16 = 73;
+
 /// A local variable set as the backends' setters do (create 0, 0x00703BF0): the name's record must already be there when
-/// `declared_first`; otherwise the name is made.
-pub(crate) fn store<T>(vars: &mut std::collections::HashMap<String, T>, name: String, value: T, declared_first: bool) {
-    if !declared_first || vars.contains_key(&name) {
-        vars.insert(name, value);
+/// `declared_first`; otherwise the name is made. A variable of the five saved types goes in as a setter's store (the changed byte set, [`crate::world::Vars`]); an event,
+/// effect or command variable is not saved.
+pub(crate) fn store<T, V: VarTable<T>>(vars: &mut V, name: String, value: T, declared_first: bool) {
+    if !declared_first || vars.has(&name) {
+        vars.put(name, value);
+    }
+}
+
+/// A table of local variables `store` writes into.
+pub(crate) trait VarTable<T> {
+    fn has(&self, name: &str) -> bool;
+    fn put(&mut self, name: String, value: T);
+}
+
+impl<T> VarTable<T> for std::collections::HashMap<String, T> {
+    fn has(&self, name: &str) -> bool {
+        self.contains_key(name)
+    }
+    fn put(&mut self, name: String, value: T) {
+        self.insert(name, value);
+    }
+}
+
+impl<T> VarTable<T> for crate::world::Vars<T> {
+    fn has(&self, name: &str) -> bool {
+        self.contains_key(name)
+    }
+    fn put(&mut self, name: String, value: T) {
+        self.insert(name, value);
     }
 }
 

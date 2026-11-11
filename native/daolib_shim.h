@@ -2088,7 +2088,8 @@ extern "C"
         // file's.
         char story[8192];
         // The modules the save was made in (16809, "single player;") and their overrides (16810, "SP;"), which
-        // `SaveLoadProxy::RefreshHeroes` (0x006CFB60) reads for the hero import, read only: a write leaves the file's.
+        // `SaveLoadProxy::RefreshHeroes` (0x006CFB60) reads for the hero import; a write sets both when `modules` is not empty (as
+        // `SaveGame::WriteMetadata` 0x00648110 does), else leaves the file's.
         char modules[256];
         char module_overrides[256];
     } dl_save_meta;

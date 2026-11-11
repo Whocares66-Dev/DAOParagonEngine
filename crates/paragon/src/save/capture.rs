@@ -21,7 +21,7 @@ use daolib_sys::save::{
     SavedEvent, SavedItem, SavedMusic, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedSound,
     SavedStore, SavedSubaction, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
 };
-use paragon_core::{EffectData, Locals, Object, ObjectType, World};
+use paragon_core::{EffectData, LocalKind, Locals, Object, ObjectType, World};
 use std::path::{Path, PathBuf};
 
 /// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
@@ -54,50 +54,55 @@ fn decay_total(world: &World, base: Option<&Save>) -> Option<i32> {
         .or((total != 60_000).then_some(total))
 }
 
-fn vars_of(l: &Locals) -> Vec<Var> {
+/// An object's variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them, for every object (creature, placeable,
+/// item, area, module): only a record whose changed byte (+0x10) is set (`Locals::changed`), and only the five types
+/// `GetSaveLabelForType` (0x007024A0) and `WriteValueField` (0x00702BC0) handle: int 1, float 2, string 3, object 4,
+/// resource 12. A player or item-property variable is not written. Called as the exe does: `CCObject::SaveToStruct` for an
+/// object (0x006980E8), `CCArea::WriteToSave` for an area (0x00683D6A), `CCModule::WriteToSave` for the module (0x005FEF26).
+fn script_variable_table_write_to_save(l: &Locals) -> Vec<Var> {
     let mut out = Vec::new();
     for (name, v) in &l.ints {
-        out.push(Var {
-            name: name.clone(),
-            value: VarValue::Int(*v),
-        });
+        if l.is_changed(LocalKind::Int, name) {
+            out.push(Var {
+                name: name.clone(),
+                value: VarValue::Int(*v),
+            });
+        }
     }
     for (name, v) in &l.floats {
-        out.push(Var {
-            name: name.clone(),
-            value: VarValue::Float(*v),
-        });
+        if l.is_changed(LocalKind::Float, name) {
+            out.push(Var {
+                name: name.clone(),
+                value: VarValue::Float(*v),
+            });
+        }
     }
     for (name, v) in &l.strings {
-        out.push(Var {
-            name: name.clone(),
-            value: VarValue::Text(v.clone()),
-        });
+        if l.is_changed(LocalKind::Text, name) {
+            out.push(Var {
+                name: name.clone(),
+                value: VarValue::Text(v.clone()),
+            });
+        }
     }
     for (name, v) in &l.objects {
-        out.push(Var {
-            name: name.clone(),
-            value: VarValue::Object(*v),
-        });
+        if l.is_changed(LocalKind::Object, name) {
+            out.push(Var {
+                name: name.clone(),
+                value: VarValue::Object(*v),
+            });
+        }
     }
     for (name, v) in &l.resources {
-        out.push(Var {
-            name: name.clone(),
-            value: VarValue::Resource(v.clone()),
-        });
+        if l.is_changed(LocalKind::Resource, name) {
+            out.push(Var {
+                name: name.clone(),
+                value: VarValue::Resource(v.clone()),
+            });
+        }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
-}
-
-/// An object's variables without those still at the value it was made with (`World::declared_vars`).
-fn vars_declared_out(world: &World, id: u32, locals: &Locals) -> Vec<Var> {
-    let mut vars = vars_of(locals);
-    if let Some(declared) = world.declared_vars.get(&id) {
-        let declared = vars_of(declared);
-        vars.retain(|v| !declared.contains(v));
-    }
-    vars
 }
 
 fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
@@ -196,7 +201,7 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         infinite: i.props.infinite,
         plot: i.plot,
         material: i.material,
-        vars: vars_of(&o.locals),
+        vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         // The item's effect record (+0x158): the base writer 0x00697EE0 writes SavegameEffectList (16623) from the
         // holder's slot 2 as a creature's (DAOLib dev/SAVE_WRITER.md; #318).
         effects: effects_of(&o.effects, world.now),
@@ -414,7 +419,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         plot_items: if pooled { Vec::new() } else { items_of(world, &plot) },
         money: 0,
         effects: effects_of(&o.effects, world.now),
-        vars: vars_of(&o.locals),
+        vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         morph: if hero {
             crate::creature::character::hero_morph_bytes()
         } else {
@@ -471,7 +476,7 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
             .filter(|&a| a != 0)
             .and_then(|a| u16::try_from(a).ok()),
         effects: effects_of(&o.effects, world.now),
-        vars: vars_of(&o.locals),
+        vars: script_variable_table_write_to_save(&o.locals), // CALL 0x006980E8
         commands,
         current_command,
         current_subactions,
@@ -550,7 +555,7 @@ pub(crate) fn area_of(
         whole,
         tag: a.tag.clone(),
         id: area,
-        vars: vars_declared_out(world, area, &a.locals),
+        vars: script_variable_table_write_to_save(&a.locals),
         effects: effects_of(&a.effects, world.now),
         // What the party has explored (SavegameAreaMap), as the fog keeps it.
         explored: world
@@ -592,7 +597,7 @@ pub(crate) fn area_of(
                     event_script: o.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map(|s| s.geometry.clone()).unwrap_or_default(),
-                    vars: vars_of(&o.locals),
+                    vars: script_variable_table_write_to_save(&o.locals),
                     trigger_type: shape.map(|s| s.trigger_type),
                     // The audio regions' fields are the audio host's (`AudioNow`).
                     reverb: None,
@@ -875,11 +880,8 @@ pub fn capture(
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
         creature_time_before_decay: decay_total(world, base),
         vars: module
-            .map(|m| {
-                // A declared variable still at its declared value is not saved: an original's save has none of those
-                // (the load puts the declared ones back first, `world_of_campaign`). Inferred from a save, not read.
-                vars_declared_out(world, world.module(), &m.locals)
-            })
+            // Only the changed ones, as for every object (`script_variable_table_write_to_save`).
+            .map(|m| script_variable_table_write_to_save(&m.locals)) // CALL 0x005FEF26
             .unwrap_or_default(),
         entry_area: here,
         entry_area_list: base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
@@ -1064,14 +1066,10 @@ pub fn capture(
                     .is_some_and(|i| i.newly_acquired)
             })
             .collect(),
+        // Every plot the manager holds, in its list's order, zero words included (`PlotManager::WriteToSave` 0x0075CE00).
         plots: world
             .plots_stored()
             .into_iter()
-            // A plot the base lists stays listed with its flags cleared: left out, the write would keep the base's old words.
-            .filter(|(guid, words)| {
-                *words != [0; 4]
-                    || base.is_some_and(|b| b.party.plots.iter().any(|p| p.guid.eq_ignore_ascii_case(guid)))
-            })
             .map(|(guid, words)| SavedPlot { guid, words })
             .collect(),
         // The plot manager's list (PLMR 0x4089, `PlotManager::WriteToSave` 0x0075CE00): the codex's Updated entries
@@ -1634,6 +1632,107 @@ mod plain_events_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte is set, and only the five
+    /// types of `GetSaveLabelForType` (0x007024A0): a variable never set stays out, and a player or item-property variable is
+    /// not written at all, however it was set. Written into an original's format and read back, a creature's list is exactly those.
+    #[test]
+    fn only_changed_variables_of_the_five_types_are_written() {
+        use paragon_core::Value;
+        let mut l = Locals::default();
+        l.ints.declare("DECLARED".into(), 5);
+        l.floats.insert("F".into(), 1.5);
+        l.strings.insert("S".into(), "x".into());
+        l.objects.insert("O".into(), 7);
+        l.resources.insert("R".into(), "res".into());
+        l.players.insert("P".into(), Value::Int(1));
+        l.item_properties.insert("IP".into(), Value::Int(2));
+        l.set_int("SET", 3);
+        let vars = script_variable_table_write_to_save(&l);
+        let names: Vec<&str> = vars.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["F", "O", "R", "S", "SET"],
+            "DECLARED was never set; P and IP are not of the five types, so nothing writes them"
+        );
+
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.hero = SavedCreature {
+            id: 4,
+            template: "default_player".into(),
+            tag: "player".into(),
+            active: true,
+            ..Default::default()
+        };
+        save.areas.push(SavedArea {
+            tag: "bhn100ar_castle_cousland".into(),
+            id: 9,
+            creatures: vec![SavedCreature {
+                id: 11,
+                template: "gen00fl_alistair".into(),
+                vars: vars.clone(),
+                ..Default::default()
+            }],
+            placeables: vec![SavedPlaceable {
+                id: 12,
+                template: "plc_x".into(),
+                vars: vars.clone(),
+                ..Default::default()
+            }],
+            vars: vars.clone(),
+            ..Default::default()
+        });
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let written = save.write_original(&blank).expect("written");
+        let back = Save::parse(&written.bytes).expect("reads");
+        let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
+        let mut got: Vec<_> = area.creatures[0].vars.clone();
+        got.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(got, vars);
+        assert_eq!(area.placeables[0].vars.len(), vars.len());
+        assert_eq!(area.vars.len(), vars.len());
+    }
+
+    /// In the exe the engine's own writes go through the same table setters as a script's, so an engine-set value (here the
+    /// ambient pattern `restore_ambient` files) has its changed byte set and is saved.
+    #[test]
+    fn an_engine_written_variable_is_saved() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        assert!(paragon_core::conversation::restore_ambient(&mut world, c, 4));
+        let names: Vec<String> = script_variable_table_write_to_save(&world.get(c).unwrap().locals)
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert_eq!(names, ["AMBIENT_ANIM_PATTERN", "AMBIENT_SYSTEM_STATE"]);
+    }
+
+    /// A variable a load stored has its changed byte set (0x00705E90, 0x007053D0), so the next save writes it again.
+    #[test]
+    fn a_loaded_variable_is_written_again() {
+        let mut l = Locals::default();
+        l.ints.declare("TEMPLATE".into(), 1);
+        crate::save::savegame::set_vars(
+            &mut l,
+            &[Var {
+                name: "LOADED".into(),
+                value: VarValue::Int(2),
+            }],
+        );
+        let names: Vec<String> = script_variable_table_write_to_save(&l)
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert_eq!(names, ["LOADED"]);
+    }
 
     /// The abilities in the order given become the talent, spell and skill lists, each in its order; an item's ability and
     /// one with no row are in none.

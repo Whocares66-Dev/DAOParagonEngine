@@ -882,3 +882,137 @@ fn refresh_heroes_0x006cfb60_reads_a_metas_module_list_and_overrides() {
     assert_eq!(meta.modules, "single player;");
     assert_eq!(meta.module_overrides, "SP;");
 }
+
+/// `SaveGame::IsSupportedVersion` (0x00645510): a save whose SaveVersionInternal is negative (the engine's default -1 for an
+/// absent field, as core's reader `savegame::Read` defaults it) or whose BuildNumber is below 8183 is refused; 0 is a version the engine takes.
+#[test]
+fn is_supported_version_0x00645510_refuses_a_negative_version_and_an_old_build() {
+    let mut save = Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        0,
+    );
+    save.build = 8183;
+    save.save_version = 0;
+    assert!(save.supported());
+    save.save_version = -1;
+    assert!(!save.supported(), "an absent SaveVersionInternal reads as -1");
+    save.save_version = 3;
+    save.build = 8182;
+    assert!(!save.supported());
+    save.build = -1;
+    assert!(!save.supported(), "an absent BuildNumber reads as -1");
+}
+
+/// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
+/// list too; with no module list the file's ride along.
+#[test]
+fn write_metadata_0x00648110_writes_the_module_lists_given() {
+    let meta = Meta {
+        modules: "single player;dao_prc_ep_1;".into(),
+        module_overrides: String::new(),
+        ..Default::default()
+    };
+    let out = meta.write(None).expect("written");
+    let again = Meta::parse(&out).expect("reads");
+    assert_eq!(again.modules, "single player;dao_prc_ep_1;");
+    assert_eq!(again.module_overrides, "");
+    let none = Meta::default().write(Some(&out)).expect("written");
+    let kept = Meta::parse(&none).expect("reads");
+    assert_eq!(
+        kept.modules, "single player;dao_prc_ep_1;",
+        "no list given: the file's stays"
+    );
+    let long = Meta {
+        modules: "x".repeat(300),
+        ..Default::default()
+    };
+    assert!(
+        long.write(None).is_err(),
+        "a list that does not fit is refused, not cut"
+    );
+}
+
+/// `WorldMap::WriteToSave` (0x00700FE0): the last pin clicked (+0xB8) is written as 0x4197 and read back as written, over core's
+/// blank save (no install or profile).
+#[test]
+fn world_map_write_to_save_0x00700fe0_writes_the_last_pin_clicked() {
+    let blank = daolib_sys::save::blank().expect("blank");
+    let mut save = Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        0,
+    );
+    save.hero.id = 4;
+    save.hero.template = "default_player".into();
+    save.hero.tag = "player".into();
+    save.campaign.world_map_last_pin = 7;
+    let written = save.write_original(&blank).expect("written");
+    let back = Save::parse(&written.bytes).expect("reads");
+    assert_eq!(back.campaign.world_map_last_pin, 7);
+}
+
+/// `PlotManager::WriteToSave` (0x0075CE00): the file's plot list is the model's, every plot in its order with zero words and
+/// all; a plot the model lacks is not kept from the original.
+#[test]
+fn plot_manager_write_to_save_0x0075ce00_writes_the_models_list_in_its_order() {
+    use daolib_sys::save::SavedPlot;
+    let blank = daolib_sys::save::blank().expect("blank");
+    let mut save = Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        0,
+    );
+    save.hero.id = 4;
+    save.hero.template = "default_player".into();
+    save.hero.tag = "player".into();
+    let plot = |guid: &str, word: u32| SavedPlot {
+        guid: guid.into(),
+        words: [word, 0, 0, 0],
+    };
+    save.party.plots = vec![plot("B-PLOT", 2), plot("A-PLOT", 0), plot("C-PLOT", 4)];
+    let first = save.write_original(&blank).expect("written");
+    let back = Save::parse(&first.bytes).expect("reads");
+    assert_eq!(back.party.plots, save.party.plots);
+    // Written over that file, a shorter and reordered list is the list: the plot left out is gone.
+    let mut again = Save::parse(&first.bytes).expect("reads");
+    again.party.plots = vec![plot("C-PLOT", 4), plot("A-PLOT", 1)];
+    let second = again.write_original(&first.bytes).expect("written");
+    let back = Save::parse(&second.bytes).expect("reads");
+    assert_eq!(back.party.plots, again.party.plots);
+}
+
+/// `CAppearance::SaveToStruct` (0x00748E90): the heraldry list (16326) is resized to 7 and each slot's byte written
+/// (`GetSlotHeraldry` 0x00747D70), read back as written, over core's blank save.
+#[test]
+fn appearance_save_to_struct_0x00748e90_writes_the_seven_heraldry_slots() {
+    let blank = daolib_sys::save::blank().expect("blank");
+    let mut save = Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        0,
+    );
+    save.hero.id = 4;
+    save.hero.template = "default_player".into();
+    save.hero.tag = "player".into();
+    save.hero.appearance.heraldry = vec![1, 0, 2, 0, 0, 0, 3];
+    let written = save.write_original(&blank).expect("written");
+    let back = Save::parse(&written.bytes).expect("reads");
+    assert_eq!(back.hero.appearance.heraldry, vec![1, 0, 2, 0, 0, 0, 3]);
+}

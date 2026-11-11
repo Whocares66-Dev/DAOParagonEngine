@@ -329,12 +329,12 @@ fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::Locals {
     let mut locals = paragon_core::Locals::default();
     for (name, value) in vars {
         match value {
-            TemplateVar::Int(v) => _ = locals.ints.insert(name, v),
-            TemplateVar::Float(v) => _ = locals.floats.insert(name, v),
-            TemplateVar::String(v) => _ = locals.strings.insert(name, v),
+            TemplateVar::Int(v) => _ = locals.ints.declare(name, v),
+            TemplateVar::Float(v) => _ = locals.floats.declare(name, v),
+            TemplateVar::String(v) => _ = locals.strings.declare(name, v),
             // A resource is GetLocalResource's, not GetLocalString's: a talk trigger's
             // TRIG_TALK_DIALOG_OVERRIDE (sf-creatures, the basement's first door).
-            TemplateVar::Resource(v) => _ = locals.resources.insert(name, v),
+            TemplateVar::Resource(v) => _ = locals.resources.declare(name, v),
         }
     }
     locals

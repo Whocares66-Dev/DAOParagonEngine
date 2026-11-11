@@ -1396,6 +1396,8 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
     if (v.world_map_secondary)
         c.worldMap.secondaryMap = Wide(v.world_map_secondary);
     c.worldMap.guiStatus = static_cast<uint32_t>(v.world_map_gui);
+    // The last pin clicked (WorldMap::WriteToSave 0x00700FE0 writes +0xB8 as 0x4197).
+    c.worldMap.lastPinClicked = v.world_map_last_pin;
     // A map or a pin the file lacks is made only for a file with no maps (a blank's): an original's lists every one it has.
     const bool fresh_maps = c.worldMap.maps.empty();
     for (const auto &p : Span(v.pins, v.pin_count))
@@ -1531,20 +1533,31 @@ void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)
         p.itemStorage = std::move(stored);
         p.newItems.assign(v.new_items, v.new_items + v.new_item_count);
     }
-    for (const auto &e : Span(v.plots, v.plot_count))
+    // The plot manager's list is the model's, every plot in its order (PlotManager::WriteToSave 0x0075CE00 writes the whole
+    // list from its head): each entry keeps the file's source where it had the plot, and one the file lacked is made; a plot
+    // of the file's that the model lacks is not written.
     {
-        const std::wstring guid = Wide(e.guid);
-        auto at = std::find_if(p.plots.begin(), p.plots.end(), [&](const auto &x) { return SameText(x.guid, guid); });
-        if (at == p.plots.end())
+        std::vector<sv::PlotEntry> plots;
+        for (const auto &e : Span(v.plots, v.plot_count))
         {
-            p.plots.push_back({});
-            at = p.plots.end() - 1;
-            // A GUID is written as the engine writes one, in capitals.
-            at->guid = guid;
-            for (auto &c : at->guid)
-                c = static_cast<wchar_t>(std::towupper(c));
+            const std::wstring guid = Wide(e.guid);
+            const auto at = std::find_if(p.plots.begin(), p.plots.end(), [&](const auto &x) { return SameText(x.guid, guid); });
+            sv::PlotEntry entry;
+            if (at != p.plots.end())
+            {
+                entry = *at;
+            }
+            else
+            {
+                // A GUID is written as the engine writes one, in capitals.
+                entry.guid = guid;
+                for (auto &c : entry.guid)
+                    c = static_cast<wchar_t>(std::towupper(c));
+            }
+            entry.flags = {e.words[0], e.words[1], e.words[2], e.words[3]};
+            plots.push_back(std::move(entry));
         }
-        at->flags = {e.words[0], e.words[1], e.words[2], e.words[3]};
+        p.plots = std::move(plots);
     }
     // The journal's unread codex entries are the world's: as given.
     p.unreadCodex.clear();
@@ -1803,6 +1816,13 @@ extern "C"
             parsed->gender = meta->gender;
             parsed->race = meta->race;
             parsed->background = meta->background;
+            // The module lists (WriteMetadata 0x00648110, 0x41A9 and 0x41AA together): given when the module list is not
+            // empty, else the file's ride along.
+            if (meta->modules[0])
+            {
+                parsed->modules = Wide(meta->modules);
+                parsed->moduleOverrides = Wide(meta->module_overrides);
+            }
             auto written = core::SaveMeta::Write(bytes, *parsed);
             if (!written)
             {

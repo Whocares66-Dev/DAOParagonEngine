@@ -927,6 +927,23 @@ impl Meta {
         put(&mut m.area, &self.area);
         put(&mut m.name, &self.name);
         put(&mut m.character, &self.character);
+        // The module lists, both or neither (`WriteMetadata` 0x00648110 writes 0x41A9 and 0x41AA together): written when the
+        // module list is given, which a played game's never is empty; the file's own ride along otherwise. A list the
+        // buffers cannot hold is an error, not a cut one.
+        if !self.modules.is_empty() {
+            for (text, to) in [
+                (&self.modules, &mut m.modules),
+                (&self.module_overrides, &mut m.module_overrides),
+            ] {
+                if text.len() >= to.len() {
+                    return Err(crate::Error(format!(
+                        "a module list of {} bytes does not fit the metadata",
+                        text.len()
+                    )));
+                }
+                put(to, text);
+            }
+        }
         let original = original.unwrap_or_default();
         let raw = unsafe { sys::dl_save_meta_write(original.as_ptr(), original.len(), &m) };
         if raw.is_null() {

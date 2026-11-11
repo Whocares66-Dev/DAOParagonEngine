@@ -552,7 +552,7 @@ impl Functions<'_> {
             if let Some(x) = self.world.get_mut(o)
                 && x.locals.ints.get(crate::effects::death::SPAWN_DEAD) == Some(&1)
             {
-                x.locals.ints.insert(crate::effects::death::SPAWN_DEAD.to_owned(), 0);
+                x.locals.set_int(crate::effects::death::SPAWN_DEAD, 0);
             }
         }
         if creature && crate::party::in_party(self.world, o) {

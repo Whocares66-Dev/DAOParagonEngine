@@ -13,16 +13,16 @@ pub const RESOURCE_TEXT: u8 = 12;
 /// `texts` are (name, type, text).
 pub fn set_vars(locals: &mut Locals, ints: &[(String, i64)], floats: &[(String, f32)], texts: &[(String, u8, String)]) {
     for (name, value) in ints {
-        locals.ints.insert(name.clone(), *value as i32);
+        locals.ints.declare(name.clone(), *value as i32);
     }
     for (name, value) in floats {
-        locals.floats.insert(name.clone(), *value);
+        locals.floats.declare(name.clone(), *value);
     }
     for (name, kind, value) in texts {
         if *kind == RESOURCE_TEXT {
-            locals.resources.insert(name.clone(), value.clone());
+            locals.resources.declare(name.clone(), value.clone());
         } else {
-            locals.strings.insert(name.clone(), value.clone());
+            locals.strings.declare(name.clone(), value.clone());
         }
     }
 }
@@ -39,7 +39,7 @@ pub fn declared_locals(
     let mut l = Locals::default();
     set_vars(&mut l, ints, floats, texts);
     if let Some(n) = area_id {
-        l.ints.insert("AREA_ID".into(), n);
+        l.ints.declare("AREA_ID".into(), n);
     }
     l
 }

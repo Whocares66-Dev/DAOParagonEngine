@@ -669,8 +669,9 @@ pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
     let Some(o) = world.get_mut(creature) else {
         return false;
     };
-    *o.locals.ints.entry(AMBIENT_SYSTEM_STATE.into()).or_insert(0) |= AMBIENT_ENABLED;
-    o.locals.ints.insert(AMBIENT_ANIM_PATTERN.into(), ambient);
+    let state = o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0) | AMBIENT_ENABLED;
+    o.locals.set_int(AMBIENT_SYSTEM_STATE, state);
+    o.locals.set_int(AMBIENT_ANIM_PATTERN, ambient);
     true
 }
 

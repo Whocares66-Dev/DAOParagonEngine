@@ -415,13 +415,12 @@ impl Functions<'_> {
             // 0x007F457A create it), and builds or removes the controller either way.
             let o = m.pop_object()?;
             let enable = m.pop_int()?;
-            if let Some(v) = self
+            if let Some(c) = self
                 .world
                 .get_mut(o)
-                .filter(|c| c.kind == ObjectType::Creature)
-                .and_then(|c| c.locals.ints.get_mut(PHYSICS_DISABLED))
+                .filter(|c| c.kind == ObjectType::Creature && c.locals.ints.contains_key(PHYSICS_DISABLED))
             {
-                *v = i32::from(enable == 0);
+                c.locals.set_int(PHYSICS_DISABLED, i32::from(enable == 0));
             }
             return Ok(());
         }

@@ -1,7 +1,12 @@
 //! Contracts of the hero import's list (`SaveLoadProxy::RefreshHeroes(1)` 0x006CFB60, run by
 //! `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0), through core's public API alone.
 
-use paragon_core::panels::saves::{import_enabled_after_refresh, import_leaves_out};
+mod common;
+
+use paragon_core::panels::saves::{
+    get_module_list_with_current, get_module_override_list_with_current, import_enabled_after_refresh,
+    import_leaves_out, module_override_tag,
+};
 
 fn rows(rows: &[(&str, &str)]) -> Vec<(String, String)> {
     rows.iter().map(|(m, o)| ((*m).into(), (*o).into())).collect()
@@ -118,4 +123,96 @@ fn write_event_queue_0x0064a9d0_keeps_plain_events_of_every_type() {
     let ids: Vec<_> = queued(&w).iter().map(|e| e.0).collect();
     assert_eq!(ids, [0x10, 99], "due ones are delivered and freed");
     assert!(w.next_due().is_none(), "a plain event is handed to no script");
+}
+
+/// `GetModuleListWithCurrent` (0x0062A3B0): the module played is added once, after a separator where the list lacks one; a list
+/// that already holds the name (anywhere in it) is answered as it is, and an empty one gives the name alone.
+#[test]
+fn get_module_list_with_current_0x0062a3b0_adds_the_module_once() {
+    let mut list = String::new();
+    assert_eq!(
+        get_module_list_with_current(&mut list, "single player"),
+        "single player;"
+    );
+    let mut list = "dao_prc_ep_1;".to_owned();
+    assert_eq!(
+        get_module_list_with_current(&mut list, "single player"),
+        "dao_prc_ep_1;single player;"
+    );
+    let mut list = "dao_prc_ep_1".to_owned();
+    assert_eq!(
+        get_module_list_with_current(&mut list, "single player"),
+        "dao_prc_ep_1;single player;"
+    );
+    assert_eq!(
+        list, "dao_prc_ep_1;",
+        "the separator is stored back into the hero's list"
+    );
+    let mut list = "single player;".to_owned();
+    assert_eq!(
+        get_module_list_with_current(&mut list, "single player"),
+        "single player;"
+    );
+}
+
+/// `GetModuleOverrideListWithCurrent` (0x0062A560): a module with no tag answers the stored list as it is; with a tag, the tag and
+/// a separator are added on every call, an empty list giving the tag alone, a tag already in it not looked for.
+#[test]
+fn get_module_override_list_with_current_0x0062a560_adds_the_tag_every_time() {
+    let mut list = "ep1".to_owned();
+    assert_eq!(get_module_override_list_with_current(&mut list, ""), "ep1");
+    assert_eq!(list, "ep1", "no tag: nothing is stored back");
+    let mut list = String::new();
+    assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "SP;");
+    let mut list = "SP;".to_owned();
+    assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "SP;SP;");
+    let mut list = "ep1".to_owned();
+    assert_eq!(get_module_override_list_with_current(&mut list, "SP"), "ep1;SP;");
+    assert_eq!(list, "ep1;", "the separator is stored back into the hero's list");
+}
+
+/// 0x0062A560's tag: "SP" for the single-player module, a ModuleOverrides row's tag (the last matching row, its name trimmed,
+/// compared without regard to case) for another, empty for a module with neither.
+#[test]
+fn get_module_override_list_with_current_0x0062a560_finds_the_modules_tag() {
+    assert_eq!(module_override_tag("Single Player", None), "SP");
+    let table = rows(&[(" DAO_PRC_DRK ", "drk"), ("dao_prc_drk", "drk2"), ("other", "x")]);
+    assert_eq!(module_override_tag("dao_prc_drk", Some(&table)), "drk2");
+    assert_eq!(module_override_tag("none", Some(&table)), "");
+}
+
+/// `PlotManager::WriteToSave` (0x0075CE00): the plots are listed in the order the manager's list holds them (the order they
+/// were made, not by key), and a plot whose words are all zero is listed like the rest.
+#[test]
+fn plot_manager_write_to_save_0x0075ce00_lists_every_plot_in_the_order_made() {
+    let mut w = paragon_core::World::default();
+    w.set_plot_flag("zz-plot", 3, true);
+    w.set_plot_flag("aa-plot", 1, true);
+    w.set_plot_flag("mm-plot", 2, true);
+    // Cleared again: the plot stays in the list, with zero words.
+    w.set_plot_flag("aa-plot", 1, false);
+    // A plot set again keeps its place.
+    w.set_plot_flag("zz-plot", 4, true);
+    let keys: Vec<String> = w.plots_stored().into_iter().map(|(k, _)| k).collect();
+    assert_eq!(keys, ["zz-plot", "aa-plot", "mm-plot"]);
+    assert_eq!(w.plots_stored()[1].1, [0; 4]);
+}
+
+/// The variable writer (0x00705A70) writes the variables whose changed byte is set, and every `SetLocal*` that stores sets it
+/// (the setters' flag argument 1, 0x0065685C): a variable set to the value it already had is changed, one never set is not.
+#[test]
+fn script_var_table_writer_0x00705a70_a_set_local_marks_the_variable_changed() {
+    use paragon_core::{LocalKind, Value};
+    use std::sync::Arc;
+    let (mut w, _) = common::world();
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().locals.ints.declare("DECLARED".into(), 5);
+    w.get_mut(hero).unwrap().locals.ints.declare("UNTOUCHED".into(), 1);
+    let args = |name: &str, v: i32| [Value::Object(hero), Value::String(Arc::from(name)), Value::Int(v)];
+    // SetLocalInt (64) to the declared value itself.
+    common::call(&mut w, hero, 64, &args("DECLARED", 5));
+    let locals = &w.get(hero).unwrap().locals;
+    assert!(locals.is_changed(LocalKind::Int, "DECLARED"));
+    assert!(!locals.is_changed(LocalKind::Int, "UNTOUCHED"));
+    assert!(!locals.is_changed(LocalKind::Float, "DECLARED"), "by kind");
 }

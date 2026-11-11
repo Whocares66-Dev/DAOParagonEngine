@@ -49,8 +49,21 @@ pub(crate) struct InstallData<'a> {
 /// 0206a7e: every m2da_base file the game merges, an add-in's among them; of one ID the first file's row, the rows by ID).
 #[cfg(feature = "gui")]
 pub(crate) fn module_overrides(install: &daolib_sys::Index) -> Option<Vec<(String, String)>> {
-    const MODULE_NAME: u32 = 0xC911_2DDA;
     const OVERRIDES: u32 = 0x4612_C7F7;
+    module_overrides_column(install, OVERRIDES)
+}
+
+/// The ModuleOverrides table's rows as (ModuleName, the tag column 0x634D845D), which `GetModuleOverrideListWithCurrent`
+/// (0x0062A560) adds to a save's override list.
+#[cfg(feature = "gui")]
+pub(crate) fn module_override_tags(install: &daolib_sys::Index) -> Option<Vec<(String, String)>> {
+    const TAG: u32 = 0x634D_845D; // the tag column read at 0x0062A560's loop
+    module_overrides_column(install, TAG)
+}
+
+#[cfg(feature = "gui")]
+fn module_overrides_column(install: &daolib_sys::Index, column: u32) -> Option<Vec<(String, String)>> {
+    const MODULE_NAME: u32 = 0xC911_2DDA; // ModuleName, 0x0062A560's and 0x006CFB60's tests
     // `GdaStore::FindTableByName` (0x004E0590): the m2da_base row whose label is the name, in any case.
     let worksheet = install.prefix_files("m2da_base").ok()?.into_iter().find_map(|file| {
         install.table_rows(&file).ok()?.into_iter().find(|&id| {
@@ -67,8 +80,8 @@ pub(crate) fn module_overrides(install: &daolib_sys::Index) -> Option<Vec<(Strin
             .filter_map(|id| {
                 let row = install.worksheet_row(worksheet, id).ok()?;
                 let module = row.hashed(MODULE_NAME)?.text()?.to_owned();
-                let overrides = row.hashed(OVERRIDES)?.text()?.to_owned();
-                Some((module, overrides))
+                let value = row.hashed(column)?.text()?.to_owned();
+                Some((module, value))
             })
             .collect(),
     )

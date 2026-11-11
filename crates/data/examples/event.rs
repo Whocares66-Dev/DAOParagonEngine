@@ -101,9 +101,9 @@ fn main() {
         }
         for (name, value) in utc.vars() {
             match value {
-                TemplateVar::Int(v) => _ = o.locals.ints.insert(name, v),
-                TemplateVar::Float(v) => _ = o.locals.floats.insert(name, v),
-                TemplateVar::String(v) | TemplateVar::Resource(v) => _ = o.locals.strings.insert(name, v),
+                TemplateVar::Int(v) => _ = o.locals.ints.declare(name, v),
+                TemplateVar::Float(v) => _ = o.locals.floats.declare(name, v),
+                TemplateVar::String(v) | TemplateVar::Resource(v) => _ = o.locals.strings.declare(name, v),
             }
         }
     }

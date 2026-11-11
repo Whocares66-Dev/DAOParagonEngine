@@ -358,14 +358,28 @@ fn remove_invalid_characters(text: &str, fallback: &str) -> String {
 /// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
 /// class by property 27, the level by 15, the race and gender of the hero, the background by 37; `ui/saves.rs`
 /// `write_meta` keeps the same for Paragon's own).
-fn meta_of(world: &World) -> Meta {
+///
+/// The hero's name is the text of its name LocString (+0xD4; `GetText`, called at 0x006481A4): the name a script or the player gave it,
+/// else its string id's text, empty where it has neither. The module list and the override list are the hero's own with the
+/// module being played added (`GetModuleListWithCurrent` called at 0x00648225, `GetModuleOverrideListWithCurrent` at 0x00648267; [`paragon_core::panels::saves`]).
+/// The story (0x407F) is the text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330); what sets that
+/// LocString has no reading yet (listed for a sweep), so Paragon gives no story and the file's rides along.
+fn meta_of(world: &World, save: &Save) -> Meta {
     let script = world.resource::<crate::scripting::ScriptWorld>();
     let w = &script.0;
     let h = w.hero();
     let character = w
         .get(h)
-        .map(|o| o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone()))
+        .map(|o| {
+            o.strings.get("name").cloned().unwrap_or_else(|| {
+                let id = o.state.get("name_strref").copied().filter(|id| *id > 0);
+                id.zip(world.get_resource::<crate::conversation::dialogue::Talks>())
+                    .and_then(|(id, talks)| talks.string(id as u32))
+                    .unwrap_or_default()
+            })
+        })
         .unwrap_or_default();
+    let (modules, module_overrides) = module_lists(world, save);
     #[cfg(feature = "gui")]
     let area = world
         .get_resource::<crate::ui::gui::SharedTree>()
@@ -385,9 +399,35 @@ fn meta_of(world: &World) -> Meta {
         background: paragon_core::property(w, h, 37, 1) as i32,
         // Not written: the file's own rides along (dl_save_meta_write).
         story: String::new(),
-        modules: String::new(),
-        module_overrides: String::new(),
+        modules,
+        module_overrides,
     }
+}
+
+/// The metadata's ModuleList (0x41A9) and ModuleOverrides (0x41AA) of the game being saved: the hero's lists in `save` with the
+/// module being played added ([`paragon_core::panels::saves::get_module_list_with_current`], the override list with the module's tag,
+/// `module_override_tag`). Neither is written where no module is being played (0x006481F9, 0x00648206): both empty, which
+/// leaves the file's. The separators the engine stores back into the hero's list are not (its own writer, `SaveQuickbars`
+/// 0x0062B1E0, is not Paragon's here).
+fn module_lists(world: &World, save: &Save) -> (String, String) {
+    let module = &world.resource::<crate::scripting::ScriptWorld>().0.module_name;
+    if module.is_empty() {
+        return Default::default();
+    }
+    #[cfg(feature = "gui")]
+    let table = world
+        .get_resource::<crate::world::level::Install>()
+        .and_then(|i| crate::scripting::install_data::module_override_tags(&i.0));
+    #[cfg(not(feature = "gui"))]
+    let table = None;
+    let tag = paragon_core::panels::saves::module_override_tag(module, table.as_deref());
+    let modules =
+        paragon_core::panels::saves::get_module_list_with_current(&mut save.hero.module_names.clone(), module);
+    let overrides = paragon_core::panels::saves::get_module_override_list_with_current(
+        &mut save.hero.module_overrides.clone(),
+        &tag,
+    );
+    (modules, overrides)
 }
 
 /// The running game written as a save of the original: over `base`, else (`base` none, and the game not loaded from a save
@@ -408,7 +448,7 @@ pub fn save_original(
             .map(|l| l.name.clone())
             .filter(|n| !n.starts_with("paragon:") && !n.ends_with(".json")),
     };
-    let meta = meta_of(world);
+    let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
     let script = &world.resource::<crate::scripting::ScriptWorld>().0;
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
     write_slot(
@@ -444,7 +484,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, any: bool) -> Result<
         crate::save::capture::capture_game(world)?
     };
     let base = loaded_base(world);
-    let meta = meta_of(world);
+    let meta = meta_of(world, &save); // WriteMetadata's call, 0x006C699E
     let script = &world.resource::<crate::scripting::ScriptWorld>().0;
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
     let root = daolib_sys::save::own_characters_dir();

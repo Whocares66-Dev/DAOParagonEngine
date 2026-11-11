@@ -18,7 +18,9 @@ pub(crate) mod properties;
 pub mod rooms;
 pub mod transition;
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::Hash;
 
 use crate::commands::{CommandData, Location};
 use crate::effects::EffectData;
@@ -116,23 +118,190 @@ impl ObjectType {
     }
 }
 
+/// The plot manager's plots (`PlotManager` +0x8, a `std::list` of (key, four words) nodes: 0x0075CE00 walks it from the head
+/// to write the save, every entry, in the order the list holds): kept in the order they were made, which a save's plot list
+/// shows. A key found by hash beside the list; nothing is ever taken out but all of them (`create_party`).
+#[derive(Clone, Debug, Default)]
+struct PlotContainer {
+    entries: Vec<(String, [u32; 4])>,
+    index: HashMap<String, usize>,
+}
+
+impl PlotContainer {
+    fn get(&self, key: &str) -> Option<[u32; 4]> {
+        self.index.get(key).map(|&i| self.entries[i].1)
+    }
+
+    /// The words of `key`, the entry made at the end of the list where there is none.
+    fn entry(&mut self, key: &str) -> &mut [u32; 4] {
+        let i = *self.index.entry(key.to_owned()).or_insert_with(|| {
+            self.entries.push((key.to_owned(), [0; 4]));
+            self.entries.len() - 1
+        });
+        &mut self.entries[i].1
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.index.clear();
+    }
+}
+
 /// An object's local variables by name, as `GetLocal*` and `SetLocal*` keep them: its template's
 /// VarTable's, then what scripts set. A variable never set reads as its type's zero.
 #[derive(Clone, Debug, Default)]
 pub struct Locals {
-    pub ints: HashMap<String, i32>,
-    pub floats: HashMap<String, f32>,
-    pub strings: HashMap<String, String>,
-    pub objects: HashMap<String, u32>,
+    pub ints: Vars<i32>,
+    pub floats: Vars<f32>,
+    pub strings: Vars<String>,
+    pub objects: Vars<u32>,
     pub events: HashMap<String, EventData>,
     pub effects: HashMap<String, EffectData>,
     /// Resources by name (`GetLocalResource`), held as their names.
-    pub resources: HashMap<String, String>,
+    pub resources: Vars<String>,
     pub locations: HashMap<String, Location>,
-    /// Players and item properties by name, as the handles the scripts gave (objects.rs).
+    /// Players and item properties by name, as the handles the scripts gave (objects.rs). `GetSaveLabelForType` (0x007024A0)
+    /// and `WriteValueField` (0x00702BC0) handle only int, float, string, object and resource, so these are not saved.
     pub players: HashMap<String, crate::vm::value::Value>,
     pub commands: HashMap<String, CommandData>,
     pub item_properties: HashMap<String, crate::vm::value::Value>,
+}
+
+/// The kinds of variable a save keeps (`ScriptVarTable`'s SVI1, SVF1, SVS1, SVO1 and SVR1 elements): `GetSaveLabelForType`
+/// (0x007024A0) and `WriteValueField` (0x00702BC0) handle only these five; the writer and the readers (0x00705E90, 0x007053D0)
+/// skip the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LocalKind {
+    Int,
+    Float,
+    Text,
+    Object,
+    Resource,
+}
+
+/// One type's variables of an object: a `ScriptVariableTable` bucket. Every write through it sets the variable's changed byte
+/// (the record's +0x10), as the exe's table setters do, so no writer can leave an engine-set value out of a save;
+/// `ScriptVariableTable::WriteToSave` (0x00705A70) writes only the changed ones. Only [`Vars::declare`], the template's
+/// declaration of a variable, leaves the byte clear. Reads are the map's.
+#[derive(Clone, Debug)]
+pub struct Vars<T> {
+    map: HashMap<String, T>,
+    changed: HashSet<String>,
+}
+
+impl<T> Default for Vars<T> {
+    fn default() -> Self {
+        Vars {
+            map: HashMap::new(),
+            changed: std::collections::HashSet::new(),
+        }
+    }
+}
+
+impl<T> Vars<T> {
+    pub fn get<Q: ?Sized + Hash + Eq>(&self, name: &Q) -> Option<&T>
+    where
+        String: Borrow<Q>,
+    {
+        self.map.get(name)
+    }
+    pub fn contains_key<Q: ?Sized + Hash + Eq>(&self, name: &Q) -> bool
+    where
+        String: Borrow<Q>,
+    {
+        self.map.contains_key(name)
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &T)> {
+        self.map.iter()
+    }
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.map.keys()
+    }
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.map.values()
+    }
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+    /// Whether the variable's changed byte is set.
+    pub fn is_changed<Q: ?Sized + Hash + Eq>(&self, name: &Q) -> bool
+    where
+        String: Borrow<Q>,
+    {
+        self.changed.contains(name)
+    }
+    /// Every variable becomes the template's declaration: the changed bytes are cleared.
+    pub fn mark_all_declared(&mut self) {
+        self.changed.clear();
+    }
+    /// A setter's store: the value is kept and the changed byte set.
+    pub fn insert(&mut self, name: String, value: T) -> Option<T> {
+        self.changed.insert(name.clone());
+        self.map.insert(name, value)
+    }
+    /// The template's declaration of a variable: the value is kept and the changed byte left as it is.
+    pub fn declare(&mut self, name: String, value: T) -> Option<T> {
+        self.map.insert(name, value)
+    }
+    /// A variable edited in place: the changed byte is set.
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut T> {
+        let v = self.map.get_mut(name)?;
+        self.changed.insert(name.to_owned());
+        Some(v)
+    }
+    pub fn remove(&mut self, name: &str) -> Option<T> {
+        self.changed.remove(name);
+        self.map.remove(name)
+    }
+    pub fn clear(&mut self) {
+        self.map.clear();
+        self.changed.clear();
+    }
+}
+
+impl<T> std::ops::Index<&str> for Vars<T> {
+    type Output = T;
+    fn index(&self, name: &str) -> &T {
+        &self.map[name]
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Vars<T> {
+    type Item = (&'a String, &'a T);
+    type IntoIter = std::collections::hash_map::Iter<'a, String, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.iter()
+    }
+}
+
+impl Locals {
+    /// The variables held now are the declaration (a campaign's, a template's): no changed byte is set.
+    pub fn mark_all_declared(&mut self) {
+        self.ints.mark_all_declared();
+        self.floats.mark_all_declared();
+        self.strings.mark_all_declared();
+        self.objects.mark_all_declared();
+        self.resources.mark_all_declared();
+    }
+
+    /// Whether the variable's changed byte is set.
+    pub fn is_changed(&self, kind: LocalKind, name: &str) -> bool {
+        match kind {
+            LocalKind::Int => self.ints.is_changed(name),
+            LocalKind::Float => self.floats.is_changed(name),
+            LocalKind::Text => self.strings.is_changed(name),
+            LocalKind::Object => self.objects.is_changed(name),
+            LocalKind::Resource => self.resources.is_changed(name),
+        }
+    }
+
+    /// An int set as a script's `SetLocalInt` (create 1) does: stored and marked changed.
+    pub fn set_int(&mut self, name: &str, value: i32) {
+        self.ints.insert(name.to_owned(), value);
+    }
 }
 
 /// A journal entry as a save keeps it (`QEST`).
@@ -639,7 +808,7 @@ pub struct World {
     /// The plot flags set, by plot and flag.
     /// Each plot's stored flags (0 to 127, flag n bit n % 32 of word n / 32), by its GUID (or the
     /// name it was asked by, for a plot the host doesn't know), lowercase; the file's until set.
-    plots: HashMap<String, [u32; 4]>,
+    plots: PlotContainer,
     /// How deep plot scripts are asking one another (plots.rs).
     pub(crate) plot_depth: u32,
     /// Groups set hostile to one another, either way round.
@@ -904,7 +1073,7 @@ impl Default for World {
             next_command: 1,
             hero: OBJECT_INVALID,
             party: OBJECT_INVALID,
-            plots: HashMap::new(),
+            plots: PlotContainer::default(),
             plot_depth: 0,
             listeners: Vec::new(),
             conversations: Vec::new(),
@@ -1332,12 +1501,11 @@ impl World {
         self.ids.load(pool, cursor);
     }
 
-    /// Every plot's stored words by its key (its GUID, lowercase, or the name it was asked by): what a save's plot
-    /// manager keeps.
+    /// Every plot's stored words by its key (its GUID, lowercase, or the name it was asked by), in the order the plots were
+    /// made and zero words included: what a save's plot manager keeps (`PlotManager::WriteToSave` 0x0075CE00 walks its list
+    /// from the head and writes every entry).
     pub fn plots_stored(&self) -> Vec<(String, [u32; 4])> {
-        let mut all: Vec<_> = self.plots.iter().map(|(k, w)| (k.clone(), *w)).collect();
-        all.sort();
-        all
+        self.plots.entries.clone()
     }
 
     /// A plot's stored words as a save keeps them, by its GUID.
@@ -1585,16 +1753,16 @@ impl World {
     pub fn plot_flag(&self, plot: &str, flag: i32) -> bool {
         self.plots
             .get(&plot.to_ascii_lowercase())
-            .is_some_and(|w| crate::world::plots::stored(w, flag))
+            .is_some_and(|w| crate::world::plots::stored(&w, flag))
     }
 
     /// A plot's stored words by its key (plots.rs), `file`'s where none are kept yet.
     pub fn plot_words(&self, key: &str, file: [u32; 4]) -> [u32; 4] {
-        self.plots.get(key).copied().unwrap_or(file)
+        self.plots.get(key).unwrap_or(file)
     }
 
     pub(crate) fn set_plot_words(&mut self, key: &str, words: [u32; 4]) {
-        self.plots.insert(key.to_owned(), words);
+        *self.plots.entry(key) = words;
     }
 
     /// Whether two groups are hostile (`GetGroupHostility`, 0x0064B9A0: DAOLib
@@ -1653,7 +1821,7 @@ impl World {
     /// Sets a plot's stored flag as kept here, without its file's state or its script:
     /// `Functions::set_plot_flag` is the engine's write.
     pub fn set_plot_flag(&mut self, plot: &str, flag: i32, set: bool) {
-        let words = self.plots.entry(plot.to_ascii_lowercase()).or_default();
+        let words = self.plots.entry(&plot.to_ascii_lowercase());
         if (0..crate::world::plots::FIRST_DEFINED).contains(&flag) {
             let bit = 1u32 << (flag % 32);
             let word = &mut words[(flag / 32) as usize];
