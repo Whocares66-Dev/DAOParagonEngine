@@ -14,8 +14,8 @@
 //!   call of IGraphicsInternal slot 1, StartRenderer 0x00529C70, which makes the maps: Create at
 //!   0x00529DD1), so SetDetailLevel only stores it (0x004557A0) and Create takes its size from it and
 //!   always the reaches 10 and 30 (0x004555E6). Only a detail changed while the game runs gives the
-//!   reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3 (0x004556E0); Paragon reads the options once,
-//!   so its maps are always 10 and 30. UpdateSplits (0x00453740) widens the reaches (n' = n + d, f' = f + d, d = a*(20-n))
+//!   reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3 (0x004556E0); Paragon's `apply` follows them
+//!   (core's `ShadowMaps::reaches`). UpdateSplits (0x00453740) widens the reaches (n' = n + d, f' = f + d, d = a*(20-n))
 //!   only when the camera's float +0x138 `a` is above 0.4; that float is 0 from the camera's constructor (0x00465E71) and its
 //!   only writer, SetFloat138 (0x00465690), has no caller found, so in the shipped game the branch is never taken and the
 //!   reaches stay 10 and 30 (lib-agent-2; DAOLib dev/FRAME_EFFECTS.md, d8800e2, SetLightDirection and UpdateSplits).
@@ -79,8 +79,8 @@ use paragon_core::shadow_maps::ShadowMaps;
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
 /// at every detail the game starts with.
-const NEAR_REACH: f32 = 10.0;
-const FAR_REACH: f32 = 30.0;
+const NEAR_REACH: f32 = paragon_core::shadow_maps::CREATED_REACHES.0;
+const FAR_REACH: f32 = paragon_core::shadow_maps::CREATED_REACHES.1;
 /// The most a sun's way is from straight up before it is held there (0x00BF2090), in radians.
 const STEEPEST: f32 = 0.6;
 /// The slice's depth in the sun's frame that a caster may pass it by on the light's side (0x00453DD5).
@@ -298,13 +298,19 @@ fn apply(
     library: Res<ShadowLibrary>,
     mut shaders: ResMut<Assets<Shader>>,
     mut map: ResMut<DirectionalLightShadowMap>,
-    mut suns: Query<(&mut DirectionalLight, Ref<VanillaSun>)>,
+    mut suns: Query<(&mut DirectionalLight, &mut CascadeShadowConfig, Ref<VanillaSun>)>,
     added: Query<(Entity, Has<CastsShadow>), (Added<Sorted>, Without<Dome>)>,
 ) {
     let maps = quality.maps();
-    for (mut sun, vanilla) in &mut suns {
+    for (mut sun, mut cascades, vanilla) in &mut suns {
         if vanilla.is_added() || quality.is_changed() {
             sun.shadow_maps_enabled = maps.is_some();
+            // A level changed while the game runs gives the reaches by the level (`SetDetailLevel` 0x004556E0, tables
+            // near 0/5/7/10, far 0/15/20/30, written at 0x00455728); level 0 has no maps.
+            let (near, far) = quality.0.reaches();
+            if maps.is_some() && near > 0.0 {
+                cascades.bounds = vec![near, far];
+            }
         }
     }
     if quality.is_changed()

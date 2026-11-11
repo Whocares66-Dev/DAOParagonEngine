@@ -308,10 +308,6 @@ impl EmitterSim {
     }
 }
 
-/// The distance an emitter fades out past, by its MMHNodeEmitLod, at the game's highest detail
-/// (GraphicsDetailLevel 3, 0x00458EB0): 1000, 80 and 30 m.
-const LOD_DISTANCES: [f32; 3] = [1000.0, 80.0, 30.0];
-
 /// An object placed with its emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940: the place, then
 /// `UpdateMotionFrames(1)` on every emitter, so an emitter's previous frame is the new one and no particle is born along the
 /// move; plain `SetPlace` leaves them). Sent for the object a script placed, which the level loader's placed models do at
@@ -328,6 +324,8 @@ pub(crate) struct EmitterDraw<'w, 's> {
     /// The emitters' sort centres (#380).
     bounds: Query<'w, 's, &'static mut Aabb>,
     teleports: MessageReader<'w, 's, PlaceTeleport>,
+    /// The graphics detail the emitters' distances follow (`SetGraphicsDetailLevel` 0x00458EB0).
+    quality: Option<Res<'w, crate::render::shadow::Quality>>,
 }
 
 /// An emitter's place and inheritance frame the step before: its own where it has been stepped, else where it now is, and
@@ -371,7 +369,13 @@ pub(crate) fn simulate_emitters(
         meshes,
         bounds,
         teleports,
+        quality,
     } = &mut draw;
+    let lod_distances = paragon_core::shadow_maps::emitter_lod_distances(
+        quality
+            .as_ref()
+            .map_or(paragon_core::shadow_maps::DETAIL_MOST, |q| q.0.detail()),
+    );
     let teleported: Vec<Entity> = teleports.read().map(|t| t.0).collect();
     budget.next_frame();
     let ground = ground.as_deref();
@@ -538,7 +542,12 @@ pub(crate) fn simulate_emitters(
             // 0 past it, at most 0.1 a frame (a second whole); at 0 it is hidden. The driver restarts the direction each
             // frame (FadeIn 0x0053DCD0, FadeOut 0x0053DCB0), so the emitter's own step (UpdateDistanceFade 0x0053F070) is
             // this one move.
-            let reach = LOD_DISTANCES[(emitter.lod as usize).min(2)];
+            // The level's distances are set by SetGraphicsDetailLevel, which the start-up and a changed option both call.
+            let reach = lod_distances
+                .get(emitter.lod as usize)
+                .or(lod_distances.last())
+                .copied()
+                .unwrap_or_default();
             let toward = if at.distance_squared(eye.at) < reach * reach {
                 1.0
             } else {

@@ -1,10 +1,28 @@
 //! The language the install is in, as the exe names it.
 //!
 //! `Language::ReadInstalledCode` (0x00402270) reads the string value `Language` of `HKLM\SOFTWARE\BioWare\Dragon Age`
-//! (at most 256 characters; the host reads the registry), and `Language::CodeToLocaleName` (0x00402390) turns that code to
+//! into a 256-byte buffer, so 128 UTF-16 units with the terminator at most (the host reads the registry; [`installed_code`] is what it makes of the answer), and `Language::CodeToLocaleName` (0x00402390) turns that code to
 //! the locale folder's name, comparing without case against the nine codes at 0x00ADE188..0x00ADE208. A code that isn't one
 //! of them gives no locale. `SetUpFileAliases` (0x0040F000) searches the installed locale first, then "en-us", for the
 //! language entries (the voice-over language and the talk tables).
+
+/// The bytes `ReadInstalledCode` gives `RegQueryValueExW` for the value (cbData set to 0x100 at 0x00402270).
+pub const INSTALLED_CODE_BYTES: usize = 0x100;
+
+/// What `Language::ReadInstalledCode` (0x00402270) makes of the registry's answer: `value` is the data
+/// `RegQueryValueExW` returned (`None` if the key or the value could not be opened or read: the string stays empty,
+/// 0x00402308 and 0x0040233A) and `cb_data` the byte size it returned. A size of 0 or over 0x100 bytes
+/// (`cbData - 1 > 0xFF`, 0x00402349) leaves the code empty (a longer value fails with ERROR_MORE_DATA at 0x0040233A);
+/// else the buffer is assigned as a C string, up to its first NUL.
+pub fn installed_code(value: Option<&[u16]>, cb_data: usize) -> String {
+    let Some(value) = value else { return String::new() };
+    // Language::ReadInstalledCode 0x00402270: the test at 0x00402349, (cbData - 1) > 255 unsigned.
+    if cb_data.wrapping_sub(1) > 255 {
+        return String::new();
+    }
+    let end = value.iter().position(|&u| u == 0).unwrap_or(value.len());
+    String::from_utf16_lossy(&value[..end])
+}
 
 /// The codes the exe knows and their locale names (0x00402390), in the order it compares them.
 const LOCALES: [(&str, &str); 9] = [

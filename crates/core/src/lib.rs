@@ -49,6 +49,7 @@ pub mod move_marker;
 pub mod movement;
 pub mod multi_move;
 pub mod object_node;
+pub mod particle_pull;
 mod party;
 pub mod performing;
 pub mod physics_actor;

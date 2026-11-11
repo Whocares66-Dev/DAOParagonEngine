@@ -9,6 +9,7 @@ use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, 
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
+use paragon_core::particle_pull::target_pull_direction;
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
 const MOST_PARTICLES: usize = 256;
@@ -143,9 +144,9 @@ pub(crate) fn step_emitter(
             } else {
                 0.0
             };
-            if distance > 0.0 {
-                p.position += d / distance * s * h;
-            }
+            // Within 1e-6 of the target the pull goes along the particle's velocity (0x0057C19C, 0x0057C1A8).
+            let direction = Vec3::from(target_pull_direction(d.to_array(), p.velocity.to_array()));
+            p.position += direction * s * h;
             if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
                 p.age = -1.0;
             }
