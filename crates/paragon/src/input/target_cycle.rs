@@ -106,6 +106,26 @@ fn object_name(o: &paragon_core::Object) -> String {
     o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone())
 }
 
+/// The object `id`'s name for `SelectTarget`'s console line. With the interface built (`gui`) and the talk table loaded it is the
+/// name the map shows (a script's, the world's string, the template's: `ui::map::object_name`); otherwise, and in a build
+/// without the interface, it is [`object_name`], from the world alone.
+fn console_name(
+    w: &paragon_core::World,
+    id: u32,
+    install: &daolib_sys::Index,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    names: &mut std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let o = w.get(id)?;
+    #[cfg(feature = "gui")]
+    if let Some(talks) = talks {
+        return Some(crate::ui::map::object_name(w, o, install, talks, names));
+    }
+    #[cfg(not(feature = "gui"))]
+    let _ = (install, talks, names);
+    Some(object_name(o))
+}
+
 /// The rule and the step a message text asks for.
 fn request(text: &str) -> Option<(TargetRule, i32)> {
     Some(match text {
@@ -129,6 +149,8 @@ pub fn cycle(
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut selected: ResMut<SelectedTarget>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut names: Local<std::collections::HashMap<String, String>>,
 ) {
     let asks: Vec<(TargetRule, i32)> = messages
         .read()
@@ -183,7 +205,8 @@ pub fn cycle(
             on_screen,
         });
     }
-    let mut name = |id: u32| Some(object_name(w.get(id)?));
+    let talks = talks.as_deref();
+    let mut name = |id: u32| console_name(w, id, &install.0, talks, &mut names);
     for (rule, step) in asks {
         // `SelectTarget` is called with `StepSortedTarget`'s answer, -1 for no candidate (0x0070EE60, 0x0070F450, 0x0070F550).
         let next = step_sorted_target(&candidates, rule, selected.0, step);
@@ -205,6 +228,7 @@ pub fn perform_actions(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut names: Local<std::collections::HashMap<String, String>>,
 ) {
     for m in messages.read() {
         let (target, secondary) = match m {
@@ -220,7 +244,8 @@ pub fn perform_actions(
                     selected.0.filter(exists),
                     controlled,
                 );
-                select_target(&mut selected, start, |id| Some(object_name(w.get(id)?)));
+                let talks = talks.as_deref();
+                select_target(&mut selected, start, |id| console_name(w, id, &install.0, talks, &mut names));
                 continue;
             }
             KeyMessage::PerformSecondaryActionUnderCursor => match *under {
