@@ -533,7 +533,7 @@ impl Functions<'_> {
                 .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item))
                 .is_some_and(|(slot, _)| matches!(slot, 0 | 1 | 2 | 4..=8)); // 0x007480D0's mapped slots
             if mapped {
-                self.appearance_changed(owner);
+                self.appearance_changed(owner); // SetAppearance call, 0x00756629
                 // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
                 if let Some(o) = self.world.get_mut(owner) {
                     crate::world::creature::recheck_instant(o, true);

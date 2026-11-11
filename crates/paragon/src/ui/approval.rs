@@ -144,7 +144,8 @@ pub fn refresh(
             n.resref,
             n.name
         );
-        tree.alerts.journal_alert(n.mode, &n.resref, &n.name, n.completed, false);
+        tree.alerts
+            .journal_alert(n.mode, &n.resref, &n.name, n.completed, false); // SetPlotFlag's calls, 0x007600A0, 0x007600F0
     }
     for b in quest_banners {
         info!("gui: new quest {} ({}, priority {})", b.resref, b.name, b.priority);

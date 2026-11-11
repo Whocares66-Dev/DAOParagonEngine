@@ -148,7 +148,14 @@ pub fn sliders(
     add(0x11, 374720, 3, -1.0, 1.0, false);
     // Nose: 0 to the race and gender's shapes' count (`GetNoseShapeCount` 0x007FE610: 6, 4, 6, 6, 5, 6), which
     // is how many shapes `NOSE_SHAPES` lists.
-    add(0x1E, 374722, 4, 0.0, NOSE_SHAPES[usize::from(rg.min(5))].len() as f32, true);
+    add(
+        0x1E,
+        374722,
+        4,
+        0.0,
+        NOSE_SHAPES[usize::from(rg.min(5))].len() as f32,
+        true,
+    );
     for (id, label) in [
         (0x1B, 374723),
         (0x19, 374724),

@@ -762,7 +762,7 @@ fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)
 /// layer and the alerts hidden; the GUI mode with neither hides it (`HideHud` 0x00606D50), any other mode closes it
 /// (`CloseHud` 0x00606CF0).
 ///
-/// The alerts' hide in explore and combat under the tutorial control's +0x88, a training mode, is `Tree::training`.
+/// The alerts' hide in explore and combat under the tutorial control's +0x88 (0x0060BDB7), a training mode, is `Tree::training`.
 fn hud_on_mode(mode: GameMode, panel: bool, popup: bool, loading_kind: i32) -> Hud {
     match mode {
         GameMode::Explore | GameMode::Combat => Hud::Up,

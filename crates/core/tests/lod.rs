@@ -204,7 +204,11 @@ fn lod_manager_band_distance_scales_the_dead_who_are_not_in_the_party_and_doors(
     common::set_health(&mut w, other, 0.0);
     common::set_health(&mut w, hero, 0.0);
     assert_eq!(adjusted_distance(&w, other, 10.0, false), 12.0);
-    assert_eq!(adjusted_distance(&w, hero, 10.0, false), 10.0, "a dead party member keeps its distance");
+    assert_eq!(
+        adjusted_distance(&w, hero, 10.0, false),
+        10.0,
+        "a dead party member keeps its distance"
+    );
     assert_eq!(adjusted_distance(&w, door, 10.0, true), 5.0);
     assert_eq!(adjusted_distance(&w, door, 10.0, false), 10.0);
 }
