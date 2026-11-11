@@ -728,3 +728,124 @@ fn event_handler_0x006a25c0_event_16_uses_up_an_items_stack_and_changes_a_creatu
     assert!(w.get(potion).is_none(), "the last one destroys the item");
     assert!(w.get(c).is_some());
 }
+
+/// `EVENT_TYPE_ABILITY_ACQUIRED` (script.ldf), what `QueueAbilityAcquiredEvent` (0x0071A450) queues for an item ability.
+const ABILITY_ACQUIRED: i32 = 73;
+
+/// The hero and an active follower (both in the pool, so with party data) and an available one (in the pool, not in the
+/// active party).
+fn item_party() -> (World, u32, u32, u32) {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let active = creature(&mut w, area);
+    let idle = creature(&mut w, area);
+    set_follower_state(&mut w, active, 1);
+    set_follower_state(&mut w, idle, 2);
+    common::events(&mut w);
+    (w, hero, active, idle)
+}
+
+/// An item of the item ability `ITEM` tagged `tag` put in the hero's backpack, the party's: UnequipItem (393) of an item
+/// no one holds (0x006B7690) puts it there, and the party's `OnItemAdded` (0x006313A0) follows.
+fn into_pack(w: &mut World, tag: &str) -> u32 {
+    let hero = w.hero();
+    let i = item(w, OBJECT_INVALID, 1, ITEM, tag, None);
+    assert_eq!(
+        common::call(w, hero, 393, &[Value::Object(hero), Value::Object(i)]),
+        [Value::Int(1)]
+    );
+    i
+}
+
+/// HasAbility (252) as a script asks it.
+fn has_ability(w: &mut World, c: u32, ability: i32) -> bool {
+    common::call(w, c, 252, &[Value::Object(c), Value::Int(ability)]) == [Value::Int(1)]
+}
+
+/// The ABILITY_ACQUIRED events due, (to whom, ints).
+fn acquired(w: &mut World) -> Vec<(u32, Vec<i32>)> {
+    common::events(w)
+        .into_iter()
+        .filter(|e| e.1 == ABILITY_ACQUIRED)
+        .map(|(to, _, _, ints)| (to, ints))
+        .collect()
+}
+
+/// An item ability entering the party's pack is in each pool member's own ability list, the type-4 vector that
+/// `HasAbility` (0x0071BEC0) reads (`AddItemAbilityToMembers` 0x0062FA70 -> `AddAbility` 0x0071EAC0, its add at 0x0071EB52),
+/// and each is told once (ABILITY_ACQUIRED, int 0 the 1 of a gain, 0x0071EC97); a second item of the ability with another
+/// tag gives no member anything new to be told (the vector holds it: 0x0071EB1C).
+#[test]
+fn add_ability_0x0071eac0_an_items_ability_is_the_creatures_and_told_once() {
+    let (mut w, hero, active, idle) = item_party();
+    into_pack(&mut w, "potion_a");
+    for c in [hero, active, idle] {
+        assert!(has_ability(&mut w, c, ITEM));
+    }
+    let mut told = acquired(&mut w);
+    told.sort();
+    let mut want = vec![(hero, vec![1, ITEM]), (active, vec![1, ITEM]), (idle, vec![1, ITEM])];
+    want.sort();
+    assert_eq!(told, want);
+    into_pack(&mut w, "potion_b");
+    assert!(acquired(&mut w).is_empty());
+    assert!(has_ability_source(&w, hero, ITEM, "potion_b", None));
+}
+
+/// The last item of an item ability leaving the pack takes the ability from every member of the active party as a whole
+/// (`RemoveItemAbilityFromMembers` 0x0062FB40: no item of the ability left, 0x0062FC5F, so `RemoveAbility` kind 3 at
+/// 0x0062FCAC): out of the vector (0x0071EFD5) and told (ABILITY_ACQUIRED with -1, 0x0071EF73). A pool member outside the
+/// active party is not asked (the loop is over the active list, +0x234) and keeps it.
+#[test]
+fn remove_item_ability_from_members_0x0062fb40_the_last_item_takes_it_from_the_active_party() {
+    let (mut w, hero, active, idle) = item_party();
+    let potion = into_pack(&mut w, "potion_a");
+    acquired(&mut w);
+    w.destroy(potion);
+    assert!(!has_ability(&mut w, hero, ITEM));
+    assert!(!has_ability(&mut w, active, ITEM));
+    assert!(has_ability(&mut w, idle, ITEM), "not in the active party");
+    let mut told = acquired(&mut w);
+    told.sort();
+    let mut want = vec![(hero, vec![-1, ITEM]), (active, vec![-1, ITEM])];
+    want.sort();
+    assert_eq!(told, want);
+    // Given again, it is new to the active members only.
+    into_pack(&mut w, "potion_a");
+    let mut told = acquired(&mut w);
+    told.sort();
+    let mut want = vec![(hero, vec![1, ITEM]), (active, vec![1, ITEM])];
+    want.sort();
+    assert_eq!(told, want);
+}
+
+/// An item leaving while an item of the ability with another tag is still held lets go of its own source only
+/// (`FindAbilityItem` 0x006A6400's fallback found at 0x0062FC5F, so `RemoveAbility` kind 2, which skips the vector's erase
+/// at 0x0071EF66): the creature keeps the ability, is told nothing, and the item's tag is no source any more.
+#[test]
+fn remove_item_ability_from_members_0x0062fb40_another_tag_keeps_the_ability() {
+    let (mut w, hero, ..) = item_party();
+    let a = into_pack(&mut w, "potion_a");
+    into_pack(&mut w, "potion_b");
+    acquired(&mut w);
+    w.destroy(a);
+    assert!(has_ability(&mut w, hero, ITEM));
+    assert!(acquired(&mut w).is_empty());
+    assert!(!has_ability_source(&w, hero, ITEM, "potion_a", None));
+    assert!(has_ability_source(&w, hero, ITEM, "potion_b", None));
+}
+
+/// A creature joining the pool takes the hero's item abilities through `AddAbility` (`AddInstancesToStats` 0x0062A8A0, each
+/// instance with a source item): they are its own and it is told of each.
+#[test]
+fn add_instances_to_stats_0x0062a8a0_a_joiner_has_and_is_told_the_heros_item_abilities() {
+    let (mut w, area) = world();
+    into_pack(&mut w, "potion_a");
+    common::events(&mut w);
+    let late = creature(&mut w, area);
+    assert!(!has_ability(&mut w, late, ITEM));
+    set_follower_state(&mut w, late, 2);
+    assert!(has_ability(&mut w, late, ITEM));
+    assert!(has_ability_source(&w, late, ITEM, "potion_a", None));
+    assert_eq!(acquired(&mut w), [(late, vec![1, ITEM])]);
+}

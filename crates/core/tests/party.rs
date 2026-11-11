@@ -6,9 +6,95 @@ mod common;
 
 use common::{creature, world};
 use paragon_core::{
-    CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, Functions, MOVE_DELAY, MOVE_TO_LOCATION, Motion, follow_update,
-    group_move, restore_follower_state, select_all, selection, should_move, slot_of, would_be_location,
+    CommandData, DEATHBLOW, EffectData, FLAG_DISABLE_INPUT, FLAG_PLAYER, FLAG_REGOAL, Functions, MOVE_DELAY,
+    MOVE_TO_LOCATION, Motion, follow_update, group_move, restore_follower_state, select_all, selection, should_move,
+    slot_of, would_be_location,
 };
+
+/// script.ldf's `EFFECT_FLAG_DISABLE_MOVEMENT`.
+const DISABLE_MOVEMENT: i32 = 1;
+
+/// Gives `o` an effect with these flags (`GetEffectsFlags` 0x00A64740 ORs them in).
+fn disable(w: &mut paragon_core::World, o: u32, flags: i32) {
+    w.get_mut(o).unwrap().effects.push(EffectData {
+        flags,
+        ..EffectData::default()
+    });
+}
+
+/// The start delay a creature's first queued command keeps, if any (`MoveToLocation`'s int 0).
+fn ordered_delay(w: &paragon_core::World, o: u32) -> Option<i32> {
+    w.get(o).unwrap().commands.front().map(|c| c.ints[MOVE_DELAY])
+}
+
+/// `CCParty::MoveGroupTo` 0x00638A48 (`GetSelectionFiltered(0x81)`): a selected creature whose effects disable its movement
+/// or its input is no mover: it gets no order and does not count toward the others' min(slot + 1, count) x 300 ms; the
+/// controlled creature is ordered whenever any mover is left, its own effects aside (0x00638A86).
+#[test]
+fn move_group_to_0x006389f0_leaves_out_the_selected_whose_effects_disable_moving() {
+    let (mut w, members) = party_of(3, [0.0, -20.0, 0.0]);
+    let hero = w.hero();
+    select_all(&mut w);
+    disable(&mut w, members[0], DISABLE_MOVEMENT);
+    disable(&mut w, members[1], FLAG_DISABLE_INPUT);
+    disable(&mut w, hero, FLAG_DISABLE_INPUT);
+    group_move(&mut Functions::new(&mut w), [0.0, 10.0, 0.0], true, None);
+    assert_eq!(ordered_delay(&w, members[0]), None, "held by its effect");
+    assert_eq!(ordered_delay(&w, members[1]), None, "held by its effect");
+    // Slot 2, the one mover left: min(3, 1) x 300 (of all four selected it would be 900); the movers' last (itself) is
+    // farther from the point than the controlled creature (30 m to 10 m), so no extra.
+    assert_eq!(ordered_delay(&w, members[2]), Some(300));
+    assert!(ordered_delay(&w, hero).is_some(), "the controlled creature still goes");
+}
+
+/// `CCParty::MoveGroupTo` 0x00638A53-0x00638A62: with every selected creature's effects disabling its movement or input,
+/// the move orders nobody, the controlled creature neither.
+#[test]
+fn move_group_to_0x006389f0_orders_nobody_when_no_mover_is_left() {
+    let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+    let hero = w.hero();
+    select_all(&mut w);
+    disable(&mut w, hero, DISABLE_MOVEMENT);
+    disable(&mut w, members[0], FLAG_DISABLE_INPUT);
+    group_move(&mut Functions::new(&mut w), [0.0, 10.0, 0.0], true, None);
+    assert_eq!((ordered_delay(&w, hero), ordered_delay(&w, members[0])), (None, None));
+}
+
+/// `PartyFollow::Update` 0x00760F32-0x00760F3F: a follower is asked of by its kind and its appearance record, which every
+/// creature has; whether it is active is not asked, so an inactive member far behind is still sent to its slot.
+#[test]
+fn party_follow_update_0x00760dc0_orders_an_inactive_member_too() {
+    let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+    w.get_mut(members[0]).unwrap().active = false;
+    follow_update(&mut Functions::new(&mut w), None);
+    let order = w.get(members[0]).unwrap().commands.front().map(|c| c.kind);
+    assert_eq!(order, Some(MOVE_TO_LOCATION));
+}
+
+/// `PartyFollow::ShouldMove` 0x00760B93-0x00760BA6: a follower whose combat data still holds an attack target (a click's
+/// attack leaves it until combat is left or the target is gone) is not followed back, whatever its command; it is only
+/// jumped once the leader no longer perceives it.
+#[test]
+fn party_follow_should_move_0x00760980_holds_a_follower_with_an_attack_target() {
+    let (mut w, members) = party_of(1, [0.0, -20.0, 0.0]);
+    let (hero, m) = (w.hero(), members[0]);
+    let area = w.get(hero).unwrap().area;
+    let foe = creature(&mut w, area, 0, [0.0, 30.0, 0.0]);
+    assert!(
+        should_move(&Functions::new(&mut w), m, hero, 0),
+        "idle and far: it follows"
+    );
+    w.get_mut(m).unwrap().creature.attack_target = Some(foe);
+    assert!(
+        !should_move(&Functions::new(&mut w), m, hero, 0),
+        "its target kept, idle"
+    );
+    w.get_mut(hero).unwrap().creature.perceived.clear();
+    assert!(
+        should_move(&Functions::new(&mut w), m, hero, 0),
+        "out of perception: jumped"
+    );
+}
 
 /// `GetFollowerSlot` 0x00631DE4 (`JL` on the index among the followers outside the party, then `OR EAX, -1`): a creature
 /// neither in the active party (0x00631DAF, 0x00631DBA) nor among those followers has slot -1, past the table, so

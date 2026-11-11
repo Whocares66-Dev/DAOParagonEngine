@@ -1640,9 +1640,11 @@ fn an_equip_asks_the_slot_unless_the_wrappers_are_bypassed() {
 
 fn made(w: &mut World, base: i32) -> u32 {
     let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+    // No ability, as a template without one has (AbilityID -1).
     let t = ItemTemplate {
         base_item: base,
         stack: 1,
+        ability: -1,
         ..ItemTemplate::default()
     };
     w.get_mut(id).unwrap().item = Some(ItemData::of(&t));

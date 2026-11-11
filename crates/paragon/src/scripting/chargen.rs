@@ -325,7 +325,13 @@ mod chargen_tests {
     /// What the game makes of each origin's hero (Eluvian's `chargen`, the choices below, read once the area has begun):
     /// the attributes, health and mana the class and race give and the player's points added, no point left, the abilities
     /// with the background's and the race's, the items the origin's row gives (the poultices one stack), the one plot flag
-    /// of the background, the creature's tactics and where the origin begins.
+    /// of the background, the creature's tactics and where the origin begins. The abilities are all four of the hero's
+    /// lists, the item abilities included, as Eluvian's `abilities` lists them: a carried item's ability is in the type-4
+    /// list (`Backpack::AddItem` 0x00761940 -> `CCParty::OnItemAdded` 0x006313A0 -> `AddItemAbilityToMembers` 0x0062FA70 ->
+    /// `AddAbility` 0x0071EAC0), seen in vanilla on a loaded game's hero (2026-11-10), whose `items` list holds the
+    /// poultices' 200010 beside its other carried consumables. So each origin's expected abilities are its talents,
+    /// spells and skills below and the ability of each item its backpack holds (the template's AbilityID; 200000 and -1
+    /// are none).
     #[test]
     fn each_origin_makes_the_games_hero() {
         let poultices = || vec![("gen_im_qck_health_101".to_owned(), 3)];
@@ -470,14 +476,29 @@ mod chargen_tests {
             },
         ];
         for o in origins {
-            let Some((world, _)) = made(&o.c) else { return };
+            let Some((world, install)) = made(&o.c) else { return };
             let h = hero_of(&world);
             let at = |what: &str| format!("{}: {what}", o.name);
             assert_eq!(h.attributes, o.attributes, "{}", at("attributes"));
             assert_eq!((h.health, h.mana), (o.health, o.mana), "{}", at("health and mana"));
             assert_eq!(h.points, [0.0; 4], "{}", at("points left"));
             assert_eq!((h.level, h.experience), (1.0, 0.0), "{}", at("level"));
-            assert_eq!(h.abilities, o.abilities, "{}", at("abilities"));
+            // The backpack's items' abilities, from their templates, are the hero's type-4 list.
+            let mut abilities = o.abilities.clone();
+            {
+                use paragon_core::Data;
+                let data = InstallData::new(&install, None);
+                abilities.extend(
+                    o.backpack
+                        .iter()
+                        .filter_map(|(resref, _)| data.item_template(resref))
+                        .map(|t| t.ability)
+                        .filter(|&a| paragon_core::has_item_ability(a)),
+                );
+            }
+            abilities.sort_unstable();
+            abilities.dedup();
+            assert_eq!(h.abilities, abilities, "{}", at("abilities"));
             // Made ammunition is no item of the template's: the game's own listing leaves it out.
             let worn: Vec<_> = h.equipped.iter().filter(|(_, r)| !r.is_empty()).cloned().collect();
             assert_eq!(worn, o.equipped, "{}", at("worn"));

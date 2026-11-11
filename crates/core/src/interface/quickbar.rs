@@ -397,13 +397,8 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
 
 /// What `SetQuickslot` does with the ability a slot held (0x0071F480..0x0071F4B1): an item ability (`GetAbilityType` 0x00719990, abi_base
 /// AbilityType 4) with no source left (`HasAbilitySource` 0x0071C0A0) goes through `RemoveAbility(ability, 4, tag, 2)`
-/// (0x0071EF00). Kind 2 does nothing of the ability's removal proper (no passive, cooldown or tree: the ability stays in
-/// the creature's type-4 list, which this port derives from the instances) but, for an ability the creature has in its
-/// type-4 list (`HasAbility` 0x0071BEC0), runs `PartyData::RemoveAbility` (0x0062CF60) for the tag and then
-/// `RemoveQueuedAbilityCommands` (0x0071E0D0). The party data: the instance of the ability and tag
-/// (`AbilityInstance::FindInList`) is reset (`ResetAttributes` 0x00759FA0: no source item) when the current bar still has a
-/// slot for the ability and tag, else the bar's slots for it are emptied (`RemoveQuickslotsFor` 0x0062BFA0) and the instance
-/// is destroyed.
+/// (0x0071EF00): the creature's type-4 vector keeps the ability and only its instance for the tag is let go of
+/// ([`crate::party::item_abilities::remove_ability`]).
 fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
     let data = f.data;
     if data
@@ -414,33 +409,13 @@ fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
     {
         return;
     }
-    let list = f.world.party_state.item_abilities.get(&o);
-    if !list.is_some_and(|l| l.iter().any(|i| i.ability == ability)) {
-        return;
-    }
-    let found = list.and_then(|l| {
-        l.iter()
-            .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
-    });
-    if let Some(at) = found {
-        let kept = f
-            .world
-            .interface
-            .quickbars
-            .get(&o)
-            .is_some_and(|b| b.has_quickslot_for(ability, tag));
-        if kept {
-            if let Some(l) = f.world.party_state.item_abilities.get_mut(&o) {
-                l[at].item = OBJECT_INVALID;
-            }
-        } else {
-            remove_quickslots_for(f.world, o, ability, Some(tag));
-            if let Some(l) = f.world.party_state.item_abilities.get_mut(&o) {
-                l.remove(at);
-            }
-        }
-    }
-    f.world.remove_queued_ability_commands(o, ability);
+    crate::party::item_abilities::remove_ability(
+        f.world,
+        o,
+        ability,
+        tag,
+        crate::party::item_abilities::Removal::Instance,
+    );
 }
 
 /// A creature's quickbars, where it has them (`has_party_data`).

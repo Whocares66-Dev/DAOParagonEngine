@@ -35,11 +35,7 @@
 //! line to it), not the follower's own MovementController's IsFree and its search within 2 m;
 //! the arrival's GetSafeLocation is not made; a slot past 10 (GetSafeLocation within 4 m) is the
 //! leader's own place (`would_be_location`, only GetFollowerWouldBeLocation asks it, as the
-//! update skips such a slot); the catch-up value (+0xB0C) has no reader and is not kept; the
-//! creature's +0x7B0 record test is taken as "a creature, active"; the attack target a click
-//! leaves in a member's combat data (+0xC60 +4, which ShouldMove reads) is not kept, its Attack
-//! command alone keeping the follow off; the movers whose effects disable input or movement (mask
-//! 0x81) are not left out, those effect flags not being kept.
+//! update skips such a slot).
 
 use crate::combat::attack::per_space;
 use crate::commands::{
@@ -309,8 +305,18 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     if l.current.as_ref().is_some_and(|c| c.kind == DEATHBLOW) {
         return false;
     }
-    // Another area, dead, or fighting (combat state set; an attack is "anything else" below).
-    if o.area == l.area && !world.creature_dead(follower) && combat_state(world, follower) == 0 {
+    // Another area, dead, or fighting: its combat data's state (`[+0xC60]`) set, or its attack target (`[+0xC60]+4`) not
+    // -1 (0x00760B93-0x00760BA6), as a click's attack leaves it ([`crate::combat::CreatureData::attack_target`]) until combat
+    // is left or the target is gone, whether its Attack command is still there or not. The test before them, an active
+    // party member's follower state being ACTIVE or LOCKEDACTIVE (0x00760B32-0x00760B70), holds of every creature the
+    // update asks of, so it is not made here: the active members are those of state ACTIVE or LOCKEDACTIVE (`members`),
+    // the hero too, which joins the pool's follower map by its state like any other (`CCParty::AddToPool` 0x0063A020, its
+    // SetHero branch), and the followers outside the party are not IsInParty's.
+    if o.area == l.area
+        && !world.creature_dead(follower)
+        && combat_state(world, follower) == 0
+        && o.creature.attack_target.is_none()
+    {
         match doing(world, follower) {
             None => return true,
             // A move's player flag (6) is read from the current command while it has sub-actions left, else from the
@@ -464,7 +470,11 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let mut followers = members_in_order(f.world);
     followers.extend(non_party(f.world));
     for follower in followers {
-        if follower == leader || !f.world.get(follower).is_some_and(|o| o.active) {
+        // A creature with its appearance record (0x00760F32, 0x00760F3F: +0x7B0 not null), the leader left out
+        // (0x00760F53). The record lives as long as the creature does (`per_space`'s +0x7B0), so the test is the kind's
+        // alone: whether the member is active is not asked.
+        let creature = f.world.get(follower).is_some_and(|o| o.kind == ObjectType::Creature);
+        if follower == leader || !creature {
             continue;
         }
         let Some(slot) = slot_of(f.world, follower, leader) else {
@@ -547,6 +557,9 @@ const SAME_POINT: f32 = 0.01;
 const SAME_DESTINATION: f32 = 0.1;
 /// Each mover's start put off by this much more than the last's, milliseconds (0x006389F0).
 const STAGGER_MS: i32 = 300;
+/// The effects flags that leave a selected creature out of a group move (`00638a3a PUSH 0x81` for `GetSelectionFiltered` at
+/// 0x00638A48): `EFFECT_FLAG_DISABLE_MOVEMENT` and `EFFECT_FLAG_DISABLE_INPUT`.
+const IMMOBILE: i32 = crate::combat::attack::FLAG_MOVEMENT_DISABLED | crate::effects::FLAG_DISABLE_INPUT;
 
 /// The move click (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0, read 2026-11-06), once the controlled creature is
 /// alive (`0070ca4a CALL EDX (slot 0x1D0) / JNZ 0x0070cab5`) and the ground under the cursor walkable (`0070ca50 CMP byte ptr
@@ -570,12 +583,13 @@ const TRAINING_MOVE: i32 = 0x431;
 
 /// A player's move order (the steering's 0x00764020, then the group move 0x006389F0, DAOLib
 /// dev/PARTY.md, "Orders to the selected"): the same point again within a second, or one within
-/// 0.1 m of the controlled creature's walk's goal, does nothing. Else the controlled creature
-/// to `point`, and each other selected creature to its walking slot about it (`slot_of` from the
-/// controlled creature; the party's sides), turned the way from the controlled creature to it;
-/// all player's orders (flag 6), run as `run` (the party's run/walk toggle, +0x4A8) says. Each
-/// other mover's start is put off min(slot + 1, movers) x 300 ms, each 300 ms more where the
-/// controlled creature is farther from the point than the selection's last creature, a fifth of
+/// 0.1 m of the controlled creature's walk's goal, does nothing. The movers are the selected
+/// creatures whose effects disable neither their movement nor their input; with none, nothing
+/// more. Else the controlled creature to `point`, and each other mover to its walking slot about
+/// it (`slot_of` from the controlled creature; the party's sides), turned the way from the
+/// controlled creature to it; all player's orders (flag 6), run as `run` (the party's run/walk
+/// toggle, +0x4A8) says. Each other mover's start is put off min(slot + 1, movers) x 300 ms, each
+/// 300 ms more where the controlled creature is farther from the point than the last mover, a fifth of
 /// that while the controlled creature's combat state is 1. A point behind the controlled creature
 /// swaps the sides.
 pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Option<Ground>) {
@@ -613,6 +627,14 @@ pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
     if distance_3d(goal, point) < SAME_DESTINATION {
         return;
     }
+    // The movers: the selection in its order less each creature whose effects disable its movement or its input
+    // (`GetSelectionFiltered(0x81)` at 0x00638A48). With none left nobody is ordered, the controlled creature neither
+    // (0x00638A53, 0x00638A62); with any left the controlled creature is ordered all the same, left out or not
+    // (0x00638A86), and the count and the last creature below are the filtered list's.
+    let movers = crate::selection_filtered(f.world, f.data, IMMOBILE);
+    if movers.is_empty() {
+        return;
+    }
     // The way from the controlled creature to the point in 3-D, its orientation vector (+0x130) where the point is exactly
     // where it stands (0x00638A9F-0x00638AC0); the sides swap only for a way strictly behind it (0x00638B0D `TEST AH, 0x41`),
     // so a click on its own spot swaps nothing. The slots are turned by the way's bearing alone (`SlotOffsetLocation`
@@ -631,10 +653,9 @@ pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
     };
     issue_move(f, leader, at(point), run, true, 0);
     let swapped = f.world.party_state.follow.swapped;
-    let movers = crate::party::selection(f.world);
     let count = movers.len() as i32;
     // Every mover's start is put off 300 ms more when the controlled creature is farther from the point on the ground
-    // than the selection's last creature is (0x00638B4B-0x00638BDE: strictly, the squared distances), else none's.
+    // than the movers' last creature is (0x00638B4B-0x00638BDE: strictly, the squared distances), else none's.
     let leader_off = distance_2d(from, point);
     let last_off = movers
         .last()

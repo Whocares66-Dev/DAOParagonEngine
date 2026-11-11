@@ -6846,6 +6846,7 @@ gog,decision,note
 0x0062f800,not-needed,"SmartData::Attribute<CCCreature*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0062f820,not-needed,Telemetry.
 0x0062f9d0,not-needed,"ForScript_GETPARTYSIZE (command 398): no script.ldf declaration, so no compiled script can call it; it counts the party vector at +0x238."
+0x0062FB40,left,"The ForceInventoryRefreshMessage sent after the removal (0x0062FCE0) has no counterpart: the inventory's item list is rebuilt from the party's backpack on every sync while a screen shows it (crates/paragon/src/ui/gui.rs, tree.backpack_items), so nothing waits for the message."
 0x00630040,replaced,The GUI side: the app's interface tree.
 0x006300b0,replaced,The GUI side: the app's interface tree.
 0x006303c0,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."
@@ -6940,6 +6941,7 @@ gog,decision,note
 0x00636850,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006379b0,replaced,"Save serialization: DAOLib reads, JSON writes."
 0x00637d50,replaced,"Save serialization: DAOLib reads, JSON writes."
+0x006389f0,left,"CCParty::MoveGroupTo: a mover with no follower slot (-1) or one past slot 10 gets no order in group_move, where the exe's SlotLocation still places it; the player selects only party members (at most 4 active), so no mover reaches it."
 0x00639530,replaced,"Messages::RegisterText<HideAlertMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006395f0,replaced,"Messages::RegisterText<HideUberAlertMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006396b0,not-needed,CCParty::RegisterHandler_SelectNextCharacterMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
@@ -8932,6 +8934,8 @@ gog,decision,note
 0x0071dde0,not-needed,CCCreatureStats::SaveSchema_Fields: DAOLib reads the save
 0x0071de50,not-needed,CCCreatureStats::SaveSchema: DAOLib reads the save
 0x0071e1d0,not-needed,RefreshQueuedAbilities: feeds the quickbar ready flags
+0x0071EAC0,left,"On the item paths (party/item_abilities.rs add_ability) the type gate (GetAbilityType != 0, 0x0071EB07) is not asked and the ability is taken as type 4: every shipped .uti AbilityID is -1, 200000 or an abi_base AbilityType 4 row (ghilana, 1275 templates). The add's ApplyPassive (0x0071EC8C) and animation tree count (0x0071EBD8 on) are taken by the creature's next sync_passives: no type-4 row has a Passive_ID, and their GUIType 14 has no BlendTree."
+0x0071EF00,left,"For an item ability taken as a whole (party/item_abilities.rs remove_ability) the cooldown's Remove (0x0071EFB7) and DetachInstanceCooldown (0x0071F0E8) are not copied: the cooling entry stays readable by Find until it runs out, as world/creature.rs's RemoveAbility says, so the kept cooldown is what scripts see. The passive and tree count-down are sync_passives' (no type-4 row has a Passive_ID or a BlendTree)."
 0x0071f520,replaced,"CCCreatureStats::LoadFromTemplate: sets the stats' defaults, class, starting package, ability lists and perception class and range from a creature template; the template is read through DAOLib's typed view into ObjectTemplate (area.rs: abilities, perception_class) and the spawn applies it."
 0x0071f6c0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x0071f760,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -10099,6 +10103,7 @@ gog,decision,note
 0x0075f520,replaced,"PlotManager::GetFlagJournalText: PlotFlagData::journal of the plot's flag (the host's plot reader), looked up in plots.rs."
 0x00760250,not-needed,ForScript_ShowAllCodexEntries: a debug command that sets every codex plot's flags; no shipped script calls it (interface/functions.rs's list says so).
 0x007607f0,not-needed,PartyFollow::PartyFollow: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
+0x00760980,left,"PartyFollow::ShouldMove: its test that an IsInParty follower's state is ACTIVE or LOCKEDACTIVE (0x00760B32-0x00760B70) is not made: core's active members are those of that state, the hero included (AddToPool 0x0063A020 enters it in the follower map by its state), so the test always holds."
 0x00761170,not-needed,"ItemLocation::ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x00761190,not-needed,"ItemLocation::~ItemLocation: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 0x007611e0,replaced,ItemLocation::CanRemoveChecked: The base location's test is item != null (the flag 0x100 passes it at once); items/inventory.rs can_add holds the flag test (NO_WRAPPER_CHECK) and removal never refuses.

@@ -106,8 +106,10 @@ impl Rig {
             .insert((0, slot), s);
     }
 
-    /// The hero's instance of the potion ability (`item` its source item, OBJECT_INVALID for none) and a queued use of it.
+    /// The hero's instance of the potion ability (`item` its source item, OBJECT_INVALID for none), the ability in its type-4
+    /// vector as `AddAbility` (0x0071EAC0) left it, and a queued use of it.
     fn hold_instance(&mut self, tag: &str, item: u32) {
+        self.w.get_mut(self.hero).unwrap().abilities.insert(POTION);
         self.w.party_state.item_abilities.insert(
             self.hero,
             vec![ItemInstance {
@@ -201,7 +203,8 @@ fn set_quickslot_0x0071f230_takes_a_given_template_and_needs_an_item_for_none() 
 
 /// The ability a slot held, an item ability the creature has no source for (0x0071F4A5: `RemoveAbility(ability, 4, tag, 2)`):
 /// its instance is destroyed with the slot's bar entries (`PartyData::RemoveAbility` 0x0062CF60), and its queued uses are
-/// dropped (`RemoveQueuedAbilityCommands` 0x0071E0D0).
+/// dropped (`RemoveQueuedAbilityCommands` 0x0071E0D0). Kind 2 skips the vector's erase (the jump at 0x0071EF66 past the erase at 0x0071EFD5),
+/// so the creature still has the ability.
 #[test]
 fn set_quickslot_0x0071f230_lets_go_of_a_replaced_item_ability_with_no_source() {
     let mut r = Rig::new();
@@ -212,6 +215,10 @@ fn set_quickslot_0x0071f230_lets_go_of_a_replaced_item_ability_with_no_source() 
     assert_eq!(r.slot(7).map(|s| s.ability), Some(SPELL));
     assert!(r.instances().is_empty(), "the instance is destroyed");
     assert_eq!(r.queued_uses(), 0, "its queued use is dropped");
+    assert!(
+        r.w.get(r.hero).unwrap().abilities.contains(&POTION),
+        "the type-4 vector keeps the ability"
+    );
     assert!(
         r.w.interface.quickbars[&r.hero].dirty,
         "the bar is to be rebuilt (0x0071F47C)"
@@ -229,6 +236,20 @@ fn set_quickslot_0x0071f230_keeps_the_instance_while_another_slot_shows_it() {
     r.set(7, SPELL, "", "");
     assert_eq!(r.instances(), [("p".to_string(), OBJECT_INVALID)]);
     assert_eq!(r.queued_uses(), 0);
+}
+
+/// `RemoveAbility` (0x0071EF00) does nothing at all for an ability the creature's type-4 vector lacks (`HasAbility` 0x0071BEC0,
+/// its answer tested at 0x0071EF5B): an instance kept for a slot after its ability was taken as a whole stays when the slot is replaced,
+/// and the queued uses stay too.
+#[test]
+fn set_quickslot_0x0071f230_leaves_an_instance_whose_ability_the_creature_lost() {
+    let mut r = Rig::new();
+    r.put_item_slot(7, "p");
+    r.hold_instance("p", OBJECT_INVALID);
+    r.w.get_mut(r.hero).unwrap().abilities.remove(&POTION);
+    r.set(7, SPELL, "", "");
+    assert_eq!(r.instances(), [("p".to_string(), OBJECT_INVALID)]);
+    assert_eq!(r.queued_uses(), 1);
 }
 
 /// An item ability that still has a source is not let go of (0x0071F4A1: `HasAbilitySource` true skips the removal), nor is an
