@@ -217,7 +217,7 @@ fn set_cooldown_0x0066a150_writes_only_an_existing_entry() {
 #[test]
 fn set_is_statue_ends_a_static_command_under_way_0x0069f4b3() {
     let (mut w, c) = busy(WAIT, true);
-    paragon_core::set_statue(&mut w, c, true);
+    paragon_core::set_is_statue(&mut w, c, true);
     assert!(w.get(c).unwrap().current.is_none());
     assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
 }

@@ -20,7 +20,7 @@ fn pooled_world() -> (paragon_core::World, u32, u32) {
     );
     w.get_mut(id).unwrap().active = false;
     w.ensure_pool_ref(id, "hurlock.utc");
-    w.add_pooled(area, id);
+    w.add_pooled_object(area, id);
     (w, area, id)
 }
 
