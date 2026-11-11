@@ -2032,7 +2032,7 @@ impl World {
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
         self.set_held(mode == GameMode::Cutscene);
         // Leaving explore for loading, `GameModeExplore::Leave` (0x00711480, 0x007114D1) asks the loading mode's load kind
-        // (`GetLoadKind` 0x006C58D0): kind 3 leaves the tutorials as they are, any other turns them off.
+        //: kind 3 leaves the tutorials as they are, any other turns them off.
         self.interface
             .tutorials
             .mode_changed_by(old, mode, self.interface.loading_kind);
