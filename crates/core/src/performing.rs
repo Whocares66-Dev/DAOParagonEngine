@@ -885,7 +885,7 @@ pub fn scene_fade_needs_write(alpha: f32, last: Option<f32>) -> bool {
 
 /// The blend trees a creature's switched-off modes are to lose at once (`BlendTreeChange`), as `(tree, kind)`: kind 2, the
 /// `ApplyAnimationTree(creature, 2, tree, 0)` of the switch-off of a creature under a command (0x006B9970). A mode's tree put on
-/// or off through the queue is a play-animation command instead (`Functions::queue_blend_tree`, 0x0073D150).
+/// or off through the queue is a play-animation command instead (`queue_blend_tree`, 0x0073D150).
 pub fn due_blend_tree_changes(o: &mut Object) -> Vec<(String, i32)> {
     std::mem::take(&mut o.creature.blend_tree_changes)
         .into_iter()
@@ -913,15 +913,17 @@ pub fn animation_tree_order(
     }
     let name = command.strings.first().filter(|n| !n.is_empty())?;
     let kind = *command.ints.get(crate::combat::modal::TREE_KIND_INT)?;
-    matches!(kind, 0..=2).then(|| {
-        (
-            crate::world::properties::TreeOrder::Apply {
-                kind,
-                name: name.clone(),
-            },
-            kind != crate::animation::trees::REMOVE,
-        )
-    })
+    (crate::animation::trees::APPLY..=crate::animation::trees::REMOVE)
+        .contains(&kind)
+        .then(|| {
+            (
+                crate::world::properties::TreeOrder::Apply {
+                    kind,
+                    name: name.clone(),
+                },
+                kind != crate::animation::trees::REMOVE,
+            )
+        })
 }
 
 /// The animation trees a creature's abilities asked for (`CreatureData::tree_orders`: `ApplyAnimationTree(kind, name, 0)` 0x006B5B30 from

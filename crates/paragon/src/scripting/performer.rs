@@ -931,7 +931,7 @@ fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> bool {
 /// `CCCreature::Play` at speed 1.0, blend -2.0), the same row if it loops, else the pause, by a [`PlayRow`] (the playing row is
 /// `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head of kind 2: [`Performer::current_row`]).
 ///
-/// A mode's change through the queue is a PlayAnimation command of the creature's own (`Functions::queue_blend_tree`, 0x0073D150), whose
+/// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150), whose
 /// tree order is carried out as it starts or ends (`paragon_core::performing::animation_tree_order`); a direct one, and an
 /// ability's, is applied at once. A creature with no figure has nothing to show and its orders are dropped.
 pub(super) fn apply_mode_trees(

@@ -93,6 +93,16 @@ pub struct PlayingAnimation {
     phase: Option<u8>,
 }
 
+/// The ints a PlayAnimation command carries here before the tree kind of a mode's change: `[animation, nLoops, play next, blend in,
+/// next, lead]` (`PlayingAnimation::new`); the sub-action's data ints go to 6 (`CSSubActionHandler::PlayAnimation` 0x007A4390).
+pub const COMMAND_INTS: usize = 6;
+
+/// A PlayAnimation command's ints for the row, blending in, with the tree `kind` after them (a mode's `ApplyAnimationTree` kind,
+/// the exe's data int 1 of `QueuePlayAnimation` 0x0073D150): no loops, no play next, no explicit next, no lead.
+pub fn command_ints(row: i32, kind: i32) -> Vec<i32> {
+    vec![row, 0, 0, 1, 0, 0, kind]
+}
+
 impl PlayingAnimation {
     /// A PlayAnimation command's: its animation, nLoops, bPlayNext and bBlendIn (the constructor's ints 0 to 2 and 7,
     /// kept here as ints 0 to 3); ints 4 and 5 are the sub-action's explicit next and lead, which no script gives.

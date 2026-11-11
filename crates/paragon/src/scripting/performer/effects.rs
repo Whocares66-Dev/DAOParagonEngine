@@ -275,7 +275,13 @@ pub(in crate::scripting) fn effect_poses(
                     row,
                 )
             {
-                let fade = Duration::from_secs_f32((length * 0.2).max(0.05));
+                let fade = Duration::from_millis(
+                    u64::try_from(paragon_core::performing::blend_length(
+                        (length * paragon_core::ai_slice::MS_PER_SECOND) as i32,
+                        paragon_core::performing::BLEND_CODE_FIFTH,
+                    ))
+                    .unwrap_or(0),
+                );
                 let play = transitions.play(&mut player, node, fade);
                 if looping(row) {
                     play.repeat();
