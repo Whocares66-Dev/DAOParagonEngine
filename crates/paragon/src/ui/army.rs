@@ -16,7 +16,7 @@
 //! - The click: the movie sends `ArmyControl.UsePlotAction <slot>`; `ArmyControl::HandleMessage_UsePlotActionMessage`
 //!   0x006FC480 takes the shown list's entry at the slot, and if it holds an action delivers event 68 (0x44) with int0 =
 //!   the action's id to the area at once (`AIMaster::DeliverNow`). The target is the area of the controlled creature
-//!   (FUN_005D5CC0's object is the area; inferred); the event's creator is the controlled creature and its target is left invalid (0x006FC535).
+//!   (FUN_005D5CC0's object is the area, creature+0x254, 0x006FC480); the event's creator is the controlled creature and its target is left invalid (0x006FC535).
 //! - The movie clears `NewActionSet` (after its intro) and an action's `Updated` (a rollover) by writing them; the writes
 //!   are taken back into the script world here.
 
