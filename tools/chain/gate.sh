@@ -40,6 +40,9 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     python "$CHAIN/removed_citations.py" "$log/patch.diff" > "$log/removed.log" 2>&1
     rc=$?; say "no citation removed" $rc
     [ $rc = 0 ] || head -8 "$log/removed.log"
+    python "$CHAIN/check_names.py" . "$base" "$(git write-tree)" --list "$log/names.txt" > "$log/names.log" 2>&1
+    rc=$?; say "names ($(head -1 "$log/names.log"))" $rc
+    [ $rc = 0 ] || sed -n 2,15p "$log/names.log"
     # The checks above take seconds; a failure there never costs the build below.
     if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
     pwsh -NoProfile -Command ".\\tools\\build.ps1 clippy -p paragon-core --all-targets '--' -D warnings" > "$log/clippy.log" 2>&1
