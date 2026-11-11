@@ -347,6 +347,7 @@ def cmd_take(a):
         for f in take:
             q[f] = {"tag": a.tag, "run": os.path.basename(a.run.rstrip("\\/")), "at": q.get(f, {}).get("at", now)}
         queue_save(q)
+    subprocess.run([sys.executable, os.path.join(HERE, "chain.py"), "spec", a.run], capture_output=True)  # every taken function has its spec
     path = os.path.join(a.run, "take-%s.txt" % a.tag)
     with open(path, "w", encoding="utf-8") as f:
         for fn in take:
