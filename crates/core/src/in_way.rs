@@ -34,7 +34,7 @@ pub const SETTLE_MS: i32 = 200;
 /// A pushed creature's safe spot is looked for within this many of its personal spaces (the double 0x00B02CD0).
 const PUSH_REACH: f32 = 5.0;
 /// MoveToLocation's flag 9, which the push's move sets (`CCCreature::PushAside` 0x006AC0A0, its `QueueMoveToLocation` call
-/// at 0x006AC1F0). Nothing reads it: every `CDataArrays::GetFlag` call of the move's handlers pushes another
+/// at 0x006AC1F0). Nothing reads it: every `CDataArrays::GetFlag` (0x00A5A280) call of the move's handlers pushes another
 /// index (0 to 8, 0xA at 0x00745772, 0xC at 0x007A39F4, 0xD to 0xF), so it only marks the move.
 const FLAG_PUSHED: usize = 9;
 /// A follow move's flag 12 (0x0069EFE4): its only reader is 0x007A3810 (0x007A39F4).
