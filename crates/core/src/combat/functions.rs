@@ -841,10 +841,15 @@ impl Functions<'_> {
             // The first argument is on top, as for every command (rules_core 0x678e pushes 0, 103,
             // then the target).
             196 => {
+                // PLAYOVERLAYANIMATION (0x00659300): GetObjectById must find the object (0x006593A6); the row's state tests
+                // (the playing animation's State 1 declines, the row's State 1 or 2, a weight not 0 unless forced:
+                // 0x00696B50) are the host's, which holds the animations.
                 let o = m.pop_object()?;
                 let row = m.pop_int()?;
-                let _restart = m.pop_int()?;
-                self.world.additive_animations.push((o, row));
+                let force = m.pop_int()? != 0; // 0x00659358
+                if self.world.get(o).is_some() {
+                    self.world.additive_animations.push((o, row, force));
+                }
             }
             // SetBodybagDecayDelay (0x0066BE50): the corpse's decay delay (0x0069F360) on the bag's creature
             // (a creature given is taken as it is; decay.rs).

@@ -224,14 +224,13 @@ impl Functions<'_> {
                 }) {
                     return Ok(());
                 }
-                // A death effect on a creature immortal or in a deathblow (IsImmortal's answer) makes it mortal before
-                // Prepare (slot +0x168, then +0x16C(0) = `set_immortal` 0, whose Health minimum write is the exe's property 7
-                // write), so it dies. The exe does it after Prepare, on a creature only (slot 0x168
-                // is CCCreature's); Prepare reads neither the immortal flag nor the health minimum, so the order shows nothing.
-                if e.kind == TYPE_DEATH
-                    && self.world.get(target).is_some_and(|o| o.kind == ObjectType::Creature)
-                    && crate::world::creature::is_immortal(self.world, target) != 0
-                {
+                // A death effect on any target taken (type 7, `CMP [local_18+0x24],7` at 0x0065CB34) whose slot 0x168
+                // (`is_immortal`: a creature's, immortal or in a deathblow; another kind's stored int) answers non-zero
+                // has slot 0x16C(0) called (0x0065CB52: `set_immortal` 0, whose Health minimum write is the exe's
+                // property 7 write) so it dies. The exe does it after Prepare; Prepare reads neither the immortal flag
+                // nor the health minimum, so the order shows nothing.
+                let immortal = crate::world::creature::is_immortal(self.world, target) != 0; // slot 0x168 at 0x0065CB40
+                if e.kind == TYPE_DEATH && immortal {
                     crate::world::creature::set_immortal(self.world, target, 0);
                 }
                 let creator = creator_of(self.world, creator);

@@ -1176,6 +1176,7 @@ extern "C"
         DL_UTI_DESCRIPTION,
         DL_UTP_LOC_NAME = 201,
         DL_UTP_DESCRIPTION,
+        DL_UTP_POPUP_TEXT, // LocPopupText
         DL_UTM_LOC_NAME = 301,
     };
     // Lists.

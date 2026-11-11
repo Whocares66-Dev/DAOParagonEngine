@@ -201,7 +201,9 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
             MusicCommand::RegionState { tag, state } => {
                 let music = &mut *music;
                 for (i, r) in music.regions.iter_mut().enumerate() {
-                    if !r.tag.eq_ignore_ascii_case(tag) {
+                    // CCArea::SetMusicVolumeStateByTag (called at 0x0065D24C) sets the states of the triggers whose tag
+                    // equals the string exactly (`std::operator==`), so a region of another case is left alone.
+                    if r.tag != *tag {
                         continue;
                     }
                     info!("music: region {i} ({tag}) enters at state {state}");

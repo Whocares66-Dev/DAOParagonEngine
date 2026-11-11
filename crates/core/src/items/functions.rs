@@ -329,11 +329,13 @@ impl Functions<'_> {
                 // the equipment.
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
+                // The match is exact and case-sensitive: `Backpack::FindByTag` tests `std::operator==` of the item's tag
+                // (+0xB8) with the string (0x0065CC62), where `held_by_tag_in` ignores case.
                 let first = self
                     .held_by_tag_in(o, &tag, OPTION_BACKPACK)
                     .into_iter()
                     .chain(self.held_by_tag_in(o, &tag, OPTION_EQUIPPED))
-                    .next();
+                    .find(|&i| self.world.get(i).is_some_and(|i| *i.tag == *tag));
                 m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
             }
             // MoveItem 0x00665EF0: handler (DAOLib dev/script_commands)

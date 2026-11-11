@@ -89,6 +89,10 @@ impl Plugin for FramePlugin {
         .init_resource::<AreaFrameEffects>()
         .add_systems(Startup, start)
         .add_systems(Update, sync_area)
+        .add_systems(
+            Update,
+            script_effects.after(sync_area).after(crate::frame::WorldPassSet),
+        )
         .add_systems(PostUpdate, (keep_near, tick));
     }
 }
@@ -745,6 +749,31 @@ impl FrameEffects {
         }
     }
 
+    /// The area's own list is what the script commands name effects in (`Framebuffer.cpp` asks the object in 0x00C1E8B0, which
+    /// an area made current sets to `area+0x5F4`; DAOLib dev/FRAME_EFFECTS.md): `FrameBufferEffects::Find` 0x00456CA0 takes the first
+    /// whose name equals the given one without regard to case.
+    fn find_area(&mut self, effect: &str) -> Option<&mut Instance> {
+        self.area.iter_mut().find(|i| i.program.id.eq_ignore_ascii_case(effect))
+    }
+
+    /// `FB_SetEffectResource`: the effect found, its resource by `FindResource`, and only a float
+    /// (type 3) given the value, by `FBFloat32Resource::SetValue` 0x0045ED90: as given, no clamp, a ramp stopped.
+    pub fn script_set_resource(&mut self, effect: &str, resource: &str, value: f32) {
+        if let Some(instance) = self.find_area(effect)
+            && instance.float_at(resource).is_some()
+        {
+            instance.set(resource, value); // CALL 0x0045ED90 at 0x0065196A
+        }
+    }
+
+    /// `FB_SetEffectEnabled`: the effect found is given `FrameBufferEffect::SetEnabled` 0x0045FA10.
+    pub fn script_set_enabled(&mut self, effect: &str, enabled: bool) {
+        let (on, detail) = (self.on, self.detail);
+        if let Some(instance) = self.find_area(effect) {
+            Self::set_enabled(on, detail, instance, enabled); // CALL 0x0045FA10 at 0x00651A52
+        }
+    }
+
     fn book(&mut self) -> Option<&mut Instance> {
         self.last.iter_mut().find(|i| i.owner == Owner::Book)
     }
@@ -1007,6 +1036,26 @@ fn sync_area(
             .filter(|g| !g.curve.is_empty())
             .and_then(|g| load_curve(&install.0, &mut images, &g.curve))
             .unwrap_or_else(|| effects.default_curve.clone());
+    }
+}
+
+/// What the scripts asked of the area's effects (`FB_SetEffectResource` 0x00651880, `FB_SetEffectEnabled` 0x006519B0), in the order asked: the script
+/// world queues them and this frame's pass takes them, as the commands act at once in the exe. With no frame effects
+/// (g_frameBufferEffects null) they come to nothing.
+fn script_effects(mut script: ResMut<crate::scripting::ScriptWorld>, effects: Option<ResMut<FrameEffects>>) {
+    let interface = &mut script.0.interface;
+    if interface.fb_effect_resources.is_empty() && interface.fb_effect_enabled.is_empty() {
+        return;
+    }
+    let resources = std::mem::take(&mut interface.fb_effect_resources);
+    let enabled = std::mem::take(&mut interface.fb_effect_enabled);
+    if let Some(mut effects) = effects {
+        for (effect, resource, value) in resources {
+            effects.script_set_resource(&effect, &resource, value); // 0x0065196A
+        }
+        for (effect, on) in enabled {
+            effects.script_set_enabled(&effect, on); // 0x00651A52
+        }
     }
 }
 

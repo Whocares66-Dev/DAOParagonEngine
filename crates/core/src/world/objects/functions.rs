@@ -188,7 +188,19 @@ impl Functions<'_> {
                 .get(o)
                 .filter(|_| !refused(self.world, o))
                 .and_then(|o| o.strings.get(key))
-                .cloned();
+                .cloned()
+                // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText, its talk-table string taken when it is
+                // asked (0x0065F35D).
+                .or_else(|| {
+                    let id = self
+                        .world
+                        .get(o)?
+                        .state
+                        .get("popup_strref")
+                        .copied()
+                        .filter(|_| key == "popup_text")?;
+                    self.data?.string(id)
+                });
             m.push(Value::String(Arc::from(s.unwrap_or_default())));
             return Ok(());
         }

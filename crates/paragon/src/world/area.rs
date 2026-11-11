@@ -412,6 +412,12 @@ fn placeable_script(file: &Placeable) -> TemplateScript {
         file.strref(daolib_sys::PlaceableLoc::LocName)
             .map(|s| ("name_strref", s as i32)),
     )
+    // LocPopupText (+0x5B8): the string reference, which GetPlaceablePopupText (0x0065F2E0) resolves through the talk table
+    // when it is asked (core's objects/functions.rs).
+    .chain(
+        file.strref(daolib_sys::PlaceableLoc::PopupText)
+            .map(|s| ("popup_strref", s as i32)),
+    )
     .collect();
     let strings = file
         .text(PlaceableText::KeyName)

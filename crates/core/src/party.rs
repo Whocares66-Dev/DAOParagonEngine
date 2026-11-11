@@ -385,7 +385,8 @@ pub fn join_new_game(world: &mut World) {
 /// a load of a game whose party is the hero (a level or an area started directly, no chargen);
 /// saves are #20.
 pub fn restore_selected(world: &mut World, saved: u32, leader: u32) {
-    world.party_state.leader = leader;
+    // SetPartyLeader (0x00637EDD), which orders the active list by it.
+    set_leader(world, leader);
     if saved != OBJECT_INVALID {
         set_selection(world, saved);
     }
@@ -400,14 +401,23 @@ pub fn leader(world: &World) -> u32 {
 }
 
 /// The active party in its order (+0x234): the order its members joined in, as `SetPartyLeader` last moved the leader to
-/// its head (`ForScript_SetPartyLeader`, 0x00636180: the stored list is reordered once, at the call; it is not derived
-/// from the leader afterwards).
+/// its head (`ForScript_SetPartyLeader`, 0x00636180: the stored list is reordered once, at the call, by [`set_leader`]; it
+/// is not derived from the leader afterwards), so `members` is already in it.
 pub fn members_in_order(world: &World) -> Vec<u32> {
     members(world)
 }
 
+/// `CCParty::SetPartyLeader` (0x00636180) for a creature found: it is the leader, and where it is in the active party and not
+/// first, it is taken out of the list and put at index 0 ([`move_to_front`]), once: the order stays as it is left, so the
+/// creature it displaced keeps the slot after it, and later joins and leaves act on that list. The talk table's gender is the
+/// caller's (0x006361D5). The selected-creature and bar rebuilds that follow (0x00636216) are the host's, from the list.
+pub fn set_leader(world: &mut World, o: u32) {
+    world.party_state.leader = o;
+    move_to_front(world, o);
+}
+
 /// The leader moved to the head of the active party's stored list, where it is in it and not already first
-/// (`ForScript_SetPartyLeader` 0x00636180: `VectorContains`, then `VectorRemoveValue` and `InsertAt(0)` at 0x00636216).
+/// (`ForScript_SetPartyLeader` 0x00636180: `VectorContains`, then `VectorRemoveValue` and `InsertAt(0)` at 0x00636214-0x00636216).
 /// `RebuildSelectedCreatures` (0x00635B40, `FillSelectedCreatures` over the selection) and `RebuildBar` (0x00635B60, the
 /// bar from the party) refill what Paragon reads from the selection and `members_in_order` as it asks, so nothing is
 /// kept to refill.
@@ -416,6 +426,7 @@ fn move_to_front(world: &mut World, leader: u32) {
     if order.first() != Some(&leader) && order.contains(&leader) {
         order.retain(|&o| o != leader);
         order.insert(0, leader);
+        // Every member in the list, the hero too, so the order given is the one `members` reads.
         world.party_state.joined = order;
     }
 }
@@ -1659,8 +1670,7 @@ impl Functions<'_> {
                 // 2), which the host's tables follow.
                 let o = m.pop_object()?;
                 if is_creature(self.world, o) {
-                    self.world.party_state.leader = o;
-                    move_to_front(self.world, o); // ForScript_SetPartyLeader 0x00636180, called at 0x0066135A
+                    set_leader(self.world, o); // ForScript_SetPartyLeader 0x00636180, called at 0x0066135A
                     let female = self.world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(2); // 0x00636180
                     self.world.party_state.talk_female = Some(female);
                 }

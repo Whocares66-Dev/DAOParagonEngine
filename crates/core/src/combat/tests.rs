@@ -249,7 +249,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     let c = creature(&mut w);
     // PlayAdditiveAnimation(oTarget, 103, FALSE), as effect_damage_h calls it on a hit.
     assert!(call(&mut w, c, 196, &[O(c), I(103), I(0)]).is_empty());
-    assert_eq!(w.additive_animations, [(c, 103)]);
+    assert_eq!(w.additive_animations, [(c, 103, false)]);
     w.additive_animations.clear();
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);

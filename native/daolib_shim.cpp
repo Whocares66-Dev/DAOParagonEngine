@@ -4312,6 +4312,8 @@ extern "C"
                 loc = t->placeable->LocName();
             else if (t->placeable && field == DL_UTP_DESCRIPTION)
                 loc = t->placeable->Description();
+            else if (t->placeable && field == DL_UTP_POPUP_TEXT)
+                loc = t->placeable->LocPopupText();
             else if (t->store && field == DL_UTM_LOC_NAME)
                 loc = t->store->LocName();
             if (!loc)
@@ -4336,6 +4338,8 @@ extern "C"
                 loc = t->placeable->LocName();
             else if (t->placeable && field == DL_UTP_DESCRIPTION)
                 loc = t->placeable->Description();
+            else if (t->placeable && field == DL_UTP_POPUP_TEXT)
+                loc = t->placeable->LocPopupText();
             else if (t->store && field == DL_UTM_LOC_NAME)
                 loc = t->store->LocName();
             if (!loc || !strings || !strings->strings)

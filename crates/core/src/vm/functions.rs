@@ -206,6 +206,14 @@ const SEND_GAME_EVENT_RUN_DATABASE: u16 = 175;
 const GET_EVENT_INTEGER: u16 = 113;
 
 /// The arguments a command takes, by its declaration in script.ldf: None for one not here.
+/// ApplyEffectOnObject's command id: InitializeCommands registers its handler 0x0065CA20 with the PUSH at 0x00678962, whose
+/// immediate (0x00678963) is the id.
+const COMMAND_APPLY_EFFECT_ON_OBJECT: u16 = 0x255;
+/// SetAbilityResult's command id: the PUSH at 0x006781B1, immediate at 0x006781B2, registers handler 0x0065E050.
+const COMMAND_SET_ABILITY_RESULT: u16 = 0x2CB;
+/// GetEventObject's command id: the PUSH at 0x00675C97, immediate at 0x00675C98, registers handler 0x00650990.
+const COMMAND_GET_EVENT_OBJECT: u16 = 0x75;
+
 fn arity(command: u16) -> Option<u8> {
     Some(match command {
         0 | 2 => 2,                 // PrintInteger, PrintString (the value, bPrepend)
@@ -312,6 +320,12 @@ impl Host for Functions<'_> {
             9 | 13 | 138 | 667 if args <= 3 => Some(Value::String(Arc::from(""))),
             // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
             11 if args < 2 => Some(Value::String(Arc::from(""))),
+            // ApplyEffectOnObject (handler 0x0065CA20): `5 < argc` before the ability's pop (0x0065CAB5);
+            // a call with fewer leaves the ability 0. (The creator is popped for every call.)
+            COMMAND_APPLY_EFFECT_ON_OBJECT if args < 6 => Some(Value::Int(0)),
+            // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
+            // 2 arguments (`CMP [EBP+0xc],2 / JLE` at 0x0065E09D); a call with fewer leaves it 0 (0x0065E0A1).
+            COMMAND_SET_ABILITY_RESULT if args <= 2 => Some(Value::Int(0)),
             // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
             672 if args < 2 => Some(Value::Int(0)),
             _ => None,
@@ -768,7 +782,9 @@ impl Host for Functions<'_> {
                 m.push(match command {
                     113 => Value::Int(e.ints.get(index).copied().unwrap_or(0)),
                     115 => Value::Float(e.floats.get(index).copied().unwrap_or(0.0)),
-                    117 => Value::Object(e.objects.get(index).copied().unwrap_or(OBJECT_INVALID)),
+                    // GetEventObject (handler 0x00650990): CDataArrays::GetObject answers -1, not
+                    // OBJECT_INVALID, for an index outside the list, and the handler pushes it as it is (0x006509DB).
+                    COMMAND_GET_EVENT_OBJECT => Value::Object(e.objects.get(index).copied().unwrap_or(u32::MAX)),
                     _ => text(e.strings.get(index).cloned().unwrap_or_default()),
                 });
             }

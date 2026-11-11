@@ -5678,6 +5678,7 @@ pub enum PlaceableText {
 pub enum PlaceableLoc {
     LocName = 201,
     Description,
+    PopupText,
 }
 
 /// A store template's text fields.

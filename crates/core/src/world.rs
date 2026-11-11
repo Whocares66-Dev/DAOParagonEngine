@@ -671,8 +671,8 @@ pub struct World {
     /// way (the world map, a chargen choice).
     pub area_transition_caller: u32,
     /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
-    /// the creature and the anim_base row, for the host to play and clear.
-    pub additive_animations: Vec<(u32, i32)>,
+    /// the object, the anim_base row and bForce, for the host to play and clear.
+    pub additive_animations: Vec<(u32, i32, bool)>,
     /// The effects put on or taken off an object since the host last looked (object, effect id, whether applied): the host shows the
     /// pose of the object's top-priority effect (sub-action 51, `0x007AAC10`) over `effects`, which stays the one list. Filled by
     /// `hold_effect` and `remove_effect`.
@@ -2534,7 +2534,7 @@ impl World {
         self.spawn_dead_pending.retain(|o| !gone.contains(o));
         self.release_shown.retain(|(o, _, _)| !gone.contains(o));
         self.path_blockers.retain(|k, v| !gone.contains(k) && !gone.contains(v));
-        self.additive_animations.retain(|(o, _)| !gone.contains(o));
+        self.additive_animations.retain(|(o, ..)| !gone.contains(o));
         self.effect_poses.retain(|(o, ..)| !gone.contains(o));
         self.deactivated_at_end.retain(|o, _| !gone.contains(o));
         self.party_state.motion.retain(|o, _| !gone.contains(o));

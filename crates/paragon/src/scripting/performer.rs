@@ -449,12 +449,36 @@ pub use paragon_core::performing::{EVADE_V1, EVADE_V2, OVERLAYS, UPPER};
 /// and out over the base clips.
 pub(super) fn additive_animations(
     mut world: ResMut<ScriptWorld>,
+    install: Option<Res<crate::world::level::Install>>,
     mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &mut ClipSet)>,
 ) {
     let now = creature_clock(&world);
     let asked = std::mem::take(&mut world.0.additive_animations);
+    // The animation table's states decide a request; with no install there is no table to read them from.
+    let data = install.as_deref().map(|install| InstallData::new(&install.0, None));
     for (object, mut performer, mut player, mut set) in &mut creatures {
-        for (_, row) in asked.iter().filter(|(o, _)| *o == object.0) {
+        for (_, row, force) in asked.iter().filter(|(o, ..)| *o == object.0) {
+            let Some(data) = data.as_ref() else { continue };
+            // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x006593A6).
+            if performer
+                .last_row
+                .is_some_and(|r| paragon_core::animation::rows::state_of(data, r) == 1)
+            {
+                continue;
+            }
+            // CCObject::PlayOverlayAnimation (0x00696B50) plays only a row of State 1 or 2, and, unforced, one whose weight is 0.
+            if !matches!(paragon_core::animation::rows::state_of(data, *row), 1 | 2) {
+                continue;
+            }
+            if !*force
+                && performer
+                    .clips
+                    .get(row)
+                    .and_then(|&(node, _)| player.animation(node))
+                    .is_some_and(|a| a.weight() != 0.0)
+            {
+                continue;
+            }
             if let Some(&(node, length)) = performer.clips.get(row) {
                 if let Some((old, ..)) = performer.flinch.take() {
                     player.stop(old);

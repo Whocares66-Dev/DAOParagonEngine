@@ -259,6 +259,19 @@ pub fn state_key(name: &str) -> Option<&'static str> {
 /// SetCreatureRacialType (0x0065A600, bio_appearance.md): any int, on a creature; the model rebuilt
 /// from its own appearance is the host's, the scripts doing the rest (Chargen_SelectRace).
 const CREATURE_ONLY: &[u16] = &[759, 758, 765, 764, 766, 391, 270];
+/// SetCombatState's command id: InitializeCommands registers its handler 0x0065DD60 with the PUSH at 0x006780D5, immediate
+/// at 0x006780D6.
+const COMMAND_SET_COMBAT_STATE: u16 = 0x20D;
+/// GetCombatState's command id: the PUSH at 0x006780EB, immediate at 0x006780EC, registers handler 0x0065DDD0.
+const COMMAND_GET_COMBAT_STATE: u16 = 0x20E;
+/// GetCreatureTreasureCategory's command id: the PUSH at 0x006765CC, immediate at 0x006765CD, registers handler 0x0065F430.
+const COMMAND_GET_CREATURE_TREASURE_CATEGORY: u16 = 0x13B;
+/// The three find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored.
+const CREATURE_BY_ID_ONLY: &[u16] = &[
+    COMMAND_SET_COMBAT_STATE,
+    COMMAND_GET_COMBAT_STATE,
+    COMMAND_GET_CREATURE_TREASURE_CATEGORY,
+];
 
 /// The flags of a `CCObject` (DAOLib dev/script_commands/objects.md): SetObjectAlwaysVisible,
 /// IsPlot, SetPlot, IsImmortal, Engine_SetImmortal. Their handlers find the object with
@@ -471,7 +484,7 @@ impl Functions<'_> {
 
     /// An object-state function by its number (one `arity` lists).
     pub(crate) fn creature_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let only_creatures = CREATURE_ONLY.contains(&command);
+        let only_creatures = CREATURE_ONLY.contains(&command) || CREATURE_BY_ID_ONLY.contains(&command);
         let only_objects = OBJECT_ONLY.contains(&command);
         let fits = |o: &crate::world::Object| {
             (!only_creatures || o.kind == ObjectType::Creature) && (!only_objects || o.kind.is_object())
