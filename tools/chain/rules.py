@@ -240,6 +240,109 @@ def zero_compared(dis, addr):
     return None
 
 
+# ---------------------------------------------------------------- float compares
+# A float compare leaves one of four outcomes of `a ? b` in the status word (x87: C3 C2 C0 in AH after FNSTSW AX) or in
+# the flags (FCOMI, COMISS, UCOMISS, or FNSTSW AX / SAHF): greater G, less L, equal E, unordered U (a NaN). The jump (or
+# the TEST AH, mask before it) selects a set of them; the operator is the set's name over the ordered outcomes, a NaN
+# taking whichever way the instruction sends it (readers write `<=` for the jump that also takes a NaN).
+FLOAT_COMPARES = {"FCOM", "FCOMP", "FCOMPP", "FUCOM", "FUCOMP", "FUCOMPP", "FTST"}
+FLAGS_COMPARES = {"UCOMISS", "COMISS", "UCOMISD", "COMISD", "FCOMI", "FCOMIP", "FUCOMI", "FUCOMIP"}
+# (ZF, PF, CF) of each outcome, as FCOMI/COMISS set them and SAHF loads them from C3, C2, C0.
+OUTCOME_FLAGS = {"G": (0, 0, 0), "L": (0, 0, 1), "E": (1, 0, 0), "U": (1, 1, 1)}
+# AH after FNSTSW AX of each outcome: C0 is bit 0, C2 bit 2, C3 bit 6.
+OUTCOME_AH = {"G": 0x00, "L": 0x01, "E": 0x40, "U": 0x45}
+ORDERED_OP = {frozenset("G"): ">", frozenset("GE"): ">=", frozenset("L"): "<", frozenset("LE"): "<=", frozenset("E"): "==",
+              frozenset("GL"): "!="}
+# Jumps on the unsigned and equality flags a float compare sets (the signed ones say nothing about it).
+JUMP_OF_FLAGS = {"JZ": lambda z, p, c: z, "JE": lambda z, p, c: z, "JNZ": lambda z, p, c: not z, "JNE": lambda z, p, c: not z,
+                 "JA": lambda z, p, c: not c and not z, "JNBE": lambda z, p, c: not c and not z,
+                 "JAE": lambda z, p, c: not c, "JNB": lambda z, p, c: not c, "JNC": lambda z, p, c: not c,
+                 "JB": lambda z, p, c: c, "JNAE": lambda z, p, c: c, "JC": lambda z, p, c: c,
+                 "JBE": lambda z, p, c: c or z, "JNA": lambda z, p, c: c or z,
+                 "JP": lambda z, p, c: p, "JPE": lambda z, p, c: p, "JNP": lambda z, p, c: not p, "JPO": lambda z, p, c: not p}
+EAX_NAMES = {"eax", "ax", "ah", "al"}
+
+
+def float_ops(taken):
+    """The operators the ordered outcomes the jump takes are named by (the operator and its mirror), or None."""
+    op = ORDERED_OP.get(frozenset(taken))
+    if op is None:
+        return None
+    return {op, MIRROR.get(op, op)} | {"==": {"zero"}, "!=": {"nonzero"}}.get(op, set())
+
+
+def float_info(dis, i):
+    """branch_info for the jump at index i when a float compare sets what it tests: FCOM/FUCOM/FTST then FNSTSW AX and
+    TEST AH, mask (or SAHF), or FCOMI / COMISS / UCOMISS directly. None when the pattern is not exactly that."""
+    jm = split_ins(dis[i][1])[0]
+    jump = JUMP_OF_FLAGS.get(jm)
+    if jump is None:
+        return None
+    j = i - 1
+    while j >= 0 and j > i - 16:
+        m, ops = split_ins(dis[j][1])
+        m = m.split(".")[0]
+        if m in FLAGS_COMPARES:
+            def taken(o):
+                return bool(jump(*map(bool, OUTCOME_FLAGS[o])))
+            cmp_at = j
+            break
+        if m == "SAHF" or (m == "TEST" and len(ops) == 2 and ops[0].lower() in ("ah", "ax") and imm_of(ops[1]) is not None):
+            if m == "TEST":
+                mask = imm_of(ops[1])
+                if ops[0].lower() == "ax":
+                    if mask & 0xFF:
+                        return None
+                    mask >>= 8
+                if mask > 0xFF:
+                    return None
+
+                def taken(o, mask=mask):
+                    res = OUTCOME_AH[o] & mask
+                    return bool(jump(res == 0, bin(res).count("1") % 2 == 0, False))
+            else:
+                def taken(o):
+                    return bool(jump(*map(bool, OUTCOME_FLAGS[o])))
+            # back to the FNSTSW AX, nothing between writing AX (an FLD there does not), then back to the compare
+            k = j - 1
+            while k >= 0 and k > j - 8:
+                m2, o2 = split_ins(dis[k][1])
+                if m2 in ("FNSTSW", "FSTSW") and o2 and o2[0].lower() == "ax":
+                    break
+                if m2 in ("CALL", "RET") or m2.startswith("J") or m2 in IMPLICIT_WRITERS                         or (o2 and o2[0].lower() in EAX_NAMES) or m2 in FLAGS_COMPARES:
+                    return None
+                k -= 1
+            else:
+                return None
+            if k < 0 or split_ins(dis[k][1])[0] not in ("FNSTSW", "FSTSW"):
+                return None
+            c = k - 1
+            while c >= 0 and c > k - 8:
+                m3 = split_ins(dis[c][1])[0].split(".")[0]
+                if m3 in FLOAT_COMPARES:
+                    break
+                if m3 in ("CALL", "RET") or m3.startswith("J") or m3.startswith("F") or m3 in FLAGS_COMPARES:
+                    return None
+                c -= 1
+            else:
+                return None
+            if c < 0:
+                return None
+            cmp_at = c
+            break
+        if m in ("CALL", "RET") or m.startswith("J") or m in FLAG_SETTERS or m in FLOATS:
+            return None
+        j -= 1
+    else:
+        return None
+    taken_set = {o for o in "GLE" if taken(o)}
+    other = {o for o in "GLE"} - taken_set
+    acc, neg = float_ops(taken_set), float_ops(other)
+    if acc is None:
+        return None
+    return {"acc": acc, "neg": neg or set(), "imms": [], "ins": dis[i][1], "flag": dis[cmp_at][1], "float": True}
+
+
 def branch_info(dis, addr):
     """What the instruction states about the jump at addr: the operators it can be read as when taken, those of its
     inverse, and the nonzero immediates of the CMP or TEST that sets its flags. None when the instruction cannot be
@@ -249,6 +352,9 @@ def branch_info(dis, addr):
     if i is None:
         return None
     mn, _ = split_ins(dis[i][1])
+    fi = float_info(dis, i)
+    if fi is not None:
+        return fi
     kind = JMAP.get(mn)
     if kind is None:
         return None
@@ -737,7 +843,7 @@ def literal_errors(branch, dis):
     if branch["operator"] == "switch":
         return []
     info = branch_info(dis, int(branch["address"], 16))
-    if info is None:
+    if info is None or info.get("float"):
         return []
     have = {lit_norm(o) for o in split_ins(info["flag"])[1]}
     lits = branch.get("literals") or []

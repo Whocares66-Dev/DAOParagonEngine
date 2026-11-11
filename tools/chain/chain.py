@@ -1502,6 +1502,8 @@ def daolib_head():
 
 
 def cmd_new(a):
+    if os.path.exists(os.path.join(a.run, "state.json")):
+        sys.exit("%s already holds a run; give the new one a fresh name" % a.run)
     os.makedirs(a.run, exist_ok=True)
     commit, dl = resolve_commit(a.paragon), daolib_head()
     snap = snapshot(a.run, commit, dl)
@@ -1519,6 +1521,8 @@ def cmd_new(a):
 
 def cmd_sweep(a):
     """A run over a list, not a root's tree: the ledger's rows (or a file's addresses), callees first, no descent."""
+    if os.path.exists(os.path.join(a.run, "state.json")):  # a live run's progress is never overwritten (2026-11-10: a
+        sys.exit("%s already holds a run; give the new one a fresh name" % a.run)  # porter's from-file reading did)
     os.makedirs(a.run, exist_ok=True)
     commit, dl = resolve_commit(a.paragon), daolib_head()
     snap = snapshot(a.run, commit, dl)

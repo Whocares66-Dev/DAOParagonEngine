@@ -98,5 +98,63 @@ class ZeroCompare(unittest.TestCase):
         self.assertTrue(at107(ZEROREG, "==", ("+0x4",), "nonzero", ("+0x4",))[0])
 
 
+# 0x007A25A2 (AimWait): a call's result (ST0) against a constant, FCOMP / FNSTSW AX / TEST AH,0x41 / JZ: taken when ST0 > it.
+AIMWAIT = facts([(0x100, "CALL 0x004d4bf0"), (0x105, "FCOMP float ptr [0x00b2117c]"), (0x10b, "ADD ESP, 0x8"),
+                 (0x10e, "FNSTSW AX"), (0x110, "TEST AH, 0x41"), (0x113, "JZ 0x00000200")])
+OPS = ("ret:0x4d4bf0", "0xb2117c")
+SSE = facts([(0x100, "COMISS XMM0, dword ptr [ESI + 0x10]"), (0x105, "JBE 0x00000200")])
+SAHF = facts([(0x100, "FCOM float ptr [ESI + 0x10]"), (0x103, "FNSTSW AX"), (0x105, "SAHF"), (0x106, "JAE 0x00000200")])
+CALL_BETWEEN = facts([(0x100, "FCOMP float ptr [0x00b2117c]"), (0x106, "CALL 0x00001000"), (0x10b, "FNSTSW AX"),
+                      (0x10d, "TEST AH, 0x41"), (0x110, "JZ 0x00000200")])
+AX_WRITTEN = facts([(0x100, "FCOMP float ptr [0x00b2117c]"), (0x106, "FNSTSW AX"), (0x108, "MOV AH, 0x1"),
+                    (0x10a, "TEST AH, 0x41"), (0x10d, "JZ 0x00000200")])
+
+
+def at(f, site, a, b, ops=OPS):
+    return rules.compare(answer([branch(site, a, list(ops))]), answer([branch(site, b, list(ops))]), f)
+
+
+class NamedOverOther(unittest.TestCase):
+    def test_x87_test_ah_masks_give_the_operator(self):
+        info = rules.branch_info(rules.parse_dis(AIMWAIT["disassembly"]), 0x113)
+        self.assertEqual(info["acc"], {">", "<"})
+        self.assertEqual(info["neg"], {"<=", ">="})
+        for mask, jump, op in ((0x41, "JNZ", "<="), (0x01, "JZ", ">="), (0x01, "JNZ", "<"), (0x40, "JZ", "!="),
+                               (0x40, "JNZ", "=="), (0x05, "JNP", "<"), (0x44, "JP", "!=")):
+            dis = rules.parse_dis(facts([(0x100, "FCOMP ST1"), (0x102, "FNSTSW AX"), (0x104, "TEST AH, 0x%x" % mask),
+                                         (0x107, jump + " 0x200")])["disassembly"])
+            self.assertIn(op, rules.branch_info(dis, 0x107)["acc"], (mask, jump))
+
+    def test_other_gives_way_to_the_operator_the_float_compare_states(self):
+        for a, b in ((">", "other"), ("other", ">")):
+            dis, A, B, notes = at(AIMWAIT, "0x00000113", a, b)
+            self.assertEqual(dis, [])
+            self.assertEqual(A["branches"][0]["operator"], ">")
+            self.assertEqual(B["branches"][0]["operator"], ">")
+            self.assertTrue(notes)
+
+    def test_sse_compare_and_sahf(self):
+        self.assertEqual(at(SSE, "0x00000105", "<=", "other", ("+0x10", "xmm0"))[0], [])  # JBE: below or equal
+        self.assertEqual(at(SAHF, "0x00000106", "other", ">=", ("+0x10", "st0"))[0], [])
+
+    def test_integer_compare_other_gives_way_too(self):
+        dis, A, B, _ = at(INTCMP, "0x00000103", "other", "<", ("eax", "+0x20"))
+        self.assertEqual(dis, [])
+        self.assertEqual(A["branches"][0]["operator"], "<")
+
+    def test_not_settled_when_the_instruction_says_otherwise(self):
+        # JZ after TEST AH,0x41 is '>': '<=' is the inverse, '>=' the inverse mirrored, and '==' is neither
+        self.assertTrue(at(AIMWAIT, "0x00000113", "<=", "other")[0])
+        self.assertTrue(at(AIMWAIT, "0x00000113", "==", "other")[0])
+        self.assertTrue(at(AIMWAIT, "0x00000113", "<=", ">")[0])
+        # a call, or a write of AX, between the compare and the test, and the pattern is not read
+        self.assertTrue(at(CALL_BETWEEN, "0x00000110", ">", "other")[0])
+        self.assertTrue(at(AX_WRITTEN, "0x0000010D", ">", "other")[0])
+        # different operands are still different, whatever the operator
+        self.assertTrue(at(AIMWAIT, "0x00000113", ">", "other", OPS)[0] == [] and
+                        rules.compare(answer([branch("0x00000113", ">", ["a", "b"])]),
+                                      answer([branch("0x00000113", "other", ["c", "d"])]), AIMWAIT)[0])
+
+
 if __name__ == "__main__":
     unittest.main()
