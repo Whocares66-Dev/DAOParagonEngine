@@ -79,7 +79,9 @@ builds_needed() {  # <base>: the changed files that can alter a build, one a lin
 gate_one() {  # <commit>...: one gate over these commits
     cd "$GATE_WORKTREE" || exit 1
     fetch
-    git checkout -q -f -B integrate origin/master
+    # The base is a hash, read once: a porter's fetch moves the shared origin/master while a gate runs.
+    B=$(git rev-parse origin/master)
+    git checkout -q -f -B integrate "$B"
     for c in "$@"; do
         # diff3: every conflict carries its base, so a resolution can tell an append from an edit.
         if ! git -c merge.conflictStyle=diff3 cherry-pick "$c" >/dev/null 2>&1; then
@@ -104,24 +106,24 @@ gate_one() {  # <commit>...: one gate over these commits
         fi
         echo "picked $c"
     done
-    [ "$(git rev-list --count origin/master..HEAD)" = "0" ] && { echo "NOTHING TO GATE"; return; }
+    [ "$(git rev-list --count "$B"..HEAD)" = "0" ] && { echo "NOTHING TO GATE"; return; }
     python "$CHAIN/chain.py" notes dev/ledger_notes.csv
-    echo "ledger rows added: $(git diff origin/master -- dev/ledger_notes.csv | grep -c '^+0x.*,left,') left, $(git diff origin/master -- dev/ledger_notes.csv | grep -c '^+0x.*,not-needed,') not-needed"
+    echo "ledger rows added: $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,left,') left, $(git diff "$B" -- dev/ledger_notes.csv | grep -c '^+0x.*,not-needed,') not-needed"
     fail=0
     export PARAGON_NO_SCCACHE=1
-    checks origin/master scratch/gate
+    checks "$B" scratch/gate
     git reset -q
     if [ $fail != 0 ]; then echo "NOT PUSHED (the porter's checks fail; the logs are in scratch/gate)"; return; fi
     if [ -n "$(git status --short | grep -v '^??')" ]; then  # fmt and the notes merge folded into the last commit
         git add -u
         git -c core.autocrlf=true commit -q --amend --no-edit
     fi
-    if [ -n "$(git diff --name-only origin/master -- tools/chain)" ]; then  # the gate's tools: their own tests
+    if [ -n "$(git diff --name-only "$B" -- tools/chain)" ]; then  # the gate's tools: their own tests
         python -m unittest discover tools/chain > scratch/gate/tools-tests.log 2>&1
         say "tools tests" $?
         [ $fail = 0 ] || tail -15 scratch/gate/tools-tests.log
     fi
-    if [ -z "$(builds_needed origin/master)" ]; then
+    if [ -z "$(builds_needed "$B")" ]; then
         echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"
     else
     # The app's two other feature sets compile too (a check, no second test run): master broke in both unseen on
@@ -130,7 +132,7 @@ gate_one() {  # <commit>...: one gate over these commits
     say "workspace clippy and tests" $?
     [ $fail = 0 ] || sed 's/\x1b\[[0-9;]*m//g' scratch/gate/tests.log | grep -E "panicked|FAILED|^error" | cut -c1-160 | head -10
     fi
-    { git log --format=%B origin/master..HEAD; git log -p --format= origin/master..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
+    { git log --format=%B "$B"..HEAD; git log -p --format= "$B"..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
     python "$HOME/.claude/hooks/pii_guard.py" --check scratch/gate/outgoing.txt > scratch/gate/pii.log 2>&1
     say "PII guard" $?
     if [ $fail != 0 ]; then echo "NOT PUSHED"; return; fi
@@ -153,7 +155,26 @@ check)
     [ -d "$2" ] && [ -n "$3" ] || { echo "usage: gate.sh check <worktree> <build dir>"; exit 2; }
     cd "$2" || exit 2
     export CARGO_TARGET_DIR="$3"
-    FIX=1 checks origin/master "$TEMP/gate-check-$(basename "$3")"  # a porter's own tree: fix what is mechanical
+    # Checked on today's master: a READY means ready on the master the gate will pick it onto, and a conflict is met
+    # here, by the porter who knows the change, not at the gate (batches left on an old base conflicted for hours).
+    fetch
+    B=$(git rev-parse origin/master)  # a hash, read once (see gate_one)
+    if ! git -c merge.conflictStyle=diff3 rebase -q --autostash "$B" > "$TEMP/gate-check-rebase.log" 2>&1; then
+        echo "FAIL rebase onto origin/master: conflicts in $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+        git rebase --abort; exit 1
+    fi
+    # One build dir, one worktree at a time: the workspace's crates have the same artifact names in every worktree,
+    # so cargo can take the last worktree's paragon_core as fresh (paragon-agent-2 saw it twice). When the dir last
+    # built another worktree, the workspace's own crates are cleaned; the dependencies stay.
+    mark="$3/.gate-check-worktree"
+    if [ -f "$mark" ] && [ "$(cat "$mark")" != "$(pwd)" ]; then
+        for m in crates/*/Cargo.toml; do
+            cargo clean -q -p "$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$m" | head -1)" 2>/dev/null
+        done
+        echo "(the build dir last built $(cat "$mark"): the workspace's crates cleaned)"
+    fi
+    mkdir -p "$3" && pwd > "$mark"
+    FIX=1 checks "$B" "$TEMP/gate-check-$(basename "$3")"  # a porter's own tree: fix what is mechanical
     git reset -q
     [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
     exit $fail ;;
