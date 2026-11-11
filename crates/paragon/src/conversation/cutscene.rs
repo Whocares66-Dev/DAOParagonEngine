@@ -3783,7 +3783,14 @@ mod tests {
             looking_at_second: second.into(),
             looking_at_type: kind,
         };
-        let under = |x: f32| ground.height([648.0 + x, 278.0, 0.0]);
+        // SnapToWalkmesh's z (0x007DA4F0: TraceGroundHeight's highest accepted hit, 0x007D8EB0), 0 where it meets nothing: what
+        // GetGroundDelta (0x007DC890) lifts by. The old oracle, GroundHeight (0x00685430), is another query.
+        let under = |x: f32| {
+            snap_to_walkmesh(Vec3::new(648.0 + x, 278.0, 0.0), |p, range| {
+                ground.trace_ground_height(p, range)
+            })
+            .map_or(0.0, |s| s.z)
+        };
         let view = StageView {
             stage,
             file: Some(&file),
@@ -4541,8 +4548,10 @@ mod tests {
         }
     }
 
-    /// The step's times (0x007DD4C0) and the order an actor's actions run in (0x007DA1E0): by category, and a jump that
-    /// stops after its track has stopped keeps its own pose, where a replay of every action would fall back to the track's.
+    /// The step's times (0x007DD4C0) and the order an actor's actions run in (0x007DA1E0): the action vector's own order, which
+    /// the exe never sorts (the file lists them by category, so the track, category 0, precedes the jump, category 10), and a
+    /// jump that stops after its track has stopped keeps its own pose, where a replay of every action would fall back to the
+    /// track's.
     #[test]
     fn a_step_runs_the_live_actions_through_each_start_and_stop_by_category() {
         let track = CutsceneAction {
@@ -4569,7 +4578,7 @@ mod tests {
         let cut = Cutscene {
             run_time: 10.0,
             actors: vec![CutsceneActor {
-                actions: vec![jump, track],
+                actions: vec![track, jump],
                 origin_orientation: [0.0, 0.0, 0.0, 1.0],
                 final_position: [7.0, 8.0, 9.0],
                 final_orientation: [0.0, 0.0, 0.0, 1.0],
