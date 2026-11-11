@@ -270,3 +270,20 @@ fn set_quickslot_0x0071f230_keeps_a_replaced_ability_that_has_a_source_or_is_not
     assert_eq!(r.instances(), [("p".to_string(), OBJECT_INVALID)]);
     assert_eq!(r.queued_uses(), 2);
 }
+
+/// `NextFreeQuickslot` 0x0062AD80 (0x0062ADDE): SetQuickslot with slot -1 on an empty bar takes slot 1 (max(from, 1)), and
+/// the next free one after it, 0 only being reached where the bar holds keys above it.
+#[test]
+fn next_free_quickslot_0x0062ad80_starts_an_empty_bar_at_slot_1() {
+    let mut r = Rig::new();
+    r.set(-1, SPELL, "", "");
+    assert_eq!(r.slot(0).map(|s| s.ability), None);
+    assert_eq!(r.slot(1).map(|s| s.ability), Some(SPELL));
+    r.set(5, SPELL + 10, "", "");
+    r.set(-1, SPELL + 20, "", "");
+    assert_eq!(
+        r.slot(0).map(|s| s.ability),
+        Some(SPELL + 20),
+        "the smallest key above from: from itself"
+    );
+}

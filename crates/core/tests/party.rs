@@ -379,3 +379,46 @@ fn set_party_leader_0x00636180_sets_the_talk_tables_gender_from_the_leader() {
     call(&mut w, hero, 625, &[O(man)]);
     assert_eq!(w.party_state.talk_female, Some(false));
 }
+
+/// `CCParty::Select` 0x00639E50 (0x00639EB9, 0x00639ED7): Shift on a selected creature takes it out of a larger selection
+/// whether or not it is still selectable (dead here), and does nothing where it is the only one selected.
+#[test]
+fn select_0x00639e50_shift_takes_a_selected_creature_out_even_if_dead() {
+    let (mut w, members) = party_of(2, [0.0, -2.0, 0.0]);
+    let hero = w.hero();
+    select_all(&mut w);
+    assert_eq!(selection(&w).len(), 3);
+    common::set_health(&mut w, members[0], 0.0);
+    paragon_core::select(&mut w, members[0], true);
+    assert!(!selection(&w).contains(&members[0]));
+    assert_eq!(selection(&w), vec![hero, members[1]]);
+}
+
+/// `CCParty::CycleSelection` 0x00636CD0 (0x00636D98): with several selected and no other bar member selectable, the cycle
+/// wraps to the controlled creature itself and SetSelection collapses the selection to it.
+#[test]
+fn cycle_selection_0x00636cd0_wraps_to_the_controlled_creature_and_collapses_the_selection() {
+    let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+    let hero = w.hero();
+    select_all(&mut w);
+    common::set_health(&mut w, members[0], 0.0);
+    paragon_core::select_next(&mut w, 1);
+    assert_eq!(selection(&w), vec![hero]);
+}
+
+/// `CCParty::SetSelection` 0x006368F0 (0x00636B91): a changed selection resets the follow's catch-up, and the answer is 1
+/// only where the creature was found (0x00636A9F).
+#[test]
+fn set_selection_0x006368f0_resets_the_catch_up_and_answers_for_a_found_creature() {
+    let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+    let hero = w.hero();
+    w.party_state.catch_up.insert(members[0], 1.0);
+    assert!(paragon_core::set_selection(&mut w, members[0]));
+    assert!(w.party_state.catch_up.is_empty());
+    assert!(
+        !paragon_core::set_selection(&mut w, u32::MAX),
+        "not a creature: selection cleared, answer 0"
+    );
+    assert!(selection(&w).is_empty());
+    let _ = hero;
+}

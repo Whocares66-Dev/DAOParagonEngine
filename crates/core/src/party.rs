@@ -919,7 +919,10 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
         update_ai_level(world, old);
         update_ai_level(world, new);
     }
-    true
+    // The follow's catch-up is reset (`ResetCatchUp` 0x00760C60, at 0x00636B91), whatever the id.
+    world.party_state.catch_up.clear();
+    // 1 only where the id's creature was found (0x00636A9F): -1 or a non-creature clears the selection and answers 0.
+    is_creature(world, o)
 }
 
 /// Whether a creature may be selected (Party::Select's test, and the cycling's): controllable
@@ -967,14 +970,23 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
 /// it the selection, so controlled, and sends it ON_SELECT (89, the id in both object slots); `add`
 /// true (Shift) appends it, or takes it out where others are selected, control kept.
 pub fn select(world: &mut World, o: u32, add: bool) -> bool {
+    // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7).
+    if add && selection(world).contains(&o) {
+        if selection(world).len() > 1 {
+            deselect(world, o);
+        }
+        return true;
+    }
     if !selectable(world, o) {
         return false;
     }
     if add {
         let s = selection(world);
-        if s.contains(&o) && s.len() > 1 {
-            deselect(world, o);
-        } else if !s.contains(&o) {
+        if s.contains(&o) {
+            if s.len() > 1 {
+                deselect(world, o);
+            }
+        } else {
             world.party_state.selection = s;
             world.party_state.selection.push(o);
         }
@@ -1025,9 +1037,11 @@ pub fn select_next(world: &mut World, step: i32) {
         return;
     };
     let at = at as i32;
-    if let Some(next) = (1..n)
+    // Wrapping round reaches the controlled creature itself, taken before any test (0x00636D98): the selection collapses to it.
+    let controlled = controlled(world);
+    if let Some(next) = (1..=n)
         .map(|i| party[(at + step * i).rem_euclid(n) as usize])
-        .find(|&o| selectable(world, o))
+        .find(|&o| o == controlled || selectable(world, o))
     {
         set_selection(world, next);
     }

@@ -364,6 +364,13 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
             return;
         }
         let from = if skill { 9 } else { 0 };
+        // `NextFreeQuickslot` (0x0062AD80, 0x0062ADDE): an empty bar answers max(from, 1), so slot 0 is only reached when the bar
+        // holds keys above it.
+        let from = if bar.slots.keys().any(|(b, _)| *b == current) {
+            from
+        } else {
+            from.max(1)
+        };
         match (from..QUICKSLOTS).find(|s| !bar.slots.contains_key(&(current, *s))) {
             Some(s) => s,
             None => return,
