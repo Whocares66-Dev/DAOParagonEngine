@@ -1080,7 +1080,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
                 set_current(world, area);
             }
             if let Some(area) = was_in {
-                set_not_current_area(world, area);
+                set_current(world, area);
             }
         }
     }
