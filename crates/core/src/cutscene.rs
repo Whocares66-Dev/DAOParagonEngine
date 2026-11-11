@@ -37,6 +37,10 @@
 // 0x007d10b0 EC::Cutscene::Actor::ActionPlayAnimation::UndoAppliedGad
 // 0x007d11e0 EC::Cutscene::Actor::ActionMakeActiveCamera::Update
 // 0x007d8eb0 EC::Cutscene::Actor::TraceGroundHeight
+// 0x007d8610 EC::Cutscene::Actor::UpdateBetweenCategories
+// 0x007da1e0 EC::Cutscene::Actor::Advance
+// 0x007de060 EC::Cutscene::Actor::ActionJumpToCamera::ApplyLookAtHeight
+// 0x007de220 EC::Cutscene::Actor::ActionJumpToCamera::ApplyLookAtPitch
 // 0x007dcd50 EC::Cutscene::Actor::ActionSnapToWalkmesh::Update
 // 0x007df120 CutscenePlayer::ApplyHenchmanActions
 // 0x007ce560 EC::Cutscene::Actor::DispatchMappedCreatureAnimationSounds
@@ -1330,4 +1334,120 @@ mod tests {
             PoseStep::Before { .. }
         ));
     }
+}
+
+/// The category the crossing of the gads is made above (`UpdateBetweenCategories` 0x007D8610, `CMP EDI, 0x14` at 0x007D861F and
+/// `CMP [EBP + 0xC], 0x14` at 0x007D862A): from 20 or below to over 20.
+pub const CROSS_GAD_CATEGORY: i32 = 0x14;
+/// The category the camera target's and the conversation offset's crossing is made at (`UpdateBetweenCategories` 0x007D8610, `CMP EDI, 0x32` at 0x007D8724 and
+/// `CMP [EBP + 0xC], 0x32` at 0x007D872D): from below 50 to 50 or over.
+pub const CROSS_OFFSET_CATEGORY: i32 = 0x32;
+/// The `from` the first action is entered from (`local_2c = 0xffffffff`, 0x007DA2FF).
+pub const BEFORE_FIRST: i32 = -1;
+/// The `to` the last is left to (`Advance` 0x007DA1E0, 0x007DA314: the largest int).
+pub const AFTER_LAST: i32 = i32::MAX;
+
+/// Which crossings `UpdateBetweenCategories` makes between one action's category and the next's: (the gads' at 20, the offset's at
+/// 50). `Advance` (0x007DA1E0) calls it before each action of the actor's list in the file's order, live or not, and once after
+/// the last, so an unsorted list crosses more than once or not at all.
+pub fn crossings(from: i32, to: i32) -> (bool, bool) {
+    (
+        from <= CROSS_GAD_CATEGORY && to > CROSS_GAD_CATEGORY,
+        from < CROSS_OFFSET_CATEGORY && to >= CROSS_OFFSET_CATEGORY,
+    )
+}
+
+/// The kinds whose action answers true to slot 0x18 (`Action::SkipWhenSeeking`: the base's vtable 0x00B231C8 answers false; these
+/// four vtables, 0x00B232E0, 0x00B23608, 0x00B231F0 and 0x00B232B8, hold the function that answers true): `Advance` leaves their
+/// Update out when it is called with its flag clear (0x007DA40F).
+pub fn skips_when_seeking(kind: u8) -> bool {
+    [
+        ActionKind::AnimateFace,
+        ActionKind::PlayMovie,
+        ActionKind::Sound,
+        ActionKind::SpeakLine,
+    ]
+    .iter()
+    .any(|k| *k as u8 == kind)
+}
+
+/// `Actor::UpdateBetweenCategories` category 50's re-aim of an actor at its camera target (0x007D8740..0x007D87F0): the unit
+/// vector from the actor to the target in the stage's frame, its yaw (`Vector3::ToAngle`) and pitch (`Vector3::Elevation`), the roll
+/// kept from the actor's own stage-local turn (`Quaternion::Roll`), all through `FromYawPitchRoll`. A target at the actor's place has
+/// no direction (`Vector3::Normalized` of zero), which the angle functions read as they are.
+pub fn camera_target_turn(own_local: Vec3, target_local: Vec3, turn_local: Quat) -> Quat {
+    let [ox, oy, oz] = own_local;
+    let [tx, ty, tz] = target_local;
+    let way = crate::angle::normalized([tx - ox, ty - oy, tz - oz]);
+    Quat::from_yaw_pitch_roll(
+        crate::angle::to_angle(way),
+        crate::angle::elevation(way),
+        turn_local.roll(),
+    )
+}
+
+/// A height the exe's `GetHeight` (0x007CE5E0) answers for an actor with no appearance, and what the look-at lifts count from
+/// (the double at 0x00AF7EF0).
+pub const LOOK_AT_HEIGHT: f32 = 1.75;
+
+/// One place a stage camera looks at, for [`look_at_lift`]: its ground delta (`GetGroundDelta` 0x007DC890) and the height of the actor
+/// that jumped to it (`FindActorJumpedToPlaceAt` 0x007D0360 then `GetHeight`), none when no actor did.
+#[derive(Clone, Copy, Debug)]
+pub struct LookPlace {
+    pub ground_delta: f32,
+    pub actor_height: Option<f32>,
+}
+
+/// `ActionJumpToCamera::ApplyLookAtHeight` (0x007DE060): the camera's z added for a LookingAtType of 1 or 3. Each place an actor
+/// jumped to counts: its ground delta, and for type 1 the actor's height less 1.75; the sum is divided by the count (a sum of none
+/// is 0). `places` are the primary then each secondary, in order.
+pub fn look_at_lift(looking_at_type: u8, places: &[LookPlace]) -> f32 {
+    let (mut sum, mut count) = (0.0f32, 0u32);
+    for place in places {
+        if let Some(height) = place.actor_height {
+            sum += place.ground_delta;
+            if looking_at_type == 1 {
+                sum += height - LOOK_AT_HEIGHT;
+            }
+            count += 1;
+        }
+    }
+    if count == 0 { sum } else { sum / count as f32 }
+}
+
+/// What `ApplyLookAtPitch` (0x007DE220) reads: the heights and ground deltas of the actors that jumped to the camera's
+/// LookingFrom place (A) and its LookingAt place (B), and the two places' world positions.
+#[derive(Clone, Copy, Debug)]
+pub struct PitchPlaces {
+    pub height_a: f32,
+    pub ground_delta_a: f32,
+    pub ground_delta_b: f32,
+    pub height_b: f32,
+    pub place_a: Vec3,
+    pub place_b: Vec3,
+}
+
+/// `ApplyLookAtPitch` (0x007DE220) for a camera at `position` turned `orientation` (the stage-placed pose, a LookingAtType of 2): the
+/// new (position, orientation). With d the camera's z less A's, the z becomes `z + d * (heightA / 1.75) - d + groundDeltaA`
+/// (0x007DE35C..0x007DE387). The pitch is `atan(vertical / horizontal)`: the vertical part `heightB - 1.75 + groundDeltaB` less
+/// that lift (0x007DE3AF..0x007DE3C1), the horizontal the x and y length of B less the camera's old position projected on the
+/// camera's forward (`Vector3::ProjectOnto`, the z taken as 0, 0x007DE3D1); the camera's turn is multiplied on the left
+/// by that angle about its own X axis (`FromAxisAngle` 0x004CBC40 of `GetXAxis` 0x004CBCE0, `Multiply` 0x007DE434).
+pub fn look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
+    let [px, py, pz] = position;
+    let [_, _, place_a_z] = p.place_a;
+    let d = pz - place_a_z;
+    let lift = d * (p.height_a / LOOK_AT_HEIGHT) - d + p.ground_delta_a;
+    let [bx, by, bz] = p.place_b;
+    let v = [bx - px, by - py, bz - pz];
+    let forward = crate::angle::y_axis(orientation.to_array());
+    let dot: f32 = v.iter().zip(forward).map(|(a, b)| a * b).sum();
+    let norm: f32 = forward.iter().map(|a| a * a).sum();
+    let k = dot / norm;
+    let horizontal = (k * forward[0]).hypot(k * forward[1]);
+    let vertical = p.height_b - LOOK_AT_HEIGHT + p.ground_delta_b - lift;
+    let angle = (vertical / horizontal).atan();
+    let right = orientation.rotate([1.0, 0.0, 0.0]);
+    let turned = Quat::from_axis_angle(right, angle) * orientation;
+    ([px, py, pz + lift], turned)
 }

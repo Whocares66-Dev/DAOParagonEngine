@@ -869,13 +869,29 @@ impl Volumes {
     }
 }
 
-/// FMOD's listener: 0.17 of the way from the controlled creature to the camera.
+/// FMOD's listener: 0.17 of the way from the controlled creature to the camera; while a cutscene has a camera, the camera
+/// actor's own place and orientation (`CutscenePlayer::Step` 0x007DD4C0: `SoundManager::SetListenerPosition(camera position,
+/// null)` at 0x007DD717, `SetListenerOrientationFromQuat` after it).
 fn place_listener(
+    cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     mut listener: ResMut<Listener>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys mixer::place_listener");
+    if let Some((eye, turn, _)) = cutscenes
+        .as_ref()
+        .and_then(|c| c.playing.as_ref())
+        .and_then(|p| p.camera)
+    {
+        listener.at = eye;
+        listener.right = (turn * Vec3::X)
+            .truncate()
+            .try_normalize()
+            .map_or(Vec3::X, |r| r.extend(0.0));
+        listener.placed = true;
+        return;
+    }
     let Some(cam) = cameras.iter().next() else { return };
     let cam_at = to_game(cam.translation());
     let right = to_game(cam.right().as_vec3());

@@ -716,3 +716,31 @@ fn set_selection_0x006368f0_clicks_when_the_selection_took_a_creature() {
     paragon_core::select(&mut paragon_core::Functions::new(&mut w), members[0], true);
     assert!(w.interface.sounds.is_empty());
 }
+
+/// `GameModeExplore::UpdateSelectedTargetMarker` 0x00712700: the first selected member's target (0x00712787), none as soon as another's
+/// differs (0x007127A6), a dead member's counting as none (`AttackTarget` 0x0070B980), and none with no one selected.
+#[test]
+fn update_selected_target_marker_0x00712700_finds_the_target_every_selected_member_attacks() {
+    let (mut w, members) = party_of(1, [0.0, -2.0, 0.0]);
+    let (hero, m) = (w.hero(), members[0]);
+    let area = w.get(hero).unwrap().area;
+    let foe = creature(&mut w, area, 0, [0.0, 30.0, 0.0]);
+    let other = creature(&mut w, area, 0, [5.0, 30.0, 0.0]);
+    select_all(&mut w);
+    assert_eq!(paragon_core::common_attack_target(&w, None), None, "nobody attacks");
+    w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
+    assert_eq!(
+        paragon_core::common_attack_target(&w, None),
+        None,
+        "the other member has none"
+    );
+    w.get_mut(m).unwrap().creature.attack_target = Some(foe);
+    assert_eq!(paragon_core::common_attack_target(&w, None), Some(foe));
+    w.get_mut(m).unwrap().creature.attack_target = Some(other);
+    assert_eq!(paragon_core::common_attack_target(&w, None), None, "they differ");
+    // A dead member's target is none, so it breaks the agreement it would have made.
+    w.get_mut(m).unwrap().creature.attack_target = Some(foe);
+    common::set_health(&mut w, m, 0.0);
+    assert_eq!(paragon_core::attack_target_unless_dead(&w, m), None);
+    assert_eq!(paragon_core::common_attack_target(&w, None), None);
+}

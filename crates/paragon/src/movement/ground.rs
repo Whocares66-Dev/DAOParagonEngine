@@ -295,6 +295,20 @@ impl Ground {
         self.ground_height(at).map_or(at[2], |h| h.point[2])
     }
 
+    /// `Actor::TraceGroundHeight` (0x007D8EB0), a cutscene actor's ray: from `range` above the point straight down to
+    /// -[`REACH`] (the constant 0xC7C35000, -100000.0, 0x007D8EB0), every hit under mask 0x24 (the scene's slot 0x20 call at 0x007D8F3A, PUSH 0x24), and the highest hit
+    /// without the ignore flag (bit 24, [`NONWALKABLE`]; core's `trace_ground_height`), none where nothing qualifies.
+    pub fn trace_ground_height(&self, at: [f32; 3], range: f32) -> Option<f32> {
+        let c = self.0.collision.read().ok()?;
+        let [x, y, z] = at;
+        let hits: Vec<(f32, bool)> = c
+            .cast_all([x, y, z + range], [x, y, -REACH], SIGHT_MASK, RAY2_HITS)
+            .into_iter()
+            .map(|h| (h.point.into_iter().last().unwrap_or(z), h.bits0 & NONWALKABLE != 0))
+            .collect();
+        paragon_core::cutscene::trace_ground_height(&hits)
+    }
+
     /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).
     /// DAOLib dev/PATHFINDING.md's GroundHeight block, 0x00685430: ray 1 from z + 3 m straight down,
     /// unbounded, mask 0x24 in a chunked area (its hit not Nonwalkable) or 0x02000000; on a miss, ray 2

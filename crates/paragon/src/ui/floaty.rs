@@ -1143,15 +1143,10 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
         }
     }
     let explore = w.interface.game_mode.is_explore_or_combat();
-    let selection = paragon_core::selection(w);
-    let target = selection
-        .first()
-        .and_then(|&s| w.get(s).and_then(|o| o.creature.attack_target))
-        .filter(|&t| {
-            selection
-                .iter()
-                .all(|&s| w.get(s).and_then(|o| o.creature.attack_target) == Some(t))
-        });
+    // The party's common attack target (`UpdateSelectedTargetMarker` 0x00712700): the selection without the members the 0x80
+    // effects flag bars, a dead member's counting as none.
+    let data = crate::scripting::install_data::InstallData::new(f.install, None);
+    let target = paragon_core::common_attack_target(w, Some(&data));
     let eye = f.eye();
     let plot_assist = options.plot_assist;
     if layer.plot_area != f.area {

@@ -420,8 +420,6 @@ struct Acted {
     bound_place: Option<([f32; 3], f32)>,
     position: Option<Vec3>,
     orientation: Option<Quat>,
-    /// Its roll in degrees, kept as its camera target re-aims it.
-    roll: f32,
     /// Its field of view as a camera (degrees), from its CameraFOV.
     fov: Option<f32>,
     /// The velocity its position track last stored (actor +0x70), which OrientationFollowsCurve turns it by.
@@ -581,11 +579,20 @@ fn shake(
     }
 }
 
-/// SnapToWalkmesh's z (0x007CCD50): the ground's height under the actor's place in place of its own. The engine casts down through
-/// the physics world (a range of 2.0, then 100000.0) and takes the highest accepted hit; the ground's height stands for that
-/// here (inferred, #169: the hit filter and the two ranges are not modelled).
-fn snapped(place: Vec3, height: impl Fn([f32; 3]) -> f32) -> Vec3 {
-    Vec3::new(place.x, place.y, height(place.to_array()))
+/// The range `SnapToWalkmesh` (0x007DA4F0) casts its ray down from first: 2.0 above the place (`PUSH 2.0`), then from
+/// [`SNAP_FAR_RANGE`] if that met nothing.
+const SNAP_NEAR_RANGE: f32 = 2.0;
+/// The second range of `SnapToWalkmesh` (0x007DA4F0, 100000.0).
+const SNAP_FAR_RANGE: f32 = 100_000.0;
+
+/// `Actor::SnapToWalkmesh` (0x007DA4F0): the place with its z the highest accepted hit of the physics scene's ray down from 2.0
+/// above it (`TraceGroundHeight` 0x007D8EB0, `trace` here), else from 100000.0 above; none where neither ray meets anything
+/// accepted, and the place is then left as it is.
+fn snap_to_walkmesh(place: Vec3, trace: impl Fn([f32; 3], f32) -> Option<f32>) -> Option<Vec3> {
+    [SNAP_NEAR_RANGE, SNAP_FAR_RANGE]
+        .into_iter()
+        .find_map(|range| trace(place.to_array(), range))
+        .map(|z| Vec3::new(place.x, place.y, z))
 }
 
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::cutscene::step_times`):
@@ -627,6 +634,8 @@ struct Ctx<'a> {
     stage_file: Option<&'a daolib_sys::Stage>,
     henchman: Option<usize>,
     heights: &'a [f32],
+    /// The actors in the player's list order ([`Playing::step_order`]).
+    order: &'a [usize],
     auto_lift: f32,
     /// A line's cut: it has a conversation (+0x23C), and the offset it began with (+0x180).
     conversation: bool,
@@ -661,38 +670,54 @@ struct JumpPose {
     fov: Option<f32>,
 }
 
-/// `Actor::Advance` (0x007DA1E0) at one time: the actions live then (start - 1e-4 <= t <= stop + 1e-4), by category and in
-/// file order within it, each updated with its local time (slot 1). Only the actions that set an actor's place, turn, look,
-/// camera, subtitle, visibility or weapons are here: sounds, voices, movies, faces and head tracking are begun by
-/// `start_actions`, and an animation's clips are the host's (`weights`).
-fn advance_actor(ctx: &Ctx, a: usize, time: f32, acted: &mut Acted, player: &mut PlayerState) {
+/// `Actor::Advance` (0x007DA1E0) at one time: every action in the actor's list in the file's order, each entered from the
+/// category of the one before it (`UpdateBetweenCategories` 0x007D8610, before the liveness test, so a live action or not), the
+/// live ones (start - 1e-4 <= t <= stop + 1e-4) updated with their local time (slot 1), and one last crossing to 0x7FFFFFFF after
+/// the list (0x007DA314). `play_all` is the step's flag: clear (a seek), it leaves out the actions that answer true to slot 0x18
+/// (0x007DA40F, [`rules::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, subtitle,
+/// visibility or weapons are updated here: sounds, voices, movies, faces and head tracking are begun by `start_actions`, and an
+/// animation's clips are the host's (`weights`). `positions` are every actor's place as the step has it (for a camera target).
+fn advance_actor(
+    ctx: &Ctx,
+    a: usize,
+    time: f32,
+    play_all: bool,
+    positions: &[Option<Vec3>],
+    acted: &mut Acted,
+    player: &mut PlayerState,
+) {
     let actor = &ctx.cut.actors[a];
     // A link holds only for the step it is updated in (it detaches at its length, and Reset detaches it).
     acted.link = None;
-    let mut live_now: Vec<usize> = (0..actor.actions.len())
-        .filter(|&n| live(&actor.actions[n], time))
-        .collect();
-    live_now.sort_by_key(|&n| actor.actions[n].category);
-    // Between categories (`UpdateBetweenCategories` 0x007D8610, at a change of category and once more after the last): the
-    // crossing of 20 (the extended and blend GADs) and of 50 (the conversation's camera offset), each once.
-    let (mut crossed_twenty, mut crossed_fifty) = (false, false);
-    for n in live_now {
-        let category = actor.actions[n].category;
-        if !crossed_twenty && category > 20 {
-            cross_twenty(ctx, acted);
-            crossed_twenty = true;
+    let mut from = rules::BEFORE_FIRST;
+    for (n, x) in actor.actions.iter().enumerate() {
+        let to = i32::from(x.category);
+        cross_between(ctx, a, (from, to), time, positions, acted, player);
+        from = to;
+        if live(x, time) && (play_all || !rules::skips_when_seeking(x.kind_type)) {
+            update_action(ctx, a, n, time, acted, player);
         }
-        if !crossed_fifty && category >= 50 {
-            cross_fifty(ctx, a, time, acted, player);
-            crossed_fifty = true;
-        }
-        update_action(ctx, a, n, time, acted, player);
     }
-    if !crossed_twenty {
+    cross_between(ctx, a, (from, rules::AFTER_LAST), time, positions, acted, player);
+}
+
+/// `UpdateBetweenCategories` (0x007D8610) from one category to another: the crossing of 20 (the gads), then that of 50 (the camera
+/// target's re-aim and the conversation's offset).
+fn cross_between(
+    ctx: &Ctx,
+    a: usize,
+    (from, to): (i32, i32),
+    t: f32,
+    positions: &[Option<Vec3>],
+    acted: &mut Acted,
+    player: &mut PlayerState,
+) {
+    let (gads, offset) = rules::crossings(from, to);
+    if gads {
         cross_twenty(ctx, acted);
     }
-    if !crossed_fifty {
-        cross_fifty(ctx, a, time, acted, player);
+    if offset {
+        cross_fifty(ctx, a, t, positions, acted, player);
     }
 }
 
@@ -803,18 +828,45 @@ fn cross_twenty(ctx: &Ctx, acted: &mut Acted) {
     }
 }
 
-/// The crossing of category 50 for the active camera actor of a line's cut (`UpdateBetweenCategories` 0x007D8816..0x007D8904,
-/// once per step): the conversation's offset (+0x80) becomes the offset the cut began with (the player's +0x180, copied from the
-/// conversation by `MakeLineCutscene`, 0x007F0B19) faded by `1 - t / 3` while `t <= 3` (the cut's time), and the actor is turned
-/// by it, `cur x FromYawPitchRoll(v)` (0x007D88BE); past 3 s it is 0. A shake of kind 1 adds to it after this only where its
-/// category is 50 or more.
-fn cross_fifty(ctx: &Ctx, a: usize, t: f32, acted: &mut Acted, player: &mut PlayerState) {
+/// The crossing of category 50 (`UpdateBetweenCategories` 0x007D8610 from 0x007D8740, once per step per actor).
+///
+/// An actor with a camera target (+0x80) is turned toward it first (0x007D8740..0x007D87F0): the unit vector to the target's place
+/// in the stage's frame gives its yaw and pitch, its roll kept from its own stage-local turn, and that is its turn (`SetStageLocalOrientation`,
+/// [`rules::camera_target_turn`]), before the offset below turns it further. An actor with no place yet (no action has put it
+/// anywhere) is left as it is.
+///
+/// Then for the active camera actor of a line's cut (0x007D8816..0x007D8904): the conversation's offset (+0x80) becomes the
+/// offset the cut began with (the player's +0x180, copied from the conversation by `MakeLineCutscene`, 0x007F0B19) faded by
+/// `1 - t / 3` while `t <= 3` (the cut's time), and the actor is turned by it, `cur x FromYawPitchRoll(v)` (0x007D88BE); past 3 s
+/// it is 0. A shake of kind 1 adds to it after this only where its category is 50 or more.
+fn cross_fifty(ctx: &Ctx, a: usize, t: f32, positions: &[Option<Vec3>], acted: &mut Acted, player: &mut PlayerState) {
+    let (stage_at, stage_turn) = ctx.stage;
+    let target = ctx.cut.actors[a]
+        .camera_target
+        .and_then(|id| ctx.cut.actors.iter().position(|x| x.id == id))
+        .and_then(|i| positions[i]);
+    if let (Some(target), Some(own)) = (target, acted.position) {
+        let local = |world: Vec3| {
+            Vec3::from_array(rules::get_stage_local_position(
+                world.to_array(),
+                stage_at.to_array(),
+                core_quat(stage_turn),
+            ))
+        };
+        let current = acted.orientation.unwrap_or(stage_turn);
+        let turn = rules::camera_target_turn(
+            local(own).to_array(),
+            local(target).to_array(),
+            rules::get_stage_local_orientation(core_quat(current), core_quat(stage_turn)),
+        );
+        acted.orientation = Some(stage_turn * from_core(turn));
+    }
     if !ctx.conversation || player.camera_id != Some(ctx.cut.actors[a].id) {
         return;
     }
     player.offset = Vec3::ZERO;
-    if t <= 3.0 {
-        let v = ctx.incoming * (1.0 - t / 3.0);
+    if t <= rules::OFFSET_FADE {
+        let v = Vec3::from_array(rules::faded_offset(ctx.incoming.to_array(), t));
         if let Some(o) = acted.orientation.as_mut() {
             *o *= euler(v.x, v.y, v.z);
         }
@@ -836,7 +888,6 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         // ActionRotate::Update (0x007D3460): yaw, pitch and roll from curves 0 to 2, turned by the actor's base.
         ORIENTATION => {
             acted.orientation = Some(orientation_at(actor, x, t, ctx.stage));
-            acted.roll = sample(x, 2, t);
         }
         // ActionCameraFOV::Update (0x007D3500): the camera's field of view is curve 0.
         CAMERA_FOV => acted.fov = Some(sample(x, 0, t)),
@@ -860,8 +911,10 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                 let file = ctx.stage_file;
                 if let Some(place) = file.and_then(|f| f.place(&x.tag)) {
                     let mut at = s + q * Vec3::from_array(place.position);
-                    if let Some(ground) = crate::movement::ground::current() {
-                        at.z = ground.height(at.to_array());
+                    if let Some(snapped) = crate::movement::ground::current()
+                        .and_then(|ground| snap_to_walkmesh(at, |p, range| ground.trace_ground_height(p, range)))
+                    {
+                        at = snapped;
                     }
                     let mut turn = q * quat(place.orientation);
                     if let Some(look) = file.and_then(|f| f.place(&x.look_at)) {
@@ -888,22 +941,34 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         }
         // A stage camera (0x007DF2F0): the .stg's camera camera_tag names, placed by the
         // stage's transform, its field of view through the cut's divide by the aspect,
-        // as a camera track's; never aimed at its LookingAt, only lifted by it
-        // (camera_lift). Where none is found the engine's pose stays its constructor's:
+        // as a camera track's; never aimed at its LookingAt, only lifted or pitched by it
+        // (`StageView::look_at`). Where none is found the engine's pose stays its constructor's:
         // the world's origin, unturned, a field of view of 60, outside the stage.
         // Found by the first update (+0x46), applied again by each.
-        // Not yet: LookingAtType 2's re-pitch (0x007DE220, not reduced).
         JUMP_TO_CAMERA => {
             let pose = *acted.jumps.entry(n).or_insert_with(|| {
                 let tag = ctx.stage_file.map(|f| camera_tag(x, f, ctx.cut, ctx.henchman));
                 let found = ctx.stage_file.zip(tag.as_deref()).and_then(|(f, t)| f.camera(t));
                 if let Some(camera) = found {
                     let ground = crate::movement::ground::current();
-                    let lift = camera_lift(camera, ctx.stage, ctx.stage_file, ctx.cut, ctx.heights, ground.as_ref());
-                    debug!("cut {}: stage camera {} (lifted {lift} m)", ctx.name, camera.tag);
+                    let view = StageView {
+                        stage: ctx.stage,
+                        file: ctx.stage_file,
+                        cut: ctx.cut,
+                        order: ctx.order,
+                        heights: ctx.heights,
+                        ground: ground.as_ref(),
+                    };
+                    let (position, orientation) = view.look_at(
+                        camera,
+                        x.start,
+                        s + q * Vec3::from_array(camera.position),
+                        q * quat(camera.orientation),
+                    );
+                    debug!("cut {}: stage camera {} (placed at {position})", ctx.name, camera.tag);
                     JumpPose {
-                        position: s + q * Vec3::from_array(camera.position) + Vec3::Z * lift,
-                        orientation: q * quat(camera.orientation),
+                        position,
+                        orientation,
                         fov: Some(camera.fov),
                     }
                 } else {
@@ -918,7 +983,6 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
             acted.position = Some(pose.position);
             acted.orientation = Some(pose.orientation);
             acted.fov = pose.fov;
-            acted.roll = 0.0;
         }
         ACTIVE_CAMERA => player.camera_id = u32::try_from(x.actor).ok(),
         SPEAK_LINE => player.subtitle = (x.text != u32::MAX).then_some(x.text),
@@ -926,10 +990,12 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         CHANGE_VISIBILITY => acted.hidden = !x.visible,
         ANIMATION => gad_update(ctx, a, n, x, t, acted),
         SHAKE => shake(ctx, a, acted, x, n, t, player),
-        // SnapToWalkmesh: each live update, the place on the ground (the ground, where the area has one).
+        // ActionSnapToWalkmesh::Update (0x007DCD50): each live update, the place on the ground (the ground, where the area has one).
         SNAP_TO_WALKMESH => {
-            if let (Some(p), Some(ground)) = (acted.position, crate::movement::ground::current()) {
-                acted.position = Some(snapped(p, |at| ground.height(at)));
+            if let (Some(p), Some(ground)) = (acted.position, crate::movement::ground::current())
+                && let Some(snapped) = snap_to_walkmesh(p, |at, range| ground.trace_ground_height(at, range))
+            {
+                acted.position = Some(snapped);
             }
         }
         SET_GORE => acted.gore = Some(x.gore),
@@ -1336,7 +1402,7 @@ impl Playing {
     fn step(&mut self, dt: f32) {
         let before = self.stepped;
         self.clock.update(dt);
-        self.run_to(self.clock.t);
+        self.step_to(self.clock.t, true); // state 3's call of Step, 0x007E4406
         self.start_actions(before);
     }
 
@@ -1346,7 +1412,7 @@ impl Playing {
             Some(m) => {
                 self.clock.seek(m);
                 self.seeked = true;
-                self.run_to(self.clock.t);
+                self.step_to(self.clock.t, false); // state 5's call of Step, 0x007E44C6
                 true
             }
             None => false,
@@ -1356,7 +1422,10 @@ impl Playing {
     /// The step (`0x007DD4C0`): every action's start and stop in (the time before, t] and t itself, each time in turn, each
     /// actor advanced through it (`Actor::Advance` 0x007DA1E0); then what the whole of it shows: the camera, and the frame
     /// effects live at t. An actor's state carries from one step to the next: its place and turn are what the actions last set.
-    fn run_to(&mut self, t: f32) {
+    ///
+    /// `play_all` is `Step`'s flag (0x007DD4C0's second argument, `playAll`): set for a frame's step, clear for a
+    /// seek's (`seek_marker`), which leaves out the actions that skip when seeking ([`rules::skips_when_seeking`]).
+    fn step_to(&mut self, t: f32, play_all: bool) {
         let before = std::mem::replace(&mut self.stepped, t);
         // The step's own time is among them (0x007DA0F0's final rule).
         let times = step_times(&self.cut, before, t);
@@ -1368,6 +1437,7 @@ impl Playing {
             stage_file: self.stage_file.as_ref(),
             henchman: self.henchman,
             heights: &heights,
+            order: &self.step_order,
             auto_lift: self.auto_lift.unwrap_or(0.0),
             conversation: self.line.is_some(),
             incoming: self.incoming,
@@ -1382,7 +1452,8 @@ impl Playing {
         // one's camera, subtitle and fog stand.
         for time in times {
             for &a in &self.step_order {
-                advance_actor(&ctx, a, time, &mut self.actors[a], &mut player);
+                let positions: Vec<Option<Vec3>> = self.actors.iter().map(|x| x.position).collect();
+                advance_actor(&ctx, a, time, play_all, &positions, &mut self.actors[a], &mut player);
             }
         }
         self.camera_id = player.camera_id;
@@ -1435,28 +1506,22 @@ impl Playing {
             let at = self.cut.actors.iter().position(|a| a.id == id)?;
             let acted = &self.actors[at];
             let eye = acted.position?;
-            let mut turn = acted.orientation.unwrap_or(self.stage.1);
-            // Re-aimed at its target (category 50, 0x007D8610): yaw and pitch toward it, its roll kept.
-            if let Some(target) = self.cut.actors[at]
-                .camera_target
-                .and_then(|id| self.cut.actors.iter().position(|a| a.id == id))
-                .and_then(|i| self.actors[i].position)
-            {
-                let way = (target - eye).normalize_or_zero();
-                if way != Vec3::ZERO {
-                    let yaw = (-way.x).atan2(way.y).to_degrees();
-                    let pitch = way.z.clamp(-1.0, 1.0).asin().to_degrees();
-                    turn = euler(yaw, pitch, acted.roll);
-                }
-            }
+            // Already turned toward its camera target by the crossing of category 50 ([`cross_fifty`]).
+            let turn = acted.orientation.unwrap_or(self.stage.1);
             Some((eye, turn, acted.fov.unwrap_or(DEFAULT_FOV)))
         });
+    }
+
+    /// A step to `t` as a normal frame makes it (tests).
+    #[cfg(test)]
+    fn run_to(&mut self, t: f32) {
+        self.step_to(t, true);
     }
 
     /// The state as of the time shown, stepped to it (tests).
     #[cfg(test)]
     fn pose_all(&mut self) {
-        self.run_to(self.clock.t);
+        self.step_to(self.clock.t, true);
     }
 
     /// An actor's animations live at t, each its action, weight and clip time.
@@ -1555,54 +1620,108 @@ fn camera_tag(x: &CutsceneAction, file: &daolib_sys::Stage, cut: &Cutscene, henc
     x.tag.clone()
 }
 
-/// How far a stage camera is raised for its LookingAt (0x007DEAF0; lib-agent-2, 2026-10-19): with
-/// LookingAtType 1 or 3 (0x007DE060), the mean over the primary and each secondary tag that names
-/// one of the cut's actors of the ground under that tag's stage place less the place's own height
-/// (0x007DC890: the place put by the stage, snapped to the walk mesh, 0 off it), and with type 1
-/// the actor's height (`heights`, by actor: GetHeight 0x007CE5E0) less 1.75 besides (0x007DE0BE). The engine works it out
-/// once, at the action's first run, from the stage alone, so it is the same each time it is worked out here; the
-/// secondary is split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread). Types 0 and 2
-/// lift nothing here.
-fn camera_lift(
-    camera: &daolib_sys::StageCamera,
-    (s, q): (Vec3, Quat),
-    file: Option<&daolib_sys::Stage>,
-    cut: &Cutscene,
-    heights: &[f32],
-    ground: Option<&crate::movement::ground::Ground>,
-) -> f32 {
-    if !matches!(camera.looking_at_type, 1 | 3) {
-        return 0.0;
-    }
-    let tags = std::iter::once(camera.looking_at.as_str())
-        .chain(camera.looking_at_second.split([' ', '\\', ':']))
-        .filter(|t| !t.is_empty());
-    let (mut sum, mut count) = (0.0, 0u32);
-    for tag in tags {
-        let Some(acting) = cut
-            .actors
+/// What a stage camera's look-at reads of the cut (`ActionJumpToCamera::PlaceStageCamera` 0x007DEAF0): the stage, the cut's actors
+/// in the player's list order (+0x1CC, [`Playing::step_order`]), their heights by actor, and the ground.
+struct StageView<'a> {
+    stage: (Vec3, Quat),
+    file: Option<&'a daolib_sys::Stage>,
+    cut: &'a Cutscene,
+    order: &'a [usize],
+    heights: &'a [f32],
+    ground: Option<&'a crate::movement::ground::Ground>,
+}
+
+impl StageView<'_> {
+    /// `CutscenePlayer::FindActorJumpedToPlaceAt` (0x007D0360, [`rules::find_actor_jumped_to_place_at`]) over the actors in the
+    /// player's list order: the actor with a JumpToPlace (25) action of this tag begun by `time` that stops the latest.
+    fn jumped_to(&self, tag: &str, time: f32) -> Option<usize> {
+        let jumps: Vec<Vec<(&str, f32, f32)>> = self
+            .order
             .iter()
-            .position(|a| a.name.eq_ignore_ascii_case(tag) || a.mapping_tag.eq_ignore_ascii_case(tag))
-        else {
-            continue;
-        };
-        let delta = file
-            .and_then(|f| f.place(tag))
-            .zip(ground)
-            .map_or(0.0, |(place, ground)| {
-                let at = s + q * Vec3::from_array(place.position);
-                ground.height(at.to_array()) - at.z
-            });
-        let height = heights.get(acting).copied().unwrap_or(DEFAULT_HEIGHT);
-        sum += delta
-            + if camera.looking_at_type == 1 {
-                height - DEFAULT_HEIGHT
-            } else {
-                0.0
-            };
-        count += 1;
+            .map(|&a| {
+                self.cut.actors[a]
+                    .actions
+                    .iter()
+                    .filter(|x| x.kind_type == JUMP_TO_PLACE)
+                    .map(|x| (x.tag.as_str(), x.start, x.stop))
+                    .collect()
+            })
+            .collect();
+        rules::find_actor_jumped_to_place_at(&jumps, tag, time).map(|k| self.order[k])
     }
-    if count == 0 { sum } else { sum / count as f32 }
+
+    /// `Actor::GetStagePlacePosition` (0x007D3600) of a tag in the world: the stage's place put by the stage's turn and place
+    /// (`RotateVector` of the stage's orientation, plus its position: 0x007DC8B4..); a place the stage lacks is at its origin
+    /// (the out vector is zeroed first).
+    fn place_in_world(&self, tag: &str) -> Vec3 {
+        let local = self
+            .file
+            .and_then(|f| f.place(tag))
+            .map_or(Vec3::ZERO, |p| Vec3::from_array(p.position));
+        self.stage.0 + self.stage.1 * local
+    }
+
+    /// `Action::GetGroundDelta` (0x007DC890): how far `SnapToWalkmesh` moves the place's world position in z, 0 where it finds no
+    /// ground.
+    fn ground_delta(&self, tag: &str) -> f32 {
+        let at = self.place_in_world(tag);
+        self.ground
+            .and_then(|g| snap_to_walkmesh(at, |p, range| g.trace_ground_height(p, range)))
+            .map_or(0.0, |snapped| snapped.z - at.z)
+    }
+
+    /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12): type 2 pitches toward the place it looks at
+    /// (`ApplyLookAtPitch` 0x007DE220, [`rules::look_at_pitch`], with LookingFrom as A and LookingAt as B, 0x007DEAF0's two
+    /// strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060, [`rules::look_at_lift`], an actor's height less 1.75 at 0x007DE0BE: the primary place, then
+    /// each secondary split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread)), anything
+    /// else nothing. `time` is the action's start (+0x4), at which the actors are looked for. The pose is what the stage put:
+    /// its position and orientation.
+    fn look_at(&self, camera: &daolib_sys::StageCamera, time: f32, position: Vec3, orientation: Quat) -> (Vec3, Quat) {
+        let height_of = |tag: &str| {
+            self.jumped_to(tag, time)
+                .map(|a| self.heights.get(a).copied().unwrap_or(DEFAULT_HEIGHT))
+        };
+        match camera.looking_at_type {
+            2 => {
+                let (a, b) = (camera.looking_from.as_str(), camera.looking_at.as_str());
+                let (Some(height_b), Some(height_a)) = (height_of(b), height_of(a)) else {
+                    return (position, orientation);
+                };
+                let (position, turn) = rules::look_at_pitch(
+                    position.to_array(),
+                    core_quat(orientation),
+                    &rules::PitchPlaces {
+                        height_a,
+                        ground_delta_a: self.ground_delta(a),
+                        ground_delta_b: self.ground_delta(b),
+                        height_b,
+                        place_a: self.place_in_world(a).to_array(),
+                        place_b: self.place_in_world(b).to_array(),
+                    },
+                );
+                (Vec3::from_array(position), from_core(turn))
+            }
+            1 | 3 => {
+                let places: Vec<rules::LookPlace> = std::iter::once(camera.looking_at.as_str())
+                    .chain(
+                        camera
+                            .looking_at_second
+                            .split([' ', '\\', ':'])
+                            .filter(|t| !t.is_empty()),
+                    )
+                    .map(|tag| rules::LookPlace {
+                        ground_delta: self.ground_delta(tag),
+                        actor_height: height_of(tag),
+                    })
+                    .collect();
+                (
+                    position + Vec3::Z * rules::look_at_lift(camera.looking_at_type, &places),
+                    orientation,
+                )
+            }
+            _ => (position, orientation),
+        }
+    }
 }
 
 /// The stage of a line's cut: with StageAtCurrentLocation the speaker's place, heading from the
@@ -3629,8 +3748,16 @@ mod tests {
             cameras: vec![],
         };
         let stage = (Vec3::new(648.0, 278.0, 0.0), Quat::IDENTITY);
+        // Each actor jumped to the place of its name from the start.
         let actor = |name: &str| CutsceneActor {
             name: name.into(),
+            actions: vec![CutsceneAction {
+                kind_type: JUMP_TO_PLACE,
+                start: 0.0,
+                stop: 1.0,
+                tag: name.into(),
+                ..default()
+            }],
             ..default()
         };
         let cut = Cutscene {
@@ -3648,7 +3775,15 @@ mod tests {
             looking_at_type: kind,
         };
         let under = |x: f32| ground.height([648.0 + x, 278.0, 0.0]);
-        let lift = |kind, second| camera_lift(&camera(kind, second), stage, Some(&file), &cut, &[], Some(&ground));
+        let view = StageView {
+            stage,
+            file: Some(&file),
+            cut: &cut,
+            order: &[0, 1],
+            heights: &[],
+            ground: Some(&ground),
+        };
+        let lift = |kind, second| view.look_at(&camera(kind, second), 0.0, Vec3::ZERO, Quat::IDENTITY).0.z;
         assert!(
             under(0.0).abs() > 0.1 && (under(4.0) - under(0.0)).abs() > 0.01,
             "uneven ground off the stage's z"
@@ -4270,9 +4405,16 @@ mod tests {
     #[test]
     fn a_snap_takes_the_grounds_height_and_a_fog_follows_its_flag() {
         assert_eq!(
-            snapped(Vec3::new(1.0, 2.0, 9.0), |at| at[0] + at[1]),
-            Vec3::new(1.0, 2.0, 3.0)
+            snap_to_walkmesh(Vec3::new(1.0, 2.0, 9.0), |at, _| Some(at[0] + at[1])),
+            Some(Vec3::new(1.0, 2.0, 3.0))
         );
+        // The far ray is tried only where the near one met nothing, and no hit leaves the place.
+        let far = |at: [f32; 3], range: f32| (range > 1000.0).then_some(at[2] - 100.0);
+        assert_eq!(
+            snap_to_walkmesh(Vec3::new(1.0, 2.0, 9.0), far),
+            Some(Vec3::new(1.0, 2.0, -91.0))
+        );
+        assert_eq!(snap_to_walkmesh(Vec3::ZERO, |_, _| None), None);
         let fog = |enabled| CutsceneAction {
             kind_type: SET_FOG,
             stop: 10.0,

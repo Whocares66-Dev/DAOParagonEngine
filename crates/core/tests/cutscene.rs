@@ -90,3 +90,133 @@ fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
     );
     assert!(!speak_line_starts(0.0, 0.033, true), "while seeking it does not sound");
 }
+
+/// Actor::Advance 0x007DA1E0 calls UpdateBetweenCategories (0x007D8610) before each action with the category of the action before it
+/// (-1 for the first, 0x007DA2FF) and once after the last with 0x7FFFFFFF (0x007DA314): the gads' crossing is made going from 20
+/// or below to above 20 (0x007D8625), the offset's from 49 or below to above 49 (0x007D8744).
+#[test]
+fn actor_advance_crosses_the_gads_at_20_and_the_offset_at_50() {
+    use paragon_core::cutscene::{AFTER_LAST, BEFORE_FIRST, crossings};
+    assert_eq!(crossings(BEFORE_FIRST, 20), (false, false));
+    assert_eq!(crossings(20, 21), (true, false));
+    assert_eq!(crossings(BEFORE_FIRST, 30), (true, false));
+    assert_eq!(crossings(49, 50), (false, true));
+    assert_eq!(crossings(10, 60), (true, true));
+    assert_eq!(crossings(60, 70), (false, false));
+    assert_eq!(crossings(20, AFTER_LAST), (true, true));
+    assert_eq!(crossings(50, AFTER_LAST), (false, false), "past both already");
+    // A list that runs back down crosses again (0x007DA354: every entry, live or not).
+    assert_eq!(crossings(60, 10), (false, false));
+    assert_eq!(crossings(10, 30), (true, false));
+}
+
+/// Actor::Advance 0x007DA40F: with the step's flag clear (a seek) the actions whose slot 0x18 answers true (0x00B232E0, 0x00B23608,
+/// 0x00B231F0, 0x00B232B8: AnimateFace, PlayMovie, Sound, SpeakLine) are not updated; the base's answers false.
+#[test]
+fn actor_advance_skips_the_four_kinds_that_skip_when_seeking() {
+    use paragon_core::cutscene::{ActionKind, skips_when_seeking};
+    let skipped: Vec<ActionKind> = ActionKind::ALL
+        .into_iter()
+        .filter(|k| skips_when_seeking(*k as u8))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ActionKind::SpeakLine,
+            ActionKind::Sound,
+            ActionKind::PlayMovie,
+            ActionKind::AnimateFace
+        ]
+    );
+}
+
+/// UpdateBetweenCategories 0x007D8740..0x007D87F0: an actor with a camera target is turned to face it in the stage's frame, yaw
+/// and pitch from the direction, its roll kept.
+#[test]
+fn update_between_categories_turns_an_actor_toward_its_camera_target() {
+    use paragon_core::animation::quat::Quat;
+    use paragon_core::cutscene::camera_target_turn;
+    // Along +y: no yaw, no pitch.
+    let turn = camera_target_turn([0.0; 3], [0.0, 5.0, 0.0], Quat::IDENTITY);
+    assert!(turn.rotate([0.0, 1.0, 0.0])[1] > 0.9999);
+    // To -x the yaw is 90 degrees (the game's yaw 0 is +y, increasing toward -x).
+    let turn = camera_target_turn([1.0, 1.0, 1.0], [-4.0, 1.0, 1.0], Quat::IDENTITY);
+    let forward = turn.rotate([0.0, 1.0, 0.0]);
+    assert!(forward[0] < -0.9999, "{forward:?}");
+    // Up and away: the elevation of the direction, the roll of the old turn kept.
+    let rolled = Quat::from_yaw_pitch_roll(0.0, 0.0, 30.0);
+    let turn = camera_target_turn([0.0; 3], [0.0, 1.0, 1.0], rolled);
+    assert!((turn.pitch() - 45.0).abs() < 1e-3, "{}", turn.pitch());
+    assert!((turn.roll() - 30.0).abs() < 1e-3, "{}", turn.roll());
+}
+
+/// ApplyLookAtHeight 0x007DE060 (0x007DE0A3..0x007DE1B4): over the places an actor jumped to, each ground delta, and for type 1 the
+/// actor's height less 1.75, divided by their count; a place no actor jumped to counts for nothing; none at all adds 0.
+#[test]
+fn apply_look_at_height_averages_the_places_actors_jumped_to() {
+    use paragon_core::cutscene::{LookPlace, look_at_lift};
+    let places = [
+        LookPlace {
+            ground_delta: 0.5,
+            actor_height: Some(2.25),
+        },
+        LookPlace {
+            ground_delta: 100.0,
+            actor_height: None,
+        },
+        LookPlace {
+            ground_delta: -0.5,
+            actor_height: Some(1.75),
+        },
+    ];
+    assert!((look_at_lift(3, &places) - 0.0).abs() < 1e-6);
+    assert!((look_at_lift(1, &places) - 0.25).abs() < 1e-6);
+    assert_eq!(look_at_lift(1, &[]), 0.0);
+}
+
+/// FindActorJumpedToPlaceAt 0x007D0360: of the actors with a JumpToPlace (25) action of the tag begun by the time, the one whose
+/// action stops the latest; there is no test against the action's own stop.
+#[test]
+fn find_actor_jumped_to_place_at_takes_the_latest_stop_among_those_begun() {
+    use paragon_core::cutscene::find_actor_jumped_to_place_at;
+    let jumps = vec![
+        vec![("a", 0.0, 3.0)],
+        vec![("a", 1.0, 9.0), ("b", 0.0, 99.0)],
+        vec![("a", 5.0, 50.0)],
+    ];
+    assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 2.0), Some(1));
+    assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 6.0), Some(2));
+    assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", -1.0), None);
+    assert_eq!(find_actor_jumped_to_place_at(&jumps, "c", 6.0), None);
+}
+
+/// ApplyLookAtPitch 0x007DE220 (0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d being its
+/// z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal) about its own X axis.
+#[test]
+fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
+    use paragon_core::animation::quat::Quat;
+    use paragon_core::cutscene::{PitchPlaces, look_at_pitch};
+    // A camera 2 m above place A, looking along +y; place B 10 m ahead. Actor A is as tall as the default, so the height
+    // lift is only the ground delta; B's actor is 2.75 m, so the vertical part is 1 m less the lift of 0.5.
+    let places = PitchPlaces {
+        height_a: 1.75,
+        ground_delta_a: 0.5,
+        ground_delta_b: 0.0,
+        height_b: 2.75,
+        place_a: [0.0, 0.0, 0.0],
+        place_b: [0.0, 10.0, 0.0],
+    };
+    let (position, turn) = look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &places);
+    assert!((position[2] - 2.5).abs() < 1e-5, "{position:?}");
+    let expected = (0.5f32 / 10.0).atan();
+    let forward = turn.rotate([0.0, 1.0, 0.0]);
+    assert!((forward[2].asin() - expected).abs() < 1e-4, "{forward:?}");
+    // The height of A scales the camera's height over it: a 3.5 m actor doubles d.
+    let tall = PitchPlaces {
+        height_a: 3.5,
+        ground_delta_a: 0.0,
+        ..places
+    };
+    let (position, _) = look_at_pitch([0.0, 0.0, 2.0], Quat::IDENTITY, &tall);
+    assert!((position[2] - 4.0).abs() < 1e-5, "{position:?}");
+}

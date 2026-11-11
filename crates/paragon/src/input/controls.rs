@@ -954,6 +954,9 @@ pub struct DragBox {
     from: Option<IVec2>,
     on: bool,
     taken: Vec<u32>,
+    /// The interface took the press this hold began with, so the game's input never saw it: the hold is not a drag's until
+    /// the button is up (the exe's GUI input context keeps the press from the explore mode's `IsDown`, #253).
+    interface_hold: bool,
     /// A drag ended this frame: the select button's release is the box's, not a click.
     pub ended: bool,
 }
@@ -990,7 +993,6 @@ fn spawn_drag_outline(mut commands: Commands) {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drag_box(
     buttons: Res<MouseButtons>,
-    mouse: Res<ButtonInput<MouseButton>>,
     inputs: Res<crate::input::Inputs>,
     gui: Res<crate::ui::hud::GuiTaken>,
     mut drag: ResMut<DragBox>,
@@ -1014,29 +1016,39 @@ pub(crate) fn drag_box(
         return;
     }
     // The box's points are `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), ints in the window's pixels (`UpdateDragSelect`
-    // 0x00712450 reads it for the start, the test and the corners); the pointer outside the window ends the drag, as before.
+    // 0x00712450 reads it for the start, the test and the corners). It is read whether or not the pointer is in the window: the
+    // exe has no test of it (0x00712677, corners always from AxisPair), so a drag goes on past the window's edge.
     let (x, y) = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
-    let cursor = pointer.physical().map(|_| IVec2::new(x, y));
+    let cursor = Some(IVec2::new(x, y));
+    // The interface takes a press in the frame's Update, after this system (#253): the hold that press began is not the game's
+    // input, so the mode never sees `DragSelect` down for it (the exe's GUI context), and a drag begun under it ends.
+    if gui.took_press(buttons.select) {
+        drag.interface_hold = true;
+    }
     // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450, to 0x007124D9).
-    let held = inputs.is_down(crate::input::NumberedInput::DragSelect)
+    let mut held = inputs.is_down(crate::input::NumberedInput::DragSelect)
         || inputs.is_down(crate::input::NumberedInput::InclusiveDragSelect);
-    // The targeting contexts bind no drag (0x00710120 chooses them while an ability is aimed). DELIBERATE DEVIATION from the
-    // exe: it takes the start on the first frame the input is down with no start; here the start is taken at the press
-    // edge (`just_pressed`), because a press the interface took (#253, reset below) must not start a drag on the next frame
-    // while the button stays down.
-    if held && mouse.just_pressed(buttons.select) && !gui.0 && !aiming.is_in_targeting_mode() {
+    if !held {
+        drag.interface_hold = false;
+    }
+    held &= !drag.interface_hold;
+    if drag.interface_hold && drag.from.is_some() {
+        let hold = drag.interface_hold;
         *drag = DragBox {
-            from: cursor,
+            interface_hold: hold,
             ..DragBox::default()
         };
-    }
-    // The interface takes a press in the frame's Update, after this system: a drag begun under it ends one frame later (#253).
-    if drag.from.is_some() && gui.took_press(buttons.select) {
-        *drag = DragBox::default();
         if let Ok((_, mut shown)) = outline.single_mut() {
             *shown = Visibility::Hidden;
         }
         return;
+    }
+    // The start is taken on the first frame the input is down with no start (the no-start sentinel, 0x00712521..0x00712536 ->
+    // AxisPair(0x2B)), with no press-edge test. The targeting contexts bind no drag while an ability is aimed, and the
+    // interface's own press is not the game's input.
+    let aimed = aiming.is_in_targeting_mode(); // the targeting contexts 0x00710120 chooses
+    if held && drag.from.is_none() && !gui.0 && !aimed {
+        drag.from = cursor;
     }
     let Some(from) = drag.from else { return };
     if let Some(at) = cursor

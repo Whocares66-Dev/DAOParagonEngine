@@ -239,9 +239,9 @@ pub use party::names::{
 };
 pub use party::selection::{
     PARTY_MONEY_CHANGED, PickerEntry, STAGE_NO_ROW_KEY, StoredItem, announce_money, append_to_selection,
-    controlled_area, current_area, forget_stored_item, is_object_in_member_room, member_rooms, order_stage_entries,
-    party_picker_entries, raise_entry_events, rebuild_drag_selection, select_all_controllable, selection_filtered,
-    set_selection_list, take_money_changed,
+    attack_target_unless_dead, common_attack_target, controlled_area, current_area, forget_stored_item,
+    is_object_in_member_room, member_rooms, order_stage_entries, party_picker_entries, raise_entry_events,
+    rebuild_drag_selection, select_all_controllable, selection_filtered, set_selection_list, take_money_changed,
 };
 pub use party::{
     BAND_PERIOD, GIFT_ITEM, ON_SELECT, PartyBar, SELECTION_CLICK, add_non_party_follower, ai_level, away as scene_away,
