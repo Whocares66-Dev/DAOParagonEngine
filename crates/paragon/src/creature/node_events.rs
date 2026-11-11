@@ -192,8 +192,8 @@ const HEAD_PART_NODES: [&str; 6] = ["FaceM", "EyesM", "HairM", "BeardM", "NeckM"
 /// The index of the neck in [`HEAD_PART_NODES`], the part kept when the creature is headless (the compare with 4 at
 /// 0x006A6CAC and 0x006A6CBA).
 const NECK_PART: usize = 4;
-/// The last node number of a head part (the loop's `< 10`, 0x006A6CEB).
-const LAST_PART_NODE: u32 = 9;
+/// The node number a head part's walk stops before (the loop's `< 10`, 0x006A6CEB).
+const PART_NODE_LIMIT: u32 = 10;
 /// The helmet's node, `FindEquipmentPartNode` 0x006A1090 for part 5, `CAppearance::EquipmentPartName` 0x00748120 over
 /// `s_equipmentPartNames` 0x00C36D18 (filled by 0x00AD1FF0 from the wide string at 0x00B1BBBC).
 const HELMET_NODE: &str = "HelmetM1";
@@ -230,7 +230,7 @@ pub fn update_head_part_visibility(
             .find(|&n| names.get(n).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
     };
     for (part, prefix) in HEAD_PART_NODES.iter().enumerate() {
-        for number in 1..=LAST_PART_NODE {
+        for number in 1..PART_NODE_LIMIT {
             let Some(node) = find(&format!("{prefix}{number}")) else {
                 break;
             };
@@ -287,7 +287,14 @@ fn decapitates(
         let Ok(figure) = creatures.get(entity).map(crate::creature::figure::HasFigure::entity) else {
             continue;
         };
-        update_head_part_visibility(figure, true, figures.get(figure).ok(), &children, &names, &mut visibility);
+        update_head_part_visibility(
+            figure,
+            true,
+            figures.get(figure).ok(),
+            &children,
+            &names,
+            &mut visibility,
+        );
     }
 }
 
@@ -404,7 +411,11 @@ mod tests {
         assert_eq!(seen(&app, face), Some(Visibility::Hidden));
         assert_eq!(seen(&app, neck), Some(Visibility::Inherited));
         assert_eq!(seen(&app, helmet), Some(Visibility::Hidden));
-        assert_eq!(seen(&app, face_gap), Some(Visibility::Inherited), "FaceM2 is missing: the walk ended");
+        assert_eq!(
+            seen(&app, face_gap),
+            Some(Visibility::Inherited),
+            "FaceM2 is missing: the walk ended"
+        );
         run(false);
         assert_eq!(seen(&app, face), Some(Visibility::Inherited));
         assert_eq!(seen(&app, neck), Some(Visibility::Hidden));
