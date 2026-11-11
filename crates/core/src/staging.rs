@@ -339,7 +339,7 @@ pub enum EntryStep {
 
 /// What the dialogue mode's entry does to the people in it: the controlled creature stopped, and, with the owner and the camera
 /// partner both existing, the owner's commands cleared, the pause played, the controller hard-stopped, and the owner turned to
-/// the partner. The partner is not turned. The owner standing on the partner has no direction to face.
+/// the partner. The partner is not turned. The owner standing on the partner faces +x (`Normalized`'s fallback).
 pub fn entry_steps(controlled: bool, owner: Option<[f32; 3]>, partner: Option<[f32; 3]>) -> Vec<EntryStep> {
     let mut steps = Vec::new();
     if controlled {
@@ -348,11 +348,14 @@ pub fn entry_steps(controlled: bool, owner: Option<[f32; 3]>, partner: Option<[f
     if let (Some(o), Some(p)) = (owner, partner) {
         steps.extend([EntryStep::ClearCommands, EntryStep::PlayPause, EntryStep::HardStop]);
         let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
-        // The squared length is the one tested: at 1e-6 or less there is no direction (0x00A638EA).
+        // `Vector3::Normalized` (0x00451A30, 0x00451A61 `test ah, 0x41; jp`) answers (1, 0, 0) for a squared length of 1e-6 or
+        // less, and `SetDesiredFacing` turns the owner to what it is given (0x006917D6): standing on the partner it faces +x.
         let squared = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
         if squared > 1e-6 {
             let length = squared.sqrt();
             steps.push(EntryStep::Face([d[0] / length, d[1] / length, d[2] / length]));
+        } else {
+            steps.push(EntryStep::Face([1.0, 0.0, 0.0]));
         }
     }
     steps
@@ -499,12 +502,17 @@ mod tests {
                 EntryStep::Face([0.0, -1.0, 0.0]),
             ]
         );
-        // No partner or no owner: only the controlled creature stops. On the partner's spot: stopped, with nothing to face.
+        // No partner or no owner: only the controlled creature stops. On the partner's spot: faced +x, `Normalized`'s fallback (0x00451A30).
         assert_eq!(entry_steps(true, Some([0.0; 3]), None), [EntryStep::StopControlled]);
         assert!(entry_steps(false, None, Some([0.0; 3])).is_empty());
         assert_eq!(
             entry_steps(false, Some([1.0; 3]), Some([1.0; 3])),
-            [EntryStep::ClearCommands, EntryStep::PlayPause, EntryStep::HardStop]
+            [
+                EntryStep::ClearCommands,
+                EntryStep::PlayPause,
+                EntryStep::HardStop,
+                EntryStep::Face([1.0, 0.0, 0.0])
+            ]
         );
     }
 

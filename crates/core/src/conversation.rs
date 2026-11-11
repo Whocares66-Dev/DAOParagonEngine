@@ -523,10 +523,11 @@ pub fn request_line(
 }
 
 /// Whether the controlled creature is within a bark's range of its speaker, in its area (Arm 0x006FF190 at 0x006FF3CD:
-/// `GetControlledCreature`, the areas through slot 0xA0 compared, then `|controlled - speaker| <= 35`).
+/// `GetControlledCreature`, the areas through slot 0xA0 compared, then `|controlled - speaker| <= 35`); a speaker that is not a
+/// creature (vslot 0x18 null, 0x006FF36F) is never near: the line answers true, unarmed.
 pub fn near_hero(world: &World, speaker: u32) -> bool {
     match (world.get(speaker), world.get(crate::party::controlled(world))) {
-        (Some(s), Some(h)) => {
+        (Some(s), Some(h)) if s.kind == crate::world::ObjectType::Creature => {
             let d = [
                 s.position[0] - h.position[0],
                 s.position[1] - h.position[1],

@@ -209,13 +209,34 @@ fn resolve_object_tag_0x007f2d80_answers_none_for_the_owner_in_the_index_form() 
     );
 }
 
-/// `GameModeDialog::Enter` 0x0068FE40 -> `SetDesiredFacing` 0x00A638B0 (0x00A638EA): the owner is turned to the partner unless the
-/// squared length of the way is 1e-6 or less, so a partner 2e-3 m away is faced and one 5e-4 m away is not (its length is over 1e-6, its square under).
+/// `GameModeDialog::BeginConversation` 0x006913E0 -> `Vector3::Normalized` 0x00451A30: the owner is turned to the partner, and with
+/// the squared length of the way at 1e-6 or less (a partner 5e-4 m away) to `Normalized`'s (1, 0, 0), not left standing.
 #[test]
-fn set_desired_facing_0x00a638b0_tests_the_squared_length() {
+fn begin_conversation_0x006913e0_faces_plus_x_on_the_partner() {
     use paragon_core::staging::{EntryStep, entry_steps};
     let steps = entry_steps(false, Some([0.0; 3]), Some([2e-3, 0.0, 0.0]));
-    assert!(steps.iter().any(|s| matches!(s, EntryStep::Face(_))));
-    let steps = entry_steps(false, Some([0.0; 3]), Some([5e-4, 0.0, 0.0]));
-    assert!(!steps.iter().any(|s| matches!(s, EntryStep::Face(_))));
+    assert!(steps.contains(&EntryStep::Face([1.0, 0.0, 0.0])));
+    let steps = entry_steps(false, Some([0.0; 3]), Some([0.0, 5e-4, 0.0]));
+    assert!(steps.contains(&EntryStep::Face([1.0, 0.0, 0.0])));
+    let steps = entry_steps(false, Some([0.0; 3]), Some([0.0, 2.0, 0.0]));
+    assert!(steps.contains(&EntryStep::Face([0.0, 1.0, 0.0])));
+}
+
+/// `CAmbientDialogManager::Arm` 0x006FF190 (0x006FF36F): a speaker that is not a creature (a placeable) is answered true unarmed,
+/// however near the hero.
+#[test]
+fn arm_0x006ff190_a_placeable_speaker_is_never_near() {
+    use paragon_core::{ObjectType, World, conversation::near_hero};
+    let mut world = World::default();
+    let module = world.module();
+    let hero = world.hero();
+    let area = world.add(ObjectType::Area, "a", "a", module, [0.0; 3]);
+    let creature = world.add(ObjectType::Creature, "c", "c", area, [1.0, 0.0, 0.0]);
+    let placeable = world.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
+    if let Some(h) = world.get_mut(hero) {
+        h.area = area;
+        h.position = [0.0; 3];
+    }
+    assert!(near_hero(&world, creature));
+    assert!(!near_hero(&world, placeable));
 }
