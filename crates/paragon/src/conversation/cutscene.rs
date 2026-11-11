@@ -288,7 +288,7 @@ pub struct Playing {
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::ui::video::Request>,
     voice_requests: Vec<(String, u32, Option<u32>)>,
-    /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's own, 0x007DC2A7,
+    /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's own, read in 0x007DC0D0 at 0x007DC2A7,
     /// is `Action::no_vo_in_game`, honoured when the voice is asked for).
     no_voice: bool,
     /// The line (a string reference) whose voice was found and started last.

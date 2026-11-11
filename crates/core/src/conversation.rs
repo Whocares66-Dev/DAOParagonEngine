@@ -125,7 +125,7 @@ pub fn script_holds<L: Line>(world: &mut World, scripts: &mut dyn Scripts, owner
 
 /// The line's plot condition (`PlotConditionHolds` 0x007EF090; the plot, flag and test read by 0x007EF610..0x007EF7D0): no plot
 /// is true, else the flag's value (the plot's script called, as the engine's GetPlotFlag does) is the test. A flag the line
-/// lacks is 0 (LineCondPlotFlag 0x007EF740, 0x007EF790), asked as any other: GetPlotFlag's answer decides.
+/// lacks is 0 (LineCondPlotFlag 0x007EF740, 0x007EF790), asked as any other (0x007EF090 tests no flag value): GetPlotFlag's answer decides.
 pub fn plot_holds<L: Line>(world: &mut World, scripts: &mut dyn Scripts, owner: u32, l: &L) -> bool {
     let check = l.condition();
     if check.plot().is_empty() {
